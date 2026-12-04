@@ -9,7 +9,8 @@ LiteLLMClient itself — see litellm_client.py). Nothing here is deferred any mo
 
 import pytest
 
-from tables.models import EmbeddingConfig, LLMConfig, Provider, RealtimeConfig
+from tables.models import RealtimeConfig
+from ai_models.models import EmbeddingConfig, LLMConfig, Provider
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from rbac.models import Organization
 from tables.services.quickstart_service import QuickstartService
@@ -123,13 +124,11 @@ class TestTelegramRegistrationReadsSecret:
         assert service.register_telegram_trigger(telegram_trigger_instance=node) is None
 
     def test_registration_sends_the_decrypted_key_to_telegram(
-        self, org, monkeypatch, fresh_telegram_service
+        self, org, monkeypatch, fresh_telegram_service, server_with_public_https
     ):
         from types import SimpleNamespace
 
         from tables.models.webhook_models import (
-            NgrokWebhookConfig,
-            ProviderType,
             WebhookTrigger,
             WebhookTriggerAuthKind,
         )
@@ -139,15 +138,7 @@ class TestTelegramRegistrationReadsSecret:
         graph = Graph.objects.create(name="telegram-with-secret", org=org)
         webhook_trigger = WebhookTrigger.objects.create(
             path="telegram-secret-path",
-            provider_type=ProviderType.NGROK,
             org=org,
-        )
-        NgrokWebhookConfig.objects.create(
-            name="ngrok-telegram-test",
-            trigger=webhook_trigger,
-            auth_token_secret=secret_service.create(
-                text="ngrok-token-test", org=org, name="ngrok-telegram-test-secret"
-            ),
         )
         # register_telegram_trigger requires a user-configured
         # WebhookTriggerAuth (kind=telegram) -- the secret behind the
@@ -174,7 +165,6 @@ class TestTelegramRegistrationReadsSecret:
         service = fresh_telegram_service(
             session_manager_service=SimpleNamespace(),
             webhook_trigger_service=SimpleNamespace(
-                wait_for_tunnel_url_for_trigger=lambda trigger: "https://tunnel.test",
                 # register_telegram_trigger's WebhookTriggerAuth post_save
                 # signal pushes the credential before calling Telegram --
                 # needs this on the stub too.
@@ -206,7 +196,7 @@ class TestPayloadAndInProcessConsumers:
     converter emits ids into the payload, litellm_client resolves in-process."""
 
     def test_converter_service_can_convert_embedding_config(self, org):
-        from tables.models import EmbeddingModel
+        from ai_models.models import EmbeddingModel
         from tables.services.converter_service import ConverterService
 
         provider, _ = Provider.objects.get_or_create(name="openai")
@@ -231,7 +221,7 @@ class TestPayloadAndInProcessConsumers:
         an async request path — see litellm_client.py docstring); the caller
         resolves this value. This test covers that resolution in isolation.
         """
-        from tables.models import LLMModel
+        from ai_models.models import LLMModel
         from tables.services.secrets import secret_resolver, secret_service
 
         provider, _ = Provider.objects.get_or_create(name="openai")
@@ -255,12 +245,19 @@ class TestPayloadAndInProcessConsumers:
     def test_litellm_client_sends_the_resolved_key_and_nothing_when_there_is_none(self, org, monkeypatch, api_key):
         import asyncio
 
-        from tables.models import LLMModel
+        from ai_models.models import LLMModel
         from tables.services.llm_clients import get_llm_client, litellm_client
+        from tables.services.secrets import secret_service
 
         provider, _ = Provider.objects.get_or_create(name="openai")
         model = LLMModel.objects.create(name="gpt-4o-lite-test", llm_provider=provider)
-        config = LLMConfig.objects.create(custom_name="lite-test", model=model, org=org)
+        secret = (
+            secret_service.create(text=api_key, org=org, name="litellm-key") if api_key else None
+        )
+        config = LLMConfig.objects.create(
+            custom_name="lite-test", model=model, org=org, api_key_secret=secret
+        )
+        client = get_llm_client(config, principal=None)
         sent = {}
 
         class _Sent(Exception):
@@ -274,7 +271,7 @@ class TestPayloadAndInProcessConsumers:
 
         async def call_the_llm():
             with pytest.raises(_Sent):
-                async for _ in get_llm_client(config, api_key=api_key).stream_completion(
+                async for _ in client.stream_completion(
                     messages=[{"role": "user", "content": "hi"}], tools=[]
                 ):
                     pass

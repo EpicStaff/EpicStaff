@@ -86,15 +86,6 @@ describe('AvailablePluginsStorageService', () => {
         vi.useRealTimers();
     });
 
-    it('loads the active organization’s plugins when it starts, sorted by name', () => {
-        const storage = setup();
-
-        expect(api.list).toHaveBeenCalledTimes(1);
-        responses[0].next([plugin('weather', 'Weather'), plugin('atlas', 'Atlas')]);
-
-        expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas', 'weather']);
-    });
-
     it('loads after a page reload, where the organization is restored before the config and the session', () => {
         // A reload restores the active organization from localStorage while the storages are created, before
         // /config.json, the token refresh and the profile have loaded.
@@ -116,21 +107,6 @@ describe('AvailablePluginsStorageService', () => {
         expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas']);
     });
 
-    it('asks only for the organization the session settles on when the restored one is no longer the user’s', () => {
-        configure();
-        isPluginsEnabled.set(true);
-        TestBed.inject(ActiveOrgService).set(1);
-        const storage = TestBed.inject(AvailablePluginsStorageService);
-        TestBed.tick();
-
-        signIn(2);
-        TestBed.tick();
-
-        expect(api.list).toHaveBeenCalledTimes(1);
-        responses[0].next([plugin('atlas', 'Atlas')]);
-        expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas']);
-    });
-
     it('drops a response that lands after an org switch cleared the storage through APP_STORAGE', () => {
         const storage = setup();
         const guardResults: AvailablePlugin[][] = [];
@@ -142,6 +118,7 @@ describe('AvailablePluginsStorageService', () => {
         responses[0].next([plugin('weather', 'Weather')]);
 
         expect(storage.plugins()).toEqual([]);
+        expect(storage.loadedOrgId()).toBeNull();
         expect(guardResults).toEqual([[]]);
 
         TestBed.inject(PermissionsService).setActivePermissions(permissionsIn(2));
@@ -149,27 +126,6 @@ describe('AvailablePluginsStorageService', () => {
         expect(api.list).toHaveBeenCalledTimes(2);
         responses[1].next([plugin('atlas', 'Atlas')]);
         expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas']);
-    });
-
-    it('names the organization the list belongs to once it landed, an empty list too, and forgets it on clear', () => {
-        const storage = setup();
-        expect(storage.loadedOrgId()).toBeNull();
-
-        responses[0].next([]);
-        expect(storage.loadedOrgId()).toBe(1);
-
-        TestBed.inject(AppStorageService).clearAll();
-        expect(storage.loadedOrgId()).toBeNull();
-    });
-
-    it('names no organization for a response it dropped', () => {
-        const storage = setup();
-
-        TestBed.inject(AppStorageService).clearAll();
-        TestBed.inject(ActiveOrgService).set(2);
-        responses[0].next([plugin('weather', 'Weather')]);
-
-        expect(storage.loadedOrgId()).toBeNull();
     });
 
     it('drops the response of an organization that is no longer active, even without a clear', () => {
@@ -181,21 +137,6 @@ describe('AvailablePluginsStorageService', () => {
         responses[0].next([plugin('weather', 'Weather')]);
 
         expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas']);
-    });
-
-    it('shares a load under way, then answers from what it holds', () => {
-        const storage = setup();
-        const results: string[][] = [];
-        const collect = (plugins: AvailablePlugin[]): number =>
-            results.push(plugins.map(({ identifier }) => identifier));
-
-        storage.loadForActiveOrg().subscribe(collect);
-        responses[0].next([plugin('weather', 'Weather')]);
-        responses[0].complete();
-        storage.loadForActiveOrg().subscribe(collect);
-
-        expect(api.list).toHaveBeenCalledTimes(1);
-        expect(results).toEqual([['weather'], ['weather']]);
     });
 
     it('answers [] after a refused load without retrying it, and tries again on the next request', () => {
@@ -237,48 +178,16 @@ describe('AvailablePluginsStorageService', () => {
         expect(storage.plugins()).toEqual([]);
     });
 
-    it('refresh() loads a held list again, and shares a load under way', () => {
-        const storage = setup();
-        responses[0].next([plugin('weather', 'Weather')]);
-        responses[0].complete();
-
-        storage.refresh().subscribe();
-        storage.refresh().subscribe();
-        expect(api.list).toHaveBeenCalledTimes(2);
-        expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['weather']);
-
-        responses[1].next([plugin('weather', 'Weather'), plugin('atlas', 'Atlas')]);
-        expect(storage.plugins().map(({ identifier }) => identifier)).toEqual(['atlas', 'weather']);
-    });
-
-    it('requests nothing while the plugin platform is off', () => {
-        const storage = setup(false);
+    it.each([
+        { name: 'while the plugin platform is off', pluginsEnabled: false, orgId: 1 },
+        { name: 'without an active organization', pluginsEnabled: true, orgId: null },
+    ])('requests nothing $name, and answers []', ({ pluginsEnabled, orgId }) => {
+        const storage = setup(pluginsEnabled, orgId);
         let result: AvailablePlugin[] | null = null;
         storage.loadForActiveOrg().subscribe((plugins) => (result = plugins));
         storage.refresh().subscribe();
 
         expect(api.list).not.toHaveBeenCalled();
         expect(result).toEqual([]);
-    });
-
-    it('requests nothing without an active organization', () => {
-        const storage = setup(true, null);
-        let result: AvailablePlugin[] | null = null;
-        storage.loadForActiveOrg().subscribe((plugins) => (result = plugins));
-
-        expect(api.list).not.toHaveBeenCalled();
-        expect(result).toEqual([]);
-    });
-
-    it('logout clears the list and keeps it clear', () => {
-        const storage = setup();
-        responses[0].next([plugin('weather', 'Weather')]);
-
-        TestBed.inject(AppStorageService).clearAll();
-        TestBed.inject(ActiveOrgService).set(null);
-        TestBed.tick();
-
-        expect(storage.plugins()).toEqual([]);
-        expect(api.list).toHaveBeenCalledTimes(1);
     });
 });

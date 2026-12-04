@@ -1,0 +1,1 @@
+# NGINX_REAL_IP_ENABLED=false: $remote_addr is the address the connection comes from.

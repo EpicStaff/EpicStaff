@@ -4,7 +4,7 @@
     [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
 >
     <div class="create-model__header">
-        <h3 class="create-model__title">{{ isEditMode ? 'Edit LLM Model' : 'Add LLM Model' }}</h3>
+        <h3 class="create-model__title">{{ isEditMode ? 'Edit model' : 'Create model' }}</h3>
         <button
             type="button"
             class="create-model__close-btn"
@@ -53,34 +53,6 @@
             <app-validation-errors [control]="form.get('name')!" />
         </div>
 
-        <div class="create-model__field">
-            <app-custom-input
-                label="Base URL"
-                tooltipText="Custom API endpoint for this provider. Leave empty to use the default."
-                placeholder="e.g. https://api.openai.com/v1"
-                formControlName="baseUrl"
-            />
-            <app-validation-errors [control]="form.get('baseUrl')!" />
-        </div>
-
-        <div class="create-model__field">
-            <app-custom-input
-                label="Deployment"
-                tooltipText="The deployment name for this model, used by providers such as Azure OpenAI that deploy models under a custom name."
-                placeholder="Enter deployment name"
-                formControlName="deploymentId"
-            />
-        </div>
-
-        <div class="create-model__field">
-            <app-custom-input
-                label="API Version"
-                tooltipText="The provider's API version to target, in YYYY-MM-DD format (required for Azure OpenAI)."
-                placeholder="e.g. 2024-10-21"
-                formControlName="apiVersion"
-            />
-        </div>
-
         <div class="create-model__field create-model__field--inline">
             <app-toggle-switch
                 label="Visible"
@@ -102,7 +74,15 @@
             (click)="onSubmit()"
             [disabled]="form.invalid || isSubmitting()"
         >
-            {{ isSubmitting() ? (isEditMode ? 'Saving...' : 'Adding...') : isEditMode ? 'Save Changes' : 'Add Model' }}
+            {{
+                isSubmitting()
+                    ? isEditMode
+                        ? 'Saving...'
+                        : 'Creating...'
+                    : isEditMode
+                      ? 'Save changes'
+                      : 'Create model'
+            }}
         </app-button>
     </div>
 </div>

@@ -46,6 +46,7 @@ import { ResizeHandleComponent } from '../../resize-handle/resize-handle.compone
         >
             <div
                 class="content-container"
+                data-test="note-node-text"
                 [style.font-size.px]="node.data.fontSize || 14"
             >
                 {{ node.data.content || (isReadOnly() ? '' : 'Add note text...') }}
@@ -85,7 +86,7 @@ import { ResizeHandleComponent } from '../../resize-handle/resize-handle.compone
                 position: absolute;
                 inset: 0;
                 border-radius: inherit;
-                background: var(--note-bg);
+                background-color: var(--note-bg);
                 opacity: 0.55;
                 pointer-events: none;
             }

@@ -15,7 +15,7 @@ import {
     signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { EFResizeHandleType, FFlowModule } from '@foblex/flow';
 import { AppSvgIconComponent, GoToButtonComponent } from '@shared/components';
 import { KEY_VALUE_MODE_COLORS, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
@@ -30,6 +30,11 @@ import { ClickOrDragDirective } from '../../core/directives/click-or-drag.direct
 import { getNodeTitle } from '../../core/enums/node-title.util';
 import { showsNodeNumber } from '../../core/helpers/node-number.util';
 import {
+    buildNodeWarningChip,
+    enableTooltipOnlyWhenTruncated,
+    NodeWarningBadge,
+} from '../../core/helpers/node-warning-badge.util';
+import {
     AgentNodeModel,
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
@@ -38,7 +43,6 @@ import {
     KeyValueNodeModel,
     NodeModel,
     PythonNodeModel,
-    ScheduleTriggerNodeModel,
     StartNodeModel,
     SubGraphNodeModel,
     TaskNodeModel,
@@ -50,6 +54,7 @@ import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../services/flow-settings.service';
+import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
 import { FieldChange, fieldChangeFor, FieldName, NodeDiffStatus, showsFieldMarks } from '../../utils/diff';
 import { FontSizeSelectComponent } from '../font-size-select/font-size-select.component';
 import { ClassificationDecisionTableNodeComponent } from '../nodes-components/classification-decision-table-node/classification-decision-table-node.component';
@@ -88,6 +93,7 @@ export class FlowBaseNodeComponent implements OnInit {
     private readonly flowSettings = inject(FlowSettingsService);
     public readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     private readonly flowDiffState = inject(FlowDiffStateService);
+    private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
 
     @Input({ required: true }) node!: NodeModel;
     @Output() fNodeSizeChange = new EventEmitter<{
@@ -138,6 +144,9 @@ export class FlowBaseNodeComponent implements OnInit {
     public ngOnInit(): void {
         if (this.node.type === NodeType.KEY_VALUE && this.keyValueTablesStorage.tables().length === 0) {
             this.keyValueTablesStorage.loadTables().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        }
+        if (this.node.type === NodeType.WEBHOOK_TRIGGER || this.node.type === NodeType.TELEGRAM_TRIGGER) {
+            this.webhookTriggerStates.load();
         }
     }
 
@@ -352,11 +361,11 @@ export class FlowBaseNodeComponent implements OnInit {
         if (agentId == null) return '';
         const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
         if (!agent) return '';
-        if (agent.llm_config == null) return 'The assigned agent has no LLM model configured.';
+        if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
         if (!this.llmConfigStorage.isConfigsLoaded()) return '';
         const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
         if (!availableIds.has(agent.llm_config)) {
-            return "The assigned agent's LLM model was deleted. Reassign a model to the agent.";
+            return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
         }
         return '';
     }
@@ -372,6 +381,40 @@ export class FlowBaseNodeComponent implements OnInit {
         return this.hasMissingAgent
             ? 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.'
             : '';
+    }
+
+    /** The one badge the header shows: the single warning as it is, or a chip when there are several. */
+    protected get headerWarning(): (NodeWarningBadge & { tooltipClass: string }) | null {
+        const badges = this.warningBadges;
+        if (badges.length === 0) return null;
+        if (badges.length === 1) return { ...badges[0], tooltipClass: '' };
+        const chip = buildNodeWarningChip(badges.map((badge) => badge.tooltip || badge.label));
+        return { kind: 'warning', ...chip };
+    }
+
+    private get warningBadges(): NodeWarningBadge[] {
+        const badges: NodeWarningBadge[] = [];
+        if (this.isBlockedSubgraph) {
+            badges.push({ kind: 'blocked', label: 'Missing flow', tooltip: 'Referenced subgraph was deleted' });
+        }
+        if (this.hasMissingAgent) {
+            badges.push({ kind: 'warning', label: 'No agent assigned', tooltip: this.missingAgentTooltip });
+        }
+        if (this.hasMissingAgentLlm) {
+            badges.push({ kind: 'warning', label: 'No LLM', tooltip: this.agentLlmWarningTooltip });
+        }
+        if (this.hasMissingKeyValueTable) {
+            badges.push({
+                kind: 'warning',
+                label: 'No table',
+                tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
+            });
+        }
+        return badges;
+    }
+
+    protected onTitleHover(tooltip: MatTooltip, nameElement: HTMLElement): void {
+        enableTooltipOnlyWhenTruncated(tooltip, nameElement);
     }
 
     public getNodeTitle(): string {
@@ -404,11 +447,21 @@ export class FlowBaseNodeComponent implements OnInit {
         return this.noteNode?.data.fontSize || 14;
     }
 
-    get isScheduleTriggerActive(): boolean {
-        return (
-            this.node.type === NodeType.SCHEDULE_TRIGGER &&
-            (this.node as ScheduleTriggerNodeModel).data?.isActive === true
-        );
+    /**
+     * A trigger node that is on, marked with a dot before its name: an active schedule, or a webhook or Telegram node
+     * whose webhook trigger is online. Off, or with no trigger picked: no dot.
+     */
+    protected get isTriggerActive(): boolean {
+        const node = this.node;
+        switch (node.type) {
+            case NodeType.SCHEDULE_TRIGGER:
+                return node.data?.isActive === true;
+            case NodeType.WEBHOOK_TRIGGER:
+            case NodeType.TELEGRAM_TRIGGER:
+                return this.webhookTriggerStates.isOnline(node.data.webhook_trigger);
+            default:
+                return false;
+        }
     }
 
     public getSelectedFlowUrl(): string | null {

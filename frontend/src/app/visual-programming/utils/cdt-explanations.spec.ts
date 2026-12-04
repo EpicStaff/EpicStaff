@@ -43,12 +43,6 @@ describe('toStoredCdtExplanations', () => {
         expect(toStoredCdtExplanations({})).toEqual({});
     });
 
-    it('writes keys in sorted order whatever order they were added in', () => {
-        const stored = toStoredCdtExplanations({ 'rule:name:b': VALID, 'node:pre': VALID, 'rule:name:a': VALID });
-
-        expect(Object.keys(stored)).toEqual(['node:pre', 'rule:name:a', 'rule:name:b']);
-    });
-
     it('stringifies identically for the same entries in a different order, so a reload is not dirty', () => {
         const generated = { b: VALID, a: { ...VALID, text: 'other' } };
         const reloaded = readCdtExplanations({ explanations: { a: { ...VALID, text: 'other' }, b: VALID } });

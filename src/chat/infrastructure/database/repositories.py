@@ -312,6 +312,10 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             .returning(BindingRow.name)
         )
 
+    async def delete_all_in_org(self, org_id: int) -> int:
+        result = await self._session.execute(delete(BindingRow).where(BindingRow.org_id == org_id))
+        return result.rowcount
+
 
 class ConversationRepository(_Repository, AbstractConversationRepository):
     async def add(self, conversation: Conversation) -> None:
@@ -574,6 +578,33 @@ class ConversationRepository(_Repository, AbstractConversationRepository):
         )
         return result.rowcount
 
+    async def count_in_org(self, org_id: int) -> int:
+        # Through the org's bindings, like delete_org_batch, so the count is what a purge deletes.
+        org_bindings = select(BindingRow.id).where(BindingRow.org_id == org_id)
+        return await self._session.scalar(
+            select(func.count())
+            .select_from(ConversationRow)
+            .where(ConversationRow.binding_id.in_(org_bindings))
+        )
+
+    async def delete_org_batch(self, org_id: int, limit: int) -> int:
+        # Through the org's bindings, not conversation.org_id: every org_id index on conversation
+        # is partial, while uq_conversation_binding_visitor_number leads with binding_id. It is
+        # also exactly the set the binding delete that ends an org purge cascades to.
+        org_bindings = select(BindingRow.id).where(BindingRow.org_id == org_id)
+        batch = (
+            select(ConversationRow.id)
+            .where(ConversationRow.binding_id.in_(org_bindings))
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self._session.execute(
+            delete(ConversationRow).where(
+                ConversationRow.id == any_(func.array(batch.scalar_subquery()))
+            )
+        )
+        return result.rowcount
+
 
 class VisitorNumberRepository(_Repository, AbstractVisitorNumberRepository):
     async def next(self, binding_id: UUID) -> int:
@@ -624,6 +655,12 @@ class OperatorProfileRepository(_Repository, AbstractOperatorProfileRepository):
             )
         )
         return dict(rows.tuples().all())
+
+    async def delete_all_in_org(self, org_id: int) -> int:
+        result = await self._session.execute(
+            delete(OperatorProfileRow).where(OperatorProfileRow.org_id == org_id)
+        )
+        return result.rowcount
 
 
 def _violated_constraint(error: IntegrityError) -> str | None:

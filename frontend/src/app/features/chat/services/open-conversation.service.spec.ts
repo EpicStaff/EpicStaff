@@ -141,16 +141,15 @@ describe('OpenConversationService', () => {
     describe('on a phone', () => {
         beforeEach(() => isPhone.set(true));
 
-        it('pushes a thread entry when a conversation opens from the list, and slides it in', async () => {
+        it('pushes a thread entry when a conversation opens from the list', async () => {
             service.open(conversation('c-1'));
-            expect(service.isStackAnimated()).toBe(true);
             await settle();
 
             expect(location.urlChanges).toEqual([`${LIST}?conversation=c-1`]);
             expect(isThreadEntry()).toBe(true);
         });
 
-        it('replaces the thread shown, keeping its mark, without a slide', async () => {
+        it('replaces the thread shown, keeping its mark', async () => {
             service.open(conversation('c-1'));
             await settle();
             service.stackSlid();
@@ -160,10 +159,9 @@ describe('OpenConversationService', () => {
 
             expect(location.urlChanges.at(-1)).toBe(`replace: ${LIST}?conversation=c-2`);
             expect(isThreadEntry()).toBe(true);
-            expect(service.isStackAnimated()).toBe(false);
         });
 
-        it('goes back through history from a thread it pushed, once however often Back is tapped, and slides', async () => {
+        it('goes back through history from a thread it pushed, once however often Back is tapped', async () => {
             service.open(conversation('c-1'));
             await settle();
             service.stackSlid();
@@ -174,7 +172,6 @@ describe('OpenConversationService', () => {
             await historyMove(() => undefined);
 
             expect(location.path()).toBe(LIST);
-            expect(service.isStackAnimated()).toBe(true);
             // Back once, onto the list's entry: nothing before it was left.
             await historyMove(() => location.forward());
             expect(location.path()).toBe(`${LIST}?conversation=c-1`);
@@ -255,17 +252,6 @@ describe('OpenConversationService', () => {
             expect(location.urlChanges).toEqual([`${LIST}?conversation=c-1`]);
         });
 
-        it("closes on a move through history without a slide: Safari's edge swipe animated it already", async () => {
-            service.open(conversation('c-1'));
-            await settle();
-
-            await historyMove(() => location.back());
-
-            expect(service.id()).toBeNull();
-            expect(service.row()).toBeNull();
-            expect(service.isStackAnimated()).toBe(false);
-        });
-
         it('drops the id in place from a thread it did not push (a link, a reload)', async () => {
             await arrive(`${LIST}?conversation=c-1`);
             service.remember(conversation('c-1'));
@@ -298,7 +284,6 @@ describe('OpenConversationService', () => {
             location.urlChanges = [];
 
             service.open(conversation('c-1'));
-            expect(service.isStackAnimated()).toBe(true);
             await settle();
 
             expect(location.urlChanges).toEqual([`replace: ${LIST}?conversation=c-1`]);

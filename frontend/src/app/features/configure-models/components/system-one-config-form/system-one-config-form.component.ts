@@ -41,7 +41,7 @@ interface ModelChoiceItem extends GroupedPickerItem {
 const PROVIDER_NAMES: Record<SystemOneProvider, string> = {
     typesafe: 'TypeSafe',
     openai: 'OpenAI',
-    llm: 'Existing LLM configs',
+    llm: 'Existing LLM configurations',
 };
 
 function providerGroup(provider: SystemOneProvider, items: ModelChoiceItem[]): GroupedPickerGroup<ModelChoiceItem> {

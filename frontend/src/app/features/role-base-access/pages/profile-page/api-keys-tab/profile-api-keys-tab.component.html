@@ -19,6 +19,7 @@
         <app-button
             #createButton
             #createTooltipRef="matTooltip"
+            data-test="profile-api-key-create-button"
             type="primary"
             leftIcon="plus"
             [matTooltip]="createTooltip()"
@@ -28,7 +29,7 @@
             (focusout)="createTooltipRef.hide()"
             (click)="onCreateKey()"
         >
-            Create API Key
+            Create API key
         </app-button>
         <span
             id="create-api-key-disabled-reason"
@@ -51,6 +52,7 @@
     >
         <span
             class="key-name"
+            data-test="profile-api-key-name"
             [class.inactive]="row['status'] !== ApiKeyStatus.ACTIVE"
             [matTooltip]="row['name']"
             matTooltipPosition="above"
@@ -136,12 +138,14 @@
             @if (canRevokeRow(row)) {
                 <app-stop-button
                     variant="pause"
-                    tooltip="Revoke key"
+                    data-test="profile-api-key-revoke-button"
+                    tooltip="Revoke API key"
                     (triggered)="onRevokeKey(row)"
                 />
             }
             <app-delete-button
-                tooltip="Delete key"
+                data-test="profile-api-key-delete-button"
+                tooltip="Delete API key"
                 [variant]="row['status'] === ApiKeyStatus.ACTIVE ? 'danger' : 'default'"
                 (triggered)="onDeleteKey(row)"
             />

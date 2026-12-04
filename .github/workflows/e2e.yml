@@ -172,7 +172,9 @@ jobs:
         env:
           PYTEST_ARGS: ${{ inputs.pytest_args }}
         # xargs splits PYTEST_ARGS like a shell would (quotes kept) without eval.
-        run: printf '%s' "$PYTEST_ARGS" | xargs uv run --project tests/e2e pytest tests/e2e -v --junitxml=reports/junit.xml
+        # API tests only: the browser journeys (marker `ui`) are run locally (`make e2e-ui`), not in
+        # CI, so no browser is installed. A `-m` in PYTEST_ARGS replaces this filter: keep `not ui` in it.
+        run: printf '%s' "$PYTEST_ARGS" | xargs uv run --project tests/e2e pytest tests/e2e -v -m "not ui" --junitxml=reports/junit.xml
 
       - name: Collect container state and logs
         if: always()

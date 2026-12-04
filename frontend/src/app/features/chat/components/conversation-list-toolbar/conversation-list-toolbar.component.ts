@@ -11,7 +11,7 @@ export const SEARCH_DEBOUNCE_MS = 250;
 
 /**
  * Above the conversations: a first row with the column's tab switch (projected), then the search (server-side, every
- * section of the tab at once) with Mine (Inbox) or New Test Chat (Bot Testing) beside it. It only says what the user
+ * section of the tab at once) with Mine (Inbox) or Create test chat (Bot Testing) beside it. It only says what the user
  * chose or asked for; the column decides what that lists, and the page starts a test.
  */
 @Component({
@@ -28,9 +28,9 @@ export class ConversationListToolbarComponent {
     readonly tab = input<ConversationListTab>('inbox');
     /** Why the server refused the search; shown under the field. */
     readonly searchError = input<string | null>(null);
-    /** New Test Chat is for whoever builds desks, on Bot Testing only. */
+    /** Create test chat is for whoever builds desks, on Bot Testing only. */
     readonly canStartTest = input(false);
-    /** Why New Test Chat is disabled now; null while it can start a test. */
+    /** Why Create test chat is disabled now; null while it can start a test. */
     readonly testStartBlockedReason = input<string | null>(null);
     /** The trimmed search, once typing settles; at once when cleared. */
     readonly searchChange = output<string>();

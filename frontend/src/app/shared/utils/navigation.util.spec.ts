@@ -5,7 +5,7 @@ import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { config } from 'rxjs';
 
-import { afterNavigationRender, isPlainPrimaryClick, takeQueryParams } from './navigation.util';
+import { afterNavigationRender, takeQueryParams } from './navigation.util';
 
 @Component({ template: '' })
 class OwnerComponent {}
@@ -92,16 +92,6 @@ describe('afterNavigationRender', () => {
     });
 });
 
-describe('isPlainPrimaryClick', () => {
-    it('is a primary click without a modifier key, as RouterLink follows it', () => {
-        expect(isPlainPrimaryClick(new MouseEvent('click', { button: 0 }))).toBe(true);
-        expect(isPlainPrimaryClick(new MouseEvent('click', { button: 1 }))).toBe(false);
-        for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey'] as const) {
-            expect(isPlainPrimaryClick(new MouseEvent('click', { button: 0, [modifier]: true }))).toBe(false);
-        }
-    });
-});
-
 /** A page that takes its deep-link params as it starts, the way the pages that use the helper do. */
 @Component({ template: '' })
 class LinkedPageComponent implements OnInit {
@@ -116,30 +106,18 @@ class LinkedPageComponent implements OnInit {
 }
 
 describe('takeQueryParams', () => {
-    async function openPage(url: string): Promise<{ params: LinkedPageComponent['params']; router: Router }> {
+    it('returns the params the URL has and drops them, keeping its other params, fragment and history state', async () => {
         TestBed.configureTestingModule({
             providers: [provideRouter([{ path: 'page', component: LinkedPageComponent }])],
         });
         const harness = await RouterTestingHarness.create();
         const router = TestBed.inject(Router);
-        await router.navigateByUrl(url, { state: { from: 'audit' } });
+        await router.navigateByUrl('/page?toolId=4&tab=2#row', { state: { from: 'audit' } });
         harness.detectChanges();
         await harness.fixture.whenStable();
-        return { params: harness.routeDebugElement!.componentInstance.params, router };
-    }
 
-    it('returns the params the URL has and drops them, keeping its other params, fragment and history state', async () => {
-        const { params, router } = await openPage('/page?toolId=4&tab=2#row');
-
-        expect(params).toEqual({ toolId: '4' });
+        expect(harness.routeDebugElement!.componentInstance.params).toEqual({ toolId: '4' });
         expect(router.url).toBe('/page?tab=2#row');
         expect(TestBed.inject(Location).getState()).toEqual(expect.objectContaining({ from: 'audit' }));
-    });
-
-    it('leaves a URL without them as it is', async () => {
-        const { params, router } = await openPage('/page?tab=2');
-
-        expect(params).toEqual({});
-        expect(router.url).toBe('/page?tab=2');
     });
 });

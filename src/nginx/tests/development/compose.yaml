@@ -33,6 +33,7 @@ x-nginx-environment: &nginx-environment
   NGINX_HSTS_ENABLED: "false"
   # Nothing in front of nginx on the developer's machine.
   NGINX_TRUSTED_PROXIES: none
+  NGINX_REAL_IP_ENABLED: "false"
   DJANGO_HOST: decision
   # One server: nginx sends Django's requests to its own port, DJANGO_PORT + 1, where the
   # stand-in decision service listens (8000).
@@ -51,7 +52,7 @@ x-nginx-environment: &nginx-environment
   PLUGINS_ENABLED: "true"
   PLUGINS_DEV_MODE: "true"
   # The .localhost names development mode needs.
-  PLUGINS_BASE_DOMAIN: plugins.epicstaff.localhost
+  PLUGINS_HOST_TEMPLATE: "{id}.plugins.epicstaff.localhost"
   DJANGO_FRONTEND_BASE_URL: http://epicstaff.localhost
   PLUGINS_MAX_PACKAGE_MB: "300"
   PLUGINS_MAX_REQUEST_BODY_MB: "1"

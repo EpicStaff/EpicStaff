@@ -72,6 +72,7 @@ class NaiveRagDocumentConfig(BaseModel):
     indexed_chunk_size = Column(Integer, nullable=True)
     indexed_chunk_overlap = Column(Integer, nullable=True)
     indexed_additional_params = Column(JSON, nullable=True)
+    indexed_content_hash = Column(String(64), nullable=True)
 
     naive_rag = relationship("NaiveRag", back_populates="naive_rag_configs")
     document = relationship("DocumentMetadata", back_populates="naive_rag_document_configs")

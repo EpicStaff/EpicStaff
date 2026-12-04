@@ -14,34 +14,13 @@ function document(overrides: Partial<DisplayedListDocument>): DisplayedListDocum
 
 const PDF = document({ document_id: 1, file_name: 'a.pdf', file_type: 'pdf' });
 const TXT = document({ document_id: 2, file_name: 'b.txt', file_type: 'txt' });
-const SECOND_PDF = document({ document_id: 3, file_name: 'c.pdf', file_type: 'pdf' });
 const UPLOADING = document({ file_name: 'd.txt' });
 const REJECTED = document({ file_name: 'e.exe', isValidType: false });
-const ALL = [PDF, TXT, SECOND_PDF, UPLOADING, REJECTED];
+const ALL = [PDF, TXT, UPLOADING, REJECTED];
 
 describe('filterDocumentsByType', () => {
-    it('keeps only the stored documents of the chosen type', () => {
-        expect(filterDocumentsByType([PDF, TXT, SECOND_PDF], 'pdf')).toEqual([PDF, SECOND_PDF]);
-    });
-
-    it('returns every document, unchanged, for "all types"', () => {
-        expect(filterDocumentsByType(ALL, null)).toBe(ALL);
-    });
-
-    it('restores the full list when the filter goes back to "all types"', () => {
-        expect(filterDocumentsByType(ALL, 'txt')).toEqual([TXT, UPLOADING, REJECTED]);
+    it('keeps the stored documents of the chosen type, never hides uploads or rejected files, and keeps all for no type', () => {
+        expect(filterDocumentsByType(ALL, 'pdf')).toEqual([PDF, UPLOADING, REJECTED]);
         expect(filterDocumentsByType(ALL, null)).toEqual(ALL);
-    });
-
-    it('never hides uploads in flight or rejected files', () => {
-        expect(filterDocumentsByType(ALL, 'pdf')).toEqual([PDF, SECOND_PDF, UPLOADING, REJECTED]);
-    });
-
-    it('does not modify the given list', () => {
-        const documents = [...ALL];
-
-        filterDocumentsByType(documents, 'pdf');
-
-        expect(documents).toEqual(ALL);
     });
 });

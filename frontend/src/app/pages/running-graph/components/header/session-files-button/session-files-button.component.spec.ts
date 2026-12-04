@@ -12,7 +12,7 @@ const OUTPUT_FILES = [{ path: 'out/a.txt' }] as unknown as SessionOutputFile[];
 describe('SessionFilesButtonComponent', () => {
     let fixture: ComponentFixture<SessionFilesButtonComponent>;
 
-    function render(grantedActions: ActionCode[], files: SessionOutputFile[] = OUTPUT_FILES): HTMLElement {
+    function render(grantedActions: ActionCode[]): HTMLElement {
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -24,7 +24,7 @@ describe('SessionFilesButtonComponent', () => {
         TestBed.configureTestingModule({
             imports: [SessionFilesButtonComponent],
             providers: [
-                { provide: StorageApiService, useValue: { getSessionOutputFiles: () => of(files) } },
+                { provide: StorageApiService, useValue: { getSessionOutputFiles: () => of(OUTPUT_FILES) } },
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -51,12 +51,6 @@ describe('SessionFilesButtonComponent', () => {
 
     it('hides the Files button when the user can read but not export files', () => {
         const element = render([ActionCode.Read]);
-
-        expect(element.querySelector('.session-files-btn')).toBeNull();
-    });
-
-    it('hides the Files button when the session has no output files', () => {
-        const element = render([ActionCode.Export], []);
 
         expect(element.querySelector('.session-files-btn')).toBeNull();
     });

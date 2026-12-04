@@ -9,7 +9,7 @@ import { StorageApiService } from '../../files/services/storage-api.service';
 import { CollectionsApiService } from '../../knowledge-sources/services/collections-api.service';
 import { CustomToolsService } from '../../tools/services/custom-tools/custom-tools.service';
 import { McpToolsService } from '../../tools/services/mcp-tools/mcp-tools.service';
-import { SurfaceCollectionOption, SurfaceToolOption } from '../models/surface-card.model';
+import { SurfaceCollectionOption, SurfaceToolOption, toolSettingVariables } from '../models/surface-card.model';
 
 export interface StorageFileMeta {
     name: string;
@@ -98,6 +98,7 @@ export class SurfaceCatalogsStore {
                     description: t.description ?? '',
                     kind: 'python',
                     built_in: t.built_in,
+                    settingVariables: toolSettingVariables(t.variables),
                 }))
             ),
             tap((py) => {

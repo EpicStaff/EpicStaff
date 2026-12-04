@@ -55,7 +55,7 @@ export class TranscriptionModelConfigDialogComponent {
     title = computed(() =>
         this.isEditMode() ? 'Edit Transcription Configuration' : 'Add Transcription Configuration'
     );
-    saveLabel = computed(() => (this.isEditMode() ? 'Save Changes' : 'Add Configuration'));
+    saveLabel = computed(() => (this.isEditMode() ? 'Save changes' : 'Create configuration'));
 
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);

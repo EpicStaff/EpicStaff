@@ -5,11 +5,10 @@ Covers:
 - 1:1 InlineSurface-per-TaskNode enforcement (IntegrityError on second create)
 - CASCADE behavior: deleting TaskNode removes InlineSurface + content + config rows;
   deleting Graph removes TaskNode (and transitively InlineSurface)
-- Duplicate (inline_surface, python_tool) pair rejected by unique constraint
 - TaskNode.content_hash unaffected by inline surface create/delete (hash covers
   local fields only — InlineSurface is a reverse relation, not a local field)
 - `tasknodes/` API: nested inline_surface with three-way write semantics
-  (omitted = untouched, null = delete, object = create-or-full-replace)
+  (omitted = untouched, null = delete, object = create-or-sync)
 """
 
 from __future__ import annotations
@@ -212,23 +211,6 @@ def test_deleting_graph_cascades_task_node_and_inline_surface(
 
     assert not TaskNode.objects.filter(pk=task_node_id).exists()
     assert not InlineSurface.objects.filter(pk=inline_surface_id).exists()
-
-
-# ---------------------------------------------------------------------------
-# Unique constraint
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_duplicate_python_tool_pair_raises_integrity_error(inline_surface, py_tool):
-    InlineSurfacePythonTool.objects.create(
-        inline_surface=inline_surface, python_tool=py_tool, mode=ToolMode.ALLOW
-    )
-
-    with pytest.raises(IntegrityError):
-        InlineSurfacePythonTool.objects.create(
-            inline_surface=inline_surface, python_tool=py_tool, mode=ToolMode.DENY
-        )
 
 
 # ---------------------------------------------------------------------------

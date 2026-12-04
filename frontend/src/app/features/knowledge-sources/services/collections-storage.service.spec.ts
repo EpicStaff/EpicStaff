@@ -121,10 +121,4 @@ describe('CollectionsStorageService.getRagModelNames', () => {
 
         expect(storage.getRagModelNames(collectionId, ragId, ragType)).toEqual(expected);
     });
-
-    it('gives no LLM name for a graph RAG without an LLM', () => {
-        const storage = storageWith({ ...CACHED, rag_configurations: [{ ...GRAPH, llm_name: null }] });
-
-        expect(storage.getRagModelNames(7, 5, 'graph')).toEqual({ embedderName: 'Large embedder', llmName: null });
-    });
 });

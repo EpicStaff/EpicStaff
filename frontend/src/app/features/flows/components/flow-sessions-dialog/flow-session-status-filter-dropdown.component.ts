@@ -33,6 +33,7 @@ interface StatusOption {
             <button
                 type="button"
                 class="dropdown-toggle"
+                data-test="session-status-filter-toggle"
                 aria-haspopup="menu"
                 [attr.aria-expanded]="open"
                 matTooltip="Filter by status"
@@ -66,6 +67,7 @@ interface StatusOption {
                             <button
                                 type="button"
                                 class="status-option"
+                                [attr.data-test]="'session-status-filter-option-' + option.value"
                                 role="menuitemcheckbox"
                                 [class.selected]="selectedValues().includes(option.value)"
                                 [attr.aria-checked]="selectedValues().includes(option.value)"

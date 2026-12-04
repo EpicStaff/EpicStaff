@@ -25,7 +25,7 @@ MAX_QUERIES = 15
 
 @pytest.fixture(autouse=True)
 def republished(mocker, mock_telegram_service):
-    """Attaching a trigger node republishes tunnels and registers Telegram; both mocked."""
+    """Config publishing and Telegram registration are mocked."""
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
 
@@ -60,7 +60,7 @@ def superadmin_client(org_client_as, superadmin, acme):
 
 
 def _trigger(org, path):
-    return WebhookTrigger.objects.create(path=path, org=org, provider_type=None)
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _flow(org, name):

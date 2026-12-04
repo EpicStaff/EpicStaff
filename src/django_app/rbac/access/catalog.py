@@ -102,7 +102,7 @@ RESOURCE_TYPE_METADATA = [
     },
     {
         "code": ResourceType.KNOWLEDGE_SOURCES.value,
-        "label": "Knowledge Sources",
+        "label": "Knowledge",
         "group": "workspace",
         "description": "RAG collections and embeddings",
         "applicable_actions": ["create", "read", "update", "delete", "export"],
@@ -136,8 +136,14 @@ RESOURCE_TYPE_METADATA = [
         "code": ResourceType.SECRETS.value,
         "label": "Secrets",
         "group": "config",
-        "description": "Provider credentials and sensitive configuration",
-        "applicable_actions": ["create", "read", "delete", "use"],
+        "description": (
+            "Provider credentials and sensitive configuration. Edit replaces a value "
+            "for everything that uses the secret"
+        ),
+        # update = change a secret's value in place; its name never changes. Without use
+        # it still redirects every integration bound to the secret, hence the use
+        # recommendation below.
+        "applicable_actions": ["create", "read", "update", "delete", "use"],
         "platform_actions": [],
     },
     {
@@ -317,6 +323,7 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
     },
     ResourceType.SECRETS.value: {
         "create": (("secrets", "read"),),
+        "update": (("secrets", "read"), ("secrets", "use")),
         "delete": (("secrets", "read"),),
     },
     ResourceType.VOICE.value: {
@@ -348,6 +355,8 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
     ResourceType.CHATS.value: {
         # No flows:read for read: the inbox shows a run's id as text without it.
         "use": (("chats", "read"),),
+        # flows:read, not flows:use, by design: binding a flow to a desk is a publishing
+        # decision. See `_check` in src/chat/application/orchestrators/bindings.py.
         "create": (("chats", "read"), ("flows", "read")),
         "update": (("chats", "read"), ("flows", "read")),
         "delete": (("chats", "read"),),

@@ -7,7 +7,7 @@ export const USER_ROLES: SelectItem[] = [
         value: UserRole.ORG_ADMIN,
     },
     {
-        name: 'Member',
+        name: 'Editor',
         value: UserRole.MEMBER,
     },
     {

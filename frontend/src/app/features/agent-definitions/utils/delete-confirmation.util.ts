@@ -134,8 +134,8 @@ export function buildDeleteSurfaceDialog(
     return {
         title: shared ? 'Delete Shared Surface?' : 'Delete Surface?',
         message: shared
-            ? 'You are about to remove this shared permission group.'
-            : 'You are about to remove this permission group and instructions.',
+            ? 'You are about to remove this shared surface.'
+            : 'You are about to remove this surface and its instructions.',
         confirmText: 'Delete',
         cancelText: 'Cancel',
         type: shared ? 'danger' : 'warning',

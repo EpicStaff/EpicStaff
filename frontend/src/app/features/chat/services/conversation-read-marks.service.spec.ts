@@ -41,38 +41,35 @@ describe('ConversationReadMarksService', () => {
         localStorage.clear();
     });
 
-    it('counts what was written before marks began as read, so a first visit lights up nothing old', () => {
+    it('tells news: nothing from before marks began, nor own messages, and a read conversation until a newer message', () => {
         expect(marks().isUnread(conversation({ last_message_at: BEFORE_MARKS }))).toBe(false);
+        expect(marks().isUnread(conversation({ last_message_author_user_id: ME }))).toBe(false);
         expect(marks().isUnread(conversation({ last_message_at: LATER }))).toBe(true);
-    });
 
-    it('reads a conversation up to its last message, until a newer one comes', () => {
         marks().markRead(conversation({ last_message_at: LATER }));
         expect(marks().isUnread(conversation({ last_message_at: LATER }))).toBe(false);
         expect(marks().isUnread(conversation({ last_message_at: LATEST }))).toBe(true);
     });
 
-    it("never counts the user's own last message as news", () => {
-        expect(marks().isUnread(conversation({ last_message_author_user_id: ME }))).toBe(false);
-    });
-
-    it('has no news without a message, or without a user', () => {
-        expect(marks().isUnread(conversation({ last_message_at: null }))).toBe(false);
-        currentUser.set(null);
-        expect(marks().isUnread(conversation())).toBe(false);
-    });
-
-    it('remembers the marks per browser and per user', () => {
-        marks().markRead(conversation());
+    it("stores marks per user and keeps another tab's marks when it writes its own", () => {
+        marks();
+        localStorage.setItem(storageKey(ME), JSON.stringify({ since: MARKS_BEGIN, seen: { 'c-other': LATER } }));
+        marks().markRead(conversation({ id: 'c-1' }));
         expect(JSON.parse(localStorage.getItem(storageKey(ME))!)).toEqual({
             since: MARKS_BEGIN,
-            seen: { 'c-1': LATER },
+            seen: { 'c-other': LATER, 'c-1': LATER },
         });
 
         currentUser.set({ id: COLLEAGUE });
         expect(marks().isUnread(conversation({ last_message_author_user_id: ME }))).toBe(true);
 
         currentUser.set({ id: ME });
+        expect(marks().isUnread(conversation({ id: 'c-1' }))).toBe(false);
+    });
+
+    it('has no news without a message, or without a user', () => {
+        expect(marks().isUnread(conversation({ last_message_at: null }))).toBe(false);
+        currentUser.set(null);
         expect(marks().isUnread(conversation())).toBe(false);
     });
 
@@ -93,14 +90,6 @@ describe('ConversationReadMarksService', () => {
         expect(seen['c-500']).toBeDefined();
         expect(marks().isUnread(conversation({ id: 'c-0', last_message_at: at(0) }))).toBe(false);
         expect(marks().isUnread(conversation({ id: 'c-0', last_message_at: LATEST }))).toBe(true);
-    });
-
-    it("keeps another tab's marks when it writes its own", () => {
-        marks();
-        localStorage.setItem(storageKey(ME), JSON.stringify({ since: MARKS_BEGIN, seen: { 'c-other': LATER } }));
-        marks().markRead(conversation({ id: 'c-1' }));
-        expect(JSON.parse(localStorage.getItem(storageKey(ME))!).seen).toEqual({ 'c-other': LATER, 'c-1': LATER });
-        expect(marks().isUnread(conversation({ id: 'c-other' }))).toBe(false);
     });
 
     it('shows at once what another tab marked read', () => {

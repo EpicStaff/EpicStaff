@@ -78,6 +78,27 @@
     gap: 1rem;
 }
 
+.field--row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.field__label-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.field__label {
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+    color: var(--color-text-secondary);
+    margin: 0;
+}
+
 .form-group-container {
     display: grid;
     grid-template-columns: 1fr 1fr;

@@ -35,6 +35,12 @@ export interface ReviewPythonCode {
     global_kwargs: Record<string, unknown>;
 }
 
+/** A decision-table expression, manipulation or condition; it runs as Python in the sandbox. */
+export interface ReviewExpression {
+    label: string;
+    code: string;
+}
+
 export interface PythonCodeToolReviewItem {
     kind: 'python_code_tool';
     name: string;
@@ -60,9 +66,42 @@ export interface FlowNodeReviewItem {
     python_code?: ReviewPythonCode;
     pre_python_code?: ReviewPythonCode;
     post_python_code?: ReviewPythonCode;
+    expressions?: ReviewExpression[];
 }
 
-export type ReviewItem = PythonCodeToolReviewItem | McpToolReviewItem | FlowNodeReviewItem;
+/**
+ * An LLM or embedding config that sends its requests, and the org secrets it names, somewhere the file decides.
+ * `file_index` is the config's position in the file's list of its entity type; the backend lists only configs with
+ * a destination or secrets, so rows are matched by it, never by order.
+ */
+export interface ModelConfigReviewItem {
+    kind: 'llm_config' | 'embedding_config';
+    file_index: number;
+    name: string | null;
+    provider_name: string | null;
+    /** `null` when the file does not carry the model the config refers to. */
+    model_name: string | null;
+    /** The model name is a URL; LiteLLM may send the request there. */
+    model_is_url: boolean;
+    connection: Record<string, string>;
+    secret_names: string[];
+}
+
+/** An OpenAI realtime config whose `base_url` gets any API key attached to it after import. */
+export interface OpenAIRealtimeConfigReviewItem {
+    kind: 'openai_realtime_config';
+    file_index: number;
+    name: string | null;
+    model_name: string | null;
+    base_url: string;
+}
+
+export type ReviewItem =
+    | PythonCodeToolReviewItem
+    | McpToolReviewItem
+    | FlowNodeReviewItem
+    | ModelConfigReviewItem
+    | OpenAIRealtimeConfigReviewItem;
 
 export interface InspectResult {
     review_items: ReviewItem[];

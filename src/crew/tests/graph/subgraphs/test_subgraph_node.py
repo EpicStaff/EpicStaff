@@ -17,6 +17,7 @@ from litellm.types.utils import ModelResponse, Usage
 from models.state import State
 from services.graph.events import StopEvent
 from services.graph.exceptions import InvalidStatePathError
+from clients.subflow_dispatch import COULD_NOT_START_MESSAGE, DispatchOutcome
 from services.graph.graph_builder import SessionGraphBuilder
 from services.graph.subgraphs.subgraph_node import SubGraphNode
 from src.shared.models import (
@@ -62,7 +63,14 @@ def _python_child(code: str, input_map: dict | None = None) -> GraphData:
 
 
 def _subgraph_node(
-    child: GraphData, output_variable_path: str, input_map=None, audit_retention_days=0, **services
+    child: GraphData,
+    output_variable_path: str | None,
+    input_map=None,
+    audit_retention_days=0,
+    separate_session: bool = False,
+    session_id: int = 1,
+    other_subgraphs: tuple[SubGraphData, ...] = (),
+    **services,
 ) -> SubGraphNode:
     parent_builder = SimpleNamespace(
         **{
@@ -71,19 +79,22 @@ def _subgraph_node(
             "knowledge_search_service": None,
             "agent_task_service": None,
             "key_value_client": None,
+            "subflow_dispatch_client": None,
             "secrets_cryptographer": None,
             **services,
         }
     )
     return SubGraphNode(
-        session_id=1,
+        session_id=session_id,
         subgraph_node_data=SubGraphNodeData(
+            id=1,
             node_name="sub_node",
             subgraph_id=7,
+            separate_session=separate_session,
             input_map=input_map or {},
             output_variable_path=output_variable_path,
         ),
-        unique_subgraph_list=[SubGraphData(id=7, data=child)],
+        unique_subgraph_list=[SubGraphData(id=7, data=child), *other_subgraphs],
         graph_builder=StateGraph(State),
         org_id=1,
         audit_retention_days=audit_retention_days,
@@ -318,3 +329,151 @@ async def test_underscore_output_path_fails_before_the_child_flow_runs():
 
     assert messages == []
     assert state["variables"].deep_dump() == PARENT
+
+
+class FakeDispatchClient:
+    def __init__(self, outcome: DispatchOutcome = DispatchOutcome(True, 42, None)):
+        self.outcome = outcome
+        self.calls: list[tuple[int, int, dict]] = []
+
+    async def dispatch(self, session_id: int, node_id: int, input: dict) -> DispatchOutcome:
+        self.calls.append((session_id, node_id, input))
+        return self.outcome
+
+
+def _dispatch_node(client, output_variable_path="crm", input_map=None, **kwargs) -> SubGraphNode:
+    child = _python_child("def main(): return {'ran': True}")
+    return _subgraph_node(
+        child,
+        output_variable_path,
+        input_map=input_map,
+        separate_session=True,
+        subflow_dispatch_client=client,
+        **kwargs,
+    )
+
+
+async def test_same_session_subflow_never_calls_the_dispatch_client():
+    client = FakeDispatchClient()
+    node = _subgraph_node(
+        _python_child("def main(): return {'done': True}"),
+        "variables.result",
+        subflow_dispatch_client=client,
+    )
+    messages = []
+
+    updated = await node.run(_parent_state(), writer=messages.append)
+
+    assert client.calls == []
+    assert [message.message_data.message_type for message in (messages[0], messages[-1])] == [
+        "subgraph_start",
+        "subgraph_finish",
+    ]
+    assert updated["variables"].result.done is True
+
+
+async def test_dispatch_writes_the_outcome_without_running_the_child_flow():
+    client = FakeDispatchClient(DispatchOutcome(True, 42, None))
+    node = _dispatch_node(client, input_map={"x": "variables.scalar"})
+    state = _parent_state()
+    messages = []
+
+    updated = await node.run(state, writer=messages.append)
+
+    assert client.calls == [(1, 1, {"x": 1})]
+    assert updated["variables"].crm.deep_dump() == {"started": True, "session_id": 42, "error": None}
+    # One dispatch message and no subgraph_start or child node messages: the child never ran here.
+    assert [message.message_data.message_type for message in messages] == ["subgraph_dispatch"]
+    assert messages[0].message_data.child_session_id == 42
+    assert state["variables"].deep_dump() == PARENT
+
+
+async def test_dispatch_messages_get_consecutive_execution_orders():
+    node = _dispatch_node(FakeDispatchClient())
+    messages = []
+
+    first = await node.run(_parent_state(), writer=messages.append)
+    await node.run(first, writer=messages.append)
+
+    assert [message.execution_order for message in messages] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("client", "error"),
+    [
+        (FakeDispatchClient(DispatchOutcome(False, None, "dispatch limit reached")), "dispatch limit reached"),
+        (None, COULD_NOT_START_MESSAGE),
+    ],
+    ids=["refused", "no-client"],
+)
+async def test_dispatch_that_did_not_start_writes_the_error_and_the_parent_continues(client, error):
+    node = _dispatch_node(client)
+
+    updated = await node.run(_parent_state(), writer=lambda message: None)
+
+    assert updated["variables"].crm.deep_dump() == {
+        "started": False,
+        "session_id": None,
+        "error": error,
+    }
+
+
+async def test_dispatch_without_output_path_writes_nothing():
+    client = FakeDispatchClient()
+    node = _dispatch_node(client, output_variable_path=None)
+
+    updated = await node.run(_parent_state(), writer=lambda message: None)
+
+    assert len(client.calls) == 1
+    assert updated["variables"].deep_dump() == PARENT
+
+
+async def test_dispatch_with_an_invalid_output_path_fails_before_calling_django():
+    client = FakeDispatchClient()
+    node = _dispatch_node(client, output_variable_path="variables.__class__.status")
+    messages = []
+
+    with pytest.raises(InvalidStatePathError):
+        await node.run(_parent_state(), writer=messages.append)
+
+    assert client.calls == []
+    assert messages == []
+
+
+async def test_dispatch_inside_inline_subflow_sends_root_session_id():
+    client = FakeDispatchClient(DispatchOutcome(True, 77, None))
+    inner = GraphData(
+        name="inner",
+        entrypoint="dispatch_node",
+        end_node=None,
+        subgraph_node_list=[
+            SubGraphNodeData(
+                id=5,
+                node_name="dispatch_node",
+                subgraph_id=8,
+                separate_session=True,
+                input_map={},
+                output_variable_path="crm",
+            )
+        ],
+        edge_list=[EdgeData(start_key="dispatch_node", end_key="__end__")],
+    )
+    dispatched_child = GraphData(name="dispatched", entrypoint="__end__", end_node=None)
+    node = _subgraph_node(
+        inner,
+        "variables.result",
+        session_id=99,
+        other_subgraphs=(SubGraphData(id=8, data=dispatched_child),),
+        subflow_dispatch_client=client,
+    )
+    messages = []
+
+    updated = await node.run(_parent_state(), writer=messages.append)
+
+    assert client.calls == [(99, 5, {})]
+    assert updated["variables"].result.crm.deep_dump() == {
+        "started": True,
+        "session_id": 77,
+        "error": None,
+    }
+    assert {message.session_id for message in messages} == {99}

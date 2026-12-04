@@ -128,8 +128,9 @@ class DatabaseUnreachableError(Exception):
 class DatabaseProvisioningError(Exception):
     """A permanent failure: the same attempt would fail the same way. The message is reported.
 
-    `ledger` is the migration ledger as it was read after a failed migration run: the files
-    applied before the failure. None when it was not read.
+    `ledger` is the migration ledger as it was read after a failed migration run (the files
+    applied before the failure), or after a run that a later step then failed (the owner's
+    sessions not ending, the permission check). None when it was not read.
     """
 
     def __init__(self, reason: FailureReason, message: str):

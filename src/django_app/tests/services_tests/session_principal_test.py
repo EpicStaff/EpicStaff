@@ -1,5 +1,5 @@
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from tables.models.graph_models import (
     Graph,
@@ -192,7 +192,9 @@ def test_webhook_trigger_creates_trigger_principal(default_org, monkeypatch):
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="wpath-principal", payload={"a": 1}
+        path="wpath-principal",
+        payload={"a": 1},
+        config_id=trigger_config_id(default_org.id, "wpath-principal"),
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -215,7 +217,9 @@ def test_telegram_trigger_creates_trigger_principal(default_org, monkeypatch):
 
     payload = {"message": {"chat": {"id": 555}, "text": "hi"}}
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath-principal", payload=payload
+        path="tgpath-principal",
+        payload=payload,
+        config_id=trigger_config_id(default_org.id, "tgpath-principal"),
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()

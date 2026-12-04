@@ -82,8 +82,8 @@ export const PLUGIN_SUSPEND_DIALOG_TITLE_ID = 'plugin-suspend-dialog-title';
 export const PLUGIN_DEFAULT_MODELS_HINT =
     'New agents and features outside runs, such as the flow assistant, keep using these settings.';
 
-/** Added to the hint only when a listed setting is one the Default LLMs page can change. */
-export const PLUGIN_DEFAULT_MODELS_REPOINT_HINT = 'Repoint them in Settings → Default LLMs.';
+/** Added to the hint only when a listed setting is one the AI Models page can change. */
+export const PLUGIN_DEFAULT_MODELS_REPOINT_HINT = 'Repoint them in Settings → AI Models.';
 
 /**
  * Why a list shows only its count: the server counts what a removal stops for everyone, but sends the names only to a
@@ -156,7 +156,7 @@ export class PluginSuspendDialogComponent implements OnInit {
     protected readonly ownedHeading = `What ${this.data.pluginName} owns in ${this.organizationName}`;
     protected readonly organizationFlowsEmptyText = `None. No flow of ${this.organizationName} uses anything ${this.data.pluginName} owns.`;
     protected readonly pluginFlowsHeading = `${this.data.pluginName}'s own flows`;
-    protected readonly defaultModelsHeading = `Default-model settings that use ${this.data.pluginName}'s configs`;
+    protected readonly defaultModelsHeading = `Default-model settings that use ${this.data.pluginName}'s model configurations`;
     protected readonly titleId = PLUGIN_SUSPEND_DIALOG_TITLE_ID;
     protected readonly hiddenTexts = HIDDEN_TEXTS;
 

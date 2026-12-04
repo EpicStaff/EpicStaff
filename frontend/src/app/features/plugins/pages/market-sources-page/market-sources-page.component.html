@@ -324,7 +324,7 @@
                     [items]="updatePolicyItems"
                     [selectedValue]="shownPolicy(entry)"
                     [ariaLabelledby]="updatesLabelId(entry)"
-                    [disabled]="isBusy(entry)"
+                    [locked]="isBusy(entry)"
                     (changed)="changeUpdatePolicy(entry, $event)"
                 />
                 <div class="sources__beta">

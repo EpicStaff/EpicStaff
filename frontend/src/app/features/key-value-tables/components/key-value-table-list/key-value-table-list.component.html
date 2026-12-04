@@ -8,11 +8,11 @@
         <app-button
             #addButton
             [type]="tables().length ? 'primary' : 'outline-primary'"
-            ariaLabel="Add table"
+            ariaLabel="Create table"
             [leftIcon]="'plus'"
             (click)="createRequested.emit()"
         >
-            Add
+            Create
         </app-button>
     }
 </div>
@@ -101,7 +101,7 @@
                         class="table-list-menu__item"
                         (cdkMenuItemTriggered)="onViewDetails(table, menuTrigger, menuTriggerButton)"
                     >
-                        View Details
+                        View details
                     </button>
                     @if (canDelete()) {
                         <button

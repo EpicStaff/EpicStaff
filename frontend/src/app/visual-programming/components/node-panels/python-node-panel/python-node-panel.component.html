@@ -23,6 +23,7 @@
                         <app-diff-field-mark [diffField]="'node_name'">
                             <app-custom-input
                                 label="Node Name"
+                                data-test="node-panel-node-name-input"
                                 tooltipText="A label for this node. Names may repeat — the #N under the name identifies the node."
                                 formControlName="node_name"
                                 placeholder="Enter node name"
@@ -84,15 +85,15 @@
                             [diffFormat]="venvNameFormat"
                         >
                             <app-select
-                                label="Venv"
+                                label="Virtual environment"
                                 tooltipText="The virtual environment this Python code runs in. Leave empty to use the default environment."
-                                placeholder="Select venv"
+                                placeholder="Select virtual environment"
                                 formControlName="venv"
                                 [items]="venvItems()"
                                 variant="boxed"
                                 [grouped]="true"
                                 [showSearch]="true"
-                                searchPlaceholder="Search by venv name..."
+                                searchPlaceholder="Search by virtual environment name..."
                                 [loading]="loadingVenvs()"
                                 [readonly]="isCodeReadOnly()"
                                 (opened)="onVenvDropdownOpened()"
@@ -109,14 +110,14 @@
                         />
                     </app-diff-field-mark>
 
-                    <app-diff-field-mark [diffField]="'use_storage'">
-                        <app-node-storage-section
-                            [readonly]="isCodeReadOnly()"
-                            [useStorage]="useStorage()"
-                            (onToggleChange)="onStorageToggle($event)"
-                            (onInsertCode)="insertStorageCode($event)"
-                            (onRemoveCode)="removeStorageCode($event)"
-                        ></app-node-storage-section>
+                    <app-diff-field-mark
+                        [diffField]="'storage_grants'"
+                        [diffGroup]="true"
+                    >
+                        <app-storage-grants-field
+                            formControlName="storage_grants"
+                            [readonly]="isEditingBlocked()"
+                        />
                     </app-diff-field-mark>
                 </div>
 
@@ -138,6 +139,9 @@
                     class="code-editor-wrapper"
                 >
                     <div class="code-editor-column">
+                        @if (storageGrantLock(); as lock) {
+                            <app-hint-message tone="warning">{{ lock }}</app-hint-message>
+                        }
                         @if (codeDiff(); as code) {
                             <app-code-diff-view
                                 class="code-editor-section"

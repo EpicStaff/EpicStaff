@@ -47,6 +47,7 @@
                 [attr.aria-activedescendant]="activeIndex() < 0 ? null : optionId(activeIndex())"
                 [ngModel]="searchQuery()"
                 (ngModelChange)="onSearchChange($event)"
+                [ngModelOptions]="{ standalone: true }"
                 (keydown)="onSearchKeydown($event)"
             />
         </div>

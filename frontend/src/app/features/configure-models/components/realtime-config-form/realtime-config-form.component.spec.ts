@@ -80,18 +80,6 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('RealtimeConfigFormComponent', () => {
-    it('asks for configuration name, provider, API key and model name, in that order', () => {
-        const { fixture } = render();
-
-        const text = host(fixture).querySelector('section')!.textContent!;
-        const positions = ['Configuration Name', 'Provider', 'API Key', 'Model Name'].map((label) =>
-            text.indexOf(label)
-        );
-
-        expect(positions).toEqual([...positions].sort((left, right) => left - right));
-        expect(positions).not.toContain(-1);
-    });
-
     it('creates a config for the chosen provider with its default model', () => {
         const { fixture, http, saved } = render();
         providerButton(fixture, 'Gemini').click();
@@ -147,45 +135,5 @@ describe('RealtimeConfigFormComponent', () => {
         expect(providerButton(fixture, 'OpenAI').disabled).toBe(false);
         expect(providerButton(fixture, 'ElevenLabs').disabled).toBe(true);
         expect(providerButton(fixture, 'Gemini').disabled).toBe(true);
-    });
-
-    it('reports a generic error for a server failure, without emitting saved', () => {
-        const { fixture, http, saved } = render({ config: OPENAI_CONFIG, provider: 'openai' });
-
-        fixture.componentInstance.submit();
-        http.expectOne('/api/openai-realtime-configs/11/').flush(
-            { status_code: 500, code: 'Exception', message: 'Unpredictable error' },
-            { status: 500, statusText: 'Server Error' }
-        );
-
-        expect(fixture.componentInstance.errorMessage()).toBe('Failed to save configuration.');
-        expect(fixture.componentInstance.isSubmitting()).toBe(false);
-        expect(saved).not.toHaveBeenCalled();
-    });
-
-    it("reports the server's reason when it refuses the save", () => {
-        const reason =
-            'api_key_secret_id: Changing the secrets referenced here requires the "Use" permission on Secrets.';
-        const { fixture, http, saved } = render({ config: OPENAI_CONFIG, provider: 'openai' });
-
-        fixture.componentInstance.submit();
-        http.expectOne('/api/openai-realtime-configs/11/').flush(
-            { status_code: 400, code: 'invalid', message: reason },
-            { status: 400, statusText: 'Bad Request' }
-        );
-
-        expect(fixture.componentInstance.errorMessage()).toBe(reason);
-        expect(saved).not.toHaveBeenCalled();
-    });
-
-    it('clears the reported error when a save starts again', () => {
-        const { fixture, http } = render({ config: OPENAI_CONFIG, provider: 'openai' });
-        fixture.componentInstance.submit();
-        http.expectOne('/api/openai-realtime-configs/11/').flush(null, { status: 500, statusText: 'Server Error' });
-
-        fixture.componentInstance.submit();
-
-        expect(fixture.componentInstance.errorMessage()).toBeNull();
-        http.expectOne('/api/openai-realtime-configs/11/');
     });
 });

@@ -31,7 +31,9 @@ def naive_rag_doc_config_to_document(config: NaiveRagDocumentConfig) -> Document
     document = Document(
         id=config.naive_rag_document_id,
         name=metadata.file_name,
-        content=metadata.document_content.content,
+        content_key=metadata.document_content.object_key,
+        content_hash=metadata.document_content.content_hash,
+        indexed_content_hash=config.indexed_content_hash,
         config=ChunkingConfig(
             chunk_strategy=config.chunk_strategy,
             chunk_size=config.chunk_size,
@@ -62,12 +64,8 @@ def naive_rag_doc_config_to_document(config: NaiveRagDocumentConfig) -> Document
     return document
 
 
-def embedding_row_to_embedding_config(
-    provider_name: str, model_name: str, base_url: str | None
-) -> EmbeddingConfig:
-    return EmbeddingConfig(
-        provider=provider_name.lower(), model=model_name, base_url=base_url or None, extra={}
-    )
+def embedding_row_to_embedding_config(provider_name: str, model_name: str) -> EmbeddingConfig:
+    return EmbeddingConfig(provider=provider_name.lower(), model=model_name, extra={})
 
 
 def search_rows_to_found_chunks(rows, similarity_threshold: float) -> list[FoundChunk]:
@@ -101,6 +99,7 @@ def document_update_values(document: Document) -> dict:
         "indexed_chunk_size": config.chunk_size if config else None,
         "indexed_chunk_overlap": config.chunk_overlap if config else None,
         "indexed_additional_params": config.extra if config else None,
+        "indexed_content_hash": document.indexed_content_hash,
         "error_message": document.error_message,
     }
 

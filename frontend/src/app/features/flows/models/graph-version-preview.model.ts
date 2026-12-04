@@ -97,7 +97,14 @@ export type SnapshotGraphNote = SnapshotNodeOf<'GraphNote', GraphNote>;
 export interface SnapshotInlineSurface {
     instructions: string;
     tools: {
-        PythonCodeTool?: { python_tool_id: number | null; mode: ToolMode }[];
+        // A version saved before connections had a name, description and settings has none of them.
+        PythonCodeTool?: {
+            python_tool_id: number | null;
+            mode: ToolMode;
+            name?: string;
+            description?: string;
+            settings?: Record<string, unknown>;
+        }[];
         MCPTool?: { mcp_tool_id: number | null; mode: ToolMode }[];
     };
 }
@@ -122,7 +129,6 @@ export interface SnapshotPythonNode extends SnapshotNodeBase<'PythonNode'> {
     input_map: Record<string, unknown>;
     output_variable_path: string | null;
     test_input: Record<string, string | number | boolean>;
-    use_storage?: boolean;
     python_code: SnapshotPythonCode;
 }
 
@@ -134,8 +140,6 @@ export interface SnapshotWebhookTriggerNode extends SnapshotNodeBase<'WebhookTri
     python_code: SnapshotPythonCode;
     /** Absent in versions saved before test payloads existed. */
     test_payload?: Record<string, unknown>;
-    /** Absent in versions saved before webhook trigger code could use storage. */
-    use_storage?: boolean;
 }
 
 export interface SnapshotTelegramTriggerNode extends SnapshotNodeBase<'TelegramTriggerNode'> {
@@ -189,6 +193,7 @@ export interface SnapshotKnowledgeNode extends SnapshotNodeBase<'KnowledgeNode'>
     rag_id: number | null;
     query: string;
     search_method: GraphSearchMethod | null;
+    continue_on_search_error?: boolean;
     naive_search_config?: SnapshotNaiveSearchConfig | null;
     graph_basic_search_config?: GraphBasicSearchConfig | null;
     graph_local_search_config?: GraphLocalSearchConfig | null;

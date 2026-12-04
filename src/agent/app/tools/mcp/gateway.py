@@ -29,6 +29,7 @@ from app.tools.mcp.client_factory import (
     FastMCPClientFactory,
     http_error_status,
     open_mcp_auth,
+    split_userinfo,
 )
 from app.tools.mcp.schema_sanitizer import (
     MAX_TEXT_CHARS,
@@ -92,6 +93,22 @@ class McpToolGateway:
         description = await self._fetch_description(data)
         self._store_description(cache_key, description, now)
         return copy.deepcopy(description)
+
+    def secret_values(self, data: McpToolData) -> list[str]:
+        """Return the plaintext credentials a connection for ``data`` sends.
+
+        The opened ``auth`` and the password in the transport URL's userinfo, or its
+        user when there is no password (``http://<token>@host``, sent as Basic
+        ``<token>:``), each only when set; the run masks them out of what it publishes.
+
+        Raises:
+            McpToolError: ``data.auth`` cannot be decrypted.
+        """
+        _, user, password = split_userinfo(data.transport)
+        userinfo_secret = password or user
+        return [
+            value for value in (open_mcp_auth(data, self._cryptographer), userinfo_secret) if value
+        ]
 
     def _describe_cache_key(self, data: McpToolData) -> str:
         # Hashed so neither the auth token nor a credential in the URL sits in the key.

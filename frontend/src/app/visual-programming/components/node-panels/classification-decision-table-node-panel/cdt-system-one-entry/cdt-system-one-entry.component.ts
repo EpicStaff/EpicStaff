@@ -148,8 +148,8 @@ export class CdtSystemOneEntryComponent implements OnInit {
         input_map: new FormArray<FormGroup<{ key: FormControl<string | null>; value: FormControl<string | null> }>>([]),
         test_input: new FormArray<FormGroup>([]),
     });
-    /** How a diff tooltip names a config: as the select does, else as "System One config #id" (deleted since). */
-    protected readonly configFormat = linkedEntityFormat('System One config', (id) => {
+    /** How a diff tooltip names a config: as the select does, else as "System One configuration #id" (deleted since). */
+    protected readonly configFormat = linkedEntityFormat('System One configuration', (id) => {
         const config = this.configStorage.configs().find((candidate) => candidate.id === id);
         return config ? this.configLabel(config) : undefined;
     });

@@ -210,6 +210,50 @@
     background-color: var(--color-ghost-btn-active);
 }
 
+// A row with a trailing action: the action sits over the row's end so the row keeps its whole look; nesting a
+// button inside the row button would be invalid HTML.
+.select-dropdown__row-wrap {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+
+    > .select-dropdown__row {
+        flex: 1 1 auto;
+    }
+
+    &--has-action > .select-dropdown__row {
+        // Reserve room so the row's name does not slide under the action button.
+        padding-right: 2.5rem;
+    }
+}
+
+.select-dropdown__row-action {
+    position: absolute;
+    top: 50%;
+    right: 0.375rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transform: translateY(-50%);
+
+    &:is(:hover, :focus-visible) {
+        color: var(--color-text-primary);
+        background: var(--white-alpha-10);
+    }
+
+    &:focus-visible {
+        outline-offset: -2px;
+    }
+}
+
 .select-dropdown__row ::ng-deep app-checkbox input[type='checkbox'] {
     background-color: transparent;
 

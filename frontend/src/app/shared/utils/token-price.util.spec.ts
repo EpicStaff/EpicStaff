@@ -5,48 +5,28 @@ describe('perMillionToPerToken', () => {
         { perMillion: 2.5, expected: 2.5e-6 },
         { perMillion: 10, expected: 1e-5 },
         { perMillion: 0.15, expected: 1.5e-7 },
-    ])('converts $perMillion per 1M to exactly $expected per token', ({ perMillion, expected }) => {
+        // plain division gives 3.2999999999999997e-6
+        { perMillion: 3.3, expected: 3.3e-6 },
+        { perMillion: 0, expected: 0 },
+        { perMillion: null, expected: null },
+        { perMillion: undefined, expected: null },
+    ])('converts $perMillion per 1M to $expected per token', ({ perMillion, expected }) => {
         expect(perMillionToPerToken(perMillion)).toBe(expected);
-    });
-
-    it('hides float noise: typing 3.3 sends exactly 3.3e-6, not 3.2999999999999997e-6', () => {
-        expect(3.3 / 1_000_000).not.toBe(3.3e-6);
-        expect(perMillionToPerToken(3.3)).toBe(3.3e-6);
-    });
-
-    it('keeps an explicit 0 (free model) as 0', () => {
-        expect(perMillionToPerToken(0)).toBe(0);
-    });
-
-    it.each([null, undefined])('maps empty (%s) to null', (empty) => {
-        expect(perMillionToPerToken(empty)).toBeNull();
     });
 });
 
 describe('perTokenToPerMillion', () => {
-    it('shows 2.5e-6 per token as 2.5', () => {
-        expect(perTokenToPerMillion(2.5e-6)).toBe(2.5);
-    });
-
-    it('hides float noise: 3.3e-6 per token shows as 3.3, not 3.3000000000000003', () => {
-        expect(3.3e-6 * 1_000_000).not.toBe(3.3);
-        expect(perTokenToPerMillion(3.3e-6)).toBe(3.3);
-    });
-
-    it('keeps significant digits of a price set outside this UI', () => {
-        expect(perTokenToPerMillion(1.234567891e-7)).toBe(0.1234567891);
-    });
-
-    it('keeps a tiny per-token price instead of rounding it to 0', () => {
-        expect(perTokenToPerMillion(4e-13)).toBe(4e-7);
-    });
-
-    it('keeps an explicit 0 (free model) as 0', () => {
-        expect(perTokenToPerMillion(0)).toBe(0);
-    });
-
-    it.each([null, undefined])('maps empty (%s) to null', (empty) => {
-        expect(perTokenToPerMillion(empty)).toBeNull();
+    it.each([
+        { perToken: 2.5e-6, expected: 2.5 },
+        // plain multiplication gives 3.3000000000000003
+        { perToken: 3.3e-6, expected: 3.3 },
+        { perToken: 1.234567891e-7, expected: 0.1234567891 },
+        { perToken: 4e-13, expected: 4e-7 },
+        { perToken: 0, expected: 0 },
+        { perToken: null, expected: null },
+        { perToken: undefined, expected: null },
+    ])('shows $perToken per token as $expected per 1M', ({ perToken, expected }) => {
+        expect(perTokenToPerMillion(perToken)).toBe(expected);
     });
 });
 

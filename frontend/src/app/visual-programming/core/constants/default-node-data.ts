@@ -42,7 +42,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         tasks: [],
     }),
     [NodeType.PYTHON]: () => ({
-        name: 'Python Code Node',
+        name: 'Python Node',
         code: 'def main():\n    return\n',
         entrypoint: 'main',
     }),
@@ -112,7 +112,6 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
             entrypoint: 'main',
         },
         test_payload: {},
-        use_storage: false,
     }),
     [NodeType.TELEGRAM_TRIGGER]: (): TelegramTriggerNodeModel['data'] => ({
         telegram_bot_api_key_secret_id: null,
@@ -145,6 +144,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         query: '',
         search_method: null,
         search_configs: null,
+        continue_on_search_error: false,
     }),
     [NodeType.KEY_VALUE]: (): KeyValueNodeData => ({
         key_value_table: null,

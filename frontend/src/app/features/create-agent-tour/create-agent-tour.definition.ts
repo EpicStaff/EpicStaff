@@ -61,7 +61,7 @@ export function createCreateAgentTour(): TourDefinition {
             {
                 id: 'add-agent',
                 target: { anchor: CREATE_AGENT_TOUR_ANCHORS.addAgent, side: 'bottom', waitMs: TARGET_WAIT_MS },
-                content: { title: 'Add an agent', body: ['Click Add Agent to start a new one.'] },
+                content: { title: 'Create an agent', body: ['Click Create agent to start a new one.'] },
                 // The click opens the draft; the next step waits for its name field.
                 advance: { kind: 'target-click', timing: 'after-target' },
                 buttons: { next: false },
@@ -81,7 +81,7 @@ export function createCreateAgentTour(): TourDefinition {
                 // Leaving the field only starts the request: the step moves on when the created agent's editor
                 // renders, so a failed create leaves the user here to fix the name and try again.
                 advance: { kind: 'anchor-appears', anchor: CREATE_AGENT_TOUR_ANCHORS.createdAgent },
-                // Clicking Back would blur a typed name, which creates the agent, while the tour went back to Add Agent.
+                // Clicking Back would blur a typed name, which creates the agent, while the tour went back to Create agent.
                 buttons: { next: false, back: false },
                 routeScope: AGENTS_URL,
                 showProgress: true,
@@ -92,7 +92,7 @@ export function createCreateAgentTour(): TourDefinition {
                 target: { anchor: CREATE_AGENT_TOUR_ANCHORS.llmConfig, side: 'left', waitMs: TARGET_WAIT_MS },
                 content: {
                     title: 'Pick a model',
-                    body: ['Choose the LLM this agent thinks with. Changes save automatically.'],
+                    body: ['Choose the AI model this agent thinks with. Changes save automatically.'],
                 },
                 // The agent exists now: the draft Back would point at is gone.
                 buttons: { back: false },

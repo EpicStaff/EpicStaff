@@ -56,6 +56,27 @@ def test_fallback_envelope_becomes_an_llm_fallback_event_with_the_payload_unchan
     ]
 
 
+def test_tool_and_knowledge_search_durations_reach_the_session(forwarder, message_writer):
+    forwarder(
+        StreamEnvelope(
+            type="agent.tool_result",
+            correlation_id="corr-1",
+            payload={"tool_call_id": "call_1", "is_error": False, "duration_ms": 1250},
+        )
+    )
+    forwarder(
+        StreamEnvelope(
+            type="agent.knowledge_search",
+            correlation_id="corr-1",
+            payload={"knowledge_query": "refund policy", "duration_ms": 250},
+        )
+    )
+
+    tool_result, extracted_chunks = message_writer.messages
+    assert (tool_result["event"], tool_result["data"]["duration_ms"]) == ("tool_result", 1250)
+    assert (extracted_chunks["message_type"], extracted_chunks["duration_ms"]) == ("extracted_chunks", 250)
+
+
 def test_fallback_skipped_notice_is_one_message_that_takes_a_step_number(forwarder, message_writer):
     forwarder.forward_fallback_skipped("Fallback LLM was skipped: no API key.")
     forwarder(StreamEnvelope(type="agent.task_start", correlation_id="corr-1", payload={}))

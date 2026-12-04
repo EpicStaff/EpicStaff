@@ -222,6 +222,7 @@ SESSION_CHILD_TABLES: tuple[SessionTreeLink, ...] = (
 SESSION_SET_NULL_COLUMNS: tuple[SessionTreeLink, ...] = (
     SessionTreeLink("tables_keyvaluetableentry", "updated_by_session_id"),
     SessionTreeLink("tables_sessiontrigger", "triggered_by_session_id"),
+    SessionTreeLink("tables_sessiontrigger", "dispatch_root_session_id"),
 )
 
 # Session.SessionStatus values after which nothing runs the session again.

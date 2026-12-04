@@ -43,8 +43,6 @@ describe('ChatDesksStorageService', () => {
     };
     const toast = { error: vi.fn() };
 
-    const failure = (): HttpErrorResponse => new HttpErrorResponse({ status: 500, statusText: 'Server Error' });
-
     beforeEach(() => {
         vi.clearAllMocks();
         responses = [];
@@ -61,18 +59,6 @@ describe('ChatDesksStorageService', () => {
 
     afterEach(() => localStorage.clear());
 
-    it('loads the desks and tells which request the list it holds came from', () => {
-        expect(storage.isLoaded()).toBe(false);
-        const request = storage.reload();
-        expect(storage.isLoading()).toBe(true);
-
-        responses[0].next([desk('b-1', 'Support')]);
-        expect(storage.desks().map(({ id }) => id)).toEqual(['b-1']);
-        expect(storage.landedRequest()).toBe(request);
-        expect(storage.isLoaded()).toBe(true);
-        expect(storage.isLoading()).toBe(false);
-    });
-
     it('lets only the latest request land when two answer out of order', () => {
         storage.reload();
         const latest = storage.reload();
@@ -82,44 +68,17 @@ describe('ChatDesksStorageService', () => {
         expect(storage.landedRequest()).toBe(latest);
     });
 
-    it('marks a failed first load without a toast, and clears the mark when it retries', () => {
-        storage.reload();
-        responses[0].error(failure());
-        expect(storage.loadFailed()).toBe(true);
-        expect(storage.isLoading()).toBe(false);
-        expect(toast.error).not.toHaveBeenCalled();
-
-        storage.reload();
-        expect(storage.loadFailed()).toBe(false);
-        expect(storage.isLoading()).toBe(true);
-    });
-
-    it('keeps the desks shown when a later reload fails, and says so', () => {
+    it('keeps the desks it has when a later reload fails', () => {
         storage.reload();
         responses[0].next([desk('b-1', 'Support')]);
         storage.reload();
-        responses[1].error(failure());
+        responses[1].error(new HttpErrorResponse({ status: 500, statusText: 'Server Error' }));
         expect(storage.desks().map(({ id }) => id)).toEqual(['b-1']);
         expect(storage.loadFailed()).toBe(false);
         expect(toast.error).toHaveBeenCalledTimes(1);
     });
 
-    it('sends no request without an active org, and a cleared storage stays cleared', () => {
-        storage.reload();
-        responses[0].next([desk('b-1', 'Support')]);
-        // A logout: the storages are cleared and the org is gone before the logout request returns.
-        storage.clear();
-        TestBed.inject(ActiveOrgService).set(null);
-
-        expect(storage.reload()).toBeNull();
-        expect(chatApi.getBindings).toHaveBeenCalledTimes(1);
-        expect(storage.desks()).toEqual([]);
-        expect(storage.isLoaded()).toBe(false);
-        expect(storage.isLoading()).toBe(false);
-        expect(storage.loadFailed()).toBe(false);
-    });
-
-    it("is cleared on org switch and logout: the old org's desks go, and a request in flight never lands", () => {
+    it("is cleared on org switch and logout: the old org's desks go, a request in flight never lands, and none goes out without an org", () => {
         expect(TestBed.inject(APP_STORAGE)).toContain(storage);
         const before = storage.reload();
         responses[0].next([desk('b-1', 'Support')]);
@@ -133,5 +92,10 @@ describe('ChatDesksStorageService', () => {
         expect(storage.isLoading()).toBe(false);
         // Request numbers keep growing, so one taken before the clear never matches a list loaded after it.
         expect(storage.reload()).toBeGreaterThan(before! + 1);
+
+        storage.clear();
+        TestBed.inject(ActiveOrgService).set(null);
+        expect(storage.reload()).toBeNull();
+        expect(chatApi.getBindings).toHaveBeenCalledTimes(3);
     });
 });

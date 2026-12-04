@@ -112,7 +112,7 @@ export class ImportReviewDialogComponent {
                             isSingular ? "hasn't" : "haven't"
                         } been opened yet.`,
                         cautionTitle: 'Attention',
-                        caution: 'After import, this code runs in your workspace.',
+                        caution: 'After import, this code runs in your organization.',
                         confirmText: 'Import',
                         cancelText: 'Continue review',
                         type: 'warning',

@@ -1,1 +1,1 @@
-couchbase
+couchbase==4.7.0

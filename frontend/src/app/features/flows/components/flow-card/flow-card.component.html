@@ -1,9 +1,10 @@
 <div
     class="flow-card"
+    data-test="flow-card"
     [class.selected]="isSelected()"
     [class.select-mode]="selectMode()"
     [class.has-subflows]="hasSubflows"
-    [class.is-expanded]="isExpanded()"
+    [class.is-expanded]="isExpanded() && hasSubflows"
     [class.drag-over]="cardDrop.isDragOver()"
     (click)="selectMode() ? onSelectionToggle($event) : onCardClick()"
 >
@@ -80,6 +81,7 @@
                         @if (labelName) {
                             <span
                                 class="label-chip"
+                                data-test="flow-card-label"
                                 [ngStyle]="getLabelChipStyles(labelId)"
                                 [matTooltip]="getLabelFullPath(labelId)"
                                 matTooltipPosition="above"

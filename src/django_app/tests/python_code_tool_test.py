@@ -185,6 +185,27 @@ def test_python_code_tool_copy_service_sanitizes_description():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("use_storage", [True, False])
+def test_python_code_tool_copy_keeps_the_storage_switch(use_storage):
+    from tables.services.copy_services.python_code_tool_copy_service import (
+        PythonCodeToolCopyService,
+    )
+
+    code = PythonCode.objects.create(code="def main(): pass")
+    tool = PythonCodeTool.objects.create(
+        name="StorageTool",
+        description="",
+        variables=[],
+        python_code=code,
+        use_storage=use_storage,
+    )
+
+    copied = PythonCodeToolCopyService().copy(tool)
+
+    assert copied.use_storage is use_storage
+
+
+@pytest.mark.django_db
 def test_python_code_tool_config_serializer_validation():
     # The config's `tool` FK is org-scoped (hybrid): the serializer needs a request
     # in context and the tool must be visible to the active org.

@@ -1,6 +1,7 @@
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
+import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import {
@@ -214,7 +215,7 @@ function buildCdtNodePayload(
             : null,
         pre_input_map: preComp?.input_map ?? tableData.pre_input_map ?? {},
         pre_output_variable_path: preComp?.output_variable_path || tableData.pre_output_variable_path || null,
-        pre_use_storage: tableData.pre_use_storage ?? false,
+        ...storageGrantsToPayload(node.preStorageGrants, 'pre'),
         post_python_code: isPythonCodeBlockSaved(postCodeValue, postSecretIds)
             ? {
                   code: postCodeValue,
@@ -226,7 +227,7 @@ function buildCdtNodePayload(
             : null,
         post_input_map: postComp?.input_map ?? tableData.post_input_map ?? {},
         post_output_variable_path: postComp?.output_variable_path || tableData.post_output_variable_path || null,
-        post_use_storage: tableData.post_use_storage ?? false,
+        ...storageGrantsToPayload(node.postStorageGrants, 'post'),
         prompt_configs: Object.entries(tableData.prompts ?? {}).map(
             ([key, cfg]) =>
                 ({
@@ -243,6 +244,7 @@ function buildCdtNodePayload(
                 }) satisfies CreatePromptConfigRequest
         ),
         default_llm_config: tableData.default_llm_config ?? null,
+        fallback_llm_config: tableData.fallback_llm_config ?? null,
         ...(defaultRef.backendId != null ? { default_next_node_id: defaultRef.backendId } : {}),
         ...(defaultRef.tempId != null ? { default_next_node_temp_id: defaultRef.tempId } : {}),
         ...(errorRef.backendId != null ? { next_error_node_id: errorRef.backendId } : {}),
@@ -382,15 +384,14 @@ export function buildBulkSavePayload(
             metadata: toNodeMetadata(n),
         })),
         python_node_list: nodeItems(nodeDiff.pythonNodes, (n) => {
-            const { use_storage, ...pythonCode } = n.data;
             return {
                 node_name: n.node_name,
                 graph: graphId,
-                python_code: pythonCode,
+                python_code: n.data,
                 input_map: n.input_map || {},
                 output_variable_path: n.output_variable_path || null,
-                use_storage: use_storage ?? false,
                 test_input: n.test_input ?? {},
+                ...storageGrantsToPayload(n.storageGrants),
                 metadata: toNodeMetadata(n),
             };
         }),
@@ -443,6 +444,7 @@ export function buildBulkSavePayload(
             subgraph: n.data.id,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            separate_session: n.separate_session ?? false,
             metadata: toNodeMetadata(n),
         })),
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({
@@ -454,7 +456,7 @@ export function buildBulkSavePayload(
             webhook_trigger_path: '',
             webhook_trigger: n.data.webhook_trigger,
             test_payload: n.data.test_payload ?? {},
-            use_storage: n.data.use_storage ?? false,
+            ...storageGrantsToPayload(n.storageGrants),
             metadata: toNodeMetadata(n),
         })),
         telegram_trigger_node_list: nodeItems(nodeDiff.telegramNodes, (n) => ({
@@ -496,6 +498,7 @@ export function buildBulkSavePayload(
             query: n.data?.query ?? '',
             search_method: n.data?.search_method ?? null,
             search_configs: n.data?.search_configs ?? null,
+            continue_on_search_error: n.data?.continue_on_search_error ?? false,
             metadata: toNodeMetadata(n),
         })),
         key_value_node_list: nodeItems(nodeDiff.keyValueNodes, (n) => ({

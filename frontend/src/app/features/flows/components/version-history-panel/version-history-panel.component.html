@@ -1,4 +1,7 @@
-<div class="dialog-wrapper">
+<div
+    class="dialog-wrapper"
+    data-test="version-history-panel"
+>
     <div class="panel-header">
         <p class="panel-header__title">Version History</p>
         <div class="panel-header__actions">
@@ -45,6 +48,7 @@
         @for (version of versionsList; track version.id) {
             <div
                 class="version-card"
+                data-test="version-history-card"
                 [attr.tabindex]="selectMode() ? null : 0"
                 [attr.role]="selectMode() ? null : 'button'"
                 [attr.aria-pressed]="selectMode() ? null : isCardSelected(version.id)"
@@ -74,6 +78,7 @@
                             class="version-edit-input"
                             maxlength="255"
                             [(ngModel)]="editingValue"
+                            [ngModelOptions]="{ standalone: true }"
                             (click)="$event.stopPropagation()"
                             (keydown)="onEditKeydown($event, version)"
                         />
@@ -96,6 +101,7 @@
                             class="version-edit-input version-edit-input--description"
                             placeholder="Enter description..."
                             [(ngModel)]="editingValue"
+                            [ngModelOptions]="{ standalone: true }"
                             (click)="$event.stopPropagation()"
                             (keydown)="onEditKeydown($event, version)"
                         />
@@ -187,7 +193,7 @@
                                     role="menuitem"
                                     (click)="startEdit(version, 'description')"
                                 >
-                                    Change Description
+                                    Change description
                                 </button>
                                 <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]">
                                     <div
@@ -232,7 +238,7 @@
                 [disabled]="!selectedVersionId()"
                 (click)="restoreSelectedVersion()"
             >
-                Restore This Version
+                Restore this version
             </button>
         }
     </div>

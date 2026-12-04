@@ -3,6 +3,7 @@ back: who may, the escalation ceiling, that a SuperAdmin's suspension binds the 
 and that no other organization's grant is ever reached."""
 
 import pytest
+from ai_models.models import DefaultModels
 from django.db import transaction
 from django.utils import timezone
 from plugins.access.declared_access import package_declared_access_bits
@@ -28,7 +29,6 @@ from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.test import APIClient
-from tables.models import DefaultModels
 
 from tests.plugins_tests.conftest import WEATHER_ACCESS
 from tests.plugins_tests.market_helpers import smtp_relay  # noqa: F401
@@ -218,7 +218,7 @@ def test_nobody_adds_a_plugin_to_a_deactivated_organization(superadmin_in, admin
 
     for client in (superadmin_in(acme), admin_client):
         response = client.post(_url())
-        assert (response.status_code, response.json()["code"]) == (403, "org_membership_required")
+        assert (response.status_code, response.json()["code"]) == (403, "organization_deactivated")
     assert not PluginGrant.objects.exists()
 
 

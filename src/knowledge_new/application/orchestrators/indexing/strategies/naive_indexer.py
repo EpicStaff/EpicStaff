@@ -1,5 +1,6 @@
 from typing import cast
 
+from application.chunking_limits import check_chunking_limits
 from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.ports import AbstractEmbedder
@@ -8,6 +9,8 @@ from common.utils import utcnow
 from domain.enums import DocumentStatusEnum, IndexStatusEnum
 from domain.errors import (
     ChunksNotIndexedError,
+    ContentStorageUnavailableError,
+    DocumentContentMissingError,
     DocumentNotFoundError,
     EmbeddingConfigNotFoundError,
     NoPreviewChunksProducedError,
@@ -26,19 +29,19 @@ from loguru import logger
 
 class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
     async def on_execute(self, command: RunIndex) -> None:
+        # Claim the documents: load them and record them as taken by this run in one
+        # transaction under the RAG row lock, so an edit of their files either waits for
+        # the claim or is refused because of it. Their own statuses change only once
+        # each file is processed.
         async with self.uow:
-            rag = await self._get_rag_under_uow(command.rag_id)
+            rag = await self._get_rag_under_uow(command.rag_id, for_update=True)
             # After the RAG is loaded, so a secret that fails to decrypt fails the RAG.
-            print('BEFORE SECRETS: {}', command.embedding_api_key)
             secrets = open_sealed_secrets(command, self.cryptographer)
-            print('AFTER SECRETS: {}', secrets.embedding_api_key)
-            embedder = await self._get_embedder_under_uow(
-                rag.id, secrets.embedding_api_key, secrets.embedding_extra_headers
-            )
+            embedder = await self._get_embedder_under_uow(rag.id, secrets)
             documents = await self._get_documents_under_uow(rag.id, command.document_ids)
-
-        rag.mark_as_processing(command.document_ids)
-        await self._update_rag(rag)
+            rag.mark_as_processing(command.document_ids)
+            await self.uow.naive_rag_repo.update_rag(rag=rag)
+            await self.uow.commit()
 
         usage = self.state["usage"] = UsageTally()
         for document in documents:
@@ -62,9 +65,18 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._update_document(rag.id, document)
 
             try:
+                # Stored preview chunks skip the chunker, so the stored config is checked
+                # here too. Only the config is checked, not the chunks: a preview cut with
+                # other settings than the stored ones is not caught here.
+                check_chunking_limits(document.config)
                 if not document.preview_chunks or document.has_config_changed():
                     extractor = build_file_text_extractor(document.extension)
-                    text = await extractor.extract(document.content)
+                    try:
+                        content = await self.content_reader.read(document.content_key)
+                    except DocumentContentMissingError as error:
+                        # The reader knows only the key; the user knows the file name.
+                        raise DocumentContentMissingError(documents=f"'{document.name}'") from error
+                    text = await extractor.extract(content)
 
                     chuncker = build_chunker(document.config.chunk_strategy, document.config)
                     preview_chunks = await chuncker.chunk(text)
@@ -86,7 +98,8 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 if not indexed_chunks:
                     raise ChunksNotIndexedError(document_id=document.id, rag_id=rag.id)
 
-            except RepositoryError:
+            # An unreachable storage fails every document alike: the run fails instead.
+            except (RepositoryError, ContentStorageUnavailableError):
                 raise
 
             except Exception as e:
@@ -142,24 +155,30 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._update_rag(rag)
             await self._record_usage(rag.id)
 
-    async def _get_rag_under_uow(self, rag_id: int) -> Rag:
-        rag = await self.uow.naive_rag_repo.get_rag(rag_id=rag_id)
+    async def _get_rag_under_uow(self, rag_id: int, *, for_update: bool = False) -> Rag:
+        rag = await self.uow.naive_rag_repo.get_rag(rag_id=rag_id, for_update=for_update)
         if rag is None:
             raise RagNotFoundError(rag_id=rag_id)
         self.state["rag"] = rag
         return rag
 
-    async def _get_embedder_under_uow(
-        self, rag_id: int, api_key: str, extra_headers: dict[str, str]
-    ) -> AbstractEmbedder:
+    async def _get_embedder_under_uow(self, rag_id: int, command: RunIndex) -> AbstractEmbedder:
         embedding_config = await self.uow.naive_rag_repo.get_embedding_config(rag_id=rag_id)
         if embedding_config is None:
             raise EmbeddingConfigNotFoundError(rag_id=rag_id)
-        embedding_config = embedding_config.model_copy(update={"extra_headers": extra_headers})
+        embedding_config = embedding_config.model_copy(
+            update={
+                "extra_headers": command.embedding_extra_headers,
+                "connection": command.embedding_connection,
+                "parameters": command.embedding_parameters,
+            }
+        )
         self.state["embedding_model"] = qualified_model_name(
             embedding_config.provider, embedding_config.model
         )
-        return build_embedder(embedding_config.provider, api_key, embedding_config)
+        return build_embedder(
+            embedding_config.provider, command.embedding_api_key, embedding_config
+        )
 
     async def _get_documents_under_uow(self, rag_id: int, ids: frozenset[int]) -> list[Document]:
         documents = await self.uow.naive_rag_repo.get_documents(rag_id=rag_id, ids=ids)

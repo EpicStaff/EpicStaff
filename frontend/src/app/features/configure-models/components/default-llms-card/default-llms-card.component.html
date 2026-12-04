@@ -39,7 +39,7 @@
             <app-select
                 [ariaLabelledby]="titleId()"
                 [tooltip]="card().title"
-                [disabled]="!permissionService.can(ResourceCode.LlmConfigs, ActionCode.Update)"
+                [locked]="!permissionService.can(ResourceCode.LlmConfigs, ActionCode.Update)"
                 [placeholder]="card().selectLabel"
                 [items]="selectItems()"
                 [selectedValue]="selectedConfigId()"

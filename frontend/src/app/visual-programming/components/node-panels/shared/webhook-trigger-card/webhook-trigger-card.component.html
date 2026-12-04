@@ -1,0 +1,105 @@
+<app-tooltip
+    [label]="label"
+    [labelId]="labelId"
+    [tooltipText]="help"
+/>
+
+<div
+    class="trigger-card"
+    [class.trigger-card--non-interactive]="fieldNonInteractive()"
+    [class.trigger-card--open]="listOpen()"
+>
+    <!-- Row 1: the trigger field; the dot is projected into its button, so the whole row opens the list. -->
+    <app-diff-field-mark
+        class="trigger-card__select-row"
+        [diffField]="triggerField"
+        [diffFormat]="triggerNameFormat"
+    >
+        <!-- Named by the label above and its own content: "Webhook Trigger", the dot's state, the trigger. A static
+             `formControlName` (the field `triggerField` names) puts `formcontrolname` on it, as on every panel field. -->
+        <app-webhook-trigger-select
+            formControlName="webhook_trigger"
+            [ariaLabelledby]="labelId"
+            [disallowedAuthKinds]="disallowedAuthKinds()"
+            [disallowedTriggerMessage]="disallowedTriggerMessage()"
+            [readonly]="readonly()"
+            [messagesOutside]="true"
+            (triggerResolved)="onTriggerResolved($event)"
+        >
+            @if (trigger()) {
+                <!-- The tooltip repeats the aria-label, so it adds no second description. -->
+                <span
+                    class="trigger-card__status-dot"
+                    data-test="webhook-trigger-status"
+                    role="img"
+                    [class.trigger-card__status-dot--offline]="isOffline()"
+                    [attr.aria-label]="statusLabel()"
+                    [matTooltip]="statusLabel()"
+                ></span>
+            }
+        </app-webhook-trigger-select>
+    </app-diff-field-mark>
+
+    <!-- Row 2: where the trigger is reached, and its Online switch. -->
+    @if (trigger(); as current) {
+        <div class="trigger-card__url-row">
+            @if (url(); as liveUrl) {
+                <!-- One line that scrolls sideways; focusable, so the keyboard can scroll it too. Its slot keeps
+                     the scrollbar out of the row's layout. -->
+                <span class="trigger-card__url-slot">
+                    <span
+                        class="trigger-card__url"
+                        role="group"
+                        aria-label="Webhook URL"
+                        tabindex="0"
+                        >{{ liveUrl }}</span
+                    >
+                </span>
+            } @else {
+                <span class="trigger-card__no-url">{{ noUrlText() }}</span>
+            }
+            <!-- Pinned right of the scrolling URL, centred on its text line. -->
+            <div class="trigger-card__url-actions">
+                @if (url(); as liveUrl) {
+                    <app-copy-button
+                        class="trigger-card__copy"
+                        data-test="webhook-trigger-copy-url-button"
+                        iconSize="0.75rem"
+                        [text]="liveUrl"
+                        [ariaLabel]="copyUrlLabel()"
+                    />
+                }
+                <span
+                    class="trigger-card__divider"
+                    aria-hidden="true"
+                ></span>
+                <!-- Not behind a permission: a viewer sees the state, with why it is disabled. -->
+                <app-webhook-trigger-enabled-switch
+                    [trigger]="current"
+                    [canSwitch]="canSwitch()"
+                    [disabledReason]="flowDisabledReason()"
+                    [offlineConfirmationNote]="sharedTriggerNote"
+                    [showLabel]="false"
+                    [hint]="switchHint"
+                    (switched)="onSwitched($event)"
+                />
+            </div>
+        </div>
+    }
+</div>
+
+<!-- The select's warnings about the picked trigger, drawn here so they do not split the box. -->
+<ng-container *ngTemplateOutlet="selectMessages()" />
+
+<!-- Its own block after the card's: refreshed after the URL row, so the switch it reads has its trigger by then. -->
+@if (trigger()) {
+    @if (switchError(); as message) {
+        <p
+            class="trigger-card__error"
+            role="alert"
+        >
+            {{ message }}
+        </p>
+    }
+}
+<app-missing-reference-note [fields]="triggerFields" />

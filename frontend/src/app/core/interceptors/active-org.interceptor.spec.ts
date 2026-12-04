@@ -16,7 +16,11 @@ describe('activeOrgInterceptor', () => {
     });
 
     /** Sends a request as this user, with the given override, and returns the X-Organization-Id it went out with. */
-    function sentOrgHeader(isSuperadmin: boolean, override: number | null | undefined): string | null {
+    function sentOrgHeader(
+        isSuperadmin: boolean,
+        override: number | null | undefined,
+        url = '/api/flows/'
+    ): string | null {
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(withInterceptors([activeOrgInterceptor])),
@@ -27,9 +31,9 @@ describe('activeOrgInterceptor', () => {
         TestBed.inject(ActiveOrgService).set(ACTIVE_ORG);
         const context = override === undefined ? new HttpContext() : new HttpContext().set(ORG_ID_OVERRIDE, override);
 
-        TestBed.inject(HttpClient).get('/api/flows/', { context }).subscribe();
+        TestBed.inject(HttpClient).get(url, { context }).subscribe();
 
-        const request = TestBed.inject(HttpTestingController).expectOne('/api/flows/');
+        const request = TestBed.inject(HttpTestingController).expectOne(url);
         request.flush([]);
         return request.request.headers.get('X-Organization-Id');
     }
@@ -43,4 +47,12 @@ describe('activeOrgInterceptor', () => {
     ])('sends, for %s', (_case, isSuperadmin, override, expected) => {
         expect(sentOrgHeader(isSuperadmin, override)).toBe(expected);
     });
+
+    // Auth and admin endpoints are cross-org: the org travels as data, never as the header.
+    it.each(['/api/auth/me/', '/api/admin/organizations/', '/api/permissions/me/orgs/'])(
+        'sends no active org to %s',
+        (url) => {
+            expect(sentOrgHeader(false, undefined, url)).toBeNull();
+        }
+    );
 });

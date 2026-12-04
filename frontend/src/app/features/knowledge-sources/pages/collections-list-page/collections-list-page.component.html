@@ -3,14 +3,14 @@
         @if (error()) {
             <app-fetch-error-state
                 class="collections-page__body-loading"
-                title="Failed to load knowledge sources"
+                title="Failed to load knowledge collections"
                 message="Check your connection and try again."
                 (retry)="retryLoad()"
             />
         } @else if (isLoading()) {
             <div class="collections-page__body-loading">
                 <app-spinner
-                    [text]="'Loading knowledge sources...'"
+                    [text]="'Loading knowledge collections...'"
                     [accentColor]="'#6562f5'"
                     [isOverlay]="false"
                 ></app-spinner>
@@ -21,7 +21,9 @@
                 class="collections-page__sidebar"
                 [style.width.px]="sidebarWidth()"
             >
-                <app-collections-list-sidebar [collections]="collections()" />
+                <app-new-collection-drop-zone>
+                    <app-collections-list-sidebar [collections]="collections()" />
+                </app-new-collection-drop-zone>
 
                 <div
                     class="resizable-sidebar-handle"

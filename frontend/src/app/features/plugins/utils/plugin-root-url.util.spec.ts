@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
-import { ORG_SWITCH_URL_RULES } from '@shared/services';
+import { Router } from '@angular/router';
 
+import { OrgSwitchNavigationService } from '../../../core/services/org-switch-navigation.service';
 import { providePluginsExtensions } from '../plugins.providers';
 import { pluginRootUrl } from './plugin-root-url.util';
 
@@ -21,9 +22,17 @@ describe('pluginRootUrl', () => {
         }
     );
 
-    it('is the organization-switch rule the plugin feature registers', () => {
-        TestBed.configureTestingModule({ providers: [providePluginsExtensions()] });
+    it('sends an organization switch on a plugin page to the plugin root', async () => {
+        const navigateByUrl = vi.fn().mockResolvedValue(true);
+        TestBed.configureTestingModule({
+            providers: [
+                providePluginsExtensions(),
+                { provide: Router, useValue: { url: '/plugins/weather/forecast?city=Rome', navigateByUrl } },
+            ],
+        });
 
-        expect(TestBed.inject(ORG_SWITCH_URL_RULES)).toEqual([pluginRootUrl]);
+        TestBed.inject(OrgSwitchNavigationService).reenterAfterOrgSwitch();
+
+        await vi.waitFor(() => expect(navigateByUrl).toHaveBeenLastCalledWith('/plugins/weather'));
     });
 });

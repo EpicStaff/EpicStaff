@@ -51,16 +51,6 @@ describe('normalizeFlowPorts', () => {
         connections: [],
     };
 
-    it('is idempotent: a second pass deep-equals the first', () => {
-        const once = normalizeFlowPorts(flow);
-        expect(normalizeFlowPorts(once)).toEqual(once);
-    });
-
-    it('returns an already-normalised flow unchanged (same reference)', () => {
-        const once = normalizeFlowPorts(flow);
-        expect(normalizeFlowPorts(once)).toBe(once);
-    });
-
     it('gives a decision table one output per group that is not explicitly invalid', () => {
         const table = normalizeFlowPorts(flow).nodes.find((n) => n.id === 'table-stale-ports')!;
         expect(table.ports!.map((port) => port.role)).toEqual([

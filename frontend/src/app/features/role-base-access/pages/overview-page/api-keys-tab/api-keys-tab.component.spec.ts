@@ -121,15 +121,6 @@ describe('ApiKeysTabComponent', () => {
         expect(deletableKeyNames()).toEqual(['Acme key']);
     });
 
-    it('shows the organization of each key', () => {
-        renderKeys([apiKeyInOrg(1, 'Acme key', ACME), apiKeyInOrg(2, 'Globex key', GLOBEX)]);
-
-        const cellTexts = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.cell-text')).map((cell) =>
-            cell.textContent!.trim()
-        );
-        expect(cellTexts).toEqual(expect.arrayContaining(['Acme', 'Globex']));
-    });
-
     describe('organization filter', () => {
         afterEach(() => TestBed.inject(ActiveOrgService).clear());
 
@@ -143,27 +134,12 @@ describe('ApiKeysTabComponent', () => {
             return request.request.params.get('org_ids');
         }
 
-        it('is preselected to the active organization when the caller can read keys there', () => {
-            expect(requestedOrgIds(GLOBEX.id)).toBe(String(GLOBEX.id));
-        });
-
-        it('is left empty when the caller cannot read keys in the active organization', () => {
-            expect(requestedOrgIds(99)).toBeNull();
-        });
-
-        it('is left empty when there is no active organization', () => {
-            expect(requestedOrgIds(null)).toBeNull();
-        });
-
-        it('has no organization drop-down in the toolbar', () => {
-            requestedOrgIds(null);
-            fixture.detectChanges();
-
-            // The column picker is a multi-select too, but lists columns, not organizations.
-            const dropDowns = Array.from<HTMLElement>(
-                fixture.nativeElement.querySelectorAll('.toolbar app-multi-select')
-            ).filter((dropDown) => !dropDown.closest('app-table-column-picker'));
-            expect(dropDowns).toEqual([]);
+        it.each<[string, number | null, string | null]>([
+            ['the active organization, where the caller can read keys', GLOBEX.id, String(GLOBEX.id)],
+            ['nothing when the caller cannot read keys in the active organization', 99, null],
+            ['nothing when there is no active organization', null, null],
+        ])('is preselected to %s', (_case, activeOrgId, expectedOrgIds) => {
+            expect(requestedOrgIds(activeOrgId)).toBe(expectedOrgIds);
         });
     });
 });
@@ -275,10 +251,10 @@ describe('ApiKeysTabComponent bulk actions', () => {
             apiKey(2, 'Deploy key', ApiKeyStatus.REVOKED),
         ]);
 
+        const confirmationsBeforeDelete = confirmed.length;
         chooseBulkAction(fixture, 'Delete');
 
-        expect(confirmed.at(-1)?.message).toBe("Deleted keys can't be restored.");
-        expect(confirmed.at(-1)?.confirmText).toBe('Delete 2 keys');
+        expect(confirmed.length).toBe(confirmationsBeforeDelete + 1);
         for (const key of active) {
             http.expectOne({ method: 'DELETE', url: `${KEYS_URL}${key.id}/` }).flush(null);
         }

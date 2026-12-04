@@ -1,5 +1,15 @@
 import { NgClass } from '@angular/common';
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, input, Output } from '@angular/core';
+import {
+    AfterViewInit,
+    ChangeDetectionStrategy,
+    Component,
+    ElementRef,
+    EventEmitter,
+    inject,
+    Input,
+    input,
+    Output,
+} from '@angular/core';
 
 @Component({
     selector: 'app-tab-button',
@@ -8,12 +18,23 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, input, Output 
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [NgClass],
 })
-export class TabButtonComponent {
+export class TabButtonComponent implements AfterViewInit {
     @Input() mod: 'sm' | 'md' = 'md';
     @Input() active: boolean = false;
     @Input() disabled: boolean = false;
     readonly describedBy = input<string | null>(null);
+    readonly autofocus = input<boolean>(false);
     @Output() action = new EventEmitter<Event>();
+
+    private readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
+
+    ngAfterViewInit(): void {
+        if (this.autofocus() && !this.disabled) {
+            queueMicrotask(() => {
+                this.hostElement.nativeElement.querySelector<HTMLButtonElement>('button')?.focus();
+            });
+        }
+    }
 
     onAction(event: Event) {
         if (!this.disabled) {

@@ -5,9 +5,9 @@
             <div class="form-group">
                 <app-knowledge-selector
                     formControlName="knowledge_collection"
-                    label="Select Knowledge Source"
-                    tooltipText="Choose a knowledge source to provide additional context and information for this agent."
-                    placeholder="Select Knowledge Source"
+                    label="Knowledge collection"
+                    tooltipText="Choose a knowledge collection to provide additional context and information for this agent."
+                    placeholder="Select knowledge collection"
                     [collections]="allKnowledgeSources()"
                     [loading]="loadingKnowledgeSources()"
                 />
@@ -36,20 +36,22 @@
                     ></span>
                     <span>Loading token limits…</span>
                 </div>
-            } @else if (tokenLimitsError()) {
+            } @else if (tokenLimitsError(); as tokenError) {
                 <div class="metadata-status metadata-status--error">
                     <app-svg-icon
                         icon="warning"
                         size="1.1rem"
                     />
-                    <span>{{ tokenLimitsError() }}</span>
-                    <button
-                        type="button"
-                        class="metadata-status__retry"
-                        (click)="retryMetadataFetch()"
-                    >
-                        Retry
-                    </button>
+                    <span>{{ tokenError.message }}</span>
+                    @if (tokenError.canRetry) {
+                        <button
+                            type="button"
+                            class="metadata-status__retry"
+                            (click)="retryMetadataFetch()"
+                        >
+                            Retry
+                        </button>
+                    }
                 </div>
             }
 
@@ -343,7 +345,6 @@
                                             formControlName="dynamic_community_selection"
                                             label="Dynamic Community Selection"
                                             tooltipText="Enable dynamic selection of community reports per query."
-                                            [disabled]="displayValuesOnly()"
                                         />
                                     </div>
                                 </div>
@@ -513,7 +514,6 @@
                                                         formControlName="dynamic_search_keep_parent"
                                                         label="Keep Parent Community"
                                                         tooltipText="Keep parent community in the selection."
-                                                        [disabled]="displayValuesOnly()"
                                                     />
                                                 </div>
                                                 <div class="form-group">
@@ -521,7 +521,6 @@
                                                         formControlName="dynamic_search_use_summary"
                                                         label="Use Community Summary"
                                                         tooltipText="Use community summary instead of full context."
-                                                        [disabled]="displayValuesOnly()"
                                                     />
                                                 </div>
                                             </div>

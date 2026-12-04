@@ -65,6 +65,7 @@ def _create(**fields):
     ("call", "field_fragment", "reason_fragment"),
     [
         (_create(name="Org Admin"), "name", None),
+        (_create(name="editor"), "name", None),
         (lambda validator: validator.validate_update({"name": "Viewer"}), "name", None),
         (_create(name="   "), "name", None),
         (lambda validator: validator.validate_create({"name": "X"}), "org_id", None),
@@ -89,7 +90,7 @@ def _create(**fields):
         (_create(permissions=[{"resource_type": "organizations", "actions": ["create"]}]), None, "platform"),
     ],
     ids=[
-        "reserved-name", "reserved-name-on-update", "blank-name", "no-org", "inapplicable-action",
+        "reserved-name", "reserved-display-name", "reserved-name-on-update", "blank-name", "no-org", "inapplicable-action",
         "unknown-resource", "duplicate-resource", "duplicate-resource-on-update", "platform-action",
     ],
 )

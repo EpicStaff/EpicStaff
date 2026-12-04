@@ -1,0 +1,38 @@
+// Inline, so a host can put it in a row (the card's header buttons) or a column (a node panel) as it is.
+:host {
+    display: inline-flex;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+
+.enabled-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    &__label {
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-ks-transparent-text-60);
+        white-space: nowrap;
+    }
+
+    &__tooltip-host {
+        display: inline-flex;
+        flex-shrink: 0;
+        // The shared off track blends into the trigger card's and the node panel's surface (only the knob shows).
+        --color-ks-toggle-track: var(--fog-alpha-20);
+
+        // An inline toggle sits on the text baseline and leaves a gap under it, which
+        // pushes the switch above the centre of the row and its label.
+        app-toggle-switch {
+            display: flex;
+            flex-shrink: 0;
+        }
+
+        &--disabled {
+            cursor: not-allowed;
+        }
+    }
+}

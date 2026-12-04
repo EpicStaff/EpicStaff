@@ -1,7 +1,7 @@
 <div class="toolbar">
     <div class="toolbar-actions">
         <app-search
-            placeholder="Search by key name..."
+            placeholder="Search by API key name..."
             [width]="'260px'"
             [(searchTerm)]="searchTerm"
         />
@@ -54,7 +54,7 @@
                     type="button"
                     class="settings-dropdown-item"
                     role="menuitem"
-                    matTooltip="Revoke selected keys"
+                    matTooltip="Revoke selected API keys"
                     (click)="onBulkRevoke()"
                 >
                     Revoke
@@ -63,7 +63,7 @@
                     type="button"
                     class="settings-dropdown-item"
                     role="menuitem"
-                    matTooltip="Delete selected keys"
+                    matTooltip="Delete selected API keys"
                     (click)="onBulkDelete()"
                 >
                     Delete
@@ -196,13 +196,13 @@
             @if (canRevokeRow(row)) {
                 <app-stop-button
                     variant="pause"
-                    tooltip="Revoke key"
+                    tooltip="Revoke API key"
                     (triggered)="onRevokeKey(row)"
                 />
             }
             @if (canRetireRow(row)) {
                 <app-delete-button
-                    tooltip="Delete key"
+                    tooltip="Delete API key"
                     [variant]="row['status'] === ApiKeyStatus.ACTIVE ? 'danger' : 'default'"
                     (triggered)="onDeleteKey(row)"
                 />
@@ -219,5 +219,5 @@
         }
     </div>
 
-    <span tableNoResults>No keys match the current filters.</span>
+    <span tableNoResults>No API keys match the current filters.</span>
 </app-table>

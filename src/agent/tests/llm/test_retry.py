@@ -10,7 +10,7 @@ import asyncio
 import httpx
 import litellm
 import pytest
-from app.llm.retry import RetryPolicy, _resolve_present_exception_classes
+from app.llm.retry import RetryPolicy
 
 
 def _litellm_error(exception_type: type[Exception]) -> Exception:
@@ -117,11 +117,3 @@ async def test_retry_after_header_overrides_backoff(slept, retry_after, expected
 
     assert await policy.aretry(call) == "ok"
     assert slept == pytest.approx(expected)
-
-
-def test_missing_fallback_trigger_class_is_skipped_not_widened_to_api_error(monkeypatch):
-    monkeypatch.delattr(litellm, "BadGatewayError")
-
-    resolved = _resolve_present_exception_classes(("RateLimitError", "BadGatewayError"))
-
-    assert resolved == (litellm.RateLimitError,)

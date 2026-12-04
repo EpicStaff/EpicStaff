@@ -14,7 +14,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from rbac.models.enums import Permission, ResourceType
-from tables.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.knowledge_models import (
     BaseRagType,
     DocumentContent,
@@ -24,6 +24,7 @@ from tables.models.knowledge_models import (
 )
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
+from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
 
@@ -85,7 +86,7 @@ def embedder_config_1(embedding_model_1, default_org):
         custom_name="embedder-1",
         defaults={
             "model": embedding_model_1,
-            "task_type": "retrieval_document",
+            "parameters": {"task_type": "retrieval_document"},
             "org": default_org,
         },
     )
@@ -99,7 +100,7 @@ def embedder_config_2(embedding_model_2, default_org):
         custom_name="embedder-2",
         defaults={
             "model": embedding_model_2,
-            "task_type": "retrieval_document",
+            "parameters": {"task_type": "retrieval_document"},
             "org": default_org,
         },
     )
@@ -151,7 +152,7 @@ def empty_collection(default_org):
 @pytest.fixture
 def test_document(test_collection):
     """Create a test document in the test collection."""
-    content = DocumentContent.objects.create(content=b"Test document content")
+    content = stored_document_content(b"Test document content")
     return DocumentMetadata.objects.create(
         source_collection=test_collection,
         document_content=content,
@@ -183,7 +184,7 @@ def beta_collection(beta, openai_provider_fixture, llm_model_1, embedding_model_
     beta_embedder = EmbeddingConfig.objects.create(
         custom_name="beta-embedder",
         model=embedding_model_1,
-        task_type="retrieval_document",
+        parameters={"task_type": "retrieval_document"},
         org=beta,
     )
     beta_llm = LLMConfig.objects.create(

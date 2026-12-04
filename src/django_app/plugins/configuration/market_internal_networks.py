@@ -4,7 +4,7 @@
 EpicStaff fetches markets from public internet addresses only, so a market address a SuperAdmin
 types can never make it probe the network it runs in. With the switch on, a SuperAdmin may mark
 a market source as on the internal network, and every address of such a source must fall inside
-one of the networks listed; the list is required with the switch on (plugins.E015), so there is
+one of the networks listed; the list is required with the switch on (plugins.E016), so there is
 no "any private address" mode. Both come from the environment alone, so no SuperAdmin can widen
 them.
 """
@@ -61,7 +61,7 @@ def internal_network_problem(entry: str) -> str | None:
 def market_internal_networks() -> tuple[Network, ...]:
     """The networks in PLUGINS_MARKET_INTERNAL_NETWORKS, read on every call.
 
-    An entry the plugins.E015 start-up check refuses is left out rather than trusted, and an
+    An entry the plugins.E016 start-up check refuses is left out rather than trusted, and an
     empty list allows no address at all.
     """
     entries = internal_network_entries(settings.PLUGINS_MARKET_INTERNAL_NETWORKS)

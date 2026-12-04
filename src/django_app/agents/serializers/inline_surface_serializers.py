@@ -37,7 +37,7 @@ from agents.validators.surface_validator import SurfaceValidator
 class InlineSurfacePythonToolReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = InlineSurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
 
 
 class InlineSurfaceMcpToolReadSerializer(serializers.ModelSerializer):
@@ -192,7 +192,7 @@ class InlineSurfaceWriteSerializer(serializers.Serializer):
 class AgentInlineSurfacePythonToolReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = AgentInlineSurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
 
 
 class AgentInlineSurfaceMcpToolReadSerializer(serializers.ModelSerializer):

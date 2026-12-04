@@ -52,26 +52,36 @@ describe('mapEdgesToConnections persisted waypoints', () => {
         ]);
     });
 
-    it.each([
-        ['NaN', { x: NaN, y: 1 }],
-        ['Infinity', { x: 1, y: Infinity }],
-        ['a string coordinate', { x: '1', y: 1 }],
-        ['a missing coordinate', { x: 1 }],
-        ['null', null],
-        ['a number', 7],
-    ])('rejects the whole list when one entry is %s', (_label, invalidEntry) => {
-        const connection = mapWithMetadata({ waypoints: [{ x: 1, y: 1 }, invalidEntry, { x: 2, y: 2 }] });
-
-        expect(connection.waypoints).toBeUndefined();
-        expect(connection.userAdjustedWaypoints).toBeUndefined();
-    });
-
-    it.each([
-        ['a non-array', { x: 1, y: 1 }],
-        ['an empty array', []],
-        ['missing', undefined],
-    ])('yields no waypoints when the value is %s', (_label, value) => {
-        const connection = mapWithMetadata({ waypoints: value });
+    it.each<[string, unknown]>([
+        [
+            'a list with a NaN coordinate',
+            [
+                { x: 1, y: 1 },
+                { x: NaN, y: 1 },
+            ],
+        ],
+        [
+            'a list with an infinite coordinate',
+            [
+                { x: 1, y: 1 },
+                { x: 1, y: Infinity },
+            ],
+        ],
+        [
+            'a list with a string coordinate',
+            [
+                { x: 1, y: 1 },
+                { x: '1', y: 1 },
+            ],
+        ],
+        ['a list with a missing coordinate', [{ x: 1, y: 1 }, { x: 1 }]],
+        ['a list with a null entry', [{ x: 1, y: 1 }, null]],
+        ['a list with a number entry', [{ x: 1, y: 1 }, 7]],
+        ['a value that is not a list', { x: 1, y: 1 }],
+        ['an empty list', []],
+        ['no value', undefined],
+    ])('restores no waypoints from %s', (_label, waypoints) => {
+        const connection = mapWithMetadata({ waypoints });
 
         expect(connection.waypoints).toBeUndefined();
         expect(connection.userAdjustedWaypoints).toBeUndefined();

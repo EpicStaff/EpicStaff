@@ -97,6 +97,21 @@ class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
     default_code = "flow_with_trigger_nodes_requires_use_permission"
 
 
+class BuiltInToolCopyRequiresVenvCreateError(CustomAPIExeption):
+    """Raised when a caller who may not create venvs would copy a built-in tool with libraries.
+
+    The copy is a custom tool, so it no longer runs in the built-in tools' venv: copying
+    creates a venv with the tool's libraries in the caller's organization.
+    """
+
+    status_code = 403
+    default_detail = (
+        "Copying this built-in tool creates a venv for its libraries, which requires the "
+        "Create permission on venvs."
+    )
+    default_code = "built_in_tool_copy_requires_venv_create_permission"
+
+
 class CodeWithSecretsRequiresSecretsUsePermissionError(CustomAPIExeption):
     """Raised when a caller without USE on secrets would copy or restore code that reads secrets.
 
@@ -227,6 +242,31 @@ class RestoreConflictError(CustomAPIExeption):
     default_detail = "Something else just took this item's name. Try the restore again."
 
 
+class TwilioUnavailableError(CustomAPIExeption):
+    """Twilio gave no usable answer, so a phone number is unproven and nothing is changed.
+
+    A 503, not a field error: an outage or a rate limit is nothing the user's input can fix.
+    """
+
+    status_code = 503
+    default_code = "twilio_unavailable"
+
+
+class RestoreNeedsTwilioAuthTokenError(CustomAPIExeption):
+    """A voice channel's restore can't check its phone number: the Twilio auth token is unreadable.
+
+    409 like the other restore refusals: nothing is restored, and the number is kept so
+    a restore after the token's own restore can still prove it.
+    """
+
+    status_code = 409
+    default_code = "restore_needs_twilio_auth_token"
+    default_detail = (
+        "The channel's Twilio auth token can't be read, so its phone number can't be checked. "
+        "If the token is in the recycle bin, restore it first."
+    )
+
+
 class CrossOrgCascadeError(CustomAPIExeption):
     """A delete would change a row of another organization than the one it started in.
 
@@ -270,19 +310,6 @@ class TelegramRegistrationPreconditionError(RegisterTelegramTriggerError):
     Its detail is always a fixed or validator message, never a secret value,
     so it is safe to log -- unlike other `RegisterTelegramTriggerError`s.
     """
-
-
-class TelegramTunnelUnavailableError(CustomAPIExeption):
-    """Raised when an explicit registration cannot get the trigger's tunnel URL.
-
-    The detail is fixed on purpose: the underlying error text is not safe to show.
-    """
-
-    status_code = 503
-    default_detail = (
-        "The webhook tunnel is not available yet. Check the trigger's tunnel and try again."
-    )
-    default_code = "telegram_tunnel_unavailable"
 
 
 class TelegramBotKeyNotConfiguredError(CustomAPIExeption):
@@ -441,6 +468,38 @@ class DocumentNotFoundException(DocumentUploadException):
     def __init__(self, document_id):
         self.document_id = document_id
         super().__init__(f"Document with id {document_id} not found")
+
+
+class DocumentContentMissingException(CustomAPIExeption):
+    """A document's content is gone from object storage although its database row remains.
+
+    404 rather than 500: the row points at an object someone removed (a cleaned bucket, a
+    database restored without its bucket), which no retry fixes.
+    """
+
+    status_code = 404
+    default_detail = "The content of this document is missing from storage."
+    default_code = "document_content_missing"
+
+
+class DocumentNotEditableException(CustomAPIExeption):
+    """The document's type or the new text cannot be saved as an edit."""
+
+    status_code = 400
+    default_code = "document_not_editable"
+
+
+class DocumentIndexingInProgressException(CustomAPIExeption):
+    """A document the edit would reach is being indexed."""
+
+    status_code = 409
+    default_code = "document_indexing_in_progress"
+
+    def __init__(self, collection_names: list[str]):
+        super().__init__(
+            "The document is being indexed in these collections: "
+            f"{', '.join(collection_names)}. Try again once indexing finishes."
+        )
 
 
 class InvalidCollectionIdException(DocumentUploadException):
@@ -663,10 +722,18 @@ class BulkSaveValidationError(CustomAPIExeption):
         super().__init__(str(errors))
 
 
+class RagIndexNotReadyException(RagException):
+    """Base for a RAG that exists but whose index has not finished building."""
+
+    status_code = 409
+    default_code = "rag_index_not_ready"
+
+
 class NoGraphRagForCollectionException(RagException):
     """Raised when a collection has no GraphRag configuration at all."""
 
     status_code = 404
+    default_code = "graph_rag_not_found"
 
     def __init__(self, collection_id):
         self.collection_id = collection_id
@@ -676,16 +743,49 @@ class NoGraphRagForCollectionException(RagException):
         )
 
 
-class GraphRagIndexNotReadyException(RagException):
+class GraphRagIndexNotReadyException(RagIndexNotReadyException):
     """Raised when GraphRag exists but its index has not finished building."""
-
-    status_code = 409
 
     def __init__(self, collection_id):
         self.collection_id = collection_id
         super().__init__(
             f"GraphRAG index for collection {collection_id} not ready. "
             f"Run indexing and wait for rag_status='completed'."
+        )
+
+
+class GraphRagLlmNotConfiguredException(RagException):
+    """Raised when GraphRag has no LLM config, e.g. after its LLM config was deleted."""
+
+    status_code = 409
+    default_code = "graph_rag_llm_not_configured"
+
+    def __init__(self, collection_id):
+        self.collection_id = collection_id
+        super().__init__(f"GraphRag for collection {collection_id} has no LLM config.")
+
+
+class GraphRagEmbedderNotConfiguredException(RagException):
+    """Raised when GraphRag has no embedder config, e.g. after its embedder was deleted."""
+
+    status_code = 409
+    default_code = "graph_rag_embedder_not_configured"
+
+    def __init__(self, collection_id):
+        self.collection_id = collection_id
+        super().__init__(f"GraphRag for collection {collection_id} has no embedder config.")
+
+
+class GraphRagLlmAndEmbedderNotConfiguredException(RagException):
+    """Raised when GraphRag has neither an LLM nor an embedder config."""
+
+    status_code = 409
+    default_code = "graph_rag_llm_and_embedder_not_configured"
+
+    def __init__(self, collection_id):
+        self.collection_id = collection_id
+        super().__init__(
+            f"GraphRag for collection {collection_id} has no LLM config and no embedder config."
         )
 
 
@@ -706,6 +806,7 @@ class NoNaiveRagForCollectionException(RagException):
     """Raised when a collection has no NaiveRag configuration at all."""
 
     status_code = 404
+    default_code = "naive_rag_not_found"
 
     def __init__(self, collection_id):
         self.collection_id = collection_id
@@ -715,10 +816,8 @@ class NoNaiveRagForCollectionException(RagException):
         )
 
 
-class NaiveRagIndexNotReadyException(RagException):
+class NaiveRagIndexNotReadyException(RagIndexNotReadyException):
     """Raised when NaiveRag exists but its index has not finished building."""
-
-    status_code = 409
 
     def __init__(self, collection_id):
         self.collection_id = collection_id
@@ -729,11 +828,12 @@ class NaiveRagIndexNotReadyException(RagException):
 
 
 class LLMConfigMissingError(CustomAPIExeption):
-    """Raised when FlowAssistant.llm_config is None."""
+    """Raised when the Flow Assistant has no LLM config and its org has no default agent LLM."""
 
     status_code = 400
     default_detail = (
-        "No LLM config is set for this flow assistant. Please configure one in the settings panel."
+        "No LLM is set for the Flow Assistant. Choose one in the assistant settings, "
+        "or set a default agent LLM in Settings → AI Models."
     )
     default_code = "flow_assistant_llm_config_missing"
 
@@ -768,21 +868,49 @@ class ConfigProviderMissingError(CustomAPIExeption):
         )
 
 
-class UnsupportedReasoningEffortError(CustomAPIExeption):
-    """Raised when an LLM config's reasoning effort is one its model cannot take.
+class ConfigNeedsReviewError(CustomAPIExeption):
+    """Raised when a run would send a config's stored settings that its model does not accept.
 
-    The response carries `errors=[{"field", "value", "reason"}]` for the client to mark
-    the field. Deliberately not a ValidationError: DRF's Serializer.run_validation
-    re-raises a ValidationError from validate() as a new one, which drops `errors`.
+    A catalog update can lower a model's limit, drop a choice or drop a setting under a
+    config that stored it. The run refuses instead of sending something other than what
+    the user set. One class for both kinds: only the label in the message differs.
     """
 
     status_code = 400
-    default_detail = "The reasoning effort is not supported."
-    default_code = "unsupported_reasoning_effort"
+    default_detail = "The config's settings need review before it can run."
+    default_code = "config_needs_review"
 
-    def __init__(self, reasoning_effort: str, reason: str):
-        self.errors = [{"field": "reasoning_effort", "value": reasoning_effort, "reason": reason}]
-        super().__init__(detail=reason)
+    def __init__(self, config_kind: str, config_name: str, problems: list[str]):
+        self.config_kind = config_kind
+        self.config_name = config_name
+        self.problems = problems
+        super().__init__(
+            f"{config_kind} config '{config_name}' has settings its model does not accept: "
+            # A problem line may end with its own period.
+            f"{'; '.join(problem.rstrip('.') for problem in problems)}. "
+            "Edit the config in Settings → AI Models and try again.",
+            code=self.default_code,
+        )
+
+
+class ConfigValidationError(CustomAPIExeption):
+    """Raised when a model config's `parameters` or `connection` break the model catalog.
+
+    `detail` holds the field errors a ValidationError would, so the response `message`
+    reads the same; `errors=[{"field", "value", "reason"}]` names each field by its dotted
+    path (`parameters.temperature`) for the client to mark it, without the value of a
+    secret connection field. Deliberately not a ValidationError: DRF's
+    Serializer.run_validation re-raises a ValidationError from validate() as a new one,
+    which drops `errors`.
+    """
+
+    status_code = 400
+    default_detail = "The config's settings are not valid for its model."
+    default_code = "invalid"
+
+    def __init__(self, detail: dict, errors: list[dict]):
+        self.errors = errors
+        super().__init__(detail=detail)
 
 
 class ToolExecutionError(CustomAPIExeption):
@@ -885,6 +1013,16 @@ class CdtExplainUpstreamError(CustomAPIExeption):
     status_code = 502
     default_detail = "The explanation could not be generated. Please try again."
     default_code = "cdt_explain_upstream_failed"
+
+
+class CdtExplainTimedOutError(CustomAPIExeption):
+    """Raised when every batch of the explain request was cut off by the request deadline."""
+
+    status_code = 504
+    default_detail = (
+        "The model did not answer in time. Explain fewer steps or choose a faster model."
+    )
+    default_code = "cdt_explain_timed_out"
 
 
 class InUseRestrictedError(CustomAPIExeption):
@@ -1014,6 +1152,17 @@ class StorageUnavailable(CustomAPIExeption):
     def __init__(self):
         super().__init__()
         self.headers = {"Retry-After": str(self.RETRY_AFTER_SECONDS)}
+
+
+class OrganizationStoragePurgeError(CustomAPIExeption):
+    """An organization delete was refused because its stored files could not all be deleted."""
+
+    status_code = 503
+    default_detail = (
+        "The organization's files could not be deleted from storage, so the organization "
+        "was not deleted. Please retry later."
+    )
+    default_code = "organization_storage_not_purged"
 
 
 class KeyValueEntryKeyInvalidError(CustomAPIExeption):
@@ -1199,3 +1348,24 @@ class ImportArchiveRejectedError(CustomAPIExeption):
         super().__init__(detail=message)
         # The error envelope reads the code from default_code.
         self.default_code = code
+
+
+class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
+    """A tool update would leave some of its surface connections unable to run.
+
+    409: the update is valid, but it makes a setting required that those connections
+    don't set. The response lists them under `broken_connections`; sending the update
+    again with `?confirm_broken_connections=true` saves it anyway.
+    """
+
+    status_code = 409
+    default_code = "tool_update_breaks_connections"
+    default_detail = (
+        "This change makes a setting required that some agents' connections of this tool "
+        "don't set, so they would fail to run. Set it in those connections, or confirm "
+        "to save anyway."
+    )
+
+    def __init__(self, broken_connections: list[dict]):
+        super().__init__()
+        self.extra_response_data = {"broken_connections": broken_connections}

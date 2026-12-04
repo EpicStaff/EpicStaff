@@ -9,9 +9,21 @@ export interface SurfaceSaveError {
 
 export type PermTriState = 'allow' | 'unset' | 'deny';
 
+/**
+ * One connection of a python tool to a surface. A surface may connect one tool several times,
+ * each with its own name, description and settings; a denied tool has none of them.
+ */
 export interface SurfacePythonTool {
+    /** Absent on a connection that is not saved yet. */
+    id?: number;
     python_tool: number;
     mode: ToolMode;
+    /** The name the agent sees; empty means the tool's own. */
+    name?: string;
+    /** The description the agent sees; empty means the tool's own. */
+    description?: string;
+    /** Values of the tool's user-set variables; a string value may hold `epicstaff_secret(<name>)` markers. */
+    settings?: Record<string, unknown>;
 }
 
 export interface SurfaceMcpTool {

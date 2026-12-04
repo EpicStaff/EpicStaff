@@ -1,0 +1,75 @@
+<div class="issues-panel">
+    <div class="issues-panel__header">
+        <app-svg-icon
+            class="issues-panel__header-icon"
+            icon="exclamation-circle"
+            size="16px"
+        />
+        <h2 class="issues-panel__heading">{{ headingText() }}</h2>
+        <app-icon-button
+            icon="x"
+            ariaLabel="Close issues"
+            size="2rem"
+            tooltip="Close"
+            (onClick)="onClose()"
+        />
+    </div>
+
+    <ul class="issues-panel__list">
+        @for (issue of issues(); track issue.id) {
+            <li
+                class="issues-panel__item"
+                [class.issues-panel__item--error]="issue.type === 'error'"
+                [class.issues-panel__item--warning]="issue.type === 'warning'"
+                [class.issues-panel__item--info]="issue.type === 'info'"
+                [attr.data-issue-id]="issue.id"
+            >
+                @if (issue.path) {
+                    <button
+                        type="button"
+                        class="issues-panel__card issues-panel__card--interactive"
+                        [attr.aria-label]="'Go to ' + issue.title"
+                        (click)="onScrollTo(issue)"
+                    >
+                        <ng-container
+                            [ngTemplateOutlet]="cardContent"
+                            [ngTemplateOutletContext]="{ $implicit: issue }"
+                        />
+                        <app-svg-icon
+                            class="issues-panel__chevron"
+                            icon="arrow-right"
+                            size="1.25rem"
+                        />
+                    </button>
+                } @else {
+                    <div class="issues-panel__card">
+                        <ng-container
+                            [ngTemplateOutlet]="cardContent"
+                            [ngTemplateOutletContext]="{ $implicit: issue }"
+                        />
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+</div>
+
+<ng-template
+    #cardContent
+    let-issue
+>
+    <app-svg-icon
+        class="issues-panel__icon"
+        [icon]="iconFor(issue.type)"
+        size="14px"
+    />
+    <div class="issues-panel__body">
+        @if (issue.label) {
+            <div class="issues-panel__label">{{ issue.label }}</div>
+        }
+        <div class="issues-panel__title">{{ issue.title }}</div>
+        @if (issue.message) {
+            <div class="issues-panel__message">{{ issue.message }}</div>
+        }
+    </div>
+</ng-template>

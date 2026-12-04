@@ -1,8 +1,8 @@
 from rbac.access.principals import is_pinned_org_principal
-from rest_framework.throttling import SimpleRateThrottle
+from utils.throttling import FixedWindowRateThrottle
 
 
-class NotifyEmailThrottle(SimpleRateThrottle):
+class NotifyEmailThrottle(FixedWindowRateThrottle):
     """
     Throttle for POST /api/notify/email/ (NotifyEmailView, driven by
     notification_tool / channel='email').
@@ -35,7 +35,7 @@ class NotifyEmailThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
-class TransferJobCreateThrottle(SimpleRateThrottle):
+class TransferJobCreateThrottle(FixedWindowRateThrottle):
     """
     Throttle for starting transfer jobs, one bucket for all of them: every export
     job (each `POST .../export-jobs/` and `POST /api/graphs/{id}/partial-export-jobs/`)

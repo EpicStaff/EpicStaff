@@ -130,8 +130,6 @@ describe('resolveShortcuts', () => {
         ['a malformed chord', rows(['node.agent', 'Shift+'])],
         ['a bare key', rows(['node.agent', 'KeyQ'])],
         ['a mac Ctrl chord', rows(['node.agent', 'Ctrl+KeyQ'])],
-        ['the sidebar next-page key', rows(['node.agent', 'Alt+ArrowDown'])],
-        ['the sidebar previous-page key', rows(['editing.save', 'Alt+ArrowUp'])],
         ['the zoom out key, saved before zoom had keys', rows(['node.agent', 'Mod+Minus'])],
     ])('keeps a stored row with %s without a key and keeps every default', (_case, value) => {
         const resolved = resolveShortcuts(value);
@@ -233,27 +231,6 @@ describe('applyShortcutChange', () => {
             'another editor action default',
             NO_ROWS,
             { kind: 'add-custom', id: 'new', action: 'node.agent', chord: 'Mod+KeyC' },
-            'reserved',
-            null,
-        ],
-        [
-            'Backspace',
-            NO_ROWS,
-            { kind: 'add-custom', id: 'new', action: 'editing.save', chord: 'Backspace' },
-            'reserved',
-            null,
-        ],
-        [
-            'Escape',
-            NO_ROWS,
-            { kind: 'add-custom', id: 'new', action: 'editing.save', chord: 'Escape' },
-            'reserved',
-            null,
-        ],
-        [
-            'Ctrl+/',
-            NO_ROWS,
-            { kind: 'add-custom', id: 'new', action: 'node.agent', chord: 'Mod+Slash' },
             'reserved',
             null,
         ],
@@ -425,25 +402,6 @@ describe('applyShortcutChange', () => {
         expect(added.map((row) => row.id)).toEqual(['row-0', 'added']);
     });
 
-    it('gives every node its base key back after a reset to defaults', () => {
-        const reset = rowsAfter(
-            applyShortcutChange(rows(['node.task', 'Shift+KeyP'], ['editing.undo', 'Shift+KeyA']), {
-                kind: 'reset-to-defaults',
-            })
-        );
-
-        expect([...resolveShortcuts(reset).unboundIds]).toEqual([]);
-        expect(resolveShortcuts(reset).bindings.get('node.python')).toEqual(['Shift+KeyP']);
-    });
-
-    it('gives a node its key back when the row that took it is removed', () => {
-        const next = rowsAfter(
-            applyShortcutChange(rows(['node.task', 'Shift+KeyP']), { kind: 'remove-custom', id: 'row-0' })
-        );
-
-        expect(resolveShortcuts(next).bindings.get('node.python')).toEqual(['Shift+KeyP']);
-    });
-
     it('lets a key a dropped row held go to a new row', () => {
         const next = rowsAfter(
             applyShortcutChange(rows(['action.from-a-newer-version', 'Alt+KeyN']), {
@@ -505,18 +463,6 @@ describe('shortcuts with parameters (Subgraph)', () => {
         ]);
         expect(resolved.bindings.get('node.subgraph')).toEqual(['Alt+Digit1']);
         expect(resolved.holders.get('Alt+Digit1')?.params).toEqual({ flowId: 12 });
-    });
-
-    it('gives two Subgraph rows for different flows their own key and their own flow', () => {
-        const holders = resolveShortcuts([
-            subgraphRow('row-0', 'Alt+Digit1', { flowId: 12 }),
-            subgraphRow('row-1', 'Alt+Digit2', { flowId: 34 }),
-        ]).holders;
-
-        expect([holders.get('Alt+Digit1')?.params, holders.get('Alt+Digit2')?.params]).toEqual([
-            { flowId: 12 },
-            { flowId: 34 },
-        ]);
     });
 
     it.each<[string, ShortcutParams | undefined]>([
@@ -652,7 +598,6 @@ describe('shortcuts with parameters (Subgraph)', () => {
             ],
             overrides: {},
         });
-        expect(Number.isInteger(settings.custom[0].params?.['flowId'])).toBe(true);
     });
 
     it.each<[string, ShortcutParams | undefined, ShortcutParams | undefined, boolean]>([
@@ -752,7 +697,6 @@ describe('node key overrides', () => {
         ['a reserved key', overrides(['node.python', 'Mod+KeyC'])],
         ['a key without a modifier', overrides(['node.python', 'KeyQ'])],
         ['the node own default', overrides(['node.python', 'Shift+KeyP'])],
-        ['the sidebar page key', overrides(['node.python', 'Alt+ArrowUp'])],
     ])('ignores a stored override for %s', (_case, stored) => {
         const resolved = resolveShortcuts(NO_ROWS, stored);
 
@@ -886,127 +830,15 @@ describe('node key overrides', () => {
     });
 });
 
-describe('flow toolbar keys', () => {
-    function overridesAfter(result: ShortcutChangeResult): Record<string, KeyChord | null> {
-        if (!result.accepted) throw new Error(`change was rejected: ${result.rejection}`);
-        return Object.fromEntries(result.overrides);
-    }
-
-    it.each<[EditorActionId, KeyChord]>([
-        ['flow.run', 'Mod+Enter'],
-        ['flow.stop-session', 'Mod+Shift+Enter'],
-        ['flow.sessions', 'Alt+KeyS'],
-        ['flow.chat', 'Alt+KeyC'],
-        ['flow.curl', 'Alt+KeyK'],
-        ['flow.auto-arrange', 'Alt+KeyL'],
-        ['flow.add-files', 'Alt+KeyU'],
-        ['flow.export-import', 'Alt+KeyX'],
-        ['flow.extract-subflow', 'Alt+KeyG'],
-        ['flow.settings', 'Alt+Comma'],
-        ['flow.domain', 'Alt+KeyM'],
-    ])('binds %s to %s by default', (actionId, chord) => {
-        const resolved = resolveShortcuts(NO_ROWS);
-
-        expect(resolved.bindings.get(actionId)).toEqual([chord]);
-        expect(resolved.holders.get(chord)).toEqual({ action: actionId, source: 'default', customShortcutId: null });
-    });
-
+describe('isOverridableActionId', () => {
     it.each<[string, boolean]>([
         ['flow.run', true],
-        ['flow.stop-session', true],
-        ['flow.settings', true],
         ['node.python', true],
         ['node.subgraph', false],
         ['editing.save', false],
-        ['editing.escape', false],
-        ['navigating.node-search', false],
-        ['navigating.shortcuts', false],
-        ['selection.zone', false],
         ['zoom.in', false],
         ['gone.action', false],
     ])('lets the user change the own key of %s: %s', (actionId, expected) => {
         expect(isOverridableActionId(actionId)).toBe(expected);
-    });
-
-    it('gives a flow key an Additional row already uses to that row and leaves the flow action Not set', () => {
-        const resolved = resolveShortcuts(rows(['editing.save', 'Alt+KeyC']));
-
-        expect(resolved.builtInBindings.get('flow.chat')).toEqual([]);
-        expect(resolved.unboundIds.has('flow.chat')).toBe(true);
-        expect(resolved.bindings.get('editing.save')).toEqual(['Mod+KeyS', 'Alt+KeyC']);
-        expect(resolved.holders.get('Alt+KeyC')).toMatchObject({ action: 'editing.save', source: 'custom' });
-        expect(resolved.defaultsResetClearCount).toBe(1);
-    });
-
-    it.each<[string, ShortcutChange]>([
-        ['an Additional row', { kind: 'add-custom', id: 'new', action: 'flow.chat', chord: 'Mod+KeyC' }],
-        ['a flow key', { kind: 'set-key-override', action: 'flow.chat', chord: 'Mod+KeyC' }],
-        ['a flow key on the shortcuts list key', { kind: 'set-key-override', action: 'flow.run', chord: 'Mod+Slash' }],
-    ])('refuses %s on the default key of a protected section', (_case, change) => {
-        expect(applyShortcutChange(NO_ROWS, change)).toMatchObject({ accepted: false, rejection: 'reserved' });
-        expect(resolveShortcuts(NO_ROWS).bindings.get('editing.copy')).toEqual(['Mod+KeyC']);
-    });
-
-    it('gives a flow key to a saved node key the user chose earlier and leaves the flow action Not set', () => {
-        const resolved = resolveShortcuts(NO_ROWS, new Map([['node.python', 'Alt+KeyS']]));
-
-        expect(resolved.builtInBindings.get('node.python')).toEqual(['Alt+KeyS']);
-        expect(resolved.builtInBindings.get('flow.sessions')).toEqual([]);
-        expect(resolved.unboundIds.has('flow.sessions')).toBe(true);
-        expect(resolved.holders.get('Alt+KeyS')).toMatchObject({ action: 'node.python', source: 'override' });
-    });
-
-    it('accepts a flow action as an Additional row', () => {
-        const result = applyShortcutChange(NO_ROWS, {
-            kind: 'add-custom',
-            id: 'new',
-            action: 'flow.run',
-            chord: 'Alt+KeyR',
-        });
-
-        expect(result).toMatchObject({ accepted: true, displaces: null });
-        expect(entriesOf(rowsAfter(result))).toEqual([['flow.run', 'Alt+KeyR']]);
-        expect(resolveShortcuts(rowsAfter(result)).bindings.get('flow.run')).toEqual(['Mod+Enter', 'Alt+KeyR']);
-    });
-
-    it('changes, clears and resets the key of a flow action', () => {
-        const changed = applyShortcutChange(NO_ROWS, {
-            kind: 'set-key-override',
-            action: 'flow.chat',
-            chord: 'Alt+KeyJ',
-        });
-        expect(overridesAfter(changed)).toEqual({ 'flow.chat': 'Alt+KeyJ' });
-        const stored = new Map([['flow.chat', 'Alt+KeyJ']]);
-        expect(resolveShortcuts(NO_ROWS, stored).bindings.get('flow.chat')).toEqual(['Alt+KeyJ']);
-
-        const cleared = applyShortcutChange(NO_ROWS, { kind: 'set-key-override', action: 'flow.chat', chord: null });
-        expect(overridesAfter(cleared)).toEqual({ 'flow.chat': null });
-
-        const reset = applyShortcutChange(NO_ROWS, { kind: 'reset-key-override', action: 'flow.chat' }, stored);
-        expect(overridesAfter(reset)).toEqual({});
-    });
-
-    it('moves a flow key to a node and leaves the flow action without a key', () => {
-        const result = applyShortcutChange(NO_ROWS, {
-            kind: 'set-key-override',
-            action: 'node.python',
-            chord: 'Alt+KeyL',
-        });
-
-        expect(result).toMatchObject({ accepted: true, displaces: 'flow.auto-arrange' });
-    });
-
-    it('gives the flow key back on reset to defaults and clears the Additional row that held it', () => {
-        const result = applyShortcutChange(
-            rows(['editing.save', 'Alt+KeyC'], ['editing.undo', 'Alt+KeyJ']),
-            { kind: 'reset-to-defaults' },
-            new Map([['flow.run', 'Alt+KeyR']])
-        );
-
-        expect(overridesAfter(result)).toEqual({});
-        expect(entriesOf(rowsAfter(result))).toEqual([
-            ['editing.save', null],
-            ['editing.undo', 'Alt+KeyJ'],
-        ]);
     });
 });

@@ -3,7 +3,7 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 
 # Wheels only (UV_NO_BUILD=1): no sdist build backend ever runs at install time.
 # UV_PYTHON_DOWNLOADS=never keeps the digest-pinned interpreter above in use.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 # The venv lives at /app/.venv, beside the app dir (/app/src/chat), not inside it.
 ENV UV_NO_BUILD=1 \

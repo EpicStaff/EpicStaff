@@ -21,6 +21,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     FetchErrorStateComponent,
+    HintMessageComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
@@ -38,6 +39,7 @@ import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
 } from './add-edit-channel-dialog/add-edit-channel-dialog.component';
+import { ChannelEnabledSwitchComponent } from './channel-enabled-switch/channel-enabled-switch.component';
 
 @Component({
     selector: 'app-voice-settings-tab',
@@ -48,10 +50,12 @@ import {
         LoadingSpinnerComponent,
         HasPermissionDirective,
         FetchErrorStateComponent,
+        HintMessageComponent,
         CdkMenuTrigger,
         CdkMenu,
         CdkMenuItem,
         MatTooltip,
+        ChannelEnabledSwitchComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -81,6 +85,16 @@ export class VoiceSettingsSectionComponent implements OnInit {
     agentDefinitionMap = computed<Map<number, string>>(
         () => new Map(this.agentDefinitions().map((d) => [d.id, d.name]))
     );
+
+    /**
+     * Why Twilio cannot reach this server's voice addresses, in the server's words; `null` when it can. The verdict is
+     * the same for every channel, so the first Twilio channel speaks for all; with none there is nothing to warn about.
+     */
+    protected readonly voiceUrlError = computed<string | null>(
+        () => this.channels().find((channel) => channel.twilio)?.twilio?.voice_url_error ?? null
+    );
+
+    protected readonly canUpdateChannels = computed(() => this.permissions.can(ResourceCode.Voice, ActionCode.Update));
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
@@ -134,16 +148,20 @@ export class VoiceSettingsSectionComponent implements OnInit {
     }
 
     getStreamUrl(channel: RealtimeChannel): string | null {
-        const liveUrl = channel.twilio?.webhook_trigger?.live_url;
-        if (!liveUrl) return null;
-        const base = liveUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
-        return `wss://${base}/voice/${channel.token}/stream`;
+        const voiceUrl = channel.twilio?.voice_url;
+        if (!voiceUrl) return null;
+        // Only the host: the stream is always secure, whatever scheme the voice address has.
+        try {
+            return `wss://${new URL(voiceUrl).host}/voice/${channel.token}/stream`;
+        } catch {
+            return null;
+        }
     }
 
     onAddChannel(): void {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
             disableClose: true,
-            data: { channel: null, action: 'create' },
+            data: { channel: null, action: 'create', voiceUrlError: this.voiceUrlError() },
         });
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();
@@ -153,7 +171,7 @@ export class VoiceSettingsSectionComponent implements OnInit {
     onEditChannel(channel: RealtimeChannel): void {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
             disableClose: true,
-            data: { channel, action: 'update' },
+            data: { channel, action: 'update', voiceUrlError: this.voiceUrlError() },
         });
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();
@@ -202,6 +220,11 @@ export class VoiceSettingsSectionComponent implements OnInit {
                         });
                 }
             });
+    }
+
+    /** Shows the channel the card's switch took online or offline as the backend returned it, without a reload. */
+    protected onChannelSwitched(updated: RealtimeChannel): void {
+        this.channels.update((list) => list.map((channel) => (channel.id === updated.id ? updated : channel)));
     }
 
     private refreshChannels(): void {

@@ -1,28 +1,28 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { AppTableComponent, TableRow } from '@shared/components';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AdminCreateUserResponse, GetRoleResponse, UserRole } from '@shared/models';
 import { of } from 'rxjs';
 
+import { PermissionsService } from '../../../../../services/auth/permissions.service';
+import { ProfileService } from '../../../../../services/auth/profile.service';
+import { ConfigService } from '../../../../../services/config';
+import { ToastService } from '../../../../../services/notifications';
+import { AdminUserService } from '../../../services/admin/admin-user.service';
+import { RolesService } from '../../../services/admin/roles.service';
+import { OrgMembersEditorComponent } from './org-members-editor.component';
+
+// jsdom has no ResizeObserver; the overflow directives only need it to exist.
 class ResizeObserverStub {
     observe(): void {}
     unobserve(): void {}
     disconnect(): void {}
 }
-vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-
-import { PermissionsService } from '../../../../../services/auth/permissions.service';
-import { ProfileService } from '../../../../../services/auth/profile.service';
-import { ToastService } from '../../../../../services/notifications';
-import { AdminUserService } from '../../../services/admin/admin-user.service';
-import { MembershipsService } from '../../../services/admin/memberships.service';
-import { RolesService } from '../../../services/admin/roles.service';
-import { OrgMembersEditorComponent } from './org-members-editor.component';
 
 const ORG_ID = 7;
 const SELF_ID = 1;
-const CUSTOM_ROLE_ID = 50;
+const MEMBERSHIPS_URL = '/api/admin/memberships/';
 
 function role(id: number, name: string): GetRoleResponse {
     return {
@@ -57,414 +57,293 @@ function user(id: number): AdminCreateUserResponse {
     };
 }
 
-function member(id: number, roleId: number): AdminCreateUserResponse {
+function member(id: number, roleId: number, roleName: string): AdminCreateUserResponse {
     return {
         ...user(id),
         memberships: [
             {
                 id: membershipIdOf(id),
                 organization: { id: ORG_ID, name: 'Acme' },
-                role: { id: roleId, name: `role-${roleId}` },
+                role: { id: roleId, name: roleName },
                 joined_at: '2026-01-01T00:00:00Z',
             },
         ],
     };
 }
 
-function render(users: AdminCreateUserResponse[], mode: { isEditMode: boolean; organizationId: number | null }) {
-    const memberships = {
-        list: vi.fn(),
-        create: vi.fn(() => of({})),
-        updateRole: vi.fn(() => of({})),
-        remove: vi.fn(() => of({})),
-    };
+const SELF_ADMIN = member(SELF_ID, UserRole.ORG_ADMIN, 'Org Admin');
 
-    TestBed.configureTestingModule({
-        providers: [
-            { provide: PermissionsService, useValue: { isSuperadmin: true, canInOrg: () => true } },
-            { provide: ProfileService, useValue: { currentUserSignal: signal({ id: SELF_ID }) } },
-            {
-                provide: AdminUserService,
-                useValue: { getUsers: () => of({ count: users.length, next: null, previous: null, results: users }) },
-            },
-            { provide: MembershipsService, useValue: memberships },
-            {
-                provide: RolesService,
-                useValue: {
-                    loadAssignableRoles: () =>
-                        of({
-                            built_in_roles: [
-                                role(UserRole.SUPER_ADMIN, 'Super Admin'),
-                                role(UserRole.ORG_ADMIN, 'Org Admin'),
-                                role(UserRole.MEMBER, 'Member'),
-                                role(UserRole.VIEWER, 'Viewer'),
-                            ],
-                            results: [],
-                            count: 0,
-                            next: null,
-                            previous: null,
-                        }),
-                },
-            },
-            { provide: ToastService, useValue: { error: vi.fn() } },
-        ],
-    });
+interface SentRequest {
+    method: string;
+    url: string;
+    body: unknown;
+}
 
-    const fixture = TestBed.createComponent(OrgMembersEditorComponent);
-    fixture.componentRef.setInput('isEditMode', mode.isEditMode);
-    fixture.componentRef.setInput('organizationId', mode.organizationId);
-    fixture.detectChanges();
-    fixture.detectChanges();
+function added(userId: number, roleId: number): SentRequest {
+    return { method: 'POST', url: MEMBERSHIPS_URL, body: { org_id: ORG_ID, user_id: userId, role_id: roleId } };
+}
 
-    const component = fixture.componentInstance;
-    const table = (): AppTableComponent =>
-        fixture.debugElement.query(By.directive(AppTableComponent)).componentInstance as AppTableComponent;
-    const row = (id: number): TableRow => component.usersTableData().find((r) => r['id'] === id)!;
-    // Every user action is followed by change detection, as in the browser, so the table
-    // receives fresh row data before the next action.
-    const toggle = (id: number): void => {
-        table().toggleRow(row(id));
-        fixture.detectChanges();
-    };
-    const toggleAll = (): void => {
-        table().toggleAll();
-        fixture.detectChanges();
-    };
-    const pickBulkRole = (roleId: number): void => {
-        component.onBulkRoleSelected(roleId);
-        fixture.detectChanges();
-    };
-    const pickRowRole = (id: number, roleId: number): void => {
-        component.onRoleSelected(row(id), roleId);
-        fixture.detectChanges();
-    };
-    const search = (term: string): void => {
-        component.searchTerm.set(term);
-        fixture.detectChanges();
-    };
-    const commit = (): void => {
-        component.commit(ORG_ID).subscribe();
-    };
-    const selectedRole = (id: number): unknown => component.selectedUsers().find((r) => r['id'] === id)?.['role'];
-    const selectedIds = (): number[] =>
-        component
-            .selectedUsers()
-            .map((r) => r['id'] as number)
-            .sort((a, b) => a - b);
-    const tableSelectedIds = (): unknown[] =>
-        table()
-            .selectedItems()
-            .map((r) => r['id']);
-
-    return {
-        fixture,
-        component,
-        memberships,
-        table,
-        row,
-        toggle,
-        toggleAll,
-        pickBulkRole,
-        pickRowRole,
-        commit,
-        search,
-        selectedRole,
-        selectedIds,
-        tableSelectedIds,
-    };
+function removed(userId: number): SentRequest {
+    return { method: 'DELETE', url: `${MEMBERSHIPS_URL}${membershipIdOf(userId)}/`, body: null };
 }
 
 const CREATE_MODE = { isEditMode: false, organizationId: null };
 const EDIT_MODE = { isEditMode: true, organizationId: ORG_ID };
 
-describe('OrgMembersEditorComponent "Role for selected" bulk dropdown', () => {
-    it('renders next to the search with the assignable roles and no default', () => {
-        const { fixture, component } = render([user(SELF_ID), user(2)], CREATE_MODE);
-        const element = fixture.nativeElement as HTMLElement;
+describe('OrgMembersEditorComponent', () => {
+    let fixture: ComponentFixture<OrgMembersEditorComponent>;
+    let element: HTMLElement;
+    let http: HttpTestingController;
 
-        expect(element.querySelector('.engage-bar app-select.bulk-role-select')?.textContent).toContain(
-            'Role for selected'
-        );
-        expect(component.roleItems().map((item) => item.value)).not.toContain(UserRole.SUPER_ADMIN);
-        expect(component.bulkRoleId()).toBeNull();
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+
+    afterEach(() => {
+        http.verify();
+        vi.unstubAllGlobals();
     });
 
-    it('leaves newly selected rows role-less until a bulk role is picked', () => {
-        const { component, toggle, selectedRole } = render([user(SELF_ID), user(2), user(3)], CREATE_MODE);
-
-        toggle(2);
-        toggle(3);
-
-        expect(component.bulkRoleId()).toBeNull();
-        expect(selectedRole(2)).toBeNull();
-        expect(selectedRole(3)).toBeNull();
-        expect(component.hasInvalidRow()).toBe(true);
-    });
-
-    it('assigns the bulk role to every selected row after "select all"', () => {
-        const { component, row, toggleAll, pickBulkRole, selectedIds } = render(
-            [user(SELF_ID), user(2), user(3), user(4)],
-            CREATE_MODE
-        );
-
-        toggleAll();
-        pickBulkRole(UserRole.MEMBER);
-
-        expect(selectedIds()).toEqual([2, 3, 4]);
-        expect(component.selectedUsers().every((r) => r['role'] === UserRole.MEMBER)).toBe(true);
-        expect([2, 3, 4].map((id) => row(id)['role'])).toEqual([UserRole.MEMBER, UserRole.MEMBER, UserRole.MEMBER]);
-        expect(component.hasInvalidRow()).toBe(false);
-    });
-
-    it('gives the bulk role to a role-less user selected after the pick', () => {
-        const { component, toggle, row, pickBulkRole, selectedRole } = render(
-            [user(SELF_ID), user(2), user(3)],
-            CREATE_MODE
-        );
-
-        toggle(2);
-        pickBulkRole(UserRole.VIEWER);
-        toggle(3);
-
-        expect(selectedRole(3)).toBe(UserRole.VIEWER);
-        expect(row(3)['role']).toBe(UserRole.VIEWER);
-        expect(component.hasInvalidRow()).toBe(false);
-    });
-
-    it('keeps a manual per-row override when the selection changes later', () => {
-        const { toggle, pickBulkRole, pickRowRole, selectedRole } = render(
-            [user(SELF_ID), user(2), user(3), user(4)],
-            CREATE_MODE
-        );
-
-        toggle(2);
-        pickBulkRole(UserRole.MEMBER);
-        pickRowRole(2, UserRole.VIEWER);
-        toggle(3);
-        toggle(4);
-
-        expect(selectedRole(2)).toBe(UserRole.VIEWER);
-        expect(selectedRole(3)).toBe(UserRole.MEMBER);
-        expect(selectedRole(4)).toBe(UserRole.MEMBER);
-    });
-
-    it('preserves a manual per-row override when the bulk role is re-picked', () => {
-        const { toggle, pickBulkRole, pickRowRole, selectedRole } = render(
-            [user(SELF_ID), user(2), user(3)],
-            CREATE_MODE
-        );
-
-        toggle(2);
-        toggle(3);
-        pickBulkRole(UserRole.MEMBER);
-        pickRowRole(2, UserRole.VIEWER);
-        pickBulkRole(UserRole.MEMBER);
-
-        expect(selectedRole(2)).toBe(UserRole.VIEWER);
-        expect(selectedRole(3)).toBe(UserRole.MEMBER);
-    });
-
-    it('stays usable with nothing selected and applies to rows selected afterwards', () => {
-        const { component, toggle, pickBulkRole, selectedRole } = render([user(SELF_ID), user(2)], CREATE_MODE);
-
-        pickBulkRole(CUSTOM_ROLE_ID);
-        expect(component.bulkRoleId()).toBe(CUSTOM_ROLE_ID);
-        expect(component.selectedUsers()).toEqual([]);
-
-        toggle(2);
-        expect(selectedRole(2)).toBe(CUSTOM_ROLE_ID);
-    });
-
-    it('never changes the current user row, which edit mode preselects', () => {
-        const { row, pickBulkRole, selectedIds, selectedRole } = render(
-            [member(SELF_ID, UserRole.ORG_ADMIN), member(2, UserRole.VIEWER)],
-            EDIT_MODE
-        );
-        expect(selectedIds()).toEqual([SELF_ID, 2]);
-
-        pickBulkRole(UserRole.MEMBER);
-
-        expect(selectedRole(SELF_ID)).toBe(UserRole.ORG_ADMIN);
-        expect(row(SELF_ID)['role']).toBe(UserRole.ORG_ADMIN);
-        expect(selectedRole(2)).toBe(UserRole.VIEWER);
-    });
-
-    it('keeps the original role of an existing member that was not selected at bulk time', () => {
-        const { toggle, row, pickBulkRole, selectedIds, selectedRole } = render(
-            [user(SELF_ID), member(2, UserRole.VIEWER), member(3, UserRole.ORG_ADMIN)],
-            EDIT_MODE
-        );
-        expect(selectedIds()).toEqual([2, 3]);
-
-        toggle(2);
-        pickBulkRole(UserRole.MEMBER);
-        expect(row(2)['role']).toBe(UserRole.VIEWER);
-        expect(selectedRole(3)).toBe(UserRole.ORG_ADMIN);
-
-        toggle(2);
-        expect(selectedRole(2)).toBe(UserRole.VIEWER);
-    });
-});
-
-describe('OrgMembersEditorComponent commit after a bulk role', () => {
-    it('creates only new role-less rows and removes deselected members without touching existing roles', () => {
-        const { memberships, toggle, pickBulkRole, commit } = render(
-            [
-                member(SELF_ID, UserRole.ORG_ADMIN),
-                member(2, UserRole.VIEWER),
-                member(3, UserRole.MEMBER),
-                member(4, UserRole.VIEWER),
-                user(5),
-                user(6),
+    function render(users: AdminCreateUserResponse[], mode: { isEditMode: boolean; organizationId: number | null }) {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: PermissionsService, useValue: { isSuperadmin: true, canInOrg: () => true } },
+                { provide: ProfileService, useValue: { currentUserSignal: signal({ id: SELF_ID }) } },
+                {
+                    provide: AdminUserService,
+                    useValue: {
+                        getUsers: () => of({ count: users.length, next: null, previous: null, results: users }),
+                    },
+                },
+                {
+                    provide: RolesService,
+                    useValue: {
+                        loadAssignableRoles: () =>
+                            of({
+                                built_in_roles: [
+                                    role(UserRole.SUPER_ADMIN, 'Super Admin'),
+                                    role(UserRole.ORG_ADMIN, 'Org Admin'),
+                                    role(UserRole.MEMBER, 'Member'),
+                                    role(UserRole.VIEWER, 'Viewer'),
+                                ],
+                                results: [],
+                                count: 0,
+                                next: null,
+                                previous: null,
+                            }),
+                    },
+                },
+                { provide: ToastService, useValue: { error: vi.fn() } },
             ],
-            EDIT_MODE
+        });
+        http = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(OrgMembersEditorComponent);
+        fixture.componentRef.setInput('isEditMode', mode.isEditMode);
+        fixture.componentRef.setInput('organizationId', mode.organizationId);
+        element = fixture.nativeElement as HTMLElement;
+        settle();
+    }
+
+    function settle(): void {
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+    }
+
+    function rowOf(userId: number): HTMLElement {
+        return Array.from(element.querySelectorAll<HTMLElement>('.table-row')).find(
+            (row) => row.querySelector('.user-email')?.textContent?.trim() === `user${userId}@example.com`
+        )!;
+    }
+
+    function visibleEmails(): string[] {
+        return Array.from(element.querySelectorAll('.table-row .user-email')).map(
+            (email) => email.textContent?.trim() ?? ''
         );
-        toggle(4);
-        toggle(5);
-        pickBulkRole(UserRole.MEMBER);
+    }
 
-        commit();
+    function toggle(userId: number): void {
+        rowOf(userId).querySelector<HTMLInputElement>('.table-cell.checkbox input[type="checkbox"]')!.click();
+        settle();
+    }
 
-        expect(memberships.updateRole).not.toHaveBeenCalled();
-        expect(memberships.create.mock.calls).toEqual([[{ org_id: ORG_ID, user_id: 5, role_id: UserRole.MEMBER }]]);
-        expect(memberships.remove.mock.calls).toEqual([[membershipIdOf(4)]]);
+    function toggleAll(): void {
+        element.querySelector<HTMLInputElement>('.table-header .table-cell.checkbox input[type="checkbox"]')!.click();
+        settle();
+    }
+
+    function openSelect(trigger: HTMLButtonElement): void {
+        trigger.click();
+        settle();
+    }
+
+    function optionNames(): string[] {
+        return Array.from(document.querySelectorAll('.selector__option .selector__text')).map(
+            (name) => name.textContent?.trim() ?? ''
+        );
+    }
+
+    function chooseOption(name: string): void {
+        Array.from(document.querySelectorAll<HTMLElement>('.selector__option'))
+            .find((option) => option.querySelector('.selector__text')?.textContent?.trim() === name)!
+            .click();
+        settle();
+    }
+
+    function bulkRoleTrigger(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.bulk-role-select .selector__btn')!;
+    }
+
+    function pickBulkRole(name: string): void {
+        openSelect(bulkRoleTrigger());
+        chooseOption(name);
+    }
+
+    function pickRowRole(userId: number, name: string): void {
+        openSelect(rowOf(userId).querySelector<HTMLButtonElement>('app-select .selector__btn')!);
+        chooseOption(name);
+    }
+
+    function search(term: string): void {
+        const input = element.querySelector<HTMLInputElement>('app-search input')!;
+        input.value = term;
+        input.dispatchEvent(new Event('input'));
+        settle();
+    }
+
+    /** Commits for the organization the way the dialog does on Save; returns every request it sent, in order. */
+    function commit(): SentRequest[] {
+        const sent: SentRequest[] = [];
+        fixture.componentInstance.commit(ORG_ID).subscribe();
+        for (let pending = http.match(() => true); pending.length; pending = http.match(() => true)) {
+            for (const request of pending) {
+                sent.push({ method: request.request.method, url: request.request.url, body: request.request.body });
+                request.flush(null);
+            }
+        }
+        return sent;
+    }
+
+    it('offers the assignable roles without Super Admin in the "Role for selected" dropdown', () => {
+        render([user(SELF_ID), user(2)], CREATE_MODE);
+
+        openSelect(bulkRoleTrigger());
+
+        expect(optionNames()).toEqual(['Org Admin', 'Editor', 'Viewer']);
     });
 
-    it('keeps the own membership through select all with a bulk role', () => {
-        const { memberships, toggleAll, pickBulkRole, commit, selectedIds } = render(
-            [member(SELF_ID, UserRole.ORG_ADMIN), member(2, UserRole.MEMBER), user(3)],
-            EDIT_MODE
-        );
-        expect(selectedIds()).toEqual([SELF_ID, 2]);
+    it('blocks saving while a selected user has no role, until a bulk role is picked', () => {
+        render([user(SELF_ID), user(2), user(3)], CREATE_MODE);
 
-        toggleAll();
-        expect(selectedIds()).toEqual([SELF_ID, 2, 3]);
-        pickBulkRole(UserRole.VIEWER);
+        toggle(2);
+        toggle(3);
+        expect(fixture.componentInstance.hasInvalidRow()).toBe(true);
 
-        commit();
-
-        expect(memberships.updateRole).not.toHaveBeenCalled();
-        expect(memberships.create.mock.calls).toEqual([[{ org_id: ORG_ID, user_id: 3, role_id: UserRole.VIEWER }]]);
-        expect(memberships.remove).not.toHaveBeenCalled();
+        pickBulkRole('Editor');
+        expect(fixture.componentInstance.hasInvalidRow()).toBe(false);
     });
 
-    it('keeps the own membership through deselect all', () => {
-        const { memberships, toggleAll, commit, selectedIds, tableSelectedIds } = render(
-            [member(SELF_ID, UserRole.ORG_ADMIN), member(2, UserRole.MEMBER), member(3, UserRole.VIEWER)],
+    it('gives a bulk role picked before any selection to the users selected afterwards', () => {
+        render([user(SELF_ID), user(2), user(3)], CREATE_MODE);
+
+        pickBulkRole('Viewer');
+        toggle(2);
+
+        expect(commit()).toEqual([added(2, UserRole.VIEWER)]);
+    });
+
+    it('keeps a role picked on a row through later selections and a re-picked bulk role', () => {
+        render([user(SELF_ID), user(2), user(3)], CREATE_MODE);
+
+        toggle(2);
+        pickBulkRole('Editor');
+        pickRowRole(2, 'Viewer');
+        toggle(3);
+        pickBulkRole('Editor');
+
+        expect(commit()).toEqual([added(2, UserRole.VIEWER), added(3, UserRole.MEMBER)]);
+    });
+
+    it('adds new users with the bulk role and removes deselected members, leaving existing roles alone', () => {
+        render(
+            [SELF_ADMIN, member(2, UserRole.VIEWER, 'Viewer'), member(3, UserRole.MEMBER, 'Member'), user(4)],
             EDIT_MODE
         );
 
-        toggleAll();
-        expect(selectedIds()).toEqual([SELF_ID]);
-        expect(tableSelectedIds()).toEqual([SELF_ID]);
-
-        commit();
-
-        expect(memberships.updateRole).not.toHaveBeenCalled();
-        expect(memberships.create).not.toHaveBeenCalled();
-        expect(memberships.remove.mock.calls).toEqual([[membershipIdOf(2)], [membershipIdOf(3)]]);
-    });
-});
-
-describe('OrgMembersEditorComponent selection sync with the table', () => {
-    it('adds a role-picked unselected row to the existing selection instead of replacing it', () => {
-        const { toggle, pickRowRole, selectedIds, selectedRole, tableSelectedIds } = render(
-            [user(SELF_ID), user(2), user(3), user(4), user(5)],
-            CREATE_MODE
-        );
         toggle(2);
         toggle(3);
         toggle(4);
+        pickBulkRole('Editor');
+        // Selected again after the pick, the member keeps the Viewer role instead of taking the bulk role.
+        toggle(2);
 
-        pickRowRole(5, UserRole.VIEWER);
-
-        expect(selectedIds()).toEqual([2, 3, 4, 5]);
-        expect(tableSelectedIds()).toEqual([2, 3, 4, 5]);
-        expect(selectedRole(5)).toBe(UserRole.VIEWER);
+        expect(commit()).toEqual([added(4, UserRole.MEMBER), removed(3)]);
     });
 
-    it('keeps the preselected members in edit mode when another row gets a role', () => {
-        const { toggle, pickRowRole, selectedIds, tableSelectedIds } = render(
-            [user(SELF_ID), member(2, UserRole.VIEWER), user(3), user(4)],
-            EDIT_MODE
-        );
+    it('selects all users except the current one, who keeps their own membership and role', () => {
+        render([SELF_ADMIN, member(2, UserRole.MEMBER, 'Member'), user(3)], EDIT_MODE);
+
+        toggleAll();
+        pickBulkRole('Viewer');
+
+        expect(commit()).toEqual([added(3, UserRole.VIEWER)]);
+    });
+
+    it('keeps the current user\'s own membership through "deselect all"', () => {
+        render([SELF_ADMIN, member(2, UserRole.MEMBER, 'Member'), member(3, UserRole.VIEWER, 'Viewer')], EDIT_MODE);
+
+        toggleAll();
+
+        expect(commit()).toEqual([removed(2), removed(3)]);
+    });
+
+    it('adds an unselected user to the selection when a role is picked on their row', () => {
+        render([SELF_ADMIN, member(2, UserRole.VIEWER, 'Viewer'), user(3), user(4)], EDIT_MODE);
+
         toggle(3);
+        pickRowRole(3, 'Editor');
+        pickRowRole(4, 'Viewer');
 
-        pickRowRole(4, UserRole.MEMBER);
-
-        expect(selectedIds()).toEqual([2, 3, 4]);
-        expect(tableSelectedIds()).toEqual([2, 3, 4]);
+        expect(commit()).toEqual([added(3, UserRole.MEMBER), added(4, UserRole.VIEWER)]);
     });
 
-    it('selects rows again after deselect all', () => {
-        const { toggle, toggleAll, pickRowRole, selectedIds, tableSelectedIds } = render(
-            [user(SELF_ID), user(2), user(3), user(4)],
-            CREATE_MODE
-        );
+    it('selects rows again after "deselect all"', () => {
+        render([user(SELF_ID), user(2), user(3), user(4)], CREATE_MODE);
         toggle(2);
         toggle(3);
         toggleAll();
         toggleAll();
-        expect(selectedIds()).toEqual([]);
 
         toggle(3);
-        expect(selectedIds()).toEqual([3]);
-        expect(tableSelectedIds()).toEqual([3]);
+        pickBulkRole('Editor');
+        pickRowRole(4, 'Viewer');
 
-        pickRowRole(4, UserRole.MEMBER);
-        expect(selectedIds()).toEqual([3, 4]);
-        expect(tableSelectedIds()).toEqual([3, 4]);
+        expect(commit()).toEqual([added(3, UserRole.MEMBER), added(4, UserRole.VIEWER)]);
     });
-});
 
-describe('OrgMembersEditorComponent search', () => {
-    it('keeps members hidden by the search selected, so Save removes nobody', () => {
-        const { component, memberships, table, pickRowRole, search, commit, selectedIds, tableSelectedIds } = render(
-            [member(SELF_ID, UserRole.ORG_ADMIN), member(2, UserRole.VIEWER), member(3, UserRole.MEMBER), user(4)],
+    it('keeps members hidden by the search selected, so saving removes nobody', () => {
+        render(
+            [SELF_ADMIN, member(2, UserRole.VIEWER, 'Viewer'), member(3, UserRole.MEMBER, 'Member'), user(4)],
             EDIT_MODE
         );
-        pickRowRole(4, UserRole.MEMBER);
-        expect(selectedIds()).toEqual([SELF_ID, 2, 3, 4]);
+        pickRowRole(4, 'Editor');
 
         search('user 3');
-        expect(
-            table()
-                .filteredData()
-                .map((row) => row['id'])
-        ).toEqual([3]);
-        expect(selectedIds()).toEqual([SELF_ID, 2, 3, 4]);
-        expect(tableSelectedIds()).toEqual([SELF_ID, 2, 3, 4]);
-        expect(component.selectedUsers().length).toBe(4);
-
+        expect(visibleEmails()).toEqual(['user3@example.com']);
         search('');
-        expect(selectedIds()).toEqual([SELF_ID, 2, 3, 4]);
-        expect(tableSelectedIds()).toEqual([SELF_ID, 2, 3, 4]);
 
-        commit();
-        expect(memberships.remove).not.toHaveBeenCalled();
-        expect(memberships.updateRole).not.toHaveBeenCalled();
-        expect(memberships.create.mock.calls).toEqual([[{ org_id: ORG_ID, user_id: 4, role_id: UserRole.MEMBER }]]);
+        expect(commit()).toEqual([added(4, UserRole.MEMBER)]);
     });
 
-    it('selects all visible rows during a search and keeps the hidden selection afterwards', () => {
-        const { row, toggleAll, pickBulkRole, search, selectedIds, tableSelectedIds } = render(
-            [member(SELF_ID, UserRole.ORG_ADMIN), member(2, UserRole.MEMBER), user(3), user(4)],
-            EDIT_MODE
-        );
+    it('selects only the users the search shows when "select all" is used during a search', () => {
+        render([SELF_ADMIN, member(2, UserRole.MEMBER, 'Member'), user(3), user(4)], EDIT_MODE);
 
         search('user 3');
         toggleAll();
-        expect(selectedIds()).toEqual([SELF_ID, 2, 3]);
-
-        pickBulkRole(UserRole.VIEWER);
-        expect(row(2)['role']).toBe(UserRole.MEMBER);
-        expect(row(SELF_ID)['role']).toBe(UserRole.ORG_ADMIN);
-
-        toggleAll();
-        expect(selectedIds()).toEqual([SELF_ID, 2]);
-
+        pickBulkRole('Viewer');
         search('');
-        expect(selectedIds()).toEqual([SELF_ID, 2]);
-        expect(tableSelectedIds()).toEqual([SELF_ID, 2]);
+
+        expect(commit()).toEqual([added(3, UserRole.VIEWER)]);
     });
 });

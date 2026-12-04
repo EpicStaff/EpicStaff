@@ -46,6 +46,11 @@
         color: var(--fog-alpha-50);
         font-size: 0.875rem;
     }
+
+    // The tab's own gap already spaces it from the header.
+    &__voice-url-warning {
+        margin-top: 0;
+    }
 }
 
 .channel-list {
@@ -86,24 +91,18 @@
         text-overflow: ellipsis;
     }
 
-    &__badge {
-        flex-shrink: 0;
-        font-size: 0.6875rem;
-        font-weight: 500;
-        padding: 2px 8px;
-        border-radius: 999px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
+    // Set apart from the round buttons, which it is not one of.
+    &__switch {
+        margin-right: 8px;
+    }
 
-        &--active {
-            background: var(--green-530-alpha-15);
-            color: var(--green-530);
-        }
-
-        &--inactive {
-            background: var(--red-450-alpha-12);
-            color: var(--red-450);
-        }
+    &__error {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
     }
 
     &__actions {
@@ -177,6 +176,21 @@
     &__meta-value {
         font-size: 0.8125rem;
         color: var(--fog-alpha-80);
+    }
+
+    // A URL with the error mark beside it.
+    &__meta-value--with-mark {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__error-mark {
+        font-size: 1rem;
+        line-height: 1;
+        color: var(--color-error);
+        cursor: help;
     }
 
     &__stream-url {

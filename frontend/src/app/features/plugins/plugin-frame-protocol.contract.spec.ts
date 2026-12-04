@@ -45,37 +45,22 @@ interface FrameProtocolContract {
 describe('frame protocol constants equal plugin-sdk/contracts/frame-protocol.json', () => {
     const contract = JSON.parse(readFileSync(CONTRACT_PATH, 'utf8')) as FrameProtocolContract;
 
-    it('protocol version, message types and error codes', () => {
+    it('the protocol version, message types, error codes, limits, path grammar, canonical paths, states and theme', () => {
         expect(PLUGIN_FRAME_PROTOCOL_VERSION).toBe(contract.protocol);
         expect(Object.values(PLUGIN_FRAME_MESSAGE_TYPES)).toEqual(contract.message_types);
         expect(Object.values(PLUGIN_FRAME_ERROR_CODES)).toEqual(contract.error_codes);
-    });
-
-    it('the limits EpicStaff enforces', () => {
         expect(PLUGIN_FRAME_LIMITS.maxNavPathLength).toBe(contract.limits.max_nav_path_length);
         expect(PLUGIN_FRAME_LIMITS.maxNavChangesPerMinute).toBe(contract.limits.max_nav_changes_per_minute);
         expect(PLUGIN_FRAME_LIMITS.maxAvailabilityChangesPerMinute).toBe(
             contract.limits.max_availability_changes_per_minute
         );
-    });
-
-    it('the navigation path grammar', () => {
         // Compared as compiled patterns, because `RegExp#source` escapes every "/".
         expect(PLUGIN_NAV_PATH_PATTERN.source).toBe(new RegExp(contract.nav_path_pattern).source);
-    });
-
-    it('the canonical spelling of every vector, the same as the JS SDK computes it', () => {
         expect(contract.canonical_vectors.length).toBeGreaterThan(0);
         for (const vector of contract.canonical_vectors) {
             expect(canonicalNavPath(vector.path), JSON.stringify(vector.path)).toBe(vector.canonical);
         }
-    });
-
-    it('the availability states a page may report', () => {
         expect([...PLUGIN_FRAME_AVAILABILITY_STATES]).toEqual(contract.availability_states);
-    });
-
-    it('theme modes, and the theme tokens in order', () => {
         expect([...PLUGIN_THEME_MODES]).toEqual(contract.theme_modes);
         expect(Object.keys(PLUGIN_THEME_TOKENS)).toEqual(contract.theme_tokens);
     });

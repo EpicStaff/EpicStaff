@@ -1,6 +1,5 @@
-# The security headers both servers set at server level: EpicStaff's own server and the tunnel
-# listener (default.conf.template). EpicStaff's server sets more next to them: CSP-Report-Only, and
-# HSTS when NGINX_HSTS_ENABLED.
+# The security headers EpicStaff's own server sets at server level (default.conf.template). It sets
+# more next to them: CSP-Report-Only, and HSTS when NGINX_HSTS_ENABLED.
 #
 # WARNING: nginx inherits add_header into a location only if that location declares no add_header
 # of its own. Adding one to any location silently drops every header here for that route -- repeat

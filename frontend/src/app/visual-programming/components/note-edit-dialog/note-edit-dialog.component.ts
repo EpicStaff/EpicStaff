@@ -27,7 +27,10 @@ export interface NoteEditDialogData {
     selector: 'app-note-edit-dialog',
     imports: [FormsModule, AppSvgIconComponent, MatTooltipModule, AuthorshipFooterComponent],
     template: `
-        <div class="dialog">
+        <div
+            class="dialog"
+            data-test="note-edit-dialog"
+        >
             <div class="header">
                 <span class="title">
                     <app-svg-icon
@@ -41,6 +44,7 @@ export interface NoteEditDialogData {
                     <button
                         type="button"
                         class="close-button"
+                        data-test="note-edit-close-button"
                         aria-label="Close"
                         matTooltip="Close"
                         matTooltipPosition="above"
@@ -54,6 +58,7 @@ export interface NoteEditDialogData {
             <div class="body">
                 <textarea
                     class="note-textarea"
+                    data-test="note-edit-text-input"
                     [(ngModel)]="noteContent"
                     placeholder="Add note text..."
                     aria-label="Note text"

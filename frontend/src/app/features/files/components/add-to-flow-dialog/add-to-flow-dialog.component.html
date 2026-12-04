@@ -71,6 +71,7 @@
                             aria-label="Search flows"
                             [ngModel]="searchQuery()"
                             (ngModelChange)="searchQuery.set($event)"
+                            [ngModelOptions]="{ standalone: true }"
                             (keydown.enter)="$event.preventDefault()"
                         />
                     </div>

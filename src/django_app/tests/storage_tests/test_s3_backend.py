@@ -312,6 +312,28 @@ def test_head_file_client_is_short_and_not_retried_while_the_main_client_is_unch
     assert head_file_config.retries == {"mode": "standard", "total_max_attempts": 1}
 
 
+def test_a_fail_fast_backend_gives_every_call_one_short_attempt():
+    with patch.object(s3_backend_module.boto3, "client") as make_client:
+        S3StorageBackend(
+            bucket_name="b",
+            access_key="k",
+            secret_key="s",
+            organization_prefix="",
+            part_size=8,
+            fail_fast=True,
+        )
+
+    # Upper bounds, not exact values: retuning within them is fine; a longer wait is
+    # spent holding the organization delete's row locks. The count keeps the loop from
+    # passing vacuously if the clients ever stop being built through boto3.client.
+    assert len(make_client.call_args_list) == 2  # the main client and the head_file client
+    for client_call in make_client.call_args_list:
+        config = client_call.kwargs["config"]
+        assert config.retries["total_max_attempts"] == 1
+        assert config.connect_timeout <= 2
+        assert config.read_timeout <= 15
+
+
 class TestFolderRename:
     def test_a_large_folder_deletes_its_sources_in_batches_of_1000(self, backend, client):
         # DeleteObjects takes at most 1000 keys: one call for the whole folder

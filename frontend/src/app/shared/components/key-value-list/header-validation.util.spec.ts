@@ -1,54 +1,31 @@
-import {
-    getHeaderRowError,
-    getRowError,
-    HEADER_NAME_DUPLICATE_ERROR,
-    HEADER_NAME_FORMAT_ERROR,
-    HEADER_NAME_REQUIRED_ERROR,
-    HEADER_VALUE_LINE_BREAK_ERROR,
-    HEADER_VALUE_REQUIRED_ERROR,
-} from './header-validation.util';
+import { getHeaderRowError, getRowError } from './header-validation.util';
 
 describe('getHeaderRowError', () => {
-    it('ignores an entirely empty row', () => {
-        expect(getHeaderRowError('', '', [])).toBeNull();
-    });
-
-    it('requires a name when a value is set', () => {
-        expect(getHeaderRowError('', 'value', [])).toBe(HEADER_NAME_REQUIRED_ERROR);
-    });
-
-    it('rejects names with spaces or special characters', () => {
-        expect(getHeaderRowError('X Team', 'v', [])).toBe(HEADER_NAME_FORMAT_ERROR);
-        expect(getHeaderRowError('X:Team', 'v', [])).toBe(HEADER_NAME_FORMAT_ERROR);
-    });
-
-    it('requires a value when a name is set', () => {
-        expect(getHeaderRowError('X-Team', '', [])).toBe(HEADER_VALUE_REQUIRED_ERROR);
-        expect(getHeaderRowError('X-Team', '   ', [])).toBe(HEADER_VALUE_REQUIRED_ERROR);
-    });
-
-    it('accepts HTTP token names with a value', () => {
-        expect(getHeaderRowError('X-Proxy_Key.1', 'v', [])).toBeNull();
-    });
-
-    it('rejects duplicates case-insensitively', () => {
-        expect(getHeaderRowError('x-team', 'v', ['X-Team'])).toBe(HEADER_NAME_DUPLICATE_ERROR);
-    });
-
-    it('rejects values with line breaks', () => {
-        expect(getHeaderRowError('X-Team', 'a\nb', [])).toBe(HEADER_VALUE_LINE_BREAK_ERROR);
+    it.each<[name: string, value: string, otherNames: string[], expected: string | null]>([
+        ['', '', [], null],
+        ['   ', '', [], null],
+        ['', 'value', [], 'Header name is required'],
+        ['X Team', 'v', [], "Header names can't contain spaces or special characters"],
+        ['X:Team', 'v', [], "Header names can't contain spaces or special characters"],
+        ['X-Team', '', [], 'Header value is required'],
+        ['X-Team', '   ', [], 'Header value is required'],
+        ['x-team', 'v', ['X-Team'], 'Duplicate header name'],
+        ['X-Team', 'a\nb', [], "Header values can't contain line breaks"],
+        ['X-Proxy_Key.1', 'v', [], null],
+    ])('(%j, %j, %j) -> %j', (name, value, otherNames, expected) => {
+        expect(getHeaderRowError(name, value, otherNames)).toBe(expected);
     });
 });
 
 describe('getRowError', () => {
-    it.each<[string, string, string[], string | null]>([
+    it.each<[name: string, value: string, otherNames: string[], expected: string | null]>([
         ['', '', [], null],
         ['', 'v', [], 'Name is required'],
         ['Very senior', 'v', [], null],
         ['eng', '', [], 'Value is required'],
         ['eng', 'v', ['eng'], 'Duplicate name'],
         ['eng', 'v', ['Eng'], null],
-    ])('(%j, %j, %j) -> %j', (name, value, others, expected) => {
-        expect(getRowError(name, value, others)).toBe(expected);
+    ])('(%j, %j, %j) -> %j', (name, value, otherNames, expected) => {
+        expect(getRowError(name, value, otherNames)).toBe(expected);
     });
 });

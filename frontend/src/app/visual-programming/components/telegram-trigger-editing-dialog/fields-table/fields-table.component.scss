@@ -17,8 +17,8 @@
     }
 
     &__rows {
-        margin: 0.5rem 0 0.5rem 2.5rem;
-        width: 880px;
+        margin: 0.5rem 2.5rem;
+        min-width: 880px;
         border-radius: 10px;
         border: 1px solid var(--color-divider-subtle);
     }
@@ -34,7 +34,7 @@
         display: grid;
         grid-template-columns: 1rem // checkbox
             140px // default name
-            120px // type
+            162px // type
             200px // assigned name
             1fr; // description
         gap: 1.25rem;
@@ -53,8 +53,8 @@
     &__header {
         font-weight: var(--text-body-bold-weight);
         font-size: var(--text-body-bold-size);
-        width: calc(880px - 1.25rem);
-        margin: 0 0 0.5rem 3.125rem;
+        min-width: calc(880px - 1.25rem);
+        margin: 0 3.125rem 0.5rem 3.125rem;
         padding: 0;
         color: var(--color-ks-text);
         border-bottom: unset;
@@ -67,6 +67,8 @@
     &__col {
         display: flex;
         align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
 
         &--small {
             height: 28px;
@@ -88,5 +90,33 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+
+        &--bold {
+            font-weight: var(--text-body-medium-weight);
+        }
+    }
+
+    &__type-link {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        background: transparent;
+        border: 1px solid var(--accent-color);
+        border-radius: 4px;
+        color: var(--accent-color);
+        text-decoration: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+            background 0.15s ease,
+            color 0.15s ease;
+
+        &:is(:hover, :focus-visible) {
+            background: var(--accent-color);
+            color: var(--white);
+        }
     }
 }

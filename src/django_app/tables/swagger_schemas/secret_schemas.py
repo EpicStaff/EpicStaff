@@ -1,6 +1,11 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 
+from tables.serializers.model_serializers.secret_serializers import (
+    SecretSerializer,
+    SecretValueSerializer,
+)
+
 SECRET_USAGE_GET = {
     "summary": "Secret usage",
     "description": (
@@ -116,6 +121,44 @@ SECRET_USAGE_GET = {
                     response_only=True,
                 ),
             ],
+        ),
+        404: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description=(
+                "No such secret in the active organization. Another "
+                "organization's secret is indistinguishable from a missing one."
+            ),
+        ),
+    },
+}
+
+
+SECRET_VALUE_PUT = {
+    "summary": "Change a secret's value",
+    "description": (
+        "Replaces the secret's value in place. The id and name stay, so every "
+        "resource bound to the secret (by reference, by name or by an "
+        "`epicstaff_secret(NAME)` header marker) uses the new value from its next "
+        "run. The value is write-only: the response is the secret without it. "
+        "Needs `secrets:update`; `secrets:use` is not required. A plugin's service "
+        "account may change only a secret it may reference. Replacing a Telegram bot "
+        "key with a different bot's token leaves the previous bot's webhook pointing "
+        "here; remove it in Telegram if that bot is retired."
+    ),
+    "request": SecretValueSerializer,
+    "responses": {
+        200: OpenApiResponse(response=SecretSerializer, description="Value changed."),
+        400: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description=(
+                "`value` is blank or too large, the caller is a plugin's service account "
+                "that may not reference this secret, or a webhook trigger authenticated "
+                "by this secret cannot accept the value."
+            ),
+        ),
+        403: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description="The caller lacks `secrets:update`.",
         ),
         404: OpenApiResponse(
             response=OpenApiTypes.OBJECT,

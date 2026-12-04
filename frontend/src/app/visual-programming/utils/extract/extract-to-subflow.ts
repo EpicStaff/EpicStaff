@@ -607,6 +607,7 @@ function createSubGraphNode(
         ports,
         input_map: inputMap,
         output_variable_path: 'variables',
+        separate_session: false,
         size: getDefaultNodeSize(NodeType.SUBGRAPH),
     };
 }

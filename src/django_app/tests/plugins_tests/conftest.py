@@ -1,4 +1,5 @@
 import io
+import itertools
 import socket
 from importlib import import_module, reload
 
@@ -38,6 +39,8 @@ from rbac.models.enums import Permission, ResourceType
 from plugins.packages.package_store import PackageFileMissingError
 from plugins.packages.spa_publisher import SpaPublisher
 from rest_framework.test import APIClient
+from storage_credentials.services.org_credential_store import org_credential_store
+from storage_credentials.services.session_credential_service import session_credential_service
 
 from tests.plugins_tests.market_check_fakes import PassingMarketCheck
 from tests.plugins_tests.package_builder import GEOCODING_HOST, backend_manifest, build_package, sample_manifest
@@ -79,7 +82,7 @@ def plugins_enabled(settings):
     original = settings.PLUGINS_ENABLED
     settings.PLUGINS_ENABLED = True
     settings.FRONTEND_BASE_URL = "http://epicstaff.localhost"
-    settings.PLUGINS_BASE_DOMAIN = "plugins.epicstaff.localhost"
+    settings.PLUGINS_HOST_TEMPLATE = "{id}.plugins.epicstaff.localhost"
     reload_root_urlconf()
     yield
     settings.PLUGINS_ENABLED = original
@@ -217,6 +220,24 @@ def make_custom_role():
         return role
 
     return _make
+
+
+@pytest.fixture
+def acme_file_storage(acme, monkeypatch):
+    """File storage set up for Acme, so its flows can run.
+
+    Every Python node gets a session storage account, so a run needs the organization's
+    stored storage credential. Only the storage backend call is faked; the credential
+    lookup and the account rows stay real, so their queries count in query budgets.
+    """
+    org_credential_store.save(org=acme, access_key="acme-access", secret_key="acme-secret")
+    # Access keys are unique per stored account.
+    account_numbers = itertools.count()
+
+    async def mint_temporary_service_account(org_creds, policy, expiration):
+        return f"temporary-access-{next(account_numbers)}", "temporary-secret"
+
+    monkeypatch.setattr(session_credential_service, "_mint_temporary_service_account", mint_temporary_service_account)
 
 
 ROLE_MANAGER_PERMISSIONS = {ResourceType.ROLES.value: ["create", "read", "update", "delete"]}

@@ -17,6 +17,6 @@ export interface GroupMeta {
 
 export const GROUP_META: Record<string, GroupMeta> = {
     admin: { label: 'Organizations & Access', icon: 'buildings' },
-    workspace: { label: 'Workspace Resources', icon: 'workspace' },
+    workspace: { label: 'Organization Resources', icon: 'workspace' },
     config: { label: 'Configuration & Secrets', icon: 'settings' },
 };

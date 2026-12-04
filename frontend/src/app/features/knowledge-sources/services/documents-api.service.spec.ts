@@ -6,7 +6,7 @@ import { ConfigService } from '../../../services/config';
 import { ImportFromStorageResponse } from '../models/document.model';
 import { DocumentsApiService } from './documents-api.service';
 
-describe('DocumentsApiService.importFromStorage', () => {
+describe('DocumentsApiService requests', () => {
     let service: DocumentsApiService;
     let httpMock: HttpTestingController;
 
@@ -40,5 +40,19 @@ describe('DocumentsApiService.importFromStorage', () => {
         request.flush(response, { status: 201, statusText: 'Created' });
 
         expect(received).toEqual(response);
+    });
+
+    it('PUTs the new text as a multipart file with the scope and the expected hash', async () => {
+        service.updateDocumentContent(5, 'notes.txt', 'new text', 'all_collections', 'b'.repeat(64)).subscribe();
+
+        const request = httpMock.expectOne('http://api.test/api/documents/5/content/');
+        expect(request.request.method).toBe('PUT');
+        const body = request.request.body as FormData;
+        const file = body.get('file') as File;
+        expect(file.name).toBe('notes.txt');
+        expect(await file.text()).toBe('new text');
+        expect(body.get('scope')).toBe('all_collections');
+        expect(body.get('content_hash')).toBe('b'.repeat(64));
+        request.flush(null);
     });
 });

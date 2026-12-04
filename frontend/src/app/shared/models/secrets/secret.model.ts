@@ -58,7 +58,9 @@ export type SecretUsageResourceType =
     | 'realtime_transcription_config'
     | 'system_one_config'
     | 'mcp_tool'
-    | 'python_code_tool';
+    | 'python_code_tool'
+    | 'twilio_channel'
+    | 'webhook_trigger_auth';
 
 export interface SecretUsageNamedItemDto {
     name: string;
@@ -66,7 +68,7 @@ export interface SecretUsageNamedItemDto {
 }
 
 export interface SecretUsageCategoryDto {
-    key: 'flows' | 'tools' | 'llm_configs';
+    key: 'flows' | 'tools' | 'llm_configs' | 'channels';
     items: SecretUsageFlowItemDto[] | SecretUsageNamedItemDto[];
 }
 

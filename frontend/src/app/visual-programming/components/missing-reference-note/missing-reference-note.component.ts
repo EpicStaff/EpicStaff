@@ -67,9 +67,9 @@ function describeMissingReference(reference: MissingReference): string {
         case 'subgraph':
             return usesNumbered('flow', 'a flow', missing);
         case 'python_code.venv_id':
-            return usesNumbered('venv', 'a venv', missing);
+            return usesNumbered('virtual environment', 'a virtual environment', missing);
         case 'prompts[].system_one_config':
-            return usesNumbered('System One config', 'a System One config', missing);
+            return usesNumbered('System One configuration', 'a System One configuration', missing);
         case 'surface_list':
             return usesNumbered('surface', 'a surface', missing);
         // The warning names the tool's id only, not whether it is a Python or an MCP tool.

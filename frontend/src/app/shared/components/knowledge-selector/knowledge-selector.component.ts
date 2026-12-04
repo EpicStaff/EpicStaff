@@ -53,7 +53,7 @@ export class KnowledgeSelectorComponent implements ControlValueAccessor {
     collections = input<KnowledgeSelectorCollection[]>([]);
     label = input<string>('');
     tooltipText = input<string>('');
-    placeholder = input<string>('Select knowledge source');
+    placeholder = input<string>('Select knowledge collection');
     loading = input<boolean>(false);
     invalid = input<boolean>(false);
     required = input<boolean>(false);

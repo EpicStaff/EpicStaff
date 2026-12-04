@@ -3,7 +3,11 @@
     [class.tooltip-label-container--inline]="inline()"
 >
     <label class="tooltip-label">
-        <span class="tooltip-label-text">{{ label() }}</span>
+        <span
+            class="tooltip-label-text"
+            [attr.id]="labelId()"
+            >{{ label() }}</span
+        >
         @if (required()) {
             <span class="tooltip-label-required">*</span>
         }

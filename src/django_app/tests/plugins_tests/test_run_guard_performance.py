@@ -40,7 +40,11 @@ pytestmark = [pytest.mark.django_db]
 # flow does not use: the guard walks the flow once, and matches what it uses against the
 # owned rows before anything is written and again just before the publish. If a change
 # raises it, find the new query.
-RUN_SESSION_QUERY_COUNT_WHILE_A_GRANT_IS_SUSPENDED = 78
+# On top of the plain budget (14): the walk reads the subflow links of both flows (2), each
+# node table it follows (8), the files attached to the flows (1), the python code with its
+# venv and the code's secrets (2), and the owned rows (1); the recheck reads the owned rows
+# again in place of the plain run's question whether a grant is inactive (no extra query).
+RUN_SESSION_QUERY_COUNT_WHILE_A_GRANT_IS_SUSPENDED = RUN_SESSION_QUERY_COUNT + 14
 
 
 @pytest.fixture

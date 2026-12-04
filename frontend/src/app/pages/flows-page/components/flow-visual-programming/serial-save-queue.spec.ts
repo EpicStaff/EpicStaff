@@ -3,35 +3,18 @@ import { Subject, throwError } from 'rxjs';
 import { SerialSaveQueue } from './serial-save-queue';
 
 describe('SerialSaveQueue', () => {
-    it('starts a task only once the one before it has completed', () => {
-        const queue = new SerialSaveQueue();
-        const first = new Subject<string>();
-        const started: string[] = [];
-
-        queue.run(() => (started.push('first'), first)).subscribe();
-        queue.run(() => (started.push('second'), first)).subscribe();
-        expect(started).toEqual(['first']);
-
-        first.complete();
-        expect(started).toEqual(['first', 'second']);
-    });
-
-    it('builds nothing before its turn, so a task reads state the previous one left', () => {
+    it('builds each task only after the one before it completed, so it reads the state that one left', () => {
         const queue = new SerialSaveQueue();
         const first = new Subject<void>();
         let version = 1;
         const sentWith: number[] = [];
 
-        queue.run(() => first).subscribe({ complete: () => (version = 2) });
-        queue
-            .run(() => {
-                sentWith.push(version);
-                return new Subject<void>();
-            })
-            .subscribe();
+        queue.run(() => (sentWith.push(version), first)).subscribe({ complete: () => (version = 2) });
+        queue.run(() => (sentWith.push(version), new Subject<void>())).subscribe();
+        expect(sentWith).toEqual([1]);
 
         first.complete();
-        expect(sentWith).toEqual([2]);
+        expect(sentWith).toEqual([1, 2]);
     });
 
     it('releases the next task when a task errors', () => {
@@ -44,29 +27,18 @@ describe('SerialSaveQueue', () => {
         expect(started).toEqual(['after']);
     });
 
-    it('drops a waiting task that is unsubscribed, without blocking the line', () => {
-        const queue = new SerialSaveQueue();
-        const first = new Subject<void>();
-        const started: string[] = [];
-
-        queue.run(() => first).subscribe();
-        const waiting = queue.run(() => (started.push('dropped'), new Subject<void>())).subscribe();
-        queue.run(() => (started.push('kept'), new Subject<void>())).subscribe();
-
-        waiting.unsubscribe();
-        first.complete();
-
-        expect(started).toEqual(['kept']);
-    });
-
-    it('lets the next task start when a running one is unsubscribed', () => {
+    it('drops an unsubscribed waiting task and starts the next one when the running task is unsubscribed', () => {
         const queue = new SerialSaveQueue();
         const started: string[] = [];
 
         const running = queue.run(() => new Subject<void>()).subscribe();
-        queue.run(() => (started.push('next'), new Subject<void>())).subscribe();
+        const waiting = queue.run(() => (started.push('dropped'), new Subject<void>())).subscribe();
+        queue.run(() => (started.push('kept'), new Subject<void>())).subscribe();
+
+        waiting.unsubscribe();
+        expect(started).toEqual([]);
 
         running.unsubscribe();
-        expect(started).toEqual(['next']);
+        expect(started).toEqual(['kept']);
     });
 });

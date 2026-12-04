@@ -2,7 +2,6 @@ from django.conf import settings
 from django.urls import path
 from drf_spectacular.views import (
     SpectacularAPIView,
-    SpectacularRedocView,
     SpectacularSwaggerView,
 )
 from rbac.views.auth import SwaggerTokenView
@@ -18,7 +17,13 @@ api_docs_urlpatterns = [
         SpectacularSwaggerView.as_view(url_name="schema"),
         name="swagger-ui",
     ),
-    path("redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
+    path(
+        "rapidoc/",
+        SpectacularSwaggerView.as_view(
+            url_name="schema", template_name="drf_spectacular/rapidoc.html"
+        ),
+        name="rapidoc-ui",
+    ),
     path("api/auth/swagger-token/", SwaggerTokenView.as_view(), name="swagger_token"),
     path(
         "api/run-session/subscribe/<int:session_id>/swagger/",

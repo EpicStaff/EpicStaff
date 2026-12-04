@@ -10,11 +10,14 @@ import {
     ResourceCode,
     UpdateOrganizationRequest,
 } from '@shared/models';
-import { Observable } from 'rxjs';
+import { EMPTY, expand, map, Observable, reduce } from 'rxjs';
 
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
+
+/** The backend's `max_page_size` for admin lists: the fewest requests for the whole list. */
+const LIST_ALL_PAGE_SIZE = 200;
 
 export interface ListOrganizationsParams {
     is_active?: boolean[];
@@ -57,6 +60,19 @@ export class AdminOrganizationsService {
                 { count: 0, next: null, previous: null, results: [] }
             ),
         });
+    }
+
+    /** Every organization the caller can read: all pages of `list`, one after another. */
+    listAll(): Observable<GetOrganizationResponse[]> {
+        const fetchPage = (page: number) =>
+            this.list({ page, page_size: LIST_ALL_PAGE_SIZE }).pipe(map((response) => ({ page, response })));
+        return fetchPage(1).pipe(
+            expand(({ page, response }) => (response.next ? fetchPage(page + 1) : EMPTY)),
+            reduce(
+                (organizations, { response }) => [...organizations, ...response.results],
+                [] as GetOrganizationResponse[]
+            )
+        );
     }
 
     updateOrganization(id: number, data: UpdateOrganizationRequest): Observable<GetOrganizationResponse> {

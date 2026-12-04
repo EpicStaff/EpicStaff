@@ -16,7 +16,14 @@ import { ClickOutsideDirective } from '@shared/directives';
 import { TriggerType } from '../../services/flows-sessions.service';
 import { getTriggerDisplay } from './trigger-display.constants';
 
-const ALL_TRIGGER_TYPES: TriggerType[] = ['manual', 'schedule', 'webhook', 'telegram', 'parent_flow'];
+const ALL_TRIGGER_TYPES: TriggerType[] = [
+    'manual',
+    'schedule',
+    'webhook',
+    'telegram',
+    'parent_flow',
+    'dispatched_by_flow',
+];
 
 @Component({
     selector: 'app-trigger-filter-dropdown',
@@ -97,10 +104,10 @@ const ALL_TRIGGER_TYPES: TriggerType[] = ['manual', 'schedule', 'webhook', 'tele
                         <button
                             type="button"
                             class="clear-filter-btn"
-                            matTooltip="Clear Filter"
+                            matTooltip="Clear filter"
                             (click)="onClear()"
                         >
-                            Clear Filter
+                            Clear filter
                         </button>
                         <button
                             type="button"
@@ -113,10 +120,10 @@ const ALL_TRIGGER_TYPES: TriggerType[] = ['manual', 'schedule', 'webhook', 'tele
                         <button
                             type="button"
                             class="save-btn"
-                            matTooltip="Save Changes"
+                            matTooltip="Save changes"
                             (click)="onSave()"
                         >
-                            Save Changes
+                            Save changes
                         </button>
                     </div>
                 </div>

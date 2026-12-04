@@ -16,7 +16,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.strategies import source_collection as strategy_module
 from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from tables.models import LLMConfig
+from ai_models.models import LLMConfig
 from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
@@ -143,6 +143,7 @@ def test_entry_points_only_at_files_that_travel(strategy, collection, embedding_
             "id": graph_document.graph_rag_document_id,
             "document": stored.document_id,
             "status": "new",
+            "indexed_content_hash": None,
         }
     ]
     assert graphs[unindexed_graph.graph_rag_id]["artifacts_path"] is None

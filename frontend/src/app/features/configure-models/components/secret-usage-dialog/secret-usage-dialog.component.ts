@@ -19,11 +19,11 @@ import {
     AppIconComponent,
     AppSvgIconComponent,
     ButtonComponent,
-    EmbeddingModelConfigDialogComponent,
     FlowNodeListComponent,
     HelpTooltipComponent,
-    LlmModelConfigDialogComponent,
     LoadingSpinnerComponent,
+    ModelConfigDialogComponent,
+    ModelConfigDialogData,
     TranscriptionModelConfigDialogComponent,
     VoiceModelConfigDialogComponent,
 } from '@shared/components';
@@ -31,6 +31,7 @@ import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
+    RealtimeChannelService,
     RealtimeConfigStorageService,
     SecretsApiService,
     SystemOneConfigStorageService,
@@ -54,6 +55,10 @@ import {
     toSecretUsageSummary,
 } from '../../models/secret-usage.model';
 import { SystemOneConfigDialogComponent } from '../system-one-config-dialog/system-one-config-dialog.component';
+import {
+    AddEditChannelDialogComponent,
+    AddEditChannelDialogData,
+} from '../voice-settings-section/add-edit-channel-dialog/add-edit-channel-dialog.component';
 
 export interface SecretUsageDialogData {
     secretId: number;
@@ -73,6 +78,8 @@ const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['realtime_config', 'Voice'],
     ['realtime_transcription_config', 'Transcription'],
     ['system_one_config', 'System One'],
+    ['twilio_channel', 'Twilio Channel'],
+    ['webhook_trigger_auth', 'Webhook Auth'],
 ]);
 
 @Component({
@@ -108,6 +115,7 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
+    private readonly realtimeChannelService = inject(RealtimeChannelService);
 
     public readonly secretName = this.data.secretName;
     public readonly nodeTypeLabels = NODE_TYPE_LABELS;
@@ -180,9 +188,37 @@ export class SecretUsageDialogComponent implements OnInit {
     public navigateToNamedItem(category: SecretUsageSimpleCategory, item: SecretUsageResourceItem): void {
         if (category.key === 'llm_configs') {
             this.navigateToLlmConfig(item);
+        } else if (category.key === 'channels') {
+            this.navigateToChannel(item);
         } else {
             this.navigateToTool(item);
         }
+    }
+
+    /**
+     * Twilio channels open the same Edit dialog the Voice Channels section uses, found by name.
+     * Webhook-trigger auth is edited inside the Webhooks section rather than from a
+     * channel of its own, so point the user there with a toast instead of failing silently.
+     */
+    private navigateToChannel(item: SecretUsageResourceItem): void {
+        if (item.type !== 'twilio_channel') {
+            this.toastService.info('Open from the Webhooks section.');
+            return;
+        }
+        this.realtimeChannelService
+            .getChannels()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((channels) => {
+                const match = channels.find((channel) => channel.name === item.name);
+                if (!match) {
+                    this.notFound(item.name);
+                    return;
+                }
+                this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
+                    disableClose: true,
+                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
+                });
+            });
     }
 
     private notFound(name: string): void {
@@ -204,47 +240,62 @@ export class SecretUsageDialogComponent implements OnInit {
                     this.notFound(item.name);
                     return;
                 }
-                this.dialog.open(target.dialog, {
-                    height: '90vh',
-                    width: '600px',
-                    autoFocus: false,
-                    data: { configId: match.id },
-                });
+                target.open(match.id);
             });
     }
 
     private llmConfigTarget(
         type: SecretUsageResourceType
-    ): { configs: () => Observable<{ id: number; custom_name: string }[]>; dialog: ComponentType<unknown> } | null {
+    ): { configs: () => Observable<{ id: number; custom_name: string }[]>; open: (configId: number) => void } | null {
         switch (type) {
             case 'llm_config':
                 return {
                     configs: () => this.llmConfigStorageService.getAllConfigs(),
-                    dialog: LlmModelConfigDialogComponent,
+                    open: (configId) => this.openModelConfig({ kind: 'llm', configId }),
                 };
             case 'embedding_config':
                 return {
                     configs: () => this.embeddingConfigStorageService.getAllConfigs(),
-                    dialog: EmbeddingModelConfigDialogComponent,
+                    open: (configId) => this.openModelConfig({ kind: 'embedding', configId }),
                 };
             case 'realtime_config':
                 return {
                     configs: () => this.realtimeConfigStorageService.getAllConfigs(),
-                    dialog: VoiceModelConfigDialogComponent,
+                    open: (configId) => this.openConfigDialog(VoiceModelConfigDialogComponent, configId),
                 };
             case 'realtime_transcription_config':
                 return {
                     configs: () => this.transcriptionConfigStorageService.getAllConfigs(),
-                    dialog: TranscriptionModelConfigDialogComponent,
+                    open: (configId) => this.openConfigDialog(TranscriptionModelConfigDialogComponent, configId),
                 };
             case 'system_one_config':
                 return {
                     configs: () => this.systemOneConfigStorageService.getAllConfigs(),
-                    dialog: SystemOneConfigDialogComponent,
+                    open: (configId) => this.openSystemOneConfig(configId),
                 };
             default:
                 return null;
         }
+    }
+
+    /** The shared LLM and embedding dialog sizes itself. */
+    private openModelConfig(data: ModelConfigDialogData): void {
+        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+    }
+
+    /** The System One dialog sizes itself. */
+    private openSystemOneConfig(configId: number): void {
+        this.dialog.open(SystemOneConfigDialogComponent, { autoFocus: false, data: { configId } });
+    }
+
+    private openConfigDialog(component: ComponentType<unknown>, configId: number): void {
+        this.dialog.open(component, {
+            height: '800px',
+            maxHeight: '90vh',
+            width: '560px',
+            autoFocus: false,
+            data: { configId },
+        });
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {

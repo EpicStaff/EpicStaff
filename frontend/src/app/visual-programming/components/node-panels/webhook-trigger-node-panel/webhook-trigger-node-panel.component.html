@@ -12,6 +12,9 @@
 
 <ng-template #codeEditorCard>
     <div class="code-card-group">
+        @if (storageGrantLock(); as lock) {
+            <app-hint-message tone="warning">{{ lock }}</app-hint-message>
+        }
         <app-diff-field-mark
             [diffField]="'python_code.code'"
             [diffHint]="codeDiffHint"
@@ -97,44 +100,22 @@
                         <app-validation-errors [control]="form.get('node_name')!" />
                     </div>
 
-                    <app-diff-field-mark
-                        [diffField]="'webhook_trigger'"
-                        [diffFormat]="triggerNameFormat"
-                    >
-                        <app-webhook-trigger-select
-                            formControlName="webhook_trigger"
-                            [disallowedAuthKinds]="['telegram', 'twilio']"
-                            [readonly]="isReadOnly()"
-                            disallowedProviderMessage="This trigger is not supported for Webhook nodes. Use a trigger with webhook auth."
-                            (triggerResolved)="onTriggerResolved($event)"
-                        ></app-webhook-trigger-select>
-                    </app-diff-field-mark>
-                    <app-missing-reference-note [fields]="['webhook_trigger']" />
-
-                    @if (fullUrl(); as url) {
-                        <div class="webhook-url-display">
-                            <span
-                                class="webhook-url-text"
-                                [style.color]="activeColor"
-                            >
-                                {{ url }}
-                            </span>
-                            <button
-                                type="button"
-                                class="copy-button"
-                                (click)="copyWebhookUrl()"
-                                [disabled]="!url"
-                                aria-label="Copy webhook URL"
-                            >
-                                <span
-                                    class="copy-icon"
-                                    aria-hidden="true"
-                                ></span>
-                                <span>{{ copied() ? 'Copied' : 'Copy' }}</span>
-                            </button>
-                        </div>
-                    } @else if (webhookInvalid()) {
-                        <div class="webhook-warning">Webhook is not registered. Check the trigger configuration.</div>
+                    <app-webhook-trigger-card
+                        #triggerCard
+                        [(trigger)]="selectedTrigger"
+                        [disallowedAuthKinds]="['telegram']"
+                        [readonly]="isReadOnly()"
+                        disallowedTriggerMessage="This trigger is not supported for Webhook nodes. Use a trigger with webhook auth."
+                    />
+                    @if (selectedTrigger(); as trigger) {
+                        <app-webhook-legacy-url
+                            [trigger]="trigger"
+                            [canStop]="canStopLegacyUrl()"
+                            [copyable]="true"
+                            [singleLine]="true"
+                            [focusAfterStop]="triggerCard"
+                            (stopped)="onLegacyUrlStopped($event)"
+                        />
                     }
 
                     <app-diff-field-mark [diffField]="'python_code.secret_names'">
@@ -159,14 +140,14 @@
                         />
                     </app-diff-field-mark>
 
-                    <app-diff-field-mark [diffField]="'use_storage'">
-                        <app-node-storage-section
-                            [readonly]="isCodeReadOnly()"
-                            [useStorage]="useStorage()"
-                            (onToggleChange)="onStorageToggle($event)"
-                            (onInsertCode)="insertStorageCode($event)"
-                            (onRemoveCode)="removeStorageCode($event)"
-                        ></app-node-storage-section>
+                    <app-diff-field-mark
+                        [diffField]="'storage_grants'"
+                        [diffGroup]="true"
+                    >
+                        <app-storage-grants-field
+                            formControlName="storage_grants"
+                            [readonly]="isEditingBlocked()"
+                        />
                     </app-diff-field-mark>
 
                     <!-- Expanded: the editor not shown in the big pane sits at the bottom of this column. -->
@@ -201,6 +182,9 @@
                         <ng-container [ngTemplateOutlet]="testPayloadCard" />
                     } @else if (expandedPane() === 'code') {
                         <div class="code-editor-column">
+                            @if (storageGrantLock(); as lock) {
+                                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
+                            }
                             <!-- The diff has no header: the test payload card's expand icon still swaps the panes. -->
                             @if (codeDiff(); as code) {
                                 <app-code-diff-view

@@ -1,4 +1,7 @@
-<div class="header">
+<div
+    class="header"
+    data-test="flow-header"
+>
     <div class="title-search">
         <h2 class="title">
             <a
@@ -16,6 +19,7 @@
             <div class="graph-name-row">
                 <div
                     class="graph-name project-link"
+                    data-test="flow-header-name"
                     appTooltipOnOverflow
                     [matTooltip]="graphName ?? ''"
                     matTooltipPosition="below"
@@ -225,6 +229,7 @@
                     <button
                         type="button"
                         class="save-split-btn__main"
+                        data-test="flow-header-save-button"
                         aria-label="Save"
                         [disabled]="isPreviewMode()"
                         [attr.aria-disabled]="isSaving || isRunning || null"
@@ -252,6 +257,7 @@
                     <button
                         type="button"
                         class="save-split-btn__chevron"
+                        data-test="flow-header-save-options-button"
                         aria-label="Save options"
                         aria-haspopup="menu"
                         [attr.aria-expanded]="isSaveDropdownOpen()"
@@ -304,6 +310,7 @@
                 <button
                     type="button"
                     class="run-button"
+                    data-test="flow-header-run-button"
                     aria-label="Run"
                     [appCollapseOnOverflow]="true"
                     collapseOnOverflowTarget=".btn-label"

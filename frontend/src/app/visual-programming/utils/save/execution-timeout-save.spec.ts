@@ -12,7 +12,6 @@ import { buildFlowModelFromGraphDto } from '../load/build-flow-model-from-graph-
 import { liveClassificationTable, liveGraph, livePython, liveWebhook } from '../testing/live-graph.fixture';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from './diff';
 import { buildBulkSavePayload } from './payload';
-import { NodeDiffByType } from './types';
 
 const STORED_SECONDS = 90;
 const EDITED_SECONDS = 300;
@@ -22,19 +21,13 @@ interface TimedCodeCase {
     name: string;
     type: NodeType;
     listKey: keyof GraphDto & string;
-    diffKey: keyof NodeDiffByType;
-    timeoutOf(node: NodeModel): number | undefined;
-    withTimeout(node: NodeModel, seconds: number | undefined): NodeModel;
+    withTimeout(node: NodeModel, seconds: number): NodeModel;
     sentTimeout(item: Record<string, unknown>): unknown;
 }
 
 const POST_CODE = { code: 'def main(): return 1', entrypoint: 'main', libraries: [], global_kwargs: {}, secrets: [] };
 
-function cdtWithComputation(
-    node: NodeModel,
-    key: 'pre_computation' | 'post_computation',
-    seconds: number | undefined
-): NodeModel {
+function cdtWithComputation(node: NodeModel, key: 'pre_computation' | 'post_computation', seconds: number): NodeModel {
     const table = (node as ClassificationDecisionTableNodeModel).data.table;
     return {
         ...node,
@@ -50,8 +43,6 @@ const CASES: TimedCodeCase[] = [
         name: 'Python node code',
         type: NodeType.PYTHON,
         listKey: 'python_node_list',
-        diffKey: 'pythonNodes',
-        timeoutOf: (node) => (node as PythonNodeModel).data.execution_timeout,
         withTimeout: (node, seconds) =>
             ({ ...node, data: { ...(node as PythonNodeModel).data, execution_timeout: seconds } }) as NodeModel,
         sentTimeout: (item) => (item['python_code'] as Record<string, unknown>)['execution_timeout'],
@@ -60,8 +51,6 @@ const CASES: TimedCodeCase[] = [
         name: 'Webhook trigger code',
         type: NodeType.WEBHOOK_TRIGGER,
         listKey: 'webhook_trigger_node_list',
-        diffKey: 'webhookNodes',
-        timeoutOf: (node) => (node as WebhookTriggerNodeModel).data.python_code.execution_timeout,
         withTimeout: (node, seconds) => {
             const data = (node as WebhookTriggerNodeModel).data;
             return {
@@ -75,9 +64,6 @@ const CASES: TimedCodeCase[] = [
         name: 'classification table pre-computation',
         type: NodeType.CLASSIFICATION_TABLE,
         listKey: 'classification_decision_table_node_list',
-        diffKey: 'classificationDecisionTableNodes',
-        timeoutOf: (node) =>
-            (node as ClassificationDecisionTableNodeModel).data.table.pre_computation?.execution_timeout,
         withTimeout: (node, seconds) => cdtWithComputation(node, 'pre_computation', seconds),
         sentTimeout: (item) => (item['pre_python_code'] as Record<string, unknown>)['execution_timeout'],
     },
@@ -85,9 +71,6 @@ const CASES: TimedCodeCase[] = [
         name: 'classification table post-computation',
         type: NodeType.CLASSIFICATION_TABLE,
         listKey: 'classification_decision_table_node_list',
-        diffKey: 'classificationDecisionTableNodes',
-        timeoutOf: (node) =>
-            (node as ClassificationDecisionTableNodeModel).data.table.post_computation?.execution_timeout,
         withTimeout: (node, seconds) => cdtWithComputation(node, 'post_computation', seconds),
         sentTimeout: (item) => (item['post_python_code'] as Record<string, unknown>)['execution_timeout'],
     },
@@ -115,17 +98,16 @@ function load(graph: GraphDto): FlowModel {
     return buildFlowModelFromGraphDto(graph, [{ id: 99 }]);
 }
 
-function nodeOf(flow: FlowModel, type: NodeType): NodeModel {
-    const found = flow.nodes.find((node) => node.type === type);
-    if (!found) throw new Error(`The live graph fixture has no ${type} node`);
-    return found;
-}
-
-function edited(flow: FlowModel, testCase: TimedCodeCase, seconds: number | undefined): FlowModel {
-    return {
-        ...flow,
-        nodes: flow.nodes.map((node) => (node.type === testCase.type ? testCase.withTimeout(node, seconds) : node)),
-    };
+function editedAll(flow: FlowModel, seconds: number): FlowModel {
+    return CASES.reduce<FlowModel>(
+        (current, testCase) => ({
+            ...current,
+            nodes: current.nodes.map((node) =>
+                node.type === testCase.type ? testCase.withTimeout(node, seconds) : node
+            ),
+        }),
+        flow
+    );
 }
 
 function bulkSavePayload(previous: FlowModel, current: FlowModel): Record<string, unknown> {
@@ -140,55 +122,51 @@ function bulkSavePayload(previous: FlowModel, current: FlowModel): Record<string
     );
 }
 
-function sentItems(payload: Record<string, unknown>, testCase: TimedCodeCase): Record<string, unknown>[] {
-    return payload[testCase.listKey] as Record<string, unknown>[];
-}
+describe('execution timeout of python code in nodes', () => {
+    it('sends the edited timeout of every python code on an updated node', () => {
+        const timedFlow = load(storedGraph(STORED_SECONDS));
 
-describe.each(CASES)('execution timeout of a $name', (testCase) => {
-    const timedFlow = load(storedGraph(STORED_SECONDS));
-    const untimedFlow = load(storedGraph(undefined));
-    const emptyFlow: FlowModel = { nodes: [], connections: [] };
+        const payload = bulkSavePayload(timedFlow, editedAll(timedFlow, EDITED_SECONDS));
 
-    it('loads the stored timeout', () => {
-        expect(testCase.timeoutOf(nodeOf(timedFlow, testCase.type))).toBe(STORED_SECONDS);
-    });
-
-    it('loads a code stored without a timeout without one', () => {
-        expect(testCase.timeoutOf(nodeOf(untimedFlow, testCase.type))).toBeUndefined();
-    });
-
-    it('saves a node whose only change is the timeout', () => {
-        const diff = getNodeDiff(timedFlow, edited(timedFlow, testCase, EDITED_SECONDS));
-
-        expect(diff[testCase.diffKey].toUpdate.map((update) => update.current.backendId)).toEqual([
-            nodeOf(timedFlow, testCase.type).backendId,
+        const sent = CASES.map((testCase) => {
+            const [item] = payload[testCase.listKey] as Record<string, unknown>[];
+            return [testCase.name, item['id'], testCase.sentTimeout(item)];
+        });
+        expect(sent).toEqual([
+            ['Python node code', livePython.id, EDITED_SECONDS],
+            ['Webhook trigger code', liveWebhook.id, EDITED_SECONDS],
+            ['classification table pre-computation', liveClassificationTable.id, EDITED_SECONDS],
+            ['classification table post-computation', liveClassificationTable.id, EDITED_SECONDS],
         ]);
     });
 
-    it('does not save an unchanged timeout', () => {
-        const copy: FlowModel = { ...timedFlow, nodes: timedFlow.nodes.map((node) => ({ ...node })) };
+    it('sends the timeout of every python code on a new node', () => {
+        const payload = bulkSavePayload({ nodes: [], connections: [] }, load(storedGraph(STORED_SECONDS)));
 
-        expect(getNodeDiff(timedFlow, copy)[testCase.diffKey].toUpdate).toEqual([]);
-    });
-
-    it('sends the edited timeout of an updated node', () => {
-        const payload = bulkSavePayload(timedFlow, edited(timedFlow, testCase, EDITED_SECONDS));
-
-        const [item] = sentItems(payload, testCase);
-        expect(item['id']).toBe(nodeOf(timedFlow, testCase.type).backendId);
-        expect(testCase.sentTimeout(item)).toBe(EDITED_SECONDS);
-    });
-
-    it('sends the timeout of a new node', () => {
-        const payload = bulkSavePayload(emptyFlow, timedFlow);
-
-        expect(sentItems(payload, testCase).map((item) => testCase.sentTimeout(item))).toEqual([STORED_SECONDS]);
+        const sent = CASES.map((testCase) => [
+            testCase.name,
+            (payload[testCase.listKey] as Record<string, unknown>[]).map((item) => testCase.sentTimeout(item)),
+        ]);
+        expect(sent).toEqual([
+            ['Python node code', [STORED_SECONDS]],
+            ['Webhook trigger code', [STORED_SECONDS]],
+            ['classification table pre-computation', [STORED_SECONDS]],
+            ['classification table post-computation', [STORED_SECONDS]],
+        ]);
     });
 
     it('sends no timeout for a code without one, so the backend applies its default', () => {
-        const payload = bulkSavePayload(emptyFlow, untimedFlow);
+        const payload = bulkSavePayload({ nodes: [], connections: [] }, load(storedGraph(undefined)));
 
-        const [item] = sentItems(payload, testCase);
-        expect(testCase.sentTimeout(JSON.parse(JSON.stringify(item)) as Record<string, unknown>)).toBeUndefined();
+        const sent = CASES.map((testCase) => {
+            const [item] = payload[testCase.listKey] as Record<string, unknown>[];
+            return [testCase.name, testCase.sentTimeout(JSON.parse(JSON.stringify(item)) as Record<string, unknown>)];
+        });
+        expect(sent).toEqual([
+            ['Python node code', undefined],
+            ['Webhook trigger code', undefined],
+            ['classification table pre-computation', undefined],
+            ['classification table post-computation', undefined],
+        ]);
     });
 });

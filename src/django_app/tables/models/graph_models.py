@@ -31,6 +31,20 @@ from tables.models.knowledge_models.graphrag_models import AgentGraphRag
 from tables.models.label_models import Label
 
 
+class StorageGrantFields(models.Model):
+    """What this node's code may do to the flow's attached files: read, write, delete.
+
+    A node created without them gets all False; the migration ticked them for existing nodes.
+    """
+
+    storage_grant_read = models.BooleanField(default=False)
+    storage_grant_write = models.BooleanField(default=False)
+    storage_grant_delete = models.BooleanField(default=False)
+
+    class Meta:
+        abstract = True
+
+
 class GraphManager(ActiveManager):
     def get_transitive_subflows(self, graph_id):
         """Return a queryset of all transitively referenced subgraphs using a recursive CTE."""
@@ -170,11 +184,12 @@ class CrewNode(BaseNode, SoftDeleteFields):
         constraints = [soft_delete_consistency_constraint()]
 
 
-class PythonNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields):
+class PythonNode(
+    GraphAuthorModel, StorageGrantFields, BaseNode, NodeIdentityMixin, SoftDeleteFields
+):
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="python_node_list")
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     test_input = models.JSONField(default=dict, blank=True)
-    use_storage = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
@@ -238,6 +253,12 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
         blank=True,
         default=None,
     )
+    # A search the knowledge service cannot answer for now (unreachable, timed out, 5xx,
+    # 408, 429, or a RAG not ready yet: 409) outputs a note that the search is unavailable
+    # and lets the flow go on. A rejected
+    # request (any other 4xx, such as a deleted RAG), an empty query or a bad search
+    # config still fails the run.
+    continue_on_search_error = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
@@ -344,6 +365,10 @@ class SubGraphNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFiel
         on_delete=models.SET_NULL,
         related_name="as_subgraph",
         null=True,
+    )
+    separate_session = models.BooleanField(
+        default=False,
+        help_text="When true, the child flow starts as its own session and this flow carries on without its result.",
     )
 
     class Meta:
@@ -634,6 +659,7 @@ class GraphOrganizationUser(BasePersistentEntity, SoftDeleteFields):
 
 class WebhookTriggerNode(
     GraphAuthorModel,
+    StorageGrantFields,
     BaseGraphEntity,
     TestPayloadMixin,
     BaseGlobalNode,
@@ -652,7 +678,6 @@ class WebhookTriggerNode(
         related_name="webhook_trigger_nodes",
     )
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
-    use_storage = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
@@ -880,15 +905,28 @@ class ClassificationDecisionTableNode(
     post_output_variable_path = models.CharField(
         max_length=512, null=True, default=None, blank=True
     )
-    pre_use_storage = models.BooleanField(default=False)
-    post_use_storage = models.BooleanField(default=False)
+    # One grant per code slot (see StorageGrantFields).
+    pre_storage_grant_read = models.BooleanField(default=False)
+    pre_storage_grant_write = models.BooleanField(default=False)
+    pre_storage_grant_delete = models.BooleanField(default=False)
+    post_storage_grant_read = models.BooleanField(default=False)
+    post_storage_grant_write = models.BooleanField(default=False)
+    post_storage_grant_delete = models.BooleanField(default=False)
     prompts = models.JSONField(default=dict, blank=True)
     default_llm_config = models.ForeignKey(
-        "LLMConfig",
+        "ai_models.LLMConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="cdt_nodes_as_default",
+    )
+    # Retried once when an LLM prompt's own config fails with a provider-side error.
+    fallback_llm_config = models.ForeignKey(
+        "ai_models.LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cdt_nodes_as_fallback",
     )
     default_next_node_id = models.BigIntegerField(null=True, default=None)
     next_error_node_id = models.BigIntegerField(null=True, default=None)
@@ -937,7 +975,7 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
     kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.LLM)
     prompt_text = models.TextField(blank=True, default="")
     llm_config = models.ForeignKey(
-        "LLMConfig",
+        "ai_models.LLMConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

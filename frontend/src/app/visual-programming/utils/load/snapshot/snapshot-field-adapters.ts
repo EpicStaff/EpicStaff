@@ -85,8 +85,19 @@ export function toLiveInlineSurface(exported: SnapshotInlineSurface | null | und
     if (!exported) return null;
     return {
         instructions: exported.instructions,
+        // A version saved before connections had a name, description and settings carries none of them.
         python_tools: (exported.tools.PythonCodeTool ?? []).flatMap((tool) =>
-            tool.python_tool_id === null ? [] : [{ python_tool: tool.python_tool_id, mode: tool.mode }]
+            tool.python_tool_id === null
+                ? []
+                : [
+                      {
+                          python_tool: tool.python_tool_id,
+                          mode: tool.mode,
+                          ...(tool.name !== undefined ? { name: tool.name } : {}),
+                          ...(tool.description !== undefined ? { description: tool.description } : {}),
+                          ...(tool.settings !== undefined ? { settings: tool.settings } : {}),
+                      },
+                  ]
         ),
         mcp_tools: (exported.tools.MCPTool ?? []).flatMap((tool) =>
             tool.mcp_tool_id === null ? [] : [{ mcp_tool: tool.mcp_tool_id, mode: tool.mode }]

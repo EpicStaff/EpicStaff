@@ -159,7 +159,7 @@ RULES = [
 CATALOG_RULES = [
     ("unknown resource type", {"resource_type": "plugins", "actions": ["read"]}, "manifest.access[0].resource_type"),
     ("use is not an action of agents", {"resource_type": "agents", "actions": ["read", "use"]}, "manifest.access[0].actions[1]"),
-    ("update is not an action of secrets", {"resource_type": "secrets", "actions": ["update"]}, "manifest.access[0].actions[0]"),
+    ("use is not an action of key_value_tables", {"resource_type": "key_value_tables", "actions": ["use"]}, "manifest.access[0].actions[0]"),
     ("export is not an action of llm_configs", {"resource_type": "llm_configs", "actions": ["read", "export"]}, "manifest.access[0].actions[1]"),
     ("organizations cannot be declared", {"resource_type": "organizations", "actions": ["create"]}, "manifest.access[0].resource_type"),
     ("audit cannot be declared", {"resource_type": "audit", "actions": ["read", "delete"]}, "manifest.access[0].resource_type"),

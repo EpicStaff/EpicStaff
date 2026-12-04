@@ -56,7 +56,7 @@ def test_an_organization_flow_using_a_suspended_plugin_s_row_is_refused_before_a
 ):
     reached = reach(acme)
     own(reached.row, grant)
-    # Building some rows publishes on their own (a trigger node's tunnel configuration).
+    # Building some rows publishes on their own (a trigger node's trigger configs).
     redis_client_mock.reset_mock()
 
     response = _run(olga, reached.flow)
@@ -96,9 +96,9 @@ def test_a_flow_the_plugin_owns_is_refused(grant, acme, olga, redis_client_mock)
     assert not Session.objects.exists()
 
 
-def test_a_flow_with_an_owned_secret_runs_once_the_grant_is_active(grant, acme, olga, redis_client_mock):
+def test_a_flow_with_an_owned_secret_runs_once_the_grant_is_active(grant, acme, olga, redis_client_mock, acme_file_storage):
     digest = flow(acme, "Digest")
-    secret = secret_row(acme, "Weather · LLM key")
+    secret = secret_row(acme, "Weather - LLM key")
     PythonNode.objects.get(graph=digest).python_code.secrets.set([secret])
     own(secret, grant)
     set_state(grant, GrantState.ACTIVE)
@@ -108,7 +108,9 @@ def test_a_flow_with_an_owned_secret_runs_once_the_grant_is_active(grant, acme, 
     assert response.status_code == 201, response.content
 
 
-def test_a_flow_using_nothing_the_plugin_owns_runs_while_it_is_suspended(grant, acme, olga, redis_client_mock):
+def test_a_flow_using_nothing_the_plugin_owns_runs_while_it_is_suspended(
+    grant, acme, olga, redis_client_mock, acme_file_storage
+):
     own(flow(acme, "Weather forecast"), grant)
     plain = flow(acme, "Plain")
 

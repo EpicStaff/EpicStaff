@@ -136,7 +136,7 @@ export class PythonCodeTestRun {
         if (result.status === 'completed') {
             this.addLog('result', result.result_data || '(empty result)');
         } else {
-            this.addLog('error', `Execution failed (return code: ${result.returncode})`);
+            this.addLog('error', `Code run failed (return code: ${result.returncode})`);
         }
     }
 

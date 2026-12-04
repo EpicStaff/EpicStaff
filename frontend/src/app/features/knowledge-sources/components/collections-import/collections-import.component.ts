@@ -34,7 +34,7 @@ import { CollectionsApiService } from '../../services/collections-api.service';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
 
 /** Collections carry their files, which only an export archive holds. */
-const ARCHIVE_REQUIRED_MESSAGE = 'Knowledge sources are imported from a .zip export. Choose a .zip file.';
+const ARCHIVE_REQUIRED_MESSAGE = 'Knowledge collections are imported from a .zip export. Choose a .zip file.';
 const IMPORT_FAILED_MESSAGE = 'Failed to import knowledge sources. Please check the file and try again.';
 
 interface CollectionImport {
@@ -187,6 +187,6 @@ export class CollectionsImportComponent {
         this.collectionsStorageService
             .getCollections(true)
             .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({ error: () => this.toastService.error('Failed to reload knowledge sources.') });
+            .subscribe({ error: () => this.toastService.error('Failed to reload knowledge collections.') });
     }
 }

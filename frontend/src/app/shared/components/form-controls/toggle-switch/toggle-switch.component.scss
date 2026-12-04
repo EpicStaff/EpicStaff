@@ -62,4 +62,12 @@
             cursor: not-allowed;
         }
     }
+
+    // Looks disabled, but keeps the pointer and the focus (`ariaDisabled`).
+    &--aria-disabled {
+        opacity: 0.45;
+        input {
+            cursor: not-allowed;
+        }
+    }
 }

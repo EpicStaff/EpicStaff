@@ -615,3 +615,37 @@ def test_per_node_post_soft_deleted_section_of_another_node_rejected(
         node_name="cdt_section_conflict"
     ).exists()
     _assert_foreign_section_untouched(soft_deleted_foreign_section)
+
+
+# ---------------------------------------------------------------------------
+# Node fallback LLM config travels through bulk save
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_bulk_save_writes_and_clears_the_fallback_llm_config(auth_client, graph, llm_config):
+    node = _make_cdt_node_payload(graph.id, group_name="row")
+    node["fallback_llm_config"] = llm_config.id
+
+    create_resp = _bulk_save(auth_client, graph, node)
+
+    assert create_resp.status_code == status.HTTP_200_OK, create_resp.content
+    [saved] = create_resp.data["classification_decision_table_node_list"]
+    assert saved["fallback_llm_config"] == llm_config.id
+    stored = ClassificationDecisionTableNode.objects.get(id=saved["id"])
+    assert stored.fallback_llm_config_id == llm_config.id
+
+    clear_resp = _bulk_save(
+        auth_client,
+        graph,
+        {
+            "id": stored.id,
+            "graph": graph.id,
+            "node_name": stored.node_name,
+            "fallback_llm_config": None,
+        },
+    )
+
+    assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
+    stored.refresh_from_db()
+    assert stored.fallback_llm_config_id is None

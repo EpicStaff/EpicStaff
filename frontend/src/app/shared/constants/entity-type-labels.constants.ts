@@ -1,0 +1,35 @@
+/**
+ * What an exported entity type is called in the import review and import result dialogs. Keys are the backend's
+ * import/export `EntityType` values; a type missing here shows its raw name.
+ */
+export const ENTITY_TYPE_LABELS: Record<string, string> = {
+    Agent: 'Agent (legacy)',
+    AgentDefinition: 'Agent',
+    AgentTag: 'Agent Tag',
+    CrewTag: 'Project Tag',
+    ElevenLabsRealtimeConfig: 'ElevenLabs Realtime Model Configuration',
+    EmbeddingConfig: 'Embedding Model Configuration',
+    EmbeddingModel: 'Embedding Model',
+    EmbeddingModelTag: 'Embedding Model Tag',
+    Flow: 'Flow',
+    GeminiRealtimeConfig: 'Gemini Realtime Model Configuration',
+    GraphTag: 'Flow Tag',
+    Label: 'Label',
+    LLMConfig: 'AI Model Configuration',
+    LLMConfigTag: 'AI Model Configuration Tag',
+    LLMModel: 'AI Model',
+    LLMModelTag: 'AI Model Tag',
+    MCPTool: 'MCP Tool',
+    OpenAIRealtimeConfig: 'OpenAI Realtime Model Configuration',
+    Project: 'Project',
+    PythonCodeTool: 'Python Code Tool',
+    RealtimeConfig: 'Realtime Model Configuration',
+    RealtimeModel: 'Realtime Model',
+    RealtimeTranscriptionConfig: 'Realtime Transcription Model Configuration',
+    RealtimeTranscriptionModel: 'Realtime Transcription Model',
+    SourceCollection: 'Knowledge Collection',
+    Surface: 'Surface',
+    SystemOneConfig: 'System One Configuration',
+    Venv: 'Virtual Environment',
+    WebhookTrigger: 'Webhook Trigger',
+};

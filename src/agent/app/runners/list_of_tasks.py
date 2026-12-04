@@ -82,7 +82,11 @@ class ListOfTasksRunner(Runner):
             )
 
             resolved = await self._deps.resolver.resolve(
-                agent, request, knowledge_sink=emitter, is_cancelled=is_cancelled
+                agent,
+                request,
+                knowledge_sink=emitter,
+                is_cancelled=is_cancelled,
+                register_secret=emitter.register_secret,
             )
             logger.debug(
                 "resolved tools={} attachments={}",

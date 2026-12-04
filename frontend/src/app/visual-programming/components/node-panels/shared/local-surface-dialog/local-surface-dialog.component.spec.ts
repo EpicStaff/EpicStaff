@@ -4,8 +4,10 @@ import { TestBed } from '@angular/core/testing';
 
 import { CreateSurfaceRequest } from '../../../../../features/agent-definitions/models/surface.model';
 import { SurfaceCardComponent } from '../../../../../features/agent-definitions/pages/agent-definitions-page/components/agent-detail/agent-surfaces-panel/surface-card/surface-card.component';
+import { InlineSurface } from '../../../../core/models/task-node.model';
 import { LocalSurfaceDialogComponent, LocalSurfaceDialogData } from './local-surface-dialog.component';
 
+/** The surface editor the dialog wraps: its pending knowledge edit lands in the request only once flushed. */
 @Component({
     selector: 'app-surface-card',
     template: '',
@@ -14,19 +16,29 @@ import { LocalSurfaceDialogComponent, LocalSurfaceDialogData } from './local-sur
 class SurfaceCardStubComponent {
     readonly knowledgeInvalid = signal(false);
     invalidAfterFlush = false;
-    readonly flushPendingKnowledge = vi.fn(() => this.knowledgeInvalid.set(this.invalidAfterFlush));
-    readonly buildCreateRequest = vi.fn(
-        (): Partial<CreateSurfaceRequest> => ({ instructions: 'flushed', knowledge: [] })
-    );
+    connectionsIncomplete = false;
+    private flushed = false;
+
+    flushPendingKnowledge(): void {
+        this.flushed = true;
+        this.knowledgeInvalid.set(this.invalidAfterFlush);
+    }
+
+    buildCreateRequest(): Partial<CreateSurfaceRequest> {
+        return { instructions: this.flushed ? 'flushed' : 'stale' };
+    }
+
+    refuseIfConnectionsIncomplete(): boolean {
+        return this.connectionsIncomplete;
+    }
 }
 
-function render(): {
+function render(data: LocalSurfaceDialogData = { mode: 'create', inlineSurface: null, llmConfigId: null }): {
     close: ReturnType<typeof vi.fn>;
     dialog: LocalSurfaceDialogComponent;
     card: SurfaceCardStubComponent;
 } {
     const close = vi.fn();
-    const data: LocalSurfaceDialogData = { mode: 'create', inlineSurface: null, llmConfigId: null };
     TestBed.configureTestingModule({
         providers: [
             { provide: DialogRef, useValue: { close } },
@@ -42,23 +54,44 @@ function render(): {
     return { close, dialog: fixture.componentInstance, card };
 }
 
-describe('LocalSurfaceDialogComponent onConfirm', () => {
-    it('flushes the pending knowledge edit before building the payload', () => {
-        const { close, dialog, card } = render();
+describe('LocalSurfaceDialogComponent', () => {
+    it('confirms with the edited local surface, keeping its identity and the pending knowledge edit', () => {
+        const existing: InlineSurface = {
+            id: 7,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+            instructions: 'old',
+            python_tools: [],
+            mcp_tools: [],
+            storage_items: [],
+            knowledge: [],
+        };
+        const { close, dialog } = render({ mode: 'edit', inlineSurface: existing, llmConfigId: null });
 
         dialog.onConfirm();
 
-        expect(card.flushPendingKnowledge).toHaveBeenCalledBefore(card.buildCreateRequest);
-        expect(close).toHaveBeenCalledWith(expect.objectContaining({ instructions: 'flushed' }));
+        expect(close).toHaveBeenCalledWith({
+            id: 7,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-02T00:00:00Z',
+            instructions: 'flushed',
+            python_tools: [],
+            mcp_tools: [],
+            storage_items: [],
+            knowledge: [],
+        });
     });
 
-    it('keeps the dialog open when the flushed knowledge config is invalid', () => {
+    it.each([
+        { case: 'the flushed knowledge config is invalid', invalidAfterFlush: true, connectionsIncomplete: false },
+        { case: 'a tool connection misses a required setting', invalidAfterFlush: false, connectionsIncomplete: true },
+    ])('stays open when $case', ({ invalidAfterFlush, connectionsIncomplete }) => {
         const { close, dialog, card } = render();
-        card.invalidAfterFlush = true;
+        card.invalidAfterFlush = invalidAfterFlush;
+        card.connectionsIncomplete = connectionsIncomplete;
 
         dialog.onConfirm();
 
-        expect(card.buildCreateRequest).not.toHaveBeenCalled();
         expect(close).not.toHaveBeenCalled();
     });
 });

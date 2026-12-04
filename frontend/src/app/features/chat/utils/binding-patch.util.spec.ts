@@ -39,19 +39,12 @@ const values = (overrides: Partial<ChatBindingInput>): ChatBindingInput => ({
 });
 
 describe('bindingPatch', () => {
-    it('is empty when nothing changed, including equal arrays', () => {
+    it('sends only the changed keys, nothing when equal arrays and values are unchanged', () => {
         expect(bindingPatch(original, values({}))).toEqual({});
-    });
-
-    it('contains only the changed keys', () => {
-        expect(bindingPatch(original, values({ name: 'Sales', operator_display_name: 'Help desk' }))).toEqual({
+        expect(
+            bindingPatch(original, values({ name: 'Sales', token_budget_per_conversation: 8000, allowed_origins: [] }))
+        ).toEqual({
             name: 'Sales',
-            operator_display_name: 'Help desk',
-        });
-    });
-
-    it('sends a changed budget and a new array when origins change', () => {
-        expect(bindingPatch(original, values({ token_budget_per_conversation: 8000, allowed_origins: [] }))).toEqual({
             token_budget_per_conversation: 8000,
             allowed_origins: [],
         });

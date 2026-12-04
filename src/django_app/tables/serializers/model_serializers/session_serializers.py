@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from tables.models.graph_models import Graph
 from tables.models.session_models import (
     AgentSessionMessage,
     Session,
@@ -30,12 +31,49 @@ class AgentSessionMessageSerializer(serializers.ModelSerializer):
 
 
 class SessionTriggerSerializer(serializers.ModelSerializer):
+    """The trigger of a session, read through the session (`session.trigger`).
+
+    The `triggered_by_session_graph_*` fields name the flow of the session that started
+    this one (a parent flow or a dispatching flow). They are null when there is no such
+    session, its flow is in the recycle bin (its sessions answer like missing ones), or
+    its flow belongs to another organization than this session's. Callers serializing a
+    list select `trigger__triggered_by_session__graph` and `graph` to avoid a query per row.
+    """
+
     trigger_id = serializers.IntegerField(read_only=True, allow_null=True)
     is_test_run = serializers.BooleanField(read_only=True)
+    triggered_by_session_graph_id = serializers.SerializerMethodField()
+    triggered_by_session_graph_name = serializers.SerializerMethodField()
 
     class Meta:
         model = SessionTrigger
-        fields = ("trigger_type", "trigger_id", "is_test_run")
+        fields = (
+            "trigger_type",
+            "trigger_id",
+            "is_test_run",
+            "triggered_by_session_graph_id",
+            "triggered_by_session_graph_name",
+        )
+
+    def get_triggered_by_session_graph_id(self, trigger: SessionTrigger) -> int | None:
+        graph = self._triggered_by_session_graph(trigger)
+        return graph.id if graph is not None else None
+
+    def get_triggered_by_session_graph_name(self, trigger: SessionTrigger) -> str | None:
+        graph = self._triggered_by_session_graph(trigger)
+        return graph.name if graph is not None else None
+
+    @staticmethod
+    def _triggered_by_session_graph(trigger: SessionTrigger) -> Graph | None:
+        if trigger.triggered_by_session_id is None:
+            return None
+        graph = trigger.triggered_by_session.graph
+        own_graph = trigger.session.graph
+        if graph is None or own_graph is None or not graph.active:
+            return None
+        if graph.org_id != own_graph.org_id:
+            return None
+        return graph
 
 
 class SessionPrincipalSerializer(serializers.ModelSerializer):

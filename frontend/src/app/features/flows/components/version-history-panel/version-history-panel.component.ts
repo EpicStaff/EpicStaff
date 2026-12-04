@@ -113,7 +113,7 @@ export class VersionHistoryPanelComponent implements OnInit {
     public hasUnsavedChanges = input<boolean>(false);
     /** Version currently shown in the canvas preview (owned by the parent); highlights its card. */
     public readonly previewedVersionId = input<number | null>(null);
-    /** Selected card (owned by the parent, set only once it accepts a preview); the footer "Restore This Version" acts on it. */
+    /** Selected card (owned by the parent, set only once it accepts a preview); the footer "Restore this version" acts on it. */
     public readonly selectedVersionId = input<number | null>(null);
 
     public closed = output<void>();

@@ -53,6 +53,7 @@ interface FlowOption {
             <button
                 type="button"
                 class="dropdown-toggle"
+                data-test="session-flow-filter-toggle"
                 aria-haspopup="dialog"
                 [attr.aria-expanded]="open"
                 matTooltip="Filter by flow name"
@@ -78,6 +79,7 @@ interface FlowOption {
                         <input
                             type="text"
                             class="search-input"
+                            data-test="session-flow-filter-search"
                             placeholder="Search flows..."
                             aria-label="Search flows"
                             matTooltip="Search flows"
@@ -104,6 +106,7 @@ interface FlowOption {
                         @for (flow of filteredFlows; track flow.id) {
                             <li
                                 class="group-item"
+                                data-test="session-flow-filter-option"
                                 (click)="toggleFlow(flow.name)"
                             >
                                 <app-checkbox
@@ -125,10 +128,10 @@ interface FlowOption {
                         <button
                             type="button"
                             class="clear-filter-btn"
-                            matTooltip="Clear Filter"
+                            matTooltip="Clear filter"
                             (click)="onClear()"
                         >
-                            Clear Filter
+                            Clear filter
                         </button>
                         <button
                             type="button"
@@ -141,10 +144,11 @@ interface FlowOption {
                         <button
                             type="button"
                             class="save-btn"
-                            matTooltip="Save Changes"
+                            data-test="session-flow-filter-save"
+                            matTooltip="Save changes"
                             (click)="onSave()"
                         >
-                            Save Changes
+                            Save changes
                         </button>
                     </div>
                 </div>

@@ -1,0 +1,54 @@
+// A line of text, such as a URL, that never wraps and is never cut: it scrolls sideways instead, by its scrollbar, a
+// trackpad, Shift + wheel, or the arrow keys once focused (give the scroller tabindex="0").
+//
+// The scrollbar is kept out of the layout, because its thickness is the browser's, not ours: `scrollbar-width: thin`
+// (set here, as it is not inherited) is about 11px in Chrome on Windows, 8px in Firefox, and 0 where scrollbars overlay
+// the content (macOS, mobile). The app's 6px `::-webkit-scrollbar` (_scrollbar.scss) applies only in a browser without
+// the standard properties: Chrome ignores it from version 121 on, as `html` sets `scrollbar-color`, which inherits.
+// So the line is two elements:
+// - the slot (`one-line-scroll-slot`) takes the place in the layout: one text line, plus `$bar-room` under it, always,
+//   whatever bar the browser draws, or none;
+// - the scroller (`one-line-scroll`) is laid over the slot from its top: the text line, then the bar right under it,
+//   inside the room. A bar thicker than the room is clipped by the slot; the line still scrolls by the other means.
+// Both inherit the text style of the slot's parent, so `1lh` is the line.
+
+/// The room kept under the line for its scrollbar: the thickest thin scrollbar (Chrome on Windows) fits in it. A row
+/// that centres the line puts the same space above it.
+$bar-room: 12px;
+
+/// The line's place in the layout, holding the scroller. A flex child: takes the row's free width.
+@mixin one-line-scroll-slot {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: calc(1lh + #{$bar-room});
+    overflow: hidden;
+}
+
+/// The scrolling line itself, inside the slot. Its focus ring is drawn inside it, as the slot clips what is outside.
+@mixin one-line-scroll {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    scrollbar-width: thin;
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: -2px;
+    }
+}
+
+// Holds what stands beside a one-line-scroll line (a tag, a copy button), in a row aligned to the top: centred on the
+// text line, not on the slot with the bar's room under it. It is one line high, so a taller child (a button's hit
+// area) overflows the line evenly instead of making the row taller. Inherits the line's font.
+@mixin beside-one-line-scroll {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 1lh;
+}

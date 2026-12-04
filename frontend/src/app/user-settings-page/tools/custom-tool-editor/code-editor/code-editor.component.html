@@ -101,6 +101,7 @@
         [options]="editorOptions"
         [ngModel]="pythonCode"
         (ngModelChange)="onCodeChange($event)"
+        [ngModelOptions]="{ standalone: true }"
         (onInit)="onEditorInit($event)"
         class="monaco-editor"
     ></ngx-monaco-editor>

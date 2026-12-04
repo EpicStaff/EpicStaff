@@ -1,0 +1,30 @@
+<div
+    class="enabled-switch"
+    [attr.aria-busy]="isSwitching()"
+>
+    <!-- The visible name of the switch; a screen reader gets the one naming the trigger. -->
+    @if (showLabel()) {
+        <span
+            class="enabled-switch__label"
+            aria-hidden="true"
+            >{{ label }}</span
+        >
+    }
+    <!-- The reason sits on this wrapper: the disabled switch takes no mouse events. -->
+    <span
+        class="enabled-switch__tooltip-host"
+        [class.enabled-switch__tooltip-host--disabled]="!canSwitch()"
+        [matTooltip]="cannotSwitchReason()"
+        [matTooltipDisabled]="canSwitch()"
+    >
+        <!-- Busy is aria-disabled, not disabled: the focused switch keeps the focus while the change is answered. -->
+        <app-toggle-switch
+            [ariaLabel]="ariaLabel()"
+            [tooltip]="switchTooltip()"
+            [checked]="isOnline()"
+            [disabled]="!canSwitch()"
+            [ariaDisabled]="isSwitching()"
+            (checkedChange)="onToggled($event)"
+        />
+    </span>
+</div>

@@ -55,7 +55,7 @@ function tabLabels(root: HTMLElement): string[] {
 }
 
 describe('audit page', () => {
-    it('shows sessions without tabs when user audit is off', async () => {
+    it('shows sessions without tabs when user audit is off, though the role may read it', async () => {
         const harness = await openAudit(true, false);
 
         expect(TestBed.inject(Router).url).toBe('/audit/sessions');
@@ -69,40 +69,32 @@ describe('audit page', () => {
         expect(tabLabels(harness.routeNativeElement!)).toEqual(['Sessions', 'User Actions']);
     });
 
-    it('redirects /audit to the first allowed tab', async () => {
+    it('redirects /audit to user actions when session audit is off', async () => {
         await openAudit(false, true);
 
         expect(TestBed.inject(Router).url).toBe('/audit/actions');
     });
 
-    it('shows sessions only, without tabs, when the role cannot read user audit', async () => {
-        const harness = await openAudit(true, true, [ResourceCode.UserAudit]);
-
-        expect(TestBed.inject(Router).url).toBe('/audit/sessions');
-        expect(tabLabels(harness.routeNativeElement!)).toEqual([]);
-    });
-
-    it('shows user actions only when the role cannot read session audit', async () => {
+    it('keeps a role without session audit on user actions only, out of the sessions tab', async () => {
         const harness = await openAudit(true, true, [ResourceCode.Audit]);
 
         expect(TestBed.inject(Router).url).toBe('/audit/actions');
         expect(tabLabels(harness.routeNativeElement!)).toEqual([]);
-    });
-
-    it('keeps a role without user audit out of the actions tab', async () => {
-        const harness = await openAudit(true, true, [ResourceCode.UserAudit]);
-
-        await harness.navigateByUrl('/audit/actions');
-
-        expect(TestBed.inject(Router).url).not.toBe('/audit/actions');
-    });
-
-    it('keeps a role without session audit out of the sessions tab', async () => {
-        const harness = await openAudit(true, true, [ResourceCode.Audit]);
 
         await harness.navigateByUrl('/audit/sessions');
 
         expect(TestBed.inject(Router).url).not.toBe('/audit/sessions');
+    });
+
+    it('keeps a role without user audit on sessions only, out of the actions tab', async () => {
+        const harness = await openAudit(true, true, [ResourceCode.UserAudit]);
+
+        expect(TestBed.inject(Router).url).toBe('/audit/sessions');
+        expect(tabLabels(harness.routeNativeElement!)).toEqual([]);
+
+        await harness.navigateByUrl('/audit/actions');
+
+        expect(TestBed.inject(Router).url).not.toBe('/audit/actions');
     });
 
     it('sends the caller to the default route when no tab is allowed', async () => {

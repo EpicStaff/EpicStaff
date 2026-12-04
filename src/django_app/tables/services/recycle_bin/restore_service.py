@@ -248,8 +248,8 @@ class RestoreService:
 
     @staticmethod
     def _lock_org(row: models.Model, resource: BinResource) -> int | None:
-        """The org next_copy_name locks for `row`: none for names unique across orgs."""
-        return None if resource.global_names else getattr(row, f"{resource.org_field}_id")
+        """The org next_copy_name locks for `row`."""
+        return getattr(row, f"{resource.org_field}_id")
 
     @staticmethod
     def _free_name(stored: models.Model, resource: BinResource, extra_taken_names: set[str]) -> str:
@@ -267,7 +267,6 @@ class RestoreService:
             extra_taken_names=extra_taken_names,
             case_insensitive_names=resource.case_insensitive_names,
             slug_names=resource.slug_names,
-            global_names=resource.global_names,
         )
         if free_name != name:
             # A queryset update, not save(): SourceCollection.save() would apply

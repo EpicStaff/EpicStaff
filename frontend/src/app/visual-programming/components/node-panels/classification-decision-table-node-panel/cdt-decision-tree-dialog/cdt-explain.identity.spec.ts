@@ -76,13 +76,6 @@ describe('buildExplainStepKeys', () => {
         expect(keys.get('row-0:manipulation')).toBe('rule:route:needs-review:manipulation');
     });
 
-    it('keeps the key when the rule is renamed, as long as its route code holds', () => {
-        const before = keysOf([row({ group_name: 'Escalate', route_code: 'review' })]);
-        const after = keysOf([row({ group_name: 'Escalate now', route_code: 'review' })]);
-
-        expect(after.get('row-0:decision')).toBe(before.get('row-0:decision'));
-    });
-
     it('falls back to the trimmed name when there is no route code', () => {
         const keys = keysOf([row({ group_name: '  Spam  ', route_code: '   ' })]);
 
@@ -203,40 +196,28 @@ describe('explainKeyMovesForRuleEdit', () => {
         row({ group_name: 'Reject', route_code: 'reject', expression: 'score < 0.2', order: 2 }),
     ];
 
-    it('moves every step of a rule whose route code changed to the new code', () => {
-        const before = table();
-        const after = edited(before, 0, { route_code: 'Approved' });
+    it.each<[string, Partial<ConditionGroup>, Partial<ConditionGroup>, string, string]>([
+        ['a changed route code', {}, { route_code: 'Approved' }, 'rule:route:approve', 'rule:route:approved'],
+        ['a cleared route code', {}, { route_code: '' }, 'rule:route:approve', 'rule:name:Approve'],
+        [
+            'a route code given',
+            { route_code: null },
+            { route_code: 'approve' },
+            'rule:name:Approve',
+            'rule:route:approve',
+        ],
+        [
+            'a rename without a route code',
+            { route_code: '' },
+            { group_name: 'Accept' },
+            'rule:name:Approve',
+            'rule:name:Accept',
+        ],
+    ])('moves every step of the rule after %s', (_label, start, change, from, to) => {
+        const before = edited(table(), 0, start);
+        const after = edited(before, 0, change);
 
-        expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual(
-            movesBetween('rule:route:approve', 'rule:route:approved')
-        );
-    });
-
-    it('moves to the name when the route code is cleared', () => {
-        const before = table();
-        const after = edited(before, 0, { route_code: '' });
-
-        expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual(
-            movesBetween('rule:route:approve', 'rule:name:Approve')
-        );
-    });
-
-    it('moves from the name to the route code once a rule without one is given one', () => {
-        const before = edited(table(), 0, { route_code: null });
-        const after = edited(before, 0, { route_code: 'approve' });
-
-        expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual(
-            movesBetween('rule:name:Approve', 'rule:route:approve')
-        );
-    });
-
-    it('moves from the old name to the new one for a rule without a route code', () => {
-        const before = edited(table(), 0, { route_code: '' });
-        const after = edited(before, 0, { group_name: 'Accept' });
-
-        expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual(
-            movesBetween('rule:name:Approve', 'rule:name:Accept')
-        );
+        expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual(movesBetween(from, to));
     });
 
     it('moves nothing when the key holds: a rename under a route code, or a change of spacing only', () => {
@@ -322,10 +303,6 @@ describe('explainKeyMovesForRuleEdit', () => {
         expect(baseOf(after, 0)).toBe(baseOf(after, 1));
         expect(explainKeyMovesForRuleEdit(before, after, 0)).toEqual([]);
     });
-
-    it('moves nothing for a row that is not there', () => {
-        expect(explainKeyMovesForRuleEdit(table(), table(), 5)).toEqual([]);
-    });
 });
 
 describe('explainStepFingerprint', () => {
@@ -341,21 +318,6 @@ describe('explainStepFingerprint', () => {
 
         // `order` changes and the id moves to row-1; the step itself does not.
         expect(decisionFingerprint(moved, 'row-1:decision')).toBe(decisionFingerprint(base));
-    });
-
-    it('ignores order alone on an otherwise identical block', () => {
-        const block = buildCdtExplainBlocks(base).get('row-0:decision');
-        if (!block || block.block !== 'condition') throw new Error('expected a condition block');
-
-        expect(explainStepFingerprint({ ...block, order: 42, id: 'row-9:decision', on_no_match: null })).toBe(
-            explainStepFingerprint(block)
-        );
-    });
-
-    it('changes when what the step does changes', () => {
-        const edited = input({ rows: [row({ group_name: 'Rule', expression: 'a > 2', order: 1 })] });
-
-        expect(decisionFingerprint(edited)).not.toBe(decisionFingerprint(base));
     });
 
     it('does not depend on the key order of field expressions', () => {

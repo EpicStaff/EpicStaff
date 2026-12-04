@@ -37,7 +37,7 @@ import {
     OverflowItemsDirective,
 } from '@shared/directives';
 import { ActionCode, FullMembership, ListMembershipsParams, ResourceCode } from '@shared/models';
-import { escapeHtml, getRelativeTime } from '@shared/utils';
+import { escapeHtml, getRelativeTime, roleDisplayName } from '@shared/utils';
 import { combineLatest, concat, debounceTime, EMPTY, Observable, of } from 'rxjs';
 import { catchError, distinctUntilChanged, filter, finalize, map, switchMap, tap, toArray } from 'rxjs/operators';
 
@@ -391,7 +391,7 @@ export class UsersTabComponent {
                     this.toast.error(rbacErrorMessage(failures[0].err, 'Failed to remove user.'));
                 } else {
                     const failedOrgs = failures.map((f) => f.org).join(', ');
-                    this.toast.error(`Removed from some orgs; failed on: ${failedOrgs}.`);
+                    this.toast.error(`Removed from some organizations; failed on: ${failedOrgs}.`);
                 }
                 this.reloadTrigger.update((v) => v + 1);
                 this.focusMainAction();
@@ -463,7 +463,7 @@ export class UsersTabComponent {
         const roleNames = new Set<string>();
         for (const user of users) {
             for (const m of user.memberships) {
-                roleNames.add(m.role.name);
+                roleNames.add(roleDisplayName(m.role.name));
             }
         }
         return Array.from(roleNames, (name) => ({ name, value: name }));
@@ -471,7 +471,7 @@ export class UsersTabComponent {
 
     private mapToRow(user: AggregatedUser): TableRow {
         const orgs = user.memberships.map((m) => m.organization);
-        const roles = [...new Set(user.memberships.map((m) => m.role.name))];
+        const roles = [...new Set(user.memberships.map((m) => roleDisplayName(m.role.name)))];
 
         return {
             id: user.id,

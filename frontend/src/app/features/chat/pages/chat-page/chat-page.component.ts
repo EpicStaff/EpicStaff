@@ -134,7 +134,7 @@ export class ChatPageComponent {
     });
     readonly pauseLabel = computed(() => (this.routeBinding()?.is_active ? 'Pause' : 'Resume'));
     /**
-     * Why New Test Chat cannot start a test now; null when it can. A test is of one desk, so All desks has no button;
+     * Why Create test chat cannot start a test now; null when it can. A test is of one desk, so All desks has no button;
      * on a desk it waits for the desk to load, and one test starts at a time.
      */
     readonly testStartBlockedReason = computed((): string | null => {
@@ -354,7 +354,7 @@ export class ChatPageComponent {
     }
 
     /**
-     * Tests this workspace's binding, for New Test Chat in the conversations column; works on a paused one too (a test
+     * Tests this workspace's binding, for Create test chat in the conversations column; works on a paused one too (a test
      * skips the active and origin checks).
      */
     startTest(): void {

@@ -27,6 +27,7 @@ export function mapSubGraphNodeToModel(sn: SubGraphNode): SubGraphNodeModel {
         ports: null,
         input_map: sn.input_map ?? {},
         output_variable_path: sn.output_variable_path,
+        separate_session: sn.separate_session ?? false,
         size: ui.size,
         isBlocked: false,
     };

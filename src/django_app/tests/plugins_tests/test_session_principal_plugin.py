@@ -31,7 +31,7 @@ def weather(weather_backend):
 
 
 @pytest.fixture
-def forecast_graph(acme):
+def forecast_graph(acme, acme_file_storage):
     return runnable_graph("Weather forecast", acme)
 
 

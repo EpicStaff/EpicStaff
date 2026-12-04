@@ -5,12 +5,8 @@ from rest_framework import status
 from tables.models import AgentNode, StartNode
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.python_models import PythonCode
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.secrets import secret_service
-from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
-    WebhookTrigger,
-)
 from tests.fixtures import *
 
 
@@ -167,24 +163,6 @@ def webhook_node(graph, python_code):
     )
 
 
-@pytest.fixture
-def ngrok_config(default_org):
-    trigger = WebhookTrigger.objects.create(
-        path="ngrokConfigFixturePath",
-        provider_type=ProviderType.NGROK,
-        org=default_org,
-    )
-    secret = secret_service.create(
-        text="test_token_123", org=default_org, name="ngrok-config-fixture-secret"
-    )
-    return NgrokWebhookConfig.objects.create(
-        name="test_ngrok",
-        auth_token_secret=secret,
-        region="eu",
-        trigger=trigger,
-    )
-
-
 @pytest.mark.django_db
 class TestWebhookNodeNestedHashValidation:
     def test_stale_python_code_hash_returns_409(self, auth_client, webhook_node):
@@ -269,7 +247,7 @@ class TestWebhookNodeNestedHashValidation:
         from tables.models.webhook_models import WebhookTriggerAuth, WebhookTriggerAuthKind
 
         trigger = WebhookTrigger.objects.create(
-            path="content-hash-lock-path", provider_type=None, org=default_org
+            path="content-hash-lock-path", org=default_org
         )
         webhook_node.webhook_trigger = trigger
         webhook_node.save()

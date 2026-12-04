@@ -1,0 +1,66 @@
+@use 'sass:math';
+
+// One blink, closing and opening; the component picks single or double and when (`data-blink` on the host).
+$blink-duration: 160ms;
+$blink-closed-scale: 0.1;
+// A double blink: two blinks of $blink-duration with $double-blink-gap of open eyes between them.
+$double-blink-gap: 200ms;
+$double-blink-duration: 2 * $blink-duration + $double-blink-gap;
+$double-blink-first-closed: math.percentage(math.div($blink-duration * 0.5, $double-blink-duration));
+$double-blink-first-open: math.percentage(math.div($blink-duration, $double-blink-duration));
+$double-blink-second-start: 100% - $double-blink-first-open;
+$double-blink-second-closed: 100% - $double-blink-first-closed;
+
+svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    // The wordmark's colour: the logo is drawn in currentColor.
+    color: var(--accent-color);
+}
+
+.eye {
+    transform-box: fill-box;
+    transform-origin: center;
+}
+
+// Reduced motion: the eyes stay centred and never blink.
+@media (prefers-reduced-motion: no-preference) {
+    .eyes {
+        // Set by the component; a CSS px is one viewBox unit here.
+        transform: translate(var(--eye-offset-x, 0px), var(--eye-offset-y, 0px));
+        transition: transform 120ms ease-out;
+    }
+
+    :host([data-blink='single']) .eye {
+        animation: logo-mark-blink $blink-duration ease-in-out;
+    }
+
+    :host([data-blink='double']) .eye {
+        animation: logo-mark-double-blink $double-blink-duration ease-in-out;
+    }
+}
+
+// Two blinks with the eyes open in between, so it does not read as a flicker.
+@keyframes logo-mark-double-blink {
+    0%,
+    #{$double-blink-first-open},
+    #{$double-blink-second-start},
+    100% {
+        transform: scaleY(1);
+    }
+    #{$double-blink-first-closed},
+    #{$double-blink-second-closed} {
+        transform: scaleY($blink-closed-scale);
+    }
+}
+
+@keyframes logo-mark-blink {
+    0%,
+    100% {
+        transform: scaleY(1);
+    }
+    50% {
+        transform: scaleY($blink-closed-scale);
+    }
+}

@@ -1,14 +1,23 @@
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 ToolModeLiteral = Literal["allow", "deny"]
 StorageAccessLiteral = Literal["allow", "unset", "deny"]
 
 
 class CombinedSurfacePythonToolData(BaseModel):
+    """One python tool connection of a combined surface, or a denied tool.
+
+    `name` and `description` are empty when the connection uses the tool's own;
+    `settings` holds the values of the tool's user-set variables.
+    """
+
     python_tool: int
     mode: ToolModeLiteral
+    name: str = ""
+    description: str = ""
+    settings: dict[str, Any] = Field(default_factory=dict)
 
     model_config = ConfigDict(from_attributes=True)
 

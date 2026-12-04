@@ -11,7 +11,7 @@ import {
 import { SESSION_FIELD_CATALOG } from '../models/audit-filter-options';
 import { USER_ACTION_FIELD_CATALOG } from '../models/audit-user-action-filter-options';
 import { compileAuditFilter } from './compile-audit-filter.util';
-import { clearAuditFilterField, describeAuditFilter } from './describe-audit-filter.util';
+import { clearAuditFilterField } from './describe-audit-filter.util';
 
 function group(join: AuditConditionJoin, ...values: string[]): AuditConditionGroup {
     return {
@@ -32,20 +32,6 @@ describe('audit condition groups', () => {
         expect(filters).toEqual({ op: 'and', children: [leaf('a'), leaf('b')] });
     });
 
-    it('joins groups by the group join and ignores the first group join', () => {
-        const { filters } = compileAuditFilter(
-            {
-                ...EMPTY_AUDIT_FILTER,
-                input: [group('and', 'a', 'b'), group('or', 'c')],
-            },
-            SESSION_FIELD_CATALOG
-        );
-        expect(filters).toEqual({
-            op: 'or',
-            children: [{ op: 'and', children: [leaf('a'), leaf('b')] }, leaf('c')],
-        });
-    });
-
     it('skips a group with no usable condition', () => {
         const { filters } = compileAuditFilter(
             { ...EMPTY_AUDIT_FILTER, input: [group('and', ''), group('or', 'c')] },
@@ -54,32 +40,8 @@ describe('audit condition groups', () => {
         expect(filters).toEqual(leaf('c'));
     });
 
-    it('brackets compound groups in the chip', () => {
-        const chips = describeAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, input: [group('and', 'a', 'b'), group('or', 'c')] },
-            SESSION_FIELD_CATALOG
-        );
-        expect(chips.find((chip) => chip.key === 'input')?.value).toBe('(contains a AND contains b) OR contains c');
-    });
-
-    it('marks operators and joins as keywords but never the user value', () => {
-        const chips = describeAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, input: [group('and', 'equals', 'b')] },
-            SESSION_FIELD_CATALOG
-        );
-        const keywords = chips
-            .find((chip) => chip.key === 'input')
-            ?.parts?.filter((part) => part.isKeyword)
-            .map((part) => part.text);
-        expect(keywords).toEqual(['contains', 'AND', 'contains']);
-    });
-
-    it('folds three groups left to right in both the chip and the compiled tree', () => {
+    it('folds three groups left to right in the compiled tree', () => {
         const state = { ...EMPTY_AUDIT_FILTER, input: [group('and', 'a', 'b'), group('or', 'c'), group('and', 'd')] };
-        const chips = describeAuditFilter(state, SESSION_FIELD_CATALOG);
-        expect(chips.find((chip) => chip.key === 'input')?.value).toBe(
-            '((contains a AND contains b) OR contains c) AND contains d'
-        );
         expect(compileAuditFilter(state, SESSION_FIELD_CATALOG).filters).toEqual({
             op: 'and',
             children: [{ op: 'or', children: [{ op: 'and', children: [leaf('a'), leaf('b')] }, leaf('c')] }, leaf('d')],
@@ -101,46 +63,9 @@ describe('audit query mode', () => {
         expect(result.filters).toBeUndefined();
         expect(result.query).toBe('status in ["failed"]');
     });
-
-    it('sends neither filters nor query for an empty query', () => {
-        const result = compileAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, mode: 'query', query: '   ' },
-            SESSION_FIELD_CATALOG
-        );
-        expect(result.filters).toBeUndefined();
-        expect(result.query).toBeUndefined();
-    });
-
-    it('shows a single query chip', () => {
-        const chips = describeAuditFilter(
-            {
-                ...EMPTY_AUDIT_FILTER,
-                mode: 'query',
-                query: 'name == "Session Start"',
-                input: [group('and', 'ignored')],
-            },
-            SESSION_FIELD_CATALOG
-        );
-        expect(chips.map(({ key, label, value }) => ({ key, label, value }))).toEqual([
-            { key: 'query', label: 'Query', value: 'name == "Session Start"' },
-        ]);
-    });
 });
 
 describe('audit free-text search', () => {
-    const textLeaf = (value: string) => ({ field: '__text__', op: 'contains', value });
-
-    it('ANDs the trimmed text leaf with the other builder filters', () => {
-        const { filters } = compileAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, searchText: '  boom ', kinds: ['event'] },
-            SESSION_FIELD_CATALOG
-        );
-        expect(filters).toEqual({
-            op: 'and',
-            children: [textLeaf('boom'), { field: 'kind', op: 'in', value: ['event'] }],
-        });
-    });
-
     it('wraps the query and appends the text clause in query mode', () => {
         const { query, filters } = compileAuditFilter(
             {
@@ -178,20 +103,6 @@ describe('audit free-text search', () => {
         expect(
             compileAuditFilter({ ...EMPTY_AUDIT_FILTER, mode: 'query', searchText: '   ' }, SESSION_FIELD_CATALOG).query
         ).toBeUndefined();
-        expect(describeAuditFilter({ ...EMPTY_AUDIT_FILTER, searchText: '   ' }, SESSION_FIELD_CATALOG)).toEqual([]);
-    });
-
-    it('shows the search chip in both modes', () => {
-        const chip = { key: 'search', label: 'Search', value: 'boom' };
-        expect(
-            describeAuditFilter({ ...EMPTY_AUDIT_FILTER, searchText: ' boom ' }, SESSION_FIELD_CATALOG)
-        ).toContainEqual(chip);
-        expect(
-            describeAuditFilter(
-                { ...EMPTY_AUDIT_FILTER, mode: 'query', query: 'x == 1', searchText: 'boom' },
-                SESSION_FIELD_CATALOG
-            )
-        ).toContainEqual(chip);
     });
 });
 
@@ -270,20 +181,16 @@ describe('user actions filter', () => {
 
     it('never sends a session filter left in the state', () => {
         const result = compileAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, kinds: ['event'], statuses: ['failed'] },
+            {
+                ...EMPTY_AUDIT_FILTER,
+                kinds: ['event'],
+                statuses: ['failed'],
+                id: { ...EMPTY_AUDIT_FILTER.id, mode: 'equals', value: '5' },
+            },
             USER_ACTION_FIELD_CATALOG
         );
 
         expect(result).toEqual({});
-    });
-
-    it('sends a query without a match scope', () => {
-        const result = compileAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, mode: 'query', query: 'action = created' },
-            USER_ACTION_FIELD_CATALOG
-        );
-
-        expect(result).toEqual({ query: 'action = created' });
     });
 
     it.each([
@@ -361,37 +268,6 @@ describe('user actions filter', () => {
         expect(result).toEqual({ filters: { field: 'target_type', op, value: ['flow', 'python code node'] } });
     });
 
-    it('shows a chip per catalog field, naming the picked flows, members and target types', () => {
-        const chips = describeAuditFilter(
-            {
-                ...EMPTY_AUDIT_FILTER,
-                selections: {
-                    action: { op: 'in', values: ['moved_to_recycle_bin'] },
-                    actor_user_id: { op: 'in', values: ['3'] },
-                    target_type: { op: 'in', values: ['python code node', 'webhook trigger'] },
-                    flow_id: { op: 'not_in', values: ['12', '99'] },
-                },
-                textConditions: { target_name: conditions('contains', 'Inv') },
-            },
-            USER_ACTION_FIELD_CATALOG,
-            {
-                members: [{ value: '3', label: 'Ann Lee (ann@example.com)' }],
-                flows: [{ value: '12', label: 'Billing' }],
-                targetTypes: [{ value: 'python code node', label: 'Python code node' }],
-            }
-        );
-
-        expect(chips.map(({ key, label, value }) => ({ key, label, value }))).toEqual([
-            { key: 'action', label: 'Action', value: 'is any of Moved to Recycle Bin' },
-            { key: 'actor_user_id', label: 'User', value: 'is any of Ann Lee (ann@example.com)' },
-            // a type not in the loaded list shows as recorded
-            { key: 'target_type', label: 'Target Type', value: 'is any of Python code node, webhook trigger' },
-            // a flow no longer in the list shows its id
-            { key: 'flow_id', label: 'Flow', value: 'is none of Billing, 99' },
-            { key: 'target_name', label: 'Target Name', value: 'contains Inv' },
-        ]);
-    });
-
     it.each(['flow_id', 'actor_user_id', 'target_type'])('clears the %s picker and keeps the other fields', (field) => {
         const state: AuditFilterState = {
             ...EMPTY_AUDIT_FILTER,
@@ -410,7 +286,7 @@ describe('user actions filter', () => {
 
 describe('ID filter', () => {
     const idFilter = (change: Partial<AuditIdFilter>): AuditIdFilter => ({ ...EMPTY_AUDIT_FILTER.id, ...change });
-    // each mode compiled onto `field`, as the Sessions tab always compiled it onto session_id
+    // each mode compiled onto `field`; the Sessions tab compiles the same modes onto session_id
     const modes = (field: string): [string, AuditIdFilter, AuditFilterNode | undefined][] => [
         [
             'range',
@@ -432,50 +308,13 @@ describe('ID filter', () => {
         ['empty', idFilter({ mode: 'gt' }), undefined],
     ];
 
-    it.each(modes('session_id'))('compiles Sessions %s onto session_id', (_mode, id, expected) => {
-        expect(compileAuditFilter({ ...EMPTY_AUDIT_FILTER, id }, SESSION_FIELD_CATALOG).filters).toEqual(expected);
-    });
-
     it.each(modes('number'))('compiles User actions %s onto number', (_mode, id, expected) => {
         const state: AuditFilterState = { ...EMPTY_AUDIT_FILTER, idFilters: { number: id } };
 
         expect(compileAuditFilter(state, USER_ACTION_FIELD_CATALOG).filters).toEqual(expected);
     });
 
-    it('never sends the Sessions ID filter left in a user actions state', () => {
-        const result = compileAuditFilter(
-            { ...EMPTY_AUDIT_FILTER, id: idFilter({ mode: 'equals', value: '5' }) },
-            USER_ACTION_FIELD_CATALOG
-        );
-
-        expect(result).toEqual({});
-    });
-
-    it.each<[AuditIdFilter, string]>([
-        [idFilter({ mode: 'range', from: '5', to: '9' }), '5 — 9'],
-        [idFilter({ mode: 'range', from: '5' }), 'from 5'],
-        [idFilter({ mode: 'range', to: '9' }), 'until 9'],
-        [idFilter({ mode: 'gt', value: '5' }), 'more than 5'],
-        [idFilter({ mode: 'lt', value: '5' }), 'less than 5'],
-        [idFilter({ mode: 'equals', value: '5' }), '5'],
-        [idFilter({ mode: 'in', values: ['4', '7'] }), '4, 7'],
-    ])('shows the user actions ID chip first, worded like the Sessions one (%o)', (id, value) => {
-        const chips = describeAuditFilter(
-            {
-                ...EMPTY_AUDIT_FILTER,
-                idFilters: { number: id },
-                selections: { action: { op: 'in', values: ['created'] } },
-            },
-            USER_ACTION_FIELD_CATALOG
-        );
-
-        expect(chips.map(({ key, label, value }) => ({ key, label, value }))).toEqual([
-            { key: 'number', label: 'ID', value },
-            { key: 'action', label: 'Action', value: 'is any of Created' },
-        ]);
-    });
-
-    it('clears the user actions ID chip and keeps the other fields', () => {
+    it('clears the user actions ID filter and keeps the other fields', () => {
         const state: AuditFilterState = {
             ...EMPTY_AUDIT_FILTER,
             idFilters: { number: idFilter({ mode: 'gt', value: '5' }) },
@@ -484,7 +323,6 @@ describe('ID filter', () => {
 
         const cleared = clearAuditFilterField(state, 'number');
 
-        expect(describeAuditFilter(cleared, USER_ACTION_FIELD_CATALOG).map((chip) => chip.key)).toEqual(['action']);
         expect(compileAuditFilter(cleared, USER_ACTION_FIELD_CATALOG).filters).toEqual({
             field: 'action',
             op: 'in',

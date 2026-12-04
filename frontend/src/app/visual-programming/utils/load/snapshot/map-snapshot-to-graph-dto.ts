@@ -116,7 +116,6 @@ const SNAPSHOT_NODE_ADAPTERS: SnapshotNodeAdapters = {
         webhook_trigger_path: '',
         webhook_trigger: node.webhook_trigger,
         test_payload: node.test_payload ?? {},
-        use_storage: node.use_storage ?? false,
         python_code: toLivePythonCode(node.python_code, declaredSecrets(node.id, 'python_code', context)),
     }),
     TelegramTriggerNode: (node, context) => ({
@@ -165,6 +164,7 @@ const SNAPSHOT_NODE_ADAPTERS: SnapshotNodeAdapters = {
         search_method: node.search_method,
         rag_type: node.rag_type,
         rag_id: node.rag_id,
+        continue_on_search_error: node.continue_on_search_error ?? false,
         search_configs: toLiveSearchConfigs(node),
         content_hash: null,
         ...NOT_PERSISTED,

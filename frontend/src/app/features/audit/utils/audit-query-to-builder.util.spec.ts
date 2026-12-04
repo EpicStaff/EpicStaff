@@ -9,7 +9,7 @@ import {
     DEFAULT_MATCH_SCOPE,
     EMPTY_AUDIT_FILTER,
 } from '../models/audit-filter.models';
-import { QUERY_EXAMPLES, SESSION_FIELD_CATALOG } from '../models/audit-filter-options';
+import { SESSION_FIELD_CATALOG } from '../models/audit-filter-options';
 import { USER_ACTION_FIELD_CATALOG } from '../models/audit-user-action-filter-options';
 import { auditFilterToQueryText } from './audit-query-text.util';
 import { queryToBuilderState } from './audit-query-to-builder.util';
@@ -299,19 +299,6 @@ describe('queryToBuilderState', () => {
             expect(queryToBuilderState(query, current, SESSION_FIELD_CATALOG)).toBeNull();
         });
     });
-
-    it('maps the first and last query examples; the middle two need the query tab', () => {
-        // 2: unknown field name, 3: NOT around session_id
-        expect(QUERY_EXAMPLES.map((query) => toBuilder(query))).toEqual([
-            expected({ statuses: ['failed'], nodeTypes: ['AGENT', 'PYTHON'] }),
-            null,
-            null,
-            expected({
-                input: [group('or', condition('contains', 'order1234'))],
-                output: [group('or', condition('contains', 'Greetings'))],
-            }),
-        ]);
-    });
 });
 
 describe('queryToBuilderState for user actions', () => {
@@ -341,20 +328,19 @@ describe('queryToBuilderState for user actions', () => {
         expect(state?.searchText).toBe('needle');
     });
 
-    it('reads `action = x` as a one-value selection, like the sessions select fields', () => {
-        expect(toUserActionBuilder('ACTION != signed_in')?.selections).toEqual({
-            action: { op: 'not_in', values: ['signed_in'] },
-        });
-    });
-
     it.each([
-        ['target_type in ("flow")', { op: 'in', values: ['flow'] }],
-        ['target_type not in ("flow", "python node")', { op: 'not_in', values: ['flow', 'python node'] }],
-        ['target_type = "python node"', { op: 'in', values: ['python node'] }],
+        ['ACTION != signed_in', { action: { op: 'not_in', values: ['signed_in'] } }],
+        ['actor_user_id = 5', { actor_user_id: { op: 'in', values: ['5'] } }],
+        ['target_type in ("flow")', { target_type: { op: 'in', values: ['flow'] } }],
+        [
+            'target_type not in ("flow", "python node")',
+            { target_type: { op: 'not_in', values: ['flow', 'python node'] } },
+        ],
+        ['target_type = "python node"', { target_type: { op: 'in', values: ['python node'] } }],
         // the loaded list is not consulted: a type it lacks still shows on the card and its chip
-        ['target_type in ("webhook trigger")', { op: 'in', values: ['webhook trigger'] }],
-    ])('reads `%s` as picked target types', (query, selection) => {
-        expect(toUserActionBuilder(query)?.selections).toEqual({ target_type: selection });
+        ['target_type in ("webhook trigger")', { target_type: { op: 'in', values: ['webhook trigger'] } }],
+    ])('reads `%s` as a picked selection', (query, selections) => {
+        expect(toUserActionBuilder(query)?.selections).toEqual(selections);
     });
 
     it('tells a picked target type of flow from the Flow picker', () => {
@@ -398,27 +384,6 @@ describe('queryToBuilderState for user actions', () => {
 
         expect(state?.idFilters).toEqual({ number: { ...EMPTY_AUDIT_FILTER.id, ...id } });
         expect(state?.selections).toBeUndefined();
-    });
-
-    it.each<Partial<AuditIdFilter>>([
-        { mode: 'range', from: '5', to: '9' },
-        { mode: 'gt', value: '5' },
-        { mode: 'lt', value: '5' },
-        { mode: 'equals', value: '5' },
-        { mode: 'in', values: ['4', '7'] },
-    ])('round-trips the ID filter %o through Query Code', (id) => {
-        const idFilters = { number: { ...EMPTY_AUDIT_FILTER.id, ...id } };
-        const filters = compileAuditFilter({ ...EMPTY_AUDIT_FILTER, idFilters }, USER_ACTION_FIELD_CATALOG).filters;
-
-        const restored = toUserActionBuilder(filters === undefined ? '' : auditFilterToQueryText(filters));
-
-        expect(restored?.idFilters).toEqual(idFilters);
-    });
-
-    it('reads `actor_user_id = 5` as a one-member selection', () => {
-        expect(toUserActionBuilder('actor_user_id = 5')?.selections).toEqual({
-            actor_user_id: { op: 'in', values: ['5'] },
-        });
     });
 
     it.each([

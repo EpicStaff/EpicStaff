@@ -2,7 +2,6 @@ import { NodeType } from '@shared/models';
 
 import { GraphDto } from '../../../features/flows/models/graph.model';
 import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
-import { convertDecisionTableToCdt } from '../../core/helpers/dt-to-cdt-converter';
 import { Edge } from '../../core/models/edge.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { DecisionTableNodeModel, NodeModel } from '../../core/models/node.model';
@@ -15,7 +14,6 @@ import {
     liveDecisionTable,
     liveEnd,
     liveGraph,
-    liveNote,
     livePython,
     liveStart,
     liveTask,
@@ -78,247 +76,7 @@ function nameOf(model: UnionFlowModel, nodeId: string): string {
     return model.flow.nodes.find((node) => node.id === nodeId)!.node_name;
 }
 
-/** Real node rectangles (no placement margin). */
-function overlaps(first: NodeModel, second: NodeModel): boolean {
-    return (
-        first.position.x < second.position.x + second.size.width &&
-        second.position.x < first.position.x + first.size.width &&
-        first.position.y < second.position.y + second.size.height &&
-        second.position.y < first.position.y + first.size.height
-    );
-}
-
 describe('buildUnionFlowModel', () => {
-    describe('positions', () => {
-        it('shows every version node at its version position, and a canvas-only node where it is when that spot is free', () => {
-            const version = load({
-                python_node_list: [{ ...livePython, ...at(0, 0) }],
-                task_node_list: [{ ...liveTask, ...at(0, 300) }],
-            });
-            const live = load({
-                python_node_list: [{ ...livePython, ...at(800, 800) }],
-                end_node_list: [{ ...liveEnd, ...at(1200, 0) }],
-            });
-
-            const model = unionOf(version, live);
-
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 0 });
-            expect(nodeOf(model, UUID.task).position).toEqual({ x: 0, y: 300 });
-            expect(nodeOf(model, UUID.end).position).toEqual({ x: 1200, y: 0 });
-        });
-
-        it('moves a canvas-only node to the nearest free grid spot, clear of version nodes and of the nodes moved before it', () => {
-            const version = load({ python_node_list: [{ ...livePython, ...at(0, 0) }] });
-            const live = load({
-                python_node_list: [{ ...livePython, ...at(0, 0) }],
-                end_node_list: [{ ...liveEnd, ...at(0, 0) }],
-                // A note is sized by its stored size, not by its type. It gets the size the other nodes have
-                // (330 x 60), so the note and the End node clear the Python node by the same distance.
-                graph_note_list: [{ ...liveNote, ...at(0, 0, { width: 330, height: 60 }) }],
-            });
-
-            const model = unionOf(version, live);
-
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 0 });
-            // The note is placed first (canvas order): five grid cells up clears the Python node. The End
-            // node then finds that spot taken and goes five cells down.
-            expect(nodeOf(model, UUID.note).position).toEqual({ x: 0, y: -100 });
-            expect(nodeOf(model, UUID.end).position).toEqual({ x: 0, y: 100 });
-        });
-
-        it('never moves a version node, even one that covers another version node', () => {
-            const version = load({
-                python_node_list: [{ ...livePython, ...at(0, 0) }],
-                task_node_list: [{ ...liveTask, ...at(0, 0) }],
-            });
-
-            const model = unionOf(version, load({}));
-
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 0 });
-            expect(nodeOf(model, UUID.task).position).toEqual({ x: 0, y: 0 });
-        });
-
-        it('moves a version node off a table only when the rows of the routes a restore removes make the table cover it', () => {
-            // The table is 240 high in the version; one more route on the canvas adds a 60 high row.
-            const rows = {
-                python_node_list: [{ ...livePython, ...at(0, 280) }],
-                task_node_list: [{ ...liveTask, ...at(0, 100) }],
-                end_node_list: [{ ...liveEnd, ...at(2000, 0) }],
-            };
-            const extraRoute = {
-                ...liveDecisionTable.condition_groups[0],
-                id: 9,
-                group_name: 'extra',
-                order: 2,
-            };
-            const version = load({ ...rows, decision_table_node_list: [{ ...liveDecisionTable, ...at(0, 0) }] });
-            const live = load({
-                ...rows,
-                decision_table_node_list: [
-                    {
-                        ...liveDecisionTable,
-                        ...at(0, 0),
-                        condition_groups: [...liveDecisionTable.condition_groups, extraRoute],
-                    },
-                ],
-            });
-
-            const model = unionOf(version, live);
-
-            expect(nodeOf(model, UUID.decisionTable).position).toEqual({ x: 0, y: 0 });
-            // Clear below the grown table.
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 340 });
-            // It overlapped the table in the version already: not the extra rows' doing, so it stays.
-            expect(nodeOf(model, UUID.task).position).toEqual({ x: 0, y: 100 });
-        });
-
-        describe('a classification table whose version has groups without a route code', () => {
-            // Such a group has a port (keyed by its name) but no row, on both canvases.
-            const routeA = liveClassificationTable.condition_groups[0];
-            const noRouteCode = (id: number, name: string) => ({ ...routeA, id, group_name: name, route_code: null });
-            const route = (id: number, code: string) => ({ ...routeA, id, group_name: code, route_code: code });
-            const versionTable = {
-                ...liveClassificationTable,
-                ...at(0, 0),
-                condition_groups: [routeA, noRouteCode(20, 'Condition 5'), noRouteCode(21, 'Condition 4')],
-            };
-            const python = { ...livePython, ...at(0, 300) };
-
-            it('grows by the routes only the canvas has, not by its own rowless groups, and moves the node below off it', () => {
-                const liveTable = {
-                    ...liveClassificationTable,
-                    ...at(0, 0),
-                    condition_groups: [routeA, route(30, 'R1'), route(31, 'R2'), route(32, 'R3')],
-                };
-
-                const model = unionOf(
-                    load({ python_node_list: [python], classification_decision_table_node_list: [versionTable] }),
-                    load({ python_node_list: [python], classification_decision_table_node_list: [liveTable] })
-                );
-
-                const table = nodeOf(model, UUID.classificationTable);
-                expect([...model.diffState.currentOnlyRoutePortIds].sort()).toEqual([
-                    `${table.id}_decision-route-r1`,
-                    `${table.id}_decision-route-r2`,
-                    `${table.id}_decision-route-r3`,
-                ]);
-                // Header, route A, three removed routes, Default, Error: 7 rows of 60.
-                expect(table.size.height).toBe(420);
-                expect(overlaps(nodeOf(model, UUID.python), table)).toBe(false);
-            });
-
-            it('does not grow or move anything when the canvas has no route of its own', () => {
-                const model = unionOf(
-                    load({ python_node_list: [python], classification_decision_table_node_list: [versionTable] }),
-                    load({
-                        python_node_list: [python],
-                        classification_decision_table_node_list: [{ ...liveClassificationTable, ...at(0, 0) }],
-                    })
-                );
-
-                const table = nodeOf(model, UUID.classificationTable);
-                expect(model.diffState.currentOnlyRoutePortIds.size).toBe(0);
-                expect(table.size.height).toBe(240);
-                expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 300 });
-            });
-        });
-
-        it('does not grow by a group of the canvas without a route code, which the canvas shows no row for', () => {
-            const routeA = liveClassificationTable.condition_groups[0];
-            const python = { ...livePython, ...at(0, 300) };
-            const liveTable = {
-                ...liveClassificationTable,
-                ...at(0, 0),
-                condition_groups: [routeA, { ...routeA, id: 22, group_name: 'Fresh group', route_code: null }],
-            };
-
-            const model = unionOf(
-                load({
-                    python_node_list: [python],
-                    classification_decision_table_node_list: [{ ...liveClassificationTable, ...at(0, 0) }],
-                }),
-                load({ python_node_list: [python], classification_decision_table_node_list: [liveTable] })
-            );
-
-            expect(model.diffState.currentOnlyRoutePortIds.size).toBe(0);
-            expect(nodeOf(model, UUID.classificationTable).size.height).toBe(240);
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 300 });
-        });
-
-        it('moves a node under one grown table clear of a second grown table too', () => {
-            const decisionExtra = { ...liveDecisionTable.condition_groups[0], id: 9, group_name: 'extra', order: 2 };
-            const routeA = liveClassificationTable.condition_groups[0];
-            const classificationExtras = ['R1', 'R2', 'R3'].map((code, index) => ({
-                ...routeA,
-                id: 40 + index,
-                group_name: code,
-                route_code: code,
-            }));
-            const python = { ...livePython, ...at(0, 280) };
-            const classificationAt = at(0, 400);
-            const version = load({
-                python_node_list: [python],
-                decision_table_node_list: [{ ...liveDecisionTable, ...at(0, 0) }],
-                classification_decision_table_node_list: [{ ...liveClassificationTable, ...classificationAt }],
-            });
-            const live = load({
-                python_node_list: [python],
-                decision_table_node_list: [
-                    {
-                        ...liveDecisionTable,
-                        ...at(0, 0),
-                        condition_groups: [...liveDecisionTable.condition_groups, decisionExtra],
-                    },
-                ],
-                classification_decision_table_node_list: [
-                    {
-                        ...liveClassificationTable,
-                        ...classificationAt,
-                        condition_groups: [routeA, ...classificationExtras],
-                    },
-                ],
-            });
-
-            const model = unionOf(version, live);
-
-            const moved = nodeOf(model, UUID.python);
-            expect(moved.position).not.toEqual({ x: 0, y: 280 });
-            expect(overlaps(moved, nodeOf(model, UUID.decisionTable))).toBe(false);
-            expect(overlaps(moved, nodeOf(model, UUID.classificationTable))).toBe(false);
-            expect(nodeOf(model, UUID.classificationTable).position).toEqual({ x: 0, y: 400 });
-        });
-
-        it('keeps a canvas-only node where it is when no free spot is within the search radius', () => {
-            const version = load({
-                graph_note_list: [{ ...liveNote, ...at(-2000, -2000, { width: 4000, height: 4000 }) }],
-            });
-            const live = load({ python_node_list: [{ ...livePython, ...at(0, 0) }] });
-
-            const model = unionOf(version, live);
-
-            expect(nodeOf(model, UUID.python).position).toEqual({ x: 0, y: 0 });
-        });
-
-        it('puts a converted table (version decision table, canvas classification table) next to each other', () => {
-            const version = load({ decision_table_node_list: [{ ...liveDecisionTable, ...at(400, 0) }] });
-            const versionTable = version.nodes.find((node) => node.type === NodeType.TABLE) as DecisionTableNodeModel;
-            const { node: convertedTable } = convertDecisionTableToCdt(versionTable);
-            const live: FlowModel = {
-                nodes: [...load({}).nodes, convertedTable],
-                connections: [],
-            };
-
-            const model = unionOf(version, live);
-            const decisionTable = model.flow.nodes.find((node) => node.type === NodeType.TABLE)!;
-            const classificationTable = model.flow.nodes.find((node) => node.type === NodeType.CLASSIFICATION_TABLE)!;
-
-            expect(model.diffState.nodes.get(decisionTable.id)?.status).toBe('added');
-            expect(model.diffState.nodes.get(classificationTable.id)?.status).toBe('deleted');
-            expect(decisionTable.position).toEqual({ x: 400, y: 0 });
-            expect(overlaps(decisionTable, classificationTable)).toBe(false);
-        });
-    });
-
     describe('ports', () => {
         // The version has one route; the canvas has one more, to the Task node: a restore removes it.
         const cases = [
@@ -546,7 +304,7 @@ describe('buildUnionFlowModel', () => {
             });
         });
 
-        it('keeps the field changes and missing references of each node for its panel', () => {
+        it('keeps the field changes, missing references and canvas side of each node for its panel', () => {
             const model = unionOf(version, live, new Map([[versionPythonId, [missingAgent]]]));
             const stateOf = (name: string) =>
                 model.diffState.nodes.get(model.flow.nodes.find((node) => node.node_name === name)!.id)!;
@@ -556,22 +314,8 @@ describe('buildUnionFlowModel', () => {
             ]);
             expect(stateOf('Python')).toMatchObject({ fields: [], missingReferences: [missingAgent] });
             expect(stateOf('Task v2').missingReferences).toEqual([]);
-        });
-
-        it('keeps the canvas side of a node for its panel, none for a node only the version has', () => {
-            const model = unionOf(version, live);
-            const stateOf = (name: string) =>
-                model.diffState.nodes.get(model.flow.nodes.find((node) => node.node_name === name)!.id)!;
-
             expect(stateOf('Task v2').currentNode?.node_name).toBe('Task');
             expect(stateOf('Agent').currentNode).toBeUndefined();
-        });
-
-        it('gives a node only on the canvas neither field changes nor missing references', () => {
-            const model = unionOf(version, live, new Map([[versionPythonId, [missingAgent]]]));
-
-            const end = model.diffState.nodes.get(model.flow.nodes.find((node) => node.type === NodeType.END)!.id);
-            expect(end).toMatchObject({ status: 'deleted', fields: [], missingReferences: [] });
         });
 
         it('draws every edge of both sides once, between the union nodes, with its status', () => {

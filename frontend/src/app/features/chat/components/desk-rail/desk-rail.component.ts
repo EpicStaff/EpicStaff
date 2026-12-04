@@ -32,7 +32,7 @@ interface DeskRailEntry {
 }
 
 /**
- * The chat area's leftmost column: All desks, one entry per desk and "+ New desk". Listed (avatar, name, badge) or
+ * The chat area's leftmost column: All desks, one entry per desk and "+ Create desk". Listed (avatar, name, badge) or
  * compact (avatars only, the name in a tooltip), as the desks shell sets it from its width; narrow screens start
  * compact. In the phone desk drawer it is always listed, with finger-sized entries. The entry of the current page is
  * marked by the route.

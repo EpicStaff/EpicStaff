@@ -41,7 +41,6 @@ const DEFAULT_VALUE_ERROR_MESSAGES = {
 
 const USER_INPUT_VALUE_ERROR_MESSAGES = {
     ...DEFAULT_VALUE_ERROR_MESSAGES,
-    required: 'Value is required.',
     objectChildrenRequired: 'Object must have at least one valid nested field.',
 };
 
@@ -92,11 +91,13 @@ export const USER_INPUT_COLUMN_DEFS = [
         header: 'Value',
         type: 'input',
         width: '260px',
-        placeholder: '',
-        required: true,
+        // Left empty, the value is set by each surface connection of the tool.
+        placeholder: 'Set per connection',
         errorMessages: USER_INPUT_VALUE_ERROR_MESSAGES,
     },
     DESCRIPTION_COLUMN,
+    // Required with an empty value: every surface connection of the tool must set it.
+    { key: 'required', header: 'Required', type: 'checkbox', width: '80px' },
 ] satisfies TableColumnDef[];
 
 export const AGENT_INPUT_COLUMN_DEFS = [

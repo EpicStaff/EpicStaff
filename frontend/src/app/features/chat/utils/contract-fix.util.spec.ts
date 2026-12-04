@@ -37,7 +37,7 @@ function graph(startVariables: Record<string, unknown>, outputMap: Record<string
 }
 
 describe('contractFixPayload', () => {
-    it('adds every missing chat variable and output to a flow that has none', () => {
+    it('adds every missing chat variable and output, and is null once nothing is missing', () => {
         expect(contractFixPayload(graph({}, {}))).toEqual({
             save_version: 3,
             start_node_list: [
@@ -50,9 +50,10 @@ describe('contractFixPayload', () => {
             ],
             end_node_list: [{ id: 12, graph: 7, output_map: FULL_OUTPUT_MAP, metadata: { position: { x: 9, y: 2 } } }],
         });
+        expect(contractFixPayload(graph({ variables: FULL_DOMAIN_VARIABLES }, FULL_OUTPUT_MAP))).toBeNull();
     });
 
-    it('keeps existing values, other Domain keys and persistent variables, adding only what is missing', () => {
+    it('keeps existing values, other Domain keys and persistent variables, and sends only nodes that lack something', () => {
         const payload = contractFixPayload(
             graph(
                 {
@@ -62,7 +63,6 @@ describe('contractFixPayload', () => {
                 { context: 'variables.context', reply: 'variables.answer' }
             )
         );
-
         expect(payload?.start_node_list[0]['variables']).toEqual({
             variables: { ...FULL_DOMAIN_VARIABLES, context: 'ctx', user_message: 'hi', reply: 'Hello' },
             persistent_variables: { user: ['context'], organization: [] },
@@ -73,27 +73,22 @@ describe('contractFixPayload', () => {
             actions: 'variables.actions',
             request_human: 'variables.request_human',
         });
-    });
 
-    it('adds to a flat Domain beside its own keys, since the backend reads a Domain without `variables` whole', () => {
-        const payload = contractFixPayload(graph({ context: 'ctx', user_message: 'hi' }, FULL_OUTPUT_MAP));
-
-        expect(payload?.start_node_list[0]['variables']).toEqual({
+        // A flat Domain (no `variables` key) gets the missing keys beside its own.
+        const flat = contractFixPayload(graph({ context: 'ctx', user_message: 'hi' }, FULL_OUTPUT_MAP));
+        expect(flat?.start_node_list[0]['variables']).toEqual({
             ...FULL_DOMAIN_VARIABLES,
             context: 'ctx',
             user_message: 'hi',
         });
+        expect(flat?.end_node_list).toEqual([]);
     });
 
-    it('sends only the node that lacks something', () => {
+    it('sends only the end node when only an output is missing', () => {
         const payload = contractFixPayload(graph({ variables: FULL_DOMAIN_VARIABLES }, { reply: 'variables.reply' }));
 
         expect(payload?.start_node_list).toEqual([]);
         expect(payload?.end_node_list.map((node) => node['id'])).toEqual([12]);
-    });
-
-    it('is null when the flow has every chat variable and output', () => {
-        expect(contractFixPayload(graph({ variables: FULL_DOMAIN_VARIABLES }, FULL_OUTPUT_MAP))).toBeNull();
     });
 
     it('is null when the flow has no start or end node to add to', () => {

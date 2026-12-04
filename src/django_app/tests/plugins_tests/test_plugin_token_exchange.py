@@ -24,7 +24,7 @@ from tests.plugins_tests.login_helpers import (
     session_cookie,
 )
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("login_platform")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("login_platform", "pin_throttle_clock")]
 
 
 @pytest.fixture

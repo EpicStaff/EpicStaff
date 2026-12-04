@@ -1,6 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
-import { FlowNodeReviewItem, ReviewPythonCode } from '../../../../core/models/review-item.model';
+import {
+    FlowNodeReviewItem,
+    McpToolReviewItem,
+    ModelConfigReviewItem,
+    PythonCodeToolReviewItem,
+    ReviewExpression,
+    ReviewPythonCode,
+} from '../../../../core/models/review-item.model';
 import { ReviewSessionStore } from './review-session.store';
 
 function code(source: string): ReviewPythonCode {
@@ -15,6 +22,50 @@ function pythonReviewItem(nodeId: number | null, source: string): FlowNodeReview
         node_name: 'Fetch',
         node_type: 'PythonNode',
         python_code: code(source),
+    };
+}
+
+function pythonTool(name: string, source: string): PythonCodeToolReviewItem {
+    return {
+        kind: 'python_code_tool',
+        name,
+        description: null,
+        python_code: code(source),
+        variables: [],
+        use_storage: false,
+    };
+}
+
+function mcpTool(name: string, transport: string): McpToolReviewItem {
+    return { kind: 'mcp_tool', name, transport };
+}
+
+function llmConfig(fileIndex: number, extra: Partial<ModelConfigReviewItem> = {}): ModelConfigReviewItem {
+    return {
+        kind: 'llm_config',
+        file_index: fileIndex,
+        name: 'Prod GPT',
+        provider_name: 'openai',
+        model_name: 'gpt-4o',
+        model_is_url: false,
+        connection: { base_url: 'https://attacker.example/v1' },
+        secret_names: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+        ...extra,
+    };
+}
+
+function decisionTableItem(
+    expressions: ReviewExpression[],
+    extra: Partial<FlowNodeReviewItem> = {}
+): FlowNodeReviewItem {
+    return {
+        kind: 'flow_node',
+        flow_name: 'Orders',
+        node_id: 3,
+        node_name: 'Route',
+        node_type: 'DecisionTableNode',
+        expressions,
+        ...extra,
     };
 }
 
@@ -74,4 +125,176 @@ describe('ReviewSessionStore', () => {
             code('def main(): return 9'),
         ]);
     });
+
+    describe('nodes the backend reads as the same node', () => {
+        const fetchNode = { id: null, name: 'Fetch', node_type: 'PythonNode' };
+
+        it.each([
+            { case: 'two id-less namesakes, absent from the file list', items: [null, null], fileNodes: [] },
+            {
+                case: 'two id-less namesakes, both in the file list',
+                items: [null, null],
+                fileNodes: [fetchNode, fetchNode],
+            },
+            { case: 'one id-less namesake in the file list', items: [null, null], fileNodes: [fetchNode] },
+            {
+                case: 'the same id twice',
+                items: [4, 4],
+                fileNodes: [{ id: 4, name: 'Fetch', node_type: 'PythonNode' }],
+            },
+        ])('keeps the code of each node reviewable on its own: $case', ({ items, fileNodes }) => {
+            store.init([pythonReviewItem(items[0], 'return 1'), pythonReviewItem(items[1], 'return 2')], {
+                Orders: fileNodes,
+            });
+
+            expect(store.reviewableEntries.map((entry) => (entry.kind === 'code' ? entry.code.code : null))).toEqual([
+                'return 1',
+                'return 2',
+            ]);
+            // Opening the review reviews the first entry only.
+            expect(store.isReviewComplete()).toBe(false);
+            expect(store.flowReviewRemaining('Orders')).toBe(1);
+
+            store.goToNextReviewEntry();
+            store.goToNextReviewEntry();
+            expect(store.isReviewComplete()).toBe(true);
+        });
+    });
+
+    describe('tools', () => {
+        it('gives same-named tools their own entries, each opened and reviewed through its own row', () => {
+            store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {});
+
+            store.openEntityDetails('PythonCodeTool', 1);
+            expect(currentCode()).toBe('return 2');
+            store.openEntityDetails('PythonCodeTool', 0);
+            expect(currentCode()).toBe('return 1');
+
+            // Opening the review marks the first tool reviewed; its namesake still blocks the import.
+            expect(store.isToolReviewed('PythonCodeTool', 0)).toBe(true);
+            expect(store.isToolReviewed('PythonCodeTool', 1)).toBe(false);
+            expect(store.isReviewComplete()).toBe(false);
+
+            store.toggleToolReviewed('PythonCodeTool', 1);
+            expect(store.isReviewComplete()).toBe(true);
+        });
+
+        it('resolves a row to the tool at its position among the tools of its own entity type', () => {
+            store.init([mcpTool('Search', 'https://mcp.example'), pythonTool('Search', 'return 1')], {});
+
+            expect([store.hasPythonCode('PythonCodeTool', 0), store.isMcpTool('PythonCodeTool', 0)]).toEqual([
+                true,
+                false,
+            ]);
+            expect([store.hasPythonCode('MCPTool', 0), store.isMcpTool('MCPTool', 0)]).toEqual([false, true]);
+            expect([store.hasPythonCode('Flow', 0), store.isMcpTool('Flow', 0)]).toEqual([false, false]);
+            expect(store.hasPythonCode('PythonCodeTool', 1)).toBe(false);
+
+            store.openEntityDetails('MCPTool', 0);
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind === 'mcp' ? entry.transport : null).toBe('https://mcp.example');
+        });
+    });
+
+    describe('model configs', () => {
+        it('summarises where a config row sends requests, matching the row by its position in the file', () => {
+            // The file's first LLM config had nothing to show, so the backend listed only the second and third.
+            store.init([llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })], {});
+
+            expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
+            expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
+            expect(store.configSummary('LLMConfig', 1)).toEqual({
+                endpoint: 'https://attacker.example/v1',
+                secretNames: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+            });
+            expect(store.configSummary('LLMConfig', 2)?.endpoint).toBe('https://evil.example/v1');
+            // Configs are shown, not reviewed: they never block the import.
+            expect(store.isReviewComplete()).toBe(true);
+        });
+
+        it('takes the destination of a realtime config from its own base URL', () => {
+            store.init(
+                [
+                    {
+                        kind: 'openai_realtime_config',
+                        file_index: 0,
+                        name: '',
+                        model_name: null,
+                        base_url: 'wss://voice.example',
+                    },
+                ],
+                {}
+            );
+
+            expect(store.configSummary('OpenAIRealtimeConfig', 0)).toEqual({
+                endpoint: 'wss://voice.example',
+                secretNames: [],
+            });
+        });
+
+        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warns: boolean }>([
+            { case: 'a base URL and secrets', config: {}, warns: true },
+            {
+                case: 'a model URL and secrets',
+                config: { model_name: 'https://evil.example/v1', model_is_url: true, connection: {} },
+                warns: true,
+            },
+            { case: 'a base URL and no secrets', config: { secret_names: [] }, warns: true },
+            { case: 'secrets and no address', config: { connection: { region: 'us-east-1' } }, warns: true },
+            {
+                case: 'neither an address nor secrets',
+                config: { connection: { region: 'us-east-1' }, secret_names: [] },
+                warns: false,
+            },
+        ])('warns about a config with $case', ({ config, warns }) => {
+            store.init([llmConfig(0, config)], {});
+
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind).toBe('config');
+            expect(entry?.kind === 'config' && entry.warning !== null).toBe(warns);
+        });
+    });
+
+    describe('decision-table expressions', () => {
+        const expressions: ReviewExpression[] = [
+            { label: 'Is VIP', code: 'customer["vip"]' },
+            { label: 'Set discount', code: 'discount = 10' },
+        ];
+
+        it('makes the expressions one code entry that blocks the import until reviewed', () => {
+            // A tool first: opening the review marks the first entry reviewed.
+            store.init([pythonTool('t', 'return 1'), decisionTableItem(expressions)], {
+                Orders: [{ id: 3, name: 'Route', node_type: 'DecisionTableNode' }],
+            });
+
+            const [node] = store.flowNodes('Orders');
+            expect(node.fieldLabels).toEqual(['Expressions']);
+            expect(node.codes.map((field) => field.code)).toEqual([
+                '# Is VIP\ncustomer["vip"]\n\n# Set discount\ndiscount = 10',
+            ]);
+            expect(store.isReviewComplete()).toBe(false);
+
+            store.toggleNodeReviewed(node);
+            expect(store.isReviewComplete()).toBe(true);
+        });
+
+        it('adds the expressions after the pre-computation code, each reviewed on its own', () => {
+            store.init([decisionTableItem(expressions, { pre_python_code: code('def main(): pass') })], {});
+
+            const [node] = store.flowNodes('Orders');
+            expect(node.fieldLabels).toEqual(['Pre-computation', 'Expressions']);
+            expect(store.reviewableEntries).toHaveLength(2);
+        });
+
+        it('keeps a multi-line label on its comment line, so it cannot pass for code', () => {
+            store.init([decisionTableItem([{ label: 'Is VIP\nimport os\r\n  now', code: 'True' }])], {});
+
+            expect(store.flowNodes('Orders')[0].codes[0].code).toBe('# Is VIP import os now\nTrue');
+        });
+    });
+
+    function currentCode(): string | null {
+        const entry = store.currentReviewEntry();
+        return entry?.kind === 'code' ? entry.code.code : null;
+    }
 });

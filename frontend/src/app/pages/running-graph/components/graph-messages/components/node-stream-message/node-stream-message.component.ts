@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
+import { formatDurationMs } from '@shared/utils';
 
 import {
     AgentNodeStreamMessageData,
@@ -7,13 +8,13 @@ import {
     MessageType,
     NodeStreamLlmFallbackData,
     NodeStreamLlmFallbackSkippedData,
-    NodeStreamLlmRef,
     NodeStreamTaskFinishData,
     NodeStreamToolCallData,
     NodeStreamToolResultData,
     TaskNodeStreamMessageData,
 } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
+import { formatLlmFallback } from '../../helper_functions/llm-fallback';
 
 type NodeStreamMessageData = TaskNodeStreamMessageData | AgentNodeStreamMessageData;
 type NodeStreamType = MessageType.TASK_NODE_STREAM | MessageType.AGENT_NODE_STREAM;
@@ -35,14 +36,6 @@ interface NodeStreamTaskGroup {
     iterations: number | null;
     toolInvocations: number | null;
     tokenUsage: Record<string, number> | null;
-}
-
-function describeLlm({ config_name, model }: NodeStreamLlmRef): string {
-    return config_name ? `"${config_name}" (${model})` : model;
-}
-
-function formatLlmFallback({ primary, fallback, error_type }: NodeStreamLlmFallbackData): string {
-    return `Primary LLM ${describeLlm(primary)} failed with ${error_type}. Switched to fallback ${describeLlm(fallback)}.`;
 }
 
 // Icon/color per node type, matching the conventions already used by the sibling
@@ -152,6 +145,9 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
                                                         [class.is-error]="isStepError(step)"
                                                     />
                                                     <span class="step-summary">{{ getStepSummary(step) }}</span>
+                                                    @if (durationLabel(step); as duration) {
+                                                        <span class="step-duration">{{ duration }}</span>
+                                                    }
                                                 </button>
 
                                                 <div
@@ -424,6 +420,13 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             font-weight: 500;
         }
 
+        .step-duration {
+            color: var(--color-text-secondary);
+            font-size: var(--text-body-size);
+            font-weight: var(--text-body-weight);
+            line-height: var(--text-body-line-height);
+        }
+
         .step-content {
             display: flex;
             flex-direction: column;
@@ -616,6 +619,11 @@ export class NodeStreamMessageComponent {
 
     getStepSummary(step: NodeStreamToolStep): string {
         return step.call?.name ?? step.result?.name ?? 'Tool step';
+    }
+
+    // A step still waiting for its result has no time yet.
+    protected durationLabel(step: NodeStreamToolStep): string | null {
+        return formatDurationMs(step.result?.duration_ms);
     }
 
     truncate(str: string, max: number): string {

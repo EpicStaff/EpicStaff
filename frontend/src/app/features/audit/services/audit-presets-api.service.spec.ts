@@ -21,19 +21,19 @@ describe('AuditPresetsApiService', () => {
         http = TestBed.inject(HttpTestingController);
     });
 
-    it('presets api sends domain query param', () => {
-        service.getPresets('user_actions').subscribe();
+    it('lists and deletes presets scoped to the domain', () => {
+        let presets: unknown;
+        service.getPresets('user_actions').subscribe((value) => (presets = value));
 
-        const request = http.expectOne((req) => req.url === '/api/audit-filter-presets/');
-        expect(request.request.params.get('domain')).toBe('user_actions');
-        expect(request.request.params.get('limit')).toBe('1000');
-    });
+        const list = http.expectOne((req) => req.url === '/api/audit-filter-presets/');
+        expect(list.request.params.get('domain')).toBe('user_actions');
+        expect(list.request.params.get('limit')).toBe('1000');
+        list.flush({ count: 1, next: null, previous: null, results: [{ id: 3, name: 'Failed runs' }] });
+        expect(presets).toEqual([{ id: 3, name: 'Failed runs' }]);
 
-    it('sends the domain on writes too', () => {
         service.deletePreset('sessions', 7).subscribe();
-
-        const request = http.expectOne((req) => req.url === '/api/audit-filter-presets/7/');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.params.get('domain')).toBe('sessions');
+        const deletion = http.expectOne((req) => req.url === '/api/audit-filter-presets/7/');
+        expect(deletion.request.method).toBe('DELETE');
+        expect(deletion.request.params.get('domain')).toBe('sessions');
     });
 });

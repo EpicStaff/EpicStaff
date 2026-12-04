@@ -1,5 +1,6 @@
 import { Signal } from '@angular/core';
 import { WebhookTriggerSelectComponent } from '@shared/components';
+import { webhookTriggerName } from '@shared/models';
 
 import { linkedEntityFormat } from '../../../../utils/diff';
 
@@ -11,8 +12,9 @@ export function webhookTriggerNameFormat(
     select: Signal<WebhookTriggerSelectComponent | undefined>
 ): (value: unknown) => string {
     return linkedEntityFormat('trigger', (id) => {
-        const triggerSelect = select();
-        const trigger = triggerSelect?.triggers().find((candidate) => candidate.id === id);
-        return triggerSelect && trigger ? triggerSelect.displayLabel(trigger) : null;
+        const trigger = select()
+            ?.triggers()
+            .find((candidate) => candidate.id === id);
+        return trigger ? webhookTriggerName(trigger) : null;
     });
 }

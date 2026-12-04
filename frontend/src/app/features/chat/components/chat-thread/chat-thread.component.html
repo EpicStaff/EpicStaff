@@ -47,6 +47,8 @@
             }
             <div
                 class="message"
+                data-test="chat-message"
+                [attr.data-role]="message.role"
                 [class]="'message--' + message.role"
                 [class.message--test]="conversation().is_test"
             >

@@ -39,7 +39,6 @@ this table is stale). One dataclass describes every place the platform can refer
 | `McpTool` | `tools` | named | — | `{tools}` |
 | `TelegramTriggerNode` | `flows` | node | — (FK site) | `{flows}` |
 | `TwilioChannel` | `channels` | named | — | `{voice}` |
-| `NgrokWebhookConfig` | `channels` | named | — | `{llm_configs}` + conditional `{flows, voice}` |
 | `WebhookTriggerAuth` | `channels` | named | — | `{llm_configs}` + conditional `{flows, voice}` |
 | `PythonNode` | `flows` | node | `python_code` | `{flows}` |
 | `WebhookTriggerNode` | `flows` | node | `python_code` | `{flows}` |
@@ -96,24 +95,23 @@ resource type the caller's `EffectivePermissions` holds READ on
 
 ### 2.3 `conditional_paths` — the row-level case
 
-Two sources, `NgrokWebhookConfig` and `WebhookTriggerAuth`, need more than a static type set.
-Both point at a `WebhookTrigger`, which is reachable three ways:
+One source, `WebhookTriggerAuth`, needs more than a static type set.
+It points at a `WebhookTrigger`, which is reachable two ways:
 
 - its own endpoint, gated `llm_configs:READ` — **unconditional**, since the row is listed
   directly regardless of what references it
 - a graph node that references it, gated `flows:READ` — **conditional** on a live node
   actually existing
-- a Twilio channel that references it, gated `voice:READ` — same, conditional
 
-Because every one of those back-references is `on_delete=SET_NULL`, an orphaned trigger (its
+Because the node back-references are `on_delete=SET_NULL`, an orphaned trigger (its
 node deleted, the FK nulled instead of the row cascading) is a real, reachable state — not a
 hypothetical. A `flows:READ`-only caller has no route to an orphaned trigger at all, so
-treating `flows` as an unconditional grant for these two sources would let the detail payload
+treating `flows` as an unconditional grant for this source would let the detail payload
 (§3) name a resource the caller cannot actually open.
 
 `ConditionalPath.exists(org_id=)` is an `EXISTS` subquery checked per row —
-`WebhookTriggerNode`/`TelegramTriggerNode` (`flows`) and `TwilioChannel` (`voice`), each
-scoped to the same org and, for the two node models, excluding soft-deleted rows explicitly
+`WebhookTriggerNode`/`TelegramTriggerNode` (`flows`), each scoped to the same org and
+excluding soft-deleted rows explicitly
 (`active=True` — a related-model `.filter()` does not apply the model's default
 manager, so this has to be stated, not inherited).
 
@@ -137,14 +135,13 @@ for secret_id, usage_key, is_readable in first.union(*rest):
 
 `is_readable` is `Value(True)`/`Value(False)` whenever `readability()` resolved statically —
 no SQL, decided once from the caller's bitmask — and the `Q` wrapped in `ExpressionWrapper`
-only when a conditional path is what grants visibility. That is at most the two webhook
-sources, and not even those for a caller holding `llm_configs:READ`, since their
+only when a conditional path is what grants visibility. That is at most the webhook
+source, and not even that for a caller holding `llm_configs:READ`, since its
 unconditional set matches first. Permission-awareness therefore costs nothing in query
 count — it is one extra column on a single `UNION`, not an extra pass.
 
 **The tie-break.** Non-flow `usage_key`s are built from a display **name**
-(`"<category>:<resource_type>:<name>"`), and names are not guaranteed unique — two ngrok
-configs can share a name. If one is visible to the caller and the other is not, that one key
+(`"<category>:<resource_type>:<name>"`), and names are not guaranteed unique. If one is visible to the caller and the other is not, that one key
 is produced as both readable and hidden. Rule: **a key present in both buckets counts once,
 as readable** —
 
@@ -436,8 +433,8 @@ step 5, and the RBAC guide section above.
 2. **Declare `rbac_resource_types`.** It is a required field with no default, on purpose —
    registering a source without a visibility decision is a bug, not a permissive default. Use
    the `ResourceType` that the source's own endpoint (or nesting serializer) is actually gated
-   on. If the resource is reachable through more than one gate — as `NgrokWebhookConfig` and
-   `WebhookTriggerAuth` are — see §2.3 before picking a single type.
+   on. If the resource is reachable through more than one gate — as `WebhookTriggerAuth`
+   is — see §2.3 before picking a single type.
 3. Check which `detail_shape` it lands in. If it introduces a third column shape you must
    add a projection method, an assembler, and entries in `SHAPE_PROJECTIONS` /
    `HITS_ASSEMBLERS` — otherwise the union will fail on mismatched columns.

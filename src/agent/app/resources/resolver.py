@@ -14,6 +14,7 @@ Collaborators
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from loguru import logger
@@ -96,12 +97,16 @@ class AgentResolver:
         knowledge_sink: KnowledgeEventSink | None = None,
         *,
         is_cancelled: CancellationCheck,
+        register_secret: Callable[[str], None],
     ) -> ResolvedAgent:
         """Resolve all refs for ``agent`` against the pools in ``request``.
 
         ``knowledge_sink`` is per-request (typically the run's ``Emitter``)
         and must be passed as a parameter rather than stored on the resolver,
         which is built once at startup and shared across concurrent requests.
+        ``register_secret`` is per-request for the same reason (the run's
+        ``Emitter.register_secret``): it receives the plaintext credentials of
+        every MCP tool resolved here.
         """
         tool_pool: dict[str, BaseToolData] = {entry.unique_name: entry for entry in request.tools}
         collection_pool: dict[str, CollectionSpec] = {
@@ -115,6 +120,7 @@ class AgentResolver:
             collection_pool,
             knowledge_sink,
             storage_credentials=request.storage_credentials,
+            register_secret=register_secret,
         )
         names = [s.name for s in registry.tool_specs()]
         logger.debug("agent_id={} resolved {} tool(s): {}", agent.id, len(names), names)
@@ -151,6 +157,8 @@ class AgentResolver:
         collection_pool: dict[str, CollectionSpec],
         knowledge_sink: KnowledgeEventSink | None = None,
         storage_credentials: StorageCredentials | None = None,
+        *,
+        register_secret: Callable[[str], None],
     ) -> ToolRegistry:
         # System tools go onto every agent unconditionally, by design — see
         # the contract on _system_registry in app/tools/system_registry.py.
@@ -176,6 +184,8 @@ class AgentResolver:
 
             elif prefix == "mcp-tool":
                 assert isinstance(entry.data, McpToolData)
+                for value in self._mcp_gateway.secret_values(entry.data):
+                    register_secret(value)
                 desc = await self._mcp_gateway.describe(entry.data)
                 builder.add_mcp_tool(
                     entry.data,

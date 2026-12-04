@@ -100,7 +100,7 @@ export class PythonCodeRunService {
                             return throwError(
                                 () =>
                                     new Error(
-                                        'Execution result not found in the active organization. It may belong to a different organization or have been removed.'
+                                        'Code run result not found in the active organization. It may belong to a different organization or have been removed.'
                                     )
                             );
                         }
@@ -125,7 +125,7 @@ export class PythonCodeRunService {
                 throwError(
                     () =>
                         new Error(
-                            `No result within the execution timeout of ${executionTimeoutSeconds} s and a grace period. The code may still be running on the server.`
+                            `No result within the code timeout of ${executionTimeoutSeconds} s and a grace period. The code may still be running on the server.`
                         )
                 )
             )

@@ -10,6 +10,7 @@
             @let isUsageExpanded = expandedUsageTypes().has(config.rag_type);
             <li
                 class="item"
+                [attr.data-test]="'collection-rag-' + config.rag_type"
                 (click)="onConfigureRag(config.rag_type)"
             >
                 <div class="header">

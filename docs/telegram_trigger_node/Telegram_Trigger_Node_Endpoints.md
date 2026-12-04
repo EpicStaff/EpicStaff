@@ -11,8 +11,8 @@ and to synchronize webhook registrations.
 - **Methods**: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`
 
 Use this endpoint to create and configure a Telegram Trigger node within a
-graph. You can associate a specific `NgrokWebhookConfig` to handle the Telegram
-webhook tunnel.
+graph. The node receives Telegram updates through its webhook trigger, on the
+server's public address (`WEBHOOK_PUBLIC_BASE_URL`), which must be public https.
 
 ### 1.1 Create (POST) Request Body
 
@@ -51,15 +51,15 @@ id via `telegram_bot_api_key_secret_id`.
   - **variable_path**: Target path in the graph state
     (for example, `variables.telegram_data.user_input`).
 - **webhook_trigger**: ID of the related `WebhookTrigger` object. This links the
-  Telegram node to a concrete webhook path and (indirectly) to its
-  `NgrokWebhookConfig`.
+  Telegram node to a concrete webhook path and public id. Linking a trigger is
+  refused while `WEBHOOK_PUBLIC_BASE_URL` is not a public https address.
 
 ### 1.3 Response Details
 
-On successful creation or update, the API can return:
-
-- **webhook_full_url** (read‑only): The fully qualified webhook URL generated
-  automatically when an `NgrokWebhookConfig` is associated with the node.
+The bot is registered at `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<public_id>/<path>/`.
+`GET /api/telegram-trigger-nodes/{id}/webhook-info/` reports the registration, and
+`POST /api/telegram-trigger-nodes/{id}/register-webhook/` registers the bot again
+(the **Register** button in the node's webhook panel).
 
 ### 1.4 Inbound Webhook Authentication
 
@@ -76,15 +76,18 @@ the Webhook Developer Guide's "Webhook Inbound Authentication
 2. Register Webhooks (Global Sync)
 ----------------------------------
 
-Webhook/tunnel registration happens automatically:
+Webhook trigger registration happens automatically:
 
-- **Automatically**: `NgrokWebhookConfig` save/delete signals
-  (`webhook_signals.py`) call `WebhookTriggerService().register_webhooks()`
-  directly; `TelegramTriggerNode` lifecycle signals (`telegram_signals.py`)
-  call `TelegramTriggerService().register_telegram_trigger()` directly. No
-  HTTP call is needed for normal operation.
-- **Manually** (global re-sync of every organization's webhook/telegram
-  tunnel configs): run the management command from `src/django_app`:
+- **Automatically**: `WebhookTrigger` and `WebhookTriggerAuth` save/delete
+  signals (`webhook_signals.py`) publish the config set with
+  `WebhookTriggerService().register_webhooks()` after commit. The
+  `TelegramTriggerNode` signals (`telegram_signals.py`) publish it immediately,
+  not after commit, so a freshly attached node's trigger is served before
+  Telegram is told to call it; its lifecycle signals also call
+  `TelegramTriggerService().register_telegram_trigger()` directly. No HTTP call
+  is needed for normal operation.
+- **Manually** (global re-sync of every organization's webhook triggers): run
+  the management command from `src/django_app`:
 
   ```bash
   python manage.py register_webhooks
@@ -97,7 +100,7 @@ Webhook/tunnel registration happens automatically:
 When triggered (automatically via signals, or manually via the management
 command):
 
-1. All stored `NgrokWebhookConfig` instances are retrieved from the database.
-2. Their settings are broadcast over the `REDIS_TUNNEL_CONFIG_CHANNEL`.
-3. The FastAPI webhook listener receives these messages and (re)configures the
-   active tunnels accordingly.
+1. Every live, online `WebhookTrigger` is read from the database.
+2. The full set is published on the Redis channel `webhook_trigger_configs`.
+3. The webhook service's trigger config listener applies the set to its trigger
+   registry, which serves exactly those triggers from then on.

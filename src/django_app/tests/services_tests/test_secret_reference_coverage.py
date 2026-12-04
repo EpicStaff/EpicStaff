@@ -35,11 +35,6 @@ SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
     "TwilioChannelSerializer": "check_twilio_channel_write",
     "McpToolSerializer": "check_mcp_tool_write",
     "WebhookTriggerNestedSerializer": "check_webhook_trigger_write",
-    # Renders a trigger for the realtime service's lookup_by_token; nothing is written
-    # through it, and the trigger it renders is gated where it is written.
-    "_WebhookTriggerInternalSerializer": "check_webhook_trigger_write",
-    # Nested in WebhookTriggerNestedSerializer; the trigger check gates its token.
-    "NgrokConfigInlineSerializer": "check_webhook_trigger_write",
     "TelegramTriggerNodeSerializer": "check_telegram_trigger_node_write",
     "TelegramTriggerNodeReadSerializer": "check_telegram_trigger_node_write",
     # Graph bulk save: NodeTypeConfig.secret_use_check in the bulk-save registry.

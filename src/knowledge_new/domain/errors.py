@@ -2,18 +2,24 @@ __all__ = [
     "ArtifactStorageError",
     "ChunkingError",
     "ChunksNotIndexedError",
+    "ContentStorageUnavailableError",
+    "DocumentContentMissingError",
     "DocumentNotFoundError",
     "EmbeddingConfigNotFoundError",
     "EmbeddingError",
+    "EntityNotFoundError",
     "FileTextExtractingError",
     "GraphArtifactsNotReadyError",
+    "GraphNotIndexedError",
     "GraphRagConfigNotFoundError",
     "InvalidArtifactArchiveError",
+    "InvalidChunkingConfigError",
     "KnowledgeError",
     "NoPreviewChunksProducedError",
     "NotRunningOperationError",
     "RagInProcessingError",
     "RagNotFoundError",
+    "RelationshipNotFoundError",
     "RepositoryError",
     "SecretDecryptError",
     "UnsupportedError",
@@ -41,6 +47,10 @@ class FileTextExtractingError(KnowledgeError):
 
 class ChunkingError(KnowledgeError):
     default_message = "{chunker} failed to chunk text."
+
+
+class InvalidChunkingConfigError(KnowledgeError):
+    default_message = "Invalid chunking config: {reason}."
 
 
 class EmbeddingError(KnowledgeError):
@@ -77,6 +87,10 @@ class ChunksNotIndexedError(KnowledgeError):
     default_message = "Document(id={document_id}) chunks not indexed for RAG(id={rag_id})."
 
 
+class GraphNotIndexedError(KnowledgeError):
+    default_message = "Graph index output not available for RAG(id={rag_id}). Run indexing first."
+
+
 class RagNotFoundError(KnowledgeError):
     default_message = "RAG(id={rag_id}) not found."
 
@@ -89,6 +103,16 @@ class RagInProcessingError(KnowledgeError):
     default_message = "Cannot remove RAG(id={rag_id}) while it is being processed."
 
 
+class EntityNotFoundError(KnowledgeError):
+    default_message = "Entity(id={entity_id}) not found in RAG(id={rag_id}) graph index."
+
+
+class RelationshipNotFoundError(KnowledgeError):
+    default_message = (
+        "Relationship(id={relationship_id}) not found in RAG(id={rag_id}) graph index."
+    )
+
+
 class InvalidArtifactArchiveError(KnowledgeError):
     default_message = "Invalid artifact archive: {reason}."
 
@@ -99,3 +123,11 @@ class GraphArtifactsNotReadyError(KnowledgeError):
 
 class ArtifactStorageError(KnowledgeError):
     default_message = "Could not delete {failed_count} object(s) under '{prefix}'."
+
+
+class DocumentContentMissingError(KnowledgeError):
+    default_message = "The content of {documents} is missing from storage."
+
+
+class ContentStorageUnavailableError(KnowledgeError):
+    default_message = "Document storage could not be reached."

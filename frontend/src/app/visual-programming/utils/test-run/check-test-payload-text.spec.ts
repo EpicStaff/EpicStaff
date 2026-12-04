@@ -1,43 +1,30 @@
 import {
     checkTestPayloadText,
     describeTestRunBlocker,
-    FIX_TEST_PAYLOAD_JSON_MESSAGE,
-    formatTestPayload,
     resolveSavedTestPayload,
-    RUN_ALREADY_STARTING_MESSAGE,
+    TestPayloadValidator,
 } from './check-test-payload-text';
 
-describe('checkTestPayloadText', () => {
-    it('parses a payload and runs the validator on it, keeping its errors and hints apart', () => {
-        const validator = vi.fn(() => ({ errors: ['rule broken'], hints: ['do this first'] }));
+const breaksRules: TestPayloadValidator = () => ({ errors: ['first', 'second'], hints: ['do this first'] });
+const needsSetup: TestPayloadValidator = () => ({ errors: [], hints: ['select fields first'] });
 
-        expect(checkTestPayloadText('{"a": 1}', validator)).toEqual({
+describe('checkTestPayloadText', () => {
+    it('parses a payload and keeps the validator errors and hints apart', () => {
+        expect(checkTestPayloadText('{"a": 1}', breaksRules)).toEqual({
             payload: { a: 1 },
             parseError: null,
-            ruleErrors: ['rule broken'],
+            ruleErrors: ['first', 'second'],
             hints: ['do this first'],
         });
-        expect(validator).toHaveBeenCalledWith({ a: 1 });
     });
 
-    it('reports a parse error without running the validator', () => {
-        const validator = vi.fn(() => ({ errors: ['rule broken'], hints: ['do this first'] }));
-
-        const check = checkTestPayloadText('[]', validator);
-
-        expect(check).toEqual({
+    it('reports a parse error without node rule messages', () => {
+        expect(checkTestPayloadText('[]', breaksRules)).toEqual({
             payload: null,
             parseError: 'Test payload must be a JSON object.',
             ruleErrors: [],
             hints: [],
         });
-        expect(validator).not.toHaveBeenCalled();
-    });
-
-    it('has no rule errors or hints without a validator', () => {
-        const check = checkTestPayloadText('{}');
-        expect(check.ruleErrors).toEqual([]);
-        expect(check.hints).toEqual([]);
     });
 });
 
@@ -45,8 +32,9 @@ describe('resolveSavedTestPayload', () => {
     const saved = { saved: true };
 
     it('stores an edited payload that parses, even when it breaks node rules', () => {
-        const check = checkTestPayloadText('{"edited": 1}', () => ({ errors: ['rule broken'], hints: [] }));
-        expect(resolveSavedTestPayload(check, true, saved)).toEqual({ edited: 1 });
+        expect(resolveSavedTestPayload(checkTestPayloadText('{"edited": 1}', breaksRules), true, saved)).toEqual({
+            edited: 1,
+        });
     });
 
     it('keeps the saved payload while the text does not parse', () => {
@@ -59,32 +47,52 @@ describe('resolveSavedTestPayload', () => {
     });
 });
 
+interface BlockerCase {
+    case: string;
+    text: string;
+    validator: TestPayloadValidator | null;
+    starting: boolean;
+    blocker: string | null;
+}
+
 describe('describeTestRunBlocker', () => {
-    it('blocks while a run is starting, before looking at the payload', () => {
-        expect(describeTestRunBlocker(checkTestPayloadText('nope'), true)).toBe(RUN_ALREADY_STARTING_MESSAGE);
-    });
-
-    it('asks to fix text that does not parse', () => {
-        expect(describeTestRunBlocker(checkTestPayloadText('nope'), false)).toBe(FIX_TEST_PAYLOAD_JSON_MESSAGE);
-    });
-
-    it('shows the first node rule error', () => {
-        const check = checkTestPayloadText('{}', () => ({ errors: ['first', 'second'], hints: ['hint'] }));
-        expect(describeTestRunBlocker(check, false)).toBe('first');
-    });
-
-    it('blocks on a node rule hint, showing it as the reason', () => {
-        const check = checkTestPayloadText('{}', () => ({ errors: [], hints: ['select fields first'] }));
-        expect(describeTestRunBlocker(check, false)).toBe('select fields first');
-    });
-
-    it('allows a valid payload', () => {
-        expect(describeTestRunBlocker(checkTestPayloadText('{}'), false)).toBeNull();
-    });
-});
-
-describe('formatTestPayload', () => {
-    it('pretty-prints with two-space indentation', () => {
-        expect(formatTestPayload({ a: { b: 1 } })).toBe('{\n  "a": {\n    "b": 1\n  }\n}');
+    it.each<BlockerCase>([
+        {
+            case: 'a run is starting, whatever the text',
+            text: 'nope',
+            validator: null,
+            starting: true,
+            blocker: 'A run is starting...',
+        },
+        {
+            case: 'the text does not parse',
+            text: 'nope',
+            validator: null,
+            starting: false,
+            blocker: 'Fix the test payload JSON to run',
+        },
+        {
+            case: 'a node rule is broken',
+            text: '{}',
+            validator: breaksRules,
+            starting: false,
+            blocker: 'first',
+        },
+        {
+            case: 'a node rule hint is pending',
+            text: '{}',
+            validator: needsSetup,
+            starting: false,
+            blocker: 'select fields first',
+        },
+        {
+            case: 'the payload is valid',
+            text: '{}',
+            validator: null,
+            starting: false,
+            blocker: null,
+        },
+    ])('blocks with $blocker when $case', ({ text, validator, starting, blocker }) => {
+        expect(describeTestRunBlocker(checkTestPayloadText(text, validator), starting)).toBe(blocker);
     });
 });

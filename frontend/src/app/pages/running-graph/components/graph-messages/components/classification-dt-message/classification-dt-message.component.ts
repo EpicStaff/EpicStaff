@@ -11,6 +11,7 @@ import {
     GraphMessage,
     MessageType,
 } from '../../../../models/graph-session-message.model';
+import { formatLlmFallback } from '../../helper_functions/llm-fallback';
 
 @Component({
     selector: 'app-classification-dt-message',
@@ -117,6 +118,9 @@ import {
 
                 @if (providerLine(); as line) {
                     <div class="provider-line">{{ line }}</div>
+                }
+                @for (notice of llmNotices(); track $index) {
+                    <div class="llm-notice">{{ notice }}</div>
                 }
 
                 <div
@@ -409,6 +413,16 @@ import {
                 font-size: 0.875rem;
             }
 
+            // Same look as the agent's fallback notices in app-node-stream-message.
+            .llm-notice {
+                padding-left: 4.5rem;
+                margin-top: 0.4rem;
+                color: var(--gray-500);
+                font-size: var(--text-body-size);
+                font-weight: var(--text-body-weight);
+                line-height: var(--text-body-line-height);
+            }
+
             .manipulation-badge {
                 background-color: var(--emerald-300-alpha-15);
                 color: var(--emerald-300);
@@ -557,8 +571,28 @@ export class ClassificationDtMessageComponent {
 
     providerLine(): string | null {
         const data = this.getPromptData();
-        if (!data?.provider) return null;
-        return data.model_version ? `${data.provider} · ${data.model_version}` : data.provider;
+        if (data?.provider) {
+            return data.model_version ? `${data.provider} · ${data.model_version}` : data.provider;
+        }
+        const llmConfig = data?.llm_config;
+        if (!llmConfig) return null;
+        return llmConfig.config_name ? `${llmConfig.config_name} · ${llmConfig.model}` : llmConfig.model;
+    }
+
+    llmNotices(): string[] {
+        const data = this.getPromptData();
+        const notices: string[] = [];
+        if (data?.fallback && data.llm_config) {
+            notices.push(
+                formatLlmFallback({
+                    primary: data.fallback.primary,
+                    fallback: data.llm_config,
+                    error_type: data.fallback.error_type,
+                })
+            );
+        }
+        if (data?.fallback_warning) notices.push(data.fallback_warning);
+        return notices;
     }
 
     get usage(): ClassificationTokenUsage | null {

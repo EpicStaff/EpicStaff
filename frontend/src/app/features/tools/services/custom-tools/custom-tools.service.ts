@@ -111,9 +111,18 @@ export class CustomToolsService {
         });
     }
 
-    updatePythonCodeToolV2(toolId: number, tool: CreatePythonCodeToolPayload): Observable<GetPythonCodeToolRequest> {
+    /**
+     * Replaces the tool. An update that would leave some of its surface connections without a required setting is
+     * refused with 409 unless `confirmBrokenConnections` is set.
+     */
+    updatePythonCodeToolV2(
+        toolId: number,
+        tool: CreatePythonCodeToolPayload,
+        options: { confirmBrokenConnections?: boolean } = {}
+    ): Observable<GetPythonCodeToolRequest> {
         return this.http.put<GetPythonCodeToolRequest>(`${this.baseUrl}${toolId}/`, tool, {
             headers: this.httpHeaders,
+            params: options.confirmBrokenConnections ? { confirm_broken_connections: 'true' } : {},
         });
     }
 

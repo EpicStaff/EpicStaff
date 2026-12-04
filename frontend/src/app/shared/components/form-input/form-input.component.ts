@@ -16,6 +16,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { HelpTooltipComponent } from '../help-tooltip/help-tooltip.component';
 
+let nextInputId = 0;
+
 @Component({
     selector: 'app-custom-input',
     imports: [HelpTooltipComponent, MatTooltipModule],
@@ -23,7 +25,7 @@ import { HelpTooltipComponent } from '../help-tooltip/help-tooltip.component';
         <div class="form-group">
             @if (label) {
                 <div class="label-container">
-                    <label [for]="id">{{ label }}</label>
+                    <label [for]="controlId">{{ label }}</label>
                     @if (required) {
                         <span class="required">*</span>
                     }
@@ -49,7 +51,7 @@ import { HelpTooltipComponent } from '../help-tooltip/help-tooltip.component';
                     <input
                         #inputEl
                         [type]="effectiveType"
-                        [id]="id"
+                        [id]="controlId"
                         [name]="name"
                         [attr.autocomplete]="effectiveAutocomplete"
                         [attr.spellcheck]="spellcheck"
@@ -246,7 +248,8 @@ export class CustomInputComponent implements ControlValueAccessor, AfterViewInit
     @Input() label: string = '';
     @Input() placeholder: string = '';
     @Input() type: 'text' | 'secret' | 'password' = 'text';
-    @Input() id: string = '';
+    /** Unique by default, so the label is tied to the input (`for`) even when the caller sets no id. */
+    @Input() id: string = `app-custom-input-${nextInputId++}`;
     @Input() name: string = '';
     @Input() autocomplete: string | null = null;
     @Input() spellcheck: boolean = false;
@@ -272,6 +275,12 @@ export class CustomInputComponent implements ControlValueAccessor, AfterViewInit
 
     passwordVisible: boolean = false;
     protected composing = false;
+
+    protected get controlId(): string {
+        return this.id || this.autoId;
+    }
+
+    private readonly autoId = `app-custom-input-${++nextInputId}`;
 
     private readonly supportsTextSecurity: boolean =
         typeof CSS !== 'undefined' &&

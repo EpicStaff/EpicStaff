@@ -48,7 +48,9 @@ Required on `/api/permissions/me/` and other active-context resource
 endpoints outside this doc's scope. Missing or non-integer value →
 `400 org_context_required`. Header points to an org the caller is not
 a member of (and is not superadmin) → `403 org_membership_required`.
-Superadmin sets any `org_id` and bypasses the membership check.
+Header points to a deactivated org the caller is a member of, or the
+caller is superadmin → `403 organization_deactivated`.
+Superadmin sets any active `org_id` and bypasses the membership check.
 
 The role management endpoints below do **not** consult this header at
 all. `GET /api/admin/roles/` is cross-org by design (see its own
@@ -101,7 +103,7 @@ of caller and org. Cache-friendly.
     { "code": "files",             "label": "Storage (Files)",     "group": "workspace", "description": "Files and folders in organization storage",      "applicable_actions": ["create", "read", "update", "delete", "export"] },
     { "code": "projects",          "label": "Projects",            "group": "workspace", "description": "Organize AI agents and tasks",                   "applicable_actions": ["create", "read", "update", "delete", "export"] },
     { "code": "llm_configs",       "label": "LLM Configs",         "group": "config",    "description": "LLM model configurations and settings",          "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration", "applicable_actions": ["create", "read", "delete", "use"] },
+    { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"] },
     { "code": "voice",             "label": "Voice",               "group": "config",    "description": "Voice model configurations and settings",        "applicable_actions": ["create", "read", "update", "delete"] },
     { "code": "webhooks",          "label": "Webhooks",            "group": "config",    "description": "Webhook trigger ingress routes and their auth configuration", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
     { "code": "key_value_tables",  "label": "Key-Value Tables",    "group": "workspace", "description": "Key-value tables that flows read and write across runs", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] }
@@ -255,7 +257,7 @@ resource in any org. Treat as "every cell checked" for matrix renders
 and skip per-action gating.
 
 **Errors:** `400 org_context_required`, `403 org_membership_required`,
-`404 organization_not_found`.
+`403 organization_deactivated`, `404 organization_not_found`.
 
 ---
 
@@ -737,6 +739,21 @@ Caller is authenticated but is not a member of the org pointed to by
 the header (and is not superadmin). FE should clear the cached header
 and redirect to the org picker.
 
+### `403 organization_deactivated`
+
+```json
+{
+  "status_code": 403,
+  "code": "organization_deactivated",
+  "message": "This organization has been deactivated."
+}
+```
+
+Caller is a member of the organization the request names (in the
+header, or as `org_id` in the body) or is superadmin, but the org is
+deactivated. A non-member gets `org_membership_required` instead. FE reloads the profile and switches
+to another available org.
+
 ### `403 permission_denied`
 
 ```json
@@ -891,9 +908,10 @@ the next step of the chain.
    in FE state.
 5. On org switch: update the header, refetch `/api/profile/`, replace
    cached state.
-6. On mid-session `403 org_membership_required` (org deactivated,
-   membership removed): clear the header, clear cached permissions,
-   redirect to the org picker.
+6. On mid-session `403 org_membership_required` (membership removed):
+   clear the header, clear cached permissions, redirect to the org
+   picker. On `403 organization_deactivated` (org deactivated): reload the
+   profile and switch to another available org.
 
 ---
 
@@ -904,7 +922,7 @@ the next step of the chain.
 | Header missing on active-context endpoint | `400 org_context_required` | Treat as bug — interceptor must always set the header after login. |
 | Header value is `"abc"` or empty | `400 org_context_required` | Treat as bug — sanitize before send. |
 | Header points to org caller isn't a member of | `403 org_membership_required` | Clear header, redirect to org picker. |
-| Header points to deactivated org | `403 org_membership_required` | Same as above. The org is filtered from `memberships[]` on `/api/profile/` so the picker won't re-suggest it. |
+| Header points to deactivated org (caller is a member, or superadmin) | `403 organization_deactivated` | Reload the profile and switch to another available org. The org is filtered from `memberships[]` on `/api/profile/` so it won't be re-suggested. A non-member gets `org_membership_required` instead. |
 | Header missing on `/api/profile/` | `200` with both active fields `null` | Show org picker; do not gate UI yet. |
 | Header malformed on `/api/profile/` | `200` with both active fields `null` (soft-fail) | Same as above. |
 | Zero-membership user calls `/api/profile/` | `200` with `memberships: []` and both active fields `null` | Show "ask an admin to invite you" empty state. |
@@ -926,7 +944,7 @@ nodes. It is separate from `read`: a role can see a flow without being able to s
 | `POST /api/sessions/{id}/stop/` | `flows:use` in the organization that owns the session's flow |
 | `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | `flows:update` **and** `flows:use`; any other code needs `flows:update` only |
 | Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | `flows:use`, in addition to the endpoint's own `flows` permission |
-| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or tunnel decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
+| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or Online switch decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
 | `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need `flows:use`. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Without `flows:read`, `flows` is empty and `flow_count` is still the total |
 
 Deleting a trigger node, and saving a flow without touching a trigger node, do not
@@ -1002,6 +1020,13 @@ Two patterns beyond plain org ownership:
 | LLM_CONFIGS | llm/embedding/realtime configs **and custom models** | **R** | C R U D |
 | FILES | storage | C R U E | C R U D E |
 | API_KEYS † | admin/api-keys | — | R D |
+
+**A flow's nodes, edges and notes need `flows:update` for every write.** Creating,
+editing or deleting one through its own endpoint (`/api/pythonnodes/`, `/api/edges/`,
+`/api/graph-notes/`, `/api/webhook-trigger-nodes/`, …) edits the flow, so it needs
+`flows:update`, the same as the bulk save (`POST /api/graphs/{id}/save/`). `flows:create`
+and `flows:delete` gate creating and deleting the flow itself, not its content. Reads need
+`flows:read`.
 
 † `API_KEYS` is cross-org rather than active-org scoped — it is governed by `?org_ids=` against
 each key's own organization, not the `X-Organization-Id` header. See

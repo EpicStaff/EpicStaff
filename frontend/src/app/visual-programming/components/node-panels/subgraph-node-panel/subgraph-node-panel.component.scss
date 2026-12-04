@@ -32,6 +32,22 @@
     margin-bottom: 0.5rem;
 }
 
+.separate-session-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.separate-session-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: var(--text-body-medium-size);
+    font-weight: var(--text-body-medium-weight);
+    color: var(--color-text-secondary);
+}
+
 // Also on the field mark around the select, the row's item while it shows (it leaves no box otherwise).
 .select-field {
     flex: 1;

@@ -26,7 +26,7 @@ def market_sync_interval_minutes(value: object) -> int | None:
 def market_sync_interval() -> timedelta:
     """The time from the end of a source's sync to its next scheduled one.
 
-    The plugins.E014 start-up check refuses a value outside 5-1440 while plugins are on, and
+    The plugins.E015 start-up check refuses a value outside 5-1440 while plugins are on, and
     nothing syncs while they are off, so this never sees one.
     """
     return timedelta(

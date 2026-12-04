@@ -10,6 +10,7 @@
         [step]="step"
         [ngModel]="value"
         (ngModelChange)="onSliderMove($event)"
+        [ngModelOptions]="{ standalone: true }"
         (change)="onSliderEnd()"
     />
 </div>

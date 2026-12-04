@@ -1,8 +1,23 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, viewChild } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    inject,
+    OnInit,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ErrorBannerComponent, IconButtonComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    ErrorBannerComponent,
+    IconButtonComponent,
+    Issue,
+    IssuesPanelComponent,
+} from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
 import {
@@ -11,10 +26,10 @@ import {
     RealtimeProvider,
 } from '../realtime-config-form/realtime-config-form.component';
 
-/** Edits `config`; its provider stays fixed. New voice configs are created from "Add Configuration". */
+/** Edits `config`, its provider fixed; a null `config` creates one, starting at `provider`. */
 export interface RealtimeConfigDialogData {
     provider: RealtimeProvider;
-    config: RealtimeConfig;
+    config: RealtimeConfig | null;
 }
 
 @Component({
@@ -25,6 +40,7 @@ export interface RealtimeConfigDialogData {
         ButtonComponent,
         ErrorBannerComponent,
         IconButtonComponent,
+        IssuesPanelComponent,
         EnterSubmitDirective,
         RealtimeConfigFormComponent,
     ],
@@ -34,10 +50,16 @@ export class RealtimeConfigDialogComponent implements OnInit {
     private readonly form = viewChild(RealtimeConfigFormComponent);
 
     protected readonly isSaving = computed(() => this.form()?.isSubmitting() ?? false);
-    protected readonly saveLabel = computed(() => (this.isSaving() ? 'Saving…' : 'Save Changes'));
     protected readonly saveError = computed(() => this.form()?.errorMessage() ?? null);
+    protected readonly issues = computed<Issue[]>(() => this.form()?.issues() ?? []);
+    protected readonly isIssuesPanelOpen = signal(false);
 
     protected readonly data = inject<RealtimeConfigDialogData>(DIALOG_DATA);
+    protected readonly title = `${this.data.config ? 'Edit' : 'Create'} Voice Configuration`;
+    protected readonly saveLabel = computed(() => {
+        if (this.isSaving()) return 'Saving…';
+        return this.data.config ? 'Save changes' : 'Create configuration';
+    });
 
     private readonly dialogRef = inject(DialogRef);
     private readonly destroyRef = inject(DestroyRef);
@@ -67,5 +89,17 @@ export class RealtimeConfigDialogComponent implements OnInit {
 
     onCancel(): void {
         this.dialogRef.close(null);
+    }
+
+    protected toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    protected closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    protected onScrollToIssue(issue: Issue): void {
+        this.form()?.scrollToIssue(issue);
     }
 }

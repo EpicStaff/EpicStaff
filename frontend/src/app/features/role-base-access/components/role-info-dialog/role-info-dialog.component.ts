@@ -4,9 +4,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, UserAvatarComponent } from '@shared/components';
 import { ActionCode, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
-import { rolePermissionsToSet } from '@shared/utils';
+import { roleDisplayName, rolePermissionsToSet } from '@shared/utils';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { RoleDisplayNamePipe } from '../../../../shared/pipes/role-display-name.pipe';
 import {
     CreateRoleDialogComponent,
     CreateRoleDialogData,
@@ -21,7 +22,14 @@ import { PermissionsTableComponent } from '../permissions-table/permissions-tabl
     templateUrl: './role-info-dialog.component.html',
     styleUrls: ['./role-info-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [AppSvgIconComponent, ButtonComponent, PermissionsTableComponent, UserAvatarComponent, MatTooltip],
+    imports: [
+        AppSvgIconComponent,
+        ButtonComponent,
+        PermissionsTableComponent,
+        UserAvatarComponent,
+        MatTooltip,
+        RoleDisplayNamePipe,
+    ],
     providers: [PermissionExtensionRowsService],
 })
 export class RoleInfoDialogComponent implements OnInit {
@@ -81,7 +89,7 @@ export class RoleInfoDialogComponent implements OnInit {
         // The copy carries the extension cells, so it waits for them.
         if (!this.canDuplicate() || this.extensionRows.isLoading()) return;
         const source: DuplicateRoleSource = {
-            name: this.role.name,
+            name: roleDisplayName(this.role.name),
             description: this.role.description,
             permissions: Array.from(this.selectedPermissions()),
             extensionPermissions: Array.from(this.extensionRows.selected()),

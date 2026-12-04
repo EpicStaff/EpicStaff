@@ -88,7 +88,7 @@ export class MultiSelectComponent implements OnInit {
     /** Show a "Clear Filter" button in the footer that deselects all items without saving. */
     showClearFilter = input<boolean>(false);
     /** Text of the primary (save) button. */
-    saveLabel = input<string>('Save Selection');
+    saveLabel = input<string>('Save selection');
     /** When set, a header with this title and a "selected / total" count tops the dropdown. */
     headerTitle = input<string | null>(null);
     /** When set, a footer button with this text ticks every item without saving (e.g. "Show All"). */

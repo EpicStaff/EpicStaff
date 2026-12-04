@@ -21,22 +21,53 @@ import {
     AuthorshipDetailsSource,
     ButtonComponent,
     ConfirmationDialogService,
+    CopyButtonComponent,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
+    WebhookLegacyUrlComponent,
+    WebhookLegacyUrlStopCheck,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
+    WebhookTriggerEnabledSwitchComponent,
+    WebhookTriggerSwitchCheck,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
-import { WebhookTriggerService } from '@shared/services';
+import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import {
+    ActionCode,
+    isWebhookTriggerOffline,
+    ResourceCode,
+    WebhookTriggerModel,
+    webhookTriggerName,
+} from '@shared/models';
+import {
+    WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE,
+    WebhookTriggerEditDecision,
+    WebhookTriggerEditPermissionService,
+    WebhookTriggerService,
+} from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
-import { finalize } from 'rxjs';
+import { finalize, map } from 'rxjs';
 
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
-import { WebhookTriggerEditPermissionService } from '../../services/webhook-trigger-edit-permission.service';
+
+/** Why a pressed "Stop old URL" goes no further, as the read-only Edit dialog explains it for an edit. */
+const STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE =
+    "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows.";
+
+/** A decision on a card action the backend refuses as it refuses an edit: "Stop old URL" or the switch. */
+type CardActionDecision = { allowed: true } | { allowed: false; reason: string | null };
+
+/** The card's note on who may send, or null when anyone may (the default, not worth a badge). */
+function sendersBadge(trigger: WebhookTriggerModel): string | null {
+    if (trigger.source_mode !== 'list') return null;
+    const count = trigger.allowed_source_cidrs?.length ?? 0;
+    // "Senders", not "addresses": the Telegram entry is a named set of ranges, not an address.
+    return `${count} allowed ${count === 1 ? 'sender' : 'senders'}`;
+}
 
 @Component({
     selector: 'app-webhook-triggers-section',
@@ -50,7 +81,11 @@ import { WebhookTriggerEditPermissionService } from '../../services/webhook-trig
         CdkMenuTrigger,
         CdkMenu,
         CdkMenuItem,
+        CopyButtonComponent,
         MatTooltip,
+        TooltipOnOverflowDirective,
+        WebhookLegacyUrlComponent,
+        WebhookTriggerEnabledSwitchComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -77,24 +112,46 @@ export class WebhookTriggersSectionComponent implements OnInit {
     /** Set while a pressed Edit checks whether the trigger may be edited, so repeated presses start no second check. */
     protected readonly isEditCheckPending = signal(false);
 
-    displayedTriggers = computed(() => this.triggers().map((t) => ({ ...t, name: this.getTriggerName(t) })));
+    displayedTriggers = computed(() =>
+        this.triggers().map((t) => {
+            const isOffline = isWebhookTriggerOffline(t);
+            return {
+                ...t,
+                name: webhookTriggerName(t),
+                sendersBadge: sendersBadge(t),
+                isOffline,
+                statusLabel: isOffline ? 'Offline' : 'Online',
+            };
+        })
+    );
+    /**
+     * Shows "Stop old URL" to a user who may update webhook triggers, as the Edit button is shown. Like Edit, the
+     * press then checks the flows using the trigger (`legacyUrlStopCheck`): the backend also wants Flows:Use for them.
+     */
+    protected readonly canUpdateTriggers = computed(() =>
+        this.permissions.can(ResourceCode.Webhooks, ActionCode.Update)
+    );
+    /**
+     * The decision a pressed Edit gets, applied to "Stop old URL": where Edit opens read-only, the stop is refused
+     * with the reason instead of asking for a confirmation that the backend would answer with a 403.
+     */
+    protected readonly legacyUrlStopCheck: WebhookLegacyUrlStopCheck = (triggerId) =>
+        this.editPermission
+            .decideEdit(triggerId)
+            .pipe(map((decision) => this.toCardActionDecision(decision, STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE)));
+    /** The same check for the Online / Offline switch, which the backend refuses as it refuses an edit. */
+    protected readonly enabledSwitchCheck: WebhookTriggerSwitchCheck = (triggerId) =>
+        this.editPermission
+            .decideEdit(triggerId)
+            .pipe(
+                map((decision) => this.toCardActionDecision(decision, WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE))
+            );
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
         { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
         { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
     ];
-
-    private getTriggerName(t: WebhookTriggerModel): string | undefined {
-        switch (t.provider_type) {
-            case 'ngrok':
-                return t.ngrok_config?.name;
-            case 'localhost':
-                return t.localhost_config?.name;
-            default:
-                return;
-        }
-    }
 
     ngOnInit(): void {
         this.linkedTriggerId = takeQueryParams(this.route, this.router, ['triggerId']).triggerId;
@@ -167,6 +224,7 @@ export class WebhookTriggersSectionComponent implements OnInit {
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
                 disableClose: true,
+                ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
                 data: { trigger, readonly },
             })
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
@@ -197,6 +255,28 @@ export class WebhookTriggersSectionComponent implements OnInit {
         event.stopPropagation();
         menuTrigger.close();
         menuTriggerButton.focus();
+    }
+
+    /**
+     * Shows a trigger a card action changed (its old URL stopped, or switched online or offline) at once; the service's
+     * change notice then reloads the list as for any edit.
+     */
+    protected onTriggerChanged(updated: WebhookTriggerModel): void {
+        this.triggers.update((list) => list.map((trigger) => (trigger.id === updated.id ? updated : trigger)));
+    }
+
+    private toCardActionDecision(decision: WebhookTriggerEditDecision, refusedReason: string): CardActionDecision {
+        switch (decision) {
+            case 'edit':
+                return { allowed: true };
+            case 'view':
+                return { allowed: false, reason: refusedReason };
+            case 'gone':
+                this.refresh();
+                return { allowed: false, reason: null };
+            case 'explained':
+                return { allowed: false, reason: null };
+        }
     }
 
     onDelete(trigger: WebhookTriggerModel): void {

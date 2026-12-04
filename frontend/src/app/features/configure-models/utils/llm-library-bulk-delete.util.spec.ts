@@ -58,82 +58,28 @@ function buildSources(): Record<LlmLibrarySelectionKind, LlmLibraryBulkDeleteSou
 }
 
 describe('llmLibraryBulkDeleteGroups', () => {
-    it('parses a "kind:id" key and groups the id under its kind', () => {
+    it('groups the selected ids by kind, named from storage, dropping ids and kinds no longer stored', () => {
         const sources = buildSources();
 
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:1']), sources);
+        const groups = llmLibraryBulkDeleteGroups(
+            new Set(['llm:1', 'gemini:40', 'llm:2', 'llm:999', 'embedding:999']),
+            sources
+        );
 
         expect(groups).toEqual([
-            { target: sources.llm.target, label: sources.llm.label, items: [{ id: 1, name: 'GPT-4 config' }] },
+            {
+                target: sources.llm.target,
+                label: { singular: 'LLM config', plural: 'LLM configs' },
+                items: [
+                    { id: 1, name: 'GPT-4 config' },
+                    { id: 2, name: 'GPT-3.5 config' },
+                ],
+            },
+            {
+                target: sources.gemini.target,
+                label: { singular: 'Gemini voice config', plural: 'Gemini voice configs' },
+                items: [{ id: 40, name: 'Gemini voice A' }],
+            },
         ]);
-    });
-
-    it('produces one group per kind that has a selection', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:1', 'embedding:10']), sources);
-
-        expect(groups).toHaveLength(2);
-        expect(groups.find((group) => group.label === sources.llm.label)?.items).toEqual([
-            { id: 1, name: 'GPT-4 config' },
-        ]);
-        expect(groups.find((group) => group.label === sources.embedding.label)?.items).toEqual([
-            { id: 10, name: 'Ada embedding' },
-        ]);
-    });
-
-    it('collects multiple selected ids of the same kind into one group', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:1', 'llm:2']), sources);
-
-        expect(groups).toHaveLength(1);
-        expect(groups[0].items).toEqual([
-            { id: 1, name: 'GPT-4 config' },
-            { id: 2, name: 'GPT-3.5 config' },
-        ]);
-    });
-
-    it('skips kinds with no selection', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:1']), sources);
-
-        expect(groups.some((group) => group.label === sources.embedding.label)).toBe(false);
-        expect(groups.some((group) => group.label === sources.openai.label)).toBe(false);
-        expect(groups.some((group) => group.label === sources.elevenlabs.label)).toBe(false);
-        expect(groups.some((group) => group.label === sources.gemini.label)).toBe(false);
-    });
-
-    it('skips ids that are no longer present in that kind storage', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:1', 'llm:999']), sources);
-
-        expect(groups[0].items).toEqual([{ id: 1, name: 'GPT-4 config' }]);
-    });
-
-    it('omits a kind entirely when every selected id for it is missing from storage', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['llm:999']), sources);
-
-        expect(groups).toEqual([]);
-    });
-
-    it('uses each source label verbatim for its group, for every voice provider kind', () => {
-        const sources = buildSources();
-
-        const groups = llmLibraryBulkDeleteGroups(new Set(['openai:20', 'elevenlabs:30', 'gemini:40']), sources);
-
-        expect(groups.find((group) => group.items[0]?.id === 20)?.label).toEqual(sources.openai.label);
-        expect(groups.find((group) => group.items[0]?.id === 30)?.label).toEqual(sources.elevenlabs.label);
-        expect(groups.find((group) => group.items[0]?.id === 40)?.label).toEqual(sources.gemini.label);
-    });
-
-    it('returns an empty array when nothing is selected', () => {
-        const sources = buildSources();
-
-        expect(llmLibraryBulkDeleteGroups(new Set(), sources)).toEqual([]);
     });
 });

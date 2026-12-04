@@ -16,23 +16,24 @@ from rest_framework import status
 from agents.models import AgentDefinition
 from tables.models import (
     ElevenLabsRealtimeConfig,
-    EmbeddingConfig,
-    EmbeddingModel,
     GeminiRealtimeConfig,
     Graph,
     Label,
-    LLMConfig,
-    LLMModel,
     OpenAIRealtimeConfig,
-    Provider,
     PythonCode,
     PythonCodeTool,
     RealtimeChannel,
     SubGraphNode,
     TelegramTriggerNode,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerNode,
+)
+from ai_models.models import (
+    EmbeddingConfig,
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    Provider,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -145,13 +146,7 @@ CREATED_AT_RESOURCES = [
         "/api/gemini-realtime-configs/", GeminiRealtimeConfig, "custom_name", "renamed-gemini"
     ),
     CreatedAtResource("/api/realtime-channels/", RealtimeChannel, "name", "renamed-channel"),
-    CreatedAtResource(
-        "/api/webhook-triggers/",
-        WebhookTrigger,
-        "path",
-        "renamed-trigger-path",
-        extra_payload=lambda: {"provider_type": None},
-    ),
+    CreatedAtResource("/api/webhook-triggers/", WebhookTrigger, "path", "renamed-trigger-path"),
     CreatedAtResource("/api/agent-definitions/", AgentDefinition, "name", "renamed-agent"),
 ]
 
@@ -252,18 +247,6 @@ class TestWebhookTriggerAuthor:
             nested = response.json()["webhook_trigger"]
             assert nested["created_by"] == _summary(acme_admin)
             assert _parse(nested["created_at"]) == trigger.created_at
-
-    def test_realtime_channel_nests_the_trigger_author(self, acme_client, acme_admin, acme):
-        trigger = WebhookTrigger.objects.create(path="voice", org=acme, created_by=acme_admin)
-        channel = RealtimeChannel.objects.create(name="voice-channel", org=acme)
-        TwilioChannel.objects.create(channel=channel, account_sid="AC1", webhook_trigger=trigger)
-
-        response = acme_client.get(f"/api/realtime-channels/{channel.id}/")
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        nested = response.json()["twilio"]["webhook_trigger"]
-        assert nested["created_by"] == _summary(acme_admin)
-        assert _parse(nested["created_at"]) == trigger.created_at
 
 
 @pytest.mark.django_db

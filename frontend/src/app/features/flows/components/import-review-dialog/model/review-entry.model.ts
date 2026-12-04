@@ -31,4 +31,20 @@ export interface McpReviewableEntry {
     transport: string;
 }
 
-export type ReviewableEntry = CodeReviewableEntry | McpReviewableEntry;
+export interface ConfigField {
+    label: string;
+    value: string;
+    /** An address or connection value the user may want to check elsewhere. */
+    copyable: boolean;
+}
+
+export interface ConfigReviewableEntry {
+    kind: 'config';
+    title: string;
+    fieldKey: string;
+    fields: ConfigField[];
+    /** `null` when the config names no host and no secrets: nothing leaves for a place the file chose. */
+    warning: string | null;
+}
+
+export type ReviewableEntry = CodeReviewableEntry | McpReviewableEntry | ConfigReviewableEntry;

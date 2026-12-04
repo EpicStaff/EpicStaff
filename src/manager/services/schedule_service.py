@@ -86,40 +86,43 @@ class ScheduleService:
     async def load_schedules_from_django(self):
         """Initial sync of active schedules from the DB into APScheduler.
 
-        Retries indefinitely on DB error (repository returns None); an empty
-        list is a valid terminal state (no active nodes).
+        Retries indefinitely while the DB cannot be read (repository returns
+        None); an empty list is a valid terminal state (no active nodes). Only
+        the read is retried: a node that cannot be scheduled is skipped by
+        add_schedule, so one bad row never holds back the others.
         """
         attempt = 0
         while True:
             attempt += 1
-            try:
-                active_nodes = await self.repository.get_all_active_schedule_nodes()
-                if active_nodes is None:
-                    raise ScheduleSyncError("Could not read active schedule nodes from the DB")
+            active_nodes = await self.repository.get_all_active_schedule_nodes()
+            if active_nodes is not None:
+                break
+            logger.warning(
+                f"[ScheduleService] DB sync failed (attempt {attempt}): could not read "
+                f"active schedule nodes. Retrying in {settings.SYNC_RETRY_DELAY}s..."
+            )
+            await asyncio.sleep(settings.SYNC_RETRY_DELAY)
 
-                for node in active_nodes:
-                    await self.add_schedule(node)
+        for node in active_nodes:
+            await self.add_schedule(node)
 
-                logger.info(
-                    f"[ScheduleService] DB sync completed "
-                    f"(attempt {attempt}, nodes loaded: {len(active_nodes)})"
-                )
-                return
-            except Exception as exc:
-                logger.warning(
-                    f"[ScheduleService] DB sync failed (attempt {attempt}): {exc}. "
-                    f"Retrying in {settings.SYNC_RETRY_DELAY}s..."
-                )
-                await asyncio.sleep(settings.SYNC_RETRY_DELAY)
+        logger.info(
+            f"[ScheduleService] DB sync completed "
+            f"(attempt {attempt}, nodes loaded: {len(active_nodes)})"
+        )
 
     async def add_schedule(self, node: ScheduleTriggerNodePayload):
-        """Register (or replace) an APScheduler job for a schedule node."""
-        node_id = node.id
-        node_tz = self._resolve_tz(node.timezone)
-        trigger = build_trigger(node, node_tz)
+        """Register (or replace) an APScheduler job for a schedule node.
 
+        A node whose trigger cannot be built is logged and left unscheduled, and
+        any job it had under its previous configuration is removed, so a stored
+        configuration APScheduler refuses never fires on a stale schedule and
+        never fails the caller.
+        """
+        node_id = node.id
+        trigger = self._build_trigger_or_none(node)
         if trigger is None:
-            logger.warning(f"[ScheduleService] Could not build trigger for node {node_id}")
+            await self.remove_schedule(node_id)
             return
 
         job_id = f"schedule_{node_id}"
@@ -151,6 +154,33 @@ class ScheduleService:
             # node whose job was never registered must not stay tracked.
             if self.scheduler.get_job(job_id) is None:
                 self.schedule_nodes.pop(node_id, None)
+
+    def _build_trigger_or_none(self, node: ScheduleTriggerNodePayload):
+        try:
+            trigger = build_trigger(node, self._resolve_tz(node.timezone))
+        except Exception:
+            # Rows saved before the API bounded the schedule fields can hold a
+            # configuration APScheduler refuses; skipping it keeps the others running.
+            logger.exception(
+                "[ScheduleService] Could not build trigger for node {} (run_mode={}, "
+                "every={}, unit={}, weekdays={}); node is not scheduled",
+                node.id,
+                node.run_mode,
+                node.every,
+                node.unit,
+                node.weekdays,
+            )
+            return None
+        if trigger is None:
+            logger.warning(
+                "[ScheduleService] Node {} has no valid schedule (run_mode={}, every={}, "
+                "unit={}); node is not scheduled",
+                node.id,
+                node.run_mode,
+                node.every,
+                node.unit,
+            )
+        return trigger
 
     def _on_job_removed(self, event):
         """APScheduler EVENT_JOB_REMOVED handler.
@@ -203,9 +233,7 @@ class ScheduleService:
         self._manual_removals.add(job_id)
         try:
             self.scheduler.remove_job(job_id)
-            logger.info(
-                f"[ScheduleService] Job {job_id} removed (deactivate/delete signal from Django)"
-            )
+            logger.info(f"[ScheduleService] Job {job_id} removed")
         except JobLookupError:
             logger.debug(f"[ScheduleService] Job {job_id} was already removed by APScheduler")
             self._manual_removals.discard(job_id)

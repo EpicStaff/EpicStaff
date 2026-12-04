@@ -3,8 +3,10 @@ from pathlib import Path
 from django_app.settings import env
 
 PLUGINS_ENABLED = env.bool("PLUGINS_ENABLED")
-# Each plugin is served at <identifier>.<PLUGINS_BASE_DOMAIN>.
-PLUGINS_BASE_DOMAIN = env.str("PLUGINS_BASE_DOMAIN")
+# Each plugin is served at this template's host for its identifier, such as {id}-app.example.com
+# (plugins.configuration.host_template). The plugins.E002 start-up check reports a bad one, so a
+# disabled platform never fails on it.
+PLUGINS_HOST_TEMPLATE = env.str("PLUGINS_HOST_TEMPLATE")
 # `<name>:<minisign public key>` entries; `none` lists no key. Malformed entries are reported
 # by the plugins.E004 system check rather than here, so a disabled platform never fails on them.
 PLUGINS_TRUSTED_SIGNING_KEYS = env.list("PLUGINS_TRUSTED_SIGNING_KEYS") or []
@@ -13,14 +15,14 @@ PLUGINS_MAX_PACKAGE_MB = env.int("PLUGINS_MAX_PACKAGE_MB")
 # start-up check reports a value outside 1-3650, so a disabled platform never fails on one
 # (plugins.configuration.grace_period reads it as a number).
 PLUGINS_GRACE_PERIOD_DAYS = env.str("PLUGINS_GRACE_PERIOD_DAYS")
-# Minutes from the end of a market source's sync to its next one. Read as text: the plugins.E014
+# Minutes from the end of a market source's sync to its next one. Read as text: the plugins.E015
 # start-up check reports a value outside 5-1440, so a disabled platform never fails on one
 # (plugins.configuration.market_sync_interval reads it as a number).
 PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = env.str("PLUGINS_MARKET_SYNC_INTERVAL_MINUTES")
 # Lets a SuperAdmin mark a market source as on the internal network. Only from the environment.
 PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = env.bool("PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED")
 # Comma-separated CIDRs every address of an internal-network market must fall inside; required
-# with the switch on. Read as text: the plugins.E015 start-up check reports a bad or missing list,
+# with the switch on. Read as text: the plugins.E016 start-up check reports a bad or missing list,
 # and fetches leave a bad entry out (plugins.configuration.market_internal_networks).
 PLUGINS_MARKET_INTERNAL_NETWORKS = env.str("PLUGINS_MARKET_INTERNAL_NETWORKS")
 PLUGINS_STORAGE_BUCKET = env.str("PLUGINS_STORAGE_BUCKET")

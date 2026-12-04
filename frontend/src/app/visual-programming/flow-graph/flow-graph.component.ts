@@ -104,7 +104,11 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
-import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
+import {
+    FILE_NODES_NEED_FILES_READ_MESSAGE,
+    FlowReadOnlyService,
+    TRIGGER_NODES_NEED_USE_MESSAGE,
+} from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
 import { KeyValueEntryDraftsService } from '../services/key-value-entry-drafts.service';
 import { KeymapService } from '../services/keymap.service';
@@ -112,6 +116,7 @@ import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
+import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
 import { buildImportedFlowModel, normalizeFlowPorts } from '../utils/load';
@@ -418,6 +423,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly flowDiffState = inject(FlowDiffStateService);
     private readonly undoRedoService = inject(UndoRedoService);
+    private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
@@ -781,11 +787,16 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     public ngOnInit(): void {
+        // The canvas dots of trigger nodes show their triggers' Online state, which another tab or user may have
+        // switched since it was listed: the opened flow's trigger nodes list the triggers again (one request, none
+        // without trigger nodes). Before the flow is applied, so its nodes, created after this, find the list stale.
+        // Once the last canvas is destroyed, the states stop following trigger changes made elsewhere in the app.
+        this.destroyRef.onDestroy(this.webhookTriggerStates.attachCanvas());
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);
         if (this.initialNodeId) {
-            this.openNodePanel(this.initialNodeId);
+            this.sidePanelService.setSelectedNodeId(this.initialNodeId);
         }
     }
 
@@ -797,6 +808,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (changes['missingReferenceNodeIds'] && !changes['missingReferenceNodeIds'].firstChange) {
             this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         }
+        // Another flow opened in this canvas (the page keeps it when the route moves to another flow).
+        // Its trigger nodes list the triggers' Online states again, as for a flow opened in a new canvas.
+        if (changes['currentFlowId'] && !changes['currentFlowId'].firstChange) {
+            this.webhookTriggerStates.refreshOnNextLoad();
+        }
         if (changes['flowState'] && !changes['flowState'].firstChange) {
             this.applyIncomingFlowState(this.flowState);
             if (this.fitOnNextFlowChange) {
@@ -807,7 +823,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             }
         }
         if (changes['initialNodeId'] && changes['initialNodeId'].currentValue) {
-            this.openNodePanel(changes['initialNodeId'].currentValue);
+            this.sidePanelService.setSelectedNodeId(changes['initialNodeId'].currentValue);
         }
         if (changes['isSaving'] && changes['isSaving'].currentValue === true) {
             this.onCloseContextMenu();
@@ -976,20 +992,26 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             ? snapPointToGrid(this.toFlowPosition(this.mouseCursorPosition))
             : { x: 0, y: 0 };
 
-        const isTriggerBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeTypeReadOnly(node.type);
+        const isFileNodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.needsFilesRead(node.type);
+        const isTriggerBlocked = (node: NodeModel): boolean =>
+            !isFileNodeBlocked(node) && this.flowReadOnly.isNodeTypeReadOnly(node.type);
         const isSecretCodeBlocked = (node: NodeModel): boolean =>
             this.flowReadOnly.isSecretCodeLocked(codeSecretIds(node));
         const { skippedNodeCount } = this.insertNodes(
             clipboardData,
             pastePosition,
-            (node) => !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
+            (node) => !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
         );
         if (skippedNodeCount > 0) {
+            const fileNodeCount = clipboardData.nodes.filter(isFileNodeBlocked).length;
             const triggerCount = clipboardData.nodes.filter(isTriggerBlocked).length;
-            const secretCodeCount = skippedNodeCount - triggerCount;
+            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount;
             const reasons = [
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
+                    : null,
+                fileNodeCount > 0
+                    ? `${fileNodeCount} node${fileNodeCount > 1 ? 's were' : ' was'} not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`
                     : null,
                 secretCodeCount > 0
                     ? `${secretCodeCount} node${secretCodeCount > 1 ? 's were' : ' was'} not pasted. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`
@@ -1727,9 +1749,20 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
                 },
             },
             position,
-            () => true
+            (node) => !this.flowReadOnly.needsFilesRead(node.type)
         );
         setTimeout(() => this.fCanvasComponent.fitToScreen({ x: 200, y: 100 }, false), 0);
+
+        const skippedFileNodeCount = imported.nodes.filter((node) =>
+            this.flowReadOnly.needsFilesRead(node.type)
+        ).length;
+        if (skippedFileNodeCount > 0) {
+            this.toastService.warning(
+                `${skippedFileNodeCount} node${skippedFileNodeCount > 1 ? 's were' : ' was'} not imported. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`,
+                6000,
+                'bottom-right'
+            );
+        }
 
         // An import never carries a subgraph's target flow, so its subgraph nodes come in blocked.
         const blockedCount = imported.nodes.filter((node) => node.type === NodeType.SUBGRAPH && node.isBlocked).length;

@@ -1,10 +1,18 @@
-from rest_framework import serializers
+import math
 
-from tables.models import (
+from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
     LLMConfig,
     LLMModel,
+)
+from ai_models.models.llm_models import (
+    LLM_CONFIG_TIMEOUT_MAX_SECONDS,
+    LLM_CONFIG_TIMEOUT_MIN_SECONDS,
+)
+from rest_framework import serializers
+
+from tables.models import (
     RealtimeConfig,
     RealtimeModel,
     RealtimeTranscriptionConfig,
@@ -21,10 +29,6 @@ from tables.serializers.model_serializers.llm_serializers import (
     SYSTEM_ONE_FORBIDDEN_FIELDS,
     system_one_model_error,
 )
-from tables.serializers.utils.llm_config_data_validation import (
-    LLMConfigDataFieldsValidationMixin,
-)
-from tables.utils.litellm_model_info import validate_reasoning_effort
 from tables.validators.extra_headers_validator import validate_extra_headers
 from tables.validators.token_price_validator import validate_token_prices_set_together
 
@@ -51,13 +55,28 @@ class BaseConfigImportSerializer(serializers.ModelSerializer):
         return fields
 
 
-class LLMConfigImportSerializer(LLMConfigDataFieldsValidationMixin, BaseConfigImportSerializer):
+class LLMConfigTimeoutImportField(serializers.FloatField):
+    """Clamp a timeout onto the model's bounds instead of rejecting it.
+
+    Exports from before the timeout was bounded can carry any value, NaN and Infinity
+    included, and one rejected config would roll back the whole import.
+    """
+
+    def to_internal_value(self, data):
+        timeout = super().to_internal_value(data)
+        if math.isnan(timeout):
+            return LLMConfig._meta.get_field("timeout").get_default()
+        return min(max(timeout, LLM_CONFIG_TIMEOUT_MIN_SECONDS), LLM_CONFIG_TIMEOUT_MAX_SECONDS)
+
+
+class LLMConfigImportSerializer(BaseConfigImportSerializer):
     model_class = LLMModel
     provider_field = "llm_provider"
     model_fk_field = "model"
     config_model = LLMConfig
 
     model = serializers.PrimaryKeyRelatedField(read_only=True)
+    timeout = LLMConfigTimeoutImportField(allow_null=True, required=False)
 
     class Meta(BaseConfigImportSerializer.Meta):
         model = LLMConfig
@@ -72,7 +91,6 @@ class LLMConfigImportSerializer(LLMConfigDataFieldsValidationMixin, BaseConfigIm
         validate_token_prices_set_together(
             attrs.get("input_cost_per_token"), attrs.get("output_cost_per_token")
         )
-        validate_reasoning_effort(attrs.get("model"), attrs.get("reasoning_effort"))
         return attrs
 
 

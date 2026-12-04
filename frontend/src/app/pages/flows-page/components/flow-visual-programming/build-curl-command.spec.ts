@@ -29,14 +29,26 @@ function dataArgument(command: string): string {
 }
 
 describe('buildCurlCommand', () => {
-    const apiUrl = 'http://localhost/api/';
+    const apiUrl = '/api/';
+    const origin = 'https://epicstaff.example.com';
 
     it('keeps a variable that tries to break out of the quotes as plain data', () => {
         const variables = { name: "x' ; touch /tmp/pwned ; echo '", note: "it's $(whoami) `id`" };
 
-        const command = buildCurlCommand('flow-uuid', variables, apiUrl);
+        const command = buildCurlCommand('flow-uuid', variables, apiUrl, origin);
 
         const payload = readSingleQuotedWord(dataArgument(command));
         expect(JSON.parse(payload)).toEqual({ graph_uuid: 'flow-uuid', variables });
+    });
+
+    it.each([
+        ['/api/', 'https://epicstaff.example.com/api/run-session/'],
+        ['http://api.internal:8000/api/', 'http://api.internal:8000/api/run-session/'],
+    ])('posts to an absolute URL for API URL %s, authenticated by an API key placeholder only', (url, expected) => {
+        const command = buildCurlCommand('flow-uuid', {}, url, origin);
+
+        expect(command.endsWith(` ${expected}`)).toBe(true);
+        expect(command).toContain('-H "X-Api-Key: <YOUR_API_KEY>"');
+        expect(command).not.toContain('Authorization');
     });
 });

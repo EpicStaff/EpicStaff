@@ -60,9 +60,10 @@
                         *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
                         type="primary"
                         leftIcon="plus"
+                        data-test="tools-create-button"
                         (click)="onCreateToolClick()"
                     >
-                        Create Tool
+                        Create tool
                     </app-button>
                 }
             </div>
@@ -90,6 +91,7 @@
                 <app-search
                     class="search"
                     mod="small"
+                    data-test="tools-search-input"
                     placeholder="Search by name or label..."
                     [(searchTerm)]="searchTerm"
                     (searchTermChange)="onSearchTermChange($event)"
@@ -218,6 +220,7 @@
                         <button
                             #filterToggle
                             type="button"
+                            data-test="tools-filter-toggle-button"
                             class="filter-trigger__toggle"
                             [attr.aria-expanded]="showFilterSidebar()"
                             (click)="toggleFilterSidebar()"

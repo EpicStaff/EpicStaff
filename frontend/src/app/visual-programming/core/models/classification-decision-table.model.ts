@@ -20,11 +20,9 @@ export interface ClassificationDecisionTableData {
     pre_computation_code: string | null;
     pre_input_map?: Record<string, string>;
     pre_output_variable_path?: string | null;
-    pre_use_storage?: boolean;
     post_computation_code?: string | null;
     post_input_map?: Record<string, string>;
     post_output_variable_path?: string | null;
-    post_use_storage?: boolean;
     pre_computation?: ComputationConfig;
     post_computation?: ComputationConfig;
     condition_groups: ConditionGroup[];
@@ -33,6 +31,8 @@ export interface ClassificationDecisionTableData {
     default_next_node: string | null;
     next_error_node: string | null;
     default_llm_config?: number | null;
+    /** The LLM config an LLM prompt retries on, once, when its model call fails with a provider error. System One entries never use it. */
+    fallback_llm_config?: number | null;
     expression_errors_as_false?: boolean;
     prompts?: Record<string, PromptConfig>;
     output_variables?: OutputVariableMapping[];

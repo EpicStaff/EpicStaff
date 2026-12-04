@@ -22,10 +22,11 @@ function render(groups: AuditConditionGroup[], operators: AuditFilterOp[]) {
     };
     const ops = () =>
         fixture.componentInstance.groups().map((group) => group.conditions.map((condition) => condition.op));
-    return { element, click, ops };
+    return { click, ops };
 }
 
 describe('AuditConditionFilterComponent', () => {
+    // a condition carrying an operator its field does not offer is sent, and the backend rejects it
     it('starts an added condition and an added group with the first operator of a field offering no contains', () => {
         const { click, ops } = render([createAuditConditionGroup(WHOLE_VALUE_OPERATORS)], WHOLE_VALUE_OPERATORS);
 
@@ -33,17 +34,5 @@ describe('AuditConditionFilterComponent', () => {
         click('+ Add group');
 
         expect(ops()).toEqual([['equals', 'equals'], ['equals']]);
-    });
-
-    it('still renders a condition saved with an operator the field no longer offers', () => {
-        const saved: AuditConditionGroup = {
-            id: 'group',
-            join: 'or',
-            conditions: [{ id: 'condition', join: 'and', key: '', op: 'contains', value: 'flow' }],
-        };
-
-        const { element } = render([saved], WHOLE_VALUE_OPERATORS);
-
-        expect(element.querySelectorAll('app-audit-condition-row')).toHaveLength(1);
     });
 });

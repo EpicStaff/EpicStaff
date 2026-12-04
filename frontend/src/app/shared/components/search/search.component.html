@@ -18,9 +18,11 @@
         [class.search__input--with-clear]="!!searchTerm()"
         [placeholder]="placeholder()"
         [attr.aria-label]="ariaLabel()"
+        [attr.maxlength]="maxLength()"
         [matTooltip]="hint()"
         [ngModel]="searchTerm()"
         (ngModelChange)="onSearchTermChange($event)"
+        [ngModelOptions]="{ standalone: true }"
     />
 
     @if (searchTerm()) {

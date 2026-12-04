@@ -54,6 +54,7 @@ from tables.models.python_models import PythonCodeTool
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
 
+from agents.models.agent_models import SurfacePlace
 from agents.models.surface_models import (
     StorageAccess,
     Surface,
@@ -75,7 +76,7 @@ from agents.validators.surface_validator import SurfaceValidator
 class SurfacePythonToolReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = SurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
 
 
 class SurfaceMcpToolReadSerializer(serializers.ModelSerializer):
@@ -188,8 +189,13 @@ class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
 
 
 class SurfacePythonToolWriteSerializer(serializers.Serializer):
+    # Present for a connection the surface already has, absent for a new one.
+    id = serializers.IntegerField(required=False)
     python_tool = OrgVisiblePrimaryKeyRelatedField(queryset=PythonCodeTool.objects.all())
     mode = serializers.ChoiceField(choices=ToolMode.choices)
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    settings = serializers.DictField(required=False, default=dict)
 
 
 class SurfaceMcpToolWriteSerializer(serializers.Serializer):
@@ -554,3 +560,30 @@ class SurfaceCombineRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate surface ids are not allowed.")
 
         return value
+
+
+class SurfaceUsageAgentSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    place = serializers.ChoiceField(choices=SurfacePlace.choices)
+
+
+class SurfaceUsageNodeSerializer(serializers.Serializer):
+    id = serializers.IntegerField(help_text="Primary key of the task or agent node.")
+    node_name = serializers.CharField()
+    node_type = serializers.ChoiceField(choices=["task", "agent"])
+    agent_id = serializers.IntegerField(allow_null=True)
+    agent_name = serializers.CharField(allow_null=True)
+
+
+class SurfaceUsageFlowSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    nodes = SurfaceUsageNodeSerializer(many=True)
+
+
+class SurfaceUsageSerializer(serializers.Serializer):
+    agents = SurfaceUsageAgentSerializer(many=True)
+    flows = SurfaceUsageFlowSerializer(many=True)
+    hidden_agent_count = serializers.IntegerField()
+    hidden_flow_count = serializers.IntegerField()

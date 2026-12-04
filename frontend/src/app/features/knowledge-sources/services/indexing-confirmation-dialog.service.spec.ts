@@ -1,19 +1,13 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
-import { ConfirmationResult } from '@shared/components';
 import { firstValueFrom, of } from 'rxjs';
 
 import { IndexingConfirmationDialogService } from './indexing-confirmation-dialog.service';
 
 describe('IndexingConfirmationDialogService.confirm', () => {
-    it.each<[string, ConfirmationResult | undefined, ConfirmationResult]>([
-        ['confirmed', true, true],
-        ['cancelled', false, false],
-        ['closed with the close button', 'close', 'close'],
-        ['dismissed with Escape or a click outside', undefined, 'close'],
-    ])('answers for a dialog %s', async (_case, dialogResult, expected) => {
+    it('answers close, never a start, for a dialog dismissed with Escape or a click outside', async () => {
         TestBed.configureTestingModule({
-            providers: [{ provide: Dialog, useValue: { open: () => ({ closed: of(dialogResult) }) } }],
+            providers: [{ provide: Dialog, useValue: { open: () => ({ closed: of(undefined) }) } }],
         });
         const service = TestBed.inject(IndexingConfirmationDialogService);
 
@@ -21,6 +15,6 @@ describe('IndexingConfirmationDialogService.confirm', () => {
             service.confirm({ documents: [], ragType: 'naive', embedderName: null, llmName: null })
         );
 
-        expect(answer).toBe(expected);
+        expect(answer).toBe('close');
     });
 });

@@ -91,7 +91,7 @@ def test_the_status_is_the_first_row_that_matches(plugin_state, grant_state, rev
         pytest.param({"secrets": 3}, {"secrets": 3}, (), id="holds all of it"),
         pytest.param({"secrets": 3}, {"secrets": 2}, (), id="holds more"),
         pytest.param({"flows": 3}, {"flows": 2 | 4, "files": 2}, ("files", "flows"), id="lacks some, by name"),
-        pytest.param({"secrets": 3}, {"secrets": 4}, (), id="a bit not grantable on the resource is ignored"),
+        pytest.param({"llm_configs": 3}, {"llm_configs": 16}, (), id="a bit not grantable on the resource is ignored"),
         pytest.param({}, {}, (), id="declares nothing"),
     ],
 )

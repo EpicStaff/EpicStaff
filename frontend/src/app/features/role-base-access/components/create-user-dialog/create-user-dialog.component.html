@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="user-dialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="submitDisabled()"
 >
@@ -15,7 +16,8 @@
             </app-button>
             <app-button
                 type="primary"
-                [disabled]="hasInvalidInput()"
+                data-test="user-dialog-save-button"
+                [disabled]="saveBlocked()"
                 [ariaDisabled]="isSubmitting()"
                 (click)="onSubmit()"
             >
@@ -30,18 +32,35 @@
             [userData]="editUser()"
         />
 
-        @if (loadingOrganizations()) {
-            <app-loading-spinner
-                size="sm"
-                message="Fetching organizations"
-            />
-        } @else {
-            <app-step-assign-to-org
-                [isEditMode]="editMode()"
-                [organizations]="availableOrganizations()"
-                [existingMemberships]="existingMemberships()"
-                [disabled]="superadminActive()"
-            />
+        @switch (organizationsLoadState()) {
+            @case ('loading') {
+                <app-loading-spinner
+                    size="sm"
+                    message="Fetching organizations"
+                />
+            }
+            @case ('failed') {
+                <div class="organizations-error">
+                    <app-error-banner
+                        class="organizations-error-message"
+                        message="Couldn't load the organizations. You can still make this user a superadmin, or retry."
+                    />
+                    <app-button
+                        type="outline-primary"
+                        (click)="retryLoadOrganizations()"
+                    >
+                        Retry
+                    </app-button>
+                </div>
+            }
+            @case ('loaded') {
+                <app-step-assign-to-org
+                    [isEditMode]="editMode()"
+                    [organizations]="availableOrganizations()"
+                    [existingMemberships]="existingMemberships()"
+                    [disabled]="superadminActive()"
+                />
+            }
         }
     </div>
 </div>

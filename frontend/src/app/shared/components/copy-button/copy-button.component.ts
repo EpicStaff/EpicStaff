@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, Input, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, inject, Input, input, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { ToastService } from '../../../services/notifications';
@@ -19,7 +19,14 @@ export class CopyButtonComponent {
     // Copies text that is fetched on click (e.g. a value the list only previews) instead of `text`.
     readonly resolveText = input<(() => Promise<string>) | null>(null);
 
+    private readonly button = viewChild.required<ElementRef<HTMLButtonElement>>('button');
+
     private readonly toastService = inject(ToastService);
+
+    /** For a host that moves the keyboard focus here, e.g. after the focused element disappeared. */
+    focus(): void {
+        this.button().nativeElement.focus();
+    }
 
     copy(event: Event): void {
         event.stopPropagation();

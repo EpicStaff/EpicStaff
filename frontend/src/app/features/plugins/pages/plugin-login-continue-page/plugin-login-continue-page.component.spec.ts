@@ -1,12 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { of } from 'rxjs';
 
 import { AuthService } from '../../../../services/auth/auth.service';
 import { ToastService } from '../../../../services/notifications';
-import { LoginPageComponent } from '../../../auth/components/login-page/login-page.component';
-import { PluginLoginAutoContinueService } from '../../services/plugin-login-auto-continue.service';
 import { PluginLoginNavigationService } from '../../services/plugin-login-navigation.service';
 import { PluginLoginContinuePageComponent } from './plugin-login-continue-page.component';
 
@@ -22,10 +19,9 @@ const CONTINUE = `/api/auth/plugin-authorize/?plugin=weather&state=${'S'.repeat(
 )}&code_challenge_method=S256`;
 
 describe('PluginLoginContinuePageComponent', () => {
+    // Leaving the page is a full-page `location.replace`: the boundary this spec observes.
     const navigation = { continueTo: vi.fn() };
-    const autoContinue = { claim: vi.fn(() => true) };
     const router = { navigate: vi.fn(), navigateByUrl: vi.fn() };
-    const login = vi.fn(() => of(true));
     let authenticated: boolean;
 
     afterEach(() => vi.unstubAllGlobals());
@@ -33,15 +29,16 @@ describe('PluginLoginContinuePageComponent', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        sessionStorage.clear();
         authenticated = false;
     });
 
     function render(continueParameter: string | null): ComponentFixture<PluginLoginContinuePageComponent> {
+        TestBed.resetTestingModule();
         TestBed.configureTestingModule({
             imports: [PluginLoginContinuePageComponent],
             providers: [
                 { provide: PluginLoginNavigationService, useValue: navigation },
-                { provide: PluginLoginAutoContinueService, useValue: autoContinue },
                 { provide: Router, useValue: router },
                 {
                     provide: ActivatedRoute,
@@ -58,7 +55,7 @@ describe('PluginLoginContinuePageComponent', () => {
                     useValue: {
                         isAuthenticated: () => authenticated,
                         getStatus: () => of({ needs_setup: false }),
-                        login,
+                        login: () => of(true),
                     },
                 },
                 { provide: ToastService, useValue: { info: vi.fn() } },
@@ -73,57 +70,56 @@ describe('PluginLoginContinuePageComponent', () => {
         return (fixture.nativeElement as HTMLElement).querySelector('app-login-page');
     }
 
-    it('continues at once when the session is already restored, without showing the form', () => {
-        authenticated = true;
-
-        const fixture = render(CONTINUE);
-
-        expect(navigation.continueTo).toHaveBeenCalledExactlyOnceWith(CONTINUE);
-        expect(autoContinue.claim).toHaveBeenCalledExactlyOnceWith('S'.repeat(43));
-        expect(loginForm(fixture)).toBeNull();
-    });
-
-    it('shows the login form instead of continuing the same sign-in a second time', () => {
-        authenticated = true;
-        autoContinue.claim.mockReturnValueOnce(false);
-
-        const fixture = render(CONTINUE);
-
-        expect(navigation.continueTo).not.toHaveBeenCalled();
-        expect(loginForm(fixture)).not.toBeNull();
-    });
-
-    it('shows EpicStaff’s login form, and continues with replace after a successful login', () => {
-        const fixture = render(CONTINUE);
-        expect(loginForm(fixture)).not.toBeNull();
-        expect(navigation.continueTo).not.toHaveBeenCalled();
+    function typeInto(fixture: ComponentFixture<unknown>, dataTest: string, value: string): void {
         const page = fixture.nativeElement as HTMLElement;
-        expect(page.querySelector('.forgot-label')).toBeNull();
-        expect(page.querySelector('.prompt')).toBeNull();
+        const input = page.querySelector<HTMLInputElement>(`[data-test="${dataTest}"] input`)!;
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+    }
 
-        const loginPage = fixture.debugElement.query(By.directive(LoginPageComponent))
-            .componentInstance as LoginPageComponent;
-        loginPage.form.setValue({ email: 'ada@acme.test', password: 'password-123', rememberMe: false });
-        loginPage.onSubmit();
+    it('continues to the authorize request only after a successful login', () => {
+        const fixture = render(CONTINUE);
+        const page = fixture.nativeElement as HTMLElement;
+        expect(navigation.continueTo).not.toHaveBeenCalled();
 
-        expect(login).toHaveBeenCalledWith('ada@acme.test', 'password-123', false);
+        typeInto(fixture, 'login-email-input', 'ada@acme.test');
+        typeInto(fixture, 'login-password-input', 'password-123');
+        fixture.detectChanges();
+        page.querySelector<HTMLButtonElement>('[data-test="login-submit-button"] button')!.click();
+        fixture.detectChanges();
+
         expect(navigation.continueTo).toHaveBeenCalledExactlyOnceWith(CONTINUE);
         expect(router.navigateByUrl).not.toHaveBeenCalled();
     });
 
-    it.each([
-        ['missing', null],
-        ['another origin', `https://evil.example${CONTINUE}`],
-        ['protocol-relative', `//evil.example${CONTINUE}`],
-        ['with prompt', `${CONTINUE}&prompt=none`],
-        ['another path', '/api/auth/logout/?plugin=weather'],
-    ])('goes to EpicStaff’s start page in-app for a %s continue, never to it', (_name, value) => {
+    it('continues at once when signed in, but shows the login form when the same sign-in comes back', () => {
         authenticated = true;
 
-        const fixture = render(value);
+        const first = render(CONTINUE);
+        expect(navigation.continueTo).toHaveBeenCalledExactlyOnceWith(CONTINUE);
+        expect(loginForm(first)).toBeNull();
 
-        expect(router.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/', { replaceUrl: true });
-        expect(navigation.continueTo).not.toHaveBeenCalled();
-        expect(loginForm(fixture)).toBeNull();
+        const again = render(CONTINUE);
+        expect(navigation.continueTo).toHaveBeenCalledTimes(1);
+        expect(loginForm(again)).not.toBeNull();
+    });
+
+    it('goes to the start page in-app for a continue that is not EpicStaff’s authorize request, never to it', () => {
+        authenticated = true;
+
+        for (const value of [
+            null,
+            `https://evil.example${CONTINUE}`,
+            `//evil.example${CONTINUE}`,
+            `${CONTINUE}&prompt=none`,
+            '/api/auth/logout/?plugin=weather',
+        ]) {
+            vi.clearAllMocks();
+            const fixture = render(value);
+
+            expect(router.navigateByUrl, String(value)).toHaveBeenCalledExactlyOnceWith('/', { replaceUrl: true });
+            expect(navigation.continueTo).not.toHaveBeenCalled();
+            expect(loginForm(fixture)).toBeNull();
+        }
     });
 });

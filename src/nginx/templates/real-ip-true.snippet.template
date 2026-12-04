@@ -1,0 +1,4 @@
+# NGINX_REAL_IP_ENABLED=true: a connection from a proxy in NGINX_TRUSTED_PROXIES gets the last
+# address of its X-Forwarded-For as $remote_addr (18-check-trusted-proxies.envsh renders the
+# entries). Not recursive: the proxy must append the client's address, or clients choose their own.
+${NGINX_REAL_IP_FROM_ENTRIES}real_ip_header X-Forwarded-For;

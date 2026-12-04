@@ -614,6 +614,8 @@ _PRIMARY_CONTENT_FIELD_BY_MESSAGE_TYPE: dict[str, str] = {
     "error": "details",
     "subgraph_start": "input",
     "subgraph_finish": "output",
+    # Like subgraph_start; the outcome (started, child_session_id, error) stays in extras.
+    "subgraph_dispatch": "input",
     "classification_prompt": "raw_response",
     "python": "python_code_execution_data",
     "python_stream": "text",
@@ -922,7 +924,7 @@ def _resolve_llm_config_summary(llm_config) -> dict | None:
     return {
         "provider": provider_name,
         "model": model_name,
-        "temperature": llm_config.temperature,
+        "temperature": llm_config.parameters.get("temperature"),
     }
 
 

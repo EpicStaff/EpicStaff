@@ -1,57 +1,32 @@
 import { EMPTY_FLOWS_FILTER, FlowsFilterState } from '../models/flow-filter.model';
-import { buildFlowPresetBody, FlowPresetBody, restoreFlowPresetState } from './flow-filter-preset-body.util';
+import { buildFlowPresetBody, restoreFlowPresetState } from './flow-filter-preset-body.util';
 
-describe('buildFlowPresetBody', () => {
-    it('maps state to the backend body shape', () => {
-        const state: FlowsFilterState = {
-            ...EMPTY_FLOWS_FILTER,
-            sortOrder: 'name_asc',
-            includedFlowIds: [10, 20],
-        };
-        const body = buildFlowPresetBody(state);
-        expect(body).toEqual({
-            sortOrder: 'name_asc',
-            includedFlowIds: [10, 20],
-            includedLabelIds: null,
-            customConditions: EMPTY_FLOWS_FILTER.customConditions,
-        } satisfies FlowPresetBody);
-        expect(body).not.toBe(state);
-    });
-});
-
-describe('restoreFlowPresetState', () => {
-    it('restores known keys from a saved body', () => {
-        const result = restoreFlowPresetState({ sortOrder: 'name_desc', includedFlowIds: [1] });
-        expect(result.sortOrder).toBe('name_desc');
-        expect(result.includedFlowIds).toEqual([1]);
-        expect(result.includedLabelIds).toBeNull();
-        expect(result.customConditions).toEqual(EMPTY_FLOWS_FILTER.customConditions);
-    });
-
-    it('returns exact defaults for an empty body', () => {
-        const result = restoreFlowPresetState({});
-        expect(result).toEqual(EMPTY_FLOWS_FILTER);
-    });
-
-    it('round-trips through buildFlowPresetBody', () => {
+describe('flow filter preset body', () => {
+    it('restores the saved filter from the body it was saved as', () => {
         const state: FlowsFilterState = {
             ...EMPTY_FLOWS_FILTER,
             sortOrder: 'last_modified',
+            includedFlowIds: [1, 2],
             includedLabelIds: [5, 6],
         };
-        const restored = restoreFlowPresetState(buildFlowPresetBody(state));
-        expect(restored).toEqual(state);
+
+        expect(restoreFlowPresetState(buildFlowPresetBody(state))).toEqual(state);
     });
 
-    it('ignores unknown keys from the body', () => {
-        const result = restoreFlowPresetState({ unknownKey: 'garbage', sortOrder: 'name_asc' });
-        expect(result.sortOrder).toBe('name_asc');
-        expect((result as unknown as Record<string, unknown>)['unknownKey']).toBeUndefined();
-    });
-
-    it('ignores values of wrong type', () => {
-        const result = restoreFlowPresetState({ sortOrder: 123, includedFlowIds: 'not-an-array' });
-        expect(result.sortOrder).toBe(EMPTY_FLOWS_FILTER.sortOrder);
-        expect(result.includedFlowIds).toBeNull();
+    it.each<[string, Record<string, unknown>, Partial<FlowsFilterState>]>([
+        ['an empty body as the default filter', {}, {}],
+        [
+            'an incomplete body over the defaults',
+            { sortOrder: 'name_desc', includedFlowIds: [1] },
+            { sortOrder: 'name_desc', includedFlowIds: [1] },
+        ],
+        ['a body without unknown keys', { unknownKey: 'garbage', sortOrder: 'name_asc' }, { sortOrder: 'name_asc' }],
+        [
+            'values of the wrong type as the defaults',
+            { sortOrder: 123, includedFlowIds: 'not-an-array', includedLabelIds: 7, customConditions: {} },
+            {},
+        ],
+    ])('restores %s', (_case, body, expected) => {
+        expect(restoreFlowPresetState(body)).toEqual({ ...EMPTY_FLOWS_FILTER, ...expected });
     });
 });

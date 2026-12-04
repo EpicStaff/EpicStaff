@@ -101,6 +101,7 @@ export class SelectDropdownComponent {
     /** Optional action button shown in the tab strip (hidden when null). */
     headerAction = input<SelectDropdownHeaderAction | null>(null);
     headerActionClick = output<string>();
+    itemAction = output<SelectDropdownListItem>();
 
     /**
      * Selected values. For mode='list' these are SelectItem.value[]; for mode='tree'
@@ -404,6 +405,13 @@ export class SelectDropdownComponent {
         }
         const has = this.draftSet().has(item.value);
         this.draft.set(has ? this.draft().filter((v) => v !== item.value) : [...this.draft(), item.value]);
+    }
+
+    onTrailingAction(event: Event, item: SelectDropdownListItem): void {
+        // Stop the click from reaching the row button so selection is not toggled and the panel stays open.
+        event.stopPropagation();
+        event.preventDefault();
+        this.itemAction.emit(item);
     }
 
     private buildFrozenOrder(): void {

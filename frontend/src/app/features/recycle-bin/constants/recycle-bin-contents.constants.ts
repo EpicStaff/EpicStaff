@@ -7,7 +7,7 @@ const CONTENT_KIND_LABELS: Record<RecycleBinContentKind, string> = {
     surface: 'Surface',
     python_tool: 'Python tool',
     mcp_tool: 'MCP tool',
-    knowledge_source: 'Knowledge source',
+    knowledge_source: 'Knowledge collection',
     file: 'File',
     folder: 'Folder',
     document: 'Document',

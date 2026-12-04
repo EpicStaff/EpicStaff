@@ -46,23 +46,13 @@ function payloadNodeItems(payload: Record<string, unknown>): Record<string, unkn
 }
 
 describe('bulk-save payload of nodes loaded from the API', () => {
-    // Without this the payload checks below could pass only because the loader dropped all authorship.
-    it('keeps authorship in the canvas data of knowledge nodes', () => {
-        const nodeTypesKeepingAuthorship = loadedFlow.nodes
-            .filter((node) => authorshipPaths(node.data).length > 0)
-            .map((node) => node.type);
-
-        expect(nodeTypesKeepingAuthorship).toEqual(expect.arrayContaining([NodeType.KNOWLEDGE_RETRIEVER]));
-    });
-
-    it('sends no authorship when the loaded nodes are saved as new ones', () => {
-        const payload = bulkSavePayload(emptyFlow, loadedFlow);
-
-        expect(payloadNodeItems(payload)).toHaveLength(loadedFlow.nodes.length);
-        expect(authorshipPaths(payload)).toEqual([]);
-    });
-
-    it('sends no authorship when every loaded node is updated', () => {
+    it('sends no authorship for created or updated nodes nor for the graph, and the webhook trigger by bare id', () => {
+        // Without these the checks below could pass only because the fixture had nothing to echo.
+        const graphReadOnlyKeys = [...AUTHORSHIP_KEYS, 'created_at', 'updated_at'];
+        expect(Object.keys(graph)).toEqual(expect.arrayContaining(graphReadOnlyKeys));
+        expect(
+            loadedFlow.nodes.filter((node) => authorshipPaths(node.data).length > 0).map((node) => node.type)
+        ).toEqual(expect.arrayContaining([NodeType.KNOWLEDGE_RETRIEVER]));
         const movedFlow: FlowModel = {
             ...loadedFlow,
             nodes: loadedFlow.nodes.map((node) => ({
@@ -71,31 +61,19 @@ describe('bulk-save payload of nodes loaded from the API', () => {
             })),
         };
 
-        const payload = bulkSavePayload(loadedFlow, movedFlow);
+        const created = bulkSavePayload(emptyFlow, loadedFlow);
+        const updated = bulkSavePayload(loadedFlow, movedFlow);
 
-        const items = payloadNodeItems(payload);
-        expect(items).toHaveLength(loadedFlow.nodes.length);
-        expect(items.every((item) => item['id'] != null)).toBe(true);
-        expect(authorshipPaths(payload)).toEqual([]);
-    });
-
-    it("never echoes the graph's own author, creation time or last edit", () => {
-        const graphReadOnlyKeys = [...AUTHORSHIP_KEYS, 'created_at', 'updated_at'];
-        // Without this the check below could pass only because the fixture graph had nothing to echo.
-        expect(Object.keys(graph)).toEqual(expect.arrayContaining(graphReadOnlyKeys));
-
-        const payload = bulkSavePayload(emptyFlow, loadedFlow);
-
-        expect(Object.keys(payload).filter((key) => graphReadOnlyKeys.includes(key))).toEqual([]);
-    });
-
-    it('references the webhook trigger by its bare id, never as a nested trigger', () => {
-        const payload = bulkSavePayload(emptyFlow, loadedFlow);
-
-        expect(payload['webhook_trigger_node_list']).toEqual([
+        expect(payloadNodeItems(created)).toHaveLength(loadedFlow.nodes.length);
+        expect(payloadNodeItems(updated)).toHaveLength(loadedFlow.nodes.length);
+        expect(payloadNodeItems(updated).every((item) => item['id'] != null)).toBe(true);
+        expect(authorshipPaths(created)).toEqual([]);
+        expect(authorshipPaths(updated)).toEqual([]);
+        expect(Object.keys(created).filter((key) => graphReadOnlyKeys.includes(key))).toEqual([]);
+        expect(created['webhook_trigger_node_list']).toEqual([
             expect.objectContaining({ webhook_trigger: LIVE_WEBHOOK_TRIGGER_ID }),
         ]);
-        expect(payload['telegram_trigger_node_list']).toEqual([expect.objectContaining({ webhook_trigger: null })]);
+        expect(created['telegram_trigger_node_list']).toEqual([expect.objectContaining({ webhook_trigger: null })]);
     });
 
     it('does not count an authorship change as an edit', () => {
@@ -136,10 +114,6 @@ describe('bulk-save payload of nodes whose details the editor shows', () => {
         if (!node) throw new Error(`The fixture graph has no ${type} node`);
         return node;
     }
-
-    it('keeps authorship off the canvas nodes it loads', () => {
-        expect(loadedFlow.nodes.filter((node) => 'authorship' in node)).toEqual([]);
-    });
 
     it.each([...NODE_TYPES_WITH_DETAILS])('sends no authorship for a %s node, whether created or updated', (type) => {
         const loaded = loadedNodeOf(type);

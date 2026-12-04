@@ -29,5 +29,5 @@ def seal_with_foreign_key(plaintext: str) -> str:
 
 
 def sealing_cryptographer() -> AbstractCryptographer:
-    """The cryptographer to hand a tunnel or registry built directly: it opens what `seal` makes."""
+    """The cryptographer that opens what `seal` makes, for reading a served secret back."""
     return _SEALER

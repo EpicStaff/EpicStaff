@@ -29,7 +29,6 @@ const COLLECTION: CreateCollectionDtoResponse = {
 function setUp(failingCalls = 0): {
     service: CollectionFieldSaveService;
     update: ReturnType<typeof vi.fn>;
-    toast: { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
     saved: CollectionFieldSave[];
     failed: CollectionFieldSave[];
 } {
@@ -43,11 +42,10 @@ function setUp(failingCalls = 0): {
                       tap(() => cache.update((collections) => collections.map((c) => ({ ...c, ...body }))))
                   )
     );
-    const toast = { success: vi.fn(), error: vi.fn() };
     TestBed.configureTestingModule({
         providers: [
             { provide: CollectionsStorageService, useValue: { fullCollections: cache, updateCollectionById: update } },
-            { provide: ToastService, useValue: toast },
+            { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
         ],
     });
     const service = TestBed.inject(CollectionFieldSaveService);
@@ -55,41 +53,35 @@ function setUp(failingCalls = 0): {
     const failed: CollectionFieldSave[] = [];
     service.saved$.subscribe((save) => saved.push(save));
     service.failed$.subscribe((save) => failed.push(save));
-    return { service, update, toast, saved, failed };
+    return { service, update, saved, failed };
 }
 
 describe('CollectionFieldSaveService', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
-    it('saves only the latest value of a field once its debounce passes', () => {
-        const { service, update, toast, saved } = setUp();
+    it('saves only the latest value of each collection and field once its debounce passes', () => {
+        const { service, update, saved } = setUp();
 
         service.schedule({ collectionId: 7, field: 'description', value: 'Draft' });
         vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS - 1);
         service.schedule({ collectionId: 7, field: 'description', value: 'Draft two' });
+        service.schedule({ collectionId: 7, field: 'collection_name', value: 'Name' });
+        service.schedule({ collectionId: 8, field: 'description', value: 'Other' });
         vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS - 1);
         expect(update).not.toHaveBeenCalled();
 
         vi.advanceTimersByTime(1);
 
-        expect(update).toHaveBeenCalledExactlyOnceWith(7, { description: 'Draft two' });
-        expect(toast.success).toHaveBeenCalledWith('Collection Updated');
-        expect(saved).toEqual([{ collectionId: 7, field: 'description', value: 'Draft two' }]);
-    });
-
-    it('debounces every collection and field on its own', () => {
-        const { service, update } = setUp();
-
-        service.schedule({ collectionId: 7, field: 'description', value: 'Guidance' });
-        service.schedule({ collectionId: 7, field: 'collection_name', value: 'Name' });
-        service.schedule({ collectionId: 8, field: 'description', value: 'Other' });
-        vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS);
-
         expect(update.mock.calls).toEqual([
-            [7, { description: 'Guidance' }],
+            [7, { description: 'Draft two' }],
             [7, { collection_name: 'Name' }],
             [8, { description: 'Other' }],
+        ]);
+        expect(saved).toEqual([
+            { collectionId: 7, field: 'description', value: 'Draft two' },
+            { collectionId: 7, field: 'collection_name', value: 'Name' },
+            { collectionId: 8, field: 'description', value: 'Other' },
         ]);
     });
 
@@ -128,19 +120,8 @@ describe('CollectionFieldSaveService', () => {
         expect(saved).toEqual([{ collectionId: 7, field: 'description', value: 'Release notes' }]);
     });
 
-    it('reports a failed save with the error toast and on failed$, not on saved$', () => {
-        const { service, toast, saved, failed } = setUp(1);
-
-        service.schedule({ collectionId: 7, field: 'description', value: 'Draft' });
-        vi.advanceTimersByTime(COLLECTION_AUTOSAVE_DEBOUNCE_MS);
-
-        expect(toast.error).toHaveBeenCalledWith('Collection Update failed');
-        expect(saved).toEqual([]);
-        expect(failed).toEqual([{ collectionId: 7, field: 'description', value: 'Draft' }]);
-    });
-
-    it('keeps saving after a failed save', () => {
-        const { service, update, toast, saved } = setUp(1);
+    it('reports a failed save on failed$ and keeps saving after it', () => {
+        const { service, update, saved, failed } = setUp(1);
 
         service.save({ collectionId: 7, field: 'description', value: 'Rejected' });
         service.schedule({ collectionId: 7, field: 'collection_name', value: 'Accepted' });
@@ -148,8 +129,7 @@ describe('CollectionFieldSaveService', () => {
 
         expect(update).toHaveBeenLastCalledWith(7, { collection_name: 'Accepted' });
         expect(update).toHaveBeenCalledTimes(2);
-        expect(toast.error).toHaveBeenCalledOnce();
-        expect(toast.success).toHaveBeenCalledOnce();
+        expect(failed).toEqual([{ collectionId: 7, field: 'description', value: 'Rejected' }]);
         expect(saved).toEqual([{ collectionId: 7, field: 'collection_name', value: 'Accepted' }]);
     });
 

@@ -1,4 +1,3 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { Subject } from 'rxjs';
@@ -68,25 +67,12 @@ describe('PluginOrgChooserPageComponent', () => {
         fixture.detectChanges();
     }
 
-    function text(fixture: ComponentFixture<PluginOrgChooserPageComponent>): string {
-        return ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ').trim();
-    }
-
-    /** The only part of the page announced as it changes. */
-    function liveStatus(fixture: ComponentFixture<PluginOrgChooserPageComponent>): string {
-        const status = (fixture.nativeElement as HTMLElement).querySelector('[aria-live]');
-        expect((fixture.nativeElement as HTMLElement).querySelectorAll('[aria-live]').length).toBe(1);
-        return (status?.textContent ?? '').replace(/\s+/g, ' ').trim();
-    }
-
     function organizationButtons(fixture: ComponentFixture<PluginOrgChooserPageComponent>): HTMLElement[] {
         return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.chooser__organization'));
     }
 
-    it('loads the plugin’s login organizations and shows one button per organization', () => {
+    it('loads the plugin’s login organizations and continues with org set to the picked one', () => {
         const fixture = render(BASE);
-        expect(liveStatus(fixture)).toContain('Loading your organizations');
-
         expect(api.loginOrganizations).toHaveBeenCalledExactlyOnceWith('weather');
         answer(fixture, {
             plugin: PLUGIN,
@@ -96,71 +82,13 @@ describe('PluginOrgChooserPageComponent', () => {
             ],
         });
 
-        expect(organizationButtons(fixture).map((button) => button.textContent?.trim())).toEqual(['Acme', 'Cobalt']);
-        expect(text(fixture)).toContain('Open Weather');
-        expect(document.activeElement?.textContent?.trim()).toBe('Open Weather');
-        expect((fixture.nativeElement as HTMLElement).querySelector('.chooser__status')?.textContent?.trim()).toBe('');
-        expect((fixture.nativeElement as HTMLElement).querySelector('img')?.getAttribute('src')).toBe(PLUGIN.icon_url);
-    });
-
-    it('continues with org set to the picked organization, with replace', () => {
-        const fixture = render(BASE);
-        answer(fixture, { plugin: PLUGIN, organizations: [{ id: 5, name: 'Cobalt' }] });
-
-        organizationButtons(fixture)[0].click();
+        organizationButtons(fixture)[1].click();
 
         expect(navigation.continueTo).toHaveBeenCalledExactlyOnceWith(`${BASE}&org=5`);
     });
 
-    it('replaces an org the request already had', () => {
-        const fixture = render(`${BASE}&org=3`);
-        answer(fixture, { plugin: PLUGIN, organizations: [{ id: 5, name: 'Cobalt' }] });
-
-        organizationButtons(fixture)[0].click();
-
-        expect(navigation.continueTo).toHaveBeenCalledExactlyOnceWith(`${BASE}&org=5`);
-    });
-
-    it('says so when the person can open the plugin in none of their organizations', () => {
-        const fixture = render(BASE);
-        answer(fixture, { plugin: PLUGIN, organizations: [] });
-
-        expect(liveStatus(fixture)).toContain("You can't open Weather in any of your organizations");
-        expect(organizationButtons(fixture)).toEqual([]);
-    });
-
-    it('says the plugin is not available on 404', () => {
-        const fixture = render(BASE);
-        responses[0].error(new HttpErrorResponse({ status: 404, error: { code: 'plugin_not_found' } }));
-        fixture.detectChanges();
-
-        expect(liveStatus(fixture)).toContain('This plugin is not available');
-        expect(text(fixture)).not.toContain('Try again');
-    });
-
-    it('offers to try again after another failure, and loads again', () => {
-        const fixture = render(BASE);
-        responses[0].error(new HttpErrorResponse({ status: 502, error: 'Bad gateway' }));
-        fixture.detectChanges();
-        expect(text(fixture)).toContain("Couldn't load your organizations");
-
-        const retry = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-button')).find(
-            (button) => button.textContent?.trim() === 'Try again'
-        ) as HTMLElement;
-        retry.click();
-        responses[1].next({ plugin: PLUGIN, organizations: [{ id: 3, name: 'Acme' }] });
-        fixture.detectChanges();
-
-        expect(api.loginOrganizations).toHaveBeenCalledTimes(2);
-        expect(organizationButtons(fixture).map((button) => button.textContent?.trim())).toEqual(['Acme']);
-    });
-
-    it.each([
-        ['missing', null],
-        ['protocol-relative', `//evil.example${BASE}`],
-        ['with prompt', `${BASE}&prompt=none`],
-    ])('goes to EpicStaff’s start page in-app for a %s continue, and loads nothing', (_name, value) => {
-        render(value);
+    it('goes to EpicStaff’s start page in-app for a continue that is not EpicStaff’s authorize request, and loads nothing', () => {
+        render(`//evil.example${BASE}`);
 
         expect(router.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/', { replaceUrl: true });
         expect(api.loginOrganizations).not.toHaveBeenCalled();

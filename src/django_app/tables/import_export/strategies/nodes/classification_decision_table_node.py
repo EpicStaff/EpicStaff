@@ -50,9 +50,7 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
                 instance.pre_python_code, instance.post_python_code, org_id=org_id
             ),
         }
-        llm_config_ids = set()
-        if instance.default_llm_config_id:
-            llm_config_ids.add(instance.default_llm_config_id)
+        llm_config_ids = {instance.default_llm_config_id, instance.fallback_llm_config_id}
         llm_config_ids |= set(
             ClassificationDecisionTablePrompt.objects.filter(cdt_node=instance).values_list(
                 "llm_config_id", flat=True
@@ -93,6 +91,10 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
 
         old_llm_config_id = data.pop("default_llm_config", None)
         data["default_llm_config"] = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
+        old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
+        data["fallback_llm_config"] = id_mapper.get_or_none(
+            EntityType.LLM_CONFIG, old_fallback_llm_config_id
+        )
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})
         serializer.is_valid(raise_exception=True)

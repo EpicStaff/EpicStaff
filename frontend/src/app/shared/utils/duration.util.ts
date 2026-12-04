@@ -1,5 +1,8 @@
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_MINUTE = 60;
+const MILLISECONDS_PER_SECOND = 1000;
+/** Keeps the number and its unit on one line. */
+const NO_BREAK_SPACE = ' ';
 const FULL_WIDTH_DIGIT_PATTERN = /[\uFF10-\uFF19]/g;
 /** From a full-width digit (`０` is U+FF10) to its ASCII one (`0` is U+0030). */
 const FULL_WIDTH_OFFSET = 0xff10 - 0x30;
@@ -42,6 +45,23 @@ export function formatDurationInWords(totalSeconds: number): string {
 export function formatClockDuration(totalSeconds: number): string {
     const { hours, minutes, seconds } = splitDuration(totalSeconds);
     return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+/**
+ * Milliseconds, short: `350` → `350 ms`, `1234` → `1.2 s`, `312400` → `5 min 12 s`, every space a no-break one;
+ * `null` when there is no duration.
+ */
+export function formatDurationMs(durationMs: number | null | undefined): string | null {
+    if (durationMs == null) return null;
+    if (durationMs < MILLISECONDS_PER_SECOND) return `${durationMs}${NO_BREAK_SPACE}ms`;
+    const seconds = durationMs / MILLISECONDS_PER_SECOND;
+    // Rounded before the minute check, so 59 999 ms reads "1 min 0 s", not "60.0 s".
+    const secondsToTenth = Math.round(seconds * 10) / 10;
+    if (secondsToTenth < SECONDS_PER_MINUTE) return `${secondsToTenth.toFixed(1)}${NO_BREAK_SPACE}s`;
+    const wholeSeconds = Math.round(seconds);
+    return [Math.floor(wholeSeconds / SECONDS_PER_MINUTE), 'min', wholeSeconds % SECONDS_PER_MINUTE, 's'].join(
+        NO_BREAK_SPACE
+    );
 }
 
 /**

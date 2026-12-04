@@ -13,6 +13,7 @@
             >
             <app-button
                 type="primary"
+                data-test="import-review-import-button"
                 [disabled]="isImporting()"
                 (click)="onImport()"
                 >{{ isImporting() ? 'Importing…' : 'Import' }}</app-button

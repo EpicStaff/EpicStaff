@@ -34,7 +34,7 @@
             <div>
                 <!-- The dialog opens with the focus here: the first field it asks for. -->
                 <app-custom-input
-                    cdkFocusInitial
+                    [autofocus]="true"
                     label="Name"
                     placeholder="Enter unique name for MCP configuration"
                     tooltipText="Unique identifier for this MCP tool configuration"

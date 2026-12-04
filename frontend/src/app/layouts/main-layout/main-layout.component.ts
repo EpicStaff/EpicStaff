@@ -31,7 +31,7 @@ import { LeftSidebarComponent } from './sidenav/sidenav.component';
 const TABBED_ROUTES: Record<string, string[]> = {
     '/tools': ['/tools/custom', '/tools/mcp'],
     '/flows': ['/flows/my', '/flows/templates'],
-    '/storage': ['/storage/knowledge-sources', '/storage/files', '/storage/key-value-tables'],
+    '/storage': ['/storage/files', '/storage/knowledge-sources', '/storage/key-value-tables'],
 };
 
 @Component({

@@ -196,7 +196,12 @@ class MigrationRunner:
                     describe_error(error) if isinstance(error, psycopg.Error) else error,
                 )
             raise
-        await close_owner_login(admin, owner_role)
+        try:
+            await close_owner_login(admin, owner_role)
+        except DatabaseProvisioningError as failure:
+            # The migrations committed: the failure carries what the database now holds.
+            failure.ledger = run.ledger
+            raise
         return run
 
     async def _apply(

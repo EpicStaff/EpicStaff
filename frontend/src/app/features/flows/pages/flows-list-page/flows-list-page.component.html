@@ -8,7 +8,7 @@
                 <h1 class="title">
                     Flows
                     <span class="subtitle-inline"
-                        >A flow is a sequence of projects and custom logic built for automating complex tasks.</span
+                        >A flow is a sequence of agents and custom logic built for automating complex tasks.</span
                     >
                 </h1>
             </div>
@@ -46,6 +46,7 @@
                             <button
                                 type="button"
                                 class="import-group__main"
+                                data-test="flows-import-button"
                                 [appCollapseOnOverflow]="true"
                                 appTooltipWhenCollapsed
                                 collapseOnOverflowTarget=".btn-label"
@@ -134,6 +135,7 @@
                         *appHasPermission="[ResourceCode.Flows, ActionCode.Create]"
                         type="primary"
                         class="btn-primary create-btn"
+                        data-test="flows-create-button"
                         [leftIcon]="'plus'"
                         (click)="openCreateFlowDialog()"
                     >
@@ -150,6 +152,7 @@
                         tabindex="-1"
                         mod="sm"
                         routerLink="{{ tab.link }}"
+                        [attr.data-test]="'flows-tab-' + tab.link"
                         routerLinkActive="active"
                         #rla="routerLinkActive"
                         [active]="rla.isActive"
@@ -164,6 +167,7 @@
             <div class="tabs-right">
                 <app-search
                     class="search"
+                    data-test="flows-search-input"
                     mod="small"
                     placeholder="Search by name or label..."
                     [(searchTerm)]="searchTerm"
@@ -231,6 +235,7 @@
                             #filterToggle
                             type="button"
                             class="filter-trigger__toggle"
+                            data-test="flows-filter-toggle-button"
                             [attr.aria-expanded]="showFilterSidebar()"
                             (click)="toggleFilterSidebar()"
                         >
@@ -249,6 +254,7 @@
                             <button
                                 type="button"
                                 class="filter-clear-inline"
+                                data-test="flows-filter-clear-button"
                                 aria-label="Clear all filters"
                                 matTooltip="Clear all filters"
                                 (click)="clearAllFilters(); filterToggle.focus()"

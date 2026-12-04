@@ -1,3 +1,4 @@
+from ai_models.models import LLMConfig
 from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import (
@@ -16,7 +17,7 @@ from tables.models.graph_models import (
     Graph,
     StartNode,
 )
-from tables.models.llm_models import LLMConfig, SystemOneConfig
+from tables.models.llm_models import SystemOneConfig
 from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
@@ -266,6 +267,9 @@ class ClassificationDecisionTableNodeSerializer(
     default_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
+    fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
+        queryset=LLMConfig.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = ClassificationDecisionTableNode
@@ -281,9 +285,14 @@ class ClassificationDecisionTableNodeSerializer(
             "post_python_code",
             "post_input_map",
             "post_output_variable_path",
-            "pre_use_storage",
-            "post_use_storage",
+            "pre_storage_grant_read",
+            "pre_storage_grant_write",
+            "pre_storage_grant_delete",
+            "post_storage_grant_read",
+            "post_storage_grant_write",
+            "post_storage_grant_delete",
             "default_llm_config",
+            "fallback_llm_config",
             "default_next_node_id",
             "next_error_node_id",
             "created_by",
@@ -303,6 +312,7 @@ class ClassificationDecisionTableNodeSerializer(
             assert_node_ref_in_graph(node_id=node_id, graph=graph, field=field)
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)

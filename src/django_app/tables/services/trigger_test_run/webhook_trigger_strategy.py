@@ -4,7 +4,7 @@ from tables.services.trigger_test_run.base import TriggerTestRunStrategy
 
 
 class WebhookTriggerTestRunStrategy(TriggerTestRunStrategy):
-    """Starts a run at a webhook trigger node; no tunnel, auth or selected trigger is required."""
+    """Starts a run at a webhook trigger node; no auth or selected trigger is required."""
 
     node_type = "webhook-trigger"
     node_model = WebhookTriggerNode

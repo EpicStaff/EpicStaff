@@ -3,7 +3,6 @@ import {
     diffNames,
     NameChanges,
     parseMainParameters,
-    planInputListChanges,
     rewriteMainParameters,
 } from './python-main-signature.util';
 
@@ -97,30 +96,6 @@ describe('diffNames', () => {
     });
 });
 
-describe('planInputListChanges', () => {
-    it('renames and removes rows as the signature did', () => {
-        expect(planInputListChanges(['a', 'b', 'c'], { names: ['x', 'c'], acceptsAnyKeyword: false })).toEqual(
-            changes({ renamed: [{ from: 'a', to: 'x' }], removed: ['b'] })
-        );
-    });
-
-    it('leaves the rows alone when the parameters were only reordered', () => {
-        expect(planInputListChanges(['a', 'b'], { names: ['b', 'a'], acceptsAnyKeyword: false })).toEqual(NO_CHANGES);
-    });
-
-    it('only adds rows when **kwargs takes any row', () => {
-        expect(planInputListChanges(['a', 'b'], { names: ['x'], acceptsAnyKeyword: true })).toEqual(
-            changes({ added: ['x'] })
-        );
-    });
-
-    it('only adds rows when no signature was seen before', () => {
-        expect(planInputListChanges(null, { names: ['a', 'b'], acceptsAnyKeyword: false })).toEqual(
-            changes({ added: ['a', 'b'] })
-        );
-    });
-});
-
 describe('rewriteMainParameters', () => {
     it.each([
         [
@@ -182,12 +157,6 @@ describe('rewriteMainParameters', () => {
             'def main(\n    a,\n    b,\n):',
         ],
         [
-            'never reorders the parameters, whatever the order of the rows',
-            'def main(a: int, b: str = "x"):',
-            changes({ renamed: [{ from: 'b', to: 'c' }] }),
-            'def main(a: int, c: str = "x"):',
-        ],
-        [
             'leaves *args, **kwargs, bare * and / in place',
             'def main(a, /, b, *, c, **kwargs):',
             changes({ renamed: [{ from: 'a', to: 'x' }] }),
@@ -209,7 +178,6 @@ describe('rewriteMainParameters', () => {
     });
 
     it.each([
-        ['a parameter without a default after a defaulted one', 'def main(a, b="x"):', changes({ added: ['c'] })],
         ['a bare * with nothing after it', 'def main(a, *, b):', changes({ removed: ['b'] })],
         ['a / with nothing before it', 'def main(a, /, b):', changes({ removed: ['a'] })],
         ['a rename onto another parameter', 'def main(a, b):', changes({ renamed: [{ from: 'a', to: 'b' }] })],

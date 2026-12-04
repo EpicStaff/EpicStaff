@@ -54,9 +54,11 @@ describe('GraphCollaborationWsService', () => {
         service.disconnect();
         FakeWebSocket.last = null;
         vi.unstubAllGlobals();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
     });
 
-    it('passes on a save by a plugin, which has no user id, with its name', () => {
+    it('passes on a graph save by another editor, including a plugin with no user id', () => {
         const saves: GraphSavedMessage[] = [];
         service.graphSaved$.subscribe((message) => saves.push(message));
 
@@ -68,8 +70,15 @@ describe('GraphCollaborationWsService', () => {
             saved_at: '2026-10-21T08:00:00Z',
         });
 
-        expect(saves).toHaveLength(1);
-        expect(saves[0].saved_by).toEqual({ user_id: null, display_name: 'Weather (plugin)', avatar_url: null });
+        expect(saves).toEqual([
+            {
+                type: 'graph_saved',
+                graph_id: 1,
+                new_save_version: 4,
+                saved_by: { user_id: null, display_name: 'Weather (plugin)', avatar_url: null },
+                saved_at: '2026-10-21T08:00:00Z',
+            },
+        ]);
         expect(service.editors()).toEqual([ADA]);
     });
 
@@ -85,39 +94,25 @@ describe('GraphCollaborationWsService', () => {
         expect(service.editors()).toEqual([{ user_id: 7, display_name: 'Ada Lovelace', avatar_url: '/media/ada.png' }]);
     });
 
-    describe('connection status', () => {
-        afterEach(() => {
-            vi.useRealTimers();
-            vi.restoreAllMocks();
-        });
+    it('is lost while the browser is offline and reconnects once it is back online', () => {
+        vi.useFakeTimers();
+        window.dispatchEvent(new Event('offline'));
+        expect(service.connectionStatus()).toBe('lost');
 
-        it('is lost as soon as the browser goes offline', () => {
-            window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+        vi.advanceTimersByTime(1000);
+        const reopened = FakeWebSocket.last!;
+        expect(reopened).not.toBe(socket);
+        reopened.onopen?.();
 
-            expect(service.connectionStatus()).toBe('lost');
-        });
+        expect(service.connectionStatus()).toBe('connected');
+    });
 
-        it('reconnects once the browser is back online', () => {
-            vi.useFakeTimers();
-            window.dispatchEvent(new Event('offline'));
+    it('gives up at once when the socket closes while offline', () => {
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 
-            window.dispatchEvent(new Event('online'));
-            expect(service.connectionStatus()).toBe('reconnecting');
+        socket.onclose?.();
 
-            vi.advanceTimersByTime(1000);
-            const reopened = FakeWebSocket.last!;
-            expect(reopened).not.toBe(socket);
-            reopened.onopen?.();
-
-            expect(service.connectionStatus()).toBe('connected');
-        });
-
-        it('gives up at once when the socket closes while offline', () => {
-            vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-
-            socket.onclose?.();
-
-            expect(service.connectionStatus()).toBe('lost');
-        });
+        expect(service.connectionStatus()).toBe('lost');
     });
 });

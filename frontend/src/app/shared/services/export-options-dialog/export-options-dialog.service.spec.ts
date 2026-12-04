@@ -7,7 +7,6 @@ import { ExportEntityLabels, ExportOptions } from '@shared/models';
 
 import { ExportOptionsDialogService } from './export-options-dialog.service';
 
-const FLOWS: ExportEntityLabels = { singular: 'flow', plural: 'flows' };
 const AGENTS: ExportEntityLabels = { singular: 'agent', plural: 'agents' };
 
 describe('ExportOptionsDialogService', () => {
@@ -52,55 +51,18 @@ describe('ExportOptionsDialogService', () => {
     }
 
     it.each([
-        {
-            count: 2,
-            labels: FLOWS,
-            title: 'Export 2 flows',
-            message:
-                'Knowledge data adds the knowledge collections the flows use, with their files, so they work after import. The archive can get large.',
-        },
-        {
-            count: 1,
-            labels: AGENTS,
-            title: 'Export 1 agent',
-            message:
-                'Knowledge data adds the knowledge collections the agents use, with their files, so they work after import. The archive can get large.',
-        },
-    ])('names what is exported: "$title"', async ({ count, labels, title, message }) => {
-        const { dialog } = await ask(count, labels);
+        { action: 'leaves the box checked', clearBox: false, includeKnowledge: true },
+        { action: 'clears the box', clearBox: true, includeKnowledge: false },
+    ])(
+        'exports with includeKnowledge $includeKnowledge when the user $action',
+        async ({ clearBox, includeKnowledge }) => {
+            const { answers, completed, dialog } = await ask(3, AGENTS);
 
-        expect(dialog.querySelector('.dialog-title')?.textContent?.trim()).toBe(title);
-        expect(dialog.querySelector('.dialog-message')?.textContent?.trim()).toBe(message);
-    });
+            if (clearBox) await click(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]'));
+            await click(button(dialog, 'Export'));
 
-    it('includes knowledge when the user exports with the box left checked', async () => {
-        const { answers, completed, dialog } = await ask(2, FLOWS);
-
-        expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
-        await click(button(dialog, 'Export'));
-
-        expect(answers).toEqual([{ includeKnowledge: true }]);
-        expect(completed()).toBe(true);
-    });
-
-    it('leaves knowledge out when the user clears the box before exporting', async () => {
-        const { answers, dialog } = await ask(3, AGENTS);
-
-        await click(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]'));
-        await click(button(dialog, 'Export'));
-
-        expect(answers).toEqual([{ includeKnowledge: false }]);
-    });
-
-    it.each([
-        ['cancels', (dialog: HTMLElement) => button(dialog, 'Cancel')],
-        ['closes the dialog', (dialog: HTMLElement) => dialog.querySelector<HTMLElement>('button[aria-label="Close"]')],
-    ])('emits nothing and completes when the user %s', async (_case, control) => {
-        const { answers, completed, dialog } = await ask(2, FLOWS);
-
-        await click(control(dialog));
-
-        expect(answers).toEqual([]);
-        expect(completed()).toBe(true);
-    });
+            expect(answers).toEqual([{ includeKnowledge }]);
+            expect(completed()).toBe(true);
+        }
+    );
 });

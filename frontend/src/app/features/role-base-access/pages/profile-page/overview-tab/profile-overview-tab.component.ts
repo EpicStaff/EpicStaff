@@ -5,6 +5,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ListComponent, ListRowComponent, SelectComponent, SelectItem } from '@shared/components';
 import { ROLE_LABELS } from '@shared/constants';
 import { FullMembership, Role, UserRole } from '@shared/models';
+import { roleDisplayName } from '@shared/utils';
 
 import { ProfileService } from '../../../../../services/auth/profile.service';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
@@ -87,6 +88,6 @@ export class ProfileOverviewTabComponent {
     }
 
     protected roleLabel(role: Role): string {
-        return ROLE_LABELS[role.id as UserRole] ?? String(role.name);
+        return ROLE_LABELS[role.id as UserRole] ?? roleDisplayName(role.name);
     }
 }

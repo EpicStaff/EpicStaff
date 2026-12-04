@@ -1,11 +1,15 @@
 """`request.user` of a request a plugin's backend makes with its service-account key."""
 
+from django.conf import settings
 from rbac.access.effective import EffectivePermissions
 from rbac.exceptions import OrgMembershipRequiredError
 from tables.models import Secret
 
 from plugins.access.declared_access import package_declared_access_bits
-from plugins.models import PluginPackage
+from plugins.access.people_service import PluginPeopleService
+from plugins.configuration.limits import plugin_limits
+from plugins.exceptions import OnBehalfOfNotAllowedError
+from plugins.models import PluginGrant, PluginPackage, PluginServiceAccount
 
 
 class PluginServiceAccountPrincipal:
@@ -86,3 +90,75 @@ class PluginServiceAccountPrincipal:
 
     def __str__(self) -> str:
         return f"plugin {self.plugin_identifier} (org {self.pinned_org_id})"
+
+
+def service_account_principal_for(
+    grant: PluginGrant, *, person=None, development_key: bool = False
+) -> PluginServiceAccountPrincipal:
+    """Build the principal the grant's service account calls EpicStaff with.
+
+    The one place that builds it, so a call authenticated with a key and a run started for
+    the plugin without one (a subflow its session dispatches) see the same plugin. Checks
+    nothing: the caller has established that the account may call.
+
+    Args:
+        grant: Comes with its service account, plugin and current package loaded.
+        person: The person the call is made for, already checked; None when the plugin acts
+            on its own.
+    """
+    plugin = grant.plugin
+    package = plugin.current_package
+    return PluginServiceAccountPrincipal(
+        service_account_id=grant.service_account.pk,
+        grant_id=grant.pk,
+        pinned_org_id=grant.org_id,
+        plugin_identifier=plugin.identifier,
+        plugin_name=plugin.name,
+        package=package,
+        development_key=development_key,
+        requests_per_minute=plugin_limits(plugin, package.parsed_manifest).effective[
+            "requests_per_minute"
+        ],
+        person=person,
+    )
+
+
+def service_account_principal_if_callable(
+    plugin_identifier: str, org_id: int, *, person_id: int | None = None
+) -> PluginServiceAccountPrincipal | None:
+    """The principal the plugin's service account would call with in the organization now.
+
+    For work a plugin started earlier that starts more work later, without a request of the
+    plugin's: the plugin must still be able to call EpicStaff there, and to act for the
+    person, as a key with `X-EpicStaff-On-Behalf-Of` would need to
+    (`PluginServiceAccountAuthentication`). One query, two with a person.
+
+    Args:
+        person_id: The person the earlier work was started for, or None.
+
+    Returns:
+        None when the plugin could not call: the platform is off, the plugin has no grant
+        to the organization whose service account holds keys, its current package has no
+        backend, or it may no longer act for the person.
+    """
+    if not settings.PLUGINS_ENABLED:
+        return None
+    grant = (
+        PluginGrant.objects.with_current_package()
+        .select_related("service_account")
+        .filter(
+            plugin__identifier=plugin_identifier,
+            org_id=org_id,
+            service_account__in=PluginServiceAccount.objects.key_holding(),
+        )
+        .first()
+    )
+    if grant is None or grant.plugin.current_package.parsed_manifest.backend is None:
+        return None
+    person = None
+    if person_id is not None:
+        try:
+            person = PluginPeopleService().on_behalf_of(grant, person_id)
+        except OnBehalfOfNotAllowedError:
+            return None
+    return service_account_principal_for(grant, person=person)

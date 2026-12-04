@@ -55,6 +55,7 @@ import {
 import { SessionDeletionService } from '../../services/session-deletion.service';
 import { sessionExportRequest } from '../../utils/session-export-request.util';
 import { FlowSessionsTableComponent } from './flow-sessions-table.component';
+import { SessionRef } from './trigger-display.constants';
 
 @Component({
     selector: 'app-flow-sessions-list',
@@ -300,6 +301,11 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
 
     public onViewSession(sessionId: number): void {
         this.router.navigate(['/graph', this.flow.id, 'session', sessionId]);
+        this.dialogRef.close();
+    }
+
+    public onViewStartingSession(session: SessionRef): void {
+        this.router.navigate(['/graph', session.graphId, 'session', session.sessionId]);
         this.dialogRef.close();
     }
 

@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
-import { ICurrentSelection } from '@foblex/flow';
-import { NodeType } from '@shared/models';
+import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 
+import { PermissionsService } from '../../services/auth/permissions.service';
 import { ConnectionModel } from '../core/models/connection.model';
 import { AgentNodeModel, NodeModel } from '../core/models/node.model';
 import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
@@ -48,30 +48,6 @@ describe('ClipboardService paste', () => {
 
         expect(copy.node_name).toBe('My custom');
         expect(copy.nodeNumber).toBe(8);
-        expect(copy.backendId).toBeNull();
-    });
-
-    it('numbers several pasted nodes one after another', () => {
-        const first = canvasNode('python-1', NodeType.PYTHON, { node_name: 'Fetch', nodeNumber: 1 });
-        const second = canvasNode('task-1', NodeType.TASK, { node_name: 'Fetch', nodeNumber: 2 });
-
-        const copies = copyAndPaste(first, second);
-
-        expect(copies.map((copy) => [copy.node_name, copy.nodeNumber])).toEqual([
-            ['Fetch', 3],
-            ['Fetch', 4],
-        ]);
-    });
-
-    it('gives a pasted note no number and does not use one up', () => {
-        const note = canvasNode('note-1', NodeType.NOTE, { node_name: 'Remember this' });
-        const python = canvasNode('python-1', NodeType.PYTHON, { node_name: 'Fetch', nodeNumber: 2 });
-
-        const [noteCopy, pythonCopy] = copyAndPaste(note, python);
-
-        expect(noteCopy.node_name).toBe('Remember this');
-        expect(noteCopy.nodeNumber).toBeUndefined();
-        expect(pythonCopy.nodeNumber).toBe(3);
     });
 
     it('numbers the copies in the order of the source numbers, not the selection order', () => {
@@ -119,9 +95,10 @@ describe('ClipboardService paste', () => {
         ]);
     });
 
-    it("gives a copied agent's tasks no ids of the source's tasks, keeping their context by temp id", () => {
+    it("gives a copied agent no backend id, a new uuid and tasks without the source's ids, keeping their context by temp id", () => {
         const task = { name: 'Draft', instructions: '', output_schema: {} };
         const agent = canvasNode('agent-1', NodeType.AGENT, {
+            nodeUuid: 'source-uuid',
             data: {
                 tasks: [
                     { ...task, id: 900, tempId: 'source-draft', contextRefs: [] },
@@ -139,6 +116,9 @@ describe('ClipboardService paste', () => {
 
         const [copy] = copyAndPaste(agent);
 
+        expect(copy.backendId).toBeNull();
+        expect(copy.nodeUuid).toEqual(expect.any(String));
+        expect(copy.nodeUuid).not.toBe('source-uuid');
         const [draft, review, publish] = (copy as AgentNodeModel).data.tasks;
         expect([draft.id, review.id, publish.id]).toEqual([undefined, undefined, undefined]);
         expect([draft.tempId, review.tempId, publish.tempId]).not.toContain('source-draft');
@@ -215,31 +195,57 @@ describe('ClipboardService paste', () => {
     });
 });
 
+describe('ClipboardService paste storage grants', () => {
+    function pasteAs(files: ActionCode[], ...nodes: NodeModel[]): NodeModel[] {
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: PermissionsService,
+                    useValue: {
+                        can: (resource: ResourceCode, action: ActionCode) =>
+                            resource === ResourceCode.Files ? files.includes(action) : true,
+                    },
+                },
+            ],
+        });
+        const flowService = TestBed.inject(FlowService);
+        const clipboard = TestBed.inject(ClipboardService);
+        flowService.setFlow({ nodes, connections: [] });
+        clipboard.copy({ fNodeIds: nodes.map((node) => node.id), fConnectionIds: [], fGroupIds: [] });
+        return clipboard.paste({ x: 400, y: 400 }).newNodes;
+    }
+
+    it('turns off the storage flags of a copy that the user lacks the Files permissions for, per slot', () => {
+        const python = canvasNode('python-1', NodeType.PYTHON, {
+            storageGrants: { read: true, write: true, delete: true },
+        });
+        const table = canvasNode('cdt-1', NodeType.CLASSIFICATION_TABLE, {
+            preStorageGrants: { read: true, write: false, delete: true },
+            postStorageGrants: { read: false, write: true, delete: false },
+        } as Partial<NodeModel>);
+
+        const [pythonCopy, tableCopy] = pasteAs([ActionCode.Read, ActionCode.Delete], python, table);
+
+        expect(pythonCopy.storageGrants).toEqual({ read: true, write: false, delete: true });
+        expect(tableCopy).toMatchObject({
+            preStorageGrants: { read: true, write: false, delete: true },
+            postStorageGrants: { read: false, write: false, delete: false },
+        });
+    });
+});
+
 describe('ClipboardService node uuid', () => {
-    let clipboard: ClipboardService;
-    const sourceNode = mapPythonNodeToModel(livePython);
-
-    beforeEach(() => {
+    it('gives each paste a new uuid, different from its source and from every other paste', () => {
+        const sourceNode = mapPythonNodeToModel(livePython);
         TestBed.inject(FlowService).setFlow({ nodes: [sourceNode], connections: [] });
-        clipboard = TestBed.inject(ClipboardService);
-        const selection: ICurrentSelection = { fNodeIds: [sourceNode.id], fGroupIds: [], fConnectionIds: [] };
-        clipboard.copy(selection);
-    });
+        const clipboard = TestBed.inject(ClipboardService);
+        clipboard.copy({ fNodeIds: [sourceNode.id], fGroupIds: [], fConnectionIds: [] });
 
-    it('gives a pasted node a new uuid, different from its source', () => {
-        expect(sourceNode.nodeUuid).toBe(LIVE_NODE_UUID.python);
-
-        const [pasted] = clipboard.paste({ x: 100, y: 100 }).newNodes;
-
-        expect(pasted.backendId).toBeNull();
-        expect(pasted.nodeUuid).toEqual(expect.any(String));
-        expect(pasted.nodeUuid).not.toBe(sourceNode.nodeUuid);
-    });
-
-    it('gives each paste of the same copy its own uuid', () => {
         const [first] = clipboard.paste({ x: 100, y: 100 }).newNodes;
         const [second] = clipboard.paste({ x: 300, y: 100 }).newNodes;
 
+        expect(first.nodeUuid).toEqual(expect.any(String));
+        expect([first.nodeUuid, second.nodeUuid]).not.toContain(LIVE_NODE_UUID.python);
         expect(first.nodeUuid).not.toBe(second.nodeUuid);
     });
 });

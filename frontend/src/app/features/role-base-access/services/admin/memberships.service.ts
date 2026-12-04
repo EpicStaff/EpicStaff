@@ -9,12 +9,13 @@ import {
     ResourceCode,
     UpdateMembershipRequest,
 } from '@shared/models';
-import { Observable } from 'rxjs';
+import { forkJoin, Observable, of } from 'rxjs';
 import { map } from 'rxjs/operators';
 
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
+import { MembershipChanges } from '../../models/membership-changes.model';
 
 @Injectable({
     providedIn: 'root',
@@ -74,5 +75,18 @@ export class MembershipsService {
     /** DELETE /api/admin/memberships/{id}/ — remove a user from an org. */
     remove(membershipId: number): Observable<void> {
         return this.http.delete<void>(`${this.apiUrl}${membershipId}/`);
+    }
+
+    /** Sends every request of `changes` for `userId` in parallel; fails when any of them fails. */
+    applyChanges(userId: number, changes: MembershipChanges): Observable<void> {
+        const requests: Observable<unknown>[] = [
+            ...changes.toCreate.map((assignment) =>
+                this.create({ org_id: assignment.orgId, user_id: userId, role_id: assignment.roleId })
+            ),
+            ...changes.toChangeRole.map((change) => this.updateRole(change.membershipId, { role_id: change.roleId })),
+            ...changes.membershipIdsToRemove.map((membershipId) => this.remove(membershipId)),
+        ];
+        if (!requests.length) return of(undefined);
+        return forkJoin(requests).pipe(map(() => undefined));
     }
 }

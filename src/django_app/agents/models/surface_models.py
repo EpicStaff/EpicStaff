@@ -72,6 +72,12 @@ class Surface(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMi
 
 
 class BaseSurfacePythonTool(models.Model):
+    """One connection of a python tool to a surface.
+
+    A surface may connect the same tool several times, each with its own name,
+    description and settings; the row, not the tool, is the connection's identity.
+    """
+
     soft_delete_reference_fields = ("python_tool",)
     python_tool = models.ForeignKey(
         "tables.PythonCodeTool",
@@ -83,6 +89,25 @@ class BaseSurfacePythonTool(models.Model):
         max_length=5,
         choices=ToolMode.choices,
         help_text="Whether this tool is explicitly allowed or denied for this surface.",
+    )
+    name = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Name the agent sees for this connection. Empty means the tool's name.",
+    )
+    description = models.TextField(
+        blank=True,
+        default="",
+        help_text="Description the agent sees for this connection. Empty means the tool's description.",
+    )
+    settings = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Values of the tool's user_input and mixed variables for this connection; "
+            "a string value may hold epicstaff_secret(<name>) markers."
+        ),
     )
 
     class Meta:
@@ -102,10 +127,6 @@ class SurfacePythonTool(BaseSurfacePythonTool, SoftDeleteFields):
         base_manager_name = "all_objects"
         constraints = [
             soft_delete_consistency_constraint(),
-            models.UniqueConstraint(
-                fields=["surface", "python_tool"],
-                name="uniq_surface_python_tool",
-            ),
         ]
 
 
@@ -603,10 +624,6 @@ class InlineSurfacePythonTool(BaseSurfacePythonTool, SoftDeleteFields):
         base_manager_name = "all_objects"
         constraints = [
             soft_delete_consistency_constraint(),
-            models.UniqueConstraint(
-                fields=["inline_surface", "python_tool"],
-                name="uniq_inline_surface_python_tool",
-            ),
         ]
 
 
@@ -778,10 +795,6 @@ class AgentInlineSurfacePythonTool(BaseSurfacePythonTool, SoftDeleteFields):
         base_manager_name = "all_objects"
         constraints = [
             soft_delete_consistency_constraint(),
-            models.UniqueConstraint(
-                fields=["agent_inline_surface", "python_tool"],
-                name="uniq_agent_inline_surface_python_tool",
-            ),
         ]
 
 

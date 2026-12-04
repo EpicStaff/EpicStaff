@@ -7,7 +7,7 @@
     </div>
 
     @if (filteredAgents.length === 0) {
-        <p class="chats-sidebar__empty">No agents with a realtime config.</p>
+        <p class="chats-sidebar__empty">No agents with a realtime model configuration.</p>
     } @else {
         <ul class="chats-sidebar__list">
             @for (agent of filteredAgents; track trackByAgent($index, agent)) {

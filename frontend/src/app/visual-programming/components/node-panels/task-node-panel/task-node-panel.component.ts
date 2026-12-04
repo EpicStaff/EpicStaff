@@ -31,6 +31,8 @@ import {
     TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
+import { HasPermissionDirective } from '@shared/directives';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
 
@@ -112,6 +114,7 @@ const LOCAL_SURFACE_VALUE = '__local_surface__';
         CodeDiffViewComponent,
         MatTooltipModule,
         NodeSaveErrorsComponent,
+        HasPermissionDirective,
     ],
     templateUrl: './task-node-panel.component.html',
     styleUrls: ['./task-node-panel.component.scss'],
@@ -163,7 +166,12 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     private outputSchemaDraftInvalid = false;
 
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id }))
+        this.agentDefinitions().map((agent) => ({
+            name: agent.name,
+            value: agent.id,
+            trailingActionIcon: 'arrow-up-right',
+            trailingActionLabel: 'Open agent in new tab',
+        }))
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -282,6 +290,9 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
         'Shared Surfaces': 'surfaces-tab',
     };
 
+    protected readonly ResourceCode = ResourceCode;
+    protected readonly ActionCode = ActionCode;
+
     /** The loaded agents name a changed agent in the mark's tooltip; one not loaded (or gone): `agent #id`. */
     protected readonly agentNameFormat = linkedEntityFormat(
         'agent',
@@ -344,16 +355,19 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
         agentControl?.markAsDirty();
         this.pruneInvalidSurfaceSelection();
 
-        // Only while creating a brand-new (not yet persisted) node: pre-select every surface
-        // the newly picked agent owns.
-        const isNewNode = this.node().backendId == null;
-        this.pendingAutoSelectAgentId.set(isNewNode && id != null ? id : null);
-        if (isNewNode && id != null) {
+        // Picking an agent, on a new or a saved node, adds the surfaces it uses in flows: without them
+        // the node would run the agent with none of its tools. Surfaces already picked stay.
+        this.pendingAutoSelectAgentId.set(id);
+        if (id != null) {
             this.autoSelectAgentSurfaces(id);
         }
 
         this.sidePanelService.triggerAutosave();
         this.notifyExternalChange();
+    }
+
+    onOpenAgent(item: SelectDropdownListItem): void {
+        window.open(`/agents?agentId=${encodeURIComponent(String(item.value))}`, '_blank', 'noopener');
     }
 
     onSurfacesChange(values: unknown[]): void {
@@ -618,7 +632,7 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
         const pendingAgentId = this.pendingAutoSelectAgentId();
         if (pendingAgentId == null) return;
         this.pendingAutoSelectAgentId.set(null);
-        if (this.node().backendId != null || this.agentDefinitionId() !== pendingAgentId) return;
+        if (this.agentDefinitionId() !== pendingAgentId) return;
         this.autoSelectAgentSurfaces(pendingAgentId);
     }
 

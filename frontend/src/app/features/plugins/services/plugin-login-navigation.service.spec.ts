@@ -11,20 +11,15 @@ describe('PluginLoginNavigationService', () => {
         return TestBed.inject(PluginLoginNavigationService);
     }
 
-    beforeEach(() => vi.clearAllMocks());
+    it('replaces the page with a path on its own origin, and goes nowhere for one that would leave it', () => {
+        const navigation = service();
 
-    it('replaces the page with the path on its own origin, and never assigns', () => {
-        service().continueTo('/api/auth/plugin-authorize/?plugin=weather&org=3');
+        navigation.continueTo('//evil.example/api/auth/plugin-authorize/?plugin=weather');
+        navigation.continueTo('/api/auth/plugin-authorize/?plugin=weather&org=3');
 
         expect(location.replace).toHaveBeenCalledExactlyOnceWith(
             'http://epicstaff.localhost/api/auth/plugin-authorize/?plugin=weather&org=3'
         );
         expect(location.assign).not.toHaveBeenCalled();
-    });
-
-    it('goes nowhere when the path would leave the origin', () => {
-        service().continueTo('//evil.example/api/auth/plugin-authorize/?plugin=weather');
-
-        expect(location.replace).not.toHaveBeenCalled();
     });
 });

@@ -196,7 +196,7 @@ export class FlowAssistantService {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (cfg) => this.config.set(cfg),
-                error: () => this.toastService.error('Failed to load assistant config'),
+                error: () => this.toastService.error('Failed to load Flow Assistant settings'),
             });
 
         // Populate sidebar but do NOT auto-select most recent — leave thread empty.
@@ -411,7 +411,7 @@ export class FlowAssistantService {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (updated) => this.config.set(updated),
-                error: () => this.toastService.error('Failed to update assistant config'),
+                error: () => this.toastService.error('Failed to update Flow Assistant settings'),
             });
     }
 

@@ -7,7 +7,11 @@
 }
 
 <div class="field">
-    <span class="value">{{ displayValue() }}</span>
+    <span
+        class="value"
+        data-test="copy-field-value"
+        >{{ displayValue() }}</span
+    >
     <div class="actions">
         @if (hidden()) {
             <button

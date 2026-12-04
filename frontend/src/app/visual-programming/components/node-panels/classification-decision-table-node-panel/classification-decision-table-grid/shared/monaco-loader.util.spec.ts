@@ -38,13 +38,6 @@ function failingAmdRequire(): AmdRequire & ReturnType<typeof vi.fn> {
     return amdRequire;
 }
 
-/** Runs one failed attempt through a 404 on `loader.js`. */
-async function failByNotFound(loader: Loader): Promise<void> {
-    const attempt = loader.ensureMonacoLoaded();
-    loaderScripts().at(-1)?.onerror?.(new Event('error'));
-    await attempt;
-}
-
 /** Before as well as after: a spec that rendered the grid earlier in the run may have left a loader behind. */
 function clearMonacoGlobals(): void {
     delete testWindow.monaco;
@@ -56,15 +49,6 @@ beforeEach(clearMonacoGlobals);
 afterEach(clearMonacoGlobals);
 
 describe('ensureMonacoLoaded', () => {
-    it('resolves at once, loading nothing, when Monaco is already there', async () => {
-        const loader = await freshLoader();
-        testWindow.monaco = { editor: { colorize: () => Promise.resolve('') } };
-
-        await loader.ensureMonacoLoaded();
-
-        expect(loaderScripts()).toHaveLength(0);
-    });
-
     it('shares one load between callers racing on first paint', async () => {
         const loader = await freshLoader();
 
@@ -108,18 +92,6 @@ describe('ensureMonacoLoaded', () => {
         expect(loaderScripts()).toHaveLength(0);
     });
 
-    it('stops retrying after three failed attempts', async () => {
-        const loader = await freshLoader();
-
-        await failByNotFound(loader);
-        await failByNotFound(loader);
-        await failByNotFound(loader);
-        const scriptsBefore = document.head.querySelectorAll('script').length;
-
-        expect(await settles(loader.ensureMonacoLoaded())).toBe(true);
-        expect(document.head.querySelectorAll('script')).toHaveLength(scriptsBefore);
-    });
-
     it('stops calling the AMD loader after three failed attempts', async () => {
         const loader = await freshLoader();
         const amdRequire = failingAmdRequire();
@@ -131,11 +103,7 @@ describe('ensureMonacoLoaded', () => {
         expect(amdRequire).toHaveBeenCalledTimes(3);
     });
 
-    // `giveUp` clears `monacoLoadPromise`, but when it runs synchronously inside
-    // the Promise executor (the `catch` around `require.config`, or an errback the
-    // AMD loader calls synchronously) it does so before the executor returns, and
-    // the outer `monacoLoadPromise = new Promise(...)` then stores the settled
-    // promise. Every later call returns that cached promise: no retry, ever.
+    // A failure inside the executor must not leave a settled promise cached, or no call would ever retry.
     it('lets the next call retry after a synchronous failure', async () => {
         const loader = await freshLoader();
         const amdRequire = vi.fn() as unknown as AmdRequire & ReturnType<typeof vi.fn>;

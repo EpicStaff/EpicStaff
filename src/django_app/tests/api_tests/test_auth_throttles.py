@@ -40,6 +40,8 @@ from rbac.throttles import (
 
 LOCMEM_EMAIL = "django.core.mail.backends.locmem.EmailBackend"
 
+pytestmark = pytest.mark.usefixtures("pin_throttle_clock")
+
 CONFIRM_PAYLOAD = {"token": "not-a-real-token", "new_password": "BrandNewPass123!"}
 
 

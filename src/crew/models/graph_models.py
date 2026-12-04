@@ -72,6 +72,19 @@ class SubGraphFinishMessageData:
 
 
 @dataclass
+class SubGraphDispatchMessageData:
+    """A Subflow node started its child flow as a separate session without waiting for it."""
+
+    state: dict
+    input: object
+    subgraph_id: int
+    started: bool
+    child_session_id: int | None
+    error: str | None
+    message_type: str = "subgraph_dispatch"
+
+
+@dataclass
 class FinishMessageData:
     output: object
     state: dict
@@ -179,6 +192,12 @@ class ClassificationPromptMessageData:
     message_type: str = "classification_prompt"
     provider: str | None = None
     model_version: str | None = None
+    # The LLM config that answered (LLM prompts only).
+    llm_config: dict | None = None
+    # Set when the node's fallback answered: the primary config and its error class.
+    fallback: dict | None = None
+    # The node's fallback was dropped at session build (LLM prompts only).
+    fallback_warning: str | None = None
 
 
 @dataclass

@@ -1,13 +1,14 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { of, Subject, throwError } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ProfileService } from '../../../services/auth/profile.service';
+import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
 import { ChatConversation } from '../models/chat.model';
-import { ChatApiService } from './chat-api.service';
 import { ChatConversationActionsService } from './chat-conversation-actions.service';
 
 const conversation = (overrides: Partial<ChatConversation> = {}): ChatConversation => ({
@@ -41,13 +42,6 @@ const conversation = (overrides: Partial<ChatConversation> = {}): ChatConversati
     ...overrides,
 });
 
-const heldByOther = (): HttpErrorResponse =>
-    new HttpErrorResponse({ status: 409, error: { code: 'claimed_by_other', message: 'held' } });
-const alreadyClosed = (): HttpErrorResponse =>
-    new HttpErrorResponse({
-        status: 409,
-        error: { code: 'conversation_closed', message: 'Conversation is closed', close_reason: 'ended' },
-    });
 const closedRow = (): ChatConversation =>
     conversation({
         status: 'closed',
@@ -55,182 +49,170 @@ const closedRow = (): ChatConversation =>
         closed_at: '2026-10-10T11:00:00Z',
         closed_by_user_id: 3,
     });
+const takenRow = (): ChatConversation => conversation({ mode: 'human', assigned_operator_id: 3 });
+
+const conversationUrl = '/chat/operator/v1/conversations/c-1';
 
 describe('ChatConversationActionsService', () => {
     let service: ChatConversationActionsService;
+    let httpMock: HttpTestingController;
     let changed: ChatConversation[];
-    const chatApi = { claim: vi.fn(), release: vi.fn(), close: vi.fn(), getConversation: vi.fn() };
     const confirmation = { confirm: vi.fn() };
     const toast = { error: vi.fn() };
+
+    /** The pending POST to one of the conversation's actions; fails the test when there is none. */
+    const post = (action: 'claim' | 'release' | 'close'): TestRequest =>
+        httpMock.expectOne({ method: 'POST', url: `${conversationUrl}/${action}` });
+    const refuse = (request: TestRequest, code: string, status = 409): void =>
+        request.flush({ code, message: `Refused: ${code}` }, { status, statusText: 'Error' });
 
     beforeEach(() => {
         vi.clearAllMocks();
         TestBed.configureTestingModule({
             providers: [
-                { provide: ChatApiService, useValue: chatApi },
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { chatApiUrl: '/chat/' } as unknown as ConfigService },
                 { provide: ConfirmationDialogService, useValue: confirmation },
                 { provide: ToastService, useValue: toast },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 3 }) } },
             ],
         });
         service = TestBed.inject(ChatConversationActionsService);
+        httpMock = TestBed.inject(HttpTestingController);
         changed = [];
         service.changed$.subscribe((row) => changed.push(row));
     });
 
-    it('takes a conversation over and publishes the row the server returned', () => {
-        const taken = conversation({ mode: 'human', assigned_operator_id: 3 });
-        chatApi.claim.mockReturnValueOnce(of(taken));
+    afterEach(() => httpMock.verify());
+
+    it('takes over with force off, asks before forcing over another hold, and publishes the row the server returned', () => {
+        confirmation.confirm.mockReturnValueOnce(of(true));
         service.takeOver(conversation());
-        expect(chatApi.claim).toHaveBeenCalledWith('c-1');
-        expect(confirmation.confirm).not.toHaveBeenCalled();
-        expect(changed).toEqual([taken]);
+        const request = post('claim');
+        expect(request.request.body).toEqual({ force: false });
+        refuse(request, 'claimed_by_other');
+
+        expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+        const forced = post('claim');
+        expect(forced.request.body).toEqual({ force: true });
+        forced.flush(takenRow());
+        expect(changed).toEqual([takenRow()]);
         expect(service.isPending()).toBe(false);
     });
 
-    it('asks before taking a conversation another operator holds, then takes it with force', () => {
-        const taken = conversation({ mode: 'human', assigned_operator_id: 3 });
-        chatApi.claim.mockReturnValueOnce(throwError(heldByOther)).mockReturnValueOnce(of(taken));
-        confirmation.confirm.mockReturnValueOnce(of(true));
-        service.takeOver(conversation({ mode: 'human', assigned_operator_id: 7 }));
-        expect(confirmation.confirm).toHaveBeenCalledWith(
-            expect.objectContaining({ title: 'Take over conversation', confirmText: 'Take over', type: 'danger' })
-        );
-        expect(chatApi.claim).toHaveBeenLastCalledWith('c-1', true);
-        expect(changed).toEqual([taken]);
-        expect(toast.error).not.toHaveBeenCalled();
-    });
-
-    it('takes nothing when the operator cancels the confirm, and is free for the next action', () => {
-        chatApi.claim.mockReturnValueOnce(throwError(heldByOther));
+    it('sends nothing when the operator cancels a confirm', () => {
         confirmation.confirm.mockReturnValueOnce(of(false));
         service.takeOver(conversation());
-        expect(chatApi.claim).toHaveBeenCalledTimes(1);
+        refuse(post('claim'), 'claimed_by_other');
+        httpMock.expectNone(`${conversationUrl}/claim`);
+
+        confirmation.confirm.mockReturnValueOnce(of(false));
+        service.closeConversation(conversation());
+        httpMock.expectNone(`${conversationUrl}/close`);
         expect(changed).toEqual([]);
         expect(service.isPending()).toBe(false);
     });
 
-    it('toasts any other failure without asking', () => {
-        chatApi.claim.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
-        service.takeOver(conversation());
+    it("closes another operator's conversation after one confirm, forcing it, and publishes the closed row", () => {
+        confirmation.confirm.mockReturnValueOnce(of(true));
+        service.closeConversation(conversation({ mode: 'human', assigned_operator_id: 7 }));
+        expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+        const request = post('close');
+        expect(request.request.body).toEqual({ force: true });
+        request.flush(closedRow());
+        expect(changed).toEqual([closedRow()]);
+    });
+
+    it.each([
+        { name: 'releases', run: (row: ChatConversation) => service.release(row), action: 'release', body: {} },
+        {
+            name: 'resolves',
+            run: (row: ChatConversation) => service.resolve(row),
+            action: 'close',
+            body: { force: false },
+        },
+    ] as const)('$name without asking and publishes the row the server returned', ({ run, action, body }) => {
+        run(conversation());
+        const request = post(action);
+        expect(request.request.body).toEqual(body);
+        expect(service.isPending()).toBe(true);
+
+        request.flush(takenRow());
         expect(confirmation.confirm).not.toHaveBeenCalled();
-        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(changed).toEqual([takenRow()]);
         expect(service.isPending()).toBe(false);
     });
 
-    it('releases a conversation to the bot and publishes the row', () => {
-        const released = conversation({ mode: 'bot', handoff_at: null });
-        chatApi.release.mockReturnValueOnce(of(released));
-        service.release(conversation({ mode: 'human', assigned_operator_id: 3 }));
-        expect(chatApi.release).toHaveBeenCalledWith('c-1');
-        expect(changed).toEqual([released]);
+    it('asks before resolving a conversation another operator holds, then forces it', () => {
+        confirmation.confirm.mockReturnValueOnce(of(true));
+        service.resolve(conversation({ mode: 'human', assigned_operator_id: 7 }));
+        refuse(post('close'), 'claimed_by_other');
+
+        expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+        const forced = post('close');
+        expect(forced.request.body).toEqual({ force: true });
+        forced.flush(takenRow());
+        expect(changed).toEqual([takenRow()]);
     });
 
-    it('toasts that a conversation is closed when the server refuses an action on it, and publishes it as it is', () => {
-        const closedMeanwhile = closedRow();
-        chatApi.claim.mockReturnValueOnce(throwError(alreadyClosed));
-        chatApi.getConversation.mockReturnValueOnce(of(closedMeanwhile));
+    it('does not ask or fetch the conversation again on any other failure', () => {
         service.takeOver(conversation());
+        refuse(post('claim'), 'internal_error', 500);
+
         expect(confirmation.confirm).not.toHaveBeenCalled();
-        expect(toast.error).toHaveBeenCalledWith('This conversation is closed.');
-        expect(chatApi.getConversation).toHaveBeenCalledWith('c-1');
-        expect(changed).toEqual([closedMeanwhile]);
+        httpMock.expectNone(conversationUrl);
+        expect(changed).toEqual([]);
         expect(service.isPending()).toBe(false);
     });
 
-    it('fetches nothing again for any other failure, and publishes nothing when that fetch fails', () => {
-        chatApi.release.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    it('fetches and publishes the conversation as it is when the server says it is closed', () => {
         service.release(conversation());
-        expect(chatApi.getConversation).not.toHaveBeenCalled();
+        refuse(post('release'), 'conversation_closed');
 
-        chatApi.getConversation.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+        httpMock.expectOne({ method: 'GET', url: conversationUrl }).flush(closedRow());
+        expect(changed).toEqual([closedRow()]);
+        expect(service.isPending()).toBe(false);
+    });
+
+    it('publishes nothing when fetching a conversation again fails', () => {
         service.refresh('c-1');
+        httpMock.expectOne(conversationUrl).flush(null, { status: 500, statusText: 'Server Error' });
         expect(changed).toEqual([]);
     });
 
-    describe('Resolve', () => {
-        it('closes the conversation without asking and publishes the closed row', () => {
-            chatApi.close.mockReturnValueOnce(of(closedRow()));
-            service.resolve(conversation({ mode: 'human', assigned_operator_id: 3 }));
-            expect(chatApi.close).toHaveBeenCalledWith('c-1');
-            expect(confirmation.confirm).not.toHaveBeenCalled();
-            expect(changed).toEqual([closedRow()]);
-            expect(service.isPending()).toBe(false);
-        });
-
-        it('asks before resolving a conversation another operator holds, then closes it with force', () => {
-            chatApi.close.mockReturnValueOnce(throwError(heldByOther)).mockReturnValueOnce(of(closedRow()));
-            confirmation.confirm.mockReturnValueOnce(of(true));
-            service.resolve(conversation({ mode: 'human', assigned_operator_id: 7 }));
-            expect(confirmation.confirm).toHaveBeenCalledWith(
-                expect.objectContaining({ title: 'Resolve conversation', confirmText: 'Resolve', type: 'danger' })
-            );
-            expect(chatApi.close).toHaveBeenLastCalledWith('c-1', true);
-            expect(changed).toEqual([closedRow()]);
-        });
+    it('closes an unheld conversation once confirmed, without forcing', () => {
+        confirmation.confirm.mockReturnValueOnce(of(true));
+        service.closeConversation(takenRow());
+        const request = post('close');
+        expect(request.request.body).toEqual({ force: false });
+        request.flush(closedRow());
+        expect(changed).toEqual([closedRow()]);
     });
 
-    describe('Close conversation', () => {
-        it('asks first, as a danger, and closes nothing when cancelled', () => {
-            confirmation.confirm.mockReturnValueOnce(of(false));
-            service.closeConversation(conversation());
-            expect(confirmation.confirm).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    title: 'Close conversation',
-                    confirmText: 'Close conversation',
-                    type: 'danger',
-                    message: "The visitor's next message starts a new conversation. A closed one cannot be reopened.",
-                })
-            );
-            expect(chatApi.close).not.toHaveBeenCalled();
-            expect(service.isPending()).toBe(false);
-        });
+    it('asks again before closing over a hold the row did not show, then forces it', () => {
+        confirmation.confirm.mockReturnValueOnce(of(true)).mockReturnValueOnce(of(true));
+        service.closeConversation(conversation());
+        refuse(post('close'), 'claimed_by_other');
 
-        it('closes once confirmed and publishes the closed row', () => {
-            confirmation.confirm.mockReturnValueOnce(of(true));
-            chatApi.close.mockReturnValueOnce(of(closedRow()));
-            service.closeConversation(conversation({ mode: 'human', assigned_operator_id: 3 }));
-            expect(chatApi.close).toHaveBeenCalledWith('c-1', false);
-            expect(changed).toEqual([closedRow()]);
-        });
-
-        it("names another operator's hold in the one confirm and closes over it", () => {
-            confirmation.confirm.mockReturnValueOnce(of(true));
-            chatApi.close.mockReturnValueOnce(of(closedRow()));
-            service.closeConversation(conversation({ mode: 'human', assigned_operator_id: 7 }));
-            expect(confirmation.confirm).toHaveBeenCalledTimes(1);
-            expect(confirmation.confirm.mock.calls[0][0].message).toContain(
-                'Another operator holds this conversation.'
-            );
-            expect(chatApi.close).toHaveBeenCalledWith('c-1', true);
-        });
-
-        it('asks again only for a hold the row did not show', () => {
-            confirmation.confirm.mockReturnValueOnce(of(true)).mockReturnValueOnce(of(true));
-            chatApi.close.mockReturnValueOnce(throwError(heldByOther)).mockReturnValueOnce(of(closedRow()));
-            service.closeConversation(conversation());
-            expect(confirmation.confirm).toHaveBeenCalledTimes(2);
-            expect(confirmation.confirm.mock.calls[1][0].message).toBe(
-                'Another operator holds this conversation. Close it anyway?'
-            );
-            expect(chatApi.close).toHaveBeenLastCalledWith('c-1', true);
-            expect(changed).toEqual([closedRow()]);
-        });
+        expect(confirmation.confirm).toHaveBeenCalledTimes(2);
+        const forced = post('close');
+        expect(forced.request.body).toEqual({ force: true });
+        forced.flush(closedRow());
+        expect(changed).toEqual([closedRow()]);
     });
 
     it('runs one action at a time, wherever it was asked for', () => {
-        const pending$ = new Subject<ChatConversation>();
-        chatApi.claim.mockReturnValueOnce(pending$);
         service.takeOver(conversation());
+        const pending = post('claim');
         expect(service.isPending()).toBe(true);
 
         service.release(conversation());
         service.takeOver(conversation({ id: 'c-2' }));
-        expect(chatApi.release).not.toHaveBeenCalled();
-        expect(chatApi.claim).toHaveBeenCalledTimes(1);
+        httpMock.expectNone(`${conversationUrl}/release`);
+        httpMock.expectNone('/chat/operator/v1/conversations/c-2/claim');
 
-        pending$.next(conversation({ mode: 'human' }));
-        pending$.complete();
+        pending.flush(takenRow());
         expect(service.isPending()).toBe(false);
     });
 });

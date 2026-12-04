@@ -51,6 +51,7 @@
                     placeholder="Search by ID..."
                     aria-label="Search by ID"
                     [(ngModel)]="searchQuery"
+                    [ngModelOptions]="{ standalone: true }"
                     (click)="$event.stopPropagation()"
                     class="session-dropdown__input"
                 />

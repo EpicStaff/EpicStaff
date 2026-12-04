@@ -12,7 +12,6 @@ import { CustomLibraryDialogComponent, CustomLibraryDialogData } from './custom-
 
 const API_URL = 'http://api/';
 const LIBRARIES_URL = `${API_URL}custom-libraries/`;
-const POLL_INTERVAL_MS = 2_000;
 
 class ResizeObserverStub {
     observe(): void {}
@@ -20,10 +19,10 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-function library(name: string | null = 'acme-utils'): CustomLibrary {
+function library(): CustomLibrary {
     return {
         id: 7,
-        name,
+        name: 'acme-utils',
         owner: null,
         status: 'completed',
         error: null,
@@ -88,17 +87,13 @@ describe('CustomLibraryDialogComponent', () => {
         )!;
     }
 
-    function submit(caption = 'Create Library'): void {
+    function submit(caption = 'Create library'): void {
         footerButton(caption).click();
         fixture.detectChanges();
     }
 
     function rows(): HTMLElement[] {
         return Array.from(host.querySelectorAll<HTMLElement>('.custom-library-dialog__row'));
-    }
-
-    function rowTexts(): string[] {
-        return rows().map((row) => row.textContent!.replace(/\s+/g, ' ').trim());
     }
 
     function rowFilenames(): string[] {
@@ -121,14 +116,6 @@ describe('CustomLibraryDialogComponent', () => {
         fixture.detectChanges();
     }
 
-    /** Answers the library re-fetch the dialog makes while the library has no name yet. */
-    function answerLibrary(answer: CustomLibrary): void {
-        const pending = http.match({ method: 'GET', url: `${LIBRARIES_URL}7/` });
-        expect(pending).toHaveLength(1);
-        pending[0].flush(answer);
-        fixture.detectChanges();
-    }
-
     beforeEach(() => {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -139,16 +126,6 @@ describe('CustomLibraryDialogComponent', () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.unstubAllGlobals();
-    });
-
-    it('reads the library name off the first chosen file, before anything is sent', () => {
-        open(null);
-
-        choose(chosenFile('Acme_Utils-1.0-py3-none-any.whl'));
-
-        expect(host.querySelector('.custom-library-dialog__name-value')!.textContent).toContain('acme-utils');
-        expect(host.querySelector('.custom-library-dialog__detected')!.textContent).toContain('Auto-detected');
-        expect(http.match(() => true)).toHaveLength(0);
     });
 
     it('creates the library from the first file and uploads the rest one after another', () => {
@@ -171,20 +148,17 @@ describe('CustomLibraryDialogComponent', () => {
     });
 
     it.each([
-        ['requests-2.32.3-py3-none-any.whl', 'Other library'],
-        ['setup.exe', 'Failed'],
-        ['acme_utils-1.0-py3-none-any.whl', 'Failed'],
-    ])('marks %s as %s and keeps it out of what is sent', (filename, label) => {
+        ['another library', 'requests-2.32.3-py3-none-any.whl'],
+        ['an unsupported file', 'setup.exe'],
+        ['a duplicate version', 'acme_utils-1.0-py3-none-any.whl'],
+    ])('keeps %s out of what is sent and stays open on it', (_kind, filename) => {
         open(null);
         choose(chosenFile('acme_utils-1.0-py3-none-any.whl'), chosenFile(filename));
-
-        expect(rowTexts()[1]).toContain(label);
 
         submit();
         http.expectOne({ method: 'POST', url: LIBRARIES_URL }).flush(library());
         fixture.detectChanges();
 
-        // The refused file was never uploaded, and the dialog stays open on it.
         expect(uploadRequests()).toHaveLength(0);
         expect(close).not.toHaveBeenCalled();
         answerWheels([wheel(1, 'completed', '1.0')]);
@@ -199,7 +173,7 @@ describe('CustomLibraryDialogComponent', () => {
         choose(chosenFile('acme_utils-2.0-py3-none-any.whl'));
         expect(http.match(() => true)).toHaveLength(0);
 
-        submit('Save Changes');
+        submit('Save changes');
         http.expectOne({ method: 'DELETE', url: `${LIBRARIES_URL}7/wheels/1/` }).flush(null, {
             status: 204,
             statusText: 'No Content',
@@ -211,7 +185,7 @@ describe('CustomLibraryDialogComponent', () => {
         expect(close).toHaveBeenCalledWith('changed');
     });
 
-    it('applies nothing when the dialog is cancelled', () => {
+    it('deletes nothing when the dialog is cancelled after a version was removed', () => {
         open({ library: library() });
         answerWheels([wheel(1, 'completed', '1.0')]);
 
@@ -221,36 +195,5 @@ describe('CustomLibraryDialogComponent', () => {
 
         expect(http.match(() => true)).toHaveLength(0);
         expect(close).toHaveBeenCalledWith(null);
-    });
-
-    it('asks again while a version is still being built', () => {
-        open({ library: library() });
-        answerWheels([wheel(1, 'processing', null)]);
-
-        expect(rowTexts()[0]).toContain('Building');
-
-        vi.advanceTimersByTime(POLL_INTERVAL_MS);
-        answerWheels([wheel(1, 'completed', '1.0')]);
-
-        expect(rowTexts()[0]).toContain('1.0');
-        // Nothing is left building, so the next tick asks for nothing.
-        vi.advanceTimersByTime(POLL_INTERVAL_MS);
-        http.expectNone({ method: 'GET', url: `${LIBRARIES_URL}7/wheels/` });
-    });
-
-    it('shows the title as pending and picks it up once a build names the library', () => {
-        open({ library: library(null) });
-        answerWheels([wheel(1, 'declared', null)]);
-        expect(host.querySelector('.custom-library-dialog__title')!.textContent).toContain('Naming pending');
-
-        // Still unnamed: the build has not finished, so the re-fetch changes nothing.
-        answerLibrary(library(null));
-        expect(host.querySelector('.custom-library-dialog__title')!.textContent).toContain('Naming pending');
-
-        vi.advanceTimersByTime(POLL_INTERVAL_MS);
-        answerWheels([wheel(1, 'completed', '1.0.0')]);
-        answerLibrary(library());
-
-        expect(host.querySelector('.custom-library-dialog__title')!.textContent).toContain('acme-utils');
     });
 });

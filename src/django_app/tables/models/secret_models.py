@@ -5,6 +5,8 @@ from django.db.models import Q
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 
+from tables.validators.secret_name_validator import validate_secret_name
+
 from .base_models import (
     MetadataMixin,
     SoftDeleteMixin,
@@ -22,9 +24,11 @@ class Secret(OrgScopedModel, LastEditTrackedModel, TimestampMixin, MetadataMixin
 
     In the recycle bin the encrypted value stays until the purge, and the rows
     that use the secret keep their link (soft_delete_keeps_references), so a
-    restore brings them back working. Its last edit is who moved it to the bin
-    (a secret is never edited: name and value are immutable). SecretResolver
-    reads through `objects`, so a binned secret never resolves.
+    restore brings them back working. The name is immutable; the value changes
+    only in place (SecretService.change_value), keeping the id and name that
+    every binding uses. Its last edit is who last changed the value or moved it
+    to the bin. SecretResolver reads through `objects`, so a binned secret never
+    resolves.
 
     `system=True` rows (e.g. org-level storage admin credentials) are internal to
     storage_credentials: they are `internal_rows`, so `objects` and
@@ -45,7 +49,7 @@ class Secret(OrgScopedModel, LastEditTrackedModel, TimestampMixin, MetadataMixin
     soft_delete_keeps_references: ClassVar[bool] = True
     internal_rows: ClassVar[Q] = Q(system=True)
 
-    name = models.CharField(max_length=128)
+    name = models.CharField(max_length=128, validators=[validate_secret_name])
     value = models.CharField(max_length=12000, editable=False)
     tail = models.CharField(max_length=4, blank=True, default="", editable=False)
     system = models.BooleanField(

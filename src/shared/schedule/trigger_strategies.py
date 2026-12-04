@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
+from typing import ClassVar
 
 from apscheduler.triggers.base import BaseTrigger
 from apscheduler.triggers.cron import CronTrigger
@@ -8,6 +9,7 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from ..models import ScheduleTriggerNodePayload
+from .anchored_triggers import EveryNMonthsTrigger, EveryNWeeksTrigger
 
 
 def _ensure_aware(dt: datetime | None) -> datetime | None:
@@ -32,26 +34,17 @@ class ScheduleTriggerContext:
 class StartClock:
     minute: int
     hour: int
-    day: int
-    weekday: int
 
 
 class ScheduleTriggerStrategy(ABC):
-    _WEEKDAY_SHORT = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-
     @staticmethod
     def _extract_start_clock(ctx: ScheduleTriggerContext) -> StartClock:
-        """Cron-style fields of start_date_time in ctx.node_tz; falls back to (0, 0, 1, 0)."""
+        """Cron-style fields of start_date_time in ctx.node_tz; falls back to midnight."""
         dt = _ensure_aware(ctx.node.start_date_time)
         if dt is None:
-            return StartClock(minute=0, hour=0, day=1, weekday=0)
+            return StartClock(minute=0, hour=0)
         local = dt.astimezone(ctx.node_tz)
-        return StartClock(
-            minute=local.minute,
-            hour=local.hour,
-            day=local.day,
-            weekday=local.weekday(),
-        )
+        return StartClock(minute=local.minute, hour=local.hour)
 
     @staticmethod
     def _build_cron_trigger(ctx: ScheduleTriggerContext, crontab: str) -> CronTrigger:
@@ -73,6 +66,17 @@ class ScheduleTriggerStrategy(ABC):
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger | None: ...
 
 
+class RepeatTriggerStrategy(ScheduleTriggerStrategy):
+    """A strategy for run_mode="repeat", building a trigger that fires every `every` units.
+
+    `max_every` is the largest `every` the strategy builds a trigger for: one year in the
+    strategy's unit, so a schedule runs at least once a year. Larger values are rejected
+    when the node is saved and skipped when it is scheduled.
+    """
+
+    max_every: ClassVar[int]
+
+
 class OnceTriggerStrategy(ScheduleTriggerStrategy):
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger | None:
         if ctx.start_dt is None:
@@ -80,7 +84,10 @@ class OnceTriggerStrategy(ScheduleTriggerStrategy):
         return DateTrigger(run_date=ctx.start_dt, timezone=ctx.node_tz)
 
 
-class SecondsTriggerStrategy(ScheduleTriggerStrategy):
+class SecondsTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 31_536_000
+
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
         return IntervalTrigger(
             seconds=ctx.every,
@@ -90,7 +97,10 @@ class SecondsTriggerStrategy(ScheduleTriggerStrategy):
         )
 
 
-class MinutesTriggerStrategy(ScheduleTriggerStrategy):
+class MinutesTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 525_600
+
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
         return IntervalTrigger(
             minutes=ctx.every,
@@ -100,7 +110,10 @@ class MinutesTriggerStrategy(ScheduleTriggerStrategy):
         )
 
 
-class HoursTriggerStrategy(ScheduleTriggerStrategy):
+class HoursTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 8_760
+
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
         return IntervalTrigger(
             hours=ctx.every,
@@ -110,7 +123,10 @@ class HoursTriggerStrategy(ScheduleTriggerStrategy):
         )
 
 
-class DaysTriggerStrategy(ScheduleTriggerStrategy):
+class DaysTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 365
+
     def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
         clock = self._extract_start_clock(ctx)
         if ctx.weekdays:
@@ -127,35 +143,44 @@ class DaysTriggerStrategy(ScheduleTriggerStrategy):
         )
 
 
-class WeeksTriggerStrategy(ScheduleTriggerStrategy):
-    def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
-        clock = self._extract_start_clock(ctx)
-        wd = ",".join(ctx.weekdays) if ctx.weekdays else self._WEEKDAY_SHORT[clock.weekday]
-        if ctx.every == 1:
-            return self._build_cron_trigger(ctx, f"{clock.minute} {clock.hour} * * {wd}")
-        return CronTrigger(
-            second="0",
-            minute=clock.minute,
-            hour=clock.hour,
-            day_of_week=wd,
-            week=f"*/{ctx.every}",
+class WeeksTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 52
+    _WEEKDAY_SHORT = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+    def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger | None:
+        if ctx.start_dt is None:
+            return None
+        weekdays = [self._WEEKDAY_SHORT.index(weekday) for weekday in ctx.weekdays] or [
+            ctx.start_dt.astimezone(ctx.node_tz).weekday()
+        ]
+        return EveryNWeeksTrigger(
+            start=ctx.start_dt,
+            every=ctx.every,
             timezone=ctx.node_tz,
-            start_date=ctx.start_dt,
-            end_date=ctx.end_dt,
+            weekdays=weekdays,
+            end=ctx.end_dt,
         )
 
 
-class MonthsTriggerStrategy(ScheduleTriggerStrategy):
-    def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger:
-        clock = self._extract_start_clock(ctx)
-        return self._build_cron_trigger(
-            ctx, f"{clock.minute} {clock.hour} {clock.day} */{ctx.every} *"
+class MonthsTriggerStrategy(RepeatTriggerStrategy):
+    # One year.
+    max_every = 12
+
+    def build(self, ctx: ScheduleTriggerContext) -> BaseTrigger | None:
+        if ctx.start_dt is None:
+            return None
+        return EveryNMonthsTrigger(
+            start=ctx.start_dt,
+            every=ctx.every,
+            timezone=ctx.node_tz,
+            end=ctx.end_dt,
         )
 
 
 ONCE_STRATEGY: ScheduleTriggerStrategy = OnceTriggerStrategy()
 
-UNIT_STRATEGIES: dict[str, ScheduleTriggerStrategy] = {
+UNIT_STRATEGIES: dict[str, RepeatTriggerStrategy] = {
     "seconds": SecondsTriggerStrategy(),
     "minutes": MinutesTriggerStrategy(),
     "hours": HoursTriggerStrategy(),

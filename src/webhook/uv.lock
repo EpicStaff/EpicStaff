@@ -359,18 +359,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyngrok"
-version = "7.4.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pyyaml" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/3f/64/5ab436dd78db3bcfdbae5965c48e21a6ee3fa6ec87859e44442e2fb361c3/pyngrok-7.4.1.tar.gz", hash = "sha256:ad8637738ced5bdb88c28b087fea39ca552860c2d30004ac01033c0f8eb4f36e", size = 44612, upload-time = "2025-10-23T14:32:50.524Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/5d/231c395723ee72bae6c272831642304067fda24a4d4f008e18b1088348f4/pyngrok-7.4.1-py3-none-any.whl", hash = "sha256:0325e34f26f7a5a9324df414eebbfaec5e5388f77e7439ea45a3358f645bc840", size = 25464, upload-time = "2025-10-23T14:32:49.147Z" },
-]
-
-[[package]]
 name = "pytest"
 version = "8.4.2"
 source = { registry = "https://pypi.org/simple" }
@@ -551,7 +539,6 @@ dependencies = [
     { name = "foundation", extra = ["cryptographer"] },
     { name = "loguru" },
     { name = "pydantic" },
-    { name = "pyngrok" },
     { name = "redis" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -581,7 +568,6 @@ requires-dist = [
     { name = "foundation", extras = ["cryptographer"], editable = "../foundation" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "pydantic", specifier = "==2.13.4" },
-    { name = "pyngrok", specifier = "==7.4.1" },
     { name = "redis", specifier = "==5.3.1" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.52.3" },
 ]

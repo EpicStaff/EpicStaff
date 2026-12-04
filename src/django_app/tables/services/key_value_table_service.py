@@ -193,7 +193,8 @@ class KeyValueTableService:
 
         Raises:
             KeyValueModeDeniedError (403): the user's role lacks one of MODE_PERMISSIONS[mode].
-            OrgMembershipRequiredError (403): the user is not a member of the table's org.
+            OrgMembershipRequiredError (403): the user is not a member of the table's org;
+                `OrgDeactivatedError` (403) when they are a member and that org is inactive.
         """
         # Resolved once for all the mode's permissions; the resolver applies the superadmin
         # bypass and raises OrgMembershipRequiredError, as assert_org_permission would.
@@ -247,7 +248,9 @@ class KeyValueTableService:
         """Access is granted by saved configuration, never by the runtime caller.
 
         v1 source: a KeyValueNode referencing the table in the session's graph or in any
-        subgraph it reaches (crew runs subgraph nodes under the parent session id).
+        subgraph it runs inline (crew runs those under the parent session id). A subflow
+        started as a separate session is a session of its own, so its tables are not
+        reached through this one.
         """
         return KeyValueNode.objects.filter(
             graph_id__in=self._session_graph_ids(session), key_value_table=table
@@ -317,7 +320,7 @@ class KeyValueTableService:
         while frontier:
             children = set(
                 SubGraphNode.objects.filter(
-                    graph_id__in=frontier, subgraph_id__isnull=False
+                    graph_id__in=frontier, separate_session=False, subgraph_id__isnull=False
                 ).values_list("subgraph_id", flat=True)
             )
             frontier = children - graph_ids

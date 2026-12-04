@@ -17,7 +17,6 @@ from agents.models import (
 )
 from agents.models.surface_models import (
     SurfaceKnowledge,
-    SurfacePythonTool,
     SurfaceStorageItem,
 )
 from agents.serializers.agent_definition_serializers import AgentDefinitionReadSerializer
@@ -146,8 +145,8 @@ def shared_surface(db, org):
 @pytest.mark.parametrize(
     "create",
     [
+        # A python tool may repeat on a surface: each row is a connection of its own.
         lambda f: Surface.objects.create(org=f["org"], name="dup-name"),
-        lambda f: SurfacePythonTool.objects.create(surface=f["shared_surface"], python_tool=f["py_tool_a"]),
         lambda f: SurfaceStorageItem.objects.create(surface=f["shared_surface"], storage_file=f["storage_file_a"]),
         lambda f: SurfaceKnowledge.objects.create(surface=f["shared_surface"], collection=f["naive_collection"]),
         lambda f: AgentDefaultSurface.objects.create(
@@ -156,14 +155,13 @@ def shared_surface(db, org):
     ],
     ids=[
         "surface-name-per-org",
-        "python-tool-per-surface",
         "storage-file-per-surface",
         "collection-per-surface",
         "default-surface-per-agent-and-place",
     ],
 )
 @pytest.mark.django_db
-def test_database_refuses_duplicates(create, org, agent, shared_surface, py_tool_a, storage_file_a, naive_collection):
+def test_database_refuses_duplicates(create, org, agent, shared_surface, storage_file_a, naive_collection):
     fixtures = locals()
     create(fixtures)
 

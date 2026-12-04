@@ -5,6 +5,24 @@ per-execution directory is removed and the result (and any captured mutations) a
 sent back. Storage credentials are not revoked here -- they are issued and revoked
 by django_app, which owns them. The pipeline never raises -- a failed run lands in
 the context -- so a result is always produced and sent.
+
+It is also where injected secret values are scrubbed from the output
+(src/shared/secret_scrubber.py). This is the last point that holds both the
+plaintext values and the process's output, so scrubbing here covers every
+downstream consumer -- PythonCodeResult, GraphSessionMessage, the SSE stream, the
+tool observation handed to the LLM, and both container logs -- with no change in
+Django or crew.
+
+Masking of the job's user secrets is gated by the SANDBOX_MASK_SECRET environment
+variable (default on), parsed into settings.MASK_SECRET and handed in as
+mask_secrets. Only an explicit false value turns it off; a malformed one fails
+startup. When it is false the user secrets are left out, so debugging can see real
+values -- and those plaintext credentials then reach every consumer listed above,
+including persisted rows and container logs. It is a development affordance, not
+something to carry into an environment holding real credentials. The flag does not
+cover values a pipeline step registers through ExecutionContext.mask_always() -- the
+per-run storage credentials -- which the author never chose to see and which are
+masked whatever the flag says.
 """
 
 import asyncio
@@ -12,11 +30,11 @@ import shutil
 
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
+from src.shared.secret_scrubber import scrub
 
 from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
 from worker.application.ports.result_sink import AbstractResultSink
-from worker.application.secret_scrubber import scrub
 from worker.domain.models import ExecutionResult, Job, NotRunReason
 
 __all__ = ["ExecutionOrchestrator"]
@@ -96,11 +114,16 @@ class ExecutionOrchestrator:
         stdout = context.stdout
         stderr = context.stderr
         result_data = context.result_data
-        if self._mask_secrets:
-            secrets = context.job.secrets or {}
-            stdout = scrub(text=stdout, secrets=secrets) or ""
-            stderr = scrub(text=stderr, secrets=secrets) or ""
-            result_data = scrub(text=result_data, secrets=secrets)
+        # User secrets are masked only when MASK_SECRET is on; values the steps
+        # registered as always-masked (worker-issued credentials) are masked regardless.
+        user_secret_values = (
+            list((context.job.secrets or {}).values()) if self._mask_secrets else []
+        )
+        masked_values = [*user_secret_values, *context.always_masked]
+        if masked_values:
+            stdout = scrub(text=stdout, values=masked_values) or ""
+            stderr = scrub(text=stderr, values=masked_values) or ""
+            result_data = scrub(text=result_data, values=masked_values)
         return ExecutionResult(
             execution_id=context.job.execution_id,
             result=result_data,

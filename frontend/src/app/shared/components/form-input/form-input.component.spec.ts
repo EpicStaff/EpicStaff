@@ -1,5 +1,5 @@
 import { Component } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 
 import { CustomInputComponent } from './form-input.component';
@@ -29,44 +29,41 @@ class InitiallyDisabledControlHostComponent {
 class DisabledInputHostComponent {}
 
 describe('CustomInputComponent', () => {
-    let fixture: ComponentFixture<HostComponent>;
-
-    const input = (): HTMLInputElement => fixture.nativeElement.querySelector('input');
-
-    beforeEach(() => {
-        fixture = TestBed.createComponent(HostComponent);
+    it('passes typed text to its control, composed text only once composition ends, and shows control values', () => {
+        const fixture = TestBed.createComponent(HostComponent);
         fixture.detectChanges();
+        const control = fixture.componentInstance.control;
+        const input: HTMLInputElement = fixture.nativeElement.querySelector('input');
+
+        input.value = 'typed';
+        input.dispatchEvent(new Event('input'));
+        expect(control.value).toBe('typed');
+
+        input.dispatchEvent(new CompositionEvent('compositionstart'));
+        input.value = 'ni';
+        input.dispatchEvent(new Event('input'));
+        expect(control.value).toBe('typed');
+        input.value = '你';
+        input.dispatchEvent(new CompositionEvent('compositionend'));
+        expect(control.value).toBe('你');
+
+        control.setValue('from control');
+        fixture.detectChanges();
+        expect(input.value).toBe('from control');
     });
 
     it('disables and re-enables the input in the same change detection as its control', () => {
+        const fixture = TestBed.createComponent(HostComponent);
+        fixture.detectChanges();
+        const input: HTMLInputElement = fixture.nativeElement.querySelector('input');
+
         fixture.componentInstance.control.disable();
         fixture.detectChanges();
-        expect(input().disabled).toBe(true);
+        expect(input.disabled).toBe(true);
 
         fixture.componentInstance.control.enable();
         fixture.detectChanges();
-        expect(input().disabled).toBe(false);
-    });
-
-    it('passes typed text to its control and shows values set on the control', () => {
-        input().value = 'typed';
-        input().dispatchEvent(new Event('input'));
-        expect(fixture.componentInstance.control.value).toBe('typed');
-
-        fixture.componentInstance.control.setValue('from control');
-        fixture.detectChanges();
-        expect(input().value).toBe('from control');
-    });
-
-    it('passes composed text to its control only once the composition ends', () => {
-        input().dispatchEvent(new CompositionEvent('compositionstart'));
-        input().value = 'ni';
-        input().dispatchEvent(new Event('input'));
-        expect(fixture.componentInstance.control.value).toBe('');
-
-        input().value = '你';
-        input().dispatchEvent(new CompositionEvent('compositionend'));
-        expect(fixture.componentInstance.control.value).toBe('你');
+        expect(input.disabled).toBe(false);
     });
 
     it.each([

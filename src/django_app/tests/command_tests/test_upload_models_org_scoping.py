@@ -1,13 +1,10 @@
 import pytest
 
-from tables.management.commands import upload_models
-from tables.models import Provider
-from tables.models.embedding_models import EmbeddingModel
-from tables.models.llm_models import (
-    LLMModel,
-    RealtimeModel,
-    RealtimeTranscriptionModel,
-)
+from ai_models.domain.catalog import Catalog
+from ai_models.management.commands import upload_models
+from ai_models.models import EmbeddingModel, LLMModel, LLMModelFavorite, Provider
+from ai_models.repository import CatalogRepository
+from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from rbac.models import Organization
 
 
@@ -99,8 +96,27 @@ def test_seeding_never_adopts_an_org_llm_model(org):
 
 
 @pytest.mark.django_db
+def test_reseeding_keeps_a_catalog_model_and_its_favorites(django_user_model):
+    """Favorites point at a catalog row by id, so a re-run must update the row in place."""
+    upload_models.Command().handle()
+    catalog_model = LLMModel.objects.filter(org__isnull=True, predefined=True).order_by("pk").first()
+    assert catalog_model, "upload_models must seed at least one catalog LLM model"
+    user = django_user_model.objects.create_user(
+        email="favorite-reseed@example.com", password="StrongPass123!"
+    )
+    LLMModelFavorite.objects.create(user=user, llm_model=catalog_model)
+
+    upload_models.Command().handle()
+
+    assert LLMModel.objects.filter(
+        pk=catalog_model.pk, name=catalog_model.name, org__isnull=True
+    ).exists()
+    assert LLMModelFavorite.objects.filter(user=user, llm_model_id=catalog_model.pk).exists()
+
+
+@pytest.mark.django_db
 def test_prune_never_deletes_an_org_row(org):
-    """The prune removes catalog rows that left the JSON. It must not reach rows
+    """Seeding hides catalog rows that left the catalog. It must not reach rows
     an organization owns, whatever their flags."""
     upload_models.Command().handle()
     provider = Provider.objects.get(name="openai")
@@ -153,8 +169,6 @@ def test_realtime_prune_matches_provider_name_pairs(org):
 @pytest.mark.parametrize(
     "uploader_name,model_cls",
     [
-        ("upload_llm_models", LLMModel),
-        ("upload_embedding_models", EmbeddingModel),
         ("upload_realtime_agent_models", RealtimeModel),
         ("upload_realtime_transcription_models", RealtimeTranscriptionModel),
     ],
@@ -171,3 +185,24 @@ def test_an_empty_catalog_file_prunes_nothing(monkeypatch, uploader_name, model_
     getattr(upload_models, uploader_name)()
 
     assert model_cls.objects.filter(org__isnull=True).count() == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "uploader_name,model_cls",
+    [("upload_llm_models", LLMModel), ("upload_embedding_models", EmbeddingModel)],
+)
+def test_an_empty_model_catalog_hides_nothing(monkeypatch, uploader_name, model_cls):
+    """Hiding every built-in the catalog does not list must not hide them all when the
+    catalog is empty."""
+    upload_models.Command().handle()
+    before = model_cls.objects.filter(org__isnull=True, is_visible=True).count()
+    assert before > 0, "seeding produced no catalog rows to protect"
+
+    empty = CatalogRepository(
+        Catalog(litellm_version="0", parameters={}, providers={}, models={})
+    )
+    monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: empty))
+    getattr(upload_models, uploader_name)()
+
+    assert model_cls.objects.filter(org__isnull=True, is_visible=True).count() == before

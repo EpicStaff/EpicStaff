@@ -92,35 +92,55 @@
                     @if (sectionTitleAt($index); as sectionTitle) {
                         <div class="select-dropdown__section-title">{{ sectionTitle }}</div>
                     }
-                    <button
-                        type="button"
-                        class="select-dropdown__row"
-                        [class.select-dropdown__row--selected]="isItemSelected(item)"
-                        [class.select-dropdown__row--disabled]="item.disabled"
-                        [attr.aria-pressed]="selectionMode() === 'single' ? isItemSelected(item) : null"
-                        appTooltipOnOverflow=".select-dropdown__row-name"
-                        [matTooltip]="item.name"
-                        (click)="selectItem(item)"
+                    <div
+                        class="select-dropdown__row-wrap"
+                        [class.select-dropdown__row-wrap--has-action]="!!item.trailingActionIcon"
                     >
-                        @if (selectionMode() === 'multiple') {
-                            <app-checkbox
-                                mod="multiselect"
-                                [checked]="isItemSelected(item)"
-                            />
+                        <button
+                            type="button"
+                            class="select-dropdown__row"
+                            [class.select-dropdown__row--selected]="isItemSelected(item)"
+                            [class.select-dropdown__row--disabled]="item.disabled"
+                            [attr.aria-pressed]="selectionMode() === 'single' ? isItemSelected(item) : null"
+                            appTooltipOnOverflow=".select-dropdown__row-name"
+                            [matTooltip]="item.name"
+                            (click)="selectItem(item)"
+                        >
+                            @if (selectionMode() === 'multiple') {
+                                <app-checkbox
+                                    mod="multiselect"
+                                    [checked]="isItemSelected(item)"
+                                />
+                            }
+                            @if (item.icon) {
+                                <app-svg-icon
+                                    [icon]="item.icon"
+                                    size="14px"
+                                />
+                            }
+                            <span class="select-dropdown__row-name">{{ item.name }}</span>
+                            @if (tipForItem(item); as checkedTipText) {
+                                <span class="select-dropdown__row-badge">{{ checkedTipText }}</span>
+                            } @else if (item.tip) {
+                                <span class="select-dropdown__row-tip">{{ item.tip }}</span>
+                            }
+                        </button>
+                        @if (item.trailingActionIcon) {
+                            <!-- Sibling of the row button (not nested): clicking it does not toggle selection. -->
+                            <button
+                                type="button"
+                                class="select-dropdown__row-action"
+                                [attr.aria-label]="item.trailingActionLabel"
+                                [matTooltip]="item.trailingActionLabel"
+                                (click)="onTrailingAction($event, item)"
+                            >
+                                <app-svg-icon
+                                    size="1.25rem"
+                                    [icon]="item.trailingActionIcon"
+                                />
+                            </button>
                         }
-                        @if (item.icon) {
-                            <app-svg-icon
-                                [icon]="item.icon"
-                                size="14px"
-                            />
-                        }
-                        <span class="select-dropdown__row-name">{{ item.name }}</span>
-                        @if (tipForItem(item); as checkedTipText) {
-                            <span class="select-dropdown__row-badge">{{ checkedTipText }}</span>
-                        } @else if (item.tip) {
-                            <span class="select-dropdown__row-tip">{{ item.tip }}</span>
-                        }
-                    </button>
+                    </div>
                 } @empty {
                     <p class="select-dropdown__empty">{{ emptyText() }}</p>
                 }
@@ -211,7 +231,7 @@
                         type="primary"
                         (click)="saveChanges()"
                     >
-                        Save Changes
+                        Save changes
                     </app-button>
                 </div>
             </div>

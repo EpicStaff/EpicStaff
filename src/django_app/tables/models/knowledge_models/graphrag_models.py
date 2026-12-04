@@ -4,8 +4,6 @@ from django.db.models import PositiveIntegerField
 
 from ..base_models import SoftDeleteFields, soft_delete_consistency_constraint
 from ..crew_models import Agent
-from ..embedding_models import EmbeddingConfig
-from ..llm_models import LLMConfig
 from .collection_models import BaseRagType, DocumentMetadata
 
 
@@ -39,13 +37,13 @@ class GraphRag(SoftDeleteFields, models.Model):
         limit_choices_to={"rag_type": BaseRagType.RagType.GRAPH},
     )
     embedder = models.ForeignKey(
-        EmbeddingConfig,
+        "ai_models.EmbeddingConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
     )
     llm = models.ForeignKey(
-        LLMConfig,
+        "ai_models.LLMConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -223,6 +221,15 @@ class GraphRagDocument(SoftDeleteFields, models.Model):
         max_length=20,
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    indexed_content_hash = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text=(
+            "SHA-256 of the document content the last successful graph build read; knowledge "
+            "writes it. An edit that brings the content back to it undoes the outdating."
+        ),
+    )
 
     class Meta:
         db_table = "graph_rag_document"

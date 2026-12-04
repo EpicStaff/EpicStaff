@@ -71,6 +71,7 @@
                             aria-label="Search folder"
                             [ngModel]="searchQuery()"
                             (ngModelChange)="searchQuery.set($event)"
+                            [ngModelOptions]="{ standalone: true }"
                             (keydown.enter)="$event.preventDefault()"
                         />
                     </div>

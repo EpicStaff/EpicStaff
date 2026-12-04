@@ -5,7 +5,9 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from xml.sax.saxutils import quoteattr
 
 import httpx
+from application.agent_chat_end_client import AgentChatEndClient
 from application.conversation_service import ConversationService
+from application.pending_connection_sweeper import PendingConnectionSweeper
 from application.tool_manager_service import ToolManagerService
 from application.voice_call_service import VoiceCallService
 from core import config
@@ -101,6 +103,14 @@ app.add_middleware(
 
 
 connection_repository = ConnectionRepository(ttl_seconds=config.CONNECTION_KEY_TTL_SECONDS)
+pending_connection_sweeper = PendingConnectionSweeper(
+    connection_repository=connection_repository,
+    chat_end_client=AgentChatEndClient(
+        django_api_base_url=config.DJANGO_API_BASE_URL,
+        django_api_key=config.DJANGO_API_KEY,
+    ),
+    interval_seconds=config.PENDING_CONNECTION_SWEEP_INTERVAL_SECONDS,
+)
 stream_token_repository = StreamTokenRepository(ttl_seconds=config.STREAM_TOKEN_TTL_SECONDS)
 
 # ---------------------------------------------------------------------------
@@ -170,9 +180,10 @@ def _token_fingerprint(token: str) -> str:
 def _handle_channel_invalidation_message(raw_data: str) -> None:
     """Evict a single stale `_channel_cache` entry (see `get_channel_config()`).
 
-    Published by Django whenever a `RealtimeChannel` is saved/deleted -- e.g.
-    `is_active` toggled off -- so the 60s TTL isn't the only way a stale
-    entry clears. Pops only the affected token, never the whole cache.
+    Published by Django whenever a `RealtimeChannel` is saved/deleted (e.g.
+    `is_enabled` toggled off) or its Twilio settings are saved or deleted, so
+    the 60s TTL isn't the only way a stale entry clears. Pops only the affected
+    token, never the whole cache.
     """
     try:
         data = json.loads(raw_data)
@@ -208,8 +219,9 @@ async def redis_listener():
     - `REALTIME_AGENTS_SCHEMA_CHANNEL`: session snapshots -> ConnectionRepository.
     - `REALTIME_CHANNELS_INVALIDATE_CHANNEL`: cross-process cache invalidation
       for `_channel_cache` (see `get_channel_config()`), published by Django
-      whenever a `RealtimeChannel` is saved/deleted -- e.g. `is_active`
-      toggled off -- so the 60s TTL isn't the only way a stale entry clears.
+      whenever a `RealtimeChannel` is saved/deleted -- e.g. `is_enabled`
+      toggled off -- or its Twilio settings are saved or deleted, so the 60s
+      TTL isn't the only way a stale entry clears.
     """
 
     redis_service = RedisService(
@@ -254,14 +266,21 @@ async def startup_event():
     app.state.redis_listener_task = asyncio.create_task(
         _run_forever(redis_listener, "redis_listener")
     )
+    app.state.pending_connection_sweeper_task = asyncio.create_task(
+        _run_forever(pending_connection_sweeper.run, "pending_connection_sweeper")
+    )
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    """Stop the Redis listener supervisor and close the outbound HTTP clients."""
-    redis_listener_task = app.state.redis_listener_task
-    redis_listener_task.cancel()
-    await asyncio.gather(redis_listener_task, return_exceptions=True)
+    """Stop the background supervisors and close the outbound HTTP clients."""
+    background_tasks = (
+        app.state.redis_listener_task,
+        app.state.pending_connection_sweeper_task,
+    )
+    for background_task in background_tasks:
+        background_task.cancel()
+    await asyncio.gather(*background_tasks, return_exceptions=True)
     await knowledge_client.stop()
     await django_auth_client.stop()
     await sandbox_client.aclose()
@@ -370,6 +389,10 @@ async def root(
         factory=factory,
         summ_client=summ_client,
         transcription_client_factory=transcription_client_factory,
+        chat_end_client=AgentChatEndClient(
+            django_api_base_url=config.DJANGO_API_BASE_URL,
+            django_api_key=config.DJANGO_API_KEY,
+        ),
     )
 
     websocket.state.user = user_info
@@ -468,13 +491,12 @@ async def _twilio_voice_webhook(
         base_url = (base_url or "").rstrip("/")
         if not base_url:
             logger.error(
-                "[voice_webhook] no tunnel domain resolved for this channel's "
-                "webhook_trigger -- cannot validate Twilio signature (fail "
-                "closed, no env-var fallback)"
+                "[voice_webhook] no public address resolved for this channel -- "
+                "cannot validate Twilio signature (fail closed, no env-var fallback)"
             )
             raise HTTPException(
                 status_code=503,
-                detail="No tunnel domain configured for this channel -- cannot validate Twilio signature",
+                detail="No public address configured for this channel -- cannot validate Twilio signature",
             )
         path = request.url.path
         query = f"?{request.url.query}" if request.url.query else ""
@@ -662,6 +684,7 @@ async def _voice_stream_handler(
         django_api_key=config.DJANGO_API_KEY,
         initial_message=first_msg,
         max_call_duration_seconds=config.MAX_CALL_DURATION_SECONDS,
+        max_recording_audio_bytes=config.MAX_RECORDING_AUDIO_BYTES,
     )
     await service.execute()
 
@@ -708,33 +731,23 @@ async def twilio_voice_webhook_channel(channel_token: str, request: Request):
         # Same fail-closed answer as a channel with no auth token: signatures cannot be checked.
         logger.error("[voice] {}", exc)
         raise HTTPException(status_code=503, detail="Twilio auth not configured") from exc
-    webhook_trigger = twilio_cfg.get("webhook_trigger") or {}
-    ngrok_cfg = webhook_trigger.get("ngrok_config") or {}
-    live_url = webhook_trigger.get("live_url") or ""
-    ngrok_domain = ngrok_cfg.get("domain") or ""
-    logger.info(f"[voice] twilio_cfg keys={list(twilio_cfg.keys())} ngrok_domain={ngrok_domain}")
+    voice_url = twilio_cfg.get("voice_url") or ""
+    logger.info(
+        f"[voice] twilio_cfg keys={list(twilio_cfg.keys())} voice_url present={bool(voice_url)}"
+    )
 
-    if ngrok_domain:
-        # Bare domain — the correct source for the Media Stream WS URL.
-        voice_stream_url = f"wss://{ngrok_domain}/voice/{channel_token}/stream"
-    elif live_url:
-        parsed_live = urlparse(live_url)
-        voice_stream_url = f"wss://{parsed_live.netloc}/voice/{channel_token}/stream"
-    else:
+    if not voice_url:
         raise HTTPException(
             status_code=503,
-            detail="No tunnel domain configured for this channel's webhook_trigger.",
+            detail="No public address configured for this channel.",
         )
 
+    # voice_url carries the /voice/<token> path; only its scheme and host are the
+    # public address that Twilio signed and that the Media Stream connects to.
+    parsed_voice_url = urlparse(voice_url)
+    voice_stream_url = f"wss://{parsed_voice_url.netloc}/voice/{channel_token}/stream"
+    base_url = f"{parsed_voice_url.scheme}://{parsed_voice_url.netloc}"
     logger.info("[voice] voice_stream_url configured")
-
-    if live_url:
-        parsed_live = urlparse(live_url)
-        base_url = f"{parsed_live.scheme}://{parsed_live.netloc}"
-    elif ngrok_domain:
-        base_url = f"https://{ngrok_domain}"
-    else:
-        base_url = ""
     return await _twilio_voice_webhook(
         request, auth_token, voice_stream_url, channel_token, base_url
     )

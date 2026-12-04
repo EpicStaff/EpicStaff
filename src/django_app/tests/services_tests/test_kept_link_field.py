@@ -33,7 +33,7 @@ def test_current_linked_ids_include_a_binned_secret_in_a_many_to_many(acme):
 
 
 def test_current_linked_ids_of_a_single_link_include_a_binned_row(acme):
-    trigger = WebhookTrigger.objects.create(org=acme, path="orders", provider_type="ngrok")
+    trigger = WebhookTrigger.objects.create(org=acme, path="orders")
     node = WebhookTriggerNode.objects.create(
         graph=Graph.objects.create(name="Flow", org=acme),
         node_name="Hook",

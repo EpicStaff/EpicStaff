@@ -1,1 +1,1 @@
-openai
+openai==2.54.0

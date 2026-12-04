@@ -111,7 +111,8 @@
         }
     }
 
-    .status-no-code {
+    .status-no-code,
+    .status-secrets {
         display: inline-flex;
         align-items: center;
         flex-shrink: 0;
@@ -124,5 +125,10 @@
         font-weight: var(--text-body-small-weight);
         letter-spacing: 0.3px;
         white-space: nowrap;
+    }
+
+    .status-secrets {
+        background-color: var(--red-alpha-6);
+        color: var(--color-error);
     }
 }

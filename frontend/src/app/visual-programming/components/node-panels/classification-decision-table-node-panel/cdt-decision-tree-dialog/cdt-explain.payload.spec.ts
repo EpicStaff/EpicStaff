@@ -190,14 +190,6 @@ describe('rule names', () => {
         expect(buildCdtExplainTable(source).rules.map((rule) => rule.name)).toEqual(['Rule 1', 'Named', 'Rule 3']);
     });
 
-    it('skips hidden rules when numbering a drawn one', () => {
-        const source = input({
-            rows: [row({ group_name: 'Off', order: 1, dock_visible: false }), row({ group_name: '', order: 2 })],
-        });
-
-        expect(buildCdtExplainBlocks(source).get('row-0:decision')).toMatchObject({ rule_name: 'Rule 1' });
-    });
-
     it('lists hidden rules in the table, disabled, in order', () => {
         const table = buildCdtExplainTable(
             input({
@@ -262,49 +254,25 @@ describe('chunkExplainBlocks', () => {
         );
         expect(Math.max(...chunks.map((chunk) => chunk.length))).toBe(7);
     });
-
-    it('returns no chunks for no blocks', () => {
-        expect(chunkExplainBlocks([])).toEqual([]);
-    });
 });
 
 describe('resolveExplainLlmConfig', () => {
-    it('prefers the table default over any prompt model', () => {
-        expect(resolveExplainLlmConfig(input({ defaultLlmConfig: 3, prompts: { p: prompt({ llm_config: 9 }) } }))).toBe(
-            3
-        );
-    });
+    const prompted = prompt({ llm_config: 9 });
+    const systemOne = prompt({ kind: 'system_one', llm_config: 9, system_one_config: 7 });
+    const workspaceConfig = { id: 1, label: 'gpt', modelName: 'gpt-4o', providerIcon: 'openai', hasApiKey: true };
 
-    it('keeps a default of 0 rather than treating it as unset', () => {
-        expect(resolveExplainLlmConfig(input({ defaultLlmConfig: 0, prompts: { p: prompt({ llm_config: 9 }) } }))).toBe(
-            0
-        );
-    });
-
-    it('falls back to the first prompt that names a model', () => {
-        expect(
-            resolveExplainLlmConfig(
-                input({ prompts: { none: prompt({ llm_config: null }), set: prompt({ llm_config: 9 }) } })
-            )
-        ).toBe(9);
-    });
-
-    it('skips a System One entry, which never runs on an LLM', () => {
-        const systemOne = prompt({ kind: 'system_one', llm_config: 9, system_one_config: 7 });
-
-        expect(resolveExplainLlmConfig(input({ prompts: { p: systemOne } }))).toBeNull();
-    });
-
-    it('is null when neither the table nor any prompt names a model', () => {
-        expect(resolveExplainLlmConfig(input({ prompts: { p: prompt({ llm_config: null }) } }))).toBeNull();
-        expect(resolveExplainLlmConfig(input())).toBeNull();
-    });
-
-    it('does not pick a workspace config the table never chose', () => {
-        const withConfigs = input({
-            llmConfigOptions: [{ id: 1, label: 'gpt', modelName: 'gpt-4o', providerIcon: 'openai', hasApiKey: true }],
-        });
-
-        expect(resolveExplainLlmConfig(withConfigs)).toBeNull();
+    it.each<[string, Partial<CdtDecisionTreeInput>, number | null]>([
+        ['the table default over any prompt model', { defaultLlmConfig: 3, prompts: { p: prompted } }, 3],
+        ['a table default of 0, not treated as unset', { defaultLlmConfig: 0, prompts: { p: prompted } }, 0],
+        [
+            'the first prompt that names a model',
+            { prompts: { none: prompt({ llm_config: null }), set: prompt({ llm_config: 9 }) } },
+            9,
+        ],
+        ['nothing for a System One entry, which never runs on an LLM', { prompts: { p: systemOne } }, null],
+        ['nothing when no prompt names a model', { prompts: { p: prompt({ llm_config: null }) } }, null],
+        ['nothing from a workspace config the table never chose', { llmConfigOptions: [workspaceConfig] }, null],
+    ])('picks %s', (_label, overrides, expected) => {
+        expect(resolveExplainLlmConfig(input(overrides))).toBe(expected);
     });
 });

@@ -1,3 +1,5 @@
+@use '../../../../../../../styles/validation-message';
+
 :host {
     display: flex;
     flex-direction: column;
@@ -120,6 +122,16 @@
     font-weight: var(--text-body-weight);
     line-height: var(--text-body-line-height);
     color: var(--text-secondary-60);
+}
+
+.config-warning-text {
+    @include validation-message.item;
+    margin: 0;
+    width: calc(100% - 64px);
+    padding: 0.5rem;
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
 }
 
 .code-editor-panel {

@@ -816,3 +816,18 @@ class AutomaticUpdateSkippedError(Exception):
 class PackageAwaitingReviewError(AutomaticUpdateSkippedError):
     """A package of the plugin is waiting for a Superadmin's review: an automatic update never
     replaces it."""
+
+
+class PluginHostNotServedHereError(CustomAPIExeption):
+    """The plugin's host does not reach this deployment (`PluginHostVerifier`)."""
+
+    status_code = 503
+    default_detail = "The plugin's host is served by another server, not this EpicStaff."
+    default_code = "plugin_host_not_served_here"
+
+    def __init__(self, host: str):
+        super().__init__(
+            detail=(
+                f"{host} is served by another server, not this EpicStaff: check DNS for that name."
+            )
+        )

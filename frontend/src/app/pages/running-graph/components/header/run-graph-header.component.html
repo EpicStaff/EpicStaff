@@ -83,7 +83,15 @@
                     @if (triggerDisplay.icon) {
                         <i [class]="triggerDisplay.icon"></i>
                     }
-                    <span>{{ triggerDisplay.label }}</span>
+                    @if (startedByLink; as startedBy) {
+                        <a
+                            class="trigger-link"
+                            [routerLink]="startedBy.route"
+                            >{{ startedBy.text }}</a
+                        >
+                    } @else {
+                        <span>{{ triggerDisplay.label }}</span>
+                    }
                 </span>
             </span>
         </div>

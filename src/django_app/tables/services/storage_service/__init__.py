@@ -24,9 +24,29 @@ def get_storage_manager() -> "StorageManager":  # noqa: F821
     return _storage_manager
 
 
+def get_storage_backend(
+    organization_prefix: str = "org_1/", *, fail_fast: bool = False
+) -> AbstractStorageBackend:
+    """Return the S3-compatible storage backend scoped to the given organization prefix.
+
+    Args:
+        fail_fast: Return a backend whose calls make one short attempt with no retries,
+            for a caller that must not stall on a storage outage. Such a backend is built
+            for each call and not cached: its only caller, the organization delete, uses a
+            prefix that belongs to no organization afterwards, so a cached entry would
+            hold two boto3 clients for the life of the process and never be used again.
+    """
+    if fail_fast:
+        return _build_storage_backend(organization_prefix, fail_fast=True)
+    return _cached_storage_backend(organization_prefix)
+
+
 @functools.cache
-def get_storage_backend(organization_prefix: str = "org_1/") -> AbstractStorageBackend:
-    """Return the S3-compatible storage backend scoped to the given organization prefix."""
+def _cached_storage_backend(organization_prefix: str) -> AbstractStorageBackend:
+    return _build_storage_backend(organization_prefix, fail_fast=False)
+
+
+def _build_storage_backend(organization_prefix: str, *, fail_fast: bool) -> AbstractStorageBackend:
     return S3StorageBackend(
         endpoint_url=settings.STORAGE_ENDPOINT or None,
         access_key=settings.STORAGE_ACCESS_KEY,
@@ -34,4 +54,5 @@ def get_storage_backend(organization_prefix: str = "org_1/") -> AbstractStorageB
         bucket_name=settings.STORAGE_BUCKET_NAME,
         organization_prefix=organization_prefix,
         part_size=settings.UPLOAD_PART_SIZE,
+        fail_fast=fail_fast,
     )

@@ -1,11 +1,22 @@
 from typing import Any
 
+from ai_models.models import EmbeddingConfig
 from django.db import transaction
 from loguru import logger
 from src.shared.models import UserAction
 from src.shared.models.knowledge_new import ChunkingConfig
 from tables.constants.knowledge_constants import (
+    DOCUMENT_CONTENT_CHANGED_REASON,
     FILE_TYPE_SPECIFIC_STRATEGIES,
+    MAX_CHUNK_OVERLAP,
+    MAX_CHUNK_REGEX_LENGTH,
+    MAX_CHUNK_SIZE,
+    MAX_HEADERS_LEVEL,
+    MAX_ROWS_IN_CHUNK,
+    MIN_CHUNK_OVERLAP,
+    MIN_CHUNK_SIZE,
+    MIN_HEADERS_LEVEL,
+    MIN_ROWS_IN_CHUNK,
     UNIVERSAL_STRATEGIES,
 )
 from tables.exceptions import (
@@ -15,7 +26,6 @@ from tables.exceptions import (
     InvalidChunkParametersException,
     NaiveRagNotFoundException,
 )
-from tables.models.embedding_models import EmbeddingConfig
 from tables.models.knowledge_models import (
     BaseRagType,
     DocumentMetadata,
@@ -24,11 +34,15 @@ from tables.models.knowledge_models import (
     NaiveRagPreviewChunk,
     SourceCollection,
 )
+from tables.services.knowledge_services.chunking_rules import chunk_size_and_overlap_errors
 from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
 )
 from user_audit.recorder import record_user_action
+
+# The fields of a document config that decide how its document is chunked.
+CHUNKING_SETTING_FIELDS = ("chunk_strategy", "chunk_size", "chunk_overlap", "additional_params")
 
 
 class NaiveRagService:
@@ -216,6 +230,135 @@ class NaiveRagService:
 
         return rag
 
+    @staticmethod
+    def validate_additional_params(additional_params: Any) -> None:
+        """Check the per-strategy chunker parameters inside `additional_params`.
+
+        The `csv` and `character` sub-objects are checked whenever present, whichever
+        strategy is selected, because stored params can carry keys of other strategies.
+        Absent keys are allowed: the chunkers apply their own defaults.
+
+        Raises:
+            InvalidChunkParametersException: One error item per invalid parameter.
+        """
+        errors: list[dict[str, Any]] = []
+
+        def add_error(field: str, value: Any, reason: str) -> None:
+            errors.append({"field": f"additional_params.{field}", "value": value, "reason": reason})
+
+        def is_integer(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool)
+
+        if not isinstance(additional_params, dict):
+            raise InvalidChunkParametersException(
+                errors=[
+                    {
+                        "field": "additional_params",
+                        "value": additional_params,
+                        "reason": "'additional_params' must be an object",
+                    }
+                ],
+            )
+
+        if "csv" in additional_params:
+            csv_params = additional_params["csv"]
+            if not isinstance(csv_params, dict):
+                add_error("csv", csv_params, "'csv' must be an object")
+            else:
+                if "rows_in_chunk" in csv_params:
+                    rows_in_chunk = csv_params["rows_in_chunk"]
+                    if not is_integer(rows_in_chunk) or not (
+                        MIN_ROWS_IN_CHUNK <= rows_in_chunk <= MAX_ROWS_IN_CHUNK
+                    ):
+                        add_error(
+                            "csv.rows_in_chunk",
+                            rows_in_chunk,
+                            f"'rows_in_chunk' must be an integer between {MIN_ROWS_IN_CHUNK}"
+                            f" and {MAX_ROWS_IN_CHUNK}",
+                        )
+                if "headers_level" in csv_params:
+                    headers_level = csv_params["headers_level"]
+                    if not is_integer(headers_level) or not (
+                        MIN_HEADERS_LEVEL <= headers_level <= MAX_HEADERS_LEVEL
+                    ):
+                        add_error(
+                            "csv.headers_level",
+                            headers_level,
+                            f"'headers_level' must be an integer between {MIN_HEADERS_LEVEL}"
+                            f" and {MAX_HEADERS_LEVEL}",
+                        )
+
+        if "character" in additional_params:
+            character_params = additional_params["character"]
+            if not isinstance(character_params, dict):
+                add_error("character", character_params, "'character' must be an object")
+            else:
+                regex = character_params.get("regex")
+                if regex is not None and not isinstance(regex, str):
+                    add_error("character.regex", regex, "'regex' must be a string")
+                elif regex is not None and len(regex) > MAX_CHUNK_REGEX_LENGTH:
+                    add_error(
+                        "character.regex",
+                        regex,
+                        f"'regex' must be at most {MAX_CHUNK_REGEX_LENGTH} characters long",
+                    )
+
+        if errors:
+            raise InvalidChunkParametersException(errors=errors)
+
+    @classmethod
+    def validate_chunking_settings(
+        cls,
+        *,
+        chunk_strategy: str,
+        chunk_size: int,
+        chunk_overlap: int,
+        additional_params: Any,
+        file_type: str,
+    ) -> None:
+        """Check one document's complete chunking settings against every chunking rule.
+
+        The single rule set for naive document configs: the config update, bulk update,
+        index estimate, chunk preview and collection import all call it with the values
+        that would be stored, so none of them can accept what another refuses.
+
+        Args:
+            chunk_strategy: Must be allowed for `file_type`.
+            chunk_size: Within MIN_CHUNK_SIZE..MAX_CHUNK_SIZE.
+            chunk_overlap: Within MIN_CHUNK_OVERLAP..MAX_CHUNK_OVERLAP and at most
+                `chunking_rules.max_chunk_overlap(chunk_size)`.
+            additional_params: Checked by `validate_additional_params`.
+            file_type: The document's file type.
+
+        Raises:
+            InvalidChunkParametersException: One error item per broken rule.
+        """
+        errors = chunk_size_and_overlap_errors(
+            chunk_size,
+            chunk_overlap,
+            size_bounds=(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE),
+            overlap_bounds=(MIN_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP),
+        )
+
+        if not cls.is_strategy_allowed_for_file_type(chunk_strategy, file_type):
+            allowed = cls.get_allowed_strategies_for_file_type(file_type)
+            errors.append(
+                {
+                    "field": "chunk_strategy",
+                    "value": chunk_strategy,
+                    "reason": f"chunk_strategy '{chunk_strategy}' is not valid"
+                    f" for file type '{file_type}'. Allowed: {', '.join(sorted(allowed))}",
+                }
+            )
+
+        try:
+            cls.validate_additional_params(additional_params)
+        except InvalidChunkParametersException as error:
+            errors += error.errors
+
+        if errors:
+            raise InvalidChunkParametersException(errors=errors)
+
     @classmethod
     def _update_document_config(
         cls,
@@ -224,34 +367,12 @@ class NaiveRagService:
         *,
         commit: bool = True,
     ) -> tuple[NaiveRagDocumentConfig, set[str]]:
-        chunk_size = data.get("chunk_size", config.chunk_size)
-        chunk_overlap = data.get("chunk_overlap", config.chunk_overlap)
-        if chunk_overlap >= chunk_size:
-            reason = "'chunk_overlap' must be less than 'chunk_size'"
-            raise InvalidChunkParametersException(
-                errors=[{"field": "chunk_overlap", "value": chunk_overlap, "reason": reason}],
-            )
-
-        chunk_strategy = data.get("chunk_strategy", "")
-        is_allowed_strategy = cls.is_strategy_allowed_for_file_type(
-            chunk_strategy, config.document.file_type
-        )
-        if chunk_strategy and not is_allowed_strategy:
-            allowed = cls.get_allowed_strategies_for_file_type(config.document.file_type)
-            reason = (
-                f"chunk_strategy '{chunk_strategy}' is not valid"
-                f" for file type '{config.document.file_type}."
-                f" Allowed: {', '.join(sorted(allowed))}"
-            )
-            raise InvalidChunkParametersException(
-                errors=[
-                    {
-                        "field": "chunk_strategy",
-                        "value": chunk_strategy,
-                        "reason": reason,
-                    }
-                ],
-            )
+        # A field sent as None is not changed, so the stored value is the one to check.
+        merged = {
+            field: getattr(config, field) if data.get(field) is None else data[field]
+            for field in CHUNKING_SETTING_FIELDS
+        }
+        cls.validate_chunking_settings(**merged, file_type=config.document.file_type)
 
         updated_fields = set()
         for field, value in data.items():
@@ -574,8 +695,8 @@ class NaiveRagService:
     ) -> dict[int, ChunkingConfig]:
         """Merge unsaved chunking settings into the stored configs without saving anything.
 
-        Applies the same rules as the bulk update: overlap must stay below size across
-        the merged values, and the strategy must suit the document's file type.
+        Applies the same rules as the bulk update (`validate_chunking_settings`) to the
+        stored values merged with the overrides.
 
         Args:
             naive_rag_id: NaiveRag the configs must belong to. The caller has already
@@ -610,16 +731,6 @@ class NaiveRagService:
             config_id = item["document_config_id"]
             fields = {key: value for key, value in item.items() if key != "document_config_id"}
             try:
-                if not isinstance(fields.get("additional_params", {}), dict):
-                    raise InvalidChunkParametersException(
-                        errors=[
-                            {
-                                "field": "additional_params",
-                                "value": fields["additional_params"],
-                                "reason": "'additional_params' must be an object",
-                            }
-                        ],
-                    )
                 cls._update_document_config(configs[config_id], fields, commit=False)
             except InvalidChunkParametersException as error:
                 errors += [{"document_config_id": config_id, **entry} for entry in error.errors]
@@ -634,6 +745,85 @@ class NaiveRagService:
                 extra=config.additional_params or {},
             )
             for config_id, config in configs.items()
+        }
+
+    @staticmethod
+    def mark_documents_content_changed(document_ids: list[int]) -> None:
+        """Outdate the indexed configs of documents whose content changed, and drop their previews.
+
+        A config whose document holds again the content it was indexed from is no longer
+        outdated by the change, and is up to date again when nothing else outdated it.
+        Configs never indexed keep their status: the next run indexes them anyway. The
+        previews go for every config of these documents, because the indexer reuses a
+        stored preview while the chunking settings are unchanged and would embed the
+        old text.
+        """
+        configs = NaiveRagDocumentConfig.objects.filter(document_id__in=document_ids)
+        NaiveRagPreviewChunk.objects.filter(naive_rag_document_config__in=configs).delete()
+
+        code, detail = DOCUMENT_CONTENT_CHANGED_REASON
+        status = NaiveRagDocumentConfig.NaiveRagDocumentStatus
+        affected_rag_ids = set()
+        for config in configs.filter(status__in=[status.COMPLETED, status.OUTDATED]).select_related(
+            "document__document_content"
+        ):
+            if _holds_indexed_content(config.document, config.indexed_content_hash):
+                if code not in config.outdated_reasons:
+                    continue
+                config.outdated_reasons.pop(code)
+                if not config.outdated_reasons:
+                    config.status = status.COMPLETED
+            else:
+                config.status = status.OUTDATED
+                config.add_outdated_reason(code, detail)
+            config.save(update_fields=["status", "outdated_reasons"])
+            affected_rag_ids.add(config.naive_rag_id)
+
+        for rag in NaiveRag.objects.filter(naive_rag_id__in=affected_rag_ids):
+            still_changed = any(
+                code in reasons
+                for reasons in rag.naive_rag_configs.values_list("outdated_reasons", flat=True)
+            )
+            if still_changed:
+                rag.add_outdated_reason(code, detail)
+            else:
+                rag.outdated_reasons.pop(code, None)
+            rag.update_rag_status()
+            rag.save(update_fields=["outdated_reasons", "rag_status"])
+
+    @staticmethod
+    def lock_rags_of_documents(document_ids: list[int]) -> None:
+        """Lock the naive RAGs that index these documents until the transaction ends.
+
+        knowledge_new claims a run's documents under the same row lock, so once this
+        returns a run has either recorded its documents in `indexing_document_config_ids`
+        or waits for this transaction to finish.
+        """
+        rag_ids = NaiveRagDocumentConfig.objects.filter(document_id__in=document_ids).values(
+            "naive_rag_id"
+        )
+        list(
+            NaiveRag.objects.select_for_update()
+            .filter(pk__in=rag_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+    @staticmethod
+    def indexing_collection_names(document_ids: list[int]) -> set[str]:
+        """Return the names of the collections whose naive RAG is indexing one of these documents now.
+
+        A document counts from the moment a run takes it, not only while it is being
+        processed: the run reads each file later, one by one.
+        """
+        configs = NaiveRagDocumentConfig.objects.filter(
+            document_id__in=document_ids
+        ).select_related("naive_rag__base_rag_type__source_collection")
+        return {
+            config.naive_rag.base_rag_type.source_collection.collection_name
+            for config in configs
+            if config.status == NaiveRagDocumentConfig.NaiveRagDocumentStatus.PROCESSING
+            or config.naive_rag_document_id in config.naive_rag.indexing_document_config_ids
         }
 
     @staticmethod
@@ -843,3 +1033,13 @@ class NaiveRagService:
         chunks_by_id = {c.preview_chunk_id: c for c in chunks}
 
         return [chunks_by_id[i] for i in unique_ids if i in chunks_by_id]
+
+
+def _holds_indexed_content(document, indexed_content_hash: str | None) -> bool:
+    """Whether `document` holds the content an index recorded it was built from."""
+    content = document.document_content
+    return (
+        indexed_content_hash is not None
+        and content is not None
+        and content.content_hash == indexed_content_hash
+    )

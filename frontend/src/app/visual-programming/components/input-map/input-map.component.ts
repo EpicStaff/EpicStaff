@@ -752,7 +752,7 @@ export class InputMapComponent implements OnInit, OnChanges {
             return 'Loading variables...';
         }
         if (!this.pythonNodeId) {
-            return 'Save the graph first to enable this feature';
+            return 'Save the flow first to enable this feature';
         }
         if (!this.hasSuccessfulSession()) {
             return 'Fill out the Input list and complete a successful session to access Input Variables (available after entering the first test values).';
@@ -770,7 +770,7 @@ export class InputMapComponent implements OnInit, OnChanges {
             return blocker;
         }
         if (!this.pythonNodeId) {
-            return 'Click Save in the top panel to save the graph before running a test';
+            return 'Click Save in the top panel to save the flow before running a test';
         }
         if (!this.canRunTest()) {
             return 'Fill out all test input variables before running the test';

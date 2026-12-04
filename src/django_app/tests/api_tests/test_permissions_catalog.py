@@ -39,7 +39,9 @@ def test_catalog_invariants_the_role_editor_relies_on(catalog):
             "group": "admin", "label": "API Keys", "applicable_actions": ["read", "delete"], "platform_actions": [],
             "recommended_with": {"delete": [{"resource_type": "api_keys", "action": "read"}], "read": []},
         }),
-        ("secrets", {"label": "Secrets", "applicable_actions": ["create", "read", "delete", "use"]}),
+        ("secrets", {
+            "label": "Secrets", "applicable_actions": ["create", "read", "update", "delete", "use"],
+        }),
     ],
 )
 def test_catalog_entries(catalog, code, expected):

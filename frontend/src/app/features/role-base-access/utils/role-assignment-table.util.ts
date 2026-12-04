@@ -1,10 +1,11 @@
 import { SelectItem, TableRow } from '@shared/components';
 import { GetRoleResponse } from '@shared/models';
+import { roleDisplayName } from '@shared/utils';
 
 /** Pure helpers shared by the selectable "row + role" tables (organization members, user's organizations). */
 
 export function roleToSelectItem(role: GetRoleResponse): SelectItem<number> {
-    return { name: role.name, value: role.id };
+    return { name: roleDisplayName(role.name), value: role.id };
 }
 
 /** Returns `rows` with `role` set to `roleId` on the rows whose `id` is in `rowIds`. */
