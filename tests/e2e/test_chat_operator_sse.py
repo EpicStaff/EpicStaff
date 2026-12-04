@@ -26,7 +26,8 @@ from helpers.chat import (
 )
 from helpers.polling import poll
 
-pytestmark = pytest.mark.chat
+# Every test skips unless the stack runs the chat service, also those that need no other chat fixture.
+pytestmark = [pytest.mark.chat, pytest.mark.usefixtures("chat_enabled")]
 
 
 def test_inbox_stream_reports_a_visitor_message_and_the_close(

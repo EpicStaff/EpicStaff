@@ -28,7 +28,7 @@ from helpers.chat import (
 from helpers.flows import CreatedFlow
 from helpers.polling import poll
 
-pytestmark = [pytest.mark.chat, pytest.mark.ui]
+pytestmark = [pytest.mark.chat, pytest.mark.ui, pytest.mark.usefixtures("chat_enabled")]
 
 # Taking over and replying are two requests behind clicks; short, but longer than expect's default on a loaded host.
 ACTION_TIMEOUT_MILLISECONDS = 15_000

@@ -161,7 +161,6 @@ def test_list_mode_refuses_a_range_covering_every_address_and_an_empty_list(supe
             "/api/webhook-triggers/",
             json={
                 "path": f"e2e-hook-refused-{uuid.uuid4().hex[:8]}",
-                "provider_type": "direct",
                 "source_mode": "list",
                 "allowed_source_cidrs": entries,
             },

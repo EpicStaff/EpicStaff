@@ -4,7 +4,7 @@ nginx -> webhook service -> Django -> a run, as Telegram's own call would travel
 test posts it from the host. The pieces:
 
 - `WEBHOOK_PUBLIC_BASE_URL` in `e2e.env` is a public-looking https address, so Django accepts a
-  Telegram trigger on the direct provider (it judges the address by its text only).
+  Telegram trigger (it judges the address by its text only).
 - The trigger has `telegram` auth: the webhook service compares the secret token Telegram sends in
   `X-Telegram-Bot-Api-Secret-Token` with the trigger's secret (letters, digits, `_` and `-`).
 - The node's bot token is a fake. Saving the flow tries to register the webhook at

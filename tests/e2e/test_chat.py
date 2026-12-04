@@ -25,7 +25,8 @@ from helpers.chat import (
 )
 from helpers.polling import poll
 
-pytestmark = pytest.mark.chat
+# Every test skips unless the stack runs the chat service, also those that need no other chat fixture.
+pytestmark = [pytest.mark.chat, pytest.mark.usefixtures("chat_enabled")]
 
 
 def test_desk_answers_a_visitor_through_its_flow(visitor_client: ApiClient, desk: Desk) -> None:

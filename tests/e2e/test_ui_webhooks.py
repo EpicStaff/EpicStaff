@@ -4,7 +4,7 @@ The trigger and its flow are made through the API (`fixtures/webhooks.py`). In t
 node shows the trigger as online with a copyable URL, and "Run with test payload" runs the
 flow without going through the webhook service (the session is flagged as a test run).
 
-On the settings page a user with the webhook permissions creates a direct trigger (path, secret),
+On the settings page a user with the webhook permissions creates a trigger (path, secret),
 finds its card with the URL, changes its path, takes it offline and deletes it; every step is
 confirmed on the server through `/api/webhook-triggers/`. The page's own toasts are not waited for.
 """
@@ -114,8 +114,6 @@ def test_webhook_trigger_is_created_edited_taken_offline_and_deleted_from_settin
     page.goto("/settings/webhook-triggers")
     page.get_by_test_id("webhooks-create-button").locator("button").click()
     dialog.get_by_test_id("webhook-trigger-field-path-input").locator("input").fill(path)
-    dialog.get_by_test_id("webhook-trigger-field-provider-select").get_by_test_id("select-trigger").click()
-    select_option(page, "Direct").click()
     dialog.get_by_test_id("webhook-trigger-field-auth-kind-select").get_by_test_id("select-trigger").click()
     select_option(page, "Webhook Node").click()
     dialog.get_by_test_id("webhook-trigger-field-auth-secret-select").get_by_test_id("select-trigger").click()
@@ -128,7 +126,6 @@ def test_webhook_trigger_is_created_edited_taken_offline_and_deleted_from_settin
         timeout=SAVE_TIMEOUT_SECONDS,
         describe=f"webhook trigger {path} to be created",
     )
-    assert trigger["provider_type"] == "direct"
     assert trigger["is_enabled"] is True
     assert trigger["auth"]["kind"] == "webhook"
     assert trigger["auth"]["secret_id"] == secret["id"]

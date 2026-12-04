@@ -158,7 +158,6 @@ def test_twilio_settings_are_created_read_and_updated(
     assert created["account_sid"] == ACCOUNT_SID
     assert created["auth_token_secret_id"] == token_secret_id
     assert created["phone_number"] is None
-    assert created["webhook_trigger"] is None
 
     path = f"{TWILIO_CHANNELS}{channel['id']}/"
     assert superadmin_client.get(path).json()["account_sid"] == ACCOUNT_SID
@@ -269,18 +268,19 @@ def test_call_to_a_channel_without_an_agent_is_answered_404(anonymous_client: Ap
     assert "no agent assigned" in response.json()["detail"]
 
 
-def test_call_to_a_channel_without_a_webhook_address_is_answered_503(
+def test_unsigned_call_to_a_channel_is_refused(
     user_client: ApiClient, superadmin_client: ApiClient, anonymous_client: ApiClient, token_secret_id: int
 ) -> None:
-    # An agent and a signing token, but no webhook trigger: the service knows no public address
-    # to validate Twilio's signature against, so it refuses instead of answering unsigned.
+    # An agent and a signing token: the service checks Twilio's signature against the channel's
+    # voice address (built from WEBHOOK_PUBLIC_BASE_URL), so a call without one is refused.
     agent = create_realtime_agent(user_client)
     channel = superadmin_client.post(
         CHANNELS, json=channel_body(realtime_agent_definition=agent["agent_definition"]), expect=201
     ).json()
     superadmin_client.post(TWILIO_CHANNELS, json=twilio_body(channel["id"], token_secret_id), expect=201)
     response = anonymous_client.post(f"/voice/{channel['token']}", expect=None)
-    assert response.status_code == 503, response.text
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "Invalid Twilio signature"
 
 
 def test_call_to_a_disabled_channel_is_answered_404(

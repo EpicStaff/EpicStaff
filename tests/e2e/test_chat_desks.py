@@ -19,7 +19,8 @@ from helpers.bootstrap import unique_suffix
 from helpers.chat import OPERATOR_API, PUBLIC_API, VISITOR_ORIGIN, Desk, assert_chat_error, create_desk
 from helpers.flows import CreatedFlow
 
-pytestmark = pytest.mark.chat
+# Every test skips unless the stack runs the chat service, also those that need no other chat fixture.
+pytestmark = [pytest.mark.chat, pytest.mark.usefixtures("chat_enabled")]
 
 BINDINGS = f"{OPERATOR_API}/bindings"
 UNKNOWN_GRAPH_ID = 2_000_000_000
