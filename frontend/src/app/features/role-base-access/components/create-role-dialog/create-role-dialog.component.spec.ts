@@ -1,9 +1,21 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { ActionCode, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
+import {
+    ActionCode,
+    CatalogResourceType,
+    CatalogResponse,
+    EntityKind,
+    GetRoleResponse,
+    ResourceCode,
+    RoleAccessChangeSummary,
+    RoleEntityPermissionRow,
+    RoleFileEntityPermissionRow,
+} from '@shared/models';
 import {
     ROLE_PERMISSION_EXTENSIONS,
     RolePermissionExtension,
@@ -16,6 +28,7 @@ import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { RolesService } from '../../services/admin/roles.service';
@@ -113,7 +126,13 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
     let rolesService: {
         createRole: Mock<() => Observable<GetRoleResponse>>;
-        updateRole: Mock<(id: number) => Observable<GetRoleResponse>>;
+        updateRole: Mock<
+            (
+                id: number,
+                dto: unknown,
+                options?: { dryRun: true }
+            ) => Observable<GetRoleResponse | RoleAccessChangeSummary>
+        >;
     };
     let extension: ReturnType<typeof createExtension>;
     let toast: { success: Mock; error: Mock };
@@ -122,6 +141,10 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         TestBed.configureTestingModule({
             imports: [CreateRoleDialogComponent],
             providers: [
+                // The role's items load from the API; these tests leave those requests unanswered.
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
                 { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: Dialog, useValue: { open: vi.fn() } },
@@ -187,7 +210,10 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
         rolesService = {
             createRole: vi.fn(() => of(role())),
-            updateRole: vi.fn((id: number) => of(role({ id }))),
+            // A dry run answers with no summary lines, so a save goes through without asking.
+            updateRole: vi.fn((id: number, _dto: unknown, options?: { dryRun: true }) =>
+                options?.dryRun ? of({ changed: true, summary: [] }) : of(role({ id }))
+            ),
         };
         extension = createExtension();
         toast = { success: vi.fn(), error: vi.fn() };
@@ -219,12 +245,12 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(false);
         expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
         const tooltips = fixture.debugElement
-            .queryAll(By.css(`[data-resource-code="${WEATHER_ROW.code}"] .action-cell`))
+            .queryAll(By.css(`[data-resource-code="${WEATHER_ROW.code}"] .action-cell:not(.auto-grant-cell)`))
             .map((cell) => cell.injector.get(MatTooltip).message);
         expect(tooltips).toEqual(['Open Weather.', '', 'Change places.']);
     });
 
-    it('creates the role first, without the extension cells, then saves the extension rows for the new role', () => {
+    it('creates the role first, without the extension cells, then saves the extension rows and stays on the new role', () => {
         render({ preselectedOrgId: ORG_A.id });
         fixture.componentInstance.form.controls.name.setValue('Forecasters');
         cellBox(WEATHER_ROW.code, 0)!.click();
@@ -242,6 +268,12 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         expect(rolesService.createRole.mock.invocationCallOrder[0]).toBeLessThan(
             extension.saveRole.mock.invocationCallOrder[0]
         );
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(title()).toBe('Edit role in Org A');
+        expect(toast.success).toHaveBeenCalledWith('Role created');
+
+        fixture.componentInstance.onCancel();
+
         expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
     });
 
@@ -299,7 +331,11 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
             clickPrimary();
 
-            expect(rolesService.updateRole).toHaveBeenCalledTimes(1);
+            expect(rolesService.updateRole).toHaveBeenCalledWith(7, {
+                name: 'Forecasters',
+                description: null,
+                permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
+            });
             expect(extension.saveRole).not.toHaveBeenCalled();
             expect(dialogRef.close).toHaveBeenCalledWith({ action: 'updated', role: role() });
         });
@@ -327,29 +363,6 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
             expect(extension.saveRole).not.toHaveBeenCalled();
         });
-    });
-
-    it("preselects a duplicated role's extension cells where the target org has the same rows", () => {
-        render({
-            duplicateSource: {
-                name: 'Forecasters',
-                description: null,
-                permissions: [`${ResourceCode.Flows}:${ActionCode.Read}`],
-                extensionPermissions: ['plugin:weather:read', 'plugin:atlas:read'],
-                orgId: ORG_A.id,
-            },
-        });
-
-        expect(cellBox(WEATHER_ROW.code, 0)!.checked).toBe(true);
-
-        clickPrimary();
-
-        expect(rolesService.createRole).toHaveBeenCalledWith(
-            expect.objectContaining({
-                permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
-            })
-        );
-        expect(extension.saveRole).toHaveBeenCalledWith(7, [{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]);
     });
 
     it('neither asks nor shows an inactive extension', () => {
@@ -392,37 +405,6 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         settle();
 
         expect(headerButton('Create').disabled).toBe(false);
-    });
-
-    it('keeps Duplicate disabled until the extension rows of the role have loaded', () => {
-        const state = new Subject<RolePermissionExtensionRoleState>();
-        extension.roleState.mockReturnValueOnce(state);
-        render({ role: role() });
-
-        expect(headerButton('Duplicate role').disabled).toBe(true);
-
-        state.next(stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]));
-        state.complete();
-        settle();
-
-        expect(headerButton('Duplicate role').disabled).toBe(false);
-    });
-
-    it("says in one line which of the copied role's cells were left out for being outside the ceiling", () => {
-        render({
-            duplicateSource: {
-                name: 'Forecasters',
-                description: null,
-                permissions: [],
-                extensionPermissions: ['plugin:weather:read', 'plugin:weather:update'],
-                orgId: ORG_A.id,
-            },
-        });
-
-        expect(ticked(WEATHER_ROW.code)).toEqual([true, false]);
-        expect(element.querySelector('.permission-notice--warning')?.textContent?.trim()).toBe(
-            "1 Plugins permission of the copied role left out: you can't grant them in this organization."
-        );
     });
 
     describe('required actions', () => {
@@ -494,5 +476,376 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
             expect(extension.saveRole).not.toHaveBeenCalled();
         });
+    });
+});
+
+const ROLES_URL = 'http://api/admin/roles/';
+const ITEMS_URL = `${ROLES_URL}7/entity-permissions/`;
+const FLAT_KINDS: EntityKind[] = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
+
+function catalogType(code: ResourceCode, label: string, actions: ActionCode[]): CatalogResourceType {
+    return {
+        code,
+        label,
+        group: 'workspace',
+        description: '',
+        applicable_actions: actions,
+        platform_actions: [],
+        entity_actions: actions,
+        recommended_with: {
+            [ActionCode.Create]: [],
+            [ActionCode.Read]: [],
+            [ActionCode.Update]: [],
+            [ActionCode.Delete]: [],
+            [ActionCode.Export]: [],
+            [ActionCode.Use]: [],
+            [ActionCode.List]: [],
+        },
+    };
+}
+
+/** Columns View, Edit, Export; flows and files have rules on single items. */
+const RULES_CATALOG: CatalogResponse = {
+    actions: [
+        { code: ActionCode.Read, label: 'View', bit: 1 },
+        { code: ActionCode.Update, label: 'Edit', bit: 4 },
+        { code: ActionCode.Export, label: 'Export', bit: 16 },
+    ],
+    resource_types: [
+        catalogType(ResourceCode.Flows, 'Flows', [ActionCode.Read, ActionCode.Update, ActionCode.Export]),
+        catalogType(ResourceCode.Files, 'Files', [ActionCode.Read, ActionCode.Update]),
+    ],
+};
+
+function flowRow(
+    entityId: number,
+    name: string,
+    source: RoleEntityPermissionRow['source'],
+    actions: ActionCode[]
+): RoleEntityPermissionRow {
+    return {
+        entity_id: entityId,
+        name,
+        source,
+        actions,
+        editable_actions: [ActionCode.Read, ActionCode.Update, ActionCode.Export],
+    };
+}
+
+/** Billing holds Edit by its own rule, Payroll follows the Default Actions (View), Reports holds View by its own. */
+const FLOWS: RoleEntityPermissionRow[] = [
+    flowRow(1, 'Billing', 'own', [ActionCode.Read, ActionCode.Update]),
+    flowRow(2, 'Payroll', 'default_actions', [ActionCode.Read]),
+    flowRow(3, 'Reports', 'own', [ActionCode.Read]),
+];
+
+const HR_FOLDER: RoleFileEntityPermissionRow = {
+    entity_id: 50,
+    name: 'hr',
+    source: 'default_actions',
+    actions: [],
+    editable_actions: [ActionCode.Read, ActionCode.Update],
+    path: 'hr/',
+    item_type: 'folder',
+    inherited_from: null,
+    items_inside_differ: true,
+    own_rules_inside: 1,
+};
+
+describe('CreateRoleDialogComponent rules on single items', () => {
+    let fixture: ComponentFixture<CreateRoleDialogComponent>;
+    let element: HTMLElement;
+    let http: HttpTestingController;
+    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let toast: { success: Mock; error: Mock };
+
+    /** The role holds View on flows by its Default Actions. */
+    const EDITED_ROLE = role();
+
+    function render(data: CreateRoleDialogData): void {
+        TestBed.configureTestingModule({
+            imports: [CreateRoleDialogComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
+                { provide: DialogRef, useValue: dialogRef },
+                { provide: DIALOG_DATA, useValue: data },
+                {
+                    provide: PermissionsService,
+                    useValue: {
+                        catalog: signal(RULES_CATALOG),
+                        loadCatalog: () => of(RULES_CATALOG),
+                        active: signal(null),
+                        isSuperadmin: false,
+                        canInOrg: () => true,
+                        orgsWith: () => [ORG_A],
+                    },
+                },
+                { provide: OrganizationsStorageService, useValue: { getOrganizations: () => of([]) } },
+                { provide: ToastService, useValue: toast },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(CreateRoleDialogComponent);
+        element = fixture.nativeElement as HTMLElement;
+        settle();
+    }
+
+    function settle(): void {
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+    }
+
+    /** Answers the one load of the role's items: every flat kind (flows given), and the files root. */
+    function answerItemLoad(flows: RoleEntityPermissionRow[] = FLOWS, files: RoleFileEntityPermissionRow[] = []): void {
+        for (const kind of FLAT_KINDS) {
+            const request = http.expectOne(
+                (candidate) => candidate.url === ITEMS_URL && candidate.params.get('entity_kind') === kind
+            );
+            expect(request.request.params.get('page_size')).toBe('200');
+            request.flush({ count: 0, next: null, previous: null, results: kind === 'flow' ? flows : [] });
+        }
+        http.expectOne((candidate) => candidate.url === `${ITEMS_URL}files/`).flush({ results: files });
+        settle();
+    }
+
+    function renderEditing(files: RoleFileEntityPermissionRow[] = []): void {
+        render({ role: EDITED_ROLE });
+        answerItemLoad(FLOWS, files);
+    }
+
+    /** View, Edit, Export of a row. */
+    function cellBox(code: string, column: number): HTMLInputElement {
+        return element
+            .querySelectorAll<HTMLElement>(`[data-resource-code="${code}"] .action-cell`)
+            [column].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    function primaryButton(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.header app-button[type="primary"] button')!;
+    }
+
+    function clickPrimary(): void {
+        primaryButton().click();
+        settle();
+    }
+
+    function expectDryRun(): TestRequest {
+        const request = http.expectOne(
+            (candidate) => candidate.url === `${ROLES_URL}7/` && candidate.params.get('dry_run') === 'true'
+        );
+        expect(request.request.method).toBe('PATCH');
+        return request;
+    }
+
+    function expectSave(): TestRequest {
+        return http.expectOne(
+            (candidate) =>
+                candidate.method === 'PATCH' && candidate.url === `${ROLES_URL}7/` && !candidate.params.has('dry_run')
+        );
+    }
+
+    function summaryButton(text: string): HTMLButtonElement | undefined {
+        return Array.from(
+            document.querySelectorAll<HTMLButtonElement>('app-role-permissions-save-summary-dialog button')
+        ).find((button) => button.textContent?.trim() === text);
+    }
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        toast = { success: vi.fn(), error: vi.fn() };
+    });
+
+    afterEach(() => {
+        http.verify();
+        vi.unstubAllGlobals();
+    });
+
+    it('shows per type whether all, some or none of the items hold an action, files by the folders inside', () => {
+        renderEditing([HR_FOLDER]);
+
+        const flowCells = [0, 1, 2].map((column) => cellBox(ResourceCode.Flows, column));
+        expect(flowCells.map((box) => [box.checked, box.indeterminate])).toEqual([
+            [true, false],
+            [false, true],
+            [false, false],
+        ]);
+        expect(cellBox(ResourceCode.Files, 0).indeterminate).toBe(true);
+    });
+
+    it.each([
+        {
+            unticked: 'Edit',
+            column: 1,
+            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
+            changes: [{ entity_kind: 'flow', entity_id: 1, actions: [ActionCode.Read] }],
+        },
+        {
+            unticked: 'View',
+            column: 0,
+            permissions: [],
+            changes: [
+                { entity_kind: 'flow', entity_id: 1, actions: [] },
+                { entity_kind: 'flow', entity_id: 3, actions: [] },
+            ],
+        },
+    ])(
+        'unticking $unticked everywhere also takes it off the items with own rules, and sends only those',
+        ({ column, permissions, changes }) => {
+            renderEditing();
+
+            cellBox(ResourceCode.Flows, column).click();
+            settle();
+            clickPrimary();
+
+            expect(expectDryRun().request.body).toEqual({
+                name: 'Forecasters',
+                description: null,
+                permissions,
+                entity_permission_changes: changes,
+            });
+        }
+    );
+
+    describe('saving', () => {
+        /** Ticks Export for every flow (Default Actions), then saves. */
+        function changeAndSave(): void {
+            renderEditing();
+            cellBox(ResourceCode.Flows, 2).click();
+            settle();
+            clickPrimary();
+        }
+
+        it('shows the dry run summary and saves after the confirm', () => {
+            changeAndSave();
+            expectDryRun().flush({ changed: true, summary: ['Export will be given to 3 flows'] });
+            settle();
+
+            expect(document.querySelector('app-role-permissions-save-summary-dialog li')?.textContent?.trim()).toBe(
+                'Export will be given to 3 flows'
+            );
+            summaryButton('Save')!.click();
+            settle();
+            const save = expectSave();
+            expect(save.request.body.permissions).toEqual([
+                { resource_type: ResourceCode.Flows, actions: [ActionCode.Read, ActionCode.Export] },
+            ]);
+            save.flush(EDITED_ROLE);
+            settle();
+
+            expect(dialogRef.close).toHaveBeenCalledWith({ action: 'updated', role: EDITED_ROLE });
+        });
+
+        it('saves nothing when the summary is cancelled, and lets the admin save again', () => {
+            changeAndSave();
+            expectDryRun().flush({ changed: true, summary: ['Export will be given to 3 flows'] });
+            settle();
+
+            summaryButton('Cancel')!.click();
+            settle();
+
+            expect(dialogRef.close).not.toHaveBeenCalled();
+            expect(primaryButton().disabled).toBe(false);
+        });
+
+        it('saves at once when the summary has no lines', () => {
+            changeAndSave();
+            expectDryRun().flush({ changed: true, summary: [] });
+            settle();
+
+            expect(document.querySelector('app-role-permissions-save-summary-dialog')).toBeNull();
+            expectSave().flush(EDITED_ROLE);
+        });
+
+        it('shows a refusal under the row of the refused items, and the hidden ones above the table', () => {
+            changeAndSave();
+            expectDryRun().flush(
+                {
+                    status_code: 403,
+                    code: 'permission_escalation_denied',
+                    message: 'You cannot grant permissions you do not have in this organization.',
+                    denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
+                    hidden_denied_count: 2,
+                },
+                { status: 403, statusText: 'Forbidden' }
+            );
+            settle();
+
+            expect(element.querySelector('.row-error[role="alert"]')?.textContent).toContain('Flow "Billing"');
+            expect(element.querySelector('.permission-notice--error')?.textContent).toContain("2 items you can't see");
+            expect(toast.error).not.toHaveBeenCalled();
+        });
+
+        it('shows a refused rule on an item under its row, by the item name', () => {
+            changeAndSave();
+            expectDryRun().flush(
+                {
+                    status_code: 400,
+                    code: 'invalid',
+                    message: 'Validation failed',
+                    errors: [
+                        {
+                            field: 'entity_permission_changes',
+                            value: { entity_kind: 'flow', entity_id: 1 },
+                            reason: 'Edit needs View.',
+                        },
+                    ],
+                },
+                { status: 400, statusText: 'Bad Request' }
+            );
+            settle();
+
+            expect(element.querySelector('.row-error[role="alert"]')?.textContent?.trim()).toBe(
+                'Billing: Edit needs View.'
+            );
+        });
+    });
+
+    it("sends the change made in a type's list of items", () => {
+        renderEditing();
+        element
+            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
+            .click();
+        settle();
+        http.expectOne(
+            (candidate) =>
+                candidate.url === ITEMS_URL &&
+                candidate.params.get('entity_kind') === 'flow' &&
+                candidate.params.get('page') === '1'
+        ).flush({ count: 3, next: null, previous: null, results: FLOWS });
+        settle();
+
+        element.querySelector<HTMLInputElement>('input[aria-label="Payroll: Edit"]')!.click();
+        settle();
+        clickPrimary();
+
+        expect(expectDryRun().request.body.entity_permission_changes).toEqual([
+            { entity_kind: 'flow', entity_id: 2, actions: [ActionCode.Read, ActionCode.Update] },
+        ]);
+    });
+
+    it('creates the role with its new-items setting in one request, then edits it with its items loaded', () => {
+        render({ preselectedOrgId: ORG_A.id });
+        fixture.componentInstance.form.controls.name.setValue('Forecasters');
+        element.querySelector<HTMLInputElement>('input[aria-label="Apply Default Actions to new flows"]')!.click();
+        settle();
+
+        clickPrimary();
+        const create = http.expectOne(ROLES_URL);
+        expect(create.request.body).toEqual({
+            org_id: ORG_A.id,
+            name: 'Forecasters',
+            description: null,
+            permissions: [{ resource_type: ResourceCode.Flows, actions: [], auto_grant_new_entities: false }],
+        });
+        create.flush(role({ permissions: [] }));
+        settle();
+
+        expect(element.querySelector('.header .title')?.textContent?.trim()).toBe('Edit role in Org A');
+        answerItemLoad();
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });

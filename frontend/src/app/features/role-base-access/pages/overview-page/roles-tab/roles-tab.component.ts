@@ -27,7 +27,7 @@ import {
     TableRow,
     ViewButtonComponent,
 } from '@shared/components';
-import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
+import { ActionCode, DuplicateRoleResponse, GetRoleResponse, ResourceCode } from '@shared/models';
 import { escapeHtml, roleDisplayName } from '@shared/utils';
 import { combineLatest, debounceTime, EMPTY, finalize, switchMap } from 'rxjs';
 import { catchError, distinctUntilChanged, tap } from 'rxjs/operators';
@@ -235,6 +235,10 @@ export class RolesTabComponent {
         const id = row['id'] as number;
         const role = this.rolesService.customRoles().find((r) => r.id === id);
         if (!role) return;
+        this.openEditor(role);
+    }
+
+    private openEditor(role: GetRoleResponse): void {
         const ref = this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
             width: 'calc(100vw - 2rem)',
             height: 'calc(100vh - 2rem)',
@@ -250,13 +254,16 @@ export class RolesTabComponent {
         const id = row['id'] as number;
         const role = this.rolesService.customRoles().find((r) => r.id === id);
         if (!role) return;
-        const ref = this.dialog.open<'copied' | undefined, CopyRoleDialogData>(CopyRoleDialogComponent, {
+        const ref = this.dialog.open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
             width: '480px',
             disableClose: true,
             data: { source: role },
         });
-        ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-            if (result === 'copied') this.reloadTrigger.update((v) => v + 1);
+        ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((copy) => {
+            if (!copy) return;
+            this.reloadTrigger.update((v) => v + 1);
+            // A copy in the same organization carries the rules on single items: open it to adjust them.
+            if (copy.org_id === role.org_id) this.openEditor(copy);
         });
     }
 

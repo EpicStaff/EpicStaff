@@ -1,4 +1,6 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, CatalogResponse, GetRoleResponse } from '@shared/models';
@@ -8,10 +10,12 @@ import {
     RolePermissionExtensionRoleState,
     RolePermissionExtensionRow,
 } from '@shared/services';
-import { EMPTY, Observable, of, Subject } from 'rxjs';
+import { EMPTY, Observable, of } from 'rxjs';
 import type { Mock } from 'vitest';
 
+import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { RoleInfoDialogComponent } from './role-info-dialog.component';
 
 class ResizeObserverStub {
@@ -95,6 +99,11 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         TestBed.configureTestingModule({
             imports: [RoleInfoDialogComponent],
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
+                // No active organization: a built-in role then shows no items.
+                { provide: ActiveOrgService, useValue: { activeOrgId: signal(null) } },
                 { provide: DialogRef, useValue: { close: vi.fn() } },
                 { provide: DIALOG_DATA, useValue: MEMBER },
                 { provide: Dialog, useValue: { open: vi.fn() } },
@@ -156,23 +165,5 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         expect(weatherBoxes.every((box) => box.checked && box.disabled)).toBe(true);
         expect(pluginsGroup()?.querySelector('.group-count')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 / 2');
         expect(element.querySelector('[data-group-key="plugins"] .resource-row.bulk')).toBeNull();
-    });
-
-    it('keeps Duplicate disabled until the extension rows have loaded', () => {
-        const state = new Subject<RolePermissionExtensionRoleState>();
-        roleState.mockReturnValueOnce(state);
-        render(MEMBER);
-        const duplicate = (): HTMLButtonElement =>
-            Array.from(element.querySelectorAll<HTMLButtonElement>('.header button')).find(
-                (button) => button.textContent?.trim() === 'Duplicate role'
-            )!;
-
-        expect(duplicate().disabled).toBe(true);
-
-        state.next({ rows: [], granted: [], editable: false });
-        state.complete();
-        fixture.detectChanges();
-
-        expect(duplicate().disabled).toBe(false);
     });
 });

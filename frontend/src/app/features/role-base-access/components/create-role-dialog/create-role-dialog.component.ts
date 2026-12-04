@@ -13,44 +13,84 @@ import {
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { notWhitespaceValidator } from '@shared/form-validators';
-import { ActionCode, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
-import { rolePermissionsToSet, setToRolePermissions } from '@shared/utils';
-import { distinctUntilChanged, filter, finalize, map, switchMap } from 'rxjs';
+import {
+    ActionCode,
+    CatalogAction,
+    CatalogResponse,
+    DeniedEntitiesErrorBody,
+    DeniedEntity,
+    DuplicateRoleResponse,
+    EntityKind,
+    EntityPermissionChange,
+    GetRoleResponse,
+    ResourceCode,
+    RolePermission,
+    UpdateRoleRequest,
+} from '@shared/models';
+import { formatDeniedEntitiesMessage, rolePermissionsToSet, setToRolePermissions } from '@shared/utils';
+import { distinctUntilChanged, EMPTY, filter, finalize, map, Observable, of, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
+import { RoleEntityPermissionsApiService } from '../../services/admin/role-entity-permissions-api.service';
 import { RolesService } from '../../services/admin/roles.service';
+import {
+    defaultActionsByResource,
+    entityActionColumns,
+    entityActionStates,
+    FLAT_ENTITY_KINDS_OF_RESOURCE,
+    loadRoleEntityRows,
+    resourceOfEntityKind,
+    RoleEntityRows,
+    withoutActionsOnItems,
+} from '../../utils/role-entity-action-states.util';
+import { CopyRoleDialogComponent, CopyRoleDialogData } from '../copy-role-dialog/copy-role-dialog.component';
 import {
     PermissionExtensionFailure,
     PermissionExtensionRowsService,
 } from '../permissions-table/permission-extension-rows.service';
-import { PermissionMatrixGroup, PermissionMatrixRow } from '../permissions-table/permission-matrix.model';
+import {
+    PermissionMatrixGroup,
+    PermissionMatrixRow,
+    ResourceActionState,
+} from '../permissions-table/permission-matrix.model';
 import { catalogMatrixGroups, matrixRowKeys, permissionKey } from '../permissions-table/permission-matrix.util';
 import { PermissionsTableComponent } from '../permissions-table/permissions-table.component';
-
-/** Snapshot passed to the dialog when opening it in duplicate-mode. */
-export interface DuplicateRoleSource {
-    name: string;
-    description: string | null;
-    permissions: string[];
-    /** Ticked cells of extension rows (e.g. plugins); kept where the target org has the same rows. */
-    extensionPermissions: string[];
-    orgId: number | null;
-}
+import { RoleEntityPermissionsListComponent } from '../role-entity-permissions-list/role-entity-permissions-list.component';
+import { RoleFileEntityPermissionsTreeComponent } from '../role-file-entity-permissions-tree/role-file-entity-permissions-tree.component';
+import {
+    RolePermissionsSaveSummaryDialogComponent,
+    RolePermissionsSaveSummaryDialogData,
+} from '../role-permissions-save-summary-dialog/role-permissions-save-summary-dialog.component';
 
 export interface CreateRoleDialogData {
-    /** Present in edit-mode; absent in create/duplicate-mode. */
+    /** Present in edit-mode; absent in create-mode. */
     role?: GetRoleResponse;
     /** Pre-selected target org when opening in create-mode from a row-level action. */
     preselectedOrgId?: number;
-    /** Present in duplicate-mode; seeds name/description/permissions/org. */
-    duplicateSource?: DuplicateRoleSource;
 }
 
 export type CreateRoleDialogResult = { action: 'created' | 'updated'; role: GetRoleResponse } | undefined;
 
-type DialogMode = 'create' | 'edit' | 'duplicate';
+type DialogMode = 'create' | 'edit';
+
+/** One change of the role's rule on one item, as the per-item list and the files tree emit it. */
+interface RuleChangeEvent {
+    entityKind: EntityKind;
+    entityId: number;
+    actions: ActionCode[] | null;
+    includeInside?: boolean;
+}
+
+/** A 400 field error of the role endpoints. */
+interface RoleFieldError {
+    field: string;
+    value: unknown;
+    reason: string;
+}
+
+const ESCALATION_FALLBACK = "You can't grant permissions you don't have in that organization.";
 
 @Component({
     selector: 'app-create-role-dialog',
@@ -63,6 +103,8 @@ type DialogMode = 'create' | 'edit' | 'duplicate';
         EnterSubmitDirective,
         PermissionsTableComponent,
         ReactiveFormsModule,
+        RoleEntityPermissionsListComponent,
+        RoleFileEntityPermissionsTreeComponent,
         SelectComponent,
         ValidationErrorsComponent,
     ],
@@ -77,35 +119,25 @@ export class CreateRoleDialogComponent implements OnInit {
     private toast = inject(ToastService);
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
+    private readonly entityPermissionsApi = inject(RoleEntityPermissionsApiService);
     /** Rows extensions (e.g. plugins) add to the matrix; saved through them after the role itself. */
     protected readonly extensionRows = inject(PermissionExtensionRowsService);
 
-    /** How the dialog was opened; `mode` may move on from it. */
-    private readonly openedAs: DialogMode = this.dialogData?.role
-        ? 'edit'
-        : this.dialogData?.duplicateSource
-          ? 'duplicate'
-          : 'create';
-
-    /** Switches from create/duplicate to edit when the role was created but its extension rows were not saved. */
-    readonly mode = signal<DialogMode>(this.openedAs);
+    /** Switches from create to edit once the role is created, so its rules on single items can be set. */
+    readonly mode = signal<DialogMode>(this.dialogData?.role ? 'edit' : 'create');
 
     readonly isEditMode = computed(() => this.mode() === 'edit');
-    readonly isDuplicateMode = computed(() => this.mode() === 'duplicate');
 
     /** The role being edited: the one passed in, or the one this dialog created. */
     private readonly editedRole = signal<GetRoleResponse | null>(this.dialogData?.role ?? null);
 
-    /** In edit-mode fixed to the role's org; otherwise user-selectable (seeded from source in duplicate-mode). */
+    /** In edit-mode fixed to the role's org; otherwise user-selectable. */
     readonly targetOrgId = signal<number | null>(
-        this.dialogData?.role?.org_id ??
-            this.dialogData?.duplicateSource?.orgId ??
-            this.dialogData?.preselectedOrgId ??
-            null
+        this.dialogData?.role?.org_id ?? this.dialogData?.preselectedOrgId ?? null
     );
 
     readonly form = new FormGroup({
-        name: new FormControl(this.initialName(), {
+        name: new FormControl(this.dialogData?.role?.name ?? '', {
             nonNullable: true,
             validators: [
                 notWhitespaceValidator(),
@@ -114,27 +146,53 @@ export class CreateRoleDialogComponent implements OnInit {
                 Validators.maxLength(50),
             ],
         }),
-        description: new FormControl<string | null>(
-            this.dialogData?.role?.description ?? this.dialogData?.duplicateSource?.description ?? ''
-        ),
+        description: new FormControl<string | null>(this.dialogData?.role?.description ?? ''),
     });
 
-    /** Ticked catalog permissions; extension cells live in `extensionRows`. */
-    readonly selectedPermissions = signal<Set<string>>(this.initialSelectedPermissions());
+    /** Ticked catalog permissions (the Default Actions); extension cells live in `extensionRows`. */
+    readonly selectedPermissions = signal<Set<string>>(rolePermissionsToSet(this.dialogData?.role?.permissions ?? []));
 
-    private initialName(): string {
-        if (this.dialogData?.role) return this.dialogData.role.name;
-        if (this.dialogData?.duplicateSource) return `${this.dialogData.duplicateSource.name} (Copy)`;
-        return '';
-    }
+    /** "Apply Default Actions to new {items}" as saved, by resource type; a type left out is on. */
+    private readonly savedAutoGrant = signal<ReadonlyMap<string, boolean>>(autoGrantOf(this.dialogData?.role));
 
-    private initialSelectedPermissions(): Set<string> {
-        if (this.dialogData?.role) return rolePermissionsToSet(this.dialogData.role.permissions);
-        if (this.dialogData?.duplicateSource) return new Set(this.dialogData.duplicateSource.permissions);
-        return new Set();
-    }
+    /** "Apply Default Actions to new {items}" as the table shows it, by resource type; a type left out is on. */
+    readonly autoGrantNewEntities = signal<ReadonlyMap<string, boolean>>(this.savedAutoGrant());
+
+    /** What the role holds on the items, loaded once when the dialog edits a role. */
+    private readonly entityRows = signal<RoleEntityRows>(new Map());
+
+    /** Unsaved changes of the role's rules on single items, by `<kind>:<id>`; the last change of an item wins. */
+    private readonly entityChanges = signal<ReadonlyMap<string, EntityPermissionChange>>(new Map());
+
+    readonly pendingEntityChanges = computed<EntityPermissionChange[]>(() => [...this.entityChanges().values()]);
 
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
+
+    /** By cell key: whether all, some or none of the items of a type hold the action, unsaved changes included. */
+    readonly resourceActionStates = computed<ReadonlyMap<string, ResourceActionState>>(() => {
+        const catalog = this.catalog();
+        if (!catalog) return new Map();
+        return entityActionStates(catalog, this.entityRows(), this.pendingEntityChanges(), this.selectedPermissions());
+    });
+
+    /** Whether some items hold an action others lack: ticking it then leaves the narrower rules as they are. */
+    readonly itemsNarrowDefaults = computed(() => [...this.resourceActionStates().values()].includes('some'));
+
+    /** The role the per-item lists show; none before the role is created (they show a hint instead). */
+    protected readonly entityRoleId = computed(() => (this.isEditMode() ? (this.editedRole()?.id ?? null) : null));
+
+    protected readonly entityColumns = computed<ReadonlyMap<string, CatalogAction[]>>(() => {
+        const catalog = this.catalog();
+        return catalog ? entityActionColumns(catalog) : new Map();
+    });
+
+    protected readonly defaultActions = computed(() => defaultActionsByResource(this.selectedPermissions()));
+
+    /** Why the backend refused a row, by row code; shown under the row until the next submit. */
+    readonly rowErrors = signal<ReadonlyMap<string, string>>(new Map());
+
+    /** A refusal of the last save that is about no row of the table. */
+    readonly saveRefusal = signal<string | null>(null);
 
     /** Every group of the matrix: the catalog's, then the extensions'. */
     private readonly matrixGroups = computed<PermissionMatrixGroup[]>(() => {
@@ -174,8 +232,7 @@ export class CreateRoleDialogComponent implements OnInit {
         const counts = leftOut
             .map(({ groupLabel, count }) => `${count} ${groupLabel} permission${count === 1 ? '' : 's'}`)
             .join(', ');
-        const source = this.openedAs === 'duplicate' ? 'of the copied role ' : '';
-        return `${counts} ${source}left out: you can't grant them in this organization.`;
+        return `${counts} left out: you can't grant them in this organization.`;
     });
 
     private readonly formIsValid = toSignal(this.form.statusChanges.pipe(map(() => this.form.valid)), {
@@ -191,13 +248,11 @@ export class CreateRoleDialogComponent implements OnInit {
         return true;
     });
 
-    /** Ceiling set: catalog keys the actor CANNOT grant in the currently-selected target org.
-     *  In duplicate-mode the ceiling is removed — actor can preview & submit any subset;
-     *  the backend enforces escalation and we surface its error via the toast. */
+    /** Ceiling set: catalog keys the actor CANNOT grant in the currently-selected target org. */
     private readonly catalogDisabledPermissions = computed<Set<string>>(() => {
         const catalog = this.catalog();
         const orgId = this.targetOrgId();
-        if (!catalog || orgId === null || this.permissionsService.isSuperadmin || this.isDuplicateMode()) {
+        if (!catalog || orgId === null || this.permissionsService.isSuperadmin) {
             return new Set<string>();
         }
         const disabled = new Set<string>();
@@ -212,7 +267,7 @@ export class CreateRoleDialogComponent implements OnInit {
     });
 
     /** Every cell that cannot be ticked: the catalog ceiling, and extension cells outside what the actor may grant
-     *  (each extension says so for the target org, also in duplicate-mode). */
+     *  (each extension says so for the target org). */
     readonly disabledPermissions = computed<ReadonlySet<string>>(
         () => new Set([...this.catalogDisabledPermissions(), ...this.extensionRows.disabledKeys()])
     );
@@ -222,20 +277,21 @@ export class CreateRoleDialogComponent implements OnInit {
             const orgName = this.editedRole()?.org?.name;
             return orgName ? `Edit role in ${orgName}` : 'Edit role';
         }
-        if (this.isDuplicateMode()) return 'Duplicate role';
         return 'Create role';
     });
 
-    readonly primaryButtonLabel = computed(() => {
-        if (this.isEditMode()) return 'Save';
-        if (this.isDuplicateMode()) return 'Duplicate';
-        return 'Create';
-    });
+    readonly primaryButtonLabel = computed(() => (this.isEditMode() ? 'Save' : 'Create'));
+
+    protected readonly flatEntityKinds = FLAT_ENTITY_KINDS_OF_RESOURCE;
+    protected readonly filesResource: string = ResourceCode.Files;
 
     private readonly targetOrgChanges = toObservable(this.targetOrgId);
 
     /** What the dialog reports on close once the role was saved at least once (also when it closes by Cancel). */
     private result: CreateRoleDialogResult = undefined;
+
+    /** Whether "Role created" was already said (the dialog stays open on the role it created). */
+    private createdAnnounced = false;
 
     /** Whether a Duplicate button should be shown in the header (edit-mode only, and only if the actor
      *  can create roles somewhere). */
@@ -263,9 +319,9 @@ export class CreateRoleDialogComponent implements OnInit {
         const editedRole = this.editedRole();
         if (editedRole) {
             this.extensionRows.loadForRole(editedRole.id);
+            this.loadEntityRows(editedRole.id);
             return;
         }
-        this.extensionRows.seedSelection(this.dialogData?.duplicateSource?.extensionPermissions ?? []);
         this.targetOrgChanges
             .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
             .subscribe((orgId) => this.extensionRows.loadForOrg(orgId));
@@ -291,8 +347,8 @@ export class CreateRoleDialogComponent implements OnInit {
         this.reconcileTargetOrg(opts);
     }
 
-    /** Drops a preselected org that isn't in the creatable set (duplicate-mode source org may be forbidden);
-     *  auto-picks the single option when nothing is selected. */
+    /** Drops a preselected org that isn't in the creatable set; auto-picks the single option when nothing is
+     *  selected. */
     private reconcileTargetOrg(opts: SelectItem<number>[]): void {
         const current = this.targetOrgId();
         if (current !== null && !opts.some((o) => o.value === current)) {
@@ -305,7 +361,6 @@ export class CreateRoleDialogComponent implements OnInit {
 
     onTargetOrgChanged(value: unknown): void {
         this.targetOrgId.set(typeof value === 'number' ? value : null);
-        if (this.isDuplicateMode()) return;
         // If the newly-selected org lowers the ceiling, prune ungrantable keys from selection.
         // (Extension rows are reloaded for the new org and prune their own cells when they land.)
         this.selectedPermissions.update((set) => {
@@ -330,6 +385,7 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     onClearAll(): void {
+        this.clearFromItems(matrixRowKeys(this.matrixRows()));
         this.selectedPermissions.set(new Set());
         this.extensionRows.replaceSelection([]);
     }
@@ -355,6 +411,31 @@ export class CreateRoleDialogComponent implements OnInit {
         this.setCells(event.keys, true);
     }
 
+    onAutoGrantToggle(event: { resourceType: string; value: boolean }): void {
+        this.autoGrantNewEntities.update((values) => new Map(values).set(event.resourceType, event.value));
+    }
+
+    /** Keeps the item's latest change; resetting an item without a saved own rule leaves nothing to send. */
+    onRuleChange(event: RuleChangeEvent): void {
+        const key = `${event.entityKind}:${event.entityId}`;
+        const savedSource = this.entityRows()
+            .get(event.entityKind)
+            ?.find((row) => row.entity_id === event.entityId)?.source;
+        this.entityChanges.update((changes) => {
+            const next = new Map(changes);
+            if (event.actions === null && !event.includeInside && savedSource && savedSource !== 'own') {
+                next.delete(key);
+                return next;
+            }
+            return next.set(key, {
+                entity_kind: event.entityKind,
+                entity_id: event.entityId,
+                actions: event.actions,
+                ...(event.includeInside ? { include_inside: true } : {}),
+            });
+        });
+    }
+
     onSubmit(): void {
         if (!this.canSubmit()) {
             this.form.markAllAsTouched();
@@ -362,19 +443,25 @@ export class CreateRoleDialogComponent implements OnInit {
         }
         const name = this.form.controls.name.value.trim();
         const description = this.form.controls.description.value?.trim() || null;
-        const permissions = setToRolePermissions(this.selectedPermissions());
+        const permissions = this.permissionsPayload();
+        const entityChanges = this.pendingEntityChanges();
+        // Only what changed on single items is sent, never the role's whole list of rules.
+        const changesPayload = entityChanges.length > 0 ? { entity_permission_changes: entityChanges } : {};
         const editedRole = this.editedRole();
 
         this.isSubmitting.set(true);
         this.extensionError.set(null);
+        this.rowErrors.set(new Map());
+        this.saveRefusal.set(null);
 
         const roleSave$ = editedRole
-            ? this.rolesService.updateRole(editedRole.id, { name, description, permissions })
+            ? this.updateAfterSummary(editedRole.id, { name, description, permissions, ...changesPayload })
             : this.rolesService.createRole({
                   org_id: this.targetOrgId()!,
                   name,
                   description,
                   permissions,
+                  ...changesPayload,
               });
 
         roleSave$
@@ -392,6 +479,10 @@ export class CreateRoleDialogComponent implements OnInit {
                         this.onExtensionSaveFailed(role, failures);
                         return;
                     }
+                    if (!editedRole) {
+                        this.onCreated(role);
+                        return;
+                    }
                     this.toast.success(this.successToast());
                     this.dialogRef.close(this.result);
                 },
@@ -401,15 +492,48 @@ export class CreateRoleDialogComponent implements OnInit {
 
     /** By what this dialog did to the role: created it (also when a retry finished the job) or updated it. */
     private successToast(): string {
-        if (this.result?.action !== 'created') return 'Role updated';
-        return this.openedAs === 'duplicate' ? 'Role duplicated' : 'Role created';
+        return this.result?.action === 'created' && !this.createdAnnounced ? 'Role created' : 'Role updated';
+    }
+
+    /** Dry run first: a save that changes access shows its summary and waits for a confirm; Cancel saves nothing. */
+    private updateAfterSummary(roleId: number, changes: UpdateRoleRequest): Observable<GetRoleResponse> {
+        return this.rolesService.updateRole(roleId, changes, { dryRun: true }).pipe(
+            switchMap((preview) => (preview.summary.length > 0 ? this.confirmSummary(preview.summary) : of(true))),
+            switchMap((confirmed) => (confirmed ? this.rolesService.updateRole(roleId, changes) : EMPTY))
+        );
+    }
+
+    private confirmSummary(lines: string[]): Observable<boolean> {
+        return this.dialog
+            .open<boolean, RolePermissionsSaveSummaryDialogData>(RolePermissionsSaveSummaryDialogComponent, {
+                width: '480px',
+                ariaLabel: 'Save changes to the role?',
+                data: { lines },
+            })
+            .closed.pipe(map((confirmed) => confirmed === true));
+    }
+
+    /** The role is created: stay open on it, so its rules on single items can be set. */
+    private onCreated(role: GetRoleResponse): void {
+        this.toast.success('Role created');
+        this.createdAnnounced = true;
+        this.switchToEditing(role);
+    }
+
+    private switchToEditing(role: GetRoleResponse): void {
+        this.editedRole.set(role);
+        this.mode.set('edit');
+        this.savedAutoGrant.set(autoGrantOf(role));
+        this.autoGrantNewEntities.set(this.savedAutoGrant());
+        this.entityChanges.set(new Map());
+        this.loadEntityRows(role.id);
     }
 
     /** The role is saved, its extension rows are not: stay open on the saved role so Save can try them again. */
     private onExtensionSaveFailed(role: GetRoleResponse, failures: PermissionExtensionFailure[]): void {
         const wasCreated = !this.isEditMode();
-        this.editedRole.set(role);
-        this.mode.set('edit');
+        if (wasCreated) this.switchToEditing(role);
+        else this.editedRole.set(role);
         const groups = failures.map((failure) => failure.groupLabel).join(', ');
         const reasons = failures.map((failure) => failure.message).join(' ');
         this.extensionError.set(
@@ -418,23 +542,27 @@ export class CreateRoleDialogComponent implements OnInit {
         );
     }
 
-    /** Opens a new instance of this dialog in duplicate-mode, seeded with the currently-displayed state. */
+    /** Copies the saved role in the backend (with its rules on single items within the organization), then opens
+     *  the editor on a copy made in the same organization. */
     onDuplicate(): void {
-        // The copy carries the extension cells, so it waits for them.
-        if (!this.canDuplicate() || this.extensionRows.isLoading()) return;
-        const source: DuplicateRoleSource = {
-            name: this.form.controls.name.value,
-            description: this.form.controls.description.value || null,
-            permissions: Array.from(this.selectedPermissions()),
-            extensionPermissions: Array.from(this.extensionRows.selected()),
-            orgId: this.targetOrgId(),
-        };
-        this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: { duplicateSource: source },
-        });
+        const source = this.editedRole();
+        if (!this.canDuplicate() || !source) return;
+        this.dialog
+            .open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
+                width: '480px',
+                disableClose: true,
+                data: { source },
+            })
+            .closed.pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((copy) => {
+                if (!copy || copy.org_id !== source.org_id) return;
+                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
+                    width: 'calc(100vw - 2rem)',
+                    height: 'calc(100vh - 2rem)',
+                    disableClose: true,
+                    data: { role: copy },
+                });
+            });
     }
 
     private handleError(err: HttpErrorResponse): void {
@@ -444,26 +572,85 @@ export class CreateRoleDialogComponent implements OnInit {
             return;
         }
         if (code === 'permission_escalation_denied') {
-            this.toast.error("You can't grant permissions you don't have in that organization.");
+            this.showEscalationRefusal(err.error);
             return;
         }
         if (code === 'invalid' && Array.isArray(err.error?.errors)) {
-            for (const e of err.error.errors) {
-                const control = this.form.get(e.field);
-                if (!control) continue;
-                control.setErrors({ server: [e.reason] });
-            }
+            this.showFieldErrors(err.error.errors);
             return;
         }
         this.toast.error(err.error?.message ?? 'Failed to save role');
+    }
+
+    /** The refused items under their rows; a refusal about no item, or about items the admin can't see, on top. */
+    private showEscalationRefusal(body: Partial<DeniedEntitiesErrorBody> | null): void {
+        const denied = Array.isArray(body?.denied_entities) ? body.denied_entities : [];
+        const byResource = new Map<string, DeniedEntity[]>();
+        for (const entity of denied) {
+            const resourceCode = resourceOfEntityKind(entity.entity_type);
+            byResource.set(resourceCode, [...(byResource.get(resourceCode) ?? []), entity]);
+        }
+        this.rowErrors.set(
+            new Map(
+                Array.from(byResource, ([resourceCode, entities]) => [
+                    resourceCode,
+                    formatDeniedEntitiesMessage(
+                        { ...body, denied_entities: entities, hidden_denied_count: 0 },
+                        ESCALATION_FALLBACK
+                    ),
+                ])
+            )
+        );
+        if (denied.length === 0 || (body?.hidden_denied_count ?? 0) > 0) {
+            this.saveRefusal.set(formatDeniedEntitiesMessage({ ...body, denied_entities: [] }, ESCALATION_FALLBACK));
+        }
+    }
+
+    /** Name and description errors under their fields; Default Actions, new-items and item errors under their rows. */
+    private showFieldErrors(errors: RoleFieldError[]): void {
+        const byResource = new Map<string, string[]>();
+        const unplaced: string[] = [];
+        for (const error of errors) {
+            const control = this.form.get(error.field);
+            if (control) {
+                control.setErrors({ server: [error.reason] });
+                continue;
+            }
+            const placed = this.rowOfFieldError(error);
+            if (!placed) {
+                unplaced.push(error.reason);
+                continue;
+            }
+            byResource.set(placed.resourceCode, [...(byResource.get(placed.resourceCode) ?? []), placed.text]);
+        }
+        this.rowErrors.set(new Map(Array.from(byResource, ([resourceCode, texts]) => [resourceCode, texts.join(' ')])));
+        if (unplaced.length > 0) this.saveRefusal.set(unplaced.join(' '));
+    }
+
+    private rowOfFieldError(error: RoleFieldError): { resourceCode: string; text: string } | null {
+        const value = error.value;
+        if (typeof value !== 'object' || value === null) return null;
+        if ('resource_type' in value && typeof value.resource_type === 'string') {
+            return { resourceCode: value.resource_type, text: error.reason };
+        }
+        if ('entity_kind' in value && 'entity_id' in value) {
+            const kind = value.entity_kind as EntityKind;
+            const name = this.entityRows()
+                .get(kind)
+                ?.find((row) => row.entity_id === value.entity_id)?.name;
+            return { resourceCode: resourceOfEntityKind(kind), text: `${name ?? 'An item'}: ${error.reason}` };
+        }
+        return null;
     }
 
     onCancel(): void {
         this.dialogRef.close(this.result);
     }
 
-    /** Ticks or clears cells, skipping disabled ones; extension cells go to their extension, the rest to the catalog. */
+    /** Ticks or clears cells, skipping disabled ones; extension cells go to their extension, the rest to the catalog.
+     *  Clearing takes the actions off single items too (removing is always allowed, so disabled cells included). */
     private setCells(keys: readonly string[], select: boolean): void {
+        if (!select) this.clearFromItems(keys);
         const disabled = this.disabledPermissions();
         const grantable = keys.filter((key) => !disabled.has(key));
         const extensionKeys = grantable.filter((key) => this.extensionRows.owns(key));
@@ -480,7 +667,64 @@ export class CreateRoleDialogComponent implements OnInit {
         });
     }
 
+    /** Takes the cells' actions off every loaded item that holds them by its own rule. Items not loaded (what folders
+     *  hold) are checked by the save: a rule left with an action but no View is refused there. */
+    private clearFromItems(keys: readonly string[]): void {
+        const actionsByResource = new Map<string, ActionCode[]>();
+        for (const key of keys) {
+            // Extension row codes contain `:` themselves; the action is always the last part.
+            const separator = key.lastIndexOf(':');
+            const resourceCode = key.slice(0, separator);
+            const action = key.slice(separator + 1) as ActionCode;
+            actionsByResource.set(resourceCode, [...(actionsByResource.get(resourceCode) ?? []), action]);
+        }
+        for (const [resourceCode, actions] of actionsByResource) {
+            for (const change of withoutActionsOnItems(
+                this.entityRows(),
+                this.pendingEntityChanges(),
+                resourceCode,
+                actions
+            )) {
+                this.onRuleChange({
+                    entityKind: change.entity_kind,
+                    entityId: change.entity_id,
+                    actions: change.actions,
+                });
+            }
+        }
+    }
+
+    private loadEntityRows(roleId: number): void {
+        loadRoleEntityRows(this.entityPermissionsApi, roleId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((rows) => this.entityRows.set(rows));
+    }
+
+    /** The Default Actions, with the new-items setting of each type whose setting the admin changed. */
+    private permissionsPayload(): RolePermission[] {
+        const entries = setToRolePermissions(this.selectedPermissions());
+        const saved = this.savedAutoGrant();
+        for (const [resourceType, value] of this.autoGrantNewEntities()) {
+            if (value === (saved.get(resourceType) ?? true)) continue;
+            const entry = entries.find((candidate) => candidate.resource_type === resourceType);
+            if (entry) entry.auto_grant_new_entities = value;
+            else entries.push({ resource_type: resourceType, actions: [], auto_grant_new_entities: value });
+        }
+        return entries;
+    }
+
     private groupRows(groupKey: string): PermissionMatrixRow[] {
         return this.matrixGroups().find((group) => group.key === groupKey)?.rows ?? [];
     }
+}
+
+/** The role's saved "Apply Default Actions to new {items}" values, by resource type. */
+function autoGrantOf(role: GetRoleResponse | undefined): ReadonlyMap<string, boolean> {
+    return new Map(
+        (role?.permissions ?? []).flatMap((entry) =>
+            entry.auto_grant_new_entities === undefined
+                ? []
+                : [[entry.resource_type, entry.auto_grant_new_entities] as const]
+        )
+    );
 }

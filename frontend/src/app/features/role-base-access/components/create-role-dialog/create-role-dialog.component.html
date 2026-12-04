@@ -10,7 +10,7 @@
                 <app-button
                     leftIcon="copy"
                     type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
+                    tooltip="Copies the role as saved"
                     (click)="onDuplicate()"
                 >
                     Duplicate role
@@ -83,6 +83,14 @@
                 {{ notice }}
             </p>
         }
+        @if (saveRefusal(); as refusal) {
+            <p
+                class="permission-notice permission-notice--error"
+                role="alert"
+            >
+                {{ refusal }}
+            </p>
+        }
         @if (leftOutNotice(); as notice) {
             <p
                 class="permission-notice permission-notice--warning"
@@ -91,12 +99,21 @@
                 {{ notice }}
             </p>
         }
+        @if (itemsNarrowDefaults()) {
+            <p class="rule-hint">
+                Ticking an action adds it to the Default Actions; items with their own rules keep those rules.
+            </p>
+        }
         @if (catalog(); as cat) {
             <app-permissions-table
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [disabledPermissions]="disabledPermissions()"
+                [resourceActionStates]="resourceActionStates()"
+                [autoGrantNewEntities]="autoGrantNewEntities()"
+                [rowErrors]="rowErrors()"
+                [rowExpansion]="ruleExpansion"
                 (permissionToggle)="onPermissionToggle($event)"
                 (resourceToggle)="onResourceToggle($event)"
                 (groupToggle)="onGroupToggle($event)"
@@ -104,7 +121,33 @@
                 (selectAllClick)="onSelectAll()"
                 (clearAllClick)="onClearAll()"
                 (enableRecommendedForResource)="onEnableRecommendedForResource($event)"
+                (autoGrantToggle)="onAutoGrantToggle($event)"
             />
         }
     </div>
 </div>
+
+<!-- What an expanded row shows: the role's rules on single items of its type. -->
+<ng-template
+    #ruleExpansion
+    let-row
+>
+    @if (row.code === filesResource) {
+        <app-role-file-entity-permissions-tree
+            [roleId]="entityRoleId()"
+            [actions]="entityColumns().get(row.code)!"
+            [defaultActions]="defaultActions().get(row.code)!"
+            [pendingChanges]="pendingEntityChanges()"
+            (ruleChange)="onRuleChange($event)"
+        />
+    } @else if (flatEntityKinds.get(row.code); as kinds) {
+        <app-role-entity-permissions-list
+            [roleId]="entityRoleId()"
+            [entityKinds]="kinds"
+            [actions]="entityColumns().get(row.code)!"
+            [defaultActions]="defaultActions().get(row.code)!"
+            [pendingChanges]="pendingEntityChanges()"
+            (ruleChange)="onRuleChange($event)"
+        />
+    }
+</ng-template>

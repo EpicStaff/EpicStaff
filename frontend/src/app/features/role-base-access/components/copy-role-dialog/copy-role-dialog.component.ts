@@ -15,8 +15,9 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
-import { filter, finalize, switchMap } from 'rxjs';
+import { ActionCode, DuplicateRoleResponse, GetRoleResponse, ResourceCode } from '@shared/models';
+import { formatDeniedEntitiesMessage } from '@shared/utils';
+import { filter, finalize } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -45,7 +46,7 @@ export interface CopyRoleDialogData {
     ],
 })
 export class CopyRoleDialogComponent {
-    private dialogRef = inject<DialogRef<'copied' | undefined>>(DialogRef);
+    private dialogRef = inject<DialogRef<DuplicateRoleResponse>>(DialogRef);
     private data = inject<CopyRoleDialogData>(DIALOG_DATA);
     private permissionsService = inject(PermissionsService);
     private rolesService = inject(RolesService);
@@ -67,6 +68,12 @@ export class CopyRoleDialogComponent {
     readonly isSubmitting = signal(false);
 
     readonly canSubmit = computed(() => !this.isSubmitting() && this.targetOrgId() !== null);
+
+    /** A copy into another organization gets the Default Actions only; a built-in role has no rules on items. */
+    readonly rulesStayBehind = computed(() => {
+        const orgId = this.targetOrgId();
+        return !this.source.is_built_in && orgId !== null && orgId !== this.source.org_id;
+    });
 
     constructor() {
         this.loadCreatableOrgs();
@@ -126,25 +133,22 @@ export class CopyRoleDialogComponent {
         const orgId = this.targetOrgId()!;
 
         this.isSubmitting.set(true);
-        // Fetch the fresh source (in case anything changed since the list load) then create.
+        // The backend copies the role as stored, with the rules on items it may copy (also ones the admin can't see).
         this.rolesService
-            .getRoleById(this.source.id)
+            .duplicateRole(this.source.id, { name, description: this.source.description, org_id: orgId })
             .pipe(
-                switchMap((src) =>
-                    this.rolesService.createRole({
-                        org_id: orgId,
-                        name,
-                        description: src.description,
-                        permissions: src.permissions,
-                    })
-                ),
                 finalize(() => this.isSubmitting.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
-                next: () => {
-                    this.toast.success('Role duplicated');
-                    this.dialogRef.close('copied');
+                next: (copy) => {
+                    const rulesLeft = !copy.entity_permissions_copied && !this.source.is_built_in;
+                    this.toast.success(
+                        rulesLeft
+                            ? 'Role duplicated. Per-item rules were not copied to another organization.'
+                            : 'Role duplicated'
+                    );
+                    this.dialogRef.close(copy);
                 },
                 error: (err: HttpErrorResponse) => this.handleError(err),
             });
@@ -154,7 +158,10 @@ export class CopyRoleDialogComponent {
         const code: string | undefined = err.error?.code;
         if (code === 'permission_escalation_denied') {
             this.toast.error(
-                "You can't duplicate this role — it grants permissions you don't have in the target organization."
+                formatDeniedEntitiesMessage(
+                    err.error,
+                    "You can't duplicate this role — it grants permissions you don't have in the target organization."
+                )
             );
             return;
         }
