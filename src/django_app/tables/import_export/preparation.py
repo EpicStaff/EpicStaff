@@ -13,6 +13,7 @@ from tables.import_export.constants import (
     MAX_BORROWED_SURFACE_COPIES,
     MAX_BORROWED_SURFACE_COPY_BYTES,
 )
+from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.serializers.agent_definition import AgentDefinitionImportSerializer
 from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
@@ -101,7 +102,16 @@ _NESTED_OBJECT_LIST_FIELDS = (
 _FREE_FORM_OBJECT_FIELDS = ("parameters", "connection", "args_schema", "headers", "extra_headers")
 _TEXT_FIELDS = ("node_name", "libraries")
 # Used as dictionary keys while converting, so an object or list there would fail.
-_REFERENCE_FIELDS = ("id", "model", "prompt_id", "prompt_key", "data_type")
+# The carried default config is held to the same rule by choice: resolving it would
+# not fail, but an export only ever writes an id there, so anything else is refused.
+_REFERENCE_FIELDS = (
+    "id",
+    "model",
+    "prompt_id",
+    "prompt_key",
+    "data_type",
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+)
 # A 400 lists this many shape errors at most; its body is stored on a TransferJob too.
 _MAX_SHAPE_ERRORS = 20
 

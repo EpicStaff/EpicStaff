@@ -211,6 +211,8 @@ Reuses the partial-export pipeline (`GraphPartialExportService`), so the file is
 
 The archive's file name is prefixed `CDT_` (e.g. `CDT_my_node_2026-06-11.zip`).
 
+A node on "Use Default Config" (`use_default_llm_config`) is exported with the flow organization's current CDT default as a dependency, named by `source_default_llm_config`; the same holds for a node in a full flow export or a copy-paste. On import the node keeps the flag when the target organization has a CDT default, and otherwise takes the carried config as its own `default_llm_config` with the flag off. A carried config that nothing in the resolved file uses is dropped before the import, so it is not created and needs no `llm_configs:CREATE`. A file without that key keeps the flag, and the node runs without a Default LLM until the organization sets a default. See *"Use Default Config" across organizations* in the [import/export doc](../import_export/IMPORT_EXPORT_SYSTEM_DOCUMENTATION.md#organization-scoping).
+
 ### CSV (`export_format=csv`)
 
 Produced by `export_condition_groups_csv()` in `tables/import_export/tabular/classification_decision_table.py`. The archive holds it as `CDT_<node name>_<date>.csv`. This is a **read-only, human-readable report** — it flattens the node's rules into a spreadsheet and **cannot be re-imported**. Use it for review, sharing, or auditing decision logic outside the app.

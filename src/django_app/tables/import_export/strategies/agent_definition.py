@@ -9,6 +9,10 @@ from django.db.models import Q
 from rbac.authorship import record_last_edits, resolve_author
 
 from tables.import_export.constants import MAX_REUSE_CANDIDATES, OWNED_SURFACE_ENTRIES_KEY
+from tables.import_export.default_model_choices import (
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+    source_default_llm_config_id,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.schemas import ImportSettings
@@ -159,8 +163,26 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
 
         return deps
 
+    def extract_org_scoped_dependencies(self, instance: AgentDefinition, org_id: int) -> dict:
+        deps = self.extract_dependencies_from_instance(instance)
+        carried_id = source_default_llm_config_id(instance, org_id=instance.org_id)
+        if carried_id is not None:
+            deps[EntityType.LLM_CONFIG] = list({*deps[EntityType.LLM_CONFIG], carried_id})
+        return deps
+
     def export_entity(self, instance: AgentDefinition) -> dict:
         return self.serializer_class(instance).data
+
+    def export_entity_org_scoped(self, instance: AgentDefinition, org_id: int) -> dict:
+        """Export the agent with the default config it runs on, for another organization.
+
+        See `tables.import_export.default_model_choices`.
+        """
+        data = self.export_entity(instance)
+        carried_id = source_default_llm_config_id(instance, org_id=instance.org_id)
+        if carried_id is not None:
+            data[SOURCE_DEFAULT_LLM_CONFIG_KEY] = carried_id
+        return data
 
     def import_entity(
         self,
