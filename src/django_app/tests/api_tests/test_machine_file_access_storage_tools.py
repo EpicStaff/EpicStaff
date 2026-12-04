@@ -286,6 +286,41 @@ def test_restoring_a_surface_that_brings_a_storage_tool_back_to_a_node_needs_its
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("restorer, refused", [("builder", True), ("keeper", False)])
+def test_restoring_a_surface_with_a_storage_tool_counts_a_node_in_the_bin_listing_it(
+    restorer, refused, request, acme, hr_folder, csv_parser
+):
+    flow = Graph.objects.create(name="Office flow", org=acme)
+    node = TaskNode.objects.create(graph=flow, node_name="Office assistant")
+    office_tools = Surface.objects.create(org=acme, name="Office tools")
+    SurfacePythonTool.objects.create(surface=office_tools, python_tool=csv_parser, mode=ALLOW)
+    node.surface_list.set([office_tools])
+    move_to_recycle_bin(flow, None)
+    move_to_recycle_bin(office_tools, None)
+    RestoreService.restore(Graph.all_objects.get(pk=flow.pk))
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=hr_folder,
+        can_view=ALLOW,
+    )
+    # The flow goes back to the bin: its restore is not file-checked, so the node would
+    # come back running the parser with "hr/" if the surface's restore skipped it now.
+    move_to_recycle_bin(flow, None)
+
+    response = client_of(request.getfixturevalue(restorer), acme).post(
+        reverse("surface-restore", args=[office_tools.pk])
+    )
+
+    if refused:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["hidden_denied_count"] == 1
+        assert not Surface.objects.filter(pk=office_tools.pk).exists()
+    else:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert Surface.objects.filter(pk=office_tools.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("restorer, refused", [("builder", True), ("keeper", False)])
 def test_restoring_a_version_that_allows_a_storage_tool_on_a_node_needs_its_file_actions(
     restorer, refused, request, hr_assistant, csv_parser
 ):

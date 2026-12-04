@@ -186,15 +186,21 @@ def _storage_tools_by_surface(
     return tools
 
 
-def _storage_tools_by_node(model: type[Model], node_ids: Iterable[int]) -> dict[int, set[int]]:
-    """The tools using storage the own surface of each of these task or agent nodes allows, by node id, in one query."""
+def _storage_tools_by_node(
+    model: type[Model], node_ids: Iterable[int], *, include_binned: bool = False
+) -> dict[int, set[int]]:
+    """The tools using storage the own surface of each of these task or agent nodes allows, by node id, in one query.
+
+    Args:
+        include_binned: Also the connections of nodes in the recycle bin.
+    """
     _, node_path = _INLINE_SURFACE_ROWS[model]
+    connections = _INLINE_TOOL_CONNECTIONS[model]
+    manager = connections.all_objects if include_binned else connections.objects
     tools: dict[int, set[int]] = {}
-    for node_id, tool_id in (
-        _INLINE_TOOL_CONNECTIONS[model]
-        .objects.filter(**{f"{node_path}__in": set(node_ids)}, **_RUNS_WITH_FILES)
-        .values_list(node_path, "python_tool_id")
-    ):
+    for node_id, tool_id in manager.filter(
+        **{f"{node_path}__in": set(node_ids)}, **_RUNS_WITH_FILES
+    ).values_list(node_path, "python_tool_id"):
         tools.setdefault(node_id, set()).add(tool_id)
     return tools
 

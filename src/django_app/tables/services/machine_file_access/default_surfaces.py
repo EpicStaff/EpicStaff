@@ -8,8 +8,8 @@ on its own: its rows need the saver's actions even where another surface of the 
 already allows them. Which surfaces reach it is the realtime service's rule
 (`_surfaces_reaching_realtime`); before and after are both read through it, so a change
 of place is judged as the chat sees it. A recycle-bin restore of a surface or an agent is
-judged here too: what it gives back to realtime chats and to the live task and agent
-nodes that still list a restored surface.
+judged here too: what it gives back to realtime chats and to the task and agent nodes,
+live or in the bin, that list a restored surface.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -137,9 +137,10 @@ def _assert_restore_may_give_back_file_access(user, org_id: int, root: Model) ->
     its chat now against those reaching it after the restore, as a save of its default
     surfaces is (`_judged_change`: a tool using storage the restore newly allows there
     makes every row after new; each surface the chat gets back is judged on its own as
-    well). So is each live task or agent node that lists a surface of the batch: binning
-    a surface keeps the links of nodes already in the bin, and restoring their flow
-    brings such a node back still listing the binned surface. The bin resource's hook
+    well). So is each task or agent node that lists a surface of the batch, live or in
+    the bin: binning a surface keeps the links of nodes already in the bin, and
+    restoring their flow, which is not file-checked, brings such a node back still
+    listing the surface. The bin resource's hook
     (`BinResource`); all or nothing.
 
     Restoring a python tool needs no such check: binning it deletes its connections to
@@ -228,11 +229,14 @@ def _restore_changes(
 def _node_changes_of_restore(
     surface_ids: Iterable[int], restored: _SurfaceContent
 ) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
-    """The changes of each live task or agent node listing one of these binned surfaces.
+    """The changes of each task or agent node listing one of these binned surfaces.
 
-    A node's rows are those of the surfaces in its `surface_list` and of its own surface.
-    Now, a binned surface gives nothing; after, the restored surfaces give theirs. Three
-    queries per node model, two for the live surfaces the nodes list.
+    Nodes in the recycle bin count, with their binned own-surface rows and tools, as
+    `tool_lock._node_machines` counts them: restoring their flow brings them back
+    still listing the surface, unchecked. A node's rows are those of the surfaces in its
+    `surface_list` and of its own surface. Now, a binned surface gives nothing; after,
+    the restored surfaces give theirs. Three queries per node model, two for the live
+    surfaces the nodes list.
     """
     surface_ids = set(surface_ids)
     if not surface_ids:
@@ -241,17 +245,17 @@ def _node_changes_of_restore(
     inline_rows_by_node: dict[tuple[type[Model], int], list[FileAccessRow]] = {}
     inline_tools_by_node: dict[tuple[type[Model], int], set[int]] = {}
     for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
-        listing = model.objects.filter(surface_list__in=surface_ids).values("pk")
-        for node_id, surface_id in model.objects.filter(pk__in=listing).values_list(
+        listing = model.all_objects.filter(surface_list__in=surface_ids).values("pk")
+        for node_id, surface_id in model.all_objects.filter(pk__in=listing).values_list(
             "pk", "surface_list"
         ):
             surface_ids_by_node.setdefault((model, node_id), set()).add(surface_id)
-        for node_id, *row in item_model.objects.filter(**{f"{node_path}__in": listing}).values_list(
-            node_path, *_ROW_COLUMNS
-        ):
+        for node_id, *row in item_model.all_objects.filter(
+            **{f"{node_path}__in": listing}
+        ).values_list(node_path, *_ROW_COLUMNS):
             inline_rows_by_node.setdefault((model, node_id), []).append(tuple(row))
         node_ids = [node_id for node_model, node_id in surface_ids_by_node if node_model is model]
-        for node_id, tools in _storage_tools_by_node(model, node_ids).items():
+        for node_id, tools in _storage_tools_by_node(model, node_ids, include_binned=True).items():
             inline_tools_by_node[(model, node_id)] = tools
     live = _SurfaceContent.of({pk for ids in surface_ids_by_node.values() for pk in ids})
     return [
