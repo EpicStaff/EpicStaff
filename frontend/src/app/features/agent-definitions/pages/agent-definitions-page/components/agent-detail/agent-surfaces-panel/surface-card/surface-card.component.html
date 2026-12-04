@@ -381,7 +381,7 @@
                     </app-select-dropdown>
                 }
 
-                @if (selectedTools().length > 0) {
+                @if (selectedTools().length > 0 || hiddenTools().length > 0) {
                     <div class="res-table">
                         <div class="res-table__head res-table__head--access">
                             <span class="res-table__col-resource">Resource</span>
@@ -397,7 +397,7 @@
                             </span>
                             <span class="res-table__col-access">Access</span>
                             <span class="res-table__col-action">
-                                @if (!readOnly()) {
+                                @if (!readOnly() && selectedTools().length > 0) {
                                     <button
                                         type="button"
                                         class="res-table__clear"
@@ -504,6 +504,40 @@
                                 />
                             }
                         }
+                        @for (tool of hiddenTools(); track tool.value) {
+                            <div class="res-row">
+                                <span class="res-row__main">
+                                    <span class="res-row__name">{{ tool.name }}</span>
+                                </span>
+                                <span class="res-row__connections"></span>
+                                <span class="res-row__access">
+                                    <button
+                                        type="button"
+                                        class="perm-cell"
+                                        [class.perm-cell--allow]="toolMode(tool.value) === 'allow'"
+                                        [class.perm-cell--deny]="toolMode(tool.value) === 'deny'"
+                                        [attr.aria-label]="tool.name + ': ' + toolMode(tool.value)"
+                                        [disabled]="true"
+                                    >
+                                        @if (toolMode(tool.value) === 'allow') {
+                                            <app-svg-icon
+                                                icon="checkbox-tick"
+                                                size="16px"
+                                            />
+                                        } @else {
+                                            <app-svg-icon
+                                                icon="x-tight"
+                                                size="8px"
+                                            />
+                                        }
+                                    </button>
+                                </span>
+                                <ng-container
+                                    [ngTemplateOutlet]="hiddenReferenceLock"
+                                    [ngTemplateOutletContext]="{ $implicit: 'tool' }"
+                                />
+                            </div>
+                        }
                     </div>
                 }
             }
@@ -560,12 +594,12 @@
                     </app-select-dropdown>
                 }
 
-                @if (selectedCollections().length > 0) {
+                @if (selectedCollections().length > 0 || hiddenCollections().length > 0) {
                     <div class="res-table">
                         <div class="res-table__head">
                             <span class="res-table__col-resource">Resource</span>
                             <span class="res-table__col-action">
-                                @if (!readOnly()) {
+                                @if (!readOnly() && selectedCollections().length > 0) {
                                     <button
                                         type="button"
                                         class="res-table__clear"
@@ -612,6 +646,21 @@
                                 }
                             </div>
                         }
+                        @for (col of hiddenCollections(); track col.value) {
+                            <div class="res-row res-row--simple">
+                                <span
+                                    class="res-row__name"
+                                    appTooltipOnOverflow
+                                    [matTooltip]="col.name"
+                                    matTooltipPosition="above"
+                                    >{{ col.name }}</span
+                                >
+                                <ng-container
+                                    [ngTemplateOutlet]="hiddenReferenceLock"
+                                    [ngTemplateOutletContext]="{ $implicit: 'knowledge collection' }"
+                                />
+                            </div>
+                        }
                     </div>
                 }
 
@@ -645,3 +694,20 @@
         </div>
     }
 </div>
+
+<ng-template
+    #hiddenReferenceLock
+    let-kind
+>
+    <span
+        class="res-row__lock"
+        role="img"
+        [attr.aria-label]="hiddenReferenceLabel(kind)"
+        [matTooltip]="hiddenReferenceLabel(kind)"
+    >
+        <app-svg-icon
+            icon="lock"
+            size="14px"
+        />
+    </span>
+</ng-template>

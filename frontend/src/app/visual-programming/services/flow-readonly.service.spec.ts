@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
@@ -195,24 +196,27 @@ describe('FlowReadOnlyService', () => {
     });
 
     describe('Python code that reads secrets', () => {
-        it.each([
-            { secretActions: [ActionCode.Use], secretIds: [7], locked: false },
-            { secretActions: [ActionCode.Read], secretIds: [7], locked: true },
-            { secretActions: [], secretIds: [7, 8], locked: true },
-            { secretActions: [], secretIds: [], locked: false },
-        ])(
-            'is locked for Secrets actions $secretActions and secret ids $secretIds: $locked',
-            ({ secretActions, secretIds, locked }) => {
-                TestBed.configureTestingModule({
-                    providers: [provideHttpClient(), { provide: FLOW_EDITOR_PREVIEW, useValue: false }],
-                });
-                grantPermissions({
-                    [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
-                    [ResourceCode.Secrets]: secretActions,
-                });
+        const USABLE_SECRET_IDS = new Set([7]);
 
-                expect(TestBed.inject(FlowReadOnlyService).isSecretCodeLocked(secretIds)).toBe(locked);
-            }
-        );
+        it.each([
+            { secretIds: [7], locked: false },
+            { secretIds: [7, 8], locked: true },
+            { secretIds: [8], locked: true },
+            { secretIds: [], locked: false },
+        ])('is locked for secret ids $secretIds when only secret 7 may be used: $locked', ({ secretIds, locked }) => {
+            TestBed.configureTestingModule({
+                providers: [
+                    provideHttpClient(),
+                    { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                    {
+                        provide: SecretsStorageService,
+                        useValue: { canUseSecret: (secretId: number) => USABLE_SECRET_IDS.has(secretId) },
+                    },
+                ],
+            });
+            grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
+
+            expect(TestBed.inject(FlowReadOnlyService).isSecretCodeLocked(secretIds)).toBe(locked);
+        });
     });
 });

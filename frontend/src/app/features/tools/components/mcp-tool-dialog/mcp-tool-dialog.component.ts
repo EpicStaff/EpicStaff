@@ -79,6 +79,12 @@ export class McpToolDialogComponent implements OnInit {
         { name: 'No secret', value: null },
         ...this.secretsStorageService.selectItems(this.pickedSecretIds()),
     ]);
+    /** The saved auth secret the user can't see, by name: the backend keeps it while sent back null. */
+    public readonly hiddenAuthSecret = computed(() => {
+        const tool = this.data?.selectedTool;
+        const name = tool?.auth_secret_id === null ? tool.reference_names?.auth_secret_id : null;
+        return name ? { name, kind: 'secret' } : null;
+    });
 
     form!: FormGroup;
     public selectedTool?: GetMcpToolRequest;

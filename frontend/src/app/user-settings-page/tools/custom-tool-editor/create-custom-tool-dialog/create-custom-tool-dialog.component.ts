@@ -266,8 +266,8 @@ export class CreateCustomToolDialogComponent {
     /** Decided on the saved tool: the backend checks the secrets its code reads now, not the ones picked here. */
     protected readonly isSecretCodeLocked = computed(() =>
         isSecretCodeLocked(
-            toSecretIds(this.selectedTool()?.python_code?.secrets),
-            this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use)
+            (this.selectedTool()?.python_code?.secrets ?? []).map((secret) => secret.id),
+            (secretId) => this.secretsStorageService.canUseSecret(secretId)
         )
     );
     /** The code, its venv and the tool's variables (the values the code runs with) share one lock. */
@@ -277,9 +277,13 @@ export class CreateCustomToolDialogComponent {
     );
     public readonly selectedSecretIds = signal<number[]>(toSecretIds(this.selectedTool()?.python_code?.secrets));
     private readonly selectedSecretNames = signal<string[]>(toSecretNames(this.selectedTool()?.python_code?.secrets));
+    /** Secrets the code reads that the user can't see: named only, and kept by the backend whatever is saved. */
+    private readonly hiddenSecretNames = (this.selectedTool()?.python_code?.secrets ?? [])
+        .filter((secret) => secret.id === null)
+        .map((secret) => secret.name);
     public readonly secretNames = computed(() =>
         this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
+            ? [...this.secretsStorageService.namesForIds(this.selectedSecretIds()), ...this.hiddenSecretNames]
             : this.selectedSecretNames()
     );
 
@@ -360,6 +364,12 @@ export class CreateCustomToolDialogComponent {
     private monacoJsonEditor: MonacoEditor.IStandaloneCodeEditor | null = null;
 
     constructor() {
+        // The code lock is judged on each secret's own Use, so the secrets must be known.
+        this.secretsStorageService
+            .getSecrets()
+            .pipe(takeUntilDestroyed())
+            .subscribe({ error: () => {} });
+
         effect(() => {
             const active = this.activeEditor();
             if (active === ActiveEditor.Json) {

@@ -165,6 +165,12 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     /** Text shown in readonly mode when no value is selected. */
     readonlyEmptyPlaceholder = input<string>('—');
     /**
+     * The saved item the user can't see, by name: its id reads as null and the backend keeps it while null is
+     * sent back. Shown with a lock while nothing else is picked; `kind` names the item in the lock's tooltip
+     * ("You don't have access to this secret"). Picking an option replaces it; it is never offered.
+     */
+    hiddenValue = input<{ name: string; kind: string } | null>(null);
+    /**
      * Id of an external element that names the select (e.g. a column header). The trigger is then
      * labelled by that element and by its own text, so the selected value is still announced.
      */
@@ -248,9 +254,21 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         return this.items().some((i) => i.name.toLowerCase() === term);
     });
 
+    /** `hiddenValue` while it is what the field holds: the value is still null. */
+    protected readonly shownHiddenValue = computed(() => {
+        const value = this.selectedValue();
+        return value === null || value === undefined ? this.hiddenValue() : null;
+    });
+    protected readonly hiddenValueTooltip = computed(() => {
+        const hidden = this.shownHiddenValue();
+        return hidden ? `You don't have access to this ${hidden.kind}` : '';
+    });
+
     protected readonly displayText = computed<string>(() => {
         const item = this.selectedItem();
         if (item) return item.name;
+        const hidden = this.shownHiddenValue();
+        if (hidden) return hidden.name;
         const value = this.selectedValue();
         if (this.allowCustomValue() && typeof value === 'string' && value.length) return value;
         return this.placeholder();
@@ -267,6 +285,8 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly readonlyDisplayText = computed<string>(() => {
         const item = this.selectedItem();
         if (item) return item.name;
+        const hidden = this.shownHiddenValue();
+        if (hidden) return hidden.name;
         const value = this.selectedValue();
         if (this.allowCustomValue() && typeof value === 'string' && value.length) return value;
         return this.readonlyEmptyPlaceholder();

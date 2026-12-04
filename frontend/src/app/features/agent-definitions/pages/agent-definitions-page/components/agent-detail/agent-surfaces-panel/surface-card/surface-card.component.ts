@@ -451,6 +451,20 @@ export class SurfaceCardComponent {
     readonly selectedTools = computed<SurfaceToolOption[]>(() =>
         this.toolOptions().filter((t) => this.selectedToolKeys().has(this.toolKey(t)))
     );
+    /**
+     * Tools the surface holds that the reader can't see (missing from the loaded lists), by the name the surface
+     * gives: shown locked, never offered, and sent back unchanged.
+     */
+    readonly hiddenTools = computed<HiddenSurfaceReference<string>[]>(() => {
+        const visible = new Set(this.toolOptions().map((tool) => this.toolKey(tool)));
+        const names = referencedToolNames(this.surface());
+        const loaded = { python: this.catalogs.pythonToolsLoaded(), mcp: this.catalogs.mcpToolsLoaded() };
+        return [...this.selectedToolKeys()].flatMap((key) => {
+            const name = names.get(key);
+            const kind = key.startsWith('mcp:') ? 'mcp' : 'python';
+            return !visible.has(key) && loaded[kind] && name ? [{ value: key, name }] : [];
+        });
+    });
     readonly toolPickerLabel = computed<string>(() => {
         const tools = this.selectedTools();
         if (tools.length === 0) return 'Select tools';
@@ -461,6 +475,10 @@ export class SurfaceCardComponent {
         if (allowed === 0) return `${denied} denied`;
         return `${allowed} allowed, ${denied} denied`;
     });
+
+    protected hiddenReferenceLabel(kind: string): string {
+        return `You don't have access to this ${kind}`;
+    }
 
     toolKey(t: SurfaceToolOption): string {
         return `${t.kind}:${t.id}`;
@@ -590,10 +608,22 @@ export class SurfaceCardComponent {
     readonly collectionItems = computed<SelectDropdownListItem<number>[]>(() =>
         this.collectionOptions().map((c) => ({ name: c.name, value: c.id }))
     );
-    readonly selectedCollectionValues = computed<number[]>(() => [...this.selectedCollectionIds()]);
     readonly selectedCollections = computed<SurfaceCollectionOption[]>(() =>
         this.collectionOptions().filter((c) => this.selectedCollectionIds().has(c.id))
     );
+    readonly selectedCollectionValues = computed<number[]>(() => this.selectedCollections().map((c) => c.id));
+    /** Collections the surface holds that the reader can't see, by name: shown locked and sent back unchanged. */
+    readonly hiddenCollections = computed<HiddenSurfaceReference<number>[]>(() => {
+        if (!this.catalogs.collectionsLoaded()) return [];
+        const visible = new Set(this.collectionOptions().map((collection) => collection.id));
+        const names = new Map(
+            (this.surface()?.knowledge ?? []).map((item) => [item.collection, item.reference_names?.collection])
+        );
+        return this.knowledgeItems().flatMap((item) => {
+            const name = names.get(item.collection);
+            return !visible.has(item.collection) && name ? [{ value: item.collection, name }] : [];
+        });
+    });
 
     private lastSurfaceId: number | null | undefined = undefined;
     private lastSaveErrorTick: number | null = null;
@@ -920,8 +950,9 @@ export class SurfaceCardComponent {
 
     clearTools(event: MouseEvent): void {
         event.stopPropagation();
-        this.confirmClearBundle('tools', this.selectedToolKeys().size, () => {
-            this.applyToolKeys(new Set());
+        this.confirmClearBundle('tools', this.selectedTools().length, () => {
+            // Tools the reader can't see stay: they are not the reader's to remove.
+            this.applyToolKeys(new Set(this.hiddenTools().map((tool) => tool.value)));
             this.emitToolsChange();
         });
     }
@@ -1018,7 +1049,8 @@ export class SurfaceCardComponent {
     }
 
     clearAllFiles(): void {
-        this.confirmClearBundle('files', this.storageItems().length, () => {
+        const removable = this.storageItems().filter((row) => row.storage_file !== null).length;
+        this.confirmClearBundle('files', removable, () => {
             // Rows of files the reader can't see stay: they are not the reader's to remove.
             this.storageItems.update((rows) => rows.filter((row) => row.storage_file === null));
             this.emitStorageChange();
@@ -1122,7 +1154,8 @@ export class SurfaceCardComponent {
 
     onCollectionsChange(values: unknown[]): void {
         if (this.readOnly()) return;
-        const ids = values as number[];
+        // The picker offers only visible collections; the hidden ones stay as they are.
+        const ids = [...(values as number[]), ...this.hiddenCollections().map((collection) => collection.value)];
         const byId = new Map(this.knowledgeItems().map((k) => [k.collection, k]));
         this.knowledgeItems.set(ids.map((id) => byId.get(id) ?? { collection: id }));
         this.emitKnowledgeChange();
@@ -1144,8 +1177,9 @@ export class SurfaceCardComponent {
 
     clearCollections(event: MouseEvent): void {
         event.stopPropagation();
-        this.confirmClearBundle('collections', this.selectedCollectionIds().size, () => {
-            this.knowledgeItems.set([]);
+        this.confirmClearBundle('collections', this.selectedCollections().length, () => {
+            const hidden = new Set(this.hiddenCollections().map((collection) => collection.value));
+            this.knowledgeItems.update((items) => items.filter((item) => hidden.has(item.collection)));
             this.emitKnowledgeChange();
         });
     }
@@ -1255,6 +1289,26 @@ export class SurfaceCardComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+}
+
+/** A saved reference to an item the reader can't see: its value as the card keys it, and its name. */
+interface HiddenSurfaceReference<T> {
+    value: T;
+    name: string;
+}
+
+/** The names the surface gives its tools, by tool key; a tool the reader can't see is named too. */
+function referencedToolNames(surface: Surface | null): Map<string, string> {
+    const names = new Map<string, string>();
+    for (const tool of surface?.python_tools ?? []) {
+        const name = tool.reference_names?.python_tool;
+        if (name) names.set(`python:${tool.python_tool}`, name);
+    }
+    for (const tool of surface?.mcp_tools ?? []) {
+        const name = tool.reference_names?.mcp_tool;
+        if (name) names.set(`mcp:${tool.mcp_tool}`, name);
+    }
+    return names;
 }
 
 function toolEntriesFromSurface(surface: Surface | null): [string, ToolMode][] {

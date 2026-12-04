@@ -61,6 +61,9 @@ const DATABASE_TOOL: SurfaceToolOption = {
 const CATALOGS: Partial<SurfaceCatalogsStore> = {
     pythonTools: signal([DATABASE_TOOL]).asReadonly(),
     mcpTools: signal<SurfaceToolOption[]>([]).asReadonly(),
+    pythonToolsLoaded: signal(false).asReadonly(),
+    mcpToolsLoaded: signal(false).asReadonly(),
+    collectionsLoaded: signal(false).asReadonly(),
     loadPythonTools: () => EMPTY,
     loadMcpTools: () => EMPTY,
     loadCollections: () => EMPTY,
@@ -234,6 +237,9 @@ function renderMenu(options: RenderMenuOptions): {
                 useValue: {
                     pythonTools: signal([]),
                     mcpTools: signal([]),
+                    pythonToolsLoaded: signal(false),
+                    mcpToolsLoaded: signal(false),
+                    collectionsLoaded: signal(false),
                     collections: signal([]),
                     storageTree: signal([]),
                     storageFileMeta: signal(new Map()),
@@ -412,6 +418,9 @@ describe('SurfaceCardComponent file permissions table', () => {
                     useValue: {
                         pythonTools: signal([]),
                         mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
                         collections: signal([]),
                         storageTree: signal([
                             { id: 7, name: 'report.pdf', path: 'docs/report.pdf', type: 'file', children: null },
@@ -479,6 +488,9 @@ describe('SurfaceCardComponent "Remove all files"', () => {
                     useValue: {
                         pythonTools: signal([]),
                         mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
                         collections: signal([]),
                         storageTree: signal([
                             { id: 7, name: 'report.pdf', path: 'report.pdf', type: 'file', children: null },
@@ -653,5 +665,124 @@ describe('SurfaceCardComponent tool connections', () => {
         expect(card.buildCreateRequest('copy').python_tools).toEqual([
             { id: 7, python_tool: 4, mode: 'deny', name: '', description: '', settings: {} },
         ]);
+    });
+});
+
+describe('SurfaceCardComponent references the user cannot see', () => {
+    /** A python tool and a collection the reader can't see: missing from the lists, named by the surface. */
+    const WITH_HIDDEN: Surface = {
+        ...DETAILS_SURFACE,
+        python_tools: [
+            {
+                id: 11,
+                python_tool: 40,
+                mode: 'allow',
+                name: 'payroll',
+                description: '',
+                settings: {},
+                reference_names: { python_tool: 'Payroll export' },
+            },
+        ],
+        mcp_tools: [{ mcp_tool: 3, mode: 'allow', reference_names: { mcp_tool: 'Web search' } }],
+        knowledge: [
+            {
+                collection: 9,
+                naive_search_config: { search_limit: 3, similarity_threshold: 0.2 },
+                reference_names: { collection: 'HR handbook' },
+            },
+        ],
+    };
+
+    function renderWithHidden(): {
+        fixture: ComponentFixture<SurfaceCardComponent>;
+        sent: PartialUpdateSurfaceRequest[];
+    } {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([{ id: 3, name: 'Web search', description: '', kind: 'mcp' }]),
+                        collections: signal([{ id: 1, name: 'Product docs' }]),
+                        pythonToolsLoaded: signal(true),
+                        mcpToolsLoaded: signal(true),
+                        collectionsLoaded: signal(true),
+                        storageTree: signal([]),
+                        storageFileMeta: signal(new Map()),
+                        loadPythonTools: () => EMPTY,
+                        loadMcpTools: () => EMPTY,
+                        loadCollections: () => EMPTY,
+                        loadStorageTree: () => EMPTY,
+                    },
+                },
+                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
+                { provide: StorageApiService, useValue: {} },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+            ],
+        });
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', WITH_HIDDEN);
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Tools);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+        return { fixture, sent };
+    }
+
+    function rowOf(host: HTMLElement, name: string): HTMLElement | undefined {
+        return Array.from(host.querySelectorAll<HTMLElement>('.res-row')).find((row) =>
+            row.textContent?.includes(name)
+        );
+    }
+
+    it('shows a hidden tool by name with a lock and no way to remove it', () => {
+        const host = renderWithHidden().fixture.nativeElement as HTMLElement;
+
+        const row = rowOf(host, 'Payroll export')!;
+        expect(row.querySelector(`[aria-label="You don't have access to this tool"]`)).not.toBeNull();
+        expect(row.querySelector('[aria-label^="Remove"]')).toBeNull();
+    });
+
+    it('sends a hidden tool back unchanged, also after "Remove all tools"', () => {
+        const { fixture, sent } = renderWithHidden();
+        const host = fixture.nativeElement as HTMLElement;
+        const payroll = WITH_HIDDEN.python_tools[0];
+        const sentPayroll = {
+            id: payroll.id,
+            python_tool: 40,
+            mode: 'allow',
+            name: 'payroll',
+            description: '',
+            settings: {},
+        };
+
+        expect(fixture.componentInstance.buildCreateRequest('copy').python_tools).toEqual([sentPayroll]);
+
+        host.querySelector<HTMLButtonElement>('[aria-label="Remove all tools"]')!.click();
+
+        expect(sent).toEqual([{ python_tools: [sentPayroll], mcp_tools: [] }]);
+    });
+
+    it('keeps a hidden collection when the picked collections change, and never offers it', () => {
+        const { fixture, sent } = renderWithHidden();
+        const card = fixture.componentInstance;
+        card.selectTab(ResourceCode.KnowledgeSources);
+        fixture.detectChanges();
+
+        expect(card.collectionItems().map((item) => item.name)).toEqual(['Product docs']);
+        expect(
+            rowOf(fixture.nativeElement, 'HR handbook')?.querySelector(
+                `[aria-label="You don't have access to this knowledge collection"]`
+            )
+        ).not.toBeNull();
+
+        card.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
     });
 });

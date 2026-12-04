@@ -182,6 +182,8 @@ export class ModelConfigDialogComponent implements OnInit {
     );
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
+    /** The saved secret the user can't see, by name: the backend keeps it while the field is sent back null. */
+    protected readonly hiddenSecret = signal<{ name: string; kind: string } | null>(null);
     /**
      * Re-runs the `issues` computation on every form event. Reads from `form.events` rather than
      * `merge(valueChanges, statusChanges)` so that `TouchedChangeEvent` — fired on blur and by
@@ -547,6 +549,9 @@ export class ModelConfigDialogComponent implements OnInit {
                             output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
                         },
                     });
+                    this.keepHiddenSecret(
+                        config.api_key_secret_id === null ? (config.reference_names?.api_key_secret_id ?? null) : null
+                    );
                     this.parameters.set(config.parameters);
                     this.connection.set(config.connection);
                     this.needsReview.set(config.needs_review);
@@ -570,6 +575,14 @@ export class ModelConfigDialogComponent implements OnInit {
     }
 
     /** The config, and the catalog names of its provider and model, which it carries itself (null once it has none). */
+    /** A hidden saved secret fills a required field: null keeps it. */
+    private keepHiddenSecret(name: string | null): void {
+        this.hiddenSecret.set(name ? { name, kind: 'secret' } : null);
+        if (!name) return;
+        this.form.controls.api_key_secret_id.removeValidators(Validators.required);
+        this.form.controls.api_key_secret_id.updateValueAndValidity();
+    }
+
     private configWithModel(configId: number): Observable<{
         config: GetLlmConfigRequest | EmbeddingConfig;
         provider: string | null;

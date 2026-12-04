@@ -132,6 +132,8 @@ export class AddEditChannelDialogComponent implements OnInit {
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
+    /** The saved auth token secret the user can't see, by name: the backend keeps it while sent back null. */
+    readonly hiddenAuthToken = hiddenAuthTokenOf(this.data.channel?.twilio ?? null);
 
     phoneNumberItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -152,7 +154,8 @@ export class AddEditChannelDialogComponent implements OnInit {
             realtime_agent_definition: [ch?.realtime_agent_definition ?? null],
             is_enabled: [ch?.is_enabled ?? true],
             account_sid: [tw?.account_sid ?? '', Validators.required],
-            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, [Validators.required]],
+            // A hidden saved token fills the required field: null keeps it.
+            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, this.hiddenAuthToken ? [] : [Validators.required]],
             phone_number: [tw?.phone_number ?? ''],
             webhook_trigger: [(tw?.webhook_trigger?.id ?? null) as WebhookTriggerWrite | null],
         });
@@ -462,7 +465,8 @@ export class AddEditChannelDialogComponent implements OnInit {
     phoneNumberSelectDisabled(): boolean {
         const sid = this.form?.get('account_sid')?.value;
         const secretId = this.form?.get('auth_token_secret_id')?.value;
-        return !sid || !secretId;
+        // A hidden token is still the channel's: the stored phone number stays editable, so it is sent back.
+        return !sid || (!secretId && !this.hiddenAuthToken);
     }
 
     private syncPhoneNumberDisabledState(): void {
@@ -578,3 +582,8 @@ const CONTROL_LABELS: Record<string, string> = {
 const ERROR_MESSAGES: Record<string, string> = {
     required: 'This field is required.',
 };
+
+function hiddenAuthTokenOf(twilio: TwilioChannel | null): { name: string; kind: string } | null {
+    const name = twilio?.auth_token_secret_id === null ? twilio.reference_names?.auth_token_secret_id : null;
+    return name ? { name, kind: 'secret' } : null;
+}

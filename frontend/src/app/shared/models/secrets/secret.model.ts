@@ -30,6 +30,9 @@ export interface SecretSelectItem {
     name: string;
     value: number;
     tip?: string;
+    /** `lock` on a selected secret the user may not use: shown, but not offered for picking. */
+    icon?: string;
+    disabled?: boolean;
 }
 
 export interface CreateSecretRequest {

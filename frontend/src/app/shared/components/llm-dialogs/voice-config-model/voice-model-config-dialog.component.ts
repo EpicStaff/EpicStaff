@@ -58,6 +58,8 @@ export class VoiceModelConfigDialogComponent {
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
+    /** The saved secret the user can't see, by name: the backend keeps it while the field is sent back null. */
+    readonly hiddenSecret = signal<{ name: string; kind: string } | null>(null);
 
     form!: FormGroup;
 
@@ -96,6 +98,9 @@ export class VoiceModelConfigDialogComponent {
             .subscribe({
                 next: (config) => {
                     this.form.patchValue(config);
+                    this.keepHiddenSecret(
+                        config.api_key_secret_id === null ? (config.reference_names?.api_key_secret_id ?? null) : null
+                    );
                     this.isLoading.set(false);
                 },
                 error: () => {
@@ -103,6 +108,15 @@ export class VoiceModelConfigDialogComponent {
                     this.isLoading.set(false);
                 },
             });
+    }
+
+    /** A hidden saved secret fills the required field: null keeps it. */
+    private keepHiddenSecret(name: string | null): void {
+        this.hiddenSecret.set(name ? { name, kind: 'secret' } : null);
+        if (!name) return;
+        const control = this.form.get('api_key_secret_id')!;
+        control.removeValidators(Validators.required);
+        control.updateValueAndValidity();
     }
 
     onCancel(): void {

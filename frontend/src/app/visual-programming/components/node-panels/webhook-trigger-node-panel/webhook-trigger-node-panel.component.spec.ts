@@ -548,6 +548,7 @@ describe('WebhookTriggerNodePanelComponent code that reads secrets', () => {
                         getSecrets: vi.fn(),
                         selectItems: () => [],
                         isBinned: () => false,
+                        canUseSecret: () => canUseSecrets,
                     },
                 },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },

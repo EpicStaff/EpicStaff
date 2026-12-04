@@ -73,6 +73,7 @@
                     placeholder="Select a secret"
                     [required]="true"
                     [items]="secretItems()"
+                    [hiddenValue]="hiddenAuthToken"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
                 />

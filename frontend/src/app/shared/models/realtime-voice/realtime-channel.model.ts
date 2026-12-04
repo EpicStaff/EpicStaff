@@ -7,6 +7,8 @@ export interface TwilioChannel {
     auth_token_secret_id: number | null;
     phone_number: string | null;
     webhook_trigger: WebhookTriggerModel | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { auth_token_secret_id?: string | null };
 }
 
 export interface RealtimeChannel extends AuthorshipFields {

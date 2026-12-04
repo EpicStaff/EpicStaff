@@ -78,11 +78,12 @@ export class SchemaFieldComponent {
         return this.nullable() ? [{ name: 'Not set', value: null }, ...options] : options;
     });
     /**
-     * The organization secrets, plus the stored marker when its secret is not among them (binned, deleted or not
-     * visible to this user), so the picker shows what is still sent; an optional field can go back to "Not set".
+     * The secrets the user may use (a new reference needs Use), plus the stored marker when its secret is not among
+     * them (binned, deleted, not visible or not usable by this user), so the picker shows what is still sent; an
+     * optional field can go back to "Not set".
      */
     protected readonly secretItems = computed<SelectItem[]>(() => {
-        const items: SelectItem[] = this.secretsStorage.secrets().map((secret) => ({
+        const items: SelectItem[] = this.secretsStorage.usableSecrets().map((secret) => ({
             name: secret.name,
             value: secretMarker(secret.name),
             tip: this.secretsStorage.maskTail(secret.tail),
@@ -90,8 +91,13 @@ export class SchemaFieldComponent {
         const current = this.value();
         if (typeof current === 'string' && current && !items.some((item) => item.value === current)) {
             const name = markedSecretName(current);
-            // Until the secrets are loaded nothing is known to be missing.
-            items.push({ name: this.secretsStorage.secretsLoaded() ? `${name} (missing)` : name, value: current });
+            if (this.secretsStorage.secrets().some((secret) => secret.name === name)) {
+                // Seen but not usable: kept as it is, never picked anew.
+                items.push({ name, value: current, icon: 'lock', disabled: true });
+            } else {
+                // Until the secrets are loaded nothing is known to be missing.
+                items.push({ name: this.secretsStorage.secretsLoaded() ? `${name} (missing)` : name, value: current });
+            }
         }
         return this.required() ? items : [{ name: 'Not set', value: null }, ...items];
     });

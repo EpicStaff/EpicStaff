@@ -476,6 +476,10 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
                 { provide: PythonCodeRunService, useValue: {} },
                 { provide: GraphSessionService, useValue: {} },
                 { provide: RunSessionSSEService, useValue: { status: signal(null) } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { namesForIds: () => [], canUseSecret: () => canUseSecrets },
+                },
             ],
         });
         TestBed.overrideComponent(PythonNodePanelComponent, {
@@ -1239,7 +1243,10 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
                     },
                 },
                 { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
-                { provide: SecretsStorageService, useValue: { namesForIds: () => ['STRIPE_KEY'] } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { namesForIds: () => ['STRIPE_KEY'], canUseSecret: () => canUseSecrets },
+                },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
             ],

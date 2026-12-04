@@ -124,6 +124,12 @@ export class SystemOneConfigFormComponent implements OnInit {
     protected readonly apiKeyItems = computed<SelectItem[]>(() =>
         this.secretsStorage.selectItems(this.pickedApiKeyIds())
     );
+    /** The edited config's saved secret the user can't see, by name: the backend keeps it while sent back null. */
+    protected readonly hiddenApiKey = computed(() => {
+        const config = this.config();
+        const name = config?.api_key_secret_id === null ? config.reference_names?.api_key_secret_id : null;
+        return name ? { name, kind: 'secret' } : null;
+    });
 
     protected readonly form = new FormGroup({
         custom_name: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -146,6 +152,10 @@ export class SystemOneConfigFormComponent implements OnInit {
                 model: choiceOf(config),
                 api_key_secret_id: config.api_key_secret_id,
             });
+        }
+        if (this.hiddenApiKey()) {
+            // The hidden secret fills the required field: null keeps it.
+            this.form.controls.api_key_secret_id.removeValidators(Validators.required);
         }
         this.toggleApiKey();
 

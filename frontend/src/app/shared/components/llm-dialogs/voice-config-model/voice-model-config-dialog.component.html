@@ -55,11 +55,12 @@
                 placeholder="Select a secret"
                 tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
                 [items]="secretItems()"
+                [hiddenValue]="hiddenSecret()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
             />
             <app-binned-secret-note [selected]="form.get('api_key_secret_id')?.value" />
-            @if (!form.get('api_key_secret_id')?.value) {
+            @if (!form.get('api_key_secret_id')?.value && !hiddenSecret()) {
                 <app-hint-message>
                     Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                 </app-hint-message>

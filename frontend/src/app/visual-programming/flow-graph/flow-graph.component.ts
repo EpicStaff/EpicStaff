@@ -46,6 +46,7 @@ import {
 } from '@foblex/flow';
 import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
 
@@ -419,6 +420,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly undoRedoService = inject(UndoRedoService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
+    private readonly secretsStorage = inject(SecretsStorageService);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
     private readonly dialog = inject(Dialog);
@@ -776,6 +778,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         // without trigger nodes). Before the flow is applied, so its nodes, created after this, find the list stale.
         // Once the last canvas is destroyed, the states stop following trigger changes made elsewhere in the app.
         this.destroyRef.onDestroy(this.webhookTriggerStates.attachCanvas());
+        // Pasting a node whose code reads secrets judges each secret by its own Use action, so they must be loaded.
+        this.secretsStorage
+            .getSecrets()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: () => undefined });
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);

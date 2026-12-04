@@ -26,11 +26,15 @@ export interface SurfacePythonTool {
     description?: string;
     /** Values of the tool's user-set variables; a string value may hold `epicstaff_secret(<name>)` markers. */
     settings?: Record<string, unknown>;
+    /** Read only: the tool's name, given even when the reader can't see the tool. */
+    reference_names?: { python_tool?: string | null };
 }
 
 export interface SurfaceMcpTool {
     mcp_tool: number;
     mode: ToolMode;
+    /** Read only: the tool's name, given even when the reader can't see the tool. */
+    reference_names?: { mcp_tool?: string | null };
 }
 
 /** One file access row of a surface; a row of a file the reader can't see has `storage_file: null`. */
@@ -67,6 +71,8 @@ export interface SurfaceKnowledge {
     graph_local_search_config?: SurfaceGraphLocalSearchConfig | null;
     graph_global_search_config?: GraphGlobalSearchConfig | null;
     graph_drift_search_config?: GraphDriftSearchConfig | null;
+    /** Read only: the collection's name, given even when the reader can't see the collection. */
+    reference_names?: { collection?: string | null };
 }
 
 export interface Surface extends AuthorshipFields {

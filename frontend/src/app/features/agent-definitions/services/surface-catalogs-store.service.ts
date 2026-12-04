@@ -55,9 +55,13 @@ export class SurfaceCatalogsStore {
         return this.folderIdByPathSignal().get(path.replace(/\/+$/, '')) ?? null;
     }
 
-    private pythonLoaded = false;
-    private mcpLoaded = false;
-    private collectionsLoaded = false;
+    private readonly pythonLoadedSignal = signal(false);
+    private readonly mcpLoadedSignal = signal(false);
+    private readonly collectionsLoadedSignal = signal(false);
+    /** Whether each list is in: until then an item missing from it is not known to be hidden from the user. */
+    readonly pythonToolsLoaded = this.pythonLoadedSignal.asReadonly();
+    readonly mcpToolsLoaded = this.mcpLoadedSignal.asReadonly();
+    readonly collectionsLoaded = this.collectionsLoadedSignal.asReadonly();
     private storageTreeLoaded = false;
 
     private pythonRequest$?: Observable<SurfaceToolOption[]>;
@@ -79,7 +83,7 @@ export class SurfaceCatalogsStore {
     }
 
     loadPythonTools(): Observable<SurfaceToolOption[]> {
-        if (this.pythonLoaded) return of(this.pythonSignal());
+        if (this.pythonLoadedSignal()) return of(this.pythonSignal());
         if (this.pythonRequest$) return this.pythonRequest$;
         this.pythonRequest$ = this.pythonToolService.getPythonCodeTools().pipe(
             map((tools) =>
@@ -94,7 +98,7 @@ export class SurfaceCatalogsStore {
             ),
             tap((py) => {
                 this.pythonSignal.set(py);
-                this.pythonLoaded = true;
+                this.pythonLoadedSignal.set(true);
             }),
             finalize(() => (this.pythonRequest$ = undefined)),
             shareReplay(1)
@@ -103,7 +107,7 @@ export class SurfaceCatalogsStore {
     }
 
     loadMcpTools(): Observable<SurfaceToolOption[]> {
-        if (this.mcpLoaded) return of(this.mcpSignal());
+        if (this.mcpLoadedSignal()) return of(this.mcpSignal());
         if (this.mcpRequest$) return this.mcpRequest$;
         this.mcpRequest$ = this.mcpToolService.getMcpTools().pipe(
             map((tools) =>
@@ -111,7 +115,7 @@ export class SurfaceCatalogsStore {
             ),
             tap((mcp) => {
                 this.mcpSignal.set(mcp);
-                this.mcpLoaded = true;
+                this.mcpLoadedSignal.set(true);
             }),
             finalize(() => (this.mcpRequest$ = undefined)),
             shareReplay(1)
@@ -120,13 +124,13 @@ export class SurfaceCatalogsStore {
     }
 
     loadCollections(): Observable<SurfaceCollectionOption[]> {
-        if (this.collectionsLoaded) return of(this.collectionsSignal());
+        if (this.collectionsLoadedSignal()) return of(this.collectionsSignal());
         if (this.collectionsRequest$) return this.collectionsRequest$;
         this.collectionsRequest$ = this.collectionsService.getCollections().pipe(
             map((cols) => cols.map<SurfaceCollectionOption>((c) => ({ id: c.collection_id, name: c.collection_name }))),
             tap((cols) => {
                 this.collectionsSignal.set(cols);
-                this.collectionsLoaded = true;
+                this.collectionsLoadedSignal.set(true);
             }),
             finalize(() => (this.collectionsRequest$ = undefined)),
             shareReplay(1)
@@ -171,27 +175,27 @@ export class SurfaceCatalogsStore {
 
     /** Force a re-fetch of the collection catalog (e.g. after a new one is created). */
     reloadCollections(): Observable<SurfaceCollectionOption[]> {
-        this.collectionsLoaded = false;
+        this.collectionsLoadedSignal.set(false);
         this.collectionsRequest$ = undefined;
         return this.loadCollections();
     }
 
     reloadPythonTools(): Observable<SurfaceToolOption[]> {
-        this.pythonLoaded = false;
+        this.pythonLoadedSignal.set(false);
         this.pythonRequest$ = undefined;
         return this.loadPythonTools();
     }
 
     reloadMcpTools(): Observable<SurfaceToolOption[]> {
-        this.mcpLoaded = false;
+        this.mcpLoadedSignal.set(false);
         this.mcpRequest$ = undefined;
         return this.loadMcpTools();
     }
 
     reloadLoadedCatalogs(): void {
-        if (this.pythonLoaded) this.reloadPythonTools().subscribe({ error: () => {} });
-        if (this.mcpLoaded) this.reloadMcpTools().subscribe({ error: () => {} });
-        if (this.collectionsLoaded) this.reloadCollections().subscribe({ error: () => {} });
+        if (this.pythonLoadedSignal()) this.reloadPythonTools().subscribe({ error: () => {} });
+        if (this.mcpLoadedSignal()) this.reloadMcpTools().subscribe({ error: () => {} });
+        if (this.collectionsLoadedSignal()) this.reloadCollections().subscribe({ error: () => {} });
         if (this.storageTreeLoaded) this.reloadStorageTree().subscribe({ error: () => {} });
     }
 }

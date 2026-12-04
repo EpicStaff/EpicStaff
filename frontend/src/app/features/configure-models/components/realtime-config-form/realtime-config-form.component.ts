@@ -105,6 +105,20 @@ export class RealtimeConfigFormComponent implements OnInit {
     protected readonly transcriptionKeyItems = computed<SelectItem[]>(() =>
         this.secretsStorageService.selectItems(this.pickedTranscriptionKeyIds())
     );
+    /** The edited config's saved secrets the user can't see, by name: the backend keeps each while sent back null. */
+    protected readonly hiddenApiKey = computed(() => {
+        const config = this.config();
+        const name = config?.api_key_secret_id === null ? config.reference_names?.api_key_secret_id : null;
+        return name ? { name, kind: 'secret' } : null;
+    });
+    protected readonly hiddenTranscriptionKey = computed(() => {
+        const config = this.config();
+        const name =
+            config && 'transcription_api_key_secret_id' in config && config.transcription_api_key_secret_id === null
+                ? config.reference_names?.transcription_api_key_secret_id
+                : null;
+        return name ? { name, kind: 'secret' } : null;
+    });
 
     protected readonly providers = PROVIDERS;
     protected readonly openaiForm = new FormGroup({

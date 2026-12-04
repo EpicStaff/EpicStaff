@@ -26,7 +26,7 @@ import {
 import { ConfirmationDialogService } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode, ShortcutSettings } from '@shared/models';
-import { WebhookTriggerService } from '@shared/services';
+import { SecretsStorageService, WebhookTriggerService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { EMPTY, of } from 'rxjs';
 
@@ -153,6 +153,14 @@ function scheduleTriggerNode(): ScheduleTriggerNodeModel {
     };
 }
 
+let usableSecretIds = new Set<number>();
+
+/** The secrets the canvas judges pasted code by: loaded without a request, only those ids are usable. */
+const usableSecretsProvider = {
+    provide: SecretsStorageService,
+    useValue: { getSecrets: () => of([]), canUseSecret: (id: number) => usableSecretIds.has(id) },
+};
+
 // The real template pulls in the whole Foblex canvas, which jsdom cannot lay out, so the class
 // is mounted with plain stand-ins for the canvas host and its minimap. A test whose handler
 // reaches the Foblex canvas replaces `fFlowComponent` with a fake for just the calls it makes.
@@ -180,6 +188,7 @@ function mount(
                 },
             },
             { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+            usableSecretsProvider,
             // Provided by the flow page (live editor) or by FLOW_EDITOR_STATE_PROVIDERS (version preview).
             ...(isPreview
                 ? [
@@ -1568,6 +1577,7 @@ describe('FlowGraphComponent', () => {
                     provideHttpClient(),
                     provideHttpClientTesting(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+                    usableSecretsProvider,
                     NodeAuthorshipStore,
                 ],
             });
@@ -1831,6 +1841,7 @@ describe('FlowGraphComponent', () => {
         ])(
             'pastes a node whose code reads secrets only with Secrets:Use ($canUseSecrets)',
             async ({ canUseSecrets, pasted }) => {
+                usableSecretIds = canUseSecrets ? new Set([7]) : new Set<number>();
                 const secretNode = {
                     ...pythonNode('python-secret', { x: 0, y: 0 }),
                     data: { secret_ids: [7] },

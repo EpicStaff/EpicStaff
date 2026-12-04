@@ -1,19 +1,13 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import {
-    ActionCode,
-    FileAccessDroppedWarning,
-    GetPythonCodeToolRequest,
-    ResourceCode,
-    toSecretIds,
-} from '@shared/models';
+import { FileAccessDroppedWarning, GetPythonCodeToolRequest } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
 import { isSecretCodeLocked, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { InspectResult } from '../../../../../../core/models/review-item.model';
 import { StartedTransferJob, TransferJobsService } from '../../../../../../core/services/transfer-jobs.service';
-import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { CreateCustomToolDialogComponent } from '../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import { BulkDeleteToolsResponse, GetBulkToolUsageItem, GetToolUsage } from '../../../../models/tool-config.model';
 import { CustomToolsService } from '../../../../services/custom-tools/custom-tools.service';
@@ -28,7 +22,7 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     private readonly events = inject(ToolsEventsService);
     private readonly transferJobs = inject(TransferJobsService);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly permissions = inject(PermissionsService);
+    private readonly secretsStorage = inject(SecretsStorageService);
 
     public readonly kind: ToolKind = 'custom';
     public readonly entityLabel = 'custom tool';
@@ -59,8 +53,8 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     }
     public copyBlockedReason(t: GetPythonCodeToolRequest): string | undefined {
         return isSecretCodeLocked(
-            toSecretIds(t.python_code?.secrets),
-            this.permissions.can(ResourceCode.Secrets, ActionCode.Use)
+            (t.python_code?.secrets ?? []).map((secret) => secret.id),
+            (secretId) => this.secretsStorage.canUseSecret(secretId)
         )
             ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE
             : undefined;
@@ -70,6 +64,11 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     }
 
     public getAll(): Observable<GetPythonCodeToolRequest[]> {
+        // Copying code that reads secrets is judged on each secret's own Use: the secrets come along.
+        this.secretsStorage
+            .getSecrets()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: () => {} });
         return this.service.getPythonCodeTools();
     }
     public copy(id: number): Observable<GetPythonCodeToolRequest & { warnings?: FileAccessDroppedWarning[] }> {

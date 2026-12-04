@@ -13,6 +13,8 @@ export interface GetMcpToolRequest extends AuthorshipFields {
     auth_secret_id?: number | null;
     init_timeout?: number;
     org: number;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { auth_secret_id?: string | null };
     is_favorite: boolean;
     created_at: string;
     updated_at: string;

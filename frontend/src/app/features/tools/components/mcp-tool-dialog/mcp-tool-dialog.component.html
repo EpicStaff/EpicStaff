@@ -86,6 +86,7 @@
                     placeholder="Select a secret"
                     tooltipText="The stored secret used to authenticate with the MCP server (optional)"
                     [items]="secretItems()"
+                    [hiddenValue]="hiddenAuthSecret()"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
                     [readonly]="!canUseSecrets()"
@@ -99,7 +100,7 @@
                     <app-hint-message>
                         Changing the auth secret requires the <strong>Use</strong> permission on Secrets.
                     </app-hint-message>
-                } @else if (!form.get('auth_secret_id')?.value) {
+                } @else if (!form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
                     <app-hint-message>
                         Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                     </app-hint-message>

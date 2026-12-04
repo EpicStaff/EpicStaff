@@ -1,6 +1,7 @@
 import { computed, DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
 import { isSecretCodeLocked } from '@shared/utils';
 import { Subject, throttleTime } from 'rxjs';
 
@@ -29,6 +30,7 @@ export class FlowReadOnlyService {
 
     private readonly perms = inject(PermissionsService);
     private readonly toast = inject(ToastService);
+    private readonly secretsStorage = inject(SecretsStorageService);
     private readonly destroyRef = inject(DestroyRef);
 
     public readonly isReadOnly = computed(
@@ -86,7 +88,7 @@ export class FlowReadOnlyService {
 
     /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`). */
     public isSecretCodeLocked(secretIds: readonly number[]): boolean {
-        return isSecretCodeLocked(secretIds, this.perms.can(ResourceCode.Secrets, ActionCode.Use));
+        return isSecretCodeLocked(secretIds, (secretId) => this.secretsStorage.canUseSecret(secretId));
     }
 
     /** Say why a write interaction was blocked, at most once per 3 seconds. */

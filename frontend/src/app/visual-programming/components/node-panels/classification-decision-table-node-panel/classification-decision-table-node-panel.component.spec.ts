@@ -12,7 +12,7 @@ import {
     JsonEditorComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { FullLLMConfigService } from '@shared/services';
+import { FullLLMConfigService, SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Observable, of } from 'rxjs';
 
@@ -1303,6 +1303,7 @@ describe('ClassificationDecisionTableNodePanelComponent — code that reads secr
                 },
             ],
         });
+        vi.spyOn(TestBed.inject(SecretsStorageService), 'canUseSecret').mockReturnValue(canUseSecrets);
         const node = tableNode();
         fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
         fixture.componentRef.setInput('node', {
