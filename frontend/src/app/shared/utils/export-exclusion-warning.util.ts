@@ -43,10 +43,10 @@ export function showExportExclusionWarning(
 
 /**
  * Groups the per-item exclusions an export job reports into one entry per type, in the order
- * the types first appear. A hidden name (null) is counted but not listed.
+ * the types first appear. An item the user cannot open (`entity_id` null) is named too.
  *
- *  [{ entity_type: 'Flow', entity_id: 4, name: 'Child' }, { entity_type: 'Flow', entity_id: 5, name: null }]
- *    → [{ type: 'Flow', count: 2, names: ['Child'] }]
+ *  [{ entity_type: 'Flow', entity_id: 4, name: 'Child' }, { entity_type: 'Flow', entity_id: null, name: 'Other' }]
+ *    → [{ type: 'Flow', count: 2, names: ['Child', 'Other'] }]
  */
 export function groupExcludedExportItems(items: ExcludedExportItem[]): ExcludedExportEntity[] {
     const byType = new Map<string, ExcludedExportEntity>();

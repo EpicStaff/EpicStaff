@@ -17,6 +17,7 @@ const CATALOG = {
             description: '',
             applicable_actions: ['read', 'update'],
             platform_actions: [],
+            entity_actions: [],
             recommended_with: {},
         },
         {
@@ -26,6 +27,7 @@ const CATALOG = {
             description: '',
             applicable_actions: ['read', 'update'],
             platform_actions: [],
+            entity_actions: [],
             recommended_with: {},
         },
     ],

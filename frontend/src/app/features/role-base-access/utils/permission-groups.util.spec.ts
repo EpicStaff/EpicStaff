@@ -10,6 +10,7 @@ function resource(code: ResourceCode, group: string, applicableActions: ActionCo
         description: '',
         applicable_actions: applicableActions,
         platform_actions: [],
+        entity_actions: [],
         recommended_with: {} as CatalogResponse['resource_types'][number]['recommended_with'],
     };
 }

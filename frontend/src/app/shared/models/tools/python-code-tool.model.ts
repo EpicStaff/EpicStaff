@@ -1,4 +1,5 @@
 import { AuthorshipFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 import { CreatePythonCodeRequest, GetPythonCodeRequest, UpdatePythonCodeRequest } from './python-code.model';
 
 export interface ArgsSchema {
@@ -17,6 +18,8 @@ export interface ArgsSchema {
 
 export interface GetPythonCodeToolRequest extends AuthorshipFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     python_code: GetPythonCodeRequest;
     name: string;
     description: string;

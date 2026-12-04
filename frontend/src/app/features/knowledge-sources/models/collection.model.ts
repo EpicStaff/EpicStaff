@@ -1,4 +1,4 @@
-import { AuthorshipFields } from '@shared/models';
+import { ActionCode, AuthorshipFields } from '@shared/models';
 
 import { RagStatusConfiguration } from './base-rag.model';
 import { CollectionDocument } from './document.model';
@@ -39,6 +39,8 @@ export interface CreateCollectionDtoResponse extends AuthorshipFields {
 
 export interface GetCollectionRequest extends AuthorshipFields {
     collection_id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     collection_name: string;
     description: string | null;
     status: CollectionStatus;

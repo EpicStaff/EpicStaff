@@ -42,6 +42,7 @@ const CATALOG: CatalogResponse = {
             description: 'Flows of the organization.',
             applicable_actions: [ActionCode.Read, ActionCode.Create, ActionCode.Update],
             platform_actions: [],
+            entity_actions: [],
             recommended_with: {
                 [ActionCode.Create]: [],
                 [ActionCode.Read]: [],

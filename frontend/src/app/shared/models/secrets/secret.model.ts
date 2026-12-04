@@ -1,4 +1,5 @@
 import { AuthorFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 
 export interface SecretUsageCount {
     readable: number;
@@ -7,6 +8,8 @@ export interface SecretUsageCount {
 
 export interface Secret extends AuthorFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     name: string;
     tail: string;
     metadata: Record<string, unknown> | null;

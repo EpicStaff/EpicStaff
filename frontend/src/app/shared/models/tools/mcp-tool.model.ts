@@ -1,7 +1,10 @@
 import { AuthorshipFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 
 export interface GetMcpToolRequest extends AuthorshipFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     name: string;
     labels: number[];
     transport: string;

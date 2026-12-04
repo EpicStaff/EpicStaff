@@ -1,4 +1,4 @@
-import { AuthorshipFields, UserSummary } from '@shared/models';
+import { ActionCode, AuthorshipFields, UserSummary } from '@shared/models';
 import { StorageGrant } from '@shared/utils';
 
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
@@ -47,6 +47,8 @@ export interface GetGraphLightRequest extends Partial<AuthorshipFields> {
     updated_at?: string;
     subflows?: SubflowLightDto[];
     save_version?: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
 }
 
 // Every graph the API returns (`GraphSerializer`; also `GraphLightSerializer` for copy and graph-light)

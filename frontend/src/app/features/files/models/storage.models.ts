@@ -1,4 +1,4 @@
-import { AuthorshipFields } from '@shared/models';
+import { ActionCode, AuthorshipFields } from '@shared/models';
 
 // Also built client-side from other shapes (e.g. picker tree nodes), so the read-only author,
 // creation time and last-edit fields are optional.
@@ -14,6 +14,12 @@ export interface StorageItem extends Partial<AuthorshipFields> {
     isExpanded?: boolean;
     /** Read-only ISO 8601 creation time; null for implied folders and untracked entries. */
     created_at?: string | null;
+    /** The caller's actions on this item (a folder may list Create); absent on an item built locally. */
+    entity_actions_allowed?: ActionCode[];
+    /** A folder shown by name only: the caller may pass through it to items below. */
+    limited?: boolean;
+    /** A folder shown by name only that the caller may upload into (a drop box). */
+    upload_only?: boolean;
 }
 
 export interface StorageFileRecord extends AuthorshipFields {
@@ -27,6 +33,8 @@ export interface StorageFileRecord extends AuthorshipFields {
     parent_path: string;
     created_at: string;
     updated_at: string;
+    /** The caller's actions on this item (a folder may list Create). */
+    entity_actions_allowed?: ActionCode[];
 }
 
 export interface StorageTreeNode extends AuthorshipFields {
@@ -39,6 +47,12 @@ export interface StorageTreeNode extends AuthorshipFields {
     children: StorageTreeNode[] | null;
     /** Read-only ISO 8601 creation time; null for implied folders and untracked entries. */
     created_at: string | null;
+    /** The caller's actions on this item (a folder may list Create); absent on an item built locally. */
+    entity_actions_allowed?: ActionCode[];
+    /** A folder shown by name only: the caller may pass through it to items below. */
+    limited?: boolean;
+    /** A folder shown by name only that the caller may upload into (a drop box). */
+    upload_only?: boolean;
 }
 
 export interface StorageTreeResponse {

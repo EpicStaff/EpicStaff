@@ -60,6 +60,7 @@ function catalogResource(code: ResourceCode, group: string, label: string, appli
         description: `${label} description`,
         applicable_actions: applicableActions,
         platform_actions: [],
+        entity_actions: [],
         recommended_with: {} as CatalogResponse['resource_types'][number]['recommended_with'],
     };
 }
