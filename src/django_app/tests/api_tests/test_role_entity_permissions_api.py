@@ -801,8 +801,13 @@ def test_removing_an_action_everywhere_narrows_every_own_rule_hidden_included(
 
 @pytest.mark.django_db
 def test_removing_view_everywhere_leaves_rules_with_no_actions(limited_admin_client, support, flows_with_rules):
+    dry_run = limited_admin_client.patch(
+        f"{role_url(support)}?dry_run=true", remove_everywhere("flow", "read"), format="json"
+    )
     response = limited_admin_client.patch(role_url(support), remove_everywhere("flow", "read"), format="json")
 
+    # The line names every action that went, not only the one asked for.
+    assert dry_run.json()["summary"][0] == "Removed View, Edit, Export from 3 own rules on flows (1 you can't see)"
     assert response.status_code == status.HTTP_200_OK, response.content
     # A rule with no actions stays: it hides the item, the narrowing asked for.
     assert flow_rules(support) == {"Refund bot": 0, "Payroll bot": 0, "Billing bot": 0, "Old bot": READ | UPDATE}
@@ -848,8 +853,9 @@ def test_dry_run_of_removing_everywhere_counts_the_rules(limited_admin_client, s
     [
         ({"entity_kind": "nothing", "actions": ["update"]}, "remove_actions_everywhere[0].entity_kind"),
         ({"entity_kind": "flow", "actions": ["fly"]}, "remove_actions_everywhere[0].actions"),
+        ({"entity_kind": "flow", "actions": []}, "remove_actions_everywhere[0].actions"),
     ],
-    ids=["unknown-kind", "unknown-action"],
+    ids=["unknown-kind", "unknown-action", "no-action"],
 )
 def test_removing_everywhere_refuses_an_unknown_kind_or_action(admin_client, support, flows_with_rules, entry, field):
     response = admin_client.patch(role_url(support), {"remove_actions_everywhere": [entry]}, format="json")

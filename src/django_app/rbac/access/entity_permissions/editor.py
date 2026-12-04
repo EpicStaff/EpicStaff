@@ -55,8 +55,9 @@ class RoleAccessChanges:
         entity_rules: The own rules to set or remove; an item is listed once at most.
         remove_actions_everywhere: Per kind, the actions to take out of every own rule
             of the role on the kind's stored items, those the saver cannot view
-            included. Taking out View takes out every action: the rule stays, with
-            no actions. An item `entity_rules` names keeps its own change.
+            included. Taking out View takes out every action except Create on a
+            folder rule (a drop box); the rule stays, with no actions if need be. An
+            item `entity_rules` names keeps its own change.
     """
 
     default_actions: Mapping[str, int] | None

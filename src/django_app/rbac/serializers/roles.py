@@ -49,11 +49,12 @@ class _RemoveActionsEverywhereInputSerializer(serializers.Serializer):
     entity_kind = serializers.ChoiceField(choices=list(ENTITY_PERMISSION_KINDS))
     actions = serializers.ListField(
         child=serializers.CharField(),
-        allow_empty=True,
+        allow_empty=False,
         help_text=(
-            "Taken out of every own rule of the role on the kind's items, those the caller "
-            "cannot view included; items in the recycle bin keep their rules. Taking out "
-            "`read` takes out every action: the rules stay, with no actions. An item listed "
+            "At least one. Taken out of every own rule of the role on the kind's items, "
+            "those the caller cannot view included; items in the recycle bin keep their "
+            "rules. Taking out `read` takes out every action except `create` on a folder "
+            "rule (a drop box): the rules stay, with no actions if need be. An item listed "
             "in `entity_permission_changes` keeps its own change."
         ),
     )

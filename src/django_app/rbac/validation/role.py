@@ -316,6 +316,9 @@ class RoleValidationService(BaseRBACValidator):
     def _removed_actions_errors(field: str, actions: Any) -> list[FieldError]:
         if not isinstance(actions, list):
             return [FieldError(f"{field}.actions", actions, "Must be a list.")]
+        # An empty list would still drop actions a stored rule holds without View.
+        if not actions:
+            return [FieldError(f"{field}.actions", actions, "Name at least one action.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
         if unknown:
             return [FieldError(f"{field}.actions", actions, f"Unknown actions {unknown}.")]

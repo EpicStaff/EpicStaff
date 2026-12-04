@@ -53,9 +53,9 @@ class _OwnRuleChange:
         inside_folder: The folder whose removal takes this rule along; None for a rule
             the save names. Such a rule is told in its folder's line, never on its own.
         hidden: The saver cannot view the item: it is counted, never named.
-        removed_everywhere: The actions the save takes out of every own rule of the
-            kind, for a rule changed only by that; None for any other change. Such a
-            rule is counted in one line per kind, never on its own.
+        removed_everywhere: The rule is changed only by taking actions out of every own
+            rule of its kind. Such a rule is counted in one line per kind, never on its
+            own.
     """
 
     kind: EntityPermissionKind
@@ -65,7 +65,7 @@ class _OwnRuleChange:
     after: int | None
     inside_folder: _ResetFolder | None = None
     hidden: bool = False
-    removed_everywhere: int | None = None
+    removed_everywhere: bool = False
 
 
 @dataclass(frozen=True)
@@ -282,7 +282,7 @@ class _StoredAccess:
                     before=before,
                     after=after,
                     hidden=not viewable,
-                    removed_everywhere=removed,
+                    removed_everywhere=True,
                 )
 
     def _rules_on(
@@ -290,19 +290,22 @@ class _StoredAccess:
     ) -> list[tuple[int, int, bool, Model]]:
         """The role's rules on the kind's stored items of the organization that match
         `items_q`: the item's id, the rule's mask, whether the saver can view the item,
-        and the item with the kind's `_rule_item_fields` loaded.
+        and the item with only its key and the kind's `_rule_item_fields` loaded.
 
         Items in the recycle bin are not stored items: their rules are left out."""
         item_id = f"{kind.link_field}_id"
         items = kind.model._default_manager.filter(kind.org_scope_q(self._role.org_id), items_q)
         viewable = self._saver.accessible(kind).filter(pk=OuterRef(item_id))
-        item_fields = [f"{kind.link_field}__{field}" for field in kind._rule_item_fields]
+        item_fields = [
+            f"{kind.link_field}__{field}"
+            for field in (kind.model._meta.pk.name, *kind._rule_item_fields)
+        ]
         rules = (
             kind.rule_model.objects.filter(
                 role=self._role, **{f"{item_id}__in": items.values("pk")}
             )
             .select_related(kind.link_field)
-            .only("permissions", kind.link_field, *item_fields)
+            .only("permissions", *item_fields)
             .annotate(saver_can_view=Exists(viewable))
             .order_by(item_id)
         )

@@ -3,6 +3,8 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from functools import reduce
+from operator import or_
 from typing import TYPE_CHECKING
 
 from rbac.access.catalog import RESOURCE_TYPE_METADATA
@@ -78,7 +80,7 @@ class _ChangeLines:
                 inside[change.kind, change.inside_folder.entity_id].append(change)
         lines = []
         for change in self._diff.rules:
-            if change.inside_folder is not None or change.removed_everywhere is not None:
+            if change.inside_folder is not None or change.removed_everywhere:
                 continue
             line = self._own_rule_line(change)
             taken_along = inside.pop((change.kind, change.entity_id), None)
@@ -92,17 +94,21 @@ class _ChangeLines:
 
     def _removed_everywhere_lines(self) -> list[str]:
         """One line per kind whose own rules all lose some actions: "Removed Edit from 7 own
-        rules on files (2 you can't see)"."""
-        narrowed: dict[tuple[EntityPermissionKind, int], list[_OwnRuleChange]] = defaultdict(list)
+        rules on files (2 you can't see)". It names the actions that really went, View
+        taking the others along, not those asked for."""
+        narrowed: dict[EntityPermissionKind, list[_OwnRuleChange]] = defaultdict(list)
         for change in self._diff.rules:
-            if change.removed_everywhere is not None:
-                narrowed[change.kind, change.removed_everywhere].append(change)
-        return [
-            f"Removed {_listed(removed)} from {len(changes)} own "
-            f"{_plural('rule', len(changes))} on {_plural(_item_noun(kind.code), 2)}"
-            f"{self._hidden_count(changes)}"
-            for (kind, removed), changes in narrowed.items()
-        ]
+            if change.removed_everywhere:
+                narrowed[change.kind].append(change)
+        lines = []
+        for kind, changes in narrowed.items():
+            removed = reduce(or_, (change.before & ~change.after for change in changes))
+            rules = f"{len(changes)} own {_plural('rule', len(changes))}"
+            items = _plural(_item_noun(kind.code), 2)
+            lines.append(
+                f"Removed {_listed(removed)} from {rules} on {items}{self._hidden_count(changes)}"
+            )
+        return lines
 
     def _counted_rules(self, changes: Sequence["_OwnRuleChange"]) -> str:
         """Return "3 rules inside it (1 you can't see)": the rules removed with a folder."""
