@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 85 · ◐ 11 · — 15.
+111 behaviours: ✅ 95 · ◐ 10 · — 6.
 
 ## 1. Auth, organizations, RBAC
 
@@ -151,18 +151,18 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | # | Behaviour | Covered by |
 |---|---|---|
 | 10.1 | Export flow → import into another org: ids remapped, runs | ✅ test_import_export, test_ui_import_export |
-| 10.2 | Export excludes dependencies without permission (`X-Export-Excluded`) | — |
-| 10.3 | Re-import reuses existing entities | ◐ test_import_export, test_ui_import_export (flows are never reused: a second import is "<name> #2") |
-| 10.4 | Partial (copy-paste) node bundles | — |
-| 10.5 | Tools / audit presets export-import | — |
+| 10.2 | Export excludes dependencies without permission (`X-Export-Excluded`) | ✅ test_export_permissions (the exclusions are on the finished job, `result.excluded`; there is no `X-Export-Excluded` header) |
+| 10.3 | Re-import reuses existing entities | ✅ test_import_reuse, test_import_export (dependencies reused; the imported item itself is always new) |
+| 10.4 | Partial (copy-paste) node bundles | ✅ test_node_bundles |
+| 10.5 | Tools / audit presets export-import | ◐ test_tool_transfer, test_audit_presets (tools and audit presets export and import; venv dependencies not tested) |
 | 10.6 | Delete → recycle bin → restore (with renaming) | ✅ test_ui_recycle_bin, test_ui_storage |
-| 10.7 | Purge: superadmin only, API keys refused | ◐ test_ui_recycle_bin (no purge button for a non-superadmin) |
+| 10.7 | Purge: superadmin only, API keys refused | ✅ test_purge, test_sessions_recycle_bin, test_ui_recycle_bin |
 | 10.8 | Audit trail: run → events searchable, export | ✅ test_audit_trail (opt-in: `run_e2e.py --with-audit`) |
-| 10.9 | Audit presets own/shared, `audit:read/export` | — |
-| 10.10 | Plugins: install, grant, Apps sidebar, gateway check | — |
-| 10.11 | Plugin activity page | — |
-| 10.12 | Virtual environments page (`/venvs`) | — |
-| 10.13 | Guided tours auto-start once, replay from Help | — |
-| 10.14 | About dialog / system info endpoint | — |
-| 10.15 | Graph visualization / entity tables | — |
-| 10.16 | Swagger docs grouping | — |
+| 10.9 | Audit presets own/shared, `audit:read/export` | ✅ test_audit_presets (search and export rights with `--with-audit`) |
+| 10.10 | Plugins: install, grant, Apps sidebar, gateway check | — (plugins: waiting for a signed test plugin) |
+| 10.11 | Plugin activity page | — (plugins: waiting for a signed test plugin) |
+| 10.12 | Virtual environments page (`/venvs`) | ✅ test_ui_venvs (a venv without libraries; builds that need the package index not tested) |
+| 10.13 | Guided tours auto-start once, replay from Help | ✅ test_ui_guided_tours |
+| 10.14 | About dialog / system info endpoint | ✅ test_system_info, test_ui_about |
+| 10.15 | Graph visualization / entity tables | ✅ test_ui_graph_rag, test_graph_rag_search |
+| 10.16 | Swagger docs grouping | ✅ test_api_docs (one endpoint is in the catch-all group: expected failure) |
