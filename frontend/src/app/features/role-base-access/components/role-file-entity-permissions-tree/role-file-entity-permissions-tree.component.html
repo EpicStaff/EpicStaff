@@ -1,0 +1,209 @@
+@if (roleId() === null) {
+    <p class="hint">Save the role to set rules for single items</p>
+} @else {
+    <div
+        class="grid"
+        role="treegrid"
+        aria-label="Files and folders"
+        [style.--action-count]="columns().length"
+    >
+        <div
+            class="grid-row header-row"
+            role="row"
+        >
+            <span role="columnheader">Item</span>
+            @for (column of columns(); track column.code) {
+                <span
+                    class="action-cell"
+                    role="columnheader"
+                    >{{ column.label }}</span
+                >
+            }
+            <span
+                class="action-cell"
+                role="columnheader"
+                aria-label="Reset"
+            ></span>
+        </div>
+        @for (line of lines(); track line.key) {
+            @if (line.kind === 'item') {
+                @let view = line.view;
+                <div
+                    class="grid-row"
+                    role="row"
+                    [attr.aria-level]="view.depth + 1"
+                    [attr.aria-expanded]="view.isFolder ? view.expanded : null"
+                >
+                    <span
+                        class="item-name"
+                        role="cell"
+                        [style.padding-left.px]="indent(view.depth)"
+                    >
+                        @if (view.isFolder) {
+                            <button
+                                type="button"
+                                class="icon-button"
+                                [attr.aria-label]="(view.expanded ? 'Close ' : 'Open ') + view.row.name"
+                                [attr.aria-expanded]="view.expanded"
+                                (click)="toggleFolder(view)"
+                            >
+                                <app-svg-icon
+                                    [icon]="view.expanded ? 'chevron-down' : 'chevron-right'"
+                                    size="14px"
+                                />
+                            </button>
+                        } @else {
+                            <span class="toggle-spacer"></span>
+                        }
+                        <app-svg-icon
+                            class="item-icon"
+                            [icon]="view.isFolder ? 'folder' : 'file'"
+                            size="16px"
+                        />
+                        <span class="name-text">{{ view.row.name }}</span>
+                        @if (view.isOwn) {
+                            <span class="own-mark">Own</span>
+                        } @else {
+                            <span class="source-text">{{
+                                view.inheritedFrom === null
+                                    ? 'Default'
+                                    : 'Inherited from ' + folderLabel(view.inheritedFrom)
+                            }}</span>
+                        }
+                        @if (isUploadOnly(view)) {
+                            <span class="tag">Upload only</span>
+                        } @else if (view.isOwn && view.actions.size === 0) {
+                            <span class="tag">No access</span>
+                        }
+                        @if (view.itemsInsideDiffer) {
+                            <span class="tag differ">Items inside differ</span>
+                        }
+                    </span>
+                    @for (column of columns(); track column.code) {
+                        <span
+                            class="action-cell"
+                            role="cell"
+                            [matTooltip]="cellTooltip(view, column)"
+                        >
+                            @if (hasCell(view, column)) {
+                                <app-checkbox
+                                    color="secondary"
+                                    [ariaLabel]="view.row.name + ': ' + column.label"
+                                    [checked]="view.actions.has(column.code)"
+                                    [disabled]="isCellDisabled(view, column.code)"
+                                    (changed)="onCellToggle(view, column.code, $event)"
+                                />
+                            }
+                        </span>
+                    }
+                    <span
+                        class="action-cell"
+                        role="cell"
+                    >
+                        @if (view.isOwn && !view.isReadOnly && !readonly()) {
+                            <button
+                                type="button"
+                                class="icon-button"
+                                [attr.aria-label]="'Reset ' + view.row.name + ' to default'"
+                                matTooltip="Reset to default"
+                                (click)="onReset(view)"
+                            >
+                                <app-svg-icon
+                                    icon="refresh"
+                                    size="14px"
+                                />
+                            </button>
+                        }
+                    </span>
+                </div>
+                @if (resetPromptId() === view.row.entity_id) {
+                    <div
+                        class="reset-prompt"
+                        role="group"
+                        [attr.aria-label]="'Reset ' + view.row.name"
+                        [style.padding-left.px]="indent(view.depth) + 24"
+                    >
+                        <label class="reset-option">
+                            <app-checkbox
+                                color="secondary"
+                                [checked]="resetInside()"
+                                (changed)="resetInside.set($event)"
+                            />
+                            {{ resetInsideLabel(view) }}
+                        </label>
+                        <div class="reset-actions">
+                            <app-button
+                                type="ghost"
+                                mod="small"
+                                (click)="cancelFolderReset()"
+                                >Cancel</app-button
+                            >
+                            <app-button
+                                type="primary"
+                                mod="small"
+                                (click)="confirmFolderReset(view)"
+                                >Reset</app-button
+                            >
+                        </div>
+                    </div>
+                }
+            } @else {
+                <div
+                    class="status-line"
+                    role="row"
+                    [style.padding-left.px]="indent(line.depth) + 24"
+                >
+                    @switch (line.kind) {
+                        @case ('loading') {
+                            <span role="status">Loading…</span>
+                        }
+                        @case ('failed') {
+                            <span
+                                class="error"
+                                role="alert"
+                            >
+                                Could not load the items.
+                                <button
+                                    type="button"
+                                    class="retry-button"
+                                    (click)="retry(line.folderPath)"
+                                >
+                                    Retry
+                                </button>
+                            </span>
+                        }
+                        @case ('empty') {
+                            <span>No items</span>
+                        }
+                    }
+                </div>
+            }
+        }
+    </div>
+    @if (rootState(); as root) {
+        @if (root.loading) {
+            <p
+                class="status"
+                role="status"
+            >
+                Loading…
+            </p>
+        } @else if (root.failed) {
+            <p
+                class="status error"
+                role="alert"
+            >
+                Could not load the items.
+                <button
+                    type="button"
+                    class="retry-button"
+                    (click)="retry('')"
+                >
+                    Retry
+                </button>
+            </p>
+        } @else if (root.rows.length === 0) {
+            <p class="status">No items</p>
+        }
+    }
+}
