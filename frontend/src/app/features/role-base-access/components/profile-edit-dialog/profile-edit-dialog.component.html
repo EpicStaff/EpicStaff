@@ -38,6 +38,7 @@
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
                 [autofocus]="true"
+                data-test="profile-edit-full-name-input"
                 [id]="'profile-edit-full-name'"
                 placeholder="Enter full name..."
                 ariaLabel="Full Name"
@@ -71,6 +72,7 @@
         >
         <app-button
             type="primary"
+            data-test="profile-edit-save-button"
             [ariaDisabled]="loading()"
             (click)="onSave()"
             >Save changes</app-button

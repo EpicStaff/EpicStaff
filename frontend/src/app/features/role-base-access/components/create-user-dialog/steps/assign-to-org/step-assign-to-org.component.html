@@ -57,6 +57,7 @@
             />
             <app-search
                 class="search"
+                data-test="user-dialog-organization-search-input"
                 placeholder="Search by name..."
                 [(searchTerm)]="searchTerm"
             />
@@ -103,6 +104,7 @@
                 let-row
             >
                 <app-select
+                    data-test="user-dialog-role-select"
                     [items]="rolesForOrg(row['id'])"
                     [selectedValue]="row['role']"
                     (selectedValueChange)="onRoleSelected(row, $event)"

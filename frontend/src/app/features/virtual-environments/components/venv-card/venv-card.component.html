@@ -1,5 +1,6 @@
 <article
     class="venv-card"
+    data-test="venv-card"
     [class.venv-card--clickable]="canEdit()"
     (click)="onCardClick()"
 >
@@ -9,6 +10,7 @@
                 <!-- Opens the venv, from the keyboard too; its click reaches the card's handler. -->
                 <button
                     #nameButton
+                    data-test="venv-card-name-button"
                     type="button"
                     class="venv-card__name venv-card__name-button text-body-medium"
                     appTooltipOnOverflow
@@ -87,6 +89,7 @@
                 <button
                     type="button"
                     class="venv-card__icon-btn"
+                    data-test="venv-card-delete-button"
                     aria-label="Delete"
                     matTooltip="Delete"
                     (click)="$event.stopPropagation(); onDelete()"

@@ -55,12 +55,18 @@ def runtime_name_of(flow: CreatedFlow, node_list: str) -> str:
 
 
 def create_flow(
-    client: ApiClient, name: str, build_payload: Callable[[int, int], dict]
+    client: ApiClient,
+    name: str,
+    build_payload: Callable[[int, int], dict],
+    time_to_live: int = GRAPH_TIME_TO_LIVE_SECONDS,
 ) -> CreatedFlow:
-    """Create a graph and bulk-save `build_payload(graph_id, save_version)` into it."""
+    """Create a graph and bulk-save `build_payload(graph_id, save_version)` into it.
+
+    `time_to_live` is the lifetime in seconds every session of the flow gets.
+    """
     created = client.post(
         "/api/graphs/",
-        json={"name": name, "time_to_live": GRAPH_TIME_TO_LIVE_SECONDS},
+        json={"name": name, "time_to_live": time_to_live},
         expect=201,
     ).json()
     saved = client.post(
