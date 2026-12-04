@@ -1,12 +1,15 @@
 // Pins the collection wizard's step logic (in-flight guard, indexing confirmation) at the unit layer, and which
 // container the Configure step renders (graph tabbed view or plain) at the component layer through the DOM.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, input, model, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { IndexingEstimate, RagType } from '../../models/base-rag.model';
 import { CollectionStatus, CreateCollectionDtoResponse, CreateCollectionStep } from '../../models/collection.model';
@@ -300,6 +303,7 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
     })
     class StepSelectRagStubComponent {
         readonly collection = input<unknown>();
+        readonly preselectDefaultEmbedder = input<boolean>(false);
         readonly selectedRag = model<RagType | null>(null);
         readonly selectedEmbedder = model<number | null>(null);
         readonly selectedLLM = model<number | null>(null);
@@ -324,7 +328,14 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    function render(ragId: number | null = GRAPH_RAG_ID): void {
+    /**
+     * `realSelectRagStep` renders the real "Select RAG" step, its model lists served by the HttpTestingController;
+     * `isUpdate` opens the wizard of an existing collection ("Update RAG in Collection").
+     */
+    function render(
+        ragId: number | null = GRAPH_RAG_ID,
+        { isUpdate = false, realSelectRagStep = false }: { isUpdate?: boolean; realSelectRagStep?: boolean } = {}
+    ): void {
         const strategy: RagCreationStrategy = {
             canIndex: signal(false),
             isIndexing: signal(false),
@@ -339,9 +350,12 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
         TestBed.configureTestingModule({
             imports: [CreateCollectionDialogComponent],
             providers: [
-                { provide: DIALOG_DATA, useValue: { collection_id: 1 } },
+                { provide: DIALOG_DATA, useValue: { collection_id: 1, isUpdate } },
                 { provide: DialogRef, useValue: { close: vi.fn() } },
                 { provide: RagStrategyFactory, useValue: { create: () => strategy } },
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 {
                     provide: CollectionsStorageService,
                     useValue: {
@@ -358,10 +372,15 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
                 { provide: PermissionsService, useValue: { can: () => true } },
             ],
         });
-        TestBed.overrideComponent(CreateCollectionDialogComponent, {
-            remove: { imports: [StepUploadFilesComponent, StepSelectRagComponent] },
-            add: { imports: [StepUploadFilesStubComponent, StepSelectRagStubComponent] },
-        });
+        TestBed.overrideComponent(
+            CreateCollectionDialogComponent,
+            realSelectRagStep
+                ? { remove: { imports: [StepUploadFilesComponent] }, add: { imports: [StepUploadFilesStubComponent] } }
+                : {
+                      remove: { imports: [StepUploadFilesComponent, StepSelectRagComponent] },
+                      add: { imports: [StepUploadFilesStubComponent, StepSelectRagStubComponent] },
+                  }
+        );
         fixture = TestBed.createComponent(CreateCollectionDialogComponent);
         fixture.detectChanges();
     }
@@ -421,6 +440,63 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
 
         expect(tabbedView()).toBeNull();
         expect(configurationForm()).not.toBeNull();
+    });
+
+    describe('the Embedder on "Select RAG"', () => {
+        const DEFAULT_EMBEDDER_ID = 6;
+
+        afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+        function page<T>(results: T[]): object {
+            return { count: results.length, next: null, previous: null, results };
+        }
+
+        /**
+         * Opens "Select RAG" and serves its model lists, and the defaults (naming the "Large embedder") if the step asks
+         * for them. Returns how many times it asked.
+         */
+        function openSelectRag(): number {
+            clickButton('Add file');
+            clickButton('Next');
+            const backend = TestBed.inject(HttpTestingController);
+            backend.expectOne({ method: 'GET', url: '/api/embedding-configs/?limit=1000' }).flush(
+                page([
+                    { id: 5, custom_name: 'Small embedder' },
+                    { id: DEFAULT_EMBEDDER_ID, custom_name: 'Large embedder' },
+                ])
+            );
+            backend.expectOne((request) => request.url === '/api/llm-configs/').flush(page([]));
+            const defaultsRequests = backend.match({ method: 'GET', url: '/api/default-models/' });
+            for (const request of defaultsRequests) {
+                request.flush({
+                    id: 1,
+                    agent_llm_config: null,
+                    flow_assistant_llm_config: null,
+                    cdt_llm_config: null,
+                    embedding_config: DEFAULT_EMBEDDER_ID,
+                    voice_llm_config: null,
+                    transcription_llm_config: null,
+                });
+            }
+            fixture.detectChanges();
+            return defaultsRequests.length;
+        }
+
+        function embedderText(): string {
+            return (fixture.nativeElement as HTMLElement)
+                .querySelector('[data-test="create-collection-embedder-select"] .selector__text')!
+                .textContent!.trim();
+        }
+
+        it.each([
+            ['a new collection asks for the defaults and preselects', false, 1, 'Large embedder'],
+            ['an existing collection does not ask for the defaults and leaves it empty', true, 0, 'Select option'],
+        ])('the wizard of %s the default embedder', (_wizard, isUpdate, defaultsRequests, shown) => {
+            render(GRAPH_RAG_ID, { isUpdate, realSelectRagStep: true });
+
+            expect(openSelectRag()).toBe(defaultsRequests);
+            expect(embedderText()).toBe(shown);
+        });
     });
 
     describe('an unsaved document edit on the upload step', () => {
