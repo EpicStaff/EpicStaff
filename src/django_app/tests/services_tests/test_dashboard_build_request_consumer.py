@@ -1,5 +1,6 @@
 import fakeredis
 import pytest
+from django.test import override_settings
 
 from src.shared.redis_streams import (
     DASHBOARD_BUILD_CONSUMER_GROUP,
@@ -76,4 +77,15 @@ def test_failed_check_is_still_acknowledged(redis_client, monkeypatch):
 
     consumer.process_new(block_milliseconds=None)
 
+    assert _pending_count(redis_client) == 0
+
+
+@override_settings(DASHBOARD_ENABLED=False)
+def test_request_is_acknowledged_without_a_check_when_dashboard_is_off(redis_client, build_calls):
+    consumer = _consumer(redis_client)
+    _request_build(redis_client)
+
+    consumer.process_new(block_milliseconds=None)
+
+    assert build_calls == []
     assert _pending_count(redis_client) == 0

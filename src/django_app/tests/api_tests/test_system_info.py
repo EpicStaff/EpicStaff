@@ -65,6 +65,7 @@ def test_empty_build_values_are_null(member_client):
 @pytest.mark.django_db
 @override_settings(
     CHAT_ENABLED=True,
+    DASHBOARD_ENABLED=False,
     PLUGINS_ENABLED=False,
     SESSION_AUDIT_TRAIL_ENABLED=True,
     USER_AUDIT_TRAIL_ENABLED=False,
@@ -74,6 +75,7 @@ def test_reports_each_feature_flag(member_client):
 
     assert body["features"] == {
         "chats": True,
+        "dashboard": False,
         "plugins": False,
         "session_audit": True,
         "user_audit": False,

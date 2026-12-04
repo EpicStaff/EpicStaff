@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import close_old_connections
 from django.utils import timezone
 from src.shared.redis_streams import DASHBOARD_BUILD_CONSUMER_GROUP, DASHBOARD_BUILD_STREAM
@@ -12,6 +13,9 @@ class DashboardBuildRequestConsumer(StreamRequestConsumer):
     description = "Dashboard build consumer"
 
     def _handle(self, entries: list) -> None:
+        if not settings.DASHBOARD_ENABLED:
+            self._acknowledge([entry_id for entry_id, _fields in entries])
+            return
         try:
             close_old_connections()
             built, failed = build_due_reports(timezone.now())

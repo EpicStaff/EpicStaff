@@ -211,7 +211,7 @@ export class PermissionsService implements StorageService {
     }
 
     canOpenDashboard(): boolean {
-        return this.can(ResourceCode.Dashboard, ActionCode.Read);
+        return this.configService.isDashboardEnabled && this.can(ResourceCode.Dashboard, ActionCode.Read);
     }
 
     /** First workspace tab route the caller can access, or `null` if none.

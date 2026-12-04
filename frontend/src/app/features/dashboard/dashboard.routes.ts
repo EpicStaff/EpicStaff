@@ -3,12 +3,13 @@ import { ActionCode, ResourceCode } from '@shared/models';
 
 import { permissionGuard } from '../../core/guards/workspace.guard';
 import { DashboardTab } from './constants/dashboard-tabs';
+import { dashboardEnabledGuard } from './guards/dashboard-enabled.guard';
 
 export const DASHBOARD_ROUTES: Routes = [
     {
         path: '',
         loadComponent: () => import('./dashboard-page.component').then((m) => m.DashboardPageComponent),
-        canActivate: [permissionGuard],
+        canActivate: [dashboardEnabledGuard, permissionGuard],
         data: { permission: [ResourceCode.Dashboard, ActionCode.Read] },
         children: [
             { path: '', redirectTo: DashboardTab.Overview, pathMatch: 'full' },
