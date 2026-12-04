@@ -12,17 +12,19 @@ export serializers ran (`_add_to_snapshot`), so an export never holds them.
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from agents.models.surface_models import StorageAccess, Surface
+from agents.models.surface_models import StorageAccess, Surface, ToolMode
 from django.db.models import Model
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from tables.import_export.constants import NODE_MAPPING_KEY
+from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
-from tables.models import Graph, StorageFile
+from tables.models import Graph, PythonCodeTool, StorageFile
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.machine_file_access.ceiling import (
     DroppedFileAccess,
     MachineFileAccessCeiling,
+    _judged_change,
     _resolver_for_user,
 )
 from tables.services.machine_file_access.compiler import FileAccessRow
@@ -37,10 +39,14 @@ from tables.services.machine_file_access.node_lists import (
 from tables.services.machine_file_access.rows import (
     _FLAG_NAMES,
     _INLINE_SURFACE_ROWS,
+    _INLINE_TOOL_CONNECTIONS,
     _ROW_COLUMNS,
+    _RUNS_WITH_FILES,
     _rows_in,
     _show_only_viewable_files,
+    _storage_tools_by_surface,
     _surface_rows,
+    _tools_in,
 )
 
 _FILE_KEY = "storage_file"
@@ -147,6 +153,7 @@ class _NodeFileAccess:
     lists: dict[str, list[_VersionRow]] = field(default_factory=dict)
     inline_rows: list[_VersionRow] = field(default_factory=list)
     surface_ids: set[int] = field(default_factory=set)
+    inline_tool_ids: set[int] = field(default_factory=set)
 
 
 class _VersionFileAccess:
@@ -179,6 +186,7 @@ class _VersionFileAccess:
                 model=_model_of(node.get("node_type")),
                 snapshot=dict(node),
                 surface_ids=set(node.get("surface_list") or ()),
+                inline_tool_ids=_allowed_tool_ids(node),
             )
         for node, key, rows in held:
             version_rows = [
@@ -239,10 +247,22 @@ class _VersionFileAccess:
     def _agent_changes(
         self, graph: Model
     ) -> Iterator[tuple[list[FileAccessRow], list[FileAccessRow]]]:
-        """Each restored task or agent node's surfaces and own-surface rows as (before, after)."""
+        """Each restored task or agent node's surfaces and own-surface rows as (before, after).
+
+        A tool using storage the restore newly allows on the node, through its own
+        surface or a surface it attaches, makes every row after new, as a save of the
+        node does (`_judged_change`). Constant queries.
+        """
         current_surface_ids: dict[tuple[type[Model], str], set[int]] = {}
         current_inline_rows: dict[tuple[type[Model], str], list[FileAccessRow]] = {}
+        current_inline_tools: dict[tuple[type[Model], str], set[int]] = {}
         for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
+            for uuid, tool_id in (
+                _INLINE_TOOL_CONNECTIONS[model]
+                .objects.filter(**{f"{node_path}__graph": graph}, **_RUNS_WITH_FILES)
+                .values_list(f"{node_path}__uuid", "python_tool_id")
+            ):
+                current_inline_tools.setdefault((model, str(uuid)), set()).add(tool_id)
             for uuid, surface_id in model._default_manager.filter(graph=graph).values_list(
                 "uuid", "surface_list"
             ):
@@ -253,21 +273,35 @@ class _VersionFileAccess:
                 **{f"{node_path}__graph": graph}
             ).values_list(f"{node_path}__uuid", *_ROW_COLUMNS):
                 current_inline_rows.setdefault((model, str(uuid)), []).append(tuple(row))
-        rows_by_surface = _surface_rows(
-            {pk for ids in current_surface_ids.values() for pk in ids}
-            | {pk for node in self._nodes.values() for pk in node.surface_ids}
+        every_surface_id = {pk for ids in current_surface_ids.values() for pk in ids} | {
+            pk for node in self._nodes.values() for pk in node.surface_ids
+        }
+        rows_by_surface = _surface_rows(every_surface_id)
+        tools_by_surface = _storage_tools_by_surface(every_surface_id)
+        restored_storage_tools = set(
+            PythonCodeTool.objects.filter(
+                pk__in={pk for node in self._nodes.values() for pk in node.inline_tool_ids},
+                use_storage=True,
+            ).values_list("pk", flat=True)
         )
         for node in self._nodes.values():
+            key = (node.model, node.uuid)
             before = [
-                *_rows_in(rows_by_surface, current_surface_ids.get((node.model, node.uuid), ())),
-                *current_inline_rows.get((node.model, node.uuid), ()),
+                *_rows_in(rows_by_surface, current_surface_ids.get(key, ())),
+                *current_inline_rows.get(key, ()),
             ]
             after = [
                 *_rows_in(rows_by_surface, node.surface_ids),
                 *(row for _, row in node.inline_rows),
             ]
+            tools_before = current_inline_tools.get(key, set()) | _tools_in(
+                tools_by_surface, current_surface_ids.get(key, ())
+            )
+            tools_after = (node.inline_tool_ids & restored_storage_tools) | _tools_in(
+                tools_by_surface, node.surface_ids
+            )
             if before or after:
-                yield before, after
+                yield _judged_change(before, after, code_runs_anew=bool(tools_after - tools_before))
 
     def keep_held(self, file_access: _FileAccessCopy) -> None:
         """Lower every row to what the creator of a new flow may hand out, as a copy does.
@@ -368,6 +402,21 @@ def _rows_held_by(snapshot_nodes: list[dict]) -> Iterator[tuple[dict, str, list[
             inline_surface.get(_INLINE_ROWS_KEY), list
         ):
             yield node, _INLINE_SURFACE_KEY, inline_surface[_INLINE_ROWS_KEY]
+
+
+def _allowed_tool_ids(snapshot_node: dict) -> set[int]:
+    """The python tools a snapshot node's own surface allows, as the export serializer writes them."""
+    inline_surface = snapshot_node.get(_INLINE_SURFACE_KEY)
+    if not isinstance(inline_surface, dict):
+        return set()
+    connections = (inline_surface.get("tools") or {}).get(EntityType.PYTHON_CODE_TOOL) or []
+    return {
+        connection["python_tool_id"]
+        for connection in connections
+        if isinstance(connection, dict)
+        and connection.get("mode") == ToolMode.ALLOW
+        and connection.get("python_tool_id") is not None
+    }
 
 
 def _model_of(node_type: str | None) -> type[Model] | None:

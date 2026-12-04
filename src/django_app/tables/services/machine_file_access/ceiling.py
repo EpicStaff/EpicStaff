@@ -152,19 +152,13 @@ class MachineFileAccessCeiling:
         after: Iterable[FileAccessRow],
         code_runs_anew: bool,
     ) -> None:
-        """`assert_may_set`, or `assert_holds_all` when code newly runs with the machine's rows.
-
-        Code runs anew with them when it changes under them, and when a tool using
-        storage is newly allowed on the machine: either may read every row, so every
-        allowed flag needs the saver's action (spec 8.2).
+        """`assert_may_set` of the change as `_judged_change` judges it.
 
         Raises:
             MachineFileAccessDeniedError: As `assert_may_set`.
         """
-        if code_runs_anew:
-            self.assert_holds_all(after)
-        else:
-            self.assert_may_set(before=before, after=after)
+        before, after = _judged_change(before, after, code_runs_anew=code_runs_anew)
+        self.assert_may_set(before=before, after=after)
 
     def held_subset(
         self, rows: Iterable[FileAccessRow], *, source: str = ""
@@ -377,6 +371,18 @@ class MachineFileAccessCeiling:
             denied_inside=denied_inside,
             hidden_denied_count=len(hidden_paths),
         )
+
+
+def _judged_change(
+    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow], *, code_runs_anew: bool
+) -> tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]:
+    """A machine's change as the ceiling judges it: no before when code newly runs with its rows.
+
+    Code runs anew with the rows when it changes under them, and when a tool using
+    storage is newly allowed on the machine: either may read every row, so every allowed
+    flag of `after` needs the saver's action (`assert_holds_all`, spec 8.2).
+    """
+    return ((), after) if code_runs_anew else (before, after)
 
 
 def _newly_granted(

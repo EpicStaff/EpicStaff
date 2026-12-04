@@ -22,9 +22,15 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph
-from tables.models.graph_models import TaskNode
+from tables.models import Graph, PythonCodeTool
+from tables.graph_versioning.services import GraphVersioningService
+from tables.import_export.enums import EntityType
+from tables.import_export.registry import entity_registry
+from tables.import_export.services.export_service import ExportService
+from tables.models.graph_models import StartNode, TaskNode
+from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 from tests.entity_permission_fixtures import client_of, give_rule, make_python_tool, make_role, store
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 EVERY_ACTION = int(
@@ -33,7 +39,7 @@ EVERY_ACTION = int(
 ALLOW = "allow"
 
 
-def _member_client(django_user_model, acme, *, sees_hr, hr_folder, email):
+def _member(django_user_model, acme, *, sees_hr, hr_folder, email):
     role = make_role(
         acme,
         f"Flow builder {email}",
@@ -49,7 +55,7 @@ def _member_client(django_user_model, acme, *, sees_hr, hr_folder, email):
         give_rule(role, hr_folder, 0)
     user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
     OrganizationUser.objects.create(user=user, org=acme, role=role)
-    return client_of(user, acme)
+    return user
 
 
 @pytest.fixture
@@ -58,23 +64,34 @@ def hr_folder(acme):
 
 
 @pytest.fixture
-def builder_client(django_user_model, acme, hr_folder):
-    return _member_client(
+def builder(django_user_model, acme, hr_folder):
+    return _member(
         django_user_model, acme, sees_hr=False, hr_folder=hr_folder, email="builder@example.com"
     )
 
 
 @pytest.fixture
-def keeper_client(django_user_model, acme, hr_folder):
-    return _member_client(
+def keeper(django_user_model, acme, hr_folder):
+    return _member(
         django_user_model, acme, sees_hr=True, hr_folder=hr_folder, email="keeper@example.com"
     )
+
+
+@pytest.fixture
+def builder_client(builder, acme):
+    return client_of(builder, acme)
+
+
+@pytest.fixture
+def keeper_client(keeper, acme):
+    return client_of(keeper, acme)
 
 
 @pytest.fixture
 def hr_assistant(acme, hr_folder):
     """The task node "HR assistant", whose own surface views "hr/"."""
     flow = Graph.objects.create(name="HR flow", org=acme)
+    StartNode.objects.create(graph=flow, variables={})
     node = TaskNode.objects.create(graph=flow, node_name="HR assistant")
     inline = InlineSurface.objects.create(task_node=node)
     InlineSurfaceStorageItem.objects.create(
@@ -177,3 +194,96 @@ def test_placing_a_storage_tool_in_an_agents_realtime_chat_needs_the_chats_file_
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert response.json()["hidden_denied_count"] == 1
     assert not agent.default_surfaces.exists()
+
+
+@pytest.mark.django_db
+def test_handing_a_surface_with_a_storage_tool_to_an_agent_needs_its_chats_file_actions(
+    builder_client, acme, hr_folder, csv_parser
+):
+    agent = AgentDefinition.objects.create(org=acme, name="HR voice")
+    hr_drive = Surface.objects.create(org=acme, name="HR drive", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=hr_drive, storage_file=hr_folder, can_view=ALLOW)
+    office_tools = Surface.objects.create(org=acme, name="Office tools")
+    SurfacePythonTool.objects.create(surface=office_tools, python_tool=csv_parser, mode=ALLOW)
+
+    response = builder_client.patch(
+        reverse("surface-detail", args=[office_tools.pk]), {"owner_agent": agent.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["hidden_denied_count"] == 1
+    office_tools.refresh_from_db()
+    assert office_tools.owner_agent_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("restorer, refused", [("builder", True), ("keeper", False)])
+def test_restoring_a_version_that_allows_a_storage_tool_on_a_node_needs_its_file_actions(
+    restorer, refused, request, hr_assistant, csv_parser
+):
+    connection = InlineSurfacePythonTool.objects.create(
+        inline_surface=hr_assistant.inline_surface, python_tool=csv_parser, mode=ALLOW
+    )
+    flow = hr_assistant.graph
+    version = GraphVersioningService().save_version(graph=flow, name="with the parser")
+    # Switched to deny since: the restore allows the tool on the node again.
+    InlineSurfacePythonTool.objects.filter(pk=connection.pk).update(mode="deny")
+    flow.refresh_from_db()
+
+    def restore():
+        GraphVersioningService().restore_version(
+            version, expected_save_version=flow.save_version, user=request.getfixturevalue(restorer)
+        )
+
+    allowed = InlineSurfacePythonTool.objects.filter(
+        inline_surface__task_node__graph=flow, python_tool=csv_parser, mode=ALLOW
+    )
+    if refused:
+        with pytest.raises(MachineFileAccessDeniedError):
+            restore()
+        assert not allowed.exists()
+    else:
+        restore()
+        assert allowed.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("importer, reaches_hr", [("builder", False), ("keeper", True)])
+def test_an_imported_node_allowing_a_storage_tool_gets_only_rows_its_importer_holds(
+    importer, reaches_hr, request, acme, hr_folder, csv_parser
+):
+    # An export carries no file rows: an imported node gets rows only from a surface the
+    # import reuses, and it reuses one only for an importer holding all of its rows.
+    # An export needs a tool's description.
+    PythonCodeTool.objects.filter(pk=csv_parser.pk).update(description="Parses CSV files")
+    flow = Graph.objects.create(name="HR flow", org=acme)
+    hr_drive = Surface.objects.create(org=acme, name="HR drive")
+    SurfaceStorageItem.objects.create(surface=hr_drive, storage_file=hr_folder, can_view=ALLOW)
+    node = TaskNode.objects.create(graph=flow, node_name="HR assistant")
+    node.surface_list.set([hr_drive])
+    InlineSurfacePythonTool.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        python_tool=csv_parser,
+        mode=ALLOW,
+    )
+    exported = (
+        ExportService(entity_registry)
+        .export_entities(
+            EntityType.GRAPH, [flow.pk], org_id=acme.pk, policy=UNRESTRICTED_EXPORT_POLICY
+        )
+        .data
+    )
+
+    response = client_of(request.getfixturevalue(importer), acme).post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=exported, filename="export.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = TaskNode.objects.exclude(graph=flow).get()
+    assert imported.inline_surface.python_tools.filter(
+        mode=ALLOW, python_tool__use_storage=True
+    ).exists()
+    rows = SurfaceStorageItem.objects.filter(surface__in=imported.surface_list.all())
+    assert rows.filter(storage_file=hr_folder).exists() is reaches_hr
