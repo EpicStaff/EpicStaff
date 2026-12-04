@@ -137,7 +137,8 @@ $DC down -v --remove-orphans           # fresh database for the next run
 - `up -d` returns once Django is healthy; `wait_for_stack.py` then also checks
   first-setup and mock-llm. With `E2E_COMPOSE_CMD="$DC"` it also waits for every container
   to be running and healthy, and stops at once when one crashes (CI sets it).
-- A full run takes about 3 minutes on a fresh stack.
+- A run on a fresh stack takes about 9 minutes for the API tests and about 23 minutes with the
+  browser journeys, after the stack is up.
 
 ## What each file covers
 

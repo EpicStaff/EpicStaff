@@ -87,8 +87,9 @@
  END-TO-END TESTS
 ----------------------------------------------------------------
  Need Docker (8 GB+ memory) and uv; stop the dev stack first.
- Each run starts a fresh isolated stack (~10-15 min), runs the
- suite and removes the stack.
+ Each run starts a fresh isolated stack (~6 min), runs the
+ suite (~9 min API only, ~23 min with the browser journeys)
+ and removes the stack.
 
  make e2e ARGS="<options> [-- <pytest-args>]"
    Whole suite: API tests and browser (Playwright) journeys.
