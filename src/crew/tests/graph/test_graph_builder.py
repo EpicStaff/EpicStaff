@@ -723,6 +723,8 @@ def test_compile_passes_knowledge_node_extra_headers_and_connections(
             embedder_parameters={"dimensions": 256},
             llm_connection={"aws_region_name": "eu-west-1"},
             llm_parameters={"temperature": 0.1},
+            embedder_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
             continue_on_search_error=True,
         )
     ]
@@ -736,6 +738,8 @@ def test_compile_passes_knowledge_node_extra_headers_and_connections(
     assert created_nodes[0].embedder_parameters == {"dimensions": 256}
     assert created_nodes[0].llm_connection == {"aws_region_name": "eu-west-1"}
     assert created_nodes[0].llm_parameters == {"temperature": 0.1}
+    assert created_nodes[0].embedder_main_secret_argument == "oci_key"
+    assert created_nodes[0].llm_main_secret_argument == "oci_key"
     assert created_nodes[0].continue_on_search_error is True
 
 

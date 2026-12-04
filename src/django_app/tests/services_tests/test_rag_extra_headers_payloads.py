@@ -11,6 +11,7 @@ import pytest
 
 from rbac.models import Organization
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.services.connection_arguments import embedding_config_connection
 from tables.models.graph_models import Graph, KnowledgeNode
 from tables.models.knowledge_models.collection_models import (
     BaseRagType,
@@ -44,8 +45,8 @@ def collection(org):
     return SourceCollection.objects.create(collection_name="Headers KB", org=org)
 
 
-def _embedder(org, extra_headers=None):
-    provider, _ = Provider.objects.get_or_create(name="openai")
+def _embedder(org, extra_headers=None, provider_name="openai"):
+    provider, _ = Provider.objects.get_or_create(name=provider_name)
     model = EmbeddingModel.objects.create(name="emb-model", org=org, embedding_provider=provider)
     return EmbeddingConfig.objects.create(
         custom_name="emb-cfg",
@@ -65,8 +66,8 @@ LLM_CONNECTION = {
 LLM_CONNECTION_ARGUMENTS = LLM_CONNECTION
 
 
-def _llm(org, extra_headers=None):
-    provider, _ = Provider.objects.get_or_create(name="bedrock")
+def _llm(org, extra_headers=None, provider_name="bedrock"):
+    provider, _ = Provider.objects.get_or_create(name=provider_name)
     model = LLMModel.objects.create(name="llm-model", org=org, llm_provider=provider)
     return LLMConfig.objects.create(
         custom_name="llm-cfg",
@@ -78,25 +79,25 @@ def _llm(org, extra_headers=None):
     )
 
 
-def _graph_rag(org, collection):
+def _graph_rag(org, collection, embedder_provider="openai", llm_provider="bedrock"):
     base_rag = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
     return GraphRag.objects.create(
         base_rag_type=base_rag,
-        embedder=_embedder(org, EMBEDDER_HEADERS),
-        llm=_llm(org, LLM_HEADERS),
+        embedder=_embedder(org, EMBEDDER_HEADERS, provider_name=embedder_provider),
+        llm=_llm(org, LLM_HEADERS, provider_name=llm_provider),
         rag_status=GraphRag.GraphRagStatus.COMPLETED,
     )
 
 
-def _naive_rag(org, collection):
+def _naive_rag(org, collection, embedder_provider="openai"):
     base_rag = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.NAIVE
     )
     return NaiveRag.objects.create(
         base_rag_type=base_rag,
-        embedder=_embedder(org, EMBEDDER_HEADERS),
+        embedder=_embedder(org, EMBEDDER_HEADERS, provider_name=embedder_provider),
         rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
     )
 
@@ -109,6 +110,48 @@ def test_embedding_config_conversion_carries_raw_extra_headers(org):
 
     assert embedder.config.extra_headers == EMBEDDER_HEADERS
     assert embedder.config.connection == {"api_base": "http://gateway:8080/v1"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("provider_name", "connection", "expected"),
+    [
+        (
+            "bedrock",
+            {"aws_region_name": "eu-west-1", "aws_access_key_id": "epicstaff_secret(aws-id)"},
+            {"aws_region_name": "eu-west-1", "aws_access_key_id": "epicstaff_secret(aws-id)"},
+        ),
+        (
+            "azure",
+            {
+                "base_url": "https://acme.openai.azure.com",
+                "deployment_id": "acme-embedding",
+                "api_version": "2024-10-21",
+            },
+            {
+                "api_base": "https://acme.openai.azure.com",
+                "deployment_id": "acme-embedding",
+                "api_version": "2024-10-21",
+            },
+        ),
+        (
+            "watsonx",
+            {"project_id": "acme-project", "space_id": "acme-space"},
+            {"project_id": "acme-project", "space_id": "acme-space"},
+        ),
+    ],
+    ids=["bedrock", "azure", "watsonx"],
+)
+def test_an_embedding_config_sends_its_provider_connection_fields(
+    org, provider_name, connection, expected
+):
+    provider, _ = Provider.objects.get_or_create(name=provider_name)
+    model = EmbeddingModel.objects.create(name="emb-model", org=org, embedding_provider=provider)
+    config = EmbeddingConfig.objects.create(
+        custom_name="emb-cfg", model=model, org=org, connection=connection
+    )
+
+    assert embedding_config_connection(config) == expected
 
 
 @pytest.mark.django_db
@@ -138,6 +181,75 @@ def test_graph_knowledge_node_carries_embedder_and_llm_headers(org, collection):
     assert dumped["embedder_extra_headers"] == EMBEDDER_HEADERS
     assert dumped["llm_extra_headers"] == LLM_HEADERS
     assert dumped["llm_connection"] == LLM_CONNECTION_ARGUMENTS
+
+
+# Each provider's key goes out under the LiteLLM argument its catalog entry names.
+MAIN_SECRET_ARGUMENT_CASES = pytest.mark.parametrize(
+    ("embedder_provider", "llm_provider", "expected"),
+    [("openai", "bedrock", "api_key"), ("oci", "oci", "oci_key")],
+    ids=["api-key", "oci-key"],
+)
+
+
+@pytest.mark.django_db
+@MAIN_SECRET_ARGUMENT_CASES
+def test_knowledge_node_names_the_argument_each_key_is_sent_as(
+    org, collection, embedder_provider, llm_provider, expected
+):
+    graph_rag = _graph_rag(org, collection, embedder_provider, llm_provider)
+    node = KnowledgeNode.objects.create(
+        graph=Graph.objects.create(org=org, name="main-secret-flow"),
+        source_collection=collection,
+        rag_type="graph",
+        rag_id=graph_rag.graph_rag_id,
+        query="q",
+    )
+
+    data = ConverterService().convert_knowledge_node_to_pydantic(
+        node, resolver=lambda node_id: "knowledge"
+    )
+
+    assert (data.embedder_main_secret_argument, data.llm_main_secret_argument) == (
+        expected,
+        expected,
+    )
+
+
+@pytest.mark.django_db
+@MAIN_SECRET_ARGUMENT_CASES
+def test_realtime_resolution_names_the_argument_each_key_is_sent_as(
+    org, collection, embedder_provider, llm_provider, expected
+):
+    _graph_rag(org, collection, embedder_provider, llm_provider)
+
+    result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_graph_rag(
+        collection.pk, {"graph_basic_search_config": {}}
+    )
+
+    assert (result.rag_embedder_main_secret_argument, result.rag_llm_main_secret_argument) == (
+        expected,
+        expected,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("embedder_provider", "expected"), [("openai", "api_key"), ("oci", "oci_key")], ids=["api-key", "oci-key"]
+)
+def test_realtime_naive_resolution_names_the_argument_the_embedder_key_is_sent_as(
+    org, collection, embedder_provider, expected
+):
+    _naive_rag(org, collection, embedder_provider)
+
+    result = RealtimeSurfaceService(converter_service=ConverterService())._resolve_naive_rag(
+        collection.pk, {"search_limit": 3, "similarity_threshold": 0.2}
+    )
+
+    # A naive RAG has no LLM, so its LLM argument stays the default.
+    assert (result.rag_embedder_main_secret_argument, result.rag_llm_main_secret_argument) == (
+        expected,
+        "api_key",
+    )
 
 
 @pytest.mark.django_db
@@ -353,6 +465,42 @@ def test_indexing_sends_resolved_graph_rag_headers(indexing_client, knowledge_cl
 
 
 @pytest.mark.django_db
+@MAIN_SECRET_ARGUMENT_CASES
+def test_indexing_names_the_argument_each_key_is_sent_as(
+    indexing_client, knowledge_client, acme, embedder_provider, llm_provider, expected
+):
+    secret_service.create(text="emb-plain", org=acme, name="EMB_GATEWAY")
+    secret_service.create(text="llm-plain", org=acme, name="LLM_GATEWAY")
+    secret_service.create(text="AKIA-plain", org=acme, name="AWS_KEY_ID")
+    collection = SourceCollection.objects.create(collection_name="Key KB", org=acme)
+    graph_rag = _graph_rag(acme, collection, embedder_provider, llm_provider)
+    graph_rag.index_config = _index_config()
+    graph_rag.save(update_fields=["index_config"])
+    _link_document(graph_rag, collection)
+    graph_rag.embedder.api_key_secret = secret_service.create(
+        text="emb-key-plain", org=acme, name="EMB_API_KEY"
+    )
+    graph_rag.embedder.save(update_fields=["api_key_secret"])
+    graph_rag.llm.api_key_secret = secret_service.create(
+        text="llm-key-plain", org=acme, name="LLM_API_KEY"
+    )
+    graph_rag.llm.save(update_fields=["api_key_secret"])
+
+    response = indexing_client.post(
+        "/api/process-rag-indexing/",
+        {"rag_id": graph_rag.graph_rag_id, "rag_type": "graph", "document_config_ids": [1]},
+        format="json",
+    )
+
+    assert response.status_code == 202, response.data
+    sent = knowledge_client.index.call_args.kwargs
+    assert (sent["embedding_main_secret_argument"], sent["llm_main_secret_argument"]) == (
+        expected,
+        expected,
+    )
+
+
+@pytest.mark.django_db
 def test_indexing_sends_resolved_naive_rag_headers(indexing_client, knowledge_client, acme):
     secret_service.create(text="emb-plain", org=acme, name="EMB_GATEWAY")
     collection = SourceCollection.objects.create(collection_name="Naive KB", org=acme)
@@ -380,6 +528,7 @@ def test_indexing_sends_resolved_naive_rag_headers(indexing_client, knowledge_cl
     assert sent["llm_extra_headers"] is None
     assert sent["embedding_connection"] == {"api_base": "http://gateway:8080/v1"}
     assert sent["llm_connection"] is None
+    assert sent["embedding_main_secret_argument"] == "api_key"
     assert sent["embedding_parameters"] == {"dimensions": 256}
     assert sent["llm_parameters"] is None
 

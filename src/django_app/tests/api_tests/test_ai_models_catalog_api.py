@@ -71,21 +71,41 @@ def test_providers_list_shape_and_recommended_first(viewer_client):
     providers = viewer_client.get(PROVIDERS, {"kind": "llm"}).json()
 
     openai = next(provider for provider in providers if provider["name"] == "openai")
-    assert openai == {"name": "openai", "label": "OpenAI", "recommended": True, "custom_models": True}
+    assert openai == {
+        "name": "openai",
+        "label": "OpenAI",
+        "recommended": True,
+        "custom_models": True,
+        "main_secret_label": "Provider key",
+        "main_secret_help_text": (
+            "The stored secret that holds the provider key: the API key from your AI provider"
+        ),
+    }
     recommended = [provider["recommended"] for provider in providers]
     assert recommended == sorted(recommended, reverse=True)
 
 
-def test_embedding_lists_exactly_the_runtime_providers(viewer_client):
+@pytest.mark.parametrize("kind", ["llm", "embedding"])
+def test_oci_names_its_main_secret_the_pem_private_key(viewer_client, kind):
+    providers = viewer_client.get(PROVIDERS, {"kind": kind}).json()
+
+    oci = next(provider for provider in providers if provider["name"] == "oci")
+    assert (oci["main_secret_label"], oci["main_secret_help_text"]) == (
+        "Private key",
+        "The stored secret that holds your OCI API signing key: the full PEM private key, "
+        "including the BEGIN and END lines",
+    )
+    assert "main_secret_argument" not in oci
+
+
+def test_embedding_lists_only_providers_that_run_embeddings(viewer_client):
     providers = viewer_client.get(PROVIDERS, {"kind": "embedding"}).json()
 
-    assert {provider["name"] for provider in providers} == {
-        "openai",
-        "gemini",
-        "cohere",
-        "mistral",
-        "together_ai",
-    }
+    names = {provider["name"] for provider in providers}
+    # openai runs both kinds, voyage only embeddings.
+    assert {"openai", "voyage"} <= names
+    # LLM-only providers; novita even has embedding models in the catalog.
+    assert not names & {"anthropic", "groq", "novita"}
 
 
 def test_models_are_searchable(viewer_client):
@@ -145,7 +165,7 @@ def test_missing_or_invalid_query_is_400_naming_the_field(viewer_client, url, qu
 
 
 def test_provider_rows_filter_by_kind_through_the_catalog(viewer_client):
-    for name in ("openai", "google_ai", "voyage", "anthropic", "elevenlabs"):
+    for name in ("openai", "google_ai", "voyage", "anthropic", "novita", "elevenlabs"):
         Provider.objects.create(name=name)
 
     def names(model_type):
@@ -154,9 +174,9 @@ def test_provider_rows_filter_by_kind_through_the_catalog(viewer_client):
         return {row["name"] for row in body.get("results", body)}
 
     # A row stored under an alias (google_ai for gemini) is one of the catalog's providers;
-    # voyage has embedding models but does not run embedding.
-    assert names("embedding") == {"openai", "google_ai"}
-    assert names("llm") == {"openai", "google_ai", "anthropic"}
+    # voyage runs only embeddings, and novita has embedding models but runs only LLMs.
+    assert names("embedding") == {"openai", "google_ai", "voyage"}
+    assert names("llm") == {"openai", "google_ai", "anthropic", "novita"}
 
 
 def _custom_model(model_class, org, provider_name, name, **fields):

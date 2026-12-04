@@ -697,6 +697,37 @@ async def test_the_run_names_its_cache_by_the_settings_it_runs_with(monkeypatch)
     assert other_key == cooler
 
 
+async def test_a_key_sent_under_its_own_argument_rotates_without_a_new_cache(monkeypatch):
+    oci = {"embedding_main_secret_argument": "oci_key", "llm_main_secret_argument": "oci_key"}
+    first = await _cache_prefix_of_run(monkeypatch, **oci)
+    rotated = await _cache_prefix_of_run(monkeypatch, llm_api_key=seal("sk-rotated"), **oci)
+
+    assert rotated == first
+
+
+async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(monkeypatch):
+    config = _make_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(
+            frozenset({7}),
+            embedding_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
+        )
+    )
+
+    embedding_model = config.embedding_models["default_embedding_model"]
+    completion_model = config.completion_models["default_completion_model"]
+    assert (embedding_model.api_key, embedding_model.call_args["oci_key"]) == (None, "sk-test")
+    assert (completion_model.api_key, completion_model.call_args["oci_key"]) == (None, "sk-llm")
+
+
 async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypatch):
     config = _make_config()
     repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])

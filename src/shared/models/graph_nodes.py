@@ -42,6 +42,9 @@ class KnowledgeNodeData(BaseModel):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     # When the knowledge service is down, busy or the RAG is not ready yet, output a note that
     # the search is unavailable and go on instead of failing the run; crew's KnowledgeNode
     # decides which failures qualify.

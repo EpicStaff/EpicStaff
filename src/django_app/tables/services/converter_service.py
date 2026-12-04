@@ -2,14 +2,16 @@ from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
 from ai_models.models import EmbeddingConfig, LLMConfig
-from ai_models.repository import CatalogRepository
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
+    provider_main_secret_argument,
 )
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
@@ -118,7 +120,7 @@ class NodeRagCredentials(NamedTuple):
     Headers and connections keep their `epicstaff_secret(<name>)` markers; SecretResolver
     fills them on the published copy only. Connections are keyed by LiteLLM argument. The
     LLM parts are None for naive RAGs, which have no LLM, and everything is None for a node
-    without a RAG.
+    without a RAG. Each main secret argument names the LiteLLM argument the key is sent as.
     """
 
     embedder_api_key_secret_id: int | None = None
@@ -129,6 +131,8 @@ class NodeRagCredentials(NamedTuple):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
 
 def secret_names_prefetch(lookup: str) -> Prefetch:
@@ -218,6 +222,8 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=rag_credentials.embedder_parameters,
             llm_connection=rag_credentials.llm_connection,
             llm_parameters=rag_credentials.llm_parameters,
+            embedder_main_secret_argument=rag_credentials.embedder_main_secret_argument,
+            llm_main_secret_argument=rag_credentials.llm_main_secret_argument,
             continue_on_search_error=knowledge_node.continue_on_search_error,
         )
 
@@ -244,6 +250,10 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=embedding_config_parameters(embedder) if embedder else None,
             llm_connection=llm_config_connection(llm) if llm else None,
             llm_parameters=llm_config_parameters(llm) if llm else None,
+            embedder_main_secret_argument=(
+                embedding_config_main_secret_argument(embedder) if embedder else "api_key"
+            ),
+            llm_main_secret_argument=llm_config_main_secret_argument(llm) if llm else "api_key",
         )
 
     def _resolve_allowed_paths_for_graph(self, graph_id: int) -> list[str]:
@@ -429,6 +439,8 @@ class ConverterService(metaclass=SingletonMeta):
             rag_embedder_parameters=surface_resolution.rag_embedder_parameters,
             rag_llm_connection=surface_resolution.rag_llm_connection,
             rag_llm_parameters=surface_resolution.rag_llm_parameters,
+            rag_embedder_main_secret_argument=surface_resolution.rag_embedder_main_secret_argument,
+            rag_llm_main_secret_argument=surface_resolution.rag_llm_main_secret_argument,
             llm=self.convert_llm_config_to_pydantic(ad.llm_config),
             memory=False,
             tools=surface_resolution.tools,
@@ -799,7 +811,7 @@ class ConverterService(metaclass=SingletonMeta):
             timeout=config.timeout,
             parameters=llm_config_parameters(config),
             connection=llm_config_connection(config),
-            main_secret_argument=_main_secret_argument(provider_name),
+            main_secret_argument=provider_main_secret_argument(provider_name),
             api_key_secret_id=config.api_key_secret_id,
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
@@ -832,7 +844,7 @@ class ConverterService(metaclass=SingletonMeta):
                 model=embedding_config.model.name,
                 parameters=embedding_config_parameters(embedding_config),
                 connection=embedding_config_connection(embedding_config),
-                main_secret_argument=_main_secret_argument(provider_name),
+                main_secret_argument=provider_main_secret_argument(provider_name),
                 api_key_secret_id=embedding_config.api_key_secret_id,
                 extra_headers=embedding_config.extra_headers,
             ),
@@ -1269,8 +1281,3 @@ class ConverterService(metaclass=SingletonMeta):
             allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
-
-
-def _main_secret_argument(provider_name: str) -> str:
-    provider = CatalogRepository.default().provider(provider_name)
-    return provider.main_secret_argument if provider else "api_key"
