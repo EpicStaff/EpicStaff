@@ -13,16 +13,11 @@ import { WebhookTriggerSelectComponent } from './webhook-trigger-select.componen
 const TRIGGER: WebhookTriggerModel = {
     id: 12,
     path: 'orders',
-    provider_type: 'ngrok',
-    ngrok_config: { name: 'Orders tunnel' } as WebhookTriggerModel['ngrok_config'],
     is_enabled: true,
 };
-// A direct trigger has no settings, so no name of its own.
-const DIRECT_TRIGGER: WebhookTriggerModel = {
+const INVOICES_TRIGGER: WebhookTriggerModel = {
     id: 13,
     path: 'invoices',
-    provider_type: 'direct',
-    ngrok_config: null,
     is_enabled: true,
 };
 const BINNED: BinnedWebhookTrigger = { id: 40, name: 'old-orders' };
@@ -32,7 +27,7 @@ function render(
     selectedId = 12,
     binList: Observable<BinnedWebhookTrigger[]> = of([BINNED]),
     readonly = false,
-    triggers: WebhookTriggerModel[] = [TRIGGER, DIRECT_TRIGGER]
+    triggers: WebhookTriggerModel[] = [TRIGGER, INVOICES_TRIGGER]
 ) {
     const list = vi.fn().mockReturnValue(of(triggers));
     const listInRecycleBin = vi.fn().mockReturnValue(binList);
@@ -71,25 +66,19 @@ describe('WebhookTriggerSelectComponent', () => {
         expect(component.selectedId()).toBe(12);
     });
 
-    it('lists triggers and shows the chosen one by name with Webhooks:Read', () => {
+    it('lists triggers and shows the chosen one by its path with Webhooks:Read', () => {
         const { component, list, listInRecycleBin, button } = render(true);
 
         expect(list).toHaveBeenCalledTimes(1);
         expect(listInRecycleBin).not.toHaveBeenCalled();
-        expect(button.textContent?.trim()).toBe('Orders tunnel (ngrok)');
+        expect(button.textContent?.trim()).toBe('orders');
         expect(component.isReadonlyView()).toBe(false);
     });
 
-    it('shows a chosen direct trigger by its path', () => {
-        const { button } = render(true, DIRECT_TRIGGER.id);
-
-        expect(button.textContent?.trim()).toBe('invoices (direct)');
-    });
-
     it('marks only the offline triggers "Offline" in the list', () => {
-        const { fixture, button } = render(true, DIRECT_TRIGGER.id, of([BINNED]), false, [
+        const { fixture, button } = render(true, INVOICES_TRIGGER.id, of([BINNED]), false, [
             TRIGGER,
-            { ...DIRECT_TRIGGER, is_enabled: false },
+            { ...INVOICES_TRIGGER, is_enabled: false },
         ]);
 
         button.click();
@@ -103,8 +92,8 @@ describe('WebhookTriggerSelectComponent', () => {
             ]
         );
         expect(items).toEqual([
-            ['Orders tunnel (ngrok)', null],
-            ['invoices (direct)', 'Offline'],
+            ['orders', null],
+            ['invoices', 'Offline'],
         ]);
         fixture.componentInstance.close();
     });
@@ -198,7 +187,7 @@ describe('WebhookTriggerSelectComponent', () => {
 
         expect(component.selectedId()).toBe(TRIGGER.id);
         expect(component.selectedIsBinned()).toBe(false);
-        expect(button.textContent?.trim()).toBe('Orders tunnel (ngrok)');
+        expect(button.textContent?.trim()).toBe('orders');
     });
 });
 

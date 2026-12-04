@@ -99,7 +99,13 @@ class FakeResolver:
         self.resolve_calls = 0
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         self.resolve_calls += 1
         context = AgentContext(

@@ -15,7 +15,6 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.import_service import ImportService
 from tables.models import Graph, PythonCode, WebhookTrigger, WebhookTriggerNode
-from tables.models.webhook_models import ProviderType
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -56,7 +55,6 @@ class TestAllowedSendersImportExport:
         export_data = _export_graph_with_trigger(
             export_service,
             acme,
-            provider_type=ProviderType.DIRECT,
             source_mode=source_mode,
             allowed_source_cidrs=allowed_source_cidrs,
         )
@@ -71,7 +69,7 @@ class TestAllowedSendersImportExport:
 
     def test_a_file_without_the_allowed_senders_imports_as_any(self, export_service, acme, beta):
         export_data = _export_graph_with_trigger(
-            export_service, acme, provider_type=ProviderType.DIRECT
+            export_service, acme
         )
         for trigger in _exported_triggers(export_data):
             del trigger["source_mode"]
@@ -122,7 +120,7 @@ class TestAllowedSendersImportExport:
         self, export_service, acme, beta, edit, field, message
     ):
         export_data = _export_graph_with_trigger(
-            export_service, acme, provider_type=ProviderType.DIRECT
+            export_service, acme
         )
         for trigger in _exported_triggers(export_data):
             trigger.update(edit)
@@ -138,7 +136,7 @@ class TestAllowedSendersImportExport:
         self, export_service, acme, beta
     ):
         export_data = _export_graph_with_trigger(
-            export_service, acme, provider_type=ProviderType.DIRECT
+            export_service, acme
         )
         for trigger in _exported_triggers(export_data):
             trigger["source_mode"] = "list"

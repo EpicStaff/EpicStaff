@@ -35,12 +35,7 @@ from tables.models.python_models import PythonCode, PythonCodeResult, PythonCode
 from tables.serializers.model_serializers.node_serializers.flow_control_serializers import (
     ClassificationDecisionTableNodeSerializer,
 )
-from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
-    WebhookTrigger,
-)
-from tables.services.secrets import secret_service
+from tables.models.webhook_models import WebhookTrigger
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -58,19 +53,7 @@ _PYTHON_CODE_DATA = {
 @pytest.fixture
 def webhook_trigger(default_org) -> WebhookTrigger:
     return WebhookTrigger.objects.create(
-        path="test-path", provider_type=ProviderType.NGROK, org=default_org
-    )
-
-
-@pytest.fixture
-def ngrok_config(webhook_trigger, default_org) -> NgrokWebhookConfig:
-    return NgrokWebhookConfig.objects.create(
-        name="test_ngrok",
-        auth_token_secret=secret_service.create(
-            text="test_token_123", org=default_org, name="cleanup-ngrok-secret"
-        ),
-        region="eu",
-        trigger=webhook_trigger,
+        path="test-path", org=default_org
     )
 
 
@@ -154,7 +137,6 @@ def test_delete_webhook_trigger_node_deletes_python_code(
     graph,
     python_code,
     webhook_trigger,
-    ngrok_config,
     django_capture_on_commit_callbacks,
 ):
     node = WebhookTriggerNode.objects.create(
@@ -174,7 +156,6 @@ def test_delete_webhook_trigger_node_deletes_python_code(
     assert not PythonCode.objects.filter(id=python_code_id).exists()
     # Unrelated models: not touched by this fix.
     assert WebhookTrigger.objects.filter(id=webhook_trigger.id).exists()
-    assert NgrokWebhookConfig.objects.filter(id=ngrok_config.id).exists()
 
 
 # ---------------------------------------------------------------------------

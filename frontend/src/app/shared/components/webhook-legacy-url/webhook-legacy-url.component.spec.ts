@@ -13,8 +13,6 @@ const OLD_URL = 'https://epicstaff.example.com/webhooks/invoices';
 const UPGRADED_TRIGGER: WebhookTriggerModel = {
     id: 7,
     path: 'invoices',
-    provider_type: 'ngrok',
-    ngrok_config: null,
     live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
     legacy_url: OLD_URL,
     legacy_path_route: true,
@@ -158,8 +156,8 @@ describe('WebhookLegacyUrlComponent', () => {
         });
 
         it.each<[string, Partial<WebhookTriggerModel>]>([
-            ['a direct trigger, which keeps its addresses', { provider_type: 'direct' }],
-            ['an ngrok trigger, whose tunnel is closed', { provider_type: 'ngrok', live_url: null, legacy_url: null }],
+            ['trigger, which keeps its addresses', {}],
+            ['trigger while no base URL is known', { live_url: null, legacy_url: null }],
         ])('says the old URL is paused, not active, for an offline %s, and still offers Stop', (_case, overrides) => {
             render({ ...UPGRADED_TRIGGER, ...overrides, is_enabled: false });
 
@@ -212,11 +210,6 @@ describe('WebhookLegacyUrlComponent', () => {
         [
             'webhook auth',
             { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
-            'Senders still using the old URL will get 404. This cannot be undone.',
-        ],
-        [
-            'twilio auth',
-            { kind: 'twilio', secret_tail: 'a1b2', secret_id: 3 },
             'Senders still using the old URL will get 404. This cannot be undone.',
         ],
     ])('asks with the confirmation text for a trigger with %s', (_case, auth, message) => {

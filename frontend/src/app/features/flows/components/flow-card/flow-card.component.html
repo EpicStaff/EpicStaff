@@ -4,7 +4,7 @@
     [class.selected]="isSelected()"
     [class.select-mode]="selectMode()"
     [class.has-subflows]="hasSubflows"
-    [class.is-expanded]="isExpanded()"
+    [class.is-expanded]="isExpanded() && hasSubflows"
     [class.drag-over]="cardDrop.isDragOver()"
     (click)="selectMode() ? onSelectionToggle($event) : onCardClick()"
 >

@@ -1,13 +1,13 @@
-"""Webhook trigger resources: a secret, a direct trigger and a flow it starts.
+"""Webhook trigger resources: a secret, a trigger and a flow it starts.
 
 webhook_secret_value -> webhook_trigger -> webhook_flow -> registered_webhook_trigger
 
 Tests that change a trigger (offline, allowed senders, Telegram auth) make their own with
 `create_served_webhook`, so the shared one stays as the other tests expect it.
 
-The trigger uses the `direct` provider: no tunnel is opened, and nginx on the e2e stack
-forwards `POST /webhooks/<public id>/<path>` to the webhook service. The webhook service learns the trigger
-only after Django pushes its config, so `registered_webhook_trigger` waits for that.
+Nginx on the e2e stack forwards `POST /webhooks/<public id>/<path>` to the webhook service.
+The webhook service learns the trigger only after Django pushes its config, so
+`registered_webhook_trigger` waits for that.
 Created as the superadmin: the API tests' role has no webhook permissions, and saving a flow
 with a trigger node needs `flows:use`.
 """
@@ -87,7 +87,7 @@ def webhook_sessions(client: ApiClient, flow: CreatedFlow, trigger_type: str = "
 
 
 def create_webhook_trigger(client: ApiClient, secret_value: str, **trigger_fields: object) -> dict:
-    """A direct trigger authenticated by a new secret holding `secret_value`.
+    """A trigger authenticated by a new secret holding `secret_value`.
 
     `trigger_fields` add to or replace the request body (`auth_kind`, `source_mode`, ...).
     """
@@ -98,7 +98,6 @@ def create_webhook_trigger(client: ApiClient, secret_value: str, **trigger_field
     ).json()
     body = {
         "path": f"e2e-hook-{unique_suffix()}",
-        "provider_type": "direct",
         "auth_kind": "webhook",
         "auth_secret_id": secret["id"],
         **trigger_fields,
@@ -160,7 +159,7 @@ def wait_until_served(client: ApiClient, trigger: dict, key_header: str = WEBHOO
 def create_served_webhook(
     client: ApiClient, anonymous_client: ApiClient, secret_value: str, **trigger_fields: object
 ) -> tuple[dict, CreatedFlow]:
-    """A new direct trigger and a flow with a webhook node on it, once the webhook service serves it."""
+    """A new trigger and a flow with a webhook node on it, once the webhook service serves it."""
     trigger = create_webhook_trigger(client, secret_value, **trigger_fields)
     flow = create_flow(
         client,

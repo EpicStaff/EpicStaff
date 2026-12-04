@@ -189,6 +189,27 @@ def test_validate_dependencies_splits_available_from_missing(
     assert manager.validate_dependencies({}, default_org.id) == {"available": {}, "missing": {}}
 
 
+@pytest.mark.django_db
+def test_validate_dependencies_lists_a_live_webhook_trigger_as_available(manager, default_org):
+    """A trigger needs no settings to be served, so any live one is available; only a
+    binned one is missing."""
+    from tables.models import WebhookTrigger
+
+    live = WebhookTrigger.objects.create(path="live-hook", org=default_org)
+    offline = WebhookTrigger.objects.create(path="offline-hook", org=default_org, is_enabled=False)
+    binned = WebhookTrigger.objects.create(path="binned-hook", org=default_org)
+    binned.delete()
+
+    result = manager.validate_dependencies(
+        {EntityType.WEBHOOK_TRIGGER.value: [live.id, offline.id, binned.id]}, default_org.id
+    )
+
+    assert result == {
+        "available": {EntityType.WEBHOOK_TRIGGER.value: [live.id, offline.id]},
+        "missing": {EntityType.WEBHOOK_TRIGGER.value: [binned.id]},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Group D: snapshot & dependency collection — DB tests
 # ---------------------------------------------------------------------------

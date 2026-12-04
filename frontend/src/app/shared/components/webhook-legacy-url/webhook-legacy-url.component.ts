@@ -91,7 +91,7 @@ export class WebhookLegacyUrlComponent {
      * trigger unless it is stopped.
      */
     protected readonly label = computed(() => (isWebhookTriggerOffline(this.trigger()) ? PAUSED_LABEL : ACTIVE_LABEL));
-    /** Null while the backend knows no base URL (e.g. the trigger's tunnel is down), although the old route is on. */
+    /** Null while the backend knows no public base URL, although the old route is on. */
     protected readonly legacyUrl = computed(() => this.trigger().legacy_url ?? null);
     /** From the press until the stop is answered, refused or cancelled: a second press starts nothing. */
     protected readonly isStopping = signal(false);

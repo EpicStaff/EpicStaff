@@ -55,6 +55,7 @@ import {
     GraphNoteModel,
     NodeModel,
     ScheduleTriggerNodeModel,
+    SubGraphNodeModel,
 } from '../core/models/node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
@@ -836,6 +837,15 @@ describe('FlowGraphComponent', () => {
 
                 const [fromKey, fromMenu] = addedNodes();
                 expect(fromKey.data).toEqual(fromMenu.data);
+            });
+
+            it('adds a subflow node that runs inside the parent session', () => {
+                setUpWithShortcuts();
+                hoverCanvasAt(400, 300);
+
+                pressAltDigit(1);
+
+                expect(addedNodes().map((node) => (node as SubGraphNodeModel).separate_session)).toEqual([false]);
             });
 
             it.each([

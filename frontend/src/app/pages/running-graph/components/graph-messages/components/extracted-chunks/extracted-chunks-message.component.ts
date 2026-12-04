@@ -4,7 +4,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CopyButtonComponent } from '@shared/components';
 import { RAG_TYPE_LABELS } from '@shared/constants';
 import { TooltipOnOverflowDirective } from '@shared/directives';
-import { formatSmallCostUsd, formatTokens, toFiniteNumber } from '@shared/utils';
+import { formatDurationMs, formatSmallCostUsd, formatTokens, toFiniteNumber } from '@shared/utils';
 
 import { ChunkDeepLinkService } from '../../../../../../features/knowledge-sources/services/chunk-deep-link.service';
 import {
@@ -112,6 +112,8 @@ export class ExtractedChunksMessageComponent {
         const cost = toFiniteNumber(usage?.total_cost_usd);
         return cost && cost > 0 ? `${tokensText} · ${formatSmallCostUsd(cost)}` : tokensText;
     });
+
+    protected readonly durationLabel = computed(() => formatDurationMs(this.data?.duration_ms));
 
     toggle(): void {
         this.isExpanded.update((expanded) => !expanded);

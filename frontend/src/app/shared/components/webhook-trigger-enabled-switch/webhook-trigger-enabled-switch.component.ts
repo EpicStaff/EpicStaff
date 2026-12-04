@@ -33,7 +33,6 @@ import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-swi
 const SWITCH_FAILED_MESSAGE = 'Failed to switch the trigger.';
 const LABEL = 'Online';
 const OFFLINE_CONSEQUENCE = 'Senders will get 404 until you turn it back on.';
-const OFFLINE_NGROK_CONSEQUENCE = 'Its ngrok tunnel closes and may get a new address when reopened.';
 /** Why the switch is disabled, in the words the card uses for a refused switch. */
 const CANNOT_SWITCH_REASON =
     "You can't take this trigger online or offline because you don't have the Update permission on webhook triggers.";
@@ -125,8 +124,7 @@ export class WebhookTriggerEnabledSwitchComponent {
     protected onToggled(requestedOnline: boolean): void {
         // The switch flips itself on a press; it shows the stored state again until the backend confirms a change.
         this.toggle().writeValue(this.isOnline());
-        const trigger = this.trigger();
-        const id = trigger.id;
+        const id = this.trigger().id;
         if (id == null || this.isSwitching() || !this.canSwitch() || requestedOnline === this.isOnline()) return;
         this.isSwitching.set(true);
         this.errorState.set(null);
@@ -138,9 +136,7 @@ export class WebhookTriggerEnabledSwitchComponent {
                         this.showErrorFor(id, decision.reason);
                         return EMPTY;
                     }
-                    return requestedOnline
-                        ? this.service.setEnabled(id, true)
-                        : this.confirmAndTakeOffline(trigger, id);
+                    return requestedOnline ? this.service.setEnabled(id, true) : this.confirmAndTakeOffline(id);
                 }),
                 finalize(() => {
                     this.isSwitching.set(false);
@@ -154,11 +150,8 @@ export class WebhookTriggerEnabledSwitchComponent {
             });
     }
 
-    private confirmAndTakeOffline(trigger: WebhookTriggerModel, id: number): Observable<WebhookTriggerModel> {
-        const sentences =
-            trigger.provider_type === 'ngrok'
-                ? [OFFLINE_CONSEQUENCE, OFFLINE_NGROK_CONSEQUENCE]
-                : [OFFLINE_CONSEQUENCE];
+    private confirmAndTakeOffline(id: number): Observable<WebhookTriggerModel> {
+        const sentences = [OFFLINE_CONSEQUENCE];
         const note = this.offlineConfirmationNote();
         if (note) sentences.push(note);
         return this.confirmationDialog

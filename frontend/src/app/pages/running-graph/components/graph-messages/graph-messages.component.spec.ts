@@ -64,6 +64,26 @@ function subgraphStartMessage(name: string, subgraphId: number): GraphMessage {
     });
 }
 
+function subgraphFinishMessage(name: string): GraphMessage {
+    return message(name, {
+        message_type: MessageType.SUBGRAPH_FINISH,
+        output: {},
+        state: { variables: {}, state_history: [] },
+    });
+}
+
+function subgraphDispatchMessage(name: string, subgraphId: number, childSessionId: number): GraphMessage {
+    return message(name, {
+        message_type: MessageType.SUBGRAPH_DISPATCH,
+        state: {},
+        input: {},
+        subgraph_id: subgraphId,
+        started: true,
+        child_session_id: childSessionId,
+        error: null,
+    });
+}
+
 function rootGraph(subgraphNodes: { id: number; node_name: string; subgraph: number }[] = []) {
     return { id: GRAPH_ID, name: 'Orders', subgraph_node_list: subgraphNodes };
 }
@@ -81,12 +101,13 @@ function serveEndedSession(
     fixture: ComponentFixture<GraphMessagesComponent>,
     httpMock: HttpTestingController,
     sessionMessages: GraphMessage[],
-    graph = rootGraph()
+    graph = rootGraph(),
+    warnings: object | null = { messages: [] }
 ): void {
     httpMock
         .expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/`)
         .flush({ id: Number(SESSION_ID), status: GraphSessionStatus.ENDED });
-    httpMock.expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/warnings/`).flush({ messages: [] });
+    httpMock.expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/warnings/`).flush(warnings);
     httpMock.expectOne((request) => request.url === `/api/graphs/${GRAPH_ID}/`).flush(graph);
     httpMock.expectOne((request) => request.url === '/api/graph-light/').flush(page(VISIBLE_FLOWS));
     fixture.detectChanges();
@@ -105,13 +126,15 @@ function texts(element: HTMLElement, selector: string): string[] {
 
 describe('GraphMessagesComponent', () => {
     let httpMock: HttpTestingController;
+    let currentFixture: ComponentFixture<GraphMessagesComponent>;
 
-    function render(sessionMessages: GraphMessage[], graph = rootGraph()): HTMLElement {
+    function render(sessionMessages: GraphMessage[], graph = rootGraph(), warnings?: object | null): HTMLElement {
         const fixture = TestBed.createComponent(GraphMessagesComponent);
+        currentFixture = fixture;
         fixture.componentRef.setInput('graphId', GRAPH_ID);
         fixture.componentRef.setInput('sessionId', SESSION_ID);
         fixture.detectChanges();
-        serveEndedSession(fixture, httpMock, sessionMessages, graph);
+        serveEndedSession(fixture, httpMock, sessionMessages, graph, warnings);
         return fixture.nativeElement as HTMLElement;
     }
 
@@ -161,5 +184,61 @@ describe('GraphMessagesComponent', () => {
 
         const header = texts(element, 'app-subgraph-start-message h3')[0];
         expect(header).toMatch(/subgraph started$/);
+    });
+
+    it('links a dispatched subflow card to the child session of the dispatched flow', () => {
+        const element = render([subgraphDispatchMessage('Notify #4 #61', BILLING_FLOW_ID, 41)]);
+
+        const link = element.querySelector('app-subgraph-dispatch-message a.session-link');
+        expect(link?.getAttribute('href')).toBe(`/graph/${BILLING_FLOW_ID}/session/41`);
+    });
+
+    it('shows a dispatched subflow inside the drill-down of the inline subflow that ran the node', () => {
+        const element = render([
+            subgraphStartMessage('Sub #2 #55', ARCHIVE_FLOW_ID),
+            subgraphDispatchMessage('Notify #4 #61', BILLING_FLOW_ID, 41),
+            subgraphFinishMessage('Sub #2 #55'),
+        ]);
+
+        expect(element.querySelector('app-subgraph-dispatch-message')).toBeNull();
+
+        element.querySelector<HTMLButtonElement>('app-view-nested-messages-button button')?.click();
+        currentFixture.detectChanges();
+
+        expect(element.querySelectorAll('.subgraph-drilldown__messages app-subgraph-dispatch-message')).toHaveLength(1);
+    });
+
+    it('shows no warnings block when the session has none and the endpoint answers with a null body', () => {
+        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), null);
+
+        expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
+    });
+
+    it('shows no warnings block when the stored warnings are the empty-object column default', () => {
+        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), { messages: {} });
+
+        expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
+    });
+
+    it('shows the reason of an object warning next to a plain-text one, never "[object Object]"', () => {
+        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), {
+            messages: [
+                'Persistent variable "x" was not found.',
+                {
+                    type: 'knowledge_collection_without_search_config',
+                    node_id: 12,
+                    node_name: 'Researcher',
+                    node_type: 'agent',
+                    collection_id: 4,
+                    collection_name: 'Handbook',
+                    reason: "Knowledge collection 'Handbook' has no search configuration.",
+                },
+            ],
+        });
+
+        expect(texts(element, 'app-warning-messages .warning-text')).toEqual([
+            'Persistent variable "x" was not found.',
+            "Knowledge collection 'Handbook' has no search configuration.",
+        ]);
     });
 });

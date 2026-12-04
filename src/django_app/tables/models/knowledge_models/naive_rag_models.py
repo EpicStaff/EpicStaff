@@ -200,6 +200,15 @@ class NaiveRagDocumentConfig(SoftDeleteFields, models.Model):
     indexed_chunk_size = models.PositiveIntegerField(null=True, blank=True)
     indexed_chunk_overlap = models.PositiveIntegerField(null=True, blank=True)
     indexed_additional_params = models.JSONField(null=True, blank=True)
+    indexed_content_hash = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text=(
+            "SHA-256 of the document content the last successful indexing read; knowledge "
+            "writes it. An edit that brings the content back to it undoes the outdating."
+        ),
+    )
 
     @property
     def total_chunks(self):
