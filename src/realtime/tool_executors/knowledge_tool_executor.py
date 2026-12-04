@@ -10,15 +10,13 @@ from src.shared.models import (
     NaiveRagSearchConfig,
     RagSearchConfig,
 )
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
 
 from .base_tool_executor import BaseToolExecutor
 
 DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT = 30.0
+# Sent to the voice model as the tool result when the search fails. The error text
+# may carry credentials or internal details, so it is only logged.
+KNOWLEDGE_SEARCH_FAILED_RESULT = "The knowledge search failed."
 
 
 class KnowledgeSearchToolExecutor(BaseToolExecutor):
@@ -77,16 +75,16 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
                 target, query, timeout=DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT
             )
         except Exception as error:
-            correlation_id = new_error_correlation_id()
             logger.warning(
-                "Knowledge search failed rag_id={} correlation_id={} error={}",
+                "Knowledge search failed rag_type={} rag_id={} knowledge_collection_id={}"
+                " error_type={} error={}",
+                self.rag_type,
                 self.rag_id,
-                correlation_id,
+                self.knowledge_collection_id,
+                type(error).__name__,
                 error,
             )
-            return build_public_error_message(
-                PublicErrorMessage.KNOWLEDGE_SEARCH_FAILED, correlation_id
-            )
+            return KNOWLEDGE_SEARCH_FAILED_RESULT
 
         if isinstance(result, str):
             knowledges = result

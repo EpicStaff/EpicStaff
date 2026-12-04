@@ -29,6 +29,7 @@ from tables.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import secret_resolver, secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed, open_sealed_headers
+from tests.error_envelope import error_codes, error_text
 
 EMBEDDER_HEADERS = {"X-Emb-Key": "epicstaff_secret(EMB_GATEWAY)", "X-Trace": "t"}
 LLM_HEADERS = {"Authorization": "Bearer epicstaff_secret(LLM_GATEWAY)"}
@@ -401,7 +402,7 @@ def test_indexing_refuses_a_marker_naming_another_orgs_secret(
 
     # SecretResolutionError is a 500 today, the same as an unresolvable api key.
     assert response.status_code == 500
-    assert response.data["code"] == "secret_resolution_error"
+    assert response.data["errors"][0]["code"] == "secret_resolution_error"
     assert "beta-plain" not in str(response.data)
     knowledge_client.index.assert_not_called()
 
@@ -427,7 +428,7 @@ def test_indexing_resolves_a_connection_marker_only_from_the_rag_s_own_org(
     )
 
     assert response.status_code == 500
-    assert response.data["code"] == "secret_resolution_error"
+    assert error_codes(response.data) == ["secret_resolution_error"]
     assert "beta-akia" not in str(response.data)
     knowledge_client.index.assert_not_called()
 
@@ -524,8 +525,8 @@ def test_indexing_refuses_a_naive_rag_embedder_the_model_does_not_accept(indexin
     )
 
     assert response.status_code == 400
-    assert response.data["code"] == "config_needs_review"
-    assert response.data["message"].startswith(
+    assert error_codes(response.data) == ["config_needs_review"]
+    assert error_text(response.data).startswith(
         "Embedding config 'emb-cfg' has settings its model does not accept: task_type"
     )
     knowledge_client.index.assert_not_called()
@@ -548,6 +549,6 @@ def test_indexing_refuses_a_graph_rag_llm_the_model_does_not_accept(indexing_cli
     )
 
     assert response.status_code == 400
-    assert response.data["code"] == "config_needs_review"
-    assert "LLM config 'llm-cfg'" in response.data["message"]
+    assert error_codes(response.data) == ["config_needs_review"]
+    assert "LLM config 'llm-cfg'" in error_text(response.data)
     knowledge_client.index.assert_not_called()

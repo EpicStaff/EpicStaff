@@ -10,6 +10,7 @@ from tables.models.label_models import Label
 from tables.services.organization_deletion import TablesOrganizationDeletion
 from tables.services.storage_service.base import StorageUnreachable
 from tables.services.storage_service.manager import StorageManager
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
@@ -88,7 +89,7 @@ def test_a_failed_storage_purge_keeps_the_organization_and_its_files(
     response = delete_org(acme)
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.json()["code"] == "organization_storage_not_purged"
+    assert error_codes(response.json()) == ["organization_storage_not_purged"]
     assert Organization.objects.filter(pk=acme.pk).exists()
     assert Label.objects.filter(org=acme).exists()
     assert len(bucket.keys_under(StorageManager.organization_prefix(acme.pk))) == 2

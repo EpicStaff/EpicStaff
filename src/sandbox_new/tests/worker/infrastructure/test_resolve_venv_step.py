@@ -4,6 +4,8 @@ Defense in depth, not the readiness gate: the manager already waits for the buil
 step only refuses to launch against a path that is not there.
 """
 
+
+from common.failure_codes import SandboxFailureCode
 from worker.infrastructure.execution.steps import ResolveVenvStep
 from tests.builders import make_context, make_worker_job, write_executable
 
@@ -26,7 +28,8 @@ async def test_a_missing_venv_fails_the_job(tmp_path):
     assert context.python_executable is None
     assert context.completed is True
     assert context.returncode == 1
-    assert context.stderr == "Execution environment is not available."
+    assert context.failure is SandboxFailureCode.VENV_MISSING
+    assert context.stderr == ""
 
 
 async def test_a_venv_directory_without_a_python_binary_fails_the_job(tmp_path):

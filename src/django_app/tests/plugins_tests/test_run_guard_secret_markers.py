@@ -30,18 +30,13 @@ from tables.services.secrets.exceptions import SecretMarkerNotReferenceableError
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
 from tests.plugins_tests.suspension_helpers import flow, llm_config, marker, own, secret_row
 from tests.sealed_values import open_sealed_headers
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
 KEY_NAME = "Weather gateway key"
-REFUSAL = {
-    "status_code": 409,
-    "code": "secret_marker_not_referenceable",
-    "message": (
-        "This credential can reference only secrets it created, but a model configuration used here "
-        "names another secret in a header, so this cannot start."
-    ),
-}
+REFUSAL = {"type": "client_error", "errors": [{"code": "secret_marker_not_referenceable", "detail": "This credential can reference only secrets it created, but a model configuration used here "
+        "names another secret in a header, so this cannot start.", "attr": None, "context": None}]}
 ACCESS = [
     {"resource_type": "flows", "actions": ["read", "create", "update", "use"], "reason": "Runs the forecast flow."},
     {"resource_type": "secrets", "actions": ["read", "create", "use"], "reason": "Stores its gateway key."},
@@ -284,5 +279,5 @@ def test_a_purged_then_recreated_secret_name_in_a_connection_refuses_the_plugin_
     response = _index(acme, acme_key, rag)
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == REFUSAL["code"]
+    assert error_codes(response.json()) == error_codes(REFUSAL)
     knowledge_client.index.assert_not_called()

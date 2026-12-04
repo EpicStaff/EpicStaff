@@ -18,6 +18,7 @@ from rest_framework.test import APIClient
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -64,7 +65,7 @@ def test_missing_org_header_is_refused(client_as, viewer_only, url, query):
     response = client_as(viewer_only).get(url, query)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "org_context_required"
+    assert error_codes(response.data) == ["org_context_required"]
 
 
 def test_providers_list_shape_and_recommended_first(viewer_client):
@@ -141,7 +142,7 @@ def test_missing_or_invalid_query_is_400_naming_the_field(viewer_client, url, qu
     response = viewer_client.get(url, query)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"].startswith(f"{field}: ")
+    assert error_text(response.json()).startswith(f"{field}: ")
 
 
 def test_provider_rows_filter_by_kind_through_the_catalog(viewer_client):

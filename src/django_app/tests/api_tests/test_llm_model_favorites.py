@@ -14,6 +14,7 @@ from rbac.models.enums import Permission, ResourceType
 from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel, LLMModelFavorite, Provider
+from tests.error_envelope import details_by_attr, error_codes
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -179,7 +180,7 @@ def test_starring_a_model_without_a_stored_row_is_404_and_stores_nothing(
     response = member_client.post(_favorite_url(model_name, provider=provider))
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "not_found"
+    assert error_codes(response.json()) == ["not_found"]
     assert not LLMModelFavorite.objects.exists()
     assert LLMModel.objects.count() == model_rows_before
 
@@ -260,7 +261,7 @@ def test_the_system_key_cannot_set_or_clear_a_favorite(system_key_client, gpt_4o
     response = getattr(system_key_client, method)(_favorite_url("gpt-4o"))
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == IsPerson.message
+    assert details_by_attr(response.json()) == {None: [IsPerson.message]}
     assert not LLMModelFavorite.objects.exists()
 
 
@@ -272,4 +273,4 @@ def test_a_missing_name_is_400_naming_the_field(member_client, query, field):
     response = member_client.post(f"{FAVORITE}{query}")
 
     assert response.status_code == 400, response.content
-    assert response.json()["message"].startswith(f"{field}: ")
+    assert field in details_by_attr(response.json())

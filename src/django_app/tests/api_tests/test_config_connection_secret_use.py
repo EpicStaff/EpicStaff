@@ -12,6 +12,7 @@ from tables.services.secrets import secret_service
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import attr_details, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -82,7 +83,7 @@ def test_creating_with_a_connection_marker_without_use_is_refused(no_use_client,
     response = _create(no_use_client, bedrock_model, {"aws_access_key_id": _marker("AWS_KEY"), **REGION})
 
     assert response.status_code == 400, response.data
-    assert response.data["message"].startswith(f"connection: {DENIED}")
+    assert error_text(response.data).startswith(f"connection: {DENIED}")
     assert not LLMConfig.objects.exists()
 
 
@@ -118,7 +119,7 @@ def test_adding_a_marker_on_update_without_use_is_refused(
     )
 
     assert response.status_code == 400, response.data
-    assert response.data["message"].startswith(f"connection: {DENIED}")
+    assert error_text(response.data).startswith(f"connection: {DENIED}")
     config.refresh_from_db()
     assert config.connection == stored
 
@@ -151,10 +152,10 @@ def test_a_marker_naming_another_orgs_secret_is_refused_like_an_unknown_name(
     nobodys = _create(use_client, bedrock_model, {"aws_access_key_id": _marker("NOBODY_KEY"), **REGION})
 
     assert (theirs.status_code, nobodys.status_code) == (400, 400)
-    assert theirs.data["message"] == nobodys.data["message"].replace("NOBODY_KEY", "BETA_AWS_KEY")
-    assert theirs.data["message"] == "connection: aws_access_key_id: No secret named 'BETA_AWS_KEY'."
-    assert theirs.data["errors"] == [
-        {"field": "connection.aws_access_key_id", "reason": "No secret named 'BETA_AWS_KEY'."}
+    assert error_text(theirs.data) == error_text(nobodys.data).replace("NOBODY_KEY", "BETA_AWS_KEY")
+    assert error_text(theirs.data) == "connection.aws_access_key_id: No secret named 'BETA_AWS_KEY'."
+    assert attr_details(theirs.data) == [
+        {"attr": "connection.aws_access_key_id", "detail": "No secret named 'BETA_AWS_KEY'."}
     ]
     assert b"AKIA-BETA-PLAINTEXT" not in theirs.content
     assert not LLMConfig.objects.exists()
@@ -164,11 +165,11 @@ def test_a_plain_value_in_a_secret_field_is_refused_and_never_echoed(use_client,
     response = _create(use_client, bedrock_model, {"aws_access_key_id": "AKIA-TYPED-IN", **REGION})
 
     assert response.status_code == 400, response.data
-    assert response.data["message"].startswith("connection: aws_access_key_id: Must be an epicstaff_secret")
-    assert response.data["errors"] == [
+    assert error_text(response.data).startswith("connection.aws_access_key_id: Must be an epicstaff_secret")
+    assert attr_details(response.data) == [
         {
-            "field": "connection.aws_access_key_id",
-            "reason": "Must be an epicstaff_secret(<name>) marker naming a secret.",
+            "attr": "connection.aws_access_key_id",
+            "detail": "Must be an epicstaff_secret(<name>) marker naming a secret.",
         }
     ]
     assert b"AKIA-TYPED-IN" not in response.content
@@ -179,11 +180,10 @@ def test_a_marker_in_an_endpoint_field_is_refused_even_with_use(use_client, gpt_
     response = _create(use_client, gpt_4o, {"base_url": f"https://gateway.example/{_marker('AWS_KEY')}"})
 
     assert response.status_code == 400, response.data
-    assert response.data["errors"] == [
+    assert attr_details(response.data) == [
         {
-            "field": "connection.base_url",
-            "value": "https://gateway.example/epicstaff_secret(AWS_KEY)",
-            "reason": "Secret markers are only allowed in secret fields.",
+            "attr": "connection.base_url",
+            "detail": "Secret markers are only allowed in secret fields.",
         }
     ]
     assert b"AKIA-ACME-PLAINTEXT" not in response.content

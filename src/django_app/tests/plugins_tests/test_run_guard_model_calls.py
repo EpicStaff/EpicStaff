@@ -28,6 +28,7 @@ from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.llm_clients.base import DoneEvent, TokenEvent
 
 from tests.plugins_tests.suspension_helpers import flow, own, secret_row, set_state
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
@@ -239,7 +240,7 @@ def test_explaining_with_another_organization_s_suspended_plugin_s_llm_config_is
     response, model = _explain(olga, acme, classifier)
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "cdt_explain_llm_config_not_found"
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_not_found"]
     model.assert_not_called()
 
 

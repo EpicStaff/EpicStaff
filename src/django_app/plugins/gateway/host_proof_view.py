@@ -2,6 +2,7 @@ import re
 
 from django.http import HttpResponse, JsonResponse
 from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -42,12 +43,8 @@ class PluginHostProofView(APIView):
             return HttpResponse(status=404)
         challenge = request.META.get(CHALLENGE_META_KEY, "")
         if re.fullmatch(CHALLENGE_PATTERN, challenge) is None:
-            return JsonResponse(
-                {
-                    "code": "invalid_challenge",
-                    "message": "challenge must be 43 base64url characters.",
-                },
-                status=400,
+            raise ValidationError(
+                "challenge must be 43 base64url characters.", code="invalid_challenge"
             )
         response = JsonResponse(
             {"proof": host_proof(PluginOrigins().plugin_host(identifier), challenge)}

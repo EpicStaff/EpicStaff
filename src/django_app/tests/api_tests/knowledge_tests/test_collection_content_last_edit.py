@@ -514,9 +514,10 @@ def test_graph_rag_index_config_breaking_the_chunking_rule_is_refused_and_record
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert response.json()["errors"] == [
         {
-            "field": "chunk_overlap",
-            "value": 601,
-            "reason": "'chunk_overlap' must be at most half of 'chunk_size'",
+            "code": "invalid_chunk_parameters",
+            "detail": "'chunk_overlap' must be at most half of 'chunk_size'",
+            "attr": "chunk_overlap",
+            "context": None,
         }
     ]
     graph_rag.index_config.refresh_from_db()

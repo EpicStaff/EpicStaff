@@ -12,6 +12,7 @@ from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tables.services.secrets.secret_use_checks import check_task_node_write
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 SURFACES_URL = "/api/surfaces/"
@@ -96,7 +97,9 @@ class TestSurfaceConnectionMarkers:
         )
 
         assert response.status_code == 400, response.json()
-        assert "python_tools" in response.json()["message"]
+        assert any(
+            attr and attr.startswith("python_tools") for attr in details_by_attr(response.json())
+        )
         assert not Surface.objects.filter(name="marker-create").exists()
 
     def test_creating_with_a_marker_with_use_is_allowed(self, use_client, python_tool):

@@ -1,14 +1,18 @@
 from loguru import logger
-from src.shared.flow_templates import render_template
+from services.graph.exceptions import RefusedTemplatePlaceholderError
+from src.shared.flow_templates import RefusedPlaceholderError, render_template
 
 
 def render_instructions(instructions: str, input_: dict) -> str:
     """Fill the instructions' placeholders from the node input; log what stays unfilled.
 
     Raises:
-        RefusedPlaceholderError: The instructions hold a refused placeholder.
+        RefusedTemplatePlaceholderError: The instructions hold a refused placeholder.
     """
-    rendered = render_template(instructions, input_)
+    try:
+        rendered = render_template(instructions, input_)
+    except RefusedPlaceholderError as error:
+        raise RefusedTemplatePlaceholderError(str(error)) from error
     if rendered.unrendered_reason:
         logger.warning(
             "Instructions sent as written, no placeholder filled: {}", rendered.unrendered_reason

@@ -1,7 +1,3 @@
-// Side-effect import: ProfileService's dependency graph reads the `validationErrors` augmentation of
-// HttpErrorResponse, which only type-checks when the module declaring it is compiled with the spec.
-import '../../core/interceptors/validation-errors.interceptor';
-
 import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Injectable } from '@angular/core';
@@ -101,7 +97,10 @@ describe('CurrentUserRefreshService', () => {
     }
 
     function refuse(url: string, code: string, message: string): void {
-        http.expectOne(url).flush({ status_code: 403, code, message }, { status: 403, statusText: 'Forbidden' });
+        http.expectOne(url).flush(
+            { type: 'client_error', errors: [{ code, detail: message, attr: null, context: null }] },
+            { status: 403, statusText: 'Forbidden' }
+        );
     }
 
     async function shownToasts(): Promise<Pick<ToastMessage, 'type' | 'message'>[]> {

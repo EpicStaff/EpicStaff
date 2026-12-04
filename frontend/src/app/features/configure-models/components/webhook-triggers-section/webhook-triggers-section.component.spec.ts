@@ -307,7 +307,10 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
         if (status === 0) {
             request.error(new ProgressEvent('error'));
         } else {
-            request.flush({ detail: 'failed' }, { status, statusText: 'Failed' });
+            request.flush(
+                { type: 'client_error', errors: [{ code: 'unknown', detail: 'failed', attr: null, context: null }] },
+                { status, statusText: 'Failed' }
+            );
         }
         fixture.detectChanges();
     }
@@ -707,12 +710,20 @@ describe('WebhookTriggersSectionComponent old URL', () => {
 
         pressStop();
         answerConfirmation('confirm');
-        httpMock
-            .expectOne(STOP_URL)
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne(STOP_URL).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'not_found',
+                        detail: 'No WebhookTrigger matches the given query.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         fixture.detectChanges();
 
         expect(oldUrlLine()?.textContent).toContain(OLD_URL);
@@ -729,9 +740,15 @@ describe('WebhookTriggersSectionComponent old URL', () => {
         answerConfirmation('confirm');
         httpMock.expectOne(STOP_URL).flush(
             {
-                status_code: 403,
-                code: 'trigger_nodes_require_use_permission',
-                message: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'trigger_nodes_require_use_permission',
+                        detail: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
             { status: 403, statusText: 'Forbidden' }
         );
@@ -1069,12 +1086,20 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         open([offline]);
 
         press('invoices');
-        httpMock
-            .expectOne(INVOICES_URL)
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne(INVOICES_URL).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'not_found',
+                        detail: 'No WebhookTrigger matches the given query.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         fixture.detectChanges();
 
         expect(alertText('invoices')).toBe('No WebhookTrigger matches the given query.');
@@ -1088,12 +1113,13 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         const offline = { ...INVOICES_TRIGGER, is_enabled: false };
         open([offline]);
         press('invoices');
-        httpMock
-            .expectOne(INVOICES_URL)
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne(INVOICES_URL).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         fixture.detectChanges();
 
         press('invoices');

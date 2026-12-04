@@ -155,10 +155,8 @@ def test_knowledge_service_failure_keeps_its_status_without_the_upstream_body(
     response = endpoint.call(auth_client, naive_rag_document_config)
 
     assert response.status_code == expected_status
-    assert response.json() == {
-        "status_code": expected_status,
-        "code": expected_code,
-        "message": expected_message,
-    }
+    assert [(item["code"], item["detail"]) for item in response.json()["errors"]] == [
+        (expected_code, expected_message)
+    ]
     for fragment in UPSTREAM_FRAGMENTS:
         assert fragment not in response.content.decode()

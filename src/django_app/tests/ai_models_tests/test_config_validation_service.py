@@ -109,7 +109,7 @@ def test_plaintext_in_a_secret_field_is_rejected(service):
     assert list(detail["connection"]) == ["aws_access_key_id"]
 
 
-def test_errors_list_each_message_by_dotted_path_without_secret_or_undeclared_values(service, acme):  # noqa: F811
+def test_errors_name_each_field_without_quoting_a_secret_or_undeclared_value(service, acme):  # noqa: F811
     with pytest.raises(ConfigValidationError) as error_info:
         service.validate(
             LLM,
@@ -120,32 +120,25 @@ def test_errors_list_each_message_by_dotted_path_without_secret_or_undeclared_va
             acme.id,
         )
 
-    entries = {entry["field"]: entry for entry in error_info.value.errors}
-    assert set(entries) == {
-        "parameters.max_tokens",
-        "connection.aws_access_key_id",
-        "connection.aws_region_name",
-        "connection.region",
+    detail = error_info.value.detail
+    assert {part: set(fields) for part, fields in detail.items()} == {
+        "parameters": {"max_tokens"},
+        "connection": {"aws_access_key_id", "aws_region_name", "region"},
     }
-    assert entries["parameters.max_tokens"]["value"] == 0
-    assert entries["connection.aws_region_name"]["value"] == ""
-    # A secret field's value, and a field the provider does not declare, are never echoed.
-    assert "value" not in entries["connection.aws_access_key_id"]
-    assert "value" not in entries["connection.region"]
-    # Nor quoted in a message: the validator's own one for a pattern does.
-    assert "AKIAEXAMPLE" not in str(error_info.value.errors)
-    assert "AKIAEXAMPLE" not in str(error_info.value.detail)
-    assert all(entry["reason"] for entry in error_info.value.errors)
+    assert all(messages for fields in detail.values() for messages in fields.values())
+    # The validator's own message for a pattern quotes the value; a secret field's never does.
+    assert "AKIAEXAMPLE" not in str(detail)
+    assert "sk-pasted" not in str(detail)
 
 
 def test_a_part_that_is_no_object_is_listed_under_its_own_name(service):
     with pytest.raises(ConfigValidationError) as error_info:
         service.validate(LLM, "openai", "gpt-4o", "hot", ["sk-pasted"], 0)
 
-    assert error_info.value.errors == [
-        {"field": "parameters", "value": "hot", "reason": "Must be an object."},
-        {"field": "connection", "reason": "Must be an object."},
-    ]
+    assert error_info.value.detail == {
+        "parameters": ["Must be an object."],
+        "connection": ["Must be an object."],
+    }
 
 
 def test_marker_to_own_org_secret_is_accepted(service, acme, acme_secret):  # noqa: F811

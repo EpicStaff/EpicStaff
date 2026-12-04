@@ -36,6 +36,7 @@ from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_service
 from tables.services.webhook_reachability import TELEGRAM_NEEDS_PUBLIC_HTTPS
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import details_by_attr
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -137,7 +138,7 @@ class TestCreatingATrigger:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
+        assert details_by_attr(response.json()) == {"auth_kind": [TELEGRAM_NEEDS_PUBLIC_HTTPS]}
         assert not WebhookTrigger.all_objects.filter(path="orders").exists()
 
     def test_twilio_is_not_an_auth_kind(self, auth_client, default_org):
@@ -146,7 +147,7 @@ class TestCreatingATrigger:
         )
 
         assert response.status_code == 400, response.json()
-        assert '"twilio" is not a valid choice' in response.json()["message"]
+        assert details_by_attr(response.json()) == {"auth_kind": ['"twilio" is not a valid choice.']}
         assert not WebhookTrigger.all_objects.filter(path="orders").exists()
 
 
@@ -460,7 +461,7 @@ class TestTelegramAuthWithoutPublicHttps:
             response = auth_client.patch(_trigger_url(trigger), payload, format="json")
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
+        assert details_by_attr(response.json()) == {"auth_kind": [TELEGRAM_NEEDS_PUBLIC_HTTPS]}
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert not WebhookTriggerAuth.all_objects.filter(trigger=trigger).exists()
@@ -484,7 +485,7 @@ class TestTelegramAuthWithoutPublicHttps:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_secret_id: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
+        assert details_by_attr(response.json()) == {"auth_secret_id": [TELEGRAM_NEEDS_PUBLIC_HTTPS]}
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert WebhookTriggerAuth.objects.get(trigger=trigger).secret_id == current_secret.id

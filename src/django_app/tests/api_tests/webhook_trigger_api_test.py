@@ -18,6 +18,7 @@ from tables.models import PythonCode
 from tables.services.secrets import secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from rest_framework.test import APIClient
+from tests.error_envelope import error_text
 
 _secret_name_counter = itertools.count(1)
 
@@ -431,7 +432,7 @@ def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
     )
 
     assert response.status_code == 400, response.json()
-    assert _FORMAT_ERROR in response.json()["message"]
+    assert _FORMAT_ERROR in error_text(response.json())
     assert list(WebhookTrigger.objects.values_list("path", flat=True)) == ["foo"]
 
 
@@ -445,7 +446,7 @@ def test_creating_a_trigger_with_a_malformed_path_is_a_400(auth_client, path):
     )
 
     assert response.status_code == 400, response.json()
-    assert _FORMAT_ERROR in response.json()["message"]
+    assert _FORMAT_ERROR in error_text(response.json())
     assert not WebhookTrigger.objects.exists()
 
 
@@ -457,7 +458,7 @@ def test_renaming_a_trigger_to_a_malformed_path_is_a_400(auth_client, default_or
     response = auth_client.patch(_trigger_detail(trigger), {"path": path}, format="json")
 
     assert response.status_code == 400, response.json()
-    assert _FORMAT_ERROR in response.json()["message"]
+    assert _FORMAT_ERROR in error_text(response.json())
     trigger.refresh_from_db()
     assert trigger.path == "my-own-path"
 
@@ -525,7 +526,7 @@ class TestWebhookTriggerPathPerOrganization:
 
         assert first.status_code == 201, first.json()
         assert second.status_code == 400, second.json()
-        message = second.json()["message"]
+        message = error_text(second.json())
         assert "A webhook trigger with this path already exists." in message
         # Another organization holds the path too; the refusal must not say so.
         assert "organization" not in message.lower() and "other" not in message.lower()
@@ -1470,7 +1471,7 @@ class TestWebhookTriggerAuthAPI:
         )
 
         assert response.status_code == 400, response.json()
-        assert "at least 32 characters" in response.json()["message"]
+        assert "at least 32 characters" in error_text(response.json())
         assert not WebhookTrigger.all_objects.filter(path="refused-auth-create-path").exists()
 
     def test_updating_webhook_kind_auth_secret_has_no_registration_warning_field(
@@ -1508,7 +1509,7 @@ class TestWebhookTriggerAuthAPI:
         )
 
         assert response.status_code == 400, response.json()
-        assert "public https address" in response.json()["message"]
+        assert "public https address" in error_text(response.json())
 
     def test_auth_kind_telegram_accepted_with_public_https(
         self, auth_client, default_org, server_with_public_https

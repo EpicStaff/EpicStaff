@@ -243,7 +243,21 @@ describe('VoiceSettingsSectionComponent online switch', () => {
                         channelsChanged$: new Subject<void>(),
                         updateChannel: () =>
                             throwError(
-                                () => new HttpErrorResponse({ status: 400, error: { message: 'Channel is locked.' } })
+                                () =>
+                                    new HttpErrorResponse({
+                                        status: 400,
+                                        error: {
+                                            type: 'client_error',
+                                            errors: [
+                                                {
+                                                    code: 'invalid',
+                                                    detail: 'Channel is locked.',
+                                                    attr: null,
+                                                    context: null,
+                                                },
+                                            ],
+                                        },
+                                    })
                             ),
                     },
                 },

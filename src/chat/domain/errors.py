@@ -37,9 +37,11 @@ __all__ = [
 
 
 class ChatError(Exception):
-    """Base of every error the REST layer turns into `{code, message}`.
+    """Base of every error the REST layer answers with its own status and code.
 
-    A 5xx subclass answers with `default_message` only; its own message goes to the log.
+    The answer is one error item: `detail` is the message, `attr` the `field` extra, and
+    `context` the other extras. A 5xx subclass answers with `default_message` only; its
+    own message goes to the log.
     """
 
     code = "internal_error"

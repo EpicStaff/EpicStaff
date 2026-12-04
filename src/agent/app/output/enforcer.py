@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 from app.constants import FAILURE_STOP_REASONS
-from app.exceptions import AgentServiceError, SchemaValidationError
+from app.exceptions import LoopFailedError, SchemaValidationError
 from app.logging_utils import redact_value
 from app.loop.agent_loop import AgentLoop
 from app.loop.stop_policy import MaxIterAndNoToolCalls
@@ -62,9 +62,9 @@ class StructuredOutputEnforcer:
 
             if result.stop_reason in FAILURE_STOP_REASONS:
                 context.tool_choice = None
-                raise AgentServiceError(
-                    result.error
-                    or f"agent loop failed ({result.stop_reason}) during schema enforcement"
+                raise LoopFailedError(
+                    f"agent loop failed ({result.stop_reason}) during schema enforcement",
+                    result.failure,
                 )
 
             if capture.args is None:
@@ -103,9 +103,9 @@ class StructuredOutputEnforcer:
 
             logger.opt(lazy=True).debug(
                 "schema_enforce attempt={} correlation_id={} ok=False error={}",
-                lambda: attempt,
+                lambda attempt=attempt: attempt,
                 lambda: context.correlation_id,
-                lambda: redact_value(outcome.error),
+                lambda outcome=outcome: redact_value(outcome.error),
             )
             corrective = (
                 f"Your answer did not match the schema: {outcome.error}. "

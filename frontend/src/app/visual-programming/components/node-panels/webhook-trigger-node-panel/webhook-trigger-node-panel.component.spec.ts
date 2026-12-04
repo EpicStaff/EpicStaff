@@ -1565,12 +1565,20 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         openAsEditor();
 
         stopAndAnswer('confirm');
-        httpMock
-            .expectOne(STOP_URL)
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne(STOP_URL).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'not_found',
+                        detail: 'No WebhookTrigger matches the given query.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         fixture.detectChanges();
 
         expect(oldUrlLine()?.textContent).toContain(OLD_URL);
@@ -1585,9 +1593,15 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         stopAndAnswer('confirm');
         httpMock.expectOne(STOP_URL).flush(
             {
-                status_code: 403,
-                code: 'trigger_nodes_require_use_permission',
-                message: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'trigger_nodes_require_use_permission',
+                        detail: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
             { status: 403, statusText: 'Forbidden' }
         );

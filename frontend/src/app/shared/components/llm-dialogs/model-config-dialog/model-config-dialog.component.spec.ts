@@ -241,7 +241,18 @@ function answerSchemasIfAsked(rendered: Rendered, model: string, schemas: ModelS
 
 function refuse(rendered: Rendered, url: string, errors: { field: string; reason: string }[]): void {
     saveButton(rendered.fixture).click();
-    rendered.http.expectOne(url).flush({ errors }, { status: 400, statusText: 'Bad Request' });
+    rendered.http.expectOne(url).flush(
+        {
+            type: 'client_error',
+            errors: errors.map(({ field, reason }) => ({
+                code: 'invalid',
+                detail: reason,
+                attr: field,
+                context: null,
+            })),
+        },
+        { status: 400, statusText: 'Bad Request' }
+    );
     rendered.fixture.detectChanges();
 }
 
@@ -396,12 +407,15 @@ describe('ModelConfigDialogComponent', () => {
         const rendered = renderEdit();
         buttonLabelled(rendered.fixture, 'Save changes').click();
 
-        rendered.http
-            .expectOne('/api/llm-configs/3/')
-            .flush(
-                { errors: [{ field: 'parameters.max_tokens', reason: 'Must be at most 16384.' }] },
-                { status: 400, statusText: 'Bad Request' }
-            );
+        rendered.http.expectOne('/api/llm-configs/3/').flush(
+            {
+                type: 'client_error',
+                errors: [
+                    { code: 'invalid', detail: 'Must be at most 16384.', attr: 'parameters.max_tokens', context: null },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
         rendered.fixture.detectChanges();
 
         expect(element(rendered.fixture).querySelector('[data-field="max_tokens"]')!.textContent).toContain(
@@ -803,7 +817,10 @@ describe('ModelConfigDialogComponent', () => {
             star('gpt-large').click();
             rendered.fixture.detectChanges();
             favoriteRequest(rendered, 'POST').flush(
-                { message: 'Unknown model.' },
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'not_found', detail: 'Unknown model.', attr: null, context: null }],
+                },
                 { status: 404, statusText: 'Not Found' }
             );
             rendered.fixture.detectChanges();
@@ -957,9 +974,15 @@ describe('ModelConfigDialogComponent', () => {
             saveButton(rendered.fixture).click();
             rendered.http.expectOne('/api/embedding-configs/5/').flush(
                 {
-                    status_code: 400,
-                    code: 'invalid',
-                    message: 'custom_name: An embedding config with this name already exists.',
+                    type: 'client_error',
+                    errors: [
+                        {
+                            code: 'unique',
+                            detail: 'An embedding config with this name already exists.',
+                            attr: 'custom_name',
+                            context: null,
+                        },
+                    ],
                 },
                 { status: 400, statusText: 'Bad Request' }
             );

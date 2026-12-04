@@ -30,6 +30,7 @@ from tables.services.telegram_trigger_service import (
 )
 from user_audit import recorder
 
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -127,7 +128,7 @@ def test_a_blank_value_is_refused_under_the_value_field(admin_client, secret):
     response = admin_client.put(_value_url(secret), {"value": "   "}, format="json")
 
     assert response.status_code == 400, response.content
-    assert response.json()["message"].startswith("value: ")
+    assert list(details_by_attr(response.json())) == ["value"]
     assert _plaintext(secret) == OLD_VALUE
 
 

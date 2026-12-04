@@ -7,6 +7,7 @@ from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import Permission, ResourceType
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -34,7 +35,7 @@ def test_denial_names_the_missing_permission(client_as, no_surfaces_user, acme, 
     response = getattr(client, method)(path.format(id=surface.pk), {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == message
+    assert error_text(response.json()) == message
 
 
 def test_combined_requirement_names_each_alternative(no_surfaces_user, acme):

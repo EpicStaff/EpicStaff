@@ -213,12 +213,13 @@ describe('WebhookTriggerService stopLegacyUrl', () => {
         service.changed$.subscribe(() => notices++);
 
         service.stopLegacyUrl(5).subscribe({ error: () => undefined });
-        httpMock
-            .expectOne('/api/webhook-triggers/5/stop-legacy-url/')
-            .flush(
-                { status_code: 404, code: 'not_found', message: 'Not found.' },
-                { status: 404, statusText: 'Not Found' }
-            );
+        httpMock.expectOne('/api/webhook-triggers/5/stop-legacy-url/').flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
         expect(notices).toBe(0);
 
         service.stopLegacyUrl(5).subscribe();
@@ -264,12 +265,13 @@ describe('WebhookTriggerService setEnabled', () => {
         service.changed$.subscribe(() => notices++);
 
         service.setEnabled(5, false).subscribe({ error: () => undefined });
-        httpMock
-            .expectOne('/api/webhook-triggers/5/')
-            .flush(
-                { status_code: 403, code: 'permission_denied', message: 'Forbidden.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
+        httpMock.expectOne('/api/webhook-triggers/5/').flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'permission_denied', detail: 'Forbidden.', attr: null, context: null }],
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
         expect(notices).toBe(0);
 
         service.setEnabled(5, false).subscribe();

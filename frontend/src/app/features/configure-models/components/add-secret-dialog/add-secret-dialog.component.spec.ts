@@ -1,12 +1,11 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Secret } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { Subject } from 'rxjs';
 
-import { validationErrorsInterceptor } from '../../../../core/interceptors/validation-errors.interceptor';
 import { ConfigService } from '../../../../services/config';
 import { AddSecretDialogComponent, AddSecretDialogData } from './add-secret-dialog.component';
 
@@ -168,7 +167,7 @@ describe('AddSecretDialogComponent changing a value', () => {
         TestBed.configureTestingModule({
             imports: [AddSecretDialogComponent],
             providers: [
-                provideHttpClient(withInterceptors([validationErrorsInterceptor])),
+                provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: DialogRef, useValue: dialogRef },
@@ -212,9 +211,14 @@ describe('AddSecretDialogComponent changing a value', () => {
 
         httpTesting.expectOne({ method: 'PUT', url: VALUE_URL }).flush(
             {
-                message: 'Validation failed.',
+                type: 'client_error',
                 errors: [
-                    { field: 'value', value: '', reason: 'You need permission to use secrets to change a value.' },
+                    {
+                        code: 'invalid',
+                        detail: 'You need permission to use secrets to change a value.',
+                        attr: 'value',
+                        context: null,
+                    },
                 ],
             },
             { status: 400, statusText: 'Bad Request' }

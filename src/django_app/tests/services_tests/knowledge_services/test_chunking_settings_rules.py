@@ -89,7 +89,7 @@ def test_settings_breaking_a_rule_are_refused_naming_each_field(settings, fields
     with pytest.raises(InvalidChunkParametersException) as raised:
         NaiveRagService.validate_chunking_settings(**{**VALID, **settings})
 
-    assert [error["field"] for error in raised.value.errors] == fields
+    assert list(raised.value.detail) == fields
 
 
 @pytest.mark.parametrize(

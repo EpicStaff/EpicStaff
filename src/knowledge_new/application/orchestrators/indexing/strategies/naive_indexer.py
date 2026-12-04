@@ -2,22 +2,23 @@ from typing import cast
 
 from application.chunking_limits import check_chunking_limits
 from application.commands import RunIndex
+from application.orchestrators.base import log_failure
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.ports import AbstractEmbedder
 from application.sealed_secrets import open_sealed_secrets
 from common.utils import utcnow
-from domain.enums import DocumentStatusEnum, IndexStatusEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode
 from domain.errors import (
     ChunksNotIndexedError,
     ContentStorageUnavailableError,
     DocumentContentMissingError,
-    DocumentNotFoundError,
     EmbeddingConfigNotFoundError,
     NoPreviewChunksProducedError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
     RepositoryError,
 )
-from domain.models import Document, IndexedChunk, Rag
+from domain.models import Document, IndexedChunk, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage, UsageTally
 from infrastructure.file_text_extractors import build_file_text_extractor
 from infrastructure.naive.chunkers import build_chunker
@@ -103,12 +104,13 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 raise
 
             except Exception as e:
-                document.mark_as_failed(e)
-                logger.exception(
-                    "Failed indexing document(id={}) in RAG(id={}): {}",
+                document.mark_as_failed(IndexingFailure.from_error(e))
+                log_failure(
+                    e,
+                    "Refused indexing document(id={}) in RAG(id={})",
+                    "Failed indexing document(id={}) in RAG(id={})",
                     document.id,
                     rag.id,
-                    e,
                 )
             else:
                 document.mark_as_completed(indexed_chunks)
@@ -150,7 +152,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
 
         if (rag := self.state.get("rag")) is not None:
             rag = cast(Rag, rag)
-            rag.mark_as_failed(error)
+            rag.mark_as_failed(IndexingFailure.from_error(error))
             rag.finish_document(*command.document_ids)
             await self._update_rag(rag)
             await self._record_usage(rag.id)
@@ -184,7 +186,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
         documents = await self.uow.naive_rag_repo.get_documents(rag_id=rag_id, ids=ids)
 
         if not documents:
-            raise DocumentNotFoundError(f"No Document found for RAG(id={rag_id}).")
+            raise RagHasNoDocumentsError(rag_id=rag_id)
         return documents
 
     async def _record_usage(self, rag_id: int):
@@ -247,7 +249,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             elif has_completed:
                 rag.mark_as_completed()
             elif has_failed:
-                rag.mark_as_failed("Failed to index all documents.")
+                rag.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED))
             else:
                 rag.mark_as_new()
 

@@ -106,6 +106,11 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
     return { fixture, api, toast, confirm, confirmWithOptions, button, click, monaco, type, text };
 }
 
+/** A refused request's body: one error in the `{type, errors}` envelope. */
+function refusal(code: string, detail: string): unknown {
+    return { type: 'client_error', errors: [{ code, detail, attr: null, context: null }] };
+}
+
 describe('DocumentContentEditorComponent', () => {
     describe('offering the editor', () => {
         it('offers Edit for a UTF-8 text document the user may update', async () => {
@@ -239,7 +244,10 @@ describe('DocumentContentEditorComponent', () => {
         });
 
         it('keeps the draft and offers the current version when someone else saved first', async () => {
-            const conflict = new HttpErrorResponse({ status: 409, error: { code: 'content_hash_conflict' } });
+            const conflict = new HttpErrorResponse({
+                status: 409,
+                error: refusal('content_hash_conflict', 'Changed.'),
+            });
             const { fixture, click, type, monaco, toast, button } = await render(TEXT_DOCUMENT, 'old text', {
                 update: () => throwError(() => conflict),
             });
@@ -257,7 +265,10 @@ describe('DocumentContentEditorComponent', () => {
         });
 
         it('drops the draft and reloads when the user loads the current version', async () => {
-            const conflict = new HttpErrorResponse({ status: 409, error: { code: 'content_hash_conflict' } });
+            const conflict = new HttpErrorResponse({
+                status: 409,
+                error: refusal('content_hash_conflict', 'Changed.'),
+            });
             const { fixture, click, type, monaco } = await render(TEXT_DOCUMENT, 'old text', {
                 update: () => throwError(() => conflict),
             });
@@ -276,7 +287,7 @@ describe('DocumentContentEditorComponent', () => {
         it("shows the server's message when the document is being indexed", async () => {
             const indexing = new HttpErrorResponse({
                 status: 409,
-                error: { code: 'document_indexing_in_progress', message: 'Being indexed in: Docs' },
+                error: refusal('document_indexing_in_progress', 'Being indexed in: Docs'),
             });
             const { click, type, monaco, toast } = await render(TEXT_DOCUMENT, 'old text', {
                 update: () => throwError(() => indexing),

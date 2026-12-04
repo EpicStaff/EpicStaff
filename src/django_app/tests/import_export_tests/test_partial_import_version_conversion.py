@@ -40,6 +40,7 @@ from tables.models import (
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -287,7 +288,7 @@ def test_a_node_file_with_an_unsupported_version_is_refused_cleanly(
     response = _partial_import(client_as, admin_acme, acme, target, node_file)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert message in response.json()["message"]
+    assert message in error_text(response.json())
     assert not LLMConfig.objects.filter(org=acme).exists()
 
 
@@ -414,7 +415,7 @@ def test_a_malformed_unversioned_node_file_is_refused_and_writes_nothing(
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert message in response.json()["message"]
+    assert message in error_text(response.json())
     assert not LLMConfig.objects.filter(org=acme).exists()
     assert not PythonCodeTool.objects.filter(org=acme).exists()
     assert not target.python_node_list.exists()

@@ -11,7 +11,8 @@ import pytest
 from app.data_loader import DataLoader
 from app.exceptions import DataLoadError
 from app.emitters.redis_batch import RedisStreamBatchEmitter
-from shared.models.agent_service import AgentRequest, LoopResult, RunType, TokenUsage
+from app.loop.result import LoopResult
+from shared.models.agent_service import AgentRequest, RunType, TokenUsage
 
 # ---------------------------------------------------------------------------
 # The canonical example request blob (no correlation_id — DataLoader injects it)

@@ -6,6 +6,7 @@ from tables.models.realtime_models import OpenAIRealtimeConfig
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +40,7 @@ def test_a_name_the_catalog_does_not_list_gets_400(client, name):
     response = _create(client, name)
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("transcription_model_name: ")
+    assert error_text(response.data).startswith("transcription_model_name: ")
 
 
 def test_a_stored_name_left_unchanged_still_saves(client, acme):

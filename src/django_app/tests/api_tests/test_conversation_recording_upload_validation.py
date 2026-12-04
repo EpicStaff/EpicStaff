@@ -16,6 +16,7 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
     RealtimeAgentDefinition,
 )
+from tests.error_envelope import details_by_attr
 from tests.voice_recording_files import WAV_HEADER_BYTES, wav_upload
 
 URL = "/api/conversation-recordings/"
@@ -95,7 +96,9 @@ def test_a_wav_file_one_byte_over_the_limit_is_refused(upload, media_root):
     response = upload(wav_upload(b"\x01" * (LIMIT - WAV_HEADER_BYTES + 1)))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"] == f"file: A recording may be at most {LIMIT} bytes."
+    assert details_by_attr(response.json()) == {
+        "file": [f"A recording may be at most {LIMIT} bytes."]
+    }
     assert not ConversationRecording.objects.exists()
     assert _stored_files(media_root) == []
 
@@ -118,7 +121,7 @@ def test_a_file_that_is_not_wav_is_refused(upload, media_root, content):
     response = upload(SimpleUploadedFile("clip.wav", content, content_type="audio/wav"))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"] == "file: A recording must be a WAV file."
+    assert details_by_attr(response.json()) == {"file": ["A recording must be a WAV file."]}
     assert not ConversationRecording.objects.exists()
     assert _stored_files(media_root) == []
 
@@ -136,7 +139,7 @@ def test_a_recording_without_a_connection_key_is_refused_before_its_file_is_stor
     response = _post_recording(system_key_client, chat_reference(chat), wav_upload())
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"].startswith("connection_key: ")
+    assert "connection_key" in details_by_attr(response.json())
     assert not ConversationRecording.objects.exists()
     assert _stored_files(media_root) == []
 
@@ -150,7 +153,9 @@ def test_a_recording_for_an_unknown_connection_key_is_refused_before_its_file_is
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"] == "connection_key: No matching RealtimeAgentChat found"
+    assert details_by_attr(response.json()) == {
+        "connection_key": ["No matching RealtimeAgentChat found"]
+    }
     assert not ConversationRecording.objects.exists()
     assert _stored_files(media_root) == []
 

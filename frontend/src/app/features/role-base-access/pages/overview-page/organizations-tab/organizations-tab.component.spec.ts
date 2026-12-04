@@ -1,7 +1,3 @@
-// Side-effect import: ProfileService's dependency graph reads the `validationErrors` augmentation of
-// HttpErrorResponse, which only type-checks when the module declaring it is compiled with the spec.
-import '../../../../../core/interceptors/validation-errors.interceptor';
-
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { Component } from '@angular/core';

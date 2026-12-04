@@ -110,7 +110,15 @@ describe('RagTabComponent token limits', () => {
             'No model configuration and embedder configured for this Graph RAG.',
         ],
     ])('surfaces the user-facing message for %s and offers no retry', (code: string, message: string) => {
-        const component = render(() => throwError(() => new HttpErrorResponse({ status: 409, error: { code } })));
+        const component = render(() =>
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 409,
+                        error: { type: 'client_error', errors: [{ code, detail: '', attr: null, context: null }] },
+                    })
+            )
+        );
 
         expect(component.tokenLimitsError()).toEqual({ message, canRetry: false });
         expect(component.tokenLimitsLoading()).toBe(false);

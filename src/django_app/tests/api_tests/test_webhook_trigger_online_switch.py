@@ -37,6 +37,7 @@ from tables.services.secrets import secret_service
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import error_codes
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -279,7 +280,7 @@ class TestWhoMaySwitch:
 
         assert response.status_code == expected_status, response.content
         if expected_status == status.HTTP_403_FORBIDDEN:
-            assert response.json()["code"] == DENIED_CODE
+            assert error_codes(response.json()) == [DENIED_CODE]
         trigger.refresh_from_db()
         assert trigger.is_enabled is (expected_status == status.HTTP_403_FORBIDDEN)
 
@@ -486,8 +487,9 @@ class TestTelegramOnAnOfflineTrigger:
         )
 
         assert response.status_code == status.HTTP_409_CONFLICT, response.content
-        assert response.json()["code"] == "telegram_registration_blocked"
-        assert response.json()["registration_blocker"] == OFFLINE_BLOCKER
+        (error,) = response.json()["errors"]
+        assert error["code"] == "telegram_registration_blocked"
+        assert error["context"] == {"registration_blocker": OFFLINE_BLOCKER}
         assert telegram_api.endpoints == []
 
 

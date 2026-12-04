@@ -22,11 +22,17 @@ const TRIGGER: WebhookTriggerModel = {
 
 /** The 400 the backend sends when a write would change a secret reference and the caller lacks Secrets "Use". */
 const SECRET_USE_REFUSAL = {
-    status_code: 400,
-    code: 'invalid',
-    message:
-        'auth_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
-        'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'invalid',
+            detail:
+                'Changing the secrets referenced here requires the "Use" permission on ' +
+                'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+            attr: 'auth_secret_id',
+            context: null,
+        },
+    ],
 };
 
 const AUTH_KIND_REFUSAL = 'Choose one of the supported auth strategies.';
@@ -64,7 +70,10 @@ function render(data: WebhookTriggerDialogData): Setup {
     const fixture = TestBed.createComponent(WebhookTriggerDialogComponent);
     fixture.detectChanges();
     for (const request of httpMock.match((req) => req.url.includes('/secrets/'))) {
-        request.flush({ detail: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+        request.flush(
+            { type: 'client_error', errors: [{ code: 'unknown', detail: 'forbidden', attr: null, context: null }] },
+            { status: 403, statusText: 'Forbidden' }
+        );
     }
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
@@ -322,17 +331,21 @@ describe('WebhookTriggerDialogComponent', () => {
 
         it.each([
             [
-                "allowed_source_cidrs: Not an IP address or CIDR range: '10.0.0.0/255.0.255.0'.",
+                'allowed_source_cidrs',
+                "Not an IP address or CIDR range: '10.0.0.0/255.0.255.0'.",
                 "Allowed senders: Not an IP address or CIDR range: '10.0.0.0/255.0.255.0'.",
             ],
-            ["source_mode: 'nearby' is not a valid choice.", "Allowed senders: 'nearby' is not a valid choice."],
-        ])('shows the refusal %j in the banner as %j, and stays open', (message, shown) => {
+            ['source_mode', "'nearby' is not a valid choice.", "Allowed senders: 'nearby' is not a valid choice."],
+        ])('shows the refusal of %s, %j, in the banner as %j, and stays open', (attr, detail, shown) => {
             const setup = render({ trigger: LIST_TRIGGER });
 
             clickButton(setup.host, 'Save');
             setup.httpMock
                 .expectOne(TRIGGER_URL)
-                .flush({ status_code: 400, code: 'invalid', message }, { status: 400, statusText: 'Bad Request' });
+                .flush(
+                    { type: 'client_error', errors: [{ code: 'invalid', detail, attr, context: null }] },
+                    { status: 400, statusText: 'Bad Request' }
+                );
             setup.fixture.detectChanges();
 
             expect(bannerText(setup.host)).toBe(shown);
@@ -519,7 +532,10 @@ describe('WebhookTriggerDialogComponent', () => {
             save(setup);
             answer(
                 setup,
-                { status_code: 400, code: 'invalid', message: `auth_kind: ${AUTH_KIND_REFUSAL}` },
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'invalid', detail: AUTH_KIND_REFUSAL, attr: 'auth_kind', context: null }],
+                },
                 400,
                 'Bad Request'
             );
@@ -544,7 +560,15 @@ describe('WebhookTriggerDialogComponent', () => {
             const setup = render({ trigger: TRIGGER });
 
             save(setup);
-            answer(setup, { status_code: 500, code: 'Exception', message: 'Unpredictable error' }, 500, 'Server Error');
+            answer(
+                setup,
+                {
+                    type: 'server_error',
+                    errors: [{ code: 'Exception', detail: 'Unpredictable error', attr: null, context: null }],
+                },
+                500,
+                'Server Error'
+            );
 
             expect(bannerText(setup.host)).toBe('Failed to save webhook trigger.');
         });

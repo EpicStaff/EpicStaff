@@ -27,7 +27,10 @@ const OTHER_TRIGGER: WebhookTriggerModel = {
 };
 const STOPPED_TRIGGER: WebhookTriggerModel = { ...UPGRADED_TRIGGER, legacy_url: null, legacy_path_route: false };
 const STOP_URL = '/api/webhook-triggers/7/stop-legacy-url/';
-const NOT_FOUND = { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' };
+const NOT_FOUND = {
+    type: 'client_error',
+    errors: [{ code: 'not_found', detail: 'No WebhookTrigger matches the given query.', attr: null, context: null }],
+};
 const REGISTRATION_WARNING =
     'Stopping the old URL was saved, but re-registering it with Telegram failed for one or more nodes and will ' +
     'need to be retried: node 12: Telegram answered 401 Unauthorized.';

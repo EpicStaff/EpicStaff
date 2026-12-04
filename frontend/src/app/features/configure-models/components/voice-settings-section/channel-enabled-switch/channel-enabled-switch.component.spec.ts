@@ -156,12 +156,20 @@ describe('ChannelEnabledSwitchComponent', () => {
         mount({ isEnabled: false, canSwitch: true });
 
         press();
-        httpMock
-            .expectOne(CHANNEL_URL)
-            .flush(
-                { message: 'This channel has no agent to answer calls.' },
-                { status: 400, statusText: 'Bad Request' }
-            );
+        httpMock.expectOne(CHANNEL_URL).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'This channel has no agent to answer calls.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
         fixture.detectChanges();
 
         expect(fixture.componentInstance.errorMessage()).toBe('This channel has no agent to answer calls.');

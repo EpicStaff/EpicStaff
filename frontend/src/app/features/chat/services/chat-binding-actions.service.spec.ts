@@ -160,10 +160,19 @@ describe('ChatBindingActionsService', () => {
         expect(confirmation.confirm).not.toHaveBeenCalled();
 
         chatApi.resumeBinding.mockReturnValueOnce(
-            throwError(() => new HttpErrorResponse({ status: 400, error: { code: 'contract_failed', message: 'No.' } }))
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 400,
+                        error: {
+                            type: 'client_error',
+                            errors: [{ code: 'contract_failed', detail: 'No.', attr: null, context: null }],
+                        },
+                    })
+            )
         );
         expect(collect(service.resume(binding))).toEqual([true]);
-        expect(toast.error).toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledWith('No.');
 
         chatApi.resumeBinding.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
         expect(collect(service.resume(binding))).toEqual([]);

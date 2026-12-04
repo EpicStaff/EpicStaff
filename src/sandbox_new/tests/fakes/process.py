@@ -1,7 +1,7 @@
 """A subprocess stand-in for the one branch a real process cannot reproduce.
 
 ``LaunchStep`` is otherwise exercised with real children. This covers the case where
-both ``os.killpg`` and ``Process.kill`` fail, which makes the step report that the
+both ``os.killpg`` and ``Process.kill`` fail, which makes the step log that the
 execution may still be running.
 """
 

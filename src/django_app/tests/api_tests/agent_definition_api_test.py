@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 
 from agents.models import AgentDefinition, Surface
+from agents.serializers.agent_definition_serializers import DUPLICATE_NAME_MESSAGE
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 EXECUTION_FIELD_BOUNDS = [
@@ -31,12 +32,19 @@ def _create(client, **fields):
     )
 
 
-def _assert_invalid(response, field_name, code="invalid"):
+def _assert_invalid(response, field_name, code=None):
+    """A 400 whose envelope has an error item for `field_name`, with `code` when one is given.
+
+    Returns that item.
+    """
     body = response.json()
     assert response.status_code == 400, body
-    assert body["status_code"] == 400
-    assert body["code"] == code
-    assert field_name in body["message"]
+    assert body["type"] == "client_error"
+    field_errors = [item for item in body["errors"] if item["attr"] == field_name]
+    assert field_errors, body
+    if code is not None:
+        assert field_errors[0]["code"] == code
+    return field_errors[0]
 
 
 @pytest.mark.django_db
@@ -46,7 +54,7 @@ class TestAgentDefinitionNameUniqueness:
 
         response = _create(client, name="duplicate-agent")
 
-        _assert_invalid(response, "name")
+        assert _assert_invalid(response, "name")["detail"] == DUPLICATE_NAME_MESSAGE
         assert AgentDefinition.objects.filter(name="duplicate-agent").count() == 1
 
     def test_put_duplicate_name_returns_400(self, client, acme):
@@ -59,7 +67,7 @@ class TestAgentDefinitionNameUniqueness:
             format="json",
         )
 
-        _assert_invalid(response, "name")
+        assert _assert_invalid(response, "name")["detail"] == DUPLICATE_NAME_MESSAGE
         other_agent.refresh_from_db()
         assert other_agent.name == "other-agent"
 

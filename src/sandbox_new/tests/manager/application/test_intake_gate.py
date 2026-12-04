@@ -11,9 +11,8 @@ in-flight cap -- otherwise one tenant's venv stuck building could lock out every
 
 import pytest
 
-from manager.application.intake import IntakeGate
+from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.registry import ExecutionRegistry
-from manager.domain.errors import SandboxOverloadedError
 
 QUEUE_TIMEOUT = 10.0
 # More guaranteed slots than any test puts in flight: a worker slot is always free.

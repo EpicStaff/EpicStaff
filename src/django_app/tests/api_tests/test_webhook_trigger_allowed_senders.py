@@ -18,26 +18,33 @@ from tables.models.webhook_models import (
 )
 from tables.services.webhook_allowed_senders import expand_allowed_sender_entries
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 TRIGGERS_URL = reverse("webhooktrigger-list")
-NEED_AN_ENTRY = (
-    "allowed_source_cidrs: Allowed senders need at least one entry when source_mode is 'list'."
-)
-ENTRIES_OUTSIDE_LIST_MODE = (
-    "allowed_source_cidrs: Allowed senders can only be listed when source_mode is 'list'; "
-    "send an empty list with 'any'."
-)
-TOO_MANY_SENT = "allowed_source_cidrs: Ensure this field has no more than 200 elements."
+NEED_AN_ENTRY = {
+    "allowed_source_cidrs": [
+        "Allowed senders need at least one entry when source_mode is 'list'."
+    ]
+}
+ENTRIES_OUTSIDE_LIST_MODE = {
+    "allowed_source_cidrs": [
+        "Allowed senders can only be listed when source_mode is 'list'; "
+        "send an empty list with 'any'."
+    ]
+}
+TOO_MANY_SENT = {"allowed_source_cidrs": ["Ensure this field has no more than 200 elements."]}
 TELEGRAM_RANGES = ["149.154.160.0/20", "91.108.4.0/22"]
 FIFTY_ADDRESSES = [f"10.0.0.{host}" for host in range(1, 51)]
 
 
-def _every_address_refusal(quoted: str) -> str:
-    return (
-        f"allowed_source_cidrs: Range covers every address: {quoted}. To accept every "
-        "sender, choose source_mode 'any' (Any sender) instead."
-    )
+def _every_address_refusal(quoted: str) -> dict[str, list[str]]:
+    return {
+        "allowed_source_cidrs": [
+            f"Range covers every address: {quoted}. To accept every "
+            "sender, choose source_mode 'any' (Any sender) instead."
+        ]
+    }
 
 
 def _detail_url(trigger: WebhookTrigger) -> str:
@@ -158,33 +165,40 @@ class TestAllowedSendersOnCreate:
         ]
 
     @pytest.mark.parametrize(
-        ("fields", "expected_message"),
+        ("fields", "expected_details"),
         [
             ({"source_mode": "list"}, NEED_AN_ENTRY),
             ({"source_mode": "list", "allowed_source_cidrs": []}, NEED_AN_ENTRY),
             (
                 {"source_mode": "list", "allowed_source_cidrs": ["10.0.0.300", "10.0.0.0/8", "abc"]},
-                "allowed_source_cidrs: Not an IP address or CIDR range: '10.0.0.300', 'abc'.",
+                {"allowed_source_cidrs": ["Not an IP address or CIDR range: '10.0.0.300', 'abc'."]},
             ),
             (
                 {
                     "source_mode": "list",
                     "allowed_source_cidrs": ["10.0.0.0/8", *[f"bad-{index}" for index in range(7)]],
                 },
-                "allowed_source_cidrs: Not an IP address or CIDR range: 'bad-0', 'bad-1', "
-                "'bad-2', 'bad-3', 'bad-4' and 2 more.",
+                {
+                    "allowed_source_cidrs": [
+                        "Not an IP address or CIDR range: 'bad-0', 'bad-1', "
+                        "'bad-2', 'bad-3', 'bad-4' and 2 more."
+                    ]
+                },
             ),
             (
                 {"source_mode": "list", "allowed_source_cidrs": ["preset:slack"]},
-                "allowed_source_cidrs: Unknown preset: 'preset:slack'. "
-                "Known presets: preset:telegram.",
+                {
+                    "allowed_source_cidrs": [
+                        "Unknown preset: 'preset:slack'. Known presets: preset:telegram."
+                    ]
+                },
             ),
             (
                 {
                     "source_mode": "list",
                     "allowed_source_cidrs": [*FIFTY_ADDRESSES, "10.0.0.51"],
                 },
-                "allowed_source_cidrs: Allowed senders take at most 50 entries; got 51.",
+                {"allowed_source_cidrs": ["Allowed senders take at most 50 entries; got 51."]},
             ),
             (
                 {"source_mode": "list", "allowed_source_cidrs": ["10.0.0.1"] * 201},
@@ -204,9 +218,13 @@ class TestAllowedSendersOnCreate:
             ),
             (
                 {"source_mode": "list", "allowed_source_cidrs": ["::ffff:0:0/95"]},
-                "allowed_source_cidrs: Partly IPv4-mapped IPv6 range: '::ffff:0:0/95'. "
-                "Senders in ::ffff:0:0/96 are checked as IPv4 addresses; list them as IPv4 "
-                "ranges.",
+                {
+                    "allowed_source_cidrs": [
+                        "Partly IPv4-mapped IPv6 range: '::ffff:0:0/95'. "
+                        "Senders in ::ffff:0:0/96 are checked as IPv4 addresses; list them as "
+                        "IPv4 ranges."
+                    ]
+                },
             ),
             (
                 {"source_mode": "any", "allowed_source_cidrs": ["10.0.0.0/8"]},
@@ -218,7 +236,7 @@ class TestAllowedSendersOnCreate:
             ),
             (
                 {"source_mode": "everyone"},
-                'source_mode: "everyone" is not a valid choice.',
+                {"source_mode": ['"everyone" is not a valid choice.']},
             ),
         ],
         ids=[
@@ -239,14 +257,14 @@ class TestAllowedSendersOnCreate:
         ],
     )
     def test_refused_allowed_senders_are_a_400_and_store_nothing(
-        self, auth_client, fields, expected_message
+        self, auth_client, fields, expected_details
     ):
         response = auth_client.post(
             TRIGGERS_URL, {"path": "hook", **fields}, format="json"
         )
 
         assert response.status_code == 400
-        assert response.json()["message"] == expected_message
+        assert details_by_attr(response.json()) == expected_details
         assert not WebhookTrigger.objects.exists()
 
     def test_a_huge_list_is_refused_by_its_length_without_reading_the_entries(self, auth_client):
@@ -259,7 +277,7 @@ class TestAllowedSendersOnCreate:
         elapsed = time.perf_counter() - started
 
         assert response.status_code == 400
-        assert response.json()["message"] == TOO_MANY_SENT
+        assert details_by_attr(response.json()) == TOO_MANY_SENT
         # Parsing and de-duplicating these took 19 seconds before the length limit.
         assert elapsed < 3.0
         assert not WebhookTrigger.objects.exists()
@@ -286,7 +304,7 @@ class TestAllowedSendersOnUpdate:
         response = auth_client.patch(_detail_url(trigger), {"source_mode": "list"}, format="json")
 
         assert response.status_code == 400
-        assert response.json()["message"] == NEED_AN_ENTRY
+        assert details_by_attr(response.json()) == NEED_AN_ENTRY
         trigger.refresh_from_db()
         assert trigger.source_mode == "any"
 
@@ -323,7 +341,7 @@ class TestAllowedSendersOnUpdate:
         )
 
         assert response.status_code == 400
-        assert response.json()["message"] == ENTRIES_OUTSIDE_LIST_MODE
+        assert details_by_attr(response.json()) == ENTRIES_OUTSIDE_LIST_MODE
 
     def test_an_unknown_mode_is_an_invalid_choice_on_update(self, auth_client, default_org):
         trigger = _trigger(default_org)
@@ -333,7 +351,9 @@ class TestAllowedSendersOnUpdate:
         )
 
         assert response.status_code == 400
-        assert response.json()["message"] == 'source_mode: "everyone" is not a valid choice.'
+        assert details_by_attr(response.json()) == {
+            "source_mode": ['"everyone" is not a valid choice.']
+        }
         trigger.refresh_from_db()
         assert trigger.source_mode == "any"
 
@@ -379,9 +399,11 @@ class TestAllowedSendersOnUpdate:
         )
 
         assert response.status_code == 400
-        assert response.json()["message"] == (
-            "allowed_source_cidrs: Unknown preset: 'preset:slack'. Known presets: preset:telegram."
-        )
+        assert details_by_attr(response.json()) == {
+            "allowed_source_cidrs": [
+                "Unknown preset: 'preset:slack'. Known presets: preset:telegram."
+            ]
+        }
         trigger.refresh_from_db()
         assert trigger.allowed_source_cidrs == ["preset:retired"]
 

@@ -11,6 +11,7 @@ from rbac.models.enums import Permission, ResourceType
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import attr_details, error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -108,15 +109,15 @@ def test_flat_field_gets_400_naming_it(client, gpt_4o, field_name):
     response = _create(client, model=gpt_4o.id, **{field_name: None})
 
     assert response.status_code == 400
-    assert response.data["message"] == f"{field_name}: {MOVED}"
+    assert error_text(response.data) == f"{field_name}: {MOVED}"
     assert not LLMConfig.objects.exists()
 
 
 @pytest.mark.parametrize(
     ("parameters", "message_start"),
     [
-        ({"temperature": 2.5}, "parameters: temperature: "),
-        ({"verbosity": "low"}, "parameters: verbosity: Not supported"),
+        ({"temperature": 2.5}, "parameters.temperature: "),
+        ({"verbosity": "low"}, "parameters.verbosity: Not supported"),
         ("hot", "parameters: Must be an object."),
     ],
 )
@@ -126,7 +127,7 @@ def test_create_with_parameters_the_catalog_refuses_gets_400(
     response = _create(client, model=gpt_4o.id, parameters=parameters)
 
     assert response.status_code == 400
-    assert response.data["message"].startswith(message_start), response.data
+    assert error_text(response.data).startswith(message_start), response.data
     assert not LLMConfig.objects.exists()
 
 
@@ -136,7 +137,7 @@ def test_create_without_a_required_connection_field_gets_400(client):
     response = _create(client, model=azure_model.id)
 
     assert response.status_code == 400
-    assert response.data["message"] == "connection: base_url: This field is required."
+    assert error_text(response.data) == "connection.base_url: This field is required."
 
 
 def test_connection_field_is_stored(client):
@@ -243,7 +244,7 @@ def test_unknown_model_of_a_provider_without_custom_models_gets_400(client, clau
     response = _create(client, provider="anthropic", model_name="claude-imaginary")
 
     assert response.status_code == 400
-    assert response.data["message"] == (
+    assert error_text(response.data) == (
         "model_name: Unknown model 'claude-imaginary' for provider 'anthropic'."
     )
     assert LLMModel.objects.count() == 1 and not LLMConfig.objects.exists()
@@ -253,7 +254,7 @@ def test_unknown_provider_gets_400(client):
     response = _create(client, provider="nobody", model_name="x")
 
     assert response.status_code == 400
-    assert response.data["message"] == "provider: Unknown provider 'nobody'."
+    assert error_text(response.data) == "provider: Unknown provider 'nobody'."
 
 
 @pytest.mark.parametrize(
@@ -267,14 +268,14 @@ def test_half_a_pair_gets_400_naming_the_missing_half(client, gpt_4o, body, mess
     response = _create(client, **body)
 
     assert response.status_code == 400
-    assert response.data["message"].startswith(message_start)
+    assert error_text(response.data).startswith(message_start)
 
 
 def test_model_id_and_a_pair_naming_another_model_get_400(client, gpt_4o):
     response = _create(client, model=gpt_4o.id, provider="openai", model_name="gpt-4o-mini")
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("model: ")
+    assert error_text(response.data).startswith("model: ")
     assert not LLMConfig.objects.exists()
 
 
@@ -286,7 +287,7 @@ def test_model_id_of_another_orgs_custom_model_is_not_found(client, beta):
     response = _create(client, model=theirs.id)
 
     assert response.status_code == 400
-    assert response.data["message"] == f'model: Invalid pk "{theirs.id}" - object does not exist.'
+    assert error_text(response.data) == f'model: Invalid pk "{theirs.id}" - object does not exist.'
 
 
 def test_creating_a_custom_row_on_update_needs_llm_configs_create(
@@ -319,7 +320,7 @@ def test_update_parameters_out_of_range_gets_400(client, acme, claude):
     )
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("parameters: temperature: ")
+    assert error_text(response.data).startswith("parameters.temperature: ")
     config.refresh_from_db()
     assert config.parameters == {"temperature": 0.5}
 
@@ -331,7 +332,7 @@ def test_update_with_a_flat_field_gets_400(client, acme, gpt_4o, field_name):
     response = client.patch(f"{CONFIGS}{config.id}/", {field_name: 0.2}, format="json")
 
     assert response.status_code == 400
-    assert response.data["message"] == f"{field_name}: {MOVED}"
+    assert error_text(response.data) == f"{field_name}: {MOVED}"
 
 
 def test_rename_of_stale_config_saves(client, acme, claude):
@@ -384,9 +385,9 @@ def test_one_changed_setting_on_a_stale_config_lists_every_invalid_field(client,
     )
 
     assert response.status_code == 400
-    assert [(entry["field"], entry["value"]) for entry in response.data["errors"]] == [
-        ("parameters.temperature", 1.5),
-        ("parameters.retired", 2),
+    assert [entry["attr"] for entry in response.data["errors"]] == [
+        "parameters.temperature",
+        "parameters.retired",
     ]
     config.refresh_from_db()
     assert config.custom_name == "old"
@@ -401,16 +402,16 @@ def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gpt_
     )
 
     assert response.status_code == 400
-    assert (response.data["status_code"], response.data["code"]) == (400, "invalid")
-    assert response.data["message"].startswith("parameters: temperature: ")
+    assert error_codes(response.data) == ["invalid", "invalid", "invalid"]
+    assert error_text(response.data).startswith("parameters.temperature: ")
     errors = response.data["errors"]
-    assert [(entry["field"], entry["value"]) for entry in errors] == [
-        ("parameters.temperature", 2.5),
-        ("parameters.verbosity", "low"),
-        ("connection.base_url", 5),
+    assert [entry["attr"] for entry in errors] == [
+        "parameters.temperature",
+        "parameters.verbosity",
+        "connection.base_url",
     ]
-    assert errors[1]["reason"] == "Not supported for this provider and model."
-    assert all(entry["reason"] for entry in errors)
+    assert errors[1]["detail"] == "Not supported for this provider and model."
+    assert all(entry["detail"] for entry in errors)
     assert not LLMConfig.objects.exists()
 
 
@@ -487,8 +488,8 @@ def test_changing_the_provider_without_its_required_connection_field_gets_400(
     response = client.patch(f"{CONFIGS}{config.id}/", {"model": azure_gpt_4o.id}, format="json")
 
     assert response.status_code == 400
-    assert response.data["errors"] == [
-        {"field": "connection.base_url", "value": None, "reason": "This field is required."}
+    assert attr_details(response.data) == [
+        {"attr": "connection.base_url", "detail": "This field is required."}
     ]
     config.refresh_from_db()
     assert config.model_id == gpt_4o.id
@@ -511,7 +512,7 @@ def test_a_required_connection_field_the_update_touches_is_checked(
     )
 
     assert response.status_code == 400
-    assert [entry["field"] for entry in response.data["errors"]] == ["connection.base_url"]
+    assert [entry["attr"] for entry in response.data["errors"]] == ["connection.base_url"]
     config.refresh_from_db()
     assert config.connection == stored_connection
 
@@ -590,7 +591,7 @@ def test_llm_model_endpoint_field_gets_400(client, field_name):
     )
 
     assert response.status_code == 400
-    assert response.data["message"] == f"{field_name}: {MOVED}"
+    assert error_text(response.data) == f"{field_name}: {MOVED}"
 
 
 def test_llm_model_crud_has_no_endpoint_fields(client, acme):

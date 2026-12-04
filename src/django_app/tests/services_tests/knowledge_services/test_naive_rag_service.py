@@ -4,6 +4,7 @@ Real DB, no mocking — these services touch neither Redis nor LLM APIs.
 """
 
 import pytest
+from rest_framework.exceptions import ValidationError
 
 from tables.models.knowledge_models import (
     DocumentContent,
@@ -314,7 +315,7 @@ class TestValidateAdditionalParams:
         with pytest.raises(InvalidChunkParametersException) as raised:
             NaiveRagService.validate_additional_params(additional_params)
 
-        assert [error["field"] for error in raised.value.errors] == [field]
+        assert list(raised.value.detail) == [field]
 
     def test_every_invalid_parameter_is_reported(self):
         with pytest.raises(InvalidChunkParametersException) as raised:
@@ -322,7 +323,7 @@ class TestValidateAdditionalParams:
                 {"csv": {"rows_in_chunk": 0, "headers_level": -1}, "character": {"regex": 1}}
             )
 
-        assert [error["field"] for error in raised.value.errors] == [
+        assert list(raised.value.detail) == [
             "additional_params.csv.rows_in_chunk",
             "additional_params.csv.headers_level",
             "additional_params.character.regex",
@@ -357,12 +358,22 @@ class TestBulkUpdateDocumentConfigs:
         assert result["unupdated"] == 0
         assert cfg_b.naive_rag_document_id in result["errors"]
 
-    def test_missing_config_id_raises(self, naive_rag):
-        with pytest.raises(DocumentConfigNotFoundException):
+    def test_missing_config_id_raises_naming_the_item(self, naive_rag, source_collection):
+        cfg = make_naive_rag_config(naive_rag, _make_doc(source_collection, "_missing"), S.NEW)
+
+        with pytest.raises(ValidationError) as refused:
             NaiveRagService.bulk_update_document_configs_with_partial_errors(
                 naive_rag_id=naive_rag.naive_rag_id,
-                data=[{"id": 999999, "chunk_size": 500}],
+                data=[
+                    {"id": cfg.naive_rag_document_id, "chunk_size": 500},
+                    {"id": 999999, "chunk_size": 500},
+                ],
             )
+
+        # The id came in the body: a 400 naming the item, not a 404.
+        assert refused.value.get_codes() == {"1": {"id": ["document_config_not_found"]}}
+        cfg.refresh_from_db()
+        assert cfg.chunk_size != 500
 
     def test_updating_completed_configs_flips_to_outdated(
         self, naive_rag, source_collection

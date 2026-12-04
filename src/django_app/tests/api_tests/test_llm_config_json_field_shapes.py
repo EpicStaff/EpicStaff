@@ -22,21 +22,22 @@ def client(client_as, admin_acme, acme):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "body, message_start",
+    "body, field",
     [
-        ({"extra_headers": {"X-Retry": 3}}, "extra_headers: "),
-        ({"extra_headers": ["X-Retry"]}, "extra_headers: "),
-        ({"parameters": {"stop": [1, 2]}}, "parameters: stop: "),
-        ({"parameters": {"stop": {"a": 1}}}, "parameters: stop: "),
+        ({"extra_headers": {"X-Retry": 3}}, "extra_headers"),
+        ({"extra_headers": ["X-Retry"]}, "extra_headers"),
+        ({"parameters": {"stop": [1, 2]}}, "parameters.stop"),
+        ({"parameters": {"stop": {"a": 1}}}, "parameters.stop"),
     ],
 )
-def test_malformed_value_is_rejected_on_create(client, model, body, message_start):
+def test_malformed_value_is_rejected_on_create(client, model, body, field):
     response = client.post(
         "/api/llm-configs/", {"custom_name": "bad", "model": model.id, **body}, format="json"
     )
 
     assert response.status_code == 400
-    assert response.data["message"].startswith(message_start), response.data
+    attrs = [item["attr"] for item in response.data["errors"]]
+    assert attrs and all(attr == field or attr.startswith(f"{field}.") for attr in attrs), response.data
     assert not LLMConfig.objects.filter(custom_name="bad").exists()
 
 

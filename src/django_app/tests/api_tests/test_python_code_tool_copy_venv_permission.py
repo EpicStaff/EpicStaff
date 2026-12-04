@@ -6,6 +6,7 @@ from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode
 from tables.models.python_models import PythonCodeTool
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.services_tests.test_python_code_tool_copy_venv import sandbox  # noqa: F401
 
@@ -45,7 +46,7 @@ def test_copying_a_built_in_tool_with_libraries_without_venv_create_is_refused_a
     response = _copy(client_as(user), source, acme)
 
     assert response.status_code == 403
-    assert response.json()["code"] == "built_in_tool_copy_requires_venv_create_permission"
+    assert error_codes(response.json()) == ["built_in_tool_copy_requires_venv_create_permission"]
     assert not PythonCodeTool.objects.filter(org=acme).exists()
     assert not SandboxVenvBinding.objects.filter(org=acme).exists()
     assert sandbox.venvs == {}

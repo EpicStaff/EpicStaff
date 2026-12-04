@@ -14,6 +14,7 @@ from rest_framework import status
 
 from tables.models import DocumentMetadata, SourceCollection
 from tables.models.knowledge_models import BaseRagType, NaiveRag, NaiveRagDocumentConfig
+from tests.error_envelope import error_codes
 from tests.knowledge_content import stored_document_content
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -115,7 +116,7 @@ def test_stale_hash_is_409_with_code(acme_admin_client, acme_document):
     )
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["code"] == "content_hash_conflict"
+    assert error_codes(response.json()) == ["content_hash_conflict"]
 
 
 @pytest.mark.django_db
@@ -189,7 +190,7 @@ def test_not_editable_type_is_400(acme_admin_client, acme_document):
     response = _put_content(acme_admin_client, acme_document, b"new text")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["code"] == "document_not_editable"
+    assert error_codes(response.json()) == ["document_not_editable"]
 
 
 @pytest.mark.django_db
@@ -199,7 +200,7 @@ def test_missing_file_is_404(acme_admin_client, acme_document, knowledge_bucket)
     response = _put_content(acme_admin_client, acme_document, b"new text")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "document_content_missing"
+    assert error_codes(response.json()) == ["document_content_missing"]
 
 
 @pytest.mark.django_db
@@ -219,7 +220,7 @@ def test_indexing_document_is_409_with_code(acme_admin_client, acme_document):
     response = _put_content(acme_admin_client, acme_document, b"new text")
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["code"] == "document_indexing_in_progress"
+    assert error_codes(response.json()) == ["document_indexing_in_progress"]
 
 
 @pytest.mark.django_db

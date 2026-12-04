@@ -8,6 +8,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.import_export.registry import entity_registry
 from tables.import_export.enums import EntityType
 
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 
@@ -127,6 +128,6 @@ def test_a_malformed_unversioned_flow_file_is_refused_and_writes_nothing(
     )
 
     assert response.status_code == 400, response.content
-    assert message in response.json()["message"]
+    assert message in error_text(response.json())
     counts_after = (Graph.objects.count(), LLMConfig.objects.count(), PythonCodeTool.objects.count())
     assert counts_after == counts_before

@@ -26,9 +26,15 @@ const EDITED_MODEL: LLMModel = {
 const DUPLICATE_NAME_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: {
-        status_code: 400,
-        code: 'invalid',
-        message: 'name: A model with this name already exists for this provider.',
+        type: 'client_error',
+        errors: [
+            {
+                code: 'invalid',
+                detail: 'A model with this name already exists for this provider.',
+                attr: 'name',
+                context: null,
+            },
+        ],
     },
 });
 
@@ -126,7 +132,17 @@ describe('CreateLlmModelModalComponent save errors', () => {
     it('says a built-in model cannot be edited', () => {
         const builtInRefusal = new HttpErrorResponse({
             status: 403,
-            error: { status_code: 403, code: 'built_in_model_immutable', message: 'Built-in models are read-only.' },
+            error: {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'built_in_model_immutable',
+                        detail: 'Built-in models are read-only.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
         });
         const { fixture } = render(EDITED_MODEL, undefined, () => throwError(() => builtInRefusal));
 
@@ -138,7 +154,10 @@ describe('CreateLlmModelModalComponent save errors', () => {
     it('reports a server error in a toast, not in the banner', () => {
         const serverError = new HttpErrorResponse({
             status: 500,
-            error: { status_code: 500, code: 'Exception', message: 'Unpredictable error' },
+            error: {
+                type: 'server_error',
+                errors: [{ code: 'Exception', detail: 'Unpredictable error', attr: null, context: null }],
+            },
         });
         const { fixture, toastError } = render(EDITED_MODEL, undefined, () => throwError(() => serverError));
 

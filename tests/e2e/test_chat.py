@@ -186,6 +186,6 @@ def test_ended_conversation_takes_no_more_messages(visitor_client: ApiClient, de
         refused = conversation.post(
             f"{PUBLIC_API}/conversations/{conversation_id}/messages", json={"content": "still there?"}, expect=409
         ).json()
-        assert refused["code"] == "conversation_closed", refused
+        assert refused["errors"][0]["code"] == "conversation_closed", refused
     finally:
         conversation.close()

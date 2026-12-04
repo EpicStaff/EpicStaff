@@ -24,6 +24,7 @@ from tables.services.secrets import SecretUseDeniedError, secret_service
 from tables.services.secrets.secret_use_checks import check_llm_config_write
 from tables.services.secrets.secret_use_service import SecretActor
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 GATEWAY_URL = "https://gateway.example.com/v1"
@@ -101,7 +102,8 @@ def _patch_connection(client, config, connection, endpoint="/api/llm-configs/"):
 
 def _denied(response, field_name):
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith(f"connection: {field_name}: {DENIED}")
+    [detail] = details_by_attr(response.json())[f"connection.{field_name}"]
+    assert detail.startswith(DENIED)
 
 
 @pytest.mark.django_db
@@ -221,7 +223,8 @@ def _custom_model(org, name, model_class=LLMModel, provider_field="llm_provider"
 
 def _model_denied(response, field_name):
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith(f"{field_name}: {DENIED}")
+    [detail] = details_by_attr(response.json())[field_name]
+    assert detail.startswith(DENIED)
 
 
 @pytest.mark.django_db
@@ -495,7 +498,8 @@ def test_creating_a_secret_config_with_a_base_url_needs_only_the_secret_check(
         "/api/llm-configs/", {**body, "custom_name": "destination-new-2", "api_key_secret_id": secret_a.pk}, format="json"
     )
 
-    assert with_secret.status_code == 400 and with_secret.json()["message"].startswith("api_key_secret_id:")
+    assert with_secret.status_code == 400, with_secret.json()
+    assert [item["attr"] for item in with_secret.json()["errors"]] == ["api_key_secret_id"]
     assert without_secret.status_code == 201, without_secret.json()
     assert with_use.status_code == 201, with_use.json()
 
@@ -597,7 +601,7 @@ def test_openai_realtime_base_url_change_with_secret_denied(
     )
 
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("base_url:")
+    assert response.json()["errors"][0]["attr"] == "base_url"
     config.refresh_from_db()
     assert config.base_url is None
 
@@ -632,7 +636,7 @@ def test_twilio_upsert_existing_channel_secret_change_denied(
     )
 
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("auth_token_secret_id:")
+    assert response.json()["errors"][0]["attr"] == "auth_token_secret_id"
     twilio_channel.refresh_from_db()
     assert twilio_channel.auth_token_secret_id == secret_a.pk
     assert twilio_channel.account_sid == "AC_original"
@@ -727,7 +731,7 @@ def test_mcp_transport_change_with_auth_secret_denied_patch(no_use_client, secre
     )
 
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("transport:")
+    assert response.json()["errors"][0]["attr"] == "transport"
     secret_mcp_tool.refresh_from_db()
     assert secret_mcp_tool.transport == MCP_SERVER_URL
 
@@ -742,7 +746,7 @@ def test_mcp_transport_change_with_auth_secret_denied_put(no_use_client, secret_
     )
 
     assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("transport:")
+    assert response.json()["errors"][0]["attr"] == "transport"
     secret_mcp_tool.refresh_from_db()
     assert secret_mcp_tool.transport == MCP_SERVER_URL
 

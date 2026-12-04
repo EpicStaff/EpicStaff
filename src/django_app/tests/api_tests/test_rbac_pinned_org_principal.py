@@ -72,6 +72,7 @@ from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 from tables.views.storage_views import StorageAPIView
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -304,7 +305,7 @@ def test_another_orgs_header_answers_404_organization_not_found(plugin_client, p
     response = plugin_client(principal, org_id=beta.id).get("/api/graphs/")
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "organization_not_found"
+    assert response.json()["errors"][0]["code"] == "organization_not_found"
 
 
 def test_inactive_pinned_org_answers_403(plugin_client, principal, acme):
@@ -314,7 +315,7 @@ def test_inactive_pinned_org_answers_403(plugin_client, principal, acme):
     response = plugin_client(principal).get("/api/graphs/")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "organization_deactivated"
+    assert response.json()["errors"][0]["code"] == "organization_deactivated"
 
 
 # ---- Gates ----
@@ -404,8 +405,8 @@ def test_person_only_surfaces_refuse_a_plugin_credential(plugin_client, principa
     response = getattr(plugin_client(principal), method)(path, {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "permission_denied"
-    assert response.json()["message"] == PLUGIN_REFUSED
+    assert response.json()["errors"][0]["code"] == "permission_denied"
+    assert response.json()["errors"][0]["detail"] == PLUGIN_REFUSED
 
 
 def test_purges_refuse_a_plugin_credential(plugin_client, principal):
@@ -414,7 +415,7 @@ def test_purges_refuse_a_plugin_credential(plugin_client, principal):
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == PLUGIN_REFUSED
+    assert response.json()["errors"][0]["detail"] == PLUGIN_REFUSED
 
 
 def test_plugin_credential_creates_a_secret_without_reading_it_back(plugin_client, principal, acme):
@@ -486,7 +487,7 @@ def test_a_pinned_principal_never_sets_where_a_model_config_sends_requests(plugi
     renamed = client.patch(f"/api/llm-configs/{config.pk}/", {"custom_name": "acme-config-2"}, format="json")
 
     assert response.status_code == 400, response.content
-    assert response.json()["message"].startswith("connection.base_url: This credential cannot set where")
+    assert error_text(response.json()).startswith("connection.base_url: This credential cannot set where")
     assert renamed.status_code == 200, renamed.content
     config.refresh_from_db()
     assert config.connection == {}
@@ -529,7 +530,7 @@ def test_user_api_key_is_still_refused_on_secrets(member_only, acme, issue_api_k
     response = client.get("/api/secrets/")
 
     assert response.status_code == 403, response.content
-    assert response.json()["message"] == DenyPersonalAndSystemApiKeys.message
+    assert response.json()["errors"][0]["detail"] == DenyPersonalAndSystemApiKeys.message
 
 
 # ---- Tables code a pinned principal reaches ----
