@@ -148,6 +148,27 @@ describe('MachineFileAccessListComponent', () => {
         ]);
     });
 
+    it('denies a column on every row with the second header click when only some rows may allow it', () => {
+        const { host, emitted } = render([row(12), row(13)]);
+
+        click(host, '[aria-label^="Edit for all files"]');
+        click(host, '[aria-label^="Edit for all files"]');
+
+        expect(emitted.map((rows) => rows.map((item) => item.can_edit))).toEqual([
+            ['allow', 'unset'],
+            ['deny', 'deny'],
+        ]);
+    });
+
+    it('cycles a column no row may allow through deny and unset', () => {
+        const { host, emitted } = render([row(13)]);
+
+        click(host, '[aria-label^="Edit for all files"]');
+        click(host, '[aria-label^="Edit for all files"]');
+
+        expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['deny', 'unset']);
+    });
+
     it('shows only the View column on a machine that may only view files', () => {
         const { host } = render([row(12, { can_view: 'allow' })], { availableActions: ['view'] });
 

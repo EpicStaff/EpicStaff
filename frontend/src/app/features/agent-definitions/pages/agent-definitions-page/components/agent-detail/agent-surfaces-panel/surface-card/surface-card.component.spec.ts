@@ -13,7 +13,12 @@ import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
-import { Surface, SurfacePythonTool } from '../../../../../../models/surface.model';
+import {
+    PartialUpdateSurfaceRequest,
+    Surface,
+    SurfacePythonTool,
+    SurfaceStorageItem,
+} from '../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { SurfaceCardComponent } from './surface-card.component';
@@ -461,6 +466,59 @@ describe('SurfaceCardComponent file permissions table', () => {
         expect(tooltip.message).toBe('View for all files: deny');
         expect(show).toHaveBeenCalled();
         expect(getComputedStyle(button).pointerEvents).toBe('none');
+    });
+});
+
+describe('SurfaceCardComponent "Remove all files"', () => {
+    it('keeps the rows of files the user cannot see', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([]),
+                        collections: signal([]),
+                        storageTree: signal([
+                            { id: 7, name: 'report.pdf', path: 'report.pdf', type: 'file', children: null },
+                        ]),
+                        storageFileMeta: signal(new Map()),
+                    },
+                },
+                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+            ],
+        });
+        const hidden: SurfaceStorageItem = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'salaries.xlsx' },
+        };
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', {
+            ...DETAILS_SURFACE,
+            storage_items: [
+                { storage_file: 7, can_list: 'allow', can_view: 'allow', can_edit: 'unset', can_delete: 'unset' },
+                hidden,
+            ],
+        });
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Files);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label="Remove all files"]')
+            ?.click();
+
+        expect(sent).toEqual([{ storage_items: [hidden] }]);
     });
 });
 

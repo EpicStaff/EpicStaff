@@ -26,6 +26,7 @@ import {
     CheckboxComponent,
     ConfirmationDialogService,
     MachineFileAccessListComponent,
+    newMachineFileAccessRow,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
@@ -555,6 +556,16 @@ export class SurfaceCardComponent {
     readonly fileTree = this.catalogs.storageTree;
     /** The backend's refusal of this card's last file access save, shown above the list until the next change. */
     readonly fileAccessRefusal = signal<string | null>(null);
+    /** The last refused create of the draft seen; undefined until the first look, so an older refusal stays unshown. */
+    private lastDraftErrorTick: number | null | undefined = undefined;
+    /** A refused create of the draft is told above its file list; the draft keeps what the user entered. */
+    private readonly showDraftRefusal = effect(() => {
+        const error = this.saveError();
+        const tick = this.isCreating() && error?.surfaceId === null ? error.tick : null;
+        const seenBefore = this.lastDraftErrorTick === undefined || tick === this.lastDraftErrorTick;
+        this.lastDraftErrorTick = tick;
+        if (!seenBefore && tick !== null) untracked(() => this.showFileAccessRefusal(error?.fileAccessRefusal ?? null));
+    });
 
     readonly collectionOptions = this.catalogs.collections;
     readonly knowledgeItems = signal<SurfaceKnowledge[]>([]);
@@ -1079,7 +1090,7 @@ export class SurfaceCardComponent {
             this.toast.info(`"${item.name}" is already in this surface`);
             return;
         }
-        this.storageItems.update((rows) => [...rows, droppedStorageItem(resolved)]);
+        this.storageItems.update((rows) => [...rows, newMachineFileAccessRow(resolved, item)]);
         this.emitStorageChange();
     }
 
@@ -1244,11 +1255,6 @@ export class SurfaceCardComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
-}
-
-/** A file or folder dropped on the card: readable by the agent, nothing more. */
-function droppedStorageItem(storageFile: number): SurfaceStorageItem {
-    return { storage_file: storageFile, can_list: 'allow', can_view: 'allow', can_edit: 'unset', can_delete: 'unset' };
 }
 
 function toolEntriesFromSurface(surface: Surface | null): [string, ToolMode][] {

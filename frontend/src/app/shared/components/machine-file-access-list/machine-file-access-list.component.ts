@@ -210,17 +210,23 @@ export class MachineFileAccessListComponent {
         this.emitRows((row, index) => (index === entry.index ? { ...row, [column.field]: next } : row));
     }
 
+    /**
+     * The column's state over the rows the reader may change: their common state; allow once every row that may
+     * take allow has it (the others can't); unset when mixed.
+     */
     protected columnState(column: FileAccessColumn): FileAccessState {
         const editable = this.listedRows().filter((entry) => !entry.hidden);
         if (!editable.length) return 'unset';
         const first = editable[0].row[column.field];
-        return editable.every((entry) => entry.row[column.field] === first) ? first : 'unset';
+        if (editable.every((entry) => entry.row[column.field] === first)) return first;
+        const allowable = editable.filter((entry) => this.mayAllow(entry, column));
+        return allowable.length && allowable.every((entry) => entry.row[column.field] === 'allow') ? 'allow' : 'unset';
     }
 
     protected toggleColumn(column: FileAccessColumn): void {
         if (this.locked()) return;
-        const next = nextState(this.columnState(column), true);
-        this.setEverywhere([column], next);
+        const anyMayAllow = this.listedRows().some((entry) => !entry.hidden && this.mayAllow(entry, column));
+        this.setEverywhere([column], nextState(this.columnState(column), anyMayAllow));
     }
 
     protected clearAll(): void {
@@ -280,31 +286,16 @@ export class MachineFileAccessListComponent {
         return this.missingActions(entry, column).length === 0;
     }
 
-    /** The reader's actions an allow in this cell needs and the item lacks, as labels; none when unknown. */
     private missingActions(entry: ListedRow, column: FileAccessColumn): string[] {
-        if (!entry.actions) return [];
-        const held = new Set(entry.actions);
-        return neededActions(column.action, entry.type)
-            .filter((action) => !held.has(action))
-            .map((action) => ACTION_LABELS[action] ?? action);
+        return missingActionLabels(column.action, entry.type, entry.actions);
     }
 
     private newRow(id: number, item: KnownItem | undefined): MachineFileAccessRow {
-        const row: MachineFileAccessRow = {
-            storage_file: id,
-            can_list: 'unset',
-            can_view: 'unset',
-            can_edit: 'unset',
-            can_delete: 'unset',
-        };
-        const entry = listRow(row, -1, new Map(item ? [[id, item]] : []));
-        // A picked item starts readable: List and View allowed where the column is offered and allowed.
-        for (const column of this.offeredColumns()) {
-            if ((column.action === 'list' || column.action === 'view') && this.mayAllow(entry, column)) {
-                row[column.field] = 'allow';
-            }
-        }
-        return row;
+        return newMachineFileAccessRow(
+            id,
+            item && { type: item.type, entity_actions_allowed: item.actions },
+            this.availableActions()
+        );
     }
 
     private offeredColumns(): FileAccessColumn[] {
@@ -333,6 +324,44 @@ export class MachineFileAccessListComponent {
     private emitRows(change: (row: MachineFileAccessRow, index: number) => MachineFileAccessRow): void {
         this.rowsChange.emit(this.rows().map(change));
     }
+}
+
+/**
+ * The row of a newly added file or folder: readable by the machine (List and View allowed where the column is
+ * offered and the reader holds View on the item), nothing more.
+ */
+export function newMachineFileAccessRow(
+    storageFile: number,
+    item: { type: 'file' | 'folder'; entity_actions_allowed?: readonly ActionCode[] } | undefined,
+    availableActions: readonly FileAction[] = ALL_ACTIONS
+): MachineFileAccessRow {
+    const row: MachineFileAccessRow = {
+        storage_file: storageFile,
+        can_list: 'unset',
+        can_view: 'unset',
+        can_edit: 'unset',
+        can_delete: 'unset',
+    };
+    const available = new Set(availableActions);
+    for (const column of COLUMNS) {
+        const readable = column.action === 'list' || column.action === 'view';
+        const missing = missingActionLabels(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
+        if (readable && available.has(column.action) && !missing.length) row[column.field] = 'allow';
+    }
+    return row;
+}
+
+/** The reader's actions an allow of this action needs and the item lacks, as labels; none when unknown. */
+function missingActionLabels(
+    action: FileAction,
+    type: 'file' | 'folder',
+    held: readonly ActionCode[] | undefined
+): string[] {
+    if (!held) return [];
+    const heldSet = new Set(held);
+    return neededActions(action, type)
+        .filter((needed) => !heldSet.has(needed))
+        .map((needed) => ACTION_LABELS[needed] ?? needed);
 }
 
 /** Unset → allow → deny → unset; a cell that may not allow goes unset → deny → unset. */

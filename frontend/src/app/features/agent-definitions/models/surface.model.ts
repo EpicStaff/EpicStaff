@@ -1,15 +1,15 @@
+import { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, GraphDriftSearchConfig, GraphGlobalSearchConfig } from '@shared/models';
 
 export type ToolMode = 'allow' | 'deny';
 
 export interface SurfaceSaveError {
-    surfaceId: number;
+    /** The surface whose save failed; null for a surface being created (the draft card). */
+    surfaceId: number | null;
     tick: number;
     /** The backend's refusal of the surface's file access (a file action the saver lacks, too many single files). */
     fileAccessRefusal?: string | null;
 }
-
-export type PermTriState = 'allow' | 'unset' | 'deny';
 
 /**
  * One connection of a python tool to a surface. A surface may connect one tool several times,
@@ -33,16 +33,8 @@ export interface SurfaceMcpTool {
     mode: ToolMode;
 }
 
-export interface SurfaceStorageItem {
-    /** Null on a row whose file the reader can't see; send it back as it is, the backend keeps it. */
-    storage_file: number | null;
-    can_list: PermTriState;
-    can_view: PermTriState;
-    can_edit: PermTriState;
-    can_delete: PermTriState;
-    /** `storage_file`: the file's name, given also when the reader can't see the file. Read only. */
-    reference_names?: { storage_file?: string | null };
-}
+/** One file access row of a surface; a row of a file the reader can't see has `storage_file: null`. */
+export type SurfaceStorageItem = MachineFileAccessRow;
 
 export interface SurfaceNaiveSearchConfig {
     search_limit: number;

@@ -44,6 +44,7 @@ import {
     PartialUpdateSurfaceRequest,
     Surface,
     SurfaceSaveError,
+    SurfaceStorageItem,
 } from '../models/surface.model';
 import { categoryToPlace, placeToCategory, SurfaceCategoryId } from '../models/surface-category.model';
 import { SurfaceUsage } from '../models/surface-usage.model';
@@ -1051,6 +1052,7 @@ export class AgentsPageStore {
                       ?.default_surfaces.find((ds) => ds.surface === src.id)?.place
                 : undefined;
         const srcCategory = srcPlace != null ? placeToCategory(srcPlace) : null;
+        const storageItems = copyableStorageItems(src);
         this.createSurface(
             {
                 name: computeUniqueCopyName(src.name, existingNames),
@@ -1060,19 +1062,21 @@ export class AgentsPageStore {
                 group: src.owner_agent == null ? src.group : null,
                 python_tools: src.python_tools,
                 mcp_tools: src.mcp_tools,
-                storage_items: src.storage_items,
+                storage_items: storageItems,
                 knowledge: src.knowledge,
             },
             'Surface duplicated',
-            ownerAgentId != null
-                ? (created) =>
-                      this.afterAgentSurfaceChange(ownerAgentId, () => {
-                          if (srcCategory != null && srcCategory !== 'every-place') {
-                              this.moveSurfacePlace(created.id, ownerAgentId, srcCategory);
-                          }
-                          this.selectAgentSurfaces(ownerAgentId);
-                      })
-                : undefined
+            (created) => {
+                this.reportHiddenFilesNotCopied(src.storage_items.length - storageItems.length);
+                if (ownerAgentId == null) return;
+                this.afterAgentSurfaceChange(ownerAgentId, () => {
+                    if (srcCategory != null && srcCategory !== 'every-place') {
+                        this.moveSurfacePlace(created.id, ownerAgentId, srcCategory);
+                    }
+                    this.selectAgentSurfaces(ownerAgentId);
+                });
+            },
+            src.id
         );
     }
 
@@ -1080,6 +1084,7 @@ export class AgentsPageStore {
         const src = this.surfaces().find((s) => s.id === surfaceId);
         if (!src) return;
         const existingNames = this.surfaces().map((s) => s.name);
+        const storageItems = copyableStorageItems(src);
         this.createSurface(
             {
                 name: computeUniqueCopyName(src.name, existingNames),
@@ -1088,11 +1093,15 @@ export class AgentsPageStore {
                 group: null,
                 python_tools: src.python_tools,
                 mcp_tools: src.mcp_tools,
-                storage_items: src.storage_items,
+                storage_items: storageItems,
                 knowledge: src.knowledge,
             },
             'Agent-specific copy created',
-            () => this.afterAgentSurfaceChange(agentId, () => this.selectAgentSurfaces(agentId))
+            () => {
+                this.reportHiddenFilesNotCopied(src.storage_items.length - storageItems.length);
+                this.afterAgentSurfaceChange(agentId, () => this.selectAgentSurfaces(agentId));
+            },
+            src.id
         );
     }
 
@@ -1114,14 +1123,24 @@ export class AgentsPageStore {
         );
     }
 
-    private createSurface(body: CreateSurfaceRequest, successMsg: string, onCreated?: (s: Surface) => void): void {
+    /**
+     * `refusalSurfaceId`: the card that tells a file access refusal above its file list: the source surface of a
+     * copy, or null for the draft card of a new surface.
+     */
+    private createSurface(
+        body: CreateSurfaceRequest,
+        successMsg: string,
+        onCreated?: (s: Surface) => void,
+        refusalSurfaceId: number | null = null
+    ): void {
         const trimmed = (body.name ?? '').trim();
         if (!trimmed) {
             this.toast.error('Surface name is required');
             return;
         }
         this.saving.set(true);
-        this.surfacesApi.create({ ...body, name: trimmed }).subscribe({
+        const context = fileAccessSaveContext(body);
+        this.surfacesApi.create({ ...body, name: trimmed }, context).subscribe({
             next: (created) => {
                 this.surfaces.update((list) => [...list, created]);
                 this.saving.set(false);
@@ -1131,9 +1150,27 @@ export class AgentsPageStore {
             error: (err) => {
                 this.saving.set(false);
                 this.surfaceCreateErrorTick.update((n) => n + 1);
-                this.toast.error(this.extractError(err, 'Failed to create surface'));
+                const fileAccessRefusal = context.get(SKIP_FORBIDDEN_RELOAD)
+                    ? fileAccessRefusalMessage(err?.error)
+                    : null;
+                if (fileAccessRefusal) {
+                    this.surfaceSaveError.set({
+                        surfaceId: refusalSurfaceId,
+                        tick: ++this.surfaceErrorTick,
+                        fileAccessRefusal,
+                    });
+                } else if (!wasHandledByForbiddenInterceptor(err, context)) {
+                    this.toast.error(this.extractError(err, 'Failed to create surface'));
+                }
             },
         });
+    }
+
+    /** A copy leaves out the rows of files the copier can't see (that access is not theirs to hand on): told once. */
+    private reportHiddenFilesNotCopied(count: number): void {
+        if (count === 0) return;
+        const files = count === 1 ? "1 file you can't see was" : `${count} files you can't see were`;
+        this.toast.warning(`${files} not copied`);
     }
 
     private patchAgentDefaultSurfaces(
@@ -1247,10 +1284,8 @@ export class AgentsPageStore {
         const patch = this.pendingSurfacePatch.get(id);
         if (!patch) return;
         this.pendingSurfacePatch.delete(id);
-        // A save of file rows or tools is checked against the saver's file actions: the card tells a refusal above
-        // its file list, so the 403 toast is switched off for it.
-        const touchesFileAccess = patch.storage_items !== undefined || patch.python_tools !== undefined;
-        const context = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, touchesFileAccess);
+        const context = fileAccessSaveContext(patch);
+        const touchesFileAccess = context.get(SKIP_FORBIDDEN_RELOAD);
         this.surfacesApi.partialUpdate(id, patch, context).subscribe({
             next: (updated) => {
                 this.bumpSurfaceVersion(id);
@@ -1474,4 +1509,18 @@ export class AgentsPageStore {
         }
         return fallback;
     }
+}
+
+/**
+ * A save of file rows or tools is checked against the saver's file actions: the card tells a refusal above its file
+ * list, so the 403 toast is switched off for it.
+ */
+function fileAccessSaveContext(body: PartialUpdateSurfaceRequest): HttpContext {
+    const touchesFileAccess = body.storage_items !== undefined || body.python_tools !== undefined;
+    return new HttpContext().set(SKIP_FORBIDDEN_RELOAD, touchesFileAccess);
+}
+
+/** The rows a copy of the surface takes: rows of files the copier can't see stay behind. */
+function copyableStorageItems(surface: Surface): SurfaceStorageItem[] {
+    return surface.storage_items.filter((item) => item.storage_file !== null);
 }

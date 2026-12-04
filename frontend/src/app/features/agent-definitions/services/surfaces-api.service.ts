@@ -45,8 +45,8 @@ export class SurfacesApiService {
             .pipe(map(toSurfaceUsage));
     }
 
-    create(body: CreateSurfaceRequest): Observable<Surface> {
-        return this.http.post<Surface>(this.baseUrl, body, { headers: this.httpHeaders });
+    create(body: CreateSurfaceRequest, context?: HttpContext): Observable<Surface> {
+        return this.http.post<Surface>(this.baseUrl, body, { headers: this.httpHeaders, context });
     }
 
     partialUpdate(id: number, body: PartialUpdateSurfaceRequest, context?: HttpContext): Observable<Surface> {
