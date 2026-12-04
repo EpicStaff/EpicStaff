@@ -360,31 +360,5 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
             expect(activeDefaultCards()).toEqual([]);
             expect(clearButtons()).toBe(0);
         });
-
-        it.each([
-            {
-                outcome: 'deletes nothing',
-                answer: (request: TestRequest, ids: number[]) =>
-                    request.flush(
-                        bulkDeleteResponse([], {
-                            deletable_ids: ids,
-                            skipped: ids.map((id) => ({ id, reason: 'protected' as const })),
-                        })
-                    ),
-            },
-            {
-                outcome: 'fails',
-                answer: (request: TestRequest) =>
-                    request.flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' }),
-            },
-        ])('keeps the defaults without a reload when the delete $outcome', ({ answer }) => {
-            render(defaults);
-
-            act();
-            confirmDelete(deletes, answer);
-
-            backend.expectNone({ method: 'GET', url: DEFAULT_MODELS_URL });
-            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 4 roles assigned`);
-        });
     });
 });

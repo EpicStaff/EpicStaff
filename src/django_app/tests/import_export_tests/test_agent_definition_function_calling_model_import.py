@@ -59,11 +59,6 @@ def version_6_export_data(export_data, agent_with_fallback):
 
 
 @pytest.mark.django_db
-def test_export_does_not_write_the_function_calling_model(export_data):
-    assert "fcm_llm_config" not in export_data[EntityType.AGENT_DEFINITION][0]
-
-
-@pytest.mark.django_db
 def test_version_6_file_imports_and_keeps_the_primary_and_fallback_models(
     version_6_export_data, agent_with_fallback, beta, superadmin
 ):

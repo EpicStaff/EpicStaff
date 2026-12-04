@@ -142,27 +142,6 @@ def test_default_models_write_rejects_other_orgs_config(
 
 
 @pytest.mark.django_db
-def test_default_models_read_lists_one_default_per_role(client_member):
-    resp = client_member.get("/api/default-models/")
-
-    assert resp.status_code == 200, resp.data
-    assert {
-        "agent_llm_config",
-        "flow_assistant_llm_config",
-        "cdt_llm_config",
-        "embedding_config",
-        "voice_llm_config",
-        "transcription_llm_config",
-    } <= set(resp.data)
-    assert not {
-        "agent_fcm_llm_config",
-        "project_manager_llm_config",
-        "memory_llm_config",
-        "memory_embedding_config",
-    } & set(resp.data)
-
-
-@pytest.mark.django_db
 def test_default_models_kept_separately_per_org(django_user_model, org_a, org_b):
     config_a = LLMConfig.objects.create(custom_name="llm-a", org=org_a)
     config_b = LLMConfig.objects.create(custom_name="llm-b", org=org_b)

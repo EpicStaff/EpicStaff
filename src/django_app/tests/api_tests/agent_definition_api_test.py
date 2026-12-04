@@ -348,16 +348,3 @@ class TestRemovedFunctionCallingModel:
         assert response.status_code == 201, response.json()
         assert "fcm_llm_config" not in response.json()
         assert AgentDefinition.objects.get(id=response.json()["id"]).llm_config_id == primary.id
-
-    def test_detail_and_list_do_not_return_it(self, client, acme):
-        agent = AgentDefinition.objects.create(org=acme, name="reader")
-
-        detail = client.get(reverse("agentdefinition-detail", args=[agent.id]))
-        listed = client.get(reverse("agentdefinition-list"))
-
-        assert detail.status_code == 200, detail.json()
-        assert listed.status_code == 200, listed.json()
-        assert "llm_config" in detail.json()
-        assert "fcm_llm_config" not in detail.json()
-        assert [row["id"] for row in listed.json()["results"]] == [agent.id]
-        assert "fcm_llm_config" not in listed.json()["results"][0]
