@@ -196,7 +196,7 @@ describe('SecretsSectionComponent "Who has access" row action', () => {
         fixture.detectChanges();
 
         const offered = Array.from(host(fixture).querySelectorAll('.table-row')).map(
-            (row) => row.querySelector('app-view-button') !== null
+            (row) => row.querySelector('app-icon-button[icon="shield"]') !== null
         );
         expect(offered).toEqual(shown);
     });

@@ -3,21 +3,12 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { ActionCode, EntityKind, EntityRoleAccessRow, ResourceCode } from '@shared/models';
 import { roleDisplayName } from '@shared/utils';
+import { catchError, forkJoin, map, of } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { EntityRoleAccessApiService } from '../../services/entity-role-access/entity-role-access-api.service';
 import { FetchErrorStateComponent } from '../fetch-error-state/fetch-error-state.component';
 import { Spinner2Component } from '../spinner-type2/spinner.component';
-
-/** In catalog order, labelled as the role editor labels them. */
-const ACTION_LABELS: readonly [ActionCode, string][] = [
-    [ActionCode.Read, 'View'],
-    [ActionCode.Create, 'Create'],
-    [ActionCode.Update, 'Edit'],
-    [ActionCode.Delete, 'Delete'],
-    [ActionCode.Export, 'Export'],
-    [ActionCode.Use, 'Use'],
-];
 
 const SOURCE_LABELS: Record<Exclude<EntityRoleAccessRow['source'], 'inherited'>, string> = {
     built_in_role: 'Built-in role',
@@ -68,27 +59,42 @@ export class EntityAccessPanelComponent {
             return id === null ? undefined : { kind, id };
         },
         stream: ({ params }) =>
-            params.kind === 'file'
-                ? this.api.getRoleAccess(params.kind, params.path)
-                : this.api.getRoleAccess(params.kind, params.id),
+            forkJoin({
+                rows:
+                    params.kind === 'file'
+                        ? this.api.getRoleAccess(params.kind, params.path)
+                        : this.api.getRoleAccess(params.kind, params.id),
+                // The labels the role editor shows; without the catalog the action codes are shown as they are.
+                actionLabels: this.permissions.loadCatalog().pipe(
+                    map((catalog) => new Map(catalog.actions.map((action) => [action.code, action.label]))),
+                    catchError(() => of(new Map<ActionCode, string>()))
+                ),
+            }),
     });
 
-    protected readonly rows = computed<AccessRowView[]>(() =>
-        this.access.hasValue() ? this.access.value().map((row) => this.toView(row)) : []
-    );
+    protected readonly rows = computed<AccessRowView[]>(() => {
+        if (!this.access.hasValue()) return [];
+        const { rows, actionLabels } = this.access.value();
+        return rows.map((row) => this.toView(row, actionLabels));
+    });
 
     private readonly permissions = inject(PermissionsService);
     private readonly api = inject(EntityRoleAccessApiService);
 
-    private toView(row: EntityRoleAccessRow): AccessRowView {
-        const actions = ACTION_LABELS.filter(([code]) => row.actions.includes(code)).map(([, label]) => label);
+    /** `row.actions` come in catalog order. */
+    private toView(row: EntityRoleAccessRow, actionLabels: ReadonlyMap<ActionCode, string>): AccessRowView {
+        const actions = row.actions.map((code) => actionLabels.get(code) ?? code);
         return {
             roleId: row.role_id,
             roleName: roleDisplayName(row.role_name),
             actions: actions.length ? actions.join(', ') : 'No access',
-            source:
-                row.source === 'inherited' ? `Inherited from ${row.inherited_from ?? ''}` : SOURCE_LABELS[row.source],
+            source: this.sourceLabel(row),
             editSearch: !row.is_built_in && this.canEditRoles() ? row.role_name : null,
         };
+    }
+
+    private sourceLabel(row: EntityRoleAccessRow): string {
+        if (row.source !== 'inherited') return SOURCE_LABELS[row.source];
+        return row.inherited_from === null ? 'Inherited' : `Inherited from ${row.inherited_from}`;
     }
 }

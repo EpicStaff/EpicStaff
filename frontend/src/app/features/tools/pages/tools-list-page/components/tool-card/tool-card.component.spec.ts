@@ -3,7 +3,7 @@ import { getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { ActionCode, LabelDto } from '@shared/models';
+import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -193,6 +193,25 @@ describe('ToolCardComponent label chips', () => {
         expect(tooltips.map((tooltip) => [tooltip.message, tooltip.disabled])).toEqual([
             ['Search', true],
             ['Search/GitHub', false],
+        ]);
+    });
+});
+
+describe('ToolCardComponent "Who has access" menu item', () => {
+    it('is hidden from a user who cannot read roles', () => {
+        TestBed.overrideProvider(PermissionsService, {
+            useValue: { can: (resource: ResourceCode) => resource !== ResourceCode.Roles },
+        });
+        const { fixture, overlay } = render(CUSTOM_TOOL);
+        openMenu(fixture);
+
+        expect(menuLabels(overlay)).toEqual([
+            'Duplicate',
+            'Manage labels',
+            'Export',
+            'Show used places',
+            'View details',
+            'Delete',
         ]);
     });
 });

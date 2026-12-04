@@ -7,7 +7,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
-import { Observable, of, throwError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -206,8 +206,6 @@ const FLOW_WITHOUT_AUTHORSHIP: GetGraphLightRequest = { id: 400, uuid: 'flow-400
 interface Setup {
     flows: GetGraphLightRequest[];
     canWrite?: boolean;
-    // What graph-light/<id>/ returns for a flow that is not in the loaded list.
-    fetchedFlow?: Observable<GetGraphLightRequest>;
 }
 
 interface Rendered {
@@ -229,9 +227,9 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-function render({ flows, canWrite = true, fetchedFlow }: Setup): Rendered {
+function render({ flows, canWrite = true }: Setup): Rendered {
     const open = vi.fn();
-    const getGraphLightById = vi.fn(() => fetchedFlow ?? throwError(() => new Error('not stubbed')));
+    const getGraphLightById = vi.fn(() => throwError(() => new Error('not stubbed')));
     // The full graph (every node) is never needed for the details dialog.
     const getGraphById = vi.fn(() => throwError(() => new Error('the full graph must not be fetched')));
     const toastError = vi.fn();

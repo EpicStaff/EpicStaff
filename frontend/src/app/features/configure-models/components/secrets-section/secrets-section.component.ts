@@ -26,12 +26,12 @@ import {
     DeleteButtonComponent,
     EntityAccessDialogService,
     FetchErrorStateComponent,
+    IconButtonComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
     SelectItem,
     TableRow,
-    ViewButtonComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -88,7 +88,7 @@ const KEPT_LINKS_NOTE =
         AppTableCellDirective,
         AppSvgIconComponent,
         DeleteButtonComponent,
-        ViewButtonComponent,
+        IconButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
         MatTooltip,

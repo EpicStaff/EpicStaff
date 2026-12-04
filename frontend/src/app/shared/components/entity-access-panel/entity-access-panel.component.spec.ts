@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { ActionCode, EntityKind, EntityRoleAccessRow, ResourceCode } from '@shared/models';
+import { ActionCode, CatalogResponse, EntityKind, EntityRoleAccessRow, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ConfigService } from '../../../services/config';
@@ -82,14 +82,35 @@ function cellsOf(host: HTMLElement): string[][] {
     );
 }
 
-/** Answers the pending request and renders the result; the resource takes the answer in a microtask. */
+// The labels the backend catalog gives; "Run" (not the code's "use") proves they are read from it.
+const CATALOG: CatalogResponse = {
+    actions: [
+        { code: ActionCode.Read, label: 'View', bit: 1 },
+        { code: ActionCode.Update, label: 'Edit', bit: 4 },
+        { code: ActionCode.Export, label: 'Export', bit: 16 },
+        { code: ActionCode.Use, label: 'Run', bit: 32 },
+    ],
+    resource_types: [],
+};
+const CATALOG_URL = '/api/permissions/catalog/';
+const SERVER_ERROR = { status: 500, statusText: 'Server Error' };
+
+/**
+ * Answers the catalog (once per test: it is cached), then the report, and renders the result; the resource
+ * takes the answer in a microtask.
+ */
 async function respond(
     { fixture, http }: Rendered,
     url: string,
     body: EntityRoleAccessRow[] | null,
-    status = 200
+    status = 200,
+    catalog: CatalogResponse | 'fails' = CATALOG
 ): Promise<void> {
-    http.expectOne(url).flush(body, { status, statusText: status === 200 ? 'OK' : 'Server Error' });
+    for (const request of http.match(CATALOG_URL).filter((pending) => !pending.cancelled)) {
+        if (catalog === 'fails') request.flush(null, SERVER_ERROR);
+        else request.flush(catalog);
+    }
+    http.expectOne(url).flush(body, status === 200 ? { status, statusText: 'OK' } : SERVER_ERROR);
     await fixture.whenStable();
     fixture.detectChanges();
 }
@@ -131,6 +152,31 @@ describe('EntityAccessPanelComponent', () => {
             ['HR team', 'View, Export', 'Inherited from hr/payroll', ''],
             ['Contractors', 'No access', 'Own rule', ''],
         ]);
+    });
+
+    it.each([
+        {
+            case: 'labels the actions as the catalog does',
+            catalog: CATALOG,
+            actions: 'View, Run',
+        },
+        {
+            case: 'shows the action codes when the catalog cannot be loaded',
+            catalog: 'fails' as const,
+            actions: 'read, use',
+        },
+    ])('$case', async ({ catalog, actions }) => {
+        const rendered = render(ROLES_READ);
+
+        await respond(
+            rendered,
+            FLOW_URL,
+            [{ ...ROWS[2], actions: [ActionCode.Read, ActionCode.Use], inherited_from: null }],
+            200,
+            catalog
+        );
+
+        expect(cellsOf(rendered.host)).toEqual([['HR team', actions, 'Inherited', '']]);
     });
 
     it('links each custom role, never a built-in one, to its place in the roles list for a user who may edit roles', async () => {

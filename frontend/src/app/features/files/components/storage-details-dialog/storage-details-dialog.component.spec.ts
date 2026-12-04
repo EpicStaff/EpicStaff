@@ -4,6 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
+import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
@@ -68,7 +69,10 @@ function mount(
             provideHttpClientTesting(),
             provideRouter([]),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-            { provide: PermissionsService, useValue: { can } },
+            {
+                provide: PermissionsService,
+                useValue: { can, loadCatalog: () => of({ actions: [], resource_types: [] }) },
+            },
             { provide: DIALOG_DATA, useValue: { ...data, usedIn } },
             { provide: DialogRef, useValue: { close: vi.fn() } },
         ],

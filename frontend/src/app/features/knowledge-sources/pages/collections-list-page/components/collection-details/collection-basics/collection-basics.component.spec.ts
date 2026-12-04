@@ -2,7 +2,7 @@ import { ESCAPE } from '@angular/cdk/keycodes';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { Observable, of, Subject, tap, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
@@ -193,6 +193,16 @@ describe('CollectionBasicsComponent ⋮ menu', () => {
         expect(rendered.viewDetails).toEqual([moreButton(rendered.host)]);
         expect(menuItems(rendered.overlay)).toEqual([]);
         expect(moreButton(rendered.host).classList).not.toContain('basics__menu-trigger--active');
+    });
+
+    it('hides "Who has access" from a user who cannot read roles', () => {
+        TestBed.overrideProvider(PermissionsService, {
+            useValue: { can: (resource: ResourceCode) => resource !== ResourceCode.Roles },
+        });
+
+        const items = openMenu(render(EDITOR));
+
+        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Delete']);
     });
 
     it('emits deleteClick with "Delete"', () => {
