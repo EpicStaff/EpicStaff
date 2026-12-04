@@ -28,7 +28,12 @@ import { AgentsSectionComponent } from './agents-section/agents-section.componen
 import { BranchesFilterComponent } from './branches-filter/branches-filter.component';
 import { ExplorerContextMenuComponent } from './explorer-context-menu/explorer-context-menu.component';
 import { ExplorerMenuItem, ExplorerMenuPosition } from './explorer-context-menu/explorer-menu.model';
-import { agentsSectionMenuItems, groupMenuItems, menuPositionFromClick } from './explorer-menu.util';
+import {
+    agentsSectionMenuItems,
+    groupMenuItems,
+    isTreeNodeMenuItemAllowed,
+    menuPositionFromClick,
+} from './explorer-menu.util';
 import { StorageSectionComponent } from './storage-section/storage-section.component';
 import { SurfacesSectionComponent } from './surfaces-section/surfaces-section.component';
 
@@ -197,10 +202,12 @@ export class ExplorerComponent {
 
     /** Opens the menu with the group items for its subject ahead of the subject's own items. */
     onTreeMenuOpen(event: ExplorerTreeMenuOpenEvent): void {
-        // A row's own items come judged on its item (`isTreeNodeMenuItemAllowed`); the group items by the role.
+        // A row's own items come judged on its item; the group items too ("Move to group" edits the agent).
+        const surfaces = this.store.surfaces();
+        const agents = this.store.agents();
         const items = [
             ...groupMenuItems(event.node, this.store.groups()).filter((item) =>
-                this.permissions.can(item.resource, item.action)
+                isTreeNodeMenuItemAllowed(event.node, item, surfaces, this.permissions, agents)
             ),
             ...event.items,
         ];

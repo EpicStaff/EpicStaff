@@ -21,7 +21,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 import { HasEntityActionDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { canOnEntity, isFocusLost } from '@shared/utils';
+import { canOnEntity, isFocusLost, selectionDenialReason } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { canImportStorageToKnowledge } from '../../../../../../../knowledge-sources/helpers/storage-import.util';
@@ -388,6 +388,15 @@ export class StorageTreeComponent {
         return selected.length > 0 && selected.every((item) => this.canOnItem(item, action));
     }
 
+    /** Why "Delete Selected" is off: the selected items the user may not delete; null when there are none. */
+    deleteSelectionDenialReason(): string | null {
+        return selectionDenialReason(
+            this.getSelectedItems(),
+            (item) => this.canOnItem(item, ActionCode.Delete),
+            'delete'
+        );
+    }
+
     /** Like `selectionAllows`, for a menu opened on `menuItem`: it acts on the selection when that holds several items. */
     menuSelectionAllows(menuItem: StorageItem, action: ActionCode): boolean {
         return this.getSelectedItems().length > 1 ? this.selectionAllows(action) : this.canOnItem(menuItem, action);
@@ -411,8 +420,18 @@ export class StorageTreeComponent {
         return this.getParentPath(trimSlash(item.path));
     }
 
+    /** Grouping creates a folder next to the items, so it needs Create in their folder. */
     canGroupSelected(): boolean {
-        return this.getGroupableItems().length >= 2;
+        const items = this.getGroupableItems();
+        return items.length >= 2 && this.canCreateIn(this.parentFolderPathOf(items[0]));
+    }
+
+    /**
+     * A folder seen by name only cannot be dragged at all. An item without Edit can still be dragged out of the tree
+     * (onto an agent or a collection, which does not edit it), but not moved inside it: see `filterMovableTo`.
+     */
+    canDrag(node: StorageItem): boolean {
+        return !node.limited && this.renamingItem()?.path !== node.path;
     }
 
     startGrouping(): void {
@@ -535,6 +554,10 @@ export class StorageTreeComponent {
             return;
         }
         const items = this.resolveSelectionForAction(item);
+        if (!items.every((dragged) => this.canDrag(dragged))) {
+            event.preventDefault();
+            return;
+        }
         event.dataTransfer!.effectAllowed = 'copyMove';
         event.dataTransfer!.setData('text/plain', items.map((i) => i.path).join('\n'));
         this.draggedItem.set(item);
@@ -763,7 +786,9 @@ export class StorageTreeComponent {
         return items.filter((item) => !paths.some((path) => path !== item.path && item.path.startsWith(`${path}/`)));
     }
 
+    /** Moving edits every moved item, so a selection holding one without Edit moves nothing. */
     private filterMovableTo(items: StorageItem[], targetPath: string): StorageItem[] {
+        if (!items.every((item) => this.canOnItem(item, ActionCode.Update))) return [];
         const normalizedTarget = targetPath === '/' ? '' : targetPath;
         return items.filter((item) => {
             if (this.getParentPath(item.path) === normalizedTarget) return false;

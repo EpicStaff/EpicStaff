@@ -17,3 +17,16 @@ export function canOnEntity(
     if (item.entity_actions_allowed === undefined) return permissions.can(resourceCode, action);
     return item.entity_actions_allowed.includes(action);
 }
+
+/**
+ * Why a bulk action is refused on this selection: "You can't delete 2 of the selected items"; null when every
+ * selected item allows it. Shown as the tooltip of the disabled bulk button.
+ */
+export function selectionDenialReason<T>(
+    selected: readonly T[],
+    isAllowed: (item: T) => boolean,
+    verb: string
+): string | null {
+    const deniedCount = selected.filter((item) => !isAllowed(item)).length;
+    return deniedCount === 0 ? null : `You can't ${verb} ${deniedCount} of the selected items`;
+}

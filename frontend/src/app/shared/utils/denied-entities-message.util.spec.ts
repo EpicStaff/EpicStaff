@@ -14,7 +14,7 @@ describe('formatDeniedEntitiesMessage', () => {
                 hidden_denied_count: 2,
             },
             expected:
-                'You cannot grant permissions you do not have in this organization. Python tool "Parser", knowledge source "Docs" … and 2 you can\'t see.',
+                'You cannot grant permissions you do not have in this organization. Not allowed: Python tool "Parser", Knowledge source "Docs" … and 2 you can\'t see.',
         },
         {
             case: 'a message that already names the items and the hidden ones is kept as is',
@@ -30,7 +30,7 @@ describe('formatDeniedEntitiesMessage', () => {
         {
             case: 'only hidden items',
             body: { message: 'Refused.', denied_entities: [], hidden_denied_count: 1 },
-            expected: "Refused. 1 item you can't see.",
+            expected: "Refused. Not allowed: 1 item you can't see.",
         },
         {
             case: 'a plain refusal',

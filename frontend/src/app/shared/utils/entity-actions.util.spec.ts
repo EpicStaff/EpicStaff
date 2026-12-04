@@ -4,7 +4,7 @@ import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ConfigService } from '../../services/config';
-import { canOnEntity } from './entity-actions.util';
+import { canOnEntity, selectionDenialReason } from './entity-actions.util';
 
 function permissionsWith(permissions: ActivePermissions['permissions']): PermissionsService {
     TestBed.configureTestingModule({
@@ -50,5 +50,16 @@ describe('canOnEntity', () => {
             canOnEntity({ entity_actions_allowed: everyFlowAction }, ActionCode.Delete, permissions, ResourceCode.Flows)
         ).toBe(true);
         expect(canOnEntity({}, ActionCode.Delete, permissions, ResourceCode.Flows)).toBe(true);
+    });
+});
+
+describe('selectionDenialReason', () => {
+    it.each([
+        { case: 'every item allowed', allowed: [true, true], expected: null },
+        { case: 'nothing selected', allowed: [], expected: null },
+        { case: 'one refused', allowed: [true, false], expected: "You can't delete 1 of the selected items" },
+        { case: 'two refused', allowed: [false, true, false], expected: "You can't delete 2 of the selected items" },
+    ])('$case', ({ allowed, expected }) => {
+        expect(selectionDenialReason(allowed, (isAllowed) => isAllowed, 'delete')).toBe(expected);
     });
 });

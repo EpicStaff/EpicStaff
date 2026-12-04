@@ -89,6 +89,7 @@
                         <app-button
                             type="primary"
                             [disabled]="!canExportSelection()"
+                            [tooltip]="exportDenialReason() ?? undefined"
                             (click)="exportSelectedFlows()"
                         >
                             {{ exportSelectedLabel() }}
@@ -125,6 +126,7 @@
                         leftIcon="trash"
                         iconSize="14px"
                         [disabled]="!canDeleteSelection() || isDeleting()"
+                        [tooltip]="deleteDenialReason() ?? undefined"
                         (click)="deleteSelectedFlows()"
                     >
                         Delete

@@ -124,7 +124,7 @@ describe('forbiddenInterceptor', () => {
                 ],
                 hidden_denied_count: 2,
             },
-            toast: `Creating trigger nodes requires Run on their flows. flow "Billing", flow "Payroll" … and 2 you can't see.`,
+            toast: `Creating trigger nodes requires Run on their flows. Not allowed: Flow "Billing", Flow "Payroll" … and 2 you can't see.`,
         },
     ])(
         'shows a $code 403 with the refused items, keeps the session and fails the caller',

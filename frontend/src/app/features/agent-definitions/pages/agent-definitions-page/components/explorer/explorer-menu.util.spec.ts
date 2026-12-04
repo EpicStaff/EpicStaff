@@ -192,4 +192,26 @@ describe('isTreeNodeMenuItemAllowed', () => {
         expect(detachOffered([ActionCode.Read])).toBe(false);
         expect(detachOffered([ActionCode.Read, ActionCode.Update])).toBe(true);
     });
+
+    it.each([
+        {
+            case: 'that may only be viewed: only Create group…',
+            actions: [ActionCode.Read],
+            expected: ['Create group…'],
+        },
+        {
+            case: 'that allows Edit: Move to group and Create group…',
+            actions: [ActionCode.Read, ActionCode.Update],
+            expected: ['Move to group > Sales, Support', 'Create group…'],
+        },
+    ])('judges "Move to group" on the agent, "Create group…" on the role: an agent $case', ({ actions, expected }) => {
+        const everything = { can: (): boolean => true };
+        const agents = [{ id: READER, entity_actions_allowed: actions }];
+
+        const items = groupMenuItems({ ...readerNode, groupId: null }, GROUPS).filter((item) =>
+            isTreeNodeMenuItemAllowed(readerNode, item, [], everything, agents)
+        );
+
+        expect(outline(items)).toEqual(expected);
+    });
 });

@@ -1,11 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
 import { LabelDropDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { getLabelColorOption, ResourceCode } from '@shared/models';
 
 import { GetGraphLightRequest, SubflowLightDto } from '../../models/graph.model';
+import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
 import { FlowMenuAction, FlowMenuComponent, FlowMenuSelection } from './flow-menu/flow-menu.component';
 
@@ -53,7 +54,15 @@ export class FlowCardComponent {
     readonly action = output<FlowCardAction>();
     readonly labelDrop = output<FlowLabelDropEvent>();
 
+    /** Each subflow as the caller's flow list has it (its own actions); `undefined` for a subflow
+     *  missing there: the caller cannot see it, so it gets no actions (never the role's). */
+    protected readonly visibleSubflowsById = computed(() => {
+        const visibleFlows = new Map(this.flowsStorage.flows().map((visibleFlow) => [visibleFlow.id, visibleFlow]));
+        return new Map((this.flow().subflows ?? []).map((subflow) => [subflow.id, visibleFlows.get(subflow.id)]));
+    });
+
     private readonly labelsStorage = inject(LabelsStorageService);
+    private readonly flowsStorage = inject(FlowsStorageService);
 
     public isMenuOpen = false;
     public isExpanded = signal<boolean>(false);
@@ -182,6 +191,7 @@ export class FlowCardComponent {
     }
 
     private toFlowLike(subflow: SubflowLightDto): GetGraphLightRequest {
+        const visibleSubflow = this.visibleSubflowsById().get(subflow.id);
         return {
             id: subflow.id,
             uuid: '',
@@ -192,6 +202,7 @@ export class FlowCardComponent {
             created_at: subflow.created_at,
             updated_at: subflow.updated_at,
             save_version: subflow.save_version,
+            entity_actions_allowed: visibleSubflow ? visibleSubflow.entity_actions_allowed : [],
         };
     }
 }

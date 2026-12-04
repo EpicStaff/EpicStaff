@@ -131,13 +131,16 @@
                                 {{ subflow.description || 'No description provided.' }}
                             </div>
                         </div>
-                        <!-- A subflow row carries no actions of its own: the role decides. -->
-                        <app-flow-menu
-                            [flow]="{}"
-                            [isOpen]="isSubflowMenuOpen(subflow.id)"
-                            (menuToggle)="onSubflowMenuToggle(subflow.id, $event)"
-                            (actionSelected)="onSubflowActionSelected($event, subflow)"
-                        ></app-flow-menu>
+                        <!-- A subflow missing from the caller's flow list is hidden from them: no actions. -->
+                        @let visibleSubflow = visibleSubflowsById().get(subflow.id);
+                        @if (visibleSubflow) {
+                            <app-flow-menu
+                                [flow]="visibleSubflow"
+                                [isOpen]="isSubflowMenuOpen(subflow.id)"
+                                (menuToggle)="onSubflowMenuToggle(subflow.id, $event)"
+                                (actionSelected)="onSubflowActionSelected($event, subflow)"
+                            ></app-flow-menu>
+                        }
                     </div>
                     <div class="subflow-footer">
                         <div class="label-chips">

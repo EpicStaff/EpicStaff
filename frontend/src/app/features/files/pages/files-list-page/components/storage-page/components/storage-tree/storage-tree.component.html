@@ -82,7 +82,7 @@
             [class.storage-tree__item--hovered]="hoveredItem() === node"
             [class.storage-tree__item--drop-target]="isDropTarget(node)"
             [class.storage-tree__item--dragging]="isDraggingItem(node)"
-            [attr.draggable]="renamingItem() === null || renamingItem()?.path !== node.path ? 'true' : 'false'"
+            [attr.draggable]="canDrag(node) ? 'true' : 'false'"
             [style.--tree-level]="level"
             (click)="onItemClick($event, node)"
             (contextmenu)="onContextMenu($event, node)"
@@ -301,17 +301,23 @@
             Download all
         </button>
         <div class="storage-tree__context-menu-divider"></div>
-        <button
+        <!-- A disabled button gets no hover: the wrapper says why it is off. -->
+        <span
             *appHasPermission="[ResourceCode.Files, ActionCode.Delete]"
-            type="button"
-            role="menuitem"
-            class="storage-tree__context-menu-item"
-            [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Delete)"
-            [disabled]="!selectionAllows(ActionCode.Delete)"
-            (click)="onMoreMenuAction('delete-selected')"
+            class="storage-tree__tooltip-host"
+            [matTooltip]="deleteSelectionDenialReason() ?? ''"
         >
-            Delete Selected
-        </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="storage-tree__context-menu-item"
+                [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Delete)"
+                [disabled]="!selectionAllows(ActionCode.Delete)"
+                (click)="onMoreMenuAction('delete-selected')"
+            >
+                Delete Selected
+            </button>
+        </span>
     </div>
 }
 
@@ -333,7 +339,6 @@
     >
         @if (canGroupSelected() && selectionAllows(ActionCode.Update)) {
             <button
-                *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"

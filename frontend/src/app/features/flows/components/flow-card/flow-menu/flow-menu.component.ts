@@ -49,7 +49,7 @@ export interface FlowMenuSelection {
     styleUrls: ['./flow-menu.component.scss'],
 })
 export class FlowMenuComponent implements OnDestroy {
-    /** The flow the menu acts on; a subflow row passes one without its own actions (the role decides). */
+    /** The flow the menu acts on; a subflow row passes the subflow's actions from the flow list. */
     public readonly flow = input.required<Pick<GetGraphLightRequest, 'entity_actions_allowed'>>();
     @Input() public isOpen = false;
     @Output() public menuToggle = new EventEmitter<boolean>();

@@ -42,6 +42,7 @@ import {
     movedToRecycleBinMessage,
     pluralize,
     recycleBinNotice,
+    selectionDenialReason,
 } from '@shared/utils';
 import { catchError, finalize, forkJoin, map, Observable, of } from 'rxjs';
 
@@ -129,8 +130,11 @@ export class SecretsSectionComponent implements OnInit {
     public readonly usedByFilterItems = USED_BY_FILTER_ITEMS;
     public readonly usedByFilter = signal<UsedByFilter>(null);
     public readonly selectedRows = signal<TableRow[]>([]);
-    /** A bulk delete is offered when the user may delete every selected secret. */
-    protected readonly canDeleteSelection = computed(() => this.selectedRows().every((row) => this.canDeleteRow(row)));
+    /** A bulk delete is offered when the user may delete every selected secret; the reason says why not. */
+    protected readonly deleteDenialReason = computed(() =>
+        selectionDenialReason(this.selectedRows(), (row) => this.canDeleteRow(row), 'delete')
+    );
+    protected readonly canDeleteSelection = computed(() => this.deleteDenialReason() === null);
     /** True while a bulk delete's requests are in flight: a second click must not send them again. */
     protected readonly isBulkDeleting = signal(false);
     protected readonly bulkDeleteLabel = computed(() => `Delete selected (${this.selectedRows().length})`);

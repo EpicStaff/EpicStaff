@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService } from '@shared/components';
@@ -165,7 +166,13 @@ describe('SecretsSectionComponent delete by the actions on each secret', () => {
         selectAllRows(fixture);
 
         expect(rowDeletes).toEqual([true, false]);
-        expect(bulkDeleteButton(fixture)?.disabled).toBe(true);
+        const bulkDelete = bulkDeleteButton(fixture)!;
+        expect(bulkDelete.disabled).toBe(true);
+        // A disabled button gets no hover, so the reason sits on its wrapper.
+        const reason = fixture.debugElement
+            .query((element) => element.nativeElement === bulkDelete.parentElement)
+            .injector.get(MatTooltip).message;
+        expect(reason).toBe("You can't delete 1 of the selected items");
     });
 });
 

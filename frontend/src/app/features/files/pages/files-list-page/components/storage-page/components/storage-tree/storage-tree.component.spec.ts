@@ -1,5 +1,6 @@
 import { NgZone } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { ActionCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -413,9 +414,67 @@ describe('StorageTreeComponent actions by the actions on each item', () => {
             return button;
         };
 
-        expect(deleteSelected().disabled).toBe(true);
+        const reasonOf = (button: HTMLButtonElement): string =>
+            fixture.debugElement
+                .query((element) => element.nativeElement === button.parentElement)
+                .injector.get(MatTooltip).message;
+
+        const refused = deleteSelected();
+        expect(refused.disabled).toBe(true);
+        expect(reasonOf(refused)).toBe("You can't delete 1 of the selected items");
         nodes['q2'].entity_actions_allowed = [ActionCode.Read, ActionCode.Delete];
-        expect(deleteSelected().disabled).toBe(false);
+        const allowed = deleteSelected();
+        expect(allowed.disabled).toBe(false);
+        expect(reasonOf(allowed)).toBe('');
+    });
+
+    it.each([
+        { case: 'allows Create', folderActions: [ActionCode.Read, ActionCode.Create], offered: true },
+        { case: 'does not allow Create', folderActions: [ActionCode.Read, ActionCode.Update], offered: false },
+    ])('offers "Group" on items whose folder $case', ({ folderActions, offered }) => {
+        const { tree, nodes } = buildTree();
+        nodes['reports'].entity_actions_allowed = folderActions;
+        nodes['q1'].entity_actions_allowed = [ActionCode.Read, ActionCode.Update];
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read, ActionCode.Update];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        fixture.componentInstance.onItemClick(click(), nodes['q1']);
+        fixture.componentInstance.onItemClick(click({ ctrlKey: true }), nodes['q2']);
+
+        rightClickRow(fixture, 'reports/q1.csv');
+
+        expect(menuLabels().includes('Group')).toBe(offered);
+    });
+
+    it('does not let a folder seen by name only be dragged', () => {
+        const { tree, nodes } = buildTree();
+        nodes['archive'].limited = true;
+        nodes['archive'].entity_actions_allowed = [];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+
+        const draggable = (path: string): string | null =>
+            host().querySelector(`.storage-tree__item[data-path="${path}"]`)!.getAttribute('draggable');
+        expect(draggable('archive')).toBe('false');
+        expect(draggable('notes.txt')).toBe('true');
+    });
+
+    it.each([
+        { case: 'without Edit stays where it is', actions: [ActionCode.Read], moved: false },
+        { case: 'with Edit is moved', actions: [ActionCode.Read, ActionCode.Update], moved: true },
+    ])('a file dropped on a folder $case', ({ actions, moved }) => {
+        const { tree, nodes } = buildTree();
+        nodes['notes'].entity_actions_allowed = actions;
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        const emitted: ContextActionEvent[] = [];
+        component.contextAction.subscribe((event) => emitted.push(event));
+
+        component.onDragStart(fakeDragEvent().event, nodes['notes']);
+        component.onDrop(fakeDragEvent().event, nodes['reports']);
+
+        expect(emitted.map((event) => event.action)).toEqual(moved ? ['move'] : []);
     });
 
     it('shows a lock and no actions on a folder seen by name only, and only "Create folder" on a drop box', () => {

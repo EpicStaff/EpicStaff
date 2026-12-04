@@ -174,11 +174,12 @@ export function canDuplicateAgent(
 }
 
 /**
- * Whether the user may pick this item of the node's menu. An action on an agent (Duplicate aside, which creates and
- * also needs `canDuplicateAgent`) is judged on that agent's own actions; detaching a surface edits its owner agent.
+ * Whether the user may pick this item of the menu opened on `node`. An action on an agent (moving it to a group
+ * included) is judged on that agent's own actions; detaching a surface edits its owner agent. Creating (Duplicate,
+ * which also needs `canDuplicateAgent`, and "Create group…") is a type-level question.
  */
 export function isTreeNodeMenuItemAllowed(
-    node: BranchTreeNode,
+    node: ExplorerMenuSubject,
     item: ExplorerMenuItem,
     surfaces: readonly Surface[],
     permissions: Pick<PermissionsService, 'can'>,
@@ -191,8 +192,9 @@ export function isTreeNodeMenuItemAllowed(
     return canOnEntity(agent, item.action, permissions, item.resource);
 }
 
-/** The agent a menu item acts on: the agent row's own, or a surface's owner when detaching it. */
-function agentActedOn(node: BranchTreeNode, item: ExplorerMenuItem): number | undefined {
+/** The agent a menu item acts on: the agent row's own, or a surface's owner when detaching it; none for a create. */
+function agentActedOn(node: ExplorerMenuSubject, item: ExplorerMenuItem): number | undefined {
+    if (item.action === ActionCode.Create) return undefined;
     if (node.kind === 'agent') return node.agentId;
     if (node.kind === 'surface' && item.id === 'detach') return node.ownerAgentId;
     return undefined;

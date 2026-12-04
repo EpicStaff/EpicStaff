@@ -1,20 +1,21 @@
 import type { DeniedEntitiesErrorBody, DeniedEntity, EntityKind } from '@shared/models';
 
 const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
-    flow: 'flow',
-    agent: 'agent',
+    flow: 'Flow',
+    agent: 'Agent',
     python_tool: 'Python tool',
     mcp_tool: 'MCP tool',
-    knowledge_source: 'knowledge source',
-    secret: 'secret',
-    file: 'file',
+    knowledge_source: 'Knowledge source',
+    secret: 'Secret',
+    file: 'File',
 };
 
 const HIDDEN_ITEMS_PHRASE = "you can't see";
+const LIST_INTRODUCTION = 'Not allowed:';
 
 /**
- * The sentence that tells the user about a 403 refusal on items: the envelope's `message`, then the refused items
- * it names (`denied_entities`), then "… and N you can't see" (`hidden_denied_count`). A refusal whose `message`
+ * The sentence that tells the user about a 403 refusal on items: the envelope's `message`, then "Not allowed:" and
+ * the refused items it names (`denied_entities`), then "… and N you can't see" (`hidden_denied_count`). A refusal whose `message`
  * already names an item or the hidden ones is not told twice. `fallback` stands in for a body without a message.
  */
 export function formatDeniedEntitiesMessage(body: unknown, fallback = 'Forbidden'): string {
@@ -26,9 +27,9 @@ export function formatDeniedEntitiesMessage(body: unknown, fallback = 'Forbidden
     const hiddenCount = message.includes(HIDDEN_ITEMS_PHRASE) ? 0 : refusal.hidden_denied_count;
     if (!names.length && !hiddenCount) return message;
     if (!names.length)
-        return `${message} ${hiddenCount} ${hiddenCount === 1 ? 'item' : 'items'} ${HIDDEN_ITEMS_PHRASE}.`;
+        return `${message} ${LIST_INTRODUCTION} ${hiddenCount} ${hiddenCount === 1 ? 'item' : 'items'} ${HIDDEN_ITEMS_PHRASE}.`;
     const hidden = hiddenCount ? ` … and ${hiddenCount} ${HIDDEN_ITEMS_PHRASE}` : '';
-    return `${message} ${names.join(', ')}${hidden}.`;
+    return `${message} ${LIST_INTRODUCTION} ${names.join(', ')}${hidden}.`;
 }
 
 function entityLabel(entity: DeniedEntity): string {
