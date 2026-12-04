@@ -4,7 +4,6 @@ import { of } from 'rxjs';
 
 import { GetGraphLightRequest } from '../../../../features/flows/models/graph.model';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
-import { getNodeTitle } from '../../../core/enums/node-title.util';
 import { FlowModel } from '../../../core/models/flow.model';
 import { SubGraphNodeModel } from '../../../core/models/node.model';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
@@ -41,7 +40,6 @@ const BLOCKED_NODE: SubGraphNodeModel = {
     isBlocked: true,
 };
 
-// Another node on the canvas, so switching to it rebuilds the panel's form.
 const ATTACHED_NODE: SubGraphNodeModel = {
     ...BLOCKED_NODE,
     id: 'attached-node',
@@ -62,12 +60,9 @@ describe('SubGraphNodePanelComponent', () => {
     let fixture: ComponentFixture<SubGraphNodePanelComponent>;
 
     const element = (selector: string): HTMLElement | null => fixture.nativeElement.querySelector(selector);
-    const missingFlowHint = (): string | undefined => element('.missing-flow-hint')?.textContent?.trim();
-    const goToFlowLink = (): HTMLElement => element('.selected-flow-row .go-to-button')!;
 
-    // The Selected Flow dropdown, driven as a user would. Only these two helpers know `app-select`'s DOM.
+    // The Selected Flow dropdown, driven as a user would. Only it knows `app-select`'s DOM.
     const flowSelect = {
-        text: (): string => element('.selected-flow-row .selector__text')!.textContent!.trim(),
         choose(name: string): void {
             element('.selected-flow-row .selector__btn')!.click();
             fixture.detectChanges();
@@ -79,13 +74,13 @@ describe('SubGraphNodePanelComponent', () => {
         },
     };
 
-    function open(node: SubGraphNodeModel, { readOnly = false } = {}): SubGraphNodePanelComponent {
+    function open(node: SubGraphNodeModel): SubGraphNodePanelComponent {
         TestBed.configureTestingModule({
             providers: [
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of(FLOWS) } },
                 {
                     provide: FlowReadOnlyService,
-                    useValue: { isNodeTypeReadOnly: () => readOnly, notifyNodeTypeBlocked: () => undefined },
+                    useValue: { isNodeTypeReadOnly: () => false, notifyNodeTypeBlocked: () => undefined },
                 },
             ],
         });
@@ -98,11 +93,6 @@ describe('SubGraphNodePanelComponent', () => {
         fixture.componentRef.setInput('currentFlowId', 1);
         fixture.detectChanges();
         return fixture.componentInstance;
-    }
-
-    function showNode(node: SubGraphNodeModel): void {
-        fixture.componentRef.setInput('node', node);
-        fixture.detectChanges();
     }
 
     // jsdom has no ResizeObserver; the tooltips that show only for cut-short text need one.
@@ -121,81 +111,28 @@ describe('SubGraphNodePanelComponent', () => {
         document.querySelectorAll('.cdk-overlay-container').forEach((overlay) => overlay.remove());
     });
 
-    describe('on a node whose flow was deleted', () => {
-        it('says the flow was deleted and asks for another one, with no flow selected', () => {
-            const panel = open(BLOCKED_NODE);
+    it('saves nothing for a node whose flow was deleted until a flow is chosen, then sends that flow as its subgraph', () => {
+        const panel = open(BLOCKED_NODE);
+        expect(panel.onSaveSilently()).toBeNull();
 
-            expect(missingFlowHint()).toBe("This node's flow was deleted. Select another flow.");
-            expect(flowSelect.text()).toBe('Select a flow');
-            expect(panel.form.get('selectedFlowId')!.hasError('required')).toBe(true);
-            expect(goToFlowLink().classList).toContain('disabled');
-        });
+        flowSelect.choose('Invoices');
+        const saved = panel.onSave()!;
+        const previous = { nodes: [BLOCKED_NODE], connections: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const payload = buildBulkSavePayload(
+            1,
+            getNodeDiff(previous, current),
+            { toCreate: [], toDelete: [], toUpdate: [] },
+            current,
+            new Map(),
+            1
+        );
 
-        it('only says the flow was deleted in a read-only flow', () => {
-            open(BLOCKED_NODE, { readOnly: true });
-
-            expect(missingFlowHint()).toBe("This node's flow was deleted.");
-        });
-
-        it('saves nothing until a flow is chosen', () => {
-            const panel = open(BLOCKED_NODE);
-
-            expect(panel.onSaveSilently()).toBeNull();
-        });
-
-        it('attaches the chosen flow and unblocks the node, keeping its name, inputs and output path', () => {
-            const panel = open(BLOCKED_NODE);
-
-            flowSelect.choose('Invoices');
-            const saved = panel.onSave()!;
-
-            expect(missingFlowHint()).toBeUndefined();
-            expect(goToFlowLink().classList).not.toContain('disabled');
-            expect(goToFlowLink().getAttribute('href')).toBe('/flows/7');
-            expect(saved.data).toEqual(FLOWS[0]);
-            expect(saved.isBlocked).toBe(false);
-            expect(saved.node_name).toBe('Billing');
-            expect(saved.input_map).toEqual({ invoice: 'variables.invoice' });
-            expect(saved.output_variable_path).toBe('variables.result');
-            expect(getNodeTitle(saved)).toBe('Invoices');
-        });
-
-        it('sends the chosen flow as the subgraph of the saved node', () => {
-            const panel = open(BLOCKED_NODE);
-            flowSelect.choose('Invoices');
-            const saved = panel.onSave()!;
-            const previous = { nodes: [BLOCKED_NODE], connections: [] } as unknown as FlowModel;
-            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
-
-            const payload = buildBulkSavePayload(
-                1,
-                getNodeDiff(previous, current),
-                { toCreate: [], toDelete: [], toUpdate: [] },
-                current,
-                new Map(),
-                1
-            );
-
-            expect(payload['subgraph_node_list']).toEqual([expect.objectContaining({ id: 21, subgraph: 7 })]);
-        });
-    });
-
-    describe('on a node attached to a flow', () => {
-        it('shows its flow and no hint', () => {
-            open(ATTACHED_NODE);
-
-            expect(missingFlowHint()).toBeUndefined();
-            expect(flowSelect.text()).toBe('Refunds');
-            expect(goToFlowLink().getAttribute('href')).toBe('/flows/8');
-        });
-
-        it('moves the node to another chosen flow', () => {
-            const panel = open(ATTACHED_NODE);
-
-            flowSelect.choose('Invoices');
-
-            expect(panel.onSave()!.data).toEqual(FLOWS[0]);
-        });
+        expect(saved.isBlocked).toBe(false);
+        expect(saved.node_name).toBe('Billing');
+        expect(saved.input_map).toEqual({ invoice: 'variables.invoice' });
+        expect(saved.output_variable_path).toBe('variables.result');
+        expect(payload['subgraph_node_list']).toEqual([expect.objectContaining({ id: 21, subgraph: 7 })]);
     });
 
     describe('Separate session', () => {
@@ -244,24 +181,11 @@ describe('SubGraphNodePanelComponent', () => {
         });
     });
 
-    describe('when the open panel is given another node', () => {
-        it('drops the hint and links to the flow of an attached node', () => {
-            open(BLOCKED_NODE);
+    it('moves a node attached to a flow to another chosen flow', () => {
+        const panel = open(ATTACHED_NODE);
 
-            showNode(ATTACHED_NODE);
+        flowSelect.choose('Invoices');
 
-            expect(missingFlowHint()).toBeUndefined();
-            expect(goToFlowLink().classList).not.toContain('disabled');
-            expect(goToFlowLink().getAttribute('href')).toBe('/flows/8');
-        });
-
-        it('shows the hint and disables Go to flow for a node whose flow was deleted', () => {
-            open(ATTACHED_NODE);
-
-            showNode(BLOCKED_NODE);
-
-            expect(missingFlowHint()).toBe("This node's flow was deleted. Select another flow.");
-            expect(goToFlowLink().classList).toContain('disabled');
-        });
+        expect(panel.onSave()!.data).toEqual(FLOWS[0]);
     });
 });

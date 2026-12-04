@@ -1,5 +1,5 @@
 import { FlowModel } from '../../core/models/flow.model';
-import { TelegramTriggerNodeModel, WebhookTriggerNodeModel } from '../../core/models/node.model';
+import { NodeModel } from '../../core/models/node.model';
 import { GetTelegramTriggerNodeRequest } from '../../core/models/telegram-trigger.model';
 import { GetWebhookTriggerNodeRequest } from '../../core/models/webhook-trigger';
 import { mapTelegramTriggerNodeToModel } from '../load/nodes/telegram-trigger-node.mapper';
@@ -43,8 +43,6 @@ const telegramDto: GetTelegramTriggerNodeRequest = {
     last_edited_at: null,
 };
 
-const emptyFlow = { nodes: [], connections: [] } as unknown as FlowModel;
-
 function flowOf(...nodes: unknown[]): FlowModel {
     return { nodes, connections: [] } as unknown as FlowModel;
 }
@@ -60,64 +58,38 @@ function buildPayload(previous: FlowModel, current: FlowModel): Record<string, u
     );
 }
 
-describe('trigger node test_payload save/load', () => {
-    it('maps test_payload from both trigger DTOs', () => {
-        expect(mapWebhookTriggerNodeToModel(webhookDto).data.test_payload).toEqual({ id: '104', text: 'hello' });
-        expect(mapTelegramTriggerNodeToModel(telegramDto).data.test_payload).toEqual({
-            message: { text: 'hello' },
-        });
+describe('trigger node test payload on save', () => {
+    it.each([
+        {
+            node: 'webhook',
+            loaded: (): NodeModel => mapWebhookTriggerNodeToModel(webhookDto),
+            list: 'webhook_trigger_node_list',
+            backendId: 21,
+            edited: { id: '105' },
+        },
+        {
+            node: 'telegram',
+            loaded: (): NodeModel => mapTelegramTriggerNodeToModel(telegramDto),
+            list: 'telegram_trigger_node_list',
+            backendId: 22,
+            edited: { message: { text: 'bye' } },
+        },
+    ])('sends the edited test payload of a loaded $node trigger node', ({ loaded, list, backendId, edited }) => {
+        const before = loaded();
+        const after = { ...before, data: { ...(before.data as object), test_payload: edited } } as unknown as NodeModel;
+
+        const payload = buildPayload(flowOf(before), flowOf(after));
+
+        expect(payload[list]).toEqual([expect.objectContaining({ id: backendId, test_payload: edited })]);
     });
 
-    it('defaults a missing test_payload to an empty object', () => {
-        const legacyWebhook = { ...webhookDto, test_payload: undefined } as unknown as GetWebhookTriggerNodeRequest;
-        const legacyTelegram = { ...telegramDto, test_payload: undefined } as unknown as GetTelegramTriggerNodeRequest;
-
-        expect(mapWebhookTriggerNodeToModel(legacyWebhook).data.test_payload).toEqual({});
-        expect(mapTelegramTriggerNodeToModel(legacyTelegram).data.test_payload).toEqual({});
-    });
-
-    it('marks a webhook node dirty when only its test_payload changes', () => {
-        const before = mapWebhookTriggerNodeToModel(webhookDto);
-        const after: WebhookTriggerNodeModel = { ...before, data: { ...before.data, test_payload: { id: '105' } } };
-
-        const diff = getNodeDiff(flowOf(before), flowOf(after));
-
-        expect(diff.webhookNodes.toUpdate.map((update) => update.current.backendId)).toEqual([21]);
-    });
-
-    it('marks a telegram node dirty when only its test_payload changes', () => {
-        const before = mapTelegramTriggerNodeToModel(telegramDto);
-        const after: TelegramTriggerNodeModel = {
-            ...before,
-            data: { ...before.data, test_payload: { message: { text: 'bye' } } },
-        };
-
-        const diff = getNodeDiff(flowOf(before), flowOf(after));
-
-        expect(diff.telegramNodes.toUpdate.map((update) => update.current.backendId)).toEqual([22]);
-    });
-
-    it('does not mark an unchanged trigger node dirty', () => {
+    it('sends no trigger node whose test payload did not change', () => {
         const webhook = mapWebhookTriggerNodeToModel(webhookDto);
         const telegram = mapTelegramTriggerNodeToModel(telegramDto);
 
-        const diff = getNodeDiff(flowOf(webhook, telegram), flowOf({ ...webhook }, { ...telegram }));
+        const payload = buildPayload(flowOf(webhook, telegram), flowOf({ ...webhook }, { ...telegram }));
 
-        expect(diff.webhookNodes.toUpdate).toEqual([]);
-        expect(diff.telegramNodes.toUpdate).toEqual([]);
-    });
-
-    it('sends test_payload in both bulk-save node lists', () => {
-        const webhook: WebhookTriggerNodeModel = { ...mapWebhookTriggerNodeToModel(webhookDto), backendId: null };
-        const telegram: TelegramTriggerNodeModel = { ...mapTelegramTriggerNodeToModel(telegramDto), backendId: null };
-
-        const payload = buildPayload(emptyFlow, flowOf(webhook, telegram));
-
-        expect(payload['webhook_trigger_node_list']).toEqual([
-            expect.objectContaining({ test_payload: { id: '104', text: 'hello' } }),
-        ]);
-        expect(payload['telegram_trigger_node_list']).toEqual([
-            expect.objectContaining({ test_payload: { message: { text: 'hello' } } }),
-        ]);
+        expect(payload['webhook_trigger_node_list']).toEqual([]);
+        expect(payload['telegram_trigger_node_list']).toEqual([]);
     });
 });

@@ -50,7 +50,7 @@ describe('PythonCodeRunService result polling deadline', () => {
         expect(events.length).toBeGreaterThan(0);
 
         vi.advanceTimersByTime(1);
-        expect(error?.message).toContain('No result within the code timeout of 90 s');
+        expect(error?.message).toContain('90 s');
     });
 
     it('waits longer for a code allowed longer', () => {

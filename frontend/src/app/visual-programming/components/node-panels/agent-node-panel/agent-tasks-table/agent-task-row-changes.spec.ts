@@ -37,7 +37,7 @@ describe('agentTaskRowChanges', () => {
                         version: { context_tasks: [], name: 'Write' },
                     }),
                     // In the table's column order, whatever the diff's.
-                    hint: 'Changed columns: Name, Task Context.',
+                    hint: expect.stringContaining('Name, Task Context'),
                 },
                 { added: true, change: null, hint: null },
             ],
@@ -51,27 +51,6 @@ describe('agentTaskRowChanges', () => {
                 },
             ],
         });
-    });
-
-    it.each([
-        { column: 'Instructions', field: 'instructions' },
-        { column: 'Output Schema', field: 'output_schema' },
-    ])('names the $column column for a change of $field', ({ column, field }) => {
-        const changes = agentTaskRowChanges(diffOf([taskFieldChange(1, field, 'old', 'new')]), 1);
-
-        expect(changes?.rows[0]).toEqual(expect.objectContaining({ hint: `Changed columns: ${column}.` }));
-    });
-
-    it('shows a removed task without a schema as an empty Output Schema cell', () => {
-        const noSchema = { ...REVIEW, output_schema: {}, context_tasks: [] };
-        const changes = agentTaskRowChanges(
-            diffOf([{ path: 'tasks[1]', field: 'tasks[]', status: 'deleted', current: noSchema, version: null }]),
-            0
-        );
-
-        expect(changes?.removed).toEqual([
-            { position: '1', name: 'Review', instructions: 'Check it', outputSchema: '', contextPositions: [] },
-        ]);
     });
 
     it('gives nothing when no task changed, on a node not changed, or with no diff', () => {

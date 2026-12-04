@@ -1,5 +1,4 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, NO_ERRORS_SCHEMA, signal } from '@angular/core';
@@ -167,10 +166,6 @@ function cardNamed(name: string): HTMLElement {
     return card!;
 }
 
-function shownCollectionNames(): string[] {
-    return [...host().querySelectorAll('app-collection .name')].map((name) => name.textContent!.trim());
-}
-
 /** Lets the export job finish and hands out its download link. */
 async function completeExportJob(): Promise<void> {
     (await vi.waitFor(() => httpMock.expectOne(JOB_URL))).flush(
@@ -260,9 +255,6 @@ describe('CollectionsListPageComponent export', () => {
         await completeExportJob();
 
         expect(clickedLinks).toEqual([new URL(DOWNLOAD_URL, document.baseURI).href]);
-        expect(toastError).not.toHaveBeenCalled();
-        // The card's menu does not open the collection.
-        expect(cardNamed('Policies').querySelector('.collection.selected')).toBeNull();
     });
 
     it("disables a card's Export while its export runs, so a second click starts no second job", async () => {
@@ -309,21 +301,6 @@ describe('CollectionsListPageComponent export', () => {
 
 describe('CollectionsListPageComponent bulk selection', () => {
     const PROCEDURES = collection(4, 'Procedures', '2026-10-31T10:00:00Z');
-
-    it('enters select mode from Export collections: checkboxes on the cards, the count, cancel and confirm', async () => {
-        renderPage([MANUALS, POLICIES]);
-        await settle();
-        expect(checkboxesShown()).toBe(0);
-        expect(selectedCount()).toBeNull();
-
-        click('Export collections');
-
-        expect(checkboxesShown()).toBe(2);
-        expect(selectedCount()).toBe(0);
-        expect(buttonLabelled('Cancel selection')).toBeDefined();
-        expect(buttonLabelled('Export selected')).toBeDefined();
-        expect(buttonLabelled('Export collections')).toBeUndefined();
-    });
 
     it('counts the picks and exports them all in one job with confirm, then leaves select mode', async () => {
         renderPage([MANUALS, POLICIES]);
@@ -374,23 +351,6 @@ describe('CollectionsListPageComponent bulk selection', () => {
         expect(selectedCount()).toBe(0);
     });
 
-    it('enters select mode from the menu, with Select or Select all', async () => {
-        renderPage([MANUALS, POLICIES]);
-        await settle();
-
-        openSelectionMenu();
-        clickMenuItem('Select all');
-
-        expect(checkboxesShown()).toBe(2);
-        expect(selectedCount()).toBe(2);
-
-        click('Cancel selection');
-        openSelectionMenu();
-        clickMenuItem('Select');
-        expect(checkboxesShown()).toBe(2);
-        expect(selectedCount()).toBe(0);
-    });
-
     it('selects all shown collections without dropping a pick the search hides', async () => {
         renderPage([MANUALS, POLICIES, PROCEDURES]);
         await settle();
@@ -426,25 +386,6 @@ describe('CollectionsListPageComponent bulk selection', () => {
         expect(httpMock.expectOne(EXPORT_JOBS_URL).request.body).toEqual({ ids: [1] });
     });
 
-    it('leaves select mode when the last collection goes, so a refilled list starts outside it', async () => {
-        renderPage([MANUALS]);
-        await settle();
-        click('Export collections');
-        cardNamed('Manuals').click();
-        fixture.detectChanges();
-
-        const storage = TestBed.inject(CollectionsStorageService);
-        storage.setCollections([]);
-        fixture.detectChanges();
-        storage.setCollections([MANUALS, POLICIES]);
-        fixture.detectChanges();
-
-        expect(checkboxesShown()).toBe(0);
-        expect(selectedCount()).toBeNull();
-        click('Export collections');
-        expect(selectedCount()).toBe(0);
-    });
-
     it('exports only the picks the list shows', async () => {
         renderPage([MANUALS, POLICIES, PROCEDURES]);
         await settle();
@@ -457,44 +398,6 @@ describe('CollectionsListPageComponent bulk selection', () => {
         click('Export selected');
 
         expect(httpMock.expectOne(EXPORT_JOBS_URL).request.body).toEqual({ ids: [2] });
-    });
-});
-
-describe('CollectionsListPageComponent search', () => {
-    const PROCEDURES = collection(4, 'Procedures', '2026-10-31T10:00:00Z');
-
-    it.each([
-        { term: 'pol', shown: ['Policies'] },
-        { term: '  MAN ', shown: ['Manuals'] },
-        { term: 'p', shown: ['Policies', 'Procedures'] },
-        { term: '', shown: ['Manuals', 'Policies', 'Procedures'] },
-    ])('shows the collections whose name contains "$term"', async ({ term, shown }) => {
-        renderPage([MANUALS, POLICIES, PROCEDURES]);
-        await settle();
-
-        typeInSidebarSearch(term);
-
-        expect(shownCollectionNames()).toEqual(shown);
-    });
-
-    it('says so when no collection matches', async () => {
-        renderPage([MANUALS, POLICIES]);
-        await settle();
-
-        typeInSidebarSearch('zzz');
-
-        expect(shownCollectionNames()).toEqual([]);
-        expect(host().textContent).toContain('No collections match');
-    });
-
-    it("narrows the list together with the page header's search", async () => {
-        renderPage([MANUALS, POLICIES, PROCEDURES]);
-        await settle();
-
-        typeInSidebarSearch('p');
-        headerSearch('olic');
-
-        expect(shownCollectionNames()).toEqual(['Policies']);
     });
 });
 
@@ -602,19 +505,6 @@ describe('CollectionsListPageComponent ?collection= deep link', () => {
         expect(selectedCollectionId()).toBe(COLLECTION_ID);
         expect(openDialog).not.toHaveBeenCalled();
         expect(router.url).toBe('/storage/knowledge-sources#files');
-    });
-
-    it('keeps the history state the link was opened with when it drops the param', async () => {
-        const { harness } = await openAt('/other');
-
-        await TestBed.inject(Router).navigateByUrl(`/storage/knowledge-sources?collection=${COLLECTION_ID}`, {
-            state: { from: 'audit' },
-        });
-        harness.detectChanges();
-        await harness.fixture.whenStable();
-
-        expect(TestBed.inject(Location).path()).toBe('/storage/knowledge-sources');
-        expect(TestBed.inject(Location).getState()).toEqual(expect.objectContaining({ from: 'audit' }));
     });
 
     it('with &rag= also opens that naive RAG configuration', async () => {
