@@ -31,7 +31,7 @@ def _graph(org, name="g"):
 
 
 def _version(graph, name="v1"):
-    return GraphVersion.objects.create(graph=graph, name=name, snapshot={})
+    return GraphVersion.objects.create(graph=graph, org_id=graph.org_id, name=name, snapshot={})
 
 
 @pytest.mark.django_db

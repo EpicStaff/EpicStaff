@@ -124,6 +124,7 @@ def test_preview_v4_snapshot_clears_synthetic_venv_instead_of_matching_a_real_bi
 
     version = GraphVersion.objects.create(
         graph=graph,
+        org_id=graph.org_id,
         name="legacy-v4",
         snapshot={
             "version": 4,

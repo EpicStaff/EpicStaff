@@ -61,7 +61,9 @@ def _create_version(graph: Graph, nodes: list, *, format_version: int = 3) -> Gr
         "edges": [{"start_node_id": nodes[0].pk, "end_node_id": nodes[-1].pk}] if nodes else [],
         "metadata": {"nodes": [{"id": "canvas-1", "position": {"x": 1, "y": 2}}]},
     }
-    return GraphVersion.objects.create(graph=graph, name="saved", snapshot=snapshot)
+    return GraphVersion.objects.create(
+        graph=graph, org_id=graph.org_id, name="saved", snapshot=snapshot
+    )
 
 
 def _soft_delete(model, pk: int) -> None:
@@ -223,12 +225,15 @@ def test_malformed_snapshots_and_nodes_are_skipped(graph):
     node = create_node(PythonNode, graph)
     malformed_snapshots = [[], {}, {"nodes": "not a list"}, {"nodes": None}]
     malformed_versions = [
-        GraphVersion.objects.create(graph=graph, name="bad", snapshot=snapshot)
+        GraphVersion.objects.create(
+            graph=graph, org_id=graph.org_id, name="bad", snapshot=snapshot
+        )
         for snapshot in malformed_snapshots
     ]
     malformed_nodes = ["text", {"node_type": "PythonNode"}, {"id": str(node.pk)}, {"id": True}]
     version = GraphVersion.objects.create(
         graph=graph,
+        org_id=graph.org_id,
         name="mixed",
         snapshot={"version": 3, "nodes": [*malformed_nodes, _snapshot_node(node)]},
     )

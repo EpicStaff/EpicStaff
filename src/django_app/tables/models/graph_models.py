@@ -1108,6 +1108,13 @@ class GraphVersion(SoftDeleteMixin):
         on_delete=models.CASCADE,
         related_name="versions",
     )
+    # Always the flow's org; stored on the version so the recycle bin can scope it by
+    # its own org column, like every other bin resource.
+    org = models.ForeignKey(
+        "rbac.Organization",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
     snapshot = models.JSONField(help_text="Serialized graph state: nodes, edges, metadata.")

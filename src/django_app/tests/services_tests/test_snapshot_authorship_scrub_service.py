@@ -103,6 +103,7 @@ def test_registered_version_scrubber_counts_add_to_other_scrubbers(
     flow = Graph.objects.create(name="scrubbed-flow", org=acme)
     version = GraphVersion.objects.create(
         graph=flow,
+        org_id=flow.org_id,
         name="v1",
         snapshot={"node_authorship": {"1": {"created_by": member_only.id, "created_at": None}}},
     )

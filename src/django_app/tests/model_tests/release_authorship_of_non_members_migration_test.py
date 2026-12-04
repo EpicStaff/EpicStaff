@@ -194,6 +194,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
 ):
     acme_version = GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="acme-v1",
         snapshot=_snapshot(
             authors={"1": outsider.id, "2": member_only.id, "3": superadmin.id, "4": None},
@@ -202,6 +203,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
     )
     deleted_version = GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="acme-deleted",
         snapshot=_snapshot(authors={"1": outsider.id}, editors={}),
         active=False,
@@ -209,6 +211,7 @@ def test_scrubs_snapshot_entries_of_non_members_and_keeps_members_and_superadmin
     )
     beta_version = GraphVersion.objects.create(
         graph=Graph.objects.create(name="beta-flow", org=beta),
+        org=beta,
         name="beta-v1",
         snapshot=_snapshot(authors={"1": outsider.id}, editors={"1": outsider.id}),
     )
@@ -233,6 +236,7 @@ def test_scrubs_snapshots_across_batches(acme_flow, outsider, monkeypatch):
     versions = [
         GraphVersion.objects.create(
             graph=acme_flow,
+            org_id=acme_flow.org_id,
             name=f"batched-{index}",
             snapshot=_snapshot(authors={"1": outsider.id}, editors={}),
         )
@@ -257,6 +261,7 @@ def test_running_it_twice_changes_nothing_the_second_time(
     record_last_edit(acme_flow, outsider, edited_at=EDITED_AT)
     GraphVersion.objects.create(
         graph=acme_flow,
+        org_id=acme_flow.org_id,
         name="v1",
         snapshot=_snapshot(
             authors={"1": outsider.id, "2": member_only.id}, editors={"1": outsider.id}

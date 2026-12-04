@@ -214,7 +214,7 @@ class TestFullCascadePerRoot:
         """GraphVersion has no reverse-relation descendants of its own — the
         cascade mechanism still needs to soft-delete the root object itself."""
         version = GraphVersion.objects.create(
-            graph=graph, name="v1", snapshot={}, dependencies={}
+            graph=graph, org_id=graph.org_id, name="v1", snapshot={}, dependencies={}
         )
 
         version.delete()
