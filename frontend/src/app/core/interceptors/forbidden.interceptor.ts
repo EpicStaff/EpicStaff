@@ -20,7 +20,8 @@ const ROLE_UNCHANGED_FORBIDDEN_CODES = new Set<string>([
  * Tells the user about a 403 and passes the error on; the caller stays quiet (`wasHandledByForbiddenInterceptor`).
  * A refusal on items is only shown. Any other 403 may mean the user's access changed: it goes to
  * `CurrentUserRefreshService` (a toast, a reload of the user, a re-entry of the current page) first.
- * A caller that shows the refusal itself sends the request with `SKIP_FORBIDDEN_RELOAD`.
+ * A caller that shows some refusals itself lists their codes in `INLINE_FORBIDDEN_CODES`; one that handles every
+ * 403 itself sends the request with `SKIP_FORBIDDEN_RELOAD`.
  */
 export const forbiddenInterceptor: HttpInterceptorFn = (req, next) => {
     const currentUserRefresh = inject(CurrentUserRefreshService);

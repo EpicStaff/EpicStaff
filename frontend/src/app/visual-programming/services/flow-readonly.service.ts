@@ -13,6 +13,8 @@ import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token
 export const TRIGGER_NODES_NEED_USE_MESSAGE =
     'Adding or changing trigger nodes (Webhook, Telegram, Schedule) needs the Run permission on this flow.';
 
+export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
+
 /** What the editor knows of the open flow: the user's own actions on it. */
 type OpenFlowActions = { readonly entity_actions_allowed?: readonly ActionCode[] };
 
@@ -53,7 +55,7 @@ export class FlowReadOnlyService {
                 this.toast.info('Preview mode is read-only. Exit preview to edit the flow', 3000, 'bottom-right');
                 return;
             }
-            this.toast.info('You have read-only access to this flow.');
+            this.toast.info(READ_ONLY_FLOW_MESSAGE);
         });
         this.triggerNodesBlocked$
             .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))

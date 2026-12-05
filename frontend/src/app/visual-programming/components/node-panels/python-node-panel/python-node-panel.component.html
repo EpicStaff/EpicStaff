@@ -116,6 +116,7 @@
                         <app-node-file-access-field
                             formControlName="storage_access_list"
                             [readonly]="isReadOnly()"
+                            [lockedReason]="fileAccessLockedReason()"
                             [refusal]="fileAccessRefusal()"
                         />
                     </app-diff-field-mark>

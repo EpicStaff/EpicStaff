@@ -26,6 +26,8 @@ import { ConfigService } from '../../services/config';
 import { ToastMessage, ToastService } from '../../services/notifications';
 import { activeOrgInterceptor } from './active-org.interceptor';
 import { forbiddenInterceptor } from './forbidden.interceptor';
+import { wasHandledByForbiddenInterceptor } from './forbidden-interceptor-handled.util';
+import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
 import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
@@ -151,6 +153,43 @@ describe('forbiddenInterceptor', () => {
         expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
         expect(await shownToasts()).toEqual([]);
         http.expectNone(PROFILE_URL);
+    });
+
+    describe('a caller that shows some 403 codes inline', () => {
+        const INLINE = new HttpContext().set(INLINE_FORBIDDEN_CODES, new Set(['entity_permission_denied']));
+
+        function sendShowingInline(url: string): HttpErrorResponse[] {
+            const errors: HttpErrorResponse[] = [];
+            TestBed.inject(HttpClient)
+                .post(url, {}, { context: INLINE })
+                .subscribe({ error: (error: HttpErrorResponse) => errors.push(error) });
+            return errors;
+        }
+
+        it('gets a listed code with no toast and no reload, and stays the one to tell about it', async () => {
+            const errors = sendShowingInline('/api/graphs/1/save/');
+
+            refuse('/api/graphs/1/save/', forbidden('entity_permission_denied', `You can't give a machine Edit.`));
+
+            expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+            expect(wasHandledByForbiddenInterceptor(errors[0], INLINE)).toBe(false);
+            expect(await shownToasts()).toEqual([]);
+            http.expectNone(PROFILE_URL);
+        });
+
+        it('still reloads the user for any other 403, which may mean the role changed', async () => {
+            const errors = sendShowingInline('/api/graphs/1/save/');
+
+            refuse('/api/graphs/1/save/', forbidden('permission_denied', 'You do not have access to this resource.'));
+            answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
+
+            expect(errors.map((error) => error.status)).toEqual([403]);
+            expect(wasHandledByForbiddenInterceptor(errors[0], INLINE)).toBe(true);
+            expect(await shownToasts()).toEqual([
+                { type: 'error', message: 'You do not have access to this resource.' },
+            ]);
+            expect(await navigations()).toEqual(['/profile', CURRENT_PAGE]);
+        });
     });
 
     it.each<[string, string, string | undefined]>([

@@ -14,7 +14,7 @@ import { forkJoin, Observable, of, Subject } from 'rxjs';
 import { catchError, debounceTime, groupBy, map, mergeMap, shareReplay, switchMap, tap } from 'rxjs/operators';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
-import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden-reload.context';
+import { INLINE_FORBIDDEN_CODES } from '../../../core/interceptors/inline-forbidden-codes.context';
 import { TransferExportService } from '../../../core/services/transfer-export.service';
 import { StartedTransferJob, TransferJobsService } from '../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -1150,9 +1150,7 @@ export class AgentsPageStore {
             error: (err) => {
                 this.saving.set(false);
                 this.surfaceCreateErrorTick.update((n) => n + 1);
-                const fileAccessRefusal = context.get(SKIP_FORBIDDEN_RELOAD)
-                    ? fileAccessRefusalMessage(err?.error)
-                    : null;
+                const fileAccessRefusal = touchesFileAccess(context) ? fileAccessRefusalMessage(err?.error) : null;
                 if (fileAccessRefusal) {
                     this.surfaceSaveError.set({
                         surfaceId: refusalSurfaceId,
@@ -1285,7 +1283,6 @@ export class AgentsPageStore {
         if (!patch) return;
         this.pendingSurfacePatch.delete(id);
         const context = fileAccessSaveContext(patch);
-        const touchesFileAccess = context.get(SKIP_FORBIDDEN_RELOAD);
         this.surfacesApi.partialUpdate(id, patch, context).subscribe({
             next: (updated) => {
                 this.bumpSurfaceVersion(id);
@@ -1294,7 +1291,7 @@ export class AgentsPageStore {
             },
             error: (err) => {
                 this.saving.set(false);
-                const fileAccessRefusal = touchesFileAccess ? fileAccessRefusalMessage(err?.error) : null;
+                const fileAccessRefusal = touchesFileAccess(context) ? fileAccessRefusalMessage(err?.error) : null;
                 if (!fileAccessRefusal && !wasHandledByForbiddenInterceptor(err, context)) {
                     this.toast.error(this.extractError(err, 'Failed to save surface'));
                 }
@@ -1511,13 +1508,20 @@ export class AgentsPageStore {
     }
 }
 
+/** The 403 a surface save of file rows or tools may get over file actions; the card shows it above its file list. */
+const INLINE_FILE_ACCESS_CODES: ReadonlySet<string> = new Set(['entity_permission_denied']);
+
 /**
- * A save of file rows or tools is checked against the saver's file actions: the card tells a refusal above its file
- * list, so the 403 toast is switched off for it.
+ * A save of file rows or tools is checked against the saver's file actions: the card tells that refusal above its
+ * file list, so the interceptor skips it. Any other 403 keeps the interceptor's toast and permission refresh.
  */
 function fileAccessSaveContext(body: PartialUpdateSurfaceRequest): HttpContext {
-    const touchesFileAccess = body.storage_items !== undefined || body.python_tools !== undefined;
-    return new HttpContext().set(SKIP_FORBIDDEN_RELOAD, touchesFileAccess);
+    const touches = body.storage_items !== undefined || body.python_tools !== undefined;
+    return new HttpContext().set(INLINE_FORBIDDEN_CODES, touches ? INLINE_FILE_ACCESS_CODES : new Set());
+}
+
+function touchesFileAccess(context: HttpContext): boolean {
+    return context.get(INLINE_FORBIDDEN_CODES).size > 0;
 }
 
 /** The rows a copy of the surface takes: rows of files the copier can't see stay behind. */

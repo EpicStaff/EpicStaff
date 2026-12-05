@@ -273,6 +273,7 @@
                                 <app-node-file-access-field
                                     formControlName="pre_storage_access_list"
                                     [readonly]="isReadOnly()"
+                                    [lockedReason]="fileAccessLockedReason()"
                                     [refusal]="fileAccessRefusal()"
                                 />
                             </app-diff-field-mark>
@@ -376,6 +377,7 @@
                                 <app-node-file-access-field
                                     formControlName="post_storage_access_list"
                                     [readonly]="isReadOnly()"
+                                    [lockedReason]="fileAccessLockedReason()"
                                     [refusal]="fileAccessRefusal()"
                                 />
                             </app-diff-field-mark>

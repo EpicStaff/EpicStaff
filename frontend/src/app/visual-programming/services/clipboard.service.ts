@@ -156,7 +156,8 @@ export class ClipboardService {
 
             // The copy keeps its name (names may repeat); the number, which tells the two apart, is new.
             // A row of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
-            // user may give the copy the other rows is judged by the backend on save.
+            // user may give the copy the other rows is the backend's call on save (the delegation ceiling); a refusal
+            // then shows on the pasted node's list, as its rows name the refused file.
             const visible = withoutHiddenStorageAccessRows(oldNode);
             droppedFileAccessRowCount += visible.droppedCount;
             return {

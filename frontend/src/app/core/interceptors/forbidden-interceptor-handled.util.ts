@@ -1,5 +1,6 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 
+import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
 import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 /**
@@ -42,6 +43,7 @@ export function wasHandledByForbiddenInterceptor(
         error instanceof HttpErrorResponse &&
         error.status === 403 &&
         !requestContext.get(SKIP_FORBIDDEN_RELOAD) &&
+        !requestContext.get(INLINE_FORBIDDEN_CODES).has(error.error?.code) &&
         !BUSINESS_RULE_FORBIDDEN_CODES.has(error.error?.code)
     );
 }

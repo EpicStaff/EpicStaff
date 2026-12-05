@@ -3,7 +3,11 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ValidatorFn, Validators } from '@angular/forms';
 import { notWhitespaceValidator } from '@shared/form-validators';
 
-import { FlowReadOnlyService } from '../../services/flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    READ_ONLY_FLOW_MESSAGE,
+    TRIGGER_NODES_NEED_USE_MESSAGE,
+} from '../../services/flow-readonly.service';
 import { NodeSaveErrorsStore } from '../../services/node-save-errors.store';
 import { NodeModel } from './node.model';
 
@@ -24,6 +28,14 @@ export abstract class BaseSidePanel<T extends NodeModel> {
     public readonly isEditingBlocked = computed(() => this.flowReadOnly.isNodeTypeReadOnly(this.node().type));
     /** The same as `isEditingBlocked`; what the panel templates read. */
     public readonly isReadOnly = this.isEditingBlocked;
+    /**
+     * Why the node's file access list can't be changed, shown above it: a flow the user may only view, or a trigger
+     * node without Run on the flow. `null` when it can be changed, and in a version preview (it says so itself).
+     */
+    public readonly fileAccessLockedReason = computed(() => {
+        if (this.flowReadOnly.isPreview || !this.isEditingBlocked()) return null;
+        return this.flowReadOnly.isReadOnly() ? READ_ONLY_FLOW_MESSAGE : TRIGGER_NODES_NEED_USE_MESSAGE;
+    });
     /** The backend's refusal of the node's file access in the last save, shown above its list; `null` without one. */
     public readonly fileAccessRefusal = computed(() => this.saveErrors.fileAccessRefusal(this.node().id));
     private lastInitializedNodeId: string | null = null;

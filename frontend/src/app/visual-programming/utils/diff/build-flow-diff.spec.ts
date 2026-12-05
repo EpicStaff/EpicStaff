@@ -358,7 +358,7 @@ describe('buildFlowDiff', () => {
                 (node) => ({ ...node, storageAccessList: [HIDDEN_ROW] }),
                 {
                     path: 'storage_access_list',
-                    current: { 'payroll.xlsx': 'View allowed' },
+                    current: { 'Hidden file 1': 'View allowed' },
                     version: {},
                 }
             ),
@@ -394,6 +394,19 @@ describe('buildFlowDiff', () => {
             expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
                 expect.objectContaining({ path: testCase.path, current: testCase.current, version: testCase.version }),
             ]);
+        });
+
+        it('shows no change for a hidden row the version holds unchanged, though only the canvas knows its name', () => {
+            // A version preview nulls the id of a file the reader can't see and gives no name.
+            const version = withSnapshotNode(snapshot, ID.python, {
+                storage_access_list: [{ ...HIDDEN_ROW, reference_names: undefined }, ROW],
+            });
+            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
+                ...node,
+                storageAccessList: [HIDDEN_ROW, ROW],
+            }));
+
+            expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
         });
 
         it('treats a node with an empty list and one without a list as the same', () => {

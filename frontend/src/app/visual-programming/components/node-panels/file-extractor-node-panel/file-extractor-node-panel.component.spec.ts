@@ -7,6 +7,7 @@ import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 
 import { AudioToTextNodeModel, FileExtractorNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
+import { READ_ONLY_FLOW_MESSAGE } from '../../../services/flow-readonly.service';
 import { grantPermissions } from '../../../utils/testing/permissions.fixture';
 import { AudioToTextNodePanelComponent } from '../audio-to-text-node-panel/audio-to-text-node-panel.component';
 import { FileExtractorNodePanelComponent } from './file-extractor-node-panel.component';
@@ -86,10 +87,15 @@ describe.each([
         ]);
     });
 
-    it('locks the list in a flow the user may only view', () => {
+    it('locks the list in a flow the user may only view, saying why above it', () => {
         const fixture = render([ActionCode.Read]);
 
         expect(fixture.componentInstance.isReadOnly()).toBe(true);
         expect(host(fixture).querySelector('.perm-cell:not([disabled])')).toBeNull();
+        expect(host(fixture).querySelector('.machine-files__locked')?.textContent).toContain(READ_ONLY_FLOW_MESSAGE);
+    });
+
+    it('shows no lock reason on an editable list', () => {
+        expect(host(render()).querySelector('.machine-files__locked')).toBeNull();
     });
 });

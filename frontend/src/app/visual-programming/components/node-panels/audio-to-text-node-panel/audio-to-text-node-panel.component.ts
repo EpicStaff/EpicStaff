@@ -71,6 +71,7 @@ import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/n
                             formControlName="storage_access_list"
                             [availableActions]="viewOnly"
                             [readonly]="isReadOnly()"
+                            [lockedReason]="fileAccessLockedReason()"
                             [refusal]="fileAccessRefusal()"
                         />
                     </app-diff-field-mark>

@@ -17,7 +17,8 @@ import { ActionCode, BulkDeleteResponse, GraphSessionStatus, NodeType, ResourceC
 import { LlmConfigStorageService } from '@shared/services';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
-import { SKIP_FORBIDDEN_RELOAD } from '../../../../core/interceptors/skip-forbidden-reload.context';
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
+import { INLINE_FORBIDDEN_CODES } from '../../../../core/interceptors/inline-forbidden-codes.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantService } from '../../../../features/flow-assistant/flow-assistant.service';
@@ -2158,7 +2159,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect((payload as { python_node_list: unknown[] }).python_node_list).toEqual([
                 expect.objectContaining({ storage_access_list: [ROW] }),
             ]);
-            expect(context.get(SKIP_FORBIDDEN_RELOAD)).toBe(true);
+            expect([...context.get(INLINE_FORBIDDEN_CODES)]).toEqual(['entity_permission_denied']);
             expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBe(MESSAGE);
             expect(toast['error']).not.toHaveBeenCalled();
             expect(component.hasUnsavedChanges()).toBe(true);
@@ -2186,6 +2187,115 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(toast['error']).toHaveBeenCalledWith(
                 'Failed to save flow: You can\'t use the agent. Not allowed: Agent "Writer".'
             );
+        });
+    });
+
+    describe('a save refused over file access, with two nodes giving file access', () => {
+        const grants = (storageFile: number) =>
+            ({
+                storage_file: storageFile,
+                can_list: 'unset',
+                can_view: 'allow',
+                can_edit: 'allow',
+                can_delete: 'unset',
+            }) as const;
+        const FIRST = { ...livePython, id: 41, uuid: 'python-41', node_number: 1, node_name: 'First' };
+        const SECOND = { ...livePython, id: 42, uuid: 'python-42', node_number: 2, node_name: 'Second' };
+
+        function canvasNode(backendId: number): NodeModel {
+            return flowService.nodes().find((node) => node.backendId === backendId)!;
+        }
+
+        function refuseWith(error: Record<string, unknown>): void {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(() => new HttpErrorResponse({ status: error['status_code'] as number, error }))
+            );
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [
+                            { ...FIRST, storage_access_list: [] },
+                            { ...SECOND, storage_access_list: [] },
+                        ],
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+            flowService.updateNode({ ...canvasNode(41), storageAccessList: [grants(5)] });
+            flowService.updateNode({ ...canvasNode(42), storageAccessList: [grants(6)] });
+        });
+
+        it('shows the refusal only on the node whose list names the refused file', () => {
+            refuseWith({
+                status_code: 403,
+                code: 'entity_permission_denied',
+                message: 'Refused.',
+                denied_entities: [{ entity_type: 'file', id: 6, name: 'q2.csv', action: 'update' }],
+                hidden_denied_count: 0,
+            });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).toBeNull();
+            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).toContain('Refused.');
+        });
+
+        it.each([
+            {
+                refusal: 'a list too long',
+                error: { status_code: 400, code: 'temporary_policy_too_large', message: 'Too many single files.' },
+            },
+            {
+                refusal: 'a file inside a granted folder (not on any list)',
+                error: {
+                    status_code: 403,
+                    code: 'entity_permission_denied',
+                    message: 'Refused.',
+                    denied_entities: [{ entity_type: 'file', id: 99, name: 'inner.csv', action: 'update' }],
+                    hidden_denied_count: 0,
+                },
+            },
+        ])('shows $refusal on every sent node with rows', ({ error }) => {
+            refuseWith(error);
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).not.toBeNull();
+            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).not.toBeNull();
+            expect(toast['error']).not.toHaveBeenCalled();
+        });
+
+        it('toasts a refusal naming only items the user cannot see, on no list', () => {
+            refuseWith({
+                status_code: 403,
+                code: 'entity_permission_denied',
+                message: "You can't do this.",
+                denied_entities: [],
+                hidden_denied_count: 2,
+            });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
+            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining("You can't do this."));
+        });
+
+        it('leaves a plain 403 to the interceptor, which reloads the permissions, and toasts nothing itself', () => {
+            refuseWith({ status_code: 403, code: 'permission_denied', message: 'You do not have access.' });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const [, , context] = flowsApi['bulkSaveGraph'].mock.calls[0] as [number, unknown, HttpContext];
+            const plainForbidden = new HttpErrorResponse({ status: 403, error: { code: 'permission_denied' } });
+            expect(wasHandledByForbiddenInterceptor(plainForbidden, context)).toBe(true);
+            expect(toast['error']).not.toHaveBeenCalled();
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
         });
     });
 

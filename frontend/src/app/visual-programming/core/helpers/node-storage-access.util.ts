@@ -30,6 +30,17 @@ export function storageAccessListPayload(
     return rows ? { [field]: rows } : {};
 }
 
+/** The files and folders the node's lists name, every list of it; rows of files the user can't see have no id. */
+export function storageAccessFileIds(node: NodeModel): Set<number> {
+    const lists = node as NodeStorageAccessLists;
+    const rows = [
+        ...(lists.storageAccessList ?? []),
+        ...(lists.preStorageAccessList ?? []),
+        ...(lists.postStorageAccessList ?? []),
+    ];
+    return new Set(rows.flatMap((row) => (row.storage_file === null ? [] : [row.storage_file])));
+}
+
 /** Whether any list of the node has a row. */
 export function hasStorageAccessRows(node: NodeModel): boolean {
     const lists = node as NodeStorageAccessLists;

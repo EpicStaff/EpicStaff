@@ -68,7 +68,7 @@ import { GraphCollaborationWsService } from 'src/app/features/flows/services/gra
 
 import { CanComponentDeactivate } from '../../../../core/guards/unsaved-changes.guard';
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
-import { SKIP_FORBIDDEN_RELOAD } from '../../../../core/interceptors/skip-forbidden-reload.context';
+import { INLINE_FORBIDDEN_CODES } from '../../../../core/interceptors/inline-forbidden-codes.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantPanelComponent } from '../../../../features/flow-assistant/components/flow-assistant-panel/flow-assistant-panel.component';
@@ -110,7 +110,10 @@ import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
-import { hasStorageAccessRows } from '../../../../visual-programming/core/helpers/node-storage-access.util';
+import {
+    hasStorageAccessRows,
+    storageAccessFileIds,
+} from '../../../../visual-programming/core/helpers/node-storage-access.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
 import {
@@ -206,17 +209,22 @@ interface ButtonShortcut {
  */
 const CDT_EXPLANATIONS_SAVE_DEBOUNCE_MS = 1500;
 
-/** A flow save shows a file access refusal on the nodes' lists itself, so the interceptor stays quiet. */
-const FILE_ACCESS_SAVE_CONTEXT = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true);
+/**
+ * A flow save shows a refusal of the file access it gives above the nodes' lists itself: the interceptor skips that
+ * 403. Any other 403 keeps the interceptor's toast and permission refresh (the role may have changed).
+ */
+const FILE_ACCESS_SAVE_CONTEXT = new HttpContext().set(INLINE_FORBIDDEN_CODES, new Set(['entity_permission_denied']));
 
-/** A refusal about the files of the saved lists: a list too long, or only files refused (or none named). */
-function isFileAccessRefusal(body: unknown): boolean {
+/** The file ids a refusal names (`denied_entities` of kind `file`); `null` when it names no file at all. */
+function refusedFileIds(body: unknown): number[] | null {
     const { code, denied_entities } = (body ?? {}) as { code?: unknown; denied_entities?: unknown };
-    if (code === 'temporary_policy_too_large') return true;
-    return (
-        !Array.isArray(denied_entities) ||
-        denied_entities.every((entity: { entity_type?: unknown }) => entity.entity_type === 'file')
+    if (code === 'temporary_policy_too_large') return [];
+    if (!Array.isArray(denied_entities)) return null;
+    const files = (denied_entities as { entity_type?: unknown; id?: unknown }[]).filter(
+        (entity) => entity.entity_type === 'file'
     );
+    if (files.length === 0) return null;
+    return files.flatMap((entity) => (typeof entity.id === 'number' ? [entity.id] : []));
 }
 
 /** The toast text of a refused save: a 403 about items names them, as the interceptor would have. */
@@ -1255,15 +1263,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
+                } else if (!this.isCurrentGraph(graphId)) {
+                    return EMPTY;
                 } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save flow')) {
                     // Shown above the file access lists of the nodes it is about.
                 } else if (err.status === 400) {
-                    if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
                     const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
                     this.nodeSaveErrors.setAll(refused.byNodeId);
                     this.toastService.error(this.saveRefusedMessage('Failed to save flow', refused, err));
-                } else {
+                } else if (!wasHandledByForbiddenInterceptor(err, FILE_ACCESS_SAVE_CONTEXT)) {
                     this.toastService.error(`Failed to save flow: ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
@@ -1292,8 +1301,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     /**
      * A save refused over file access (an action the saver does not hold on a file, a list too long for one storage
-     * credential) is shown above the file access lists of the sent nodes that have rows; toasted only when no such
-     * node was sent. False for any other error.
+     * credential) is shown above the file access lists of the sent nodes whose rows name a refused file. When no row
+     * names one (a list too long, a file inside a granted folder, a file the user can't see), it goes on every sent
+     * node with rows; toasted only when no such node was sent. False for any other error, a refusal naming no file
+     * included.
      */
     private showFileAccessRefusal(
         error: HttpErrorResponse,
@@ -1301,12 +1312,17 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         prefix: string
     ): boolean {
         const message = fileAccessRefusalMessage(error.error);
-        if (message === null || !isFileAccessRefusal(error.error)) return false;
+        const refusedFiles = refusedFileIds(error.error);
+        if (message === null || refusedFiles === null) return false;
         const diffs: NodeDiff<NodeModel>[] = Object.values(nodeDiff);
-        const nodeIds = diffs
+        const nodesWithRows = diffs
             .flatMap((diff) => [...diff.toCreate, ...diff.toUpdate.map(({ current }) => current)])
-            .filter(hasStorageAccessRows)
-            .map((node) => node.id);
+            .filter(hasStorageAccessRows);
+        const namingRefusedFile = nodesWithRows.filter((node) => {
+            const fileIds = storageAccessFileIds(node);
+            return refusedFiles.some((fileId) => fileIds.has(fileId));
+        });
+        const nodeIds = (namingRefusedFile.length > 0 ? namingRefusedFile : nodesWithRows).map((node) => node.id);
         if (nodeIds.length > 0) {
             this.nodeSaveErrors.setFileAccessRefusal(nodeIds, message);
         } else {
@@ -1502,15 +1518,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
+                } else if (!this.isCurrentGraph(graphId)) {
+                    return EMPTY;
                 } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save node')) {
                     // Shown above the node's file access lists.
                 } else if (err.status === 400) {
-                    if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // Only this node was sent; the errors of the others stand.
                     const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);
                     this.toastService.error(this.saveRefusedMessage('Failed to save node', refused, err));
-                } else {
+                } else if (!wasHandledByForbiddenInterceptor(err, FILE_ACCESS_SAVE_CONTEXT)) {
                     this.toastService.error(`Failed to save node: ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
