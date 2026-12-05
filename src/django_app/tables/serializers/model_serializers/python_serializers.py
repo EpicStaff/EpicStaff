@@ -283,10 +283,12 @@ class PythonCodeToolSerializer(
                     python_code_data=python_code_data,
                 )
 
-            for attr, value in validated_data.items():
-                if attr != "built_in":
-                    setattr(instance, attr, value)
-            instance.save()
+            # Only the columns the request changes are written: the rest of `instance` may
+            # be older than the row, and writing it back would undo another save.
+            changed_fields = [attr for attr in validated_data if attr != "built_in"]
+            for attr in changed_fields:
+                setattr(instance, attr, validated_data[attr])
+            instance.save(update_fields=[*changed_fields, "updated_at"])
 
             if labels is not None:
                 set_org_scoped_labels(instance, labels, self.context.get("request"))

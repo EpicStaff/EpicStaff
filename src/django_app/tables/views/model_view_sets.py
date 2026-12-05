@@ -562,6 +562,12 @@ class PythonCodeToolViewSet(
                 that some allowed connections don't set, and the request lacks
                 `?confirm_broken_connections=true`.
         """
+        # The checks below and the secret Use check must judge the tool as this save
+        # finds it: an instance read before another save of it committed would let this
+        # save pass on, or write back, what that save changed (its `use_storage` for one).
+        serializer.instance.refresh_from_db(
+            from_queryset=PythonCodeTool.all_objects.select_for_update(of=("self",))
+        )
         self._code_lock().assert_may_change_tool_code(
             serializer.instance, serializer.validated_data
         )
