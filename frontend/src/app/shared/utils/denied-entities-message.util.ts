@@ -11,12 +11,14 @@ const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
 };
 
 const HIDDEN_ITEMS_PHRASE = "you can't see";
+const MORE_ITEMS_PATTERN = /\band \d+ more\b/;
 const LIST_INTRODUCTION = 'Not allowed:';
 
 /**
  * The sentence that tells the user about a 403 refusal on items: the envelope's `message`, then "Not allowed:" and
- * the refused items it names (`denied_entities`), then "… and N more" (`more_denied_count`, visible items past the backend's list limit), then "and N you can't see" (`hidden_denied_count`). A refusal whose `message`
- * already names an item or the hidden ones is not told twice. `fallback` stands in for a body without a message.
+ * the refused items it names (`denied_entities`), then "… and N more" (`more_denied_count`, visible items past the
+ * backend's list limit), then "and N you can't see" (`hidden_denied_count`). A refusal whose `message` already names
+ * an item, the "and N more" part or the hidden ones is not told twice. `fallback` stands in for a body without a message.
  */
 export function formatDeniedEntitiesMessage(body: unknown, fallback = 'Forbidden'): string {
     const refusal = readRefusal(body);
@@ -28,7 +30,8 @@ export function formatDeniedEntitiesMessage(body: unknown, fallback = 'Forbidden
     if (!names.length && !hiddenCount) return message;
     if (!names.length)
         return `${message} ${LIST_INTRODUCTION} ${hiddenCount} ${hiddenCount === 1 ? 'item' : 'items'} ${HIDDEN_ITEMS_PHRASE}.`;
-    const more = refusal.more_denied_count ? ` … and ${refusal.more_denied_count} more` : '';
+    const moreCount = MORE_ITEMS_PATTERN.test(message) ? 0 : refusal.more_denied_count;
+    const more = moreCount ? ` … and ${moreCount} more` : '';
     const hiddenLead = more ? ', and' : ' … and';
     const hidden = hiddenCount ? `${hiddenLead} ${hiddenCount} ${HIDDEN_ITEMS_PHRASE}` : '';
     return `${message} ${LIST_INTRODUCTION} ${names.join(', ')}${more}${hidden}.`;

@@ -43,6 +43,29 @@ describe('formatDeniedEntitiesMessage', () => {
             expected: `Refused. Not allowed: ${Array.from({ length: 20 }, (_, index) => `Flow "Flow ${index + 1}"`).join(', ')} … and 5 more, and 2 you can't see.`,
         },
         {
+            case: 'visible items past the list limit are counted without hidden ones',
+            body: {
+                message: 'Refused.',
+                denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: 'update' }],
+                hidden_denied_count: 0,
+                more_denied_count: 5,
+            },
+            expected: 'Refused. Not allowed: Flow "Billing" … and 5 more.',
+        },
+        {
+            case: 'a message that already says and N more is not told it twice',
+            body: {
+                message: 'Refused. Not allowed: Flow "Billing" … and 5 more.',
+                denied_entities: [
+                    { entity_type: 'flow', id: 1, name: 'Billing', action: 'update' },
+                    { entity_type: 'flow', id: 2, name: 'Sales', action: 'update' },
+                ],
+                hidden_denied_count: 0,
+                more_denied_count: 5,
+            },
+            expected: 'Refused. Not allowed: Flow "Billing" … and 5 more. Not allowed: Flow "Sales".',
+        },
+        {
             case: 'a zero more count leaves the text unchanged',
             body: {
                 message: 'Refused.',
