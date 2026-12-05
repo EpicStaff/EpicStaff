@@ -32,6 +32,7 @@ import { movedStorageItemsMessage } from '../utils/storage-delete-message.utils'
 import { getFileExtension } from '../utils/storage-file.utils';
 import { toStorageItems } from '../utils/storage-tree.utils';
 import { describeUploadFailures } from '../utils/upload-error.utils';
+import { zipSkippedMessage } from '../utils/zip-download.utils';
 import { StorageApiService } from './storage-api.service';
 import { StorageUploadService } from './storage-upload.service';
 
@@ -395,13 +396,7 @@ export class StorageTreeFacade {
         switch (event.action) {
             case 'download':
                 if (event.item.type === 'folder') {
-                    this.storageApiService
-                        .downloadZip([event.item.path])
-                        .pipe(takeUntilDestroyed(this.destroyRef))
-                        .subscribe({
-                            next: (blob) => downloadBlob(blob, `${event.item.name}.zip`),
-                            error: () => this.toastService.error('Failed to download folder'),
-                        });
+                    this.downloadAsZip([event.item.path], `${event.item.name}.zip`, 'Failed to download folder');
                 } else {
                     this.storageApiService
                         .downloadBlob(event.item.path)
@@ -573,14 +568,20 @@ export class StorageTreeFacade {
         if (items.length < 2) return;
 
         const parentPath = this.getParentPath(items[0].path);
-        const name = this.buildUniqueFolderName(parentPath);
-        const targetPath = parentPath ? `${parentPath}/${name}` : name;
+        const requestedName = this.buildUniqueFolderName(parentPath);
+        // The server answers with the folder it made: "#N"-suffixed when an item the user can't see holds the name.
+        let targetPath = parentPath ? `${parentPath}/${requestedName}` : requestedName;
+        let name = requestedName;
         let movedCount = 0;
 
         this.storageApiService
             .mkdir(targetPath)
             .pipe(
-                switchMap(() => this.moveSequentially(items, targetPath)),
+                switchMap((created) => {
+                    targetPath = created.path;
+                    name = created.path.split('/').pop() ?? requestedName;
+                    return this.moveSequentially(items, targetPath);
+                }),
                 switchMap((outcome) =>
                     outcome.moved.length > 0
                         ? of(outcome)
@@ -789,13 +790,7 @@ export class StorageTreeFacade {
             this.toastService.info('Select a file or folder first');
             return;
         }
-        this.storageApiService
-            .downloadZip(paths)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: (blob) => downloadBlob(blob, 'selected-items.zip'),
-                error: () => this.toastService.error('Failed to download selected items'),
-            });
+        this.downloadAsZip(paths, 'selected-items.zip', 'Failed to download selected items');
     }
 
     private handleDeleteSelected(selectedItems: StorageItem[]): void {
@@ -810,12 +805,21 @@ export class StorageTreeFacade {
             this.toastService.info('Nothing to download');
             return;
         }
+        this.downloadAsZip(paths, 'storage-all.zip', 'Failed to download all items');
+    }
+
+    /** The zip holds only what the user may export; a warning names what it left out. */
+    private downloadAsZip(paths: string[], filename: string, failureMessage: string): void {
         this.storageApiService
             .downloadZip(paths)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (blob) => downloadBlob(blob, 'storage-all.zip'),
-                error: () => this.toastService.error('Failed to download all items'),
+                next: ({ blob, skipped }) => {
+                    downloadBlob(blob, filename);
+                    const skippedMessage = zipSkippedMessage(skipped);
+                    if (skippedMessage) this.toastService.warning(skippedMessage);
+                },
+                error: () => this.toastService.error(failureMessage),
             });
     }
 

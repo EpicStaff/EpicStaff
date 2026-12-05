@@ -15,27 +15,40 @@ const MAX_NAMES_PER_TYPE = 5;
 
 const UNKNOWN_ENTITY_LABEL = { singular: 'item', plural: 'items' };
 
+// A session export leaves out the sub-sessions of a flow the user may not export; the job names that flow.
+const SESSION_EXPORT_FLOW_LABEL = { singular: 'flow', plural: 'flows' };
+
 /**
  * One sentence telling the user which child entities an export left out for lack of export permission.
- * Returns null when nothing was excluded.
+ * Returns null when nothing was excluded. `mainEntity` is what the job exported (`'Session'` words it for
+ * sessions: what they leave out are the sub-sessions of flows).
  *
  *  [{ type: 'AgentDefinition', count: 3, names: ['A', 'B', 'C'] }, { type: 'PythonCodeTool', count: 2, names: [] }]
  *    → 'Exported without 3 agents (A, B, C) and 2 Python tools. You do not have permission to export these. Re-assign them after import.'
+ *  [{ type: 'Flow', count: 1, names: ['Payroll'] }], 'Session'
+ *    → 'Exported without the sub-sessions of 1 flow (Payroll). You do not have permission to export this flow.'
  */
-export function formatExportExclusionWarning(excluded: ExcludedExportEntity[]): string | null {
+export function formatExportExclusionWarning(excluded: ExcludedExportEntity[], mainEntity?: string): string | null {
     if (excluded.length === 0) {
         return null;
     }
-    const parts = excluded.map(formatEntry);
+    if (mainEntity === 'Session') {
+        const flowCount = excluded.reduce((sum, entry) => sum + entry.count, 0);
+        const parts = excluded.map((entry) => formatEntry(entry, SESSION_EXPORT_FLOW_LABEL));
+        const flows = flowCount === 1 ? 'this flow' : 'these flows';
+        return `Exported without the sub-sessions of ${joinParts(parts)}. You do not have permission to export ${flows}.`;
+    }
+    const parts = excluded.map((entry) => formatEntry(entry, ENTITY_LABELS[entry.type] ?? UNKNOWN_ENTITY_LABEL));
     return `Exported without ${joinParts(parts)}. You do not have permission to export these. Re-assign them after import.`;
 }
 
 export function showExportExclusionWarning(
     toastService: ToastService,
     excluded: ExcludedExportEntity[],
+    mainEntity?: string,
     position?: ToastPosition
 ): void {
-    const warning = formatExportExclusionWarning(excluded);
+    const warning = formatExportExclusionWarning(excluded, mainEntity);
     if (warning) {
         toastService.warning(warning, EXPORT_WARNING_DURATION_MS, position);
     }
@@ -61,8 +74,7 @@ export function groupExcludedExportItems(items: ExcludedExportItem[]): ExcludedE
     return [...byType.values()];
 }
 
-function formatEntry(entry: ExcludedExportEntity): string {
-    const label = ENTITY_LABELS[entry.type] ?? UNKNOWN_ENTITY_LABEL;
+function formatEntry(entry: ExcludedExportEntity, label: { singular: string; plural: string }): string {
     const subject = `${entry.count} ${entry.count === 1 ? label.singular : label.plural}`;
     if (entry.names.length === 0) {
         return subject;

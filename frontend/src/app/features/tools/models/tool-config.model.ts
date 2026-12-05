@@ -14,15 +14,17 @@ export interface GetToolUsage {
     shared_surface: UsageItem[];
 }
 
+/** A surface using the tool. In `agent_surface`, an agent the user cannot view comes as its name with a null `id`. */
 export interface UsageItem {
-    id: number;
+    id: number | null;
     name: string;
 }
 
+/** A node of a flow using the tool; a flow the user cannot view comes as its name, `id` and `node_id` null. */
 export interface InlineUsageItem {
-    id: number;
+    id: number | null;
     name: string;
-    node_id: number;
+    node_id: number | null;
 }
 
 export interface GetBulkToolUsageItem {

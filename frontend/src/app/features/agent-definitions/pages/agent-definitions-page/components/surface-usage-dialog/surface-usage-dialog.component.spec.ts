@@ -198,4 +198,44 @@ describe('SurfaceUsageDialogComponent', () => {
 
         expect(close).toHaveBeenCalledExactlyOnceWith(1);
     });
+    describe('an agent or flow the user cannot view', () => {
+        const HIDDEN: SurfaceUsage = {
+            agents: [
+                { agentId: 1, agentName: 'Researcher', placeLabel: 'Chat' },
+                { agentId: null, agentName: 'Payroll bot', placeLabel: null },
+            ],
+            flows: [{ flowId: null, flowName: 'Salaries', nodes: [] }],
+            hiddenAgentCount: 0,
+            hiddenFlowCount: 0,
+        };
+
+        it('lists the hidden agent by name with a lock, and offers no way to open it', async () => {
+            const { host } = await render(of(HIDDEN));
+            const row = Array.from(host.querySelectorAll<HTMLElement>('.usage-row')).find((candidate) =>
+                candidate.textContent?.includes('Payroll bot')
+            )!;
+
+            expect(row.querySelector(`[aria-label="You don't have access to this agent"]`)).not.toBeNull();
+            expect(row.querySelector('button')).toBeNull();
+        });
+
+        it('lists the hidden flow by name with a lock, with no nodes to expand and no way to open it', async () => {
+            const { host } = await render(of(HIDDEN));
+            const row = Array.from(host.querySelectorAll<HTMLElement>('.usage-row')).find((candidate) =>
+                candidate.textContent?.includes('Salaries')
+            )!;
+
+            expect(row.querySelector(`[aria-label="You don't have access to this flow"]`)).not.toBeNull();
+            expect(row.querySelector('button')).toBeNull();
+        });
+
+        it('counts the hidden entries as agents and flows', async () => {
+            const { host } = await render(of(HIDDEN));
+
+            const headings = Array.from(host.querySelectorAll('.usage-section__heading')).map((heading) =>
+                squash(heading.textContent)
+            );
+            expect(headings).toEqual(['Summary 3', 'Agent 2', 'Flow 1']);
+        });
+    });
 });

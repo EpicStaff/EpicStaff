@@ -73,9 +73,12 @@
             <div class="storage-details-dialog__section-title">USED IN FLOWS</div>
             @if (usedInFlows.length) {
                 <div class="storage-details-dialog__chips">
-                    @for (flow of usedInFlows; track flow.id) {
+                    @for (flow of usedInFlows; track $index) {
                         <span class="storage-details-dialog__chip">
                             {{ flow.name }}
+                            @if (flow.id === null) {
+                                <app-hidden-item-lock kind="flow" />
+                            }
                         </span>
                     }
                 </div>

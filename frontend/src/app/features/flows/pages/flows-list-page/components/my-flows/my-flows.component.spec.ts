@@ -212,7 +212,6 @@ interface Rendered {
     fixture: ComponentFixture<MyFlowsComponent>;
     host: HTMLElement;
     open: ReturnType<typeof vi.fn>;
-    getGraphLightById: ReturnType<typeof vi.fn>;
     getGraphById: ReturnType<typeof vi.fn>;
     toastError: ReturnType<typeof vi.fn>;
 }
@@ -229,7 +228,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 function render({ flows, canWrite = true }: Setup): Rendered {
     const open = vi.fn();
-    const getGraphLightById = vi.fn(() => throwError(() => new Error('not stubbed')));
     // The full graph (every node) is never needed for the details dialog.
     const getGraphById = vi.fn(() => throwError(() => new Error('the full graph must not be fetched')));
     const toastError = vi.fn();
@@ -238,7 +236,7 @@ function render({ flows, canWrite = true }: Setup): Rendered {
             provideRouter([]),
             {
                 provide: FlowsApiService,
-                useValue: { getGraphsLight: () => of(flows), getGraphLightById, getGraphById },
+                useValue: { getGraphsLight: () => of(flows), getGraphById },
             },
             { provide: LabelsStorageService, useValue: { labels: signal([]), activeLabelFilter: signal('all') } },
             { provide: AuthorshipDetailsDialogService, useValue: { open } },
@@ -262,7 +260,7 @@ function render({ flows, canWrite = true }: Setup): Rendered {
     // The first pass loads the flows, the second renders their cards.
     fixture.detectChanges();
     fixture.detectChanges();
-    return { fixture, host: fixture.nativeElement as HTMLElement, open, getGraphLightById, getGraphById, toastError };
+    return { fixture, host: fixture.nativeElement as HTMLElement, open, getGraphById, toastError };
 }
 
 function card(host: HTMLElement, flowName: string): HTMLElement {
@@ -348,13 +346,12 @@ describe('MyFlowsComponent "View details"', () => {
     });
 
     it("shows a subflow row's own authorship from its list entry, closing back to the row's ⋮ button", () => {
-        const { fixture, host, open, getGraphLightById } = render({ flows: [FLOW, SUBFLOW] });
+        const { fixture, host, open } = render({ flows: [FLOW, SUBFLOW] });
         const flowCard = card(host, 'Test Flow 1');
         expandSubflows(fixture, flowCard);
 
         chooseViewDetails(fixture, subflowMenuButton(flowCard));
 
-        expect(getGraphLightById).not.toHaveBeenCalled();
         expect(open).toHaveBeenCalledWith(
             'Flow Details',
             { created_by: EDITOR, created_at: '2026-04-01T08:00:00Z', last_edited_by: null, last_edited_at: null },
@@ -363,14 +360,13 @@ describe('MyFlowsComponent "View details"', () => {
     });
 
     // A subflow missing from the caller's flow list is one they cannot see: its row is listed by name only.
-    it('offers no menu on a subflow that is not in the flow list, and fetches nothing for it', () => {
-        const { fixture, host, getGraphLightById } = render({ flows: [FLOW] });
+    it('offers no menu on a subflow that is not in the flow list', () => {
+        const { fixture, host } = render({ flows: [FLOW] });
         const flowCard = card(host, 'Test Flow 1');
         expandSubflows(fixture, flowCard);
 
         expect(flowCard.querySelector('.subflow-item')?.textContent).toContain('Subflow 1');
         expect(flowCard.querySelector('.subflow-item .menu-button')).toBeNull();
-        expect(getGraphLightById).not.toHaveBeenCalled();
     });
 });
 

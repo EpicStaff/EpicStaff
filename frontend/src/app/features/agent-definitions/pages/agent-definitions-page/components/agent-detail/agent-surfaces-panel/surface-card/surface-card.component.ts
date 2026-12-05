@@ -40,6 +40,7 @@ import {
     TooltipOnOverflowDirective,
 } from '@shared/directives';
 import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
+import { hiddenReferenceReason } from '@shared/utils';
 import { map, switchMap, take } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -1291,7 +1292,7 @@ export class SurfaceCardComponent {
     }
 
     protected hiddenReferenceLabel(kind: string): string {
-        return `You don't have access to this ${kind}`;
+        return hiddenReferenceReason(kind);
     }
 
     private visibleCollectionIds(): Set<number> {

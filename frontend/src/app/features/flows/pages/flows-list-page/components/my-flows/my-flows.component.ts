@@ -343,26 +343,12 @@ export class MyFlowsComponent implements AfterViewChecked {
 
     /**
      * A subflow row builds its light graph client-side, without authorship, so the flow is resolved by
-     * id: the loaded list entry carries the author and last edit, and a subflow the label filter hides
-     * is fetched from graph-light.
+     * id: the loaded list entry carries the author and last edit. A subflow offers its menu only when it
+     * is in that list, so every flow asked about is there.
      */
     private openFlowDetails(flow: GetGraphLightRequest, trigger: HTMLElement | undefined): void {
-        const listedFlow = this.flowsService.flows().find((candidate) => candidate.id === flow.id);
-        if (listedFlow) {
-            this.showFlowDetails(listedFlow, trigger);
-            return;
-        }
-        this.flowApiService
-            .getGraphLightById(flow.id)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: (fetchedFlow) => this.showFlowDetails(fetchedFlow, trigger),
-                error: () => this.toastService.error(`Failed to load details of flow "${flow.name}"`),
-            });
-    }
-
-    private showFlowDetails(flow: GetGraphLightRequest, trigger: HTMLElement | undefined): void {
-        this.authorshipDetailsDialog.open('Flow Details', this.toAuthorshipSource(flow), trigger);
+        const listedFlow = this.flowsService.flows().find((candidate) => candidate.id === flow.id) ?? flow;
+        this.authorshipDetailsDialog.open('Flow Details', this.toAuthorshipSource(listedFlow), trigger);
     }
 
     // The list's light graphs leave authorship optional; any field absent renders as the dialog's "unknown".

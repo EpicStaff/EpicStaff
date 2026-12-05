@@ -56,7 +56,7 @@ describe('SecretUsageDialogComponent', () => {
         fixture.detectChanges();
         TestBed.inject(HttpTestingController).expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`).flush(response);
         fixture.detectChanges();
-        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')!.click();
+        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')?.click();
         fixture.detectChanges();
     }
 
@@ -79,5 +79,47 @@ describe('SecretUsageDialogComponent', () => {
         openNodeButtons()[1].click();
 
         expect(openWindow).toHaveBeenCalledWith(`/flows/${FLOW_ID}?nodeId=12`, '_blank');
+    });
+    describe('a flow the user cannot view', () => {
+        const WITH_HIDDEN_FLOW: SecretUsageResponse = {
+            readable_total: 2,
+            hidden_total: 0,
+            categories: [
+                {
+                    key: 'flows',
+                    items: [
+                        { id: null, name: 'Payroll', nodes: [] },
+                        {
+                            id: FLOW_ID,
+                            name: 'Billing',
+                            nodes: [
+                                { id: 11, node_number: 1, name: 'Fetch', node_type: NodeType.PYTHON, code_field: null },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+
+        function flowRow(name: string): HTMLElement {
+            return Array.from(element.querySelectorAll<HTMLElement>('.secret-usage-dialog__row')).find((row) =>
+                row.textContent?.includes(name)
+            )!;
+        }
+
+        it('is listed by name with a lock, with no nodes to show and no way to open it', () => {
+            open(WITH_HIDDEN_FLOW);
+
+            const row = flowRow('Payroll');
+            expect(row.querySelector(`[aria-label="You don't have access to this flow"]`)).not.toBeNull();
+            expect(row.querySelector('button')).toBeNull();
+            expect(flowRow('Billing').querySelector('button[aria-label="Open flow"]')).not.toBeNull();
+        });
+
+        it('counts as a flow', () => {
+            open(WITH_HIDDEN_FLOW);
+
+            expect(element.querySelector('.secret-usage-dialog__category-count')?.textContent?.trim()).toBe('2');
+        });
     });
 });

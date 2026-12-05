@@ -137,6 +137,21 @@ describe('StorageDetailsDialogComponent used in flows', () => {
             'WHO HAS ACCESS',
         ]);
     });
+
+    it('names a flow the user cannot view, with a lock, next to the ones they can', () => {
+        const host = mount(AUTHORED_FILE, ALL_PERMISSIONS, [
+            { id: 4, name: 'Billing' },
+            { id: null, name: 'Payroll' },
+            { id: null, name: 'Bonuses' },
+        ]);
+
+        const chips = Array.from(host.querySelectorAll<HTMLElement>('.storage-details-dialog__chip'));
+        expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Billing', 'Payroll', 'Bonuses']);
+        const locked = chips.map(
+            (chip) => chip.querySelector(`[aria-label="You don't have access to this flow"]`) !== null
+        );
+        expect(locked).toEqual([false, true, true]);
+    });
 });
 
 describe('StorageDetailsDialogComponent who has access', () => {

@@ -435,17 +435,6 @@ describe('StorageUploadService', () => {
             );
         });
 
-        it('speaks of the oldest item when the purged entry has no readable name', () => {
-            const batch = startBatch(['a.txt']);
-            succeedPurging(takeStreamRequests()[0], [{ name: null, size: 100 }]);
-
-            expect(batch.result()).toBeDefined();
-            expect(toastWarning).toHaveBeenCalledTimes(1);
-            expect(toastWarning).toHaveBeenCalledWith(
-                'Storage was full, so the oldest item in the recycle bin was permanently deleted.'
-            );
-        });
-
         it('aggregates the whole batch into one toast once the last file settles', () => {
             const batch = startBatch(['a.txt', 'b.txt', 'c.txt', 'd.txt']);
             const [first, second, third] = takeStreamRequests();

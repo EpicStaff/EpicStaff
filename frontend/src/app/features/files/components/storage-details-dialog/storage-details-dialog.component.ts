@@ -1,7 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, AuthorshipDetailsComponent, EntityAccessPanelComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsComponent,
+    EntityAccessPanelComponent,
+    HiddenItemLockComponent,
+} from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 import { canOnEntity } from '@shared/utils';
@@ -23,6 +28,7 @@ interface StorageDetailsDialogData extends StorageItemInfo {
         FileSizePipe,
         HasPermissionDirective,
         EntityAccessPanelComponent,
+        HiddenItemLockComponent,
     ],
     templateUrl: './storage-details-dialog.component.html',
     styleUrls: ['./storage-details-dialog.component.scss'],

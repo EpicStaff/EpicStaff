@@ -17,12 +17,6 @@ describe('recycleBinPurgeMessage', () => {
         );
     });
 
-    it('speaks of the oldest item when the single entry has no readable name', () => {
-        expect(recycleBinPurgeMessage([{ name: null, size: 7 }])).toBe(
-            'Storage was full, so the oldest item in the recycle bin was permanently deleted.'
-        );
-    });
-
     it('counts several purged entries', () => {
         const entries = [
             { name: 'a.txt', size: 1 },
@@ -31,16 +25,6 @@ describe('recycleBinPurgeMessage', () => {
         ];
         expect(recycleBinPurgeMessage(entries)).toBe(
             'Storage was full, so the 3 oldest items in the recycle bin were permanently deleted.'
-        );
-    });
-
-    it('counts several entries without readable names', () => {
-        const entries = [
-            { name: null, size: 1 },
-            { name: null, size: 2 },
-        ];
-        expect(recycleBinPurgeMessage(entries)).toBe(
-            'Storage was full, so the 2 oldest items in the recycle bin were permanently deleted.'
         );
     });
 

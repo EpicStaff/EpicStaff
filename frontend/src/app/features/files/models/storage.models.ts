@@ -61,8 +61,9 @@ export interface StorageTreeResponse {
     tree: StorageTreeNode;
 }
 
+/** A flow using a storage item; one the user cannot view comes by name only, with a null `id`. */
 export interface StorageGraph {
-    id: number;
+    id: number | null;
     name: string;
 }
 
@@ -104,8 +105,8 @@ export interface StorageUploadBatchResult {
 
 /** A recycle-bin entry (a file, or a folder whose path ends with "/") the server permanently deleted to make room for a write. */
 export interface RecycleBinPurgedEntry {
-    /** Path of the purged bin entry; null when the user isn't allowed to read files. */
-    name: string | null;
+    /** Path of the purged bin entry: the server purges only entries the user can view, so it is always named. */
+    name: string;
     /** Bytes freed. */
     size: number;
 }
@@ -118,17 +119,36 @@ export interface StorageWriteResponse {
     recycle_bin_purged: RecycleBinPurgedEntry[];
 }
 
+/** Response of POST storage/mkdir/: `path` is the folder made, "#N"-suffixed when the name was taken by an item the user can't see. */
+export interface StorageMkdirResponse {
+    path: string;
+    created: boolean;
+}
+
+/** Files a zip download left out because the user may not export them: all counted, as many named as fit. */
+export interface StorageZipSkipped {
+    count: number;
+    names: string[];
+}
+
+/** POST storage/download-zip/: the archive, and what it left out (its `X-Download-Manifest` header). */
+export interface StorageZipDownload {
+    blob: Blob;
+    skipped: StorageZipSkipped;
+}
+
 /** Response of POST storage/copy/. */
 export type StorageCopyResponse = StorageWriteResponse;
 
+/** A flow, surface or agent linked to storage items; a flow or agent the user cannot view has a null `id`. */
 export interface StorageUsageItem {
-    id: number;
+    id: number | null;
     name: string;
 }
 
 /**
- * Where storage items are linked, for one kind of resource. `used` is always accurate; `items` is
- * empty when the user may not read that kind, so it cannot tell "unused" from "hidden".
+ * Where storage items are linked, for one kind of resource. `used` is always accurate. Flows and agents are
+ * always named; surfaces' `items` is empty when the user may not read surfaces ("used" but unnamed).
  */
 export interface StorageUsageGroup {
     used: boolean;
@@ -169,9 +189,10 @@ export interface StorageUploadLimits {
     document_extensions: string[];
 }
 
+/** A file a run wrote; one the user cannot view comes by name only, with a null `id` and `path`. */
 export interface SessionOutputFile {
-    id: number;
-    path: string;
+    id: number | null;
+    path: string | null;
     name: string;
     added_at: string;
     size?: number;

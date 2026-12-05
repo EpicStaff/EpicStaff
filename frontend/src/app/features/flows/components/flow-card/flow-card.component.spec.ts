@@ -30,7 +30,7 @@ let fixture: ComponentFixture<FlowCardComponent>;
 let emitted: FlowCardAction[];
 
 /** The card with its subflows shown; `visibleFlows` is the caller's flow list. The role grants everything. */
-function renderExpanded(visibleFlows: GetGraphLightRequest[]): HTMLElement {
+function renderExpanded(visibleFlows: GetGraphLightRequest[], flow: GetGraphLightRequest = PARENT): HTMLElement {
     TestBed.configureTestingModule({
         providers: [
             { provide: PermissionsService, useValue: { can: () => true } },
@@ -39,7 +39,7 @@ function renderExpanded(visibleFlows: GetGraphLightRequest[]): HTMLElement {
         ],
     });
     fixture = TestBed.createComponent(FlowCardComponent);
-    fixture.componentRef.setInput('flow', PARENT);
+    fixture.componentRef.setInput('flow', flow);
     emitted = [];
     fixture.componentInstance.action.subscribe((action) => emitted.push(action));
     fixture.detectChanges();
@@ -72,7 +72,8 @@ describe('FlowCardComponent subflow rows', () => {
             { ...PARENT, id: PAYROLL_ID, name: 'Payroll', entity_actions_allowed: [ActionCode.Read] },
         ]);
 
-        expect(openSubflowMenu()).toEqual(['View sessions', 'Copy', 'View details']);
+        // "Who has access" needs only View on the subflow (and Roles Read, which the role grants).
+        expect(openSubflowMenu()).toEqual(['View sessions', 'Copy', 'View details', 'Who has access']);
     });
 
     it("hands the subflow's own actions on to what its menu opens (its sessions dialog)", () => {
@@ -96,5 +97,28 @@ describe('FlowCardComponent subflow rows', () => {
 
         expect(subflowRow().textContent).toContain('Payroll');
         expect(subflowRow().querySelector('app-flow-menu')).toBeNull();
+    });
+    describe('a subflow the user cannot view (its name only, a null id)', () => {
+        const WITH_HIDDEN_SUBFLOW: GetGraphLightRequest = { ...PARENT, subflows: [{ id: null, name: 'Salaries' }] };
+
+        it('is listed by name with a lock, without an id, a description or a menu', () => {
+            renderExpanded([WITH_HIDDEN_SUBFLOW], WITH_HIDDEN_SUBFLOW);
+
+            expect(subflowRow().textContent).toContain('Salaries');
+            expect(subflowRow().querySelector(`[aria-label="You don't have access to this flow"]`)).not.toBeNull();
+            expect(subflowRow().textContent).not.toContain('ID');
+            expect(subflowRow().textContent).not.toContain('No description provided.');
+            expect(subflowRow().querySelector('app-flow-menu')).toBeNull();
+        });
+
+        it('opens nothing when clicked', () => {
+            renderExpanded([WITH_HIDDEN_SUBFLOW], WITH_HIDDEN_SUBFLOW);
+            const opened: GetGraphLightRequest[] = [];
+            fixture.componentInstance.cardClick.subscribe((flow) => opened.push(flow));
+
+            subflowRow().click();
+
+            expect(opened).toEqual([]);
+        });
     });
 });

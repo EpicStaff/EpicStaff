@@ -20,7 +20,8 @@ export interface ImportFromStorageRequest {
     storage_file_ids: number[];
 }
 
-export type StorageImportSkipReason = 'unsupported_type' | 'too_large' | 'duplicate';
+/** `export_not_allowed`: a file a selected folder holds that the user may not export (the rest is imported). */
+export type StorageImportSkipReason = 'unsupported_type' | 'too_large' | 'duplicate' | 'export_not_allowed';
 
 export interface StorageImportSkippedFile {
     storage_file_id: number;

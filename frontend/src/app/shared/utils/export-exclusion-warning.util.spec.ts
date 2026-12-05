@@ -73,6 +73,26 @@ describe('formatExportExclusionWarning', () => {
     });
 });
 
+describe('formatExportExclusionWarning for a session export', () => {
+    // A session export leaves out the sub-sessions of a flow the user may not export, named by that flow.
+    it.each([
+        {
+            name: 'names the flows whose sub-sessions were left out',
+            excluded: [{ type: 'Flow', count: 2, names: ['Billing', 'Payroll'] }],
+            expected:
+                'Exported without the sub-sessions of 2 flows (Billing, Payroll). You do not have permission to export these flows.',
+        },
+        {
+            name: 'uses the singular for one flow',
+            excluded: [{ type: 'Flow', count: 1, names: ['Payroll'] }],
+            expected:
+                'Exported without the sub-sessions of 1 flow (Payroll). You do not have permission to export this flow.',
+        },
+    ])('$name', ({ excluded, expected }) => {
+        expect(formatExportExclusionWarning(excluded, 'Session')).toBe(expected);
+    });
+});
+
 describe('groupExcludedExportItems', () => {
     const item = (entity_type: string, entity_id: number | null, name: string): ExcludedExportItem => ({
         entity_type,

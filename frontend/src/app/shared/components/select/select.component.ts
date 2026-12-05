@@ -21,7 +21,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { deepEqual } from '@shared/utils';
+import { deepEqual, hiddenReferenceReason } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -272,7 +272,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     });
     protected readonly hiddenValueTooltip = computed(() => {
         const hidden = this.shownHiddenValue();
-        return hidden ? `You don't have access to this ${hidden.kind}` : '';
+        return hidden ? hiddenReferenceReason(hidden.kind) : '';
     });
 
     protected readonly displayText = computed<string>(() => {

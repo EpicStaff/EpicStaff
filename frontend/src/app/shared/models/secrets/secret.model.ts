@@ -1,6 +1,7 @@
 import { AuthorFields } from '../authorship.model';
 import { ActionCode } from '../role-based-access/permissions.model';
 
+/** `readable` counts every flow and tool using the secret (one the user cannot view is still named); `hidden` the rest. */
 export interface SecretUsageCount {
     readable: number;
     hidden: number;
@@ -51,8 +52,9 @@ export interface SecretUsageNodeDto {
     code_field: string | null;
 }
 
+/** A flow the user cannot view comes by name only: `id` is null and `nodes` empty. */
 export interface SecretUsageFlowItemDto {
-    id: number;
+    id: number | null;
     name: string;
     nodes: SecretUsageNodeDto[];
 }

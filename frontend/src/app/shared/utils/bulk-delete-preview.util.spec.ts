@@ -79,7 +79,7 @@ describe('buildBulkDeletePreview', () => {
         const preview = buildBulkDeletePreview(group(items), res);
 
         expect(preview.deletable.map((item) => item.id)).toEqual([1, 3]);
-        expect(preview.blocked).toEqual([{ id: 2, name: 'Beta' }]);
+        expect(preview.blocked).toEqual([{ id: 2, name: 'Beta', usage: [] }]);
         expect(preview.notFound).toEqual([{ id: 4, name: 'Delta' }]);
     });
 
@@ -245,5 +245,39 @@ describe('buildBulkDeletePreview', () => {
         const preview = buildBulkDeletePreview(group(items), res);
 
         expect(preview.deletable[0].usage[0].label).toBe('custom widgets');
+    });
+    describe('a referencing item the user cannot view', () => {
+        const blockedResponse = response({
+            skipped: [{ id: 2, reason: 'in_use_restricted' }],
+            usage: {
+                '2': {
+                    blocked: true,
+                    by_resource_type: [
+                        bucket({
+                            resource_type: 'flows',
+                            visible_count: 2,
+                            visible_sample: [
+                                { resource_type: 'flows', id: 8, name: 'Billing' },
+                                { resource_type: 'flows', id: null, name: 'Payroll' },
+                            ],
+                        }),
+                    ],
+                },
+            },
+        });
+
+        it('names it on the blocked item, marked as one the user has no access to', () => {
+            const preview = buildBulkDeletePreview(group([{ id: 2, name: 'Beta' }]), blockedResponse);
+
+            expect(preview.blocked).toEqual([
+                {
+                    id: 2,
+                    name: 'Beta',
+                    usage: [
+                        { label: 'flows', count: 2, sampleNames: ['Billing', 'Payroll (No access)'], hasMore: false },
+                    ],
+                },
+            ]);
+        });
     });
 });

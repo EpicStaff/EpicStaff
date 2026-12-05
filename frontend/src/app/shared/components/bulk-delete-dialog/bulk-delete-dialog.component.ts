@@ -192,7 +192,8 @@ function buildItemRows(group: BulkDeletePreviewGroup): BulkDeleteDialogRow[] {
             id: item.id,
             name: item.name,
             label: 'Will not be deleted',
-            tooltip: BLOCKED_ROW_TOOLTIP,
+            // What blocks it is named, an item the user can't see marked "(No access)".
+            tooltip: [BLOCKED_ROW_TOOLTIP, ...item.usage.map(usageLineText)].join('\n'),
         })
     );
     const inUse = group.deletable

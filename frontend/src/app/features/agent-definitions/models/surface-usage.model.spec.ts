@@ -1,4 +1,10 @@
-import { SurfaceUsageDto, surfaceUsageTotal, toSurfaceUsage } from './surface-usage.model';
+import {
+    surfaceUsageAgentCount,
+    SurfaceUsageDto,
+    surfaceUsageFlowCount,
+    surfaceUsageTotal,
+    toSurfaceUsage,
+} from './surface-usage.model';
 
 const DTO: SurfaceUsageDto = {
     agents: [
@@ -45,5 +51,38 @@ describe('toSurfaceUsage', () => {
 describe('surfaceUsageTotal', () => {
     it('counts an agent once however many places it holds, and adds flows and the rows hidden from the user', () => {
         expect(surfaceUsageTotal(toSurfaceUsage(DTO))).toBe(1 + 1 + 2 + 1);
+    });
+});
+
+// An agent or flow the user cannot view arrives by name only: no id, no place, no nodes.
+const HIDDEN_DTO: SurfaceUsageDto = {
+    agents: [
+        { id: 1, name: 'Researcher', place: 'all' },
+        { id: 1, name: 'Researcher', place: 'realtime' },
+        { id: null, name: 'Payroll bot', place: null },
+        { id: null, name: 'HR bot', place: null },
+    ],
+    flows: [
+        { id: 7, name: 'My flow', nodes: [] },
+        { id: null, name: 'Salaries', nodes: [] },
+        { id: null, name: 'Bonuses', nodes: [] },
+    ],
+    hidden_agent_count: 0,
+    hidden_flow_count: 0,
+};
+
+describe('surface usage with items the user cannot view', () => {
+    it('keeps a hidden agent and a hidden flow by name, without an id or a place', () => {
+        const usage = toSurfaceUsage(HIDDEN_DTO);
+
+        expect(usage.agents[2]).toEqual({ agentId: null, agentName: 'Payroll bot', placeLabel: null });
+        expect(usage.flows[1]).toEqual({ flowId: null, flowName: 'Salaries', nodes: [] });
+    });
+
+    it('counts every hidden entry as its own agent or flow, never merging them by their null id', () => {
+        const usage = toSurfaceUsage(HIDDEN_DTO);
+
+        expect(surfaceUsageAgentCount(usage)).toBe(3);
+        expect(surfaceUsageFlowCount(usage)).toBe(3);
     });
 });

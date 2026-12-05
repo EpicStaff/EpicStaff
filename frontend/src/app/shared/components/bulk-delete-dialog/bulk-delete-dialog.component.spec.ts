@@ -121,7 +121,7 @@ describe('BulkDeleteDialogComponent', () => {
                 flowsGroup({
                     recycleBin: { retentionDays: 30 },
                     deletable: plainItems(2),
-                    blocked: [{ id: 3, name: 'Gamma' }],
+                    blocked: [{ id: 3, name: 'Gamma', usage: [] }],
                 }),
             ]);
 
@@ -145,7 +145,7 @@ describe('BulkDeleteDialogComponent', () => {
         it('ignores groups with nothing deletable when deciding', () => {
             const text = summary([
                 flowsGroup({ recycleBin: { retentionDays: 7 }, deletable: plainItems(2) }),
-                flowsGroup({ blocked: [{ id: 9, name: 'Blocked' }] }),
+                flowsGroup({ blocked: [{ id: 9, name: 'Blocked', usage: [] }] }),
             ]);
 
             expect(text).toBe(
@@ -174,7 +174,7 @@ describe('BulkDeleteDialogComponent', () => {
                     { id: 1, name: 'Alpha', usage: [] },
                     { id: 2, name: 'Beta', usage: [] },
                 ],
-                blocked: [{ id: 3, name: 'Gamma' }],
+                blocked: [{ id: 3, name: 'Gamma', usage: [] }],
             }),
         ]);
 
@@ -202,8 +202,8 @@ describe('BulkDeleteDialogComponent', () => {
                         inUseItem(4, 'Used D'),
                     ],
                     blocked: [
-                        { id: 5, name: 'Blocked E' },
-                        { id: 6, name: 'Blocked F' },
+                        { id: 5, name: 'Blocked E', usage: [] },
+                        { id: 6, name: 'Blocked F', usage: [] },
                     ],
                 }),
             ]);
@@ -217,7 +217,7 @@ describe('BulkDeleteDialogComponent', () => {
             const element = render([
                 flowsGroup({
                     deletable: [inUseItem(1, 'Used'), { id: 2, name: 'Plain', usage: [] }],
-                    blocked: [{ id: 3, name: 'Blocked' }],
+                    blocked: [{ id: 3, name: 'Blocked', usage: [] }],
                 }),
             ]);
 
@@ -248,7 +248,7 @@ describe('BulkDeleteDialogComponent', () => {
             const element = render([
                 flowsGroup({
                     deletable: plainItems(2),
-                    blocked: [{ id: 3, name: 'Gamma' }],
+                    blocked: [{ id: 3, name: 'Gamma', usage: [] }],
                     notFound: namedItems(1, 4),
                 }),
             ]);
@@ -341,10 +341,26 @@ describe('BulkDeleteDialogComponent', () => {
         }
 
         it('tells why a blocked row cannot be deleted', () => {
-            const fixture = renderFixture([flowsGroup({ deletable: plainItems(1), blocked: [{ id: 3, name: 'B' }] })]);
+            const fixture = renderFixture([
+                flowsGroup({ deletable: plainItems(1), blocked: [{ id: 3, name: 'B', usage: [] }] }),
+            ]);
 
             const blockedRow = rows(sections(fixture.nativeElement as HTMLElement)[0])[0];
             expect(tooltipOf(fixture, blockedRow)).toBe("Used somewhere you don't have access to.");
+        });
+
+        it('names what blocks a row, marking the items the user cannot see', () => {
+            const blocked: BulkDeletePreviewItem = {
+                id: 3,
+                name: 'B',
+                usage: [{ label: 'flows', count: 2, sampleNames: ['Billing', 'Payroll (No access)'], hasMore: false }],
+            };
+            const fixture = renderFixture([flowsGroup({ deletable: plainItems(1), blocked: [blocked] })]);
+
+            const blockedRow = rows(sections(fixture.nativeElement as HTMLElement)[0])[0];
+            expect(tooltipOf(fixture, blockedRow)).toBe(
+                "Used somewhere you don't have access to.\nUsed in 2 flows: Billing, Payroll (No access)"
+            );
         });
 
         it('lists the usage of an in-use row, one line each', () => {
@@ -357,7 +373,10 @@ describe('BulkDeleteDialogComponent', () => {
 
         it('puts the tooltip on the label, so it points at the label and not at the name', () => {
             const fixture = renderFixture([
-                flowsGroup({ deletable: [TWO_LINE_USAGE_ITEM, ...plainItems(1, 2)], blocked: [{ id: 3, name: 'B' }] }),
+                flowsGroup({
+                    deletable: [TWO_LINE_USAGE_ITEM, ...plainItems(1, 2)],
+                    blocked: [{ id: 3, name: 'B', usage: [] }],
+                }),
             ]);
 
             const [blockedRow, inUseRow] = rows(sections(fixture.nativeElement as HTMLElement)[0]);
@@ -380,7 +399,7 @@ describe('BulkDeleteDialogComponent', () => {
             const element = render([
                 flowsGroup({
                     deletable: [inUseItem(1, 'Used'), ...plainItems(2, 2)],
-                    blocked: [{ id: 9, name: 'Blocked' }],
+                    blocked: [{ id: 9, name: 'Blocked', usage: [] }],
                     notFound: namedItems(1, 50),
                 }),
             ]);
@@ -399,7 +418,7 @@ describe('BulkDeleteDialogComponent', () => {
             const fixture = renderFixture([
                 flowsGroup({
                     deletable: [TWO_LINE_USAGE_ITEM, ...plainItems(1, 2)],
-                    blocked: [{ id: 3, name: 'B' }],
+                    blocked: [{ id: 3, name: 'B', usage: [] }],
                 }),
             ]);
             // The tooltip describes its host after the next render.
@@ -446,7 +465,7 @@ describe('BulkDeleteDialogComponent', () => {
             const element = render([
                 flowsGroup({
                     deletable: plainItems(2),
-                    blocked: [{ id: 9, name: 'Blocked' }],
+                    blocked: [{ id: 9, name: 'Blocked', usage: [] }],
                     notFound: namedItems(1, 50),
                 }),
             ]);
@@ -527,8 +546,8 @@ describe('BulkDeleteDialogComponent', () => {
         const element = render([
             flowsGroup({
                 blocked: [
-                    { id: 1, name: 'Alpha' },
-                    { id: 2, name: 'Beta' },
+                    { id: 1, name: 'Alpha', usage: [] },
+                    { id: 2, name: 'Beta', usage: [] },
                 ],
             }),
         ]);

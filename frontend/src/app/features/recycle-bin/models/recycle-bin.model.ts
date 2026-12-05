@@ -83,7 +83,7 @@ export interface GetRecycleBinContentResponse {
 
 /**
  * Contents of one kind the user may not read the names of, only counted. One per kind, `count` at least 1;
- * storage never has any.
+ * a storage folder's are the files and folders inside it the user cannot view.
  */
 export interface GetRecycleBinHiddenContentsResponse {
     /** Same values as GetRecycleBinContentResponse.kind. */

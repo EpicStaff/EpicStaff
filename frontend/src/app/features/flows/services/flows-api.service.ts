@@ -26,6 +26,7 @@ import {
     GraphVersionDto,
     GraphVersionUpdateRequest,
     PatchGraphDtoRequest,
+    SubflowUsage,
     UpdateGraphDtoRequest,
 } from '../models/graph.model';
 import { PreviewGraphVersionResponse } from '../models/graph-version-preview.model';
@@ -69,10 +70,6 @@ export class FlowsApiService {
         return this.getAllFlowPages<GetGraphLightRequest>(`${this.configService.apiUrl}graph-light/`, httpParams).pipe(
             map((results) => results.sort((a, b) => b.id - a.id))
         );
-    }
-
-    getGraphLightById(id: number): Observable<GetGraphLightRequest> {
-        return this.http.get<GetGraphLightRequest>(`${this.configService.apiUrl}graph-light/${id}/`);
     }
 
     getGraphById(id: number, forceRefresh = false): Observable<GraphDto> {
@@ -196,8 +193,12 @@ export class FlowsApiService {
         );
     }
 
-    getSubflowUsage(graphId: number): Observable<{ parent_flow_ids: number[] }> {
-        return this.http.get<{ parent_flow_ids: number[] }>(`${this.apiUrl}${graphId}/subflow-usage/`);
+    /**
+     * The flows using this flow as a subflow: `parent_flows` names every one (a null `id` for a flow the user
+     * cannot view); `parent_flow_ids` lists only the ones the user can view.
+     */
+    getSubflowUsage(graphId: number): Observable<SubflowUsage> {
+        return this.http.get<SubflowUsage>(`${this.apiUrl}${graphId}/subflow-usage/`);
     }
 
     /** Loads every page of a paginated flows list: the first page, then all remaining pages in parallel.

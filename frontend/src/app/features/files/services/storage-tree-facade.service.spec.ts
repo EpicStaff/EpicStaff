@@ -22,6 +22,7 @@ describe('StorageTreeFacade moves', () => {
         triggerRefresh: ReturnType<typeof vi.fn>;
         list: ReturnType<typeof vi.fn>;
         mkdir: ReturnType<typeof vi.fn>;
+        downloadZip: ReturnType<typeof vi.fn>;
         move: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
     };
@@ -38,7 +39,8 @@ describe('StorageTreeFacade moves', () => {
             refreshTick: signal(0),
             triggerRefresh: vi.fn(),
             list: vi.fn(() => of([])),
-            mkdir: vi.fn(() => of(undefined)),
+            mkdir: vi.fn((path: string) => of({ path, created: true })),
+            downloadZip: vi.fn(() => of({ blob: new Blob(['zip']), skipped: { count: 0, names: [] } })),
             delete: vi.fn(() => of(undefined)),
             move: vi.fn((from: string): Observable<void> => {
                 const request = new Subject<void>();
@@ -174,6 +176,21 @@ describe('StorageTreeFacade moves', () => {
         expect(storageApi.delete).not.toHaveBeenCalled();
     });
 
+    it('groups into the folder the server created when the name was taken by an item the user cannot see', () => {
+        storageApi.mkdir.mockReturnValueOnce(of({ path: 'New Folder #2', created: true }));
+        const items = [file('a.txt'), file('b.txt')];
+        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
+
+        succeed('a.txt');
+        succeed('b.txt');
+
+        expect(storageApi.move.mock.calls).toEqual([
+            ['a.txt', 'New Folder #2'],
+            ['b.txt', 'New Folder #2'],
+        ]);
+        expect(toast.success).toHaveBeenCalledWith('2 items grouped into "New Folder #2"');
+    });
+
     it('keeps the new folder when at least one grouped move succeeded', () => {
         const items = [file('a.txt'), file('b.txt')];
         facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
@@ -182,6 +199,20 @@ describe('StorageTreeFacade moves', () => {
         fail('b.txt');
 
         expect(storageApi.delete).not.toHaveBeenCalled();
+    });
+
+    it('tells the user which files a download left out', () => {
+        // jsdom has no object URLs; the download itself is not what this checks.
+        Object.assign(URL, { createObjectURL: () => 'blob:zip', revokeObjectURL: () => undefined });
+        storageApi.downloadZip.mockReturnValueOnce(
+            of({ blob: new Blob(['zip']), skipped: { count: 1, names: ['docs/a.txt'] } })
+        );
+
+        facade.onContextAction({ action: 'download-selected', item: file('docs'), selectedItems: [file('docs')] });
+
+        expect(toast.warning).toHaveBeenCalledWith(
+            "1 file was left out of the download because you can't export it: docs/a.txt."
+        );
     });
 });
 

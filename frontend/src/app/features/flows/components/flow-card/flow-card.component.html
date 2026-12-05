@@ -100,70 +100,92 @@
 
     @if (isExpanded() && hasSubflows) {
         <div class="subflows-list">
-            @for (subflow of flow().subflows; track subflow.id) {
-                <div
-                    class="subflow-item"
-                    appLabelDrop
-                    [resourceCode]="ResourceCode.Flows"
-                    [class.drag-over]="subflowDrop.isDragOver()"
-                    (click)="$event.stopPropagation(); onSubflowClick(subflow)"
-                    (labelDropped)="onSubflowLabelDropped($event, subflow)"
-                    #subflowDrop="appLabelDrop"
-                >
-                    <div class="subflow-main">
-                        <div class="subflow-info">
-                            <div class="subflow-name-row">
-                                <!-- Opens the subflow, from the keyboard too; its click reaches the row's handler. -->
-                                <button
-                                    type="button"
-                                    class="subflow-name"
-                                    appTooltipOnOverflow
-                                    [matTooltip]="subflow.name"
-                                >
-                                    {{ subflow.name }}
-                                </button>
-                                <span class="flow-id">· ID {{ subflow.id }}</span>
-                            </div>
-                            <div
-                                class="subflow-description"
-                                [class.placeholder]="!subflow.description"
-                            >
-                                {{ subflow.description || 'No description provided.' }}
+            @for (subflow of flow().subflows; track $index) {
+                @if (subflow.id === null) {
+                    <!-- A subflow the user cannot view: its name only, nothing to open, label or act on. -->
+                    <div
+                        class="subflow-item subflow-item--hidden"
+                        (click)="$event.stopPropagation()"
+                    >
+                        <div class="subflow-main">
+                            <div class="subflow-info">
+                                <div class="subflow-name-row">
+                                    <span
+                                        class="subflow-name"
+                                        appTooltipOnOverflow
+                                        [matTooltip]="subflow.name"
+                                        >{{ subflow.name }}</span
+                                    >
+                                    <app-hidden-item-lock kind="flow" />
+                                </div>
                             </div>
                         </div>
-                        <!-- A subflow missing from the caller's flow list is hidden from them: no actions. -->
-                        @let visibleSubflow = visibleSubflowsById().get(subflow.id);
-                        @if (visibleSubflow) {
-                            <app-flow-menu
-                                [flow]="visibleSubflow"
-                                [isOpen]="isSubflowMenuOpen(subflow.id)"
-                                (menuToggle)="onSubflowMenuToggle(subflow.id, $event)"
-                                (actionSelected)="onSubflowActionSelected($event, subflow)"
-                            ></app-flow-menu>
-                        }
                     </div>
-                    <div class="subflow-footer">
-                        <div class="label-chips">
-                            @for (labelId of subflow.label_ids || []; track labelId) {
-                                @let labelName = getLabelName(labelId);
-                                @if (labelName) {
-                                    <span
-                                        class="label-chip"
-                                        [ngStyle]="getLabelChipStyles(labelId)"
-                                        [matTooltip]="getLabelFullPath(labelId)"
-                                        matTooltipPosition="above"
-                                        matTooltipClass="allow-scroll-tooltip"
-                                        >{{ labelName }}</span
+                } @else {
+                    <div
+                        class="subflow-item"
+                        appLabelDrop
+                        [resourceCode]="ResourceCode.Flows"
+                        [class.drag-over]="subflowDrop.isDragOver()"
+                        (click)="$event.stopPropagation(); onSubflowClick(subflow)"
+                        (labelDropped)="onSubflowLabelDropped($event, subflow)"
+                        #subflowDrop="appLabelDrop"
+                    >
+                        <div class="subflow-main">
+                            <div class="subflow-info">
+                                <div class="subflow-name-row">
+                                    <!-- Opens the subflow, from the keyboard too; its click reaches the row's handler. -->
+                                    <button
+                                        type="button"
+                                        class="subflow-name"
+                                        appTooltipOnOverflow
+                                        [matTooltip]="subflow.name"
                                     >
-                                }
+                                        {{ subflow.name }}
+                                    </button>
+                                    <span class="flow-id">· ID {{ subflow.id }}</span>
+                                </div>
+                                <div
+                                    class="subflow-description"
+                                    [class.placeholder]="!subflow.description"
+                                >
+                                    {{ subflow.description || 'No description provided.' }}
+                                </div>
+                            </div>
+                            <!-- A subflow missing from the caller's flow list is hidden from them: no actions. -->
+                            @let visibleSubflow = visibleSubflowsById().get(subflow.id);
+                            @if (visibleSubflow) {
+                                <app-flow-menu
+                                    [flow]="visibleSubflow"
+                                    [isOpen]="isSubflowMenuOpen(subflow.id)"
+                                    (menuToggle)="onSubflowMenuToggle(subflow.id, $event)"
+                                    (actionSelected)="onSubflowActionSelected($event, subflow)"
+                                ></app-flow-menu>
                             }
                         </div>
-                        <div class="flow-date">
-                            <span class="date-part">{{ formatDateOnly(subflow.updated_at) }}</span>
-                            <span class="time-part">, {{ formatTimeOnly(subflow.updated_at) }}</span>
+                        <div class="subflow-footer">
+                            <div class="label-chips">
+                                @for (labelId of subflow.label_ids || []; track labelId) {
+                                    @let labelName = getLabelName(labelId);
+                                    @if (labelName) {
+                                        <span
+                                            class="label-chip"
+                                            [ngStyle]="getLabelChipStyles(labelId)"
+                                            [matTooltip]="getLabelFullPath(labelId)"
+                                            matTooltipPosition="above"
+                                            matTooltipClass="allow-scroll-tooltip"
+                                            >{{ labelName }}</span
+                                        >
+                                    }
+                                }
+                            </div>
+                            <div class="flow-date">
+                                <span class="date-part">{{ formatDateOnly(subflow.updated_at) }}</span>
+                                <span class="time-part">, {{ formatTimeOnly(subflow.updated_at) }}</span>
+                            </div>
                         </div>
                     </div>
-                </div>
+                }
             }
         </div>
     }

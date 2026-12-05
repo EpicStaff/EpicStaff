@@ -22,7 +22,16 @@ import { TaskNode } from '../../../visual-programming/core/models/task-node.mode
 import { GetTelegramTriggerNodeRequest } from '../../../visual-programming/core/models/telegram-trigger.model';
 import { GetWebhookTriggerNodeRequest } from '../../../visual-programming/core/models/webhook-trigger';
 
-export interface SubflowLightDto {
+/** A subflow of a light graph: the user may view it, or it comes by name only. */
+export type SubflowLightDto = VisibleSubflowLightDto | HiddenSubflowLightDto;
+
+/** A subflow the user cannot view: its name only. */
+export interface HiddenSubflowLightDto {
+    id: null;
+    name: string;
+}
+
+export interface VisibleSubflowLightDto {
     id: number;
     name: string;
     description: string;
@@ -31,6 +40,14 @@ export interface SubflowLightDto {
     created_at?: string;
     updated_at?: string;
     save_version?: number;
+}
+
+/** GET graphs/{id}/subflow-usage/: the flows using a flow as a subflow. */
+export interface SubflowUsage {
+    /** Only the flows the user can view. */
+    parent_flow_ids: number[];
+    /** Every one, by name; a null `id` for a flow the user cannot view. */
+    parent_flows: { id: number | null; name: string }[];
 }
 
 // Author and last-edit fields are optional like created_at/updated_at: light graphs are also

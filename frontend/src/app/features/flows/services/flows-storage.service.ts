@@ -267,7 +267,7 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
                 .filter((f) => !idSet.has(f.id))
                 .map((f) => {
                     if (!f.subflows?.length) return f;
-                    const updatedSubflows = f.subflows.filter((s) => !idSet.has(s.id));
+                    const updatedSubflows = f.subflows.filter((s) => s.id === null || !idSet.has(s.id));
                     if (updatedSubflows.length === f.subflows.length) return f;
                     return { ...f, subflows: updatedSubflows };
                 })
