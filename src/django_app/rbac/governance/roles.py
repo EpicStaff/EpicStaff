@@ -162,7 +162,7 @@ class RoleManagementService(CrossOrgResourceService):
             if target_org_id is None:
                 raise _built_in_role_needs_org_id()
             role, effective = self._insert_custom_role(actor, target_org_id, name, description)
-            rules_copied = self._access_editor.copy_access(
+            copied = self._access_editor.copy_access(
                 source=source, target=role, actor=effective
             )
             # Imported here: the plugins app depends on rbac, so a module-level import cycles.
@@ -172,7 +172,12 @@ class RoleManagementService(CrossOrgResourceService):
             plugin_changes = PluginRolePermissionService().copy_role_permissions(
                 actor, source, role, effective
             )
-            record_user_action(action=UserAction.CREATED, org_id=target_org_id, target=role)
+            record_user_action(
+                action=UserAction.CREATED,
+                org_id=target_org_id,
+                target=role,
+                details=[f'Copied from role "{source.name}"', *copied.lines],
+            )
         for grant, before, after in plugin_changes:
             log_role_plugin_actions(
                 actor,
@@ -183,7 +188,7 @@ class RoleManagementService(CrossOrgResourceService):
                 after=after,
             )
         response_role = self._build_role_response(role_id=role.id)
-        response_role._entity_permissions_copied = rules_copied
+        response_role._entity_permissions_copied = copied.rules_copied
         return response_role
 
     def _insert_custom_role(

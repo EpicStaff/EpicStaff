@@ -17,8 +17,9 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
 
-READ, UPDATE, DELETE, EXPORT = (
+READ, CREATE, UPDATE, DELETE, EXPORT = (
     int(Permission.READ),
+    int(Permission.CREATE),
     int(Permission.UPDATE),
     int(Permission.DELETE),
     int(Permission.EXPORT),
@@ -260,3 +261,36 @@ def test_removing_an_action_everywhere_is_one_line_counting_hidden_items(
     patch_role(client_of(saver, acme), edited, body, django_capture_on_commit_callbacks)
 
     assert sent_events[0].details == ["Removed Edit from 2 own rules on files (1 hidden from the saver)"]
+
+
+def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
+    django_user_model, acme, sent_events, django_capture_on_commit_callbacks
+):
+    source = make_role(acme, "Support", flows=READ | EXPORT, auto_grant_off=("secrets",), secrets=READ)
+    saver_role = make_role(acme, "Role copier", roles=READ | CREATE, flows=READ | EXPORT | UPDATE, secrets=READ)
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    payroll_bot = Graph.objects.create(name="Payroll bot", org=acme)
+    RoleFlowEntityPermission.objects.create(role=saver_role, graph=payroll_bot, permissions=0)
+    RoleFlowEntityPermission.objects.create(role=source, graph=refund_bot, permissions=READ | UPDATE)
+    RoleFlowEntityPermission.objects.create(role=source, graph=payroll_bot, permissions=0)
+    saver = django_user_model.objects.create_user(email="role-copier@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=saver, org=acme, role=saver_role)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client_of(saver, acme).post(
+            f"{role_url(source)}duplicate/", {"name": "Support copy"}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert [(event.action, event.details) for event in sent_events] == [
+        (
+            "created",
+            [
+                'Copied from role "Support"',
+                "Default Actions for flows: + View, + Export",
+                "Default Actions for secrets: + View",
+                "Apply Default Actions to new secrets: off",
+                "Copied 2 own rules (1 hidden from the saver)",
+            ],
+        )
+    ]

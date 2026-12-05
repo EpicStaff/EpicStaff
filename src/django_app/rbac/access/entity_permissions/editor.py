@@ -9,7 +9,7 @@ from operator import or_
 from django.db import transaction
 
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions._editor_copy import _RoleAccessCopy
+from rbac.access.entity_permissions._editor_copy import RoleAccessCopyResult, _RoleAccessCopy
 from rbac.access.entity_permissions._editor_diff import _AccessDiffWriter, _StoredAccess
 from rbac.access.entity_permissions._editor_lines import _ChangeLines, _ImpactOnItems
 from rbac.access.entity_permissions._editor_validation import _AccessChangeValidator
@@ -153,7 +153,9 @@ class RolePermissionEditor:
                 transaction.set_rollback(True)
         return summary
 
-    def copy_access(self, *, source: Role, target: Role, actor: EffectivePermissions) -> bool:
+    def copy_access(
+        self, *, source: Role, target: Role, actor: EffectivePermissions
+    ) -> RoleAccessCopyResult:
         """Copy a role's access onto a role just created, held to the escalation ceiling.
 
         Copies the Default Actions and the new-items settings, and, when the target is
@@ -168,22 +170,23 @@ class RolePermissionEditor:
             actor: The permissions, in the target's organization, of whoever copies.
 
         Returns:
-            Whether the own rules were copied: false when the target is in another
-            organization than the source. True for a built-in source, which has none.
+            Whether the own rules were copied (false when the target is in another
+            organization than the source; true for a built-in source, which has none),
+            and the audit lines for the copy.
 
         Raises:
             PermissionEscalationError: The copy holds an action the actor does not:
                 by default, on an item, or on items other roles create later. Items the
                 actor cannot view are only counted. The caller rolls the target back.
         """
-        copy = _RoleAccessCopy(source, target)
+        copy = _RoleAccessCopy(source, target, actor)
         with transaction.atomic():
-            copy.write()
+            lines = copy.write()
             self.recompute_allowed(target)
             # A copy is a creation: everything it holds is a gain, as for a role handed
             # to a person.
             self._ceiling.assert_role_within(actor=actor, org_id=target.org_id, role=target)
-        return copy.copies_own_rules
+        return RoleAccessCopyResult(copy.copies_own_rules, lines)
 
     def recompute_allowed(self, role: Role) -> None:
         """Store the computed mask of each of the role's resource types.
