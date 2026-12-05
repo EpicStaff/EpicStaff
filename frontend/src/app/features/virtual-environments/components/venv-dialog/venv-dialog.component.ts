@@ -37,6 +37,7 @@ import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/direct
 import { extractHttpErrorMessage } from '@shared/utils';
 import { filter, Observable } from 'rxjs';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../../services/notifications';
 import {
     CreateVenvRequest,
@@ -203,7 +204,8 @@ export class VenvDialogComponent {
             next: (venv) => this.dialogRef.close(venv),
             error: (error: HttpErrorResponse) => {
                 this.isSubmitting.set(false);
-                this.toastService.error(extractHttpErrorMessage(error));
+                // A refusal for file access the user lacks is told by the app's 403 handling, with the files named.
+                if (!wasHandledByForbiddenInterceptor(error)) this.toastService.error(extractHttpErrorMessage(error));
             },
         });
     }

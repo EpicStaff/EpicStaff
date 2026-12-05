@@ -87,6 +87,17 @@ const deletedTool: AuditUserAction = {
     parent_name: 'Researcher',
 };
 
+const changedRole: AuditUserAction = {
+    ...signIn,
+    id: 'action-7',
+    number: 47,
+    action: 'updated',
+    target_type: 'role',
+    target_id: '5',
+    target_name: 'Support',
+    details: ['Flows: View → Edit', 'Flow "Payroll" <b>: no actions'],
+};
+
 const typeOnlyParent: AuditUserAction = {
     ...signIn,
     id: 'action-6',
@@ -110,6 +121,8 @@ function setup(canExport = true, deniedResources: ResourceCode[] = []) {
                     can: (resource: ResourceCode, action: ActionCode) =>
                         !deniedResources.includes(resource) &&
                         (canExport || !(resource === ResourceCode.UserAudit && action === ActionCode.Export)),
+                    // what the link to a role checks
+                    canInAnyOrg: (resource: ResourceCode) => !deniedResources.includes(resource),
                 },
             },
         ],
@@ -569,5 +582,48 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         expect(downloads).toHaveLength(1);
         expect(downloads[0]).toMatch(/^audit_user_actions_export_\d+\.json$/);
+    });
+
+    describe('details of an action', () => {
+        function detailsToggles(root: HTMLElement): HTMLButtonElement[] {
+            return Array.from(root.querySelectorAll<HTMLButtonElement>('tbody button[aria-expanded]'));
+        }
+
+        it.each([
+            ['no details', editedNode],
+            ['an empty list of details', { ...editedNode, details: [] }],
+        ])('offers no toggle for an action with %s', async (_case, action) => {
+            const { fixture, http, root } = setup();
+            flushSearch(http, [action]);
+            await render(fixture);
+
+            expect(detailsToggles(root)).toEqual([]);
+        });
+
+        it('lists the lines of an action as plain text once its toggle is pressed', async () => {
+            const { fixture, http, root } = setup();
+            flushSearch(http, [editedNode, changedRole]);
+            await render(fixture);
+            const [toggle] = detailsToggles(root);
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(root.querySelectorAll('.audit-details li')).toHaveLength(0);
+
+            toggle.click();
+            await render(fixture);
+
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            const details = root.querySelector(`[id="${toggle.getAttribute('aria-controls')}"]`)!;
+            expect(Array.from(details.querySelectorAll('li')).map((line) => line.textContent?.trim())).toEqual([
+                'Flows: View → Edit',
+                'Flow "Payroll" <b>: no actions',
+            ]);
+            expect(details.querySelector('b')).toBeNull();
+
+            toggle.click();
+            await render(fixture);
+
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(root.querySelectorAll('.audit-details li')).toHaveLength(0);
+        });
     });
 });

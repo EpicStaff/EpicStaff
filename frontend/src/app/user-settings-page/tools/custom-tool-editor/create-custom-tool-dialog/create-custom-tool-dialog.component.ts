@@ -75,7 +75,7 @@ import { NodeSecretsFieldComponent } from '../../../../visual-programming/compon
 import { CodeEditorComponent } from '../code-editor/code-editor.component';
 import {
     brokenConnectionsOf,
-    BrokenToolConnection,
+    BrokenToolConnections,
     buildBrokenConnectionsDialog,
 } from './broken-connections-dialog.util';
 import {
@@ -272,6 +272,15 @@ export class CreateCustomToolDialogComponent {
     );
     /** The code, its venv and the tool's variables (the values the code runs with) share one lock. */
     protected readonly isCodeReadOnly = computed(() => this.isBuiltIn() || this.isSecretCodeLocked());
+    /**
+     * Why the user may not change what the tool runs because of the file access it runs with (its code, entrypoint,
+     * venv and global kwargs), or null when they may. Only the tool's detail says it, so it is loaded on edit.
+     */
+    protected readonly codeEditLockedReason = signal<string | null>(null);
+    /** The file access lock covers the code and its venv, not the variables: those change nothing the code runs. */
+    protected readonly isCodeAndVenvReadOnly = computed(
+        () => this.isCodeReadOnly() || this.codeEditLockedReason() !== null
+    );
     protected readonly copyBlockedReason = computed(() =>
         this.isSecretCodeLocked() ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null
     );
@@ -386,6 +395,7 @@ export class CreateCustomToolDialogComponent {
         });
 
         this.loadVenvs();
+        this.loadCodeEditLock();
 
         const parsedDefault = parseToolVariablesJson(this.form.controls.variablesJson.value);
         this.tableVariables.set(parsedDefault.valid ? parsedDefault.variables : []);
@@ -759,12 +769,26 @@ export class CreateCustomToolDialogComponent {
             .subscribe();
     }
 
-    private confirmBrokenConnections(connections: BrokenToolConnection[], saveAnyway: () => void): void {
+    private confirmBrokenConnections(brokenConnections: BrokenToolConnections, saveAnyway: () => void): void {
         this.confirmDialog
-            .confirm(buildBrokenConnectionsDialog(connections))
+            .confirm(buildBrokenConnectionsDialog(brokenConnections))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) saveAnyway();
+            });
+    }
+
+    /** A built-in tool is read-only as a whole, and a new one runs nothing yet: only an edited tool can be locked. */
+    private loadCodeEditLock(): void {
+        const tool = this.selectedTool();
+        if (!tool || tool.built_in) return;
+        this.customToolsService
+            .getPythonCodeToolById(tool.id)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            // Unknown when the detail cannot be loaded: the backend still refuses a change it does not allow.
+            .subscribe({
+                next: (detail) => this.codeEditLockedReason.set(detail.code_edit_locked_reason ?? null),
+                error: () => {},
             });
     }
 
@@ -883,8 +907,14 @@ export class CreateCustomToolDialogComponent {
 
     private buildPayload(): CreatePythonCodeToolPayload {
         const source = this.selectedTool();
+        const stored = source?.python_code;
+        // A locked tool sends its code and venv back as stored, also an edit made before the lock was known.
+        const lockedFields =
+            this.codeEditLockedReason() !== null && stored
+                ? { pythonCode: stored.code, venvId: stored.venv_id ?? null }
+                : {};
         return toCreatePayload(
-            { ...this.form.getRawValue(), executionTimeout: this.executionTimeoutSeconds() },
+            { ...this.form.getRawValue(), ...lockedFields, executionTimeout: this.executionTimeoutSeconds() },
             this.selectedSecretIds(),
             { entrypoint: source?.python_code?.entrypoint, globalKwargs: source?.python_code?.global_kwargs }
         );

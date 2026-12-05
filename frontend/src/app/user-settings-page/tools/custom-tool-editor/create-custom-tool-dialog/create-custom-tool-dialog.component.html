@@ -172,10 +172,13 @@
                         [showSearch]="true"
                         searchPlaceholder="Search by virtual environment name..."
                         [loading]="loadingVenvs()"
-                        [readonly]="isCodeReadOnly()"
+                        [readonly]="isCodeAndVenvReadOnly()"
                         (opened)="onVenvDropdownOpened()"
                         (changed)="onVenvChanged($event)"
                     />
+                    @if (codeEditLockedReason(); as reason) {
+                        <app-hint-message>{{ reason }}</app-hint-message>
+                    }
                 </div>
 
                 @if (activeEditor() !== ActiveEditor.Python) {
@@ -239,7 +242,7 @@
                                     [pythonCode]="form.controls.pythonCode.value"
                                     [showHeader]="false"
                                     [secretNames]="secretNames()"
-                                    [readOnly]="isCodeReadOnly()"
+                                    [readOnly]="isCodeAndVenvReadOnly()"
                                     (pythonCodeChange)="onPythonCodeChange($event)"
                                     (errorChange)="onPythonErrorChange($event)"
                                 ></app-code-editor>
@@ -463,7 +466,7 @@
                                 [pythonCode]="form.controls.pythonCode.value"
                                 [showHeader]="false"
                                 [secretNames]="secretNames()"
-                                [readOnly]="isCodeReadOnly()"
+                                [readOnly]="isCodeAndVenvReadOnly()"
                                 (pythonCodeChange)="onPythonCodeChange($event)"
                                 (errorChange)="onPythonErrorChange($event)"
                             ></app-code-editor>

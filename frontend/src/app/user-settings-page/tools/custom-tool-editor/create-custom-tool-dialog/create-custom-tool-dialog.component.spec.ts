@@ -69,6 +69,7 @@ class ResizeObserverStub {
 
 interface CustomToolsFake {
     getPythonCodeTools: ReturnType<typeof vi.fn>;
+    getPythonCodeToolById: ReturnType<typeof vi.fn>;
     createPythonCodeToolV2: ReturnType<typeof vi.fn>;
     updatePythonCodeToolV2: ReturnType<typeof vi.fn>;
     copyPythonCodeTool: ReturnType<typeof vi.fn>;
@@ -89,10 +90,15 @@ interface OpenedDialog {
 function openDialog(
     selectedTool: GetPythonCodeToolRequest | null,
     limitsProviders: (Provider | EnvironmentProviders)[] = [provideLoadedExecutionTimeoutLimits()],
-    canUseSecrets = true
+    canUseSecrets = true,
+    codeEditLockedReason: string | null = null
 ): OpenedDialog {
     const customTools: CustomToolsFake = {
         getPythonCodeTools: vi.fn().mockReturnValue(of([])),
+        // The detail is the only response that says why the code is locked.
+        getPythonCodeToolById: vi
+            .fn()
+            .mockReturnValue(of({ ...STORED_TOOL, ...selectedTool, code_edit_locked_reason: codeEditLockedReason })),
         createPythonCodeToolV2: vi.fn().mockReturnValue(of(STORED_TOOL)),
         updatePythonCodeToolV2: vi.fn().mockReturnValue(of(STORED_TOOL)),
         copyPythonCodeTool: vi.fn().mockReturnValue(of({ ...STORED_TOOL, id: 8, name: 'Fetch orders (copy)' })),
@@ -116,7 +122,10 @@ function openDialog(
             { provide: ToastService, useValue: toast },
             { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
             { provide: ToolsEventsService, useValue: { emitCustomToolCreated: vi.fn() } },
-            { provide: SecretsStorageService, useValue: { namesForIds: () => [] } },
+            {
+                provide: SecretsStorageService,
+                useValue: { getSecrets: () => of([]), namesForIds: () => [], canUseSecret: () => canUseSecrets },
+            },
             {
                 provide: PermissionsService,
                 useValue: {
@@ -460,7 +469,8 @@ describe('CreateCustomToolDialogComponent code that reads secrets', () => {
         ...STORED_TOOL,
         python_code: { ...STORED_TOOL.python_code, venv_id: null, secrets: [{ id: 4, name: 'API_TOKEN' }] },
     };
-    const LOCKED_HINT = 'This code reads secrets. Editing it requires the Use permission on Secrets.';
+    const LOCKED_HINT =
+        "This code reads secrets you can't use. Editing it requires the Use permission on each of them.";
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
@@ -539,7 +549,7 @@ describe('CreateCustomToolDialogComponent code that reads secrets', () => {
         const { fixture } = openDialog(tool, undefined, false);
 
         expect(describedText(fixture, copyButton(fixture, label))).toBe(
-            'This code reads secrets. Copying it requires the Use permission on Secrets.'
+            "This code reads secrets you can't use. Copying it requires the Use permission on each of them."
         );
     });
 
@@ -610,5 +620,108 @@ describe('CreateCustomToolDialogComponent code that reads secrets', () => {
 
         expect(element(fixture).querySelector('app-error-banner')?.textContent?.trim()).toBe(reason);
         expect(toast.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('CreateCustomToolDialogComponent code locked by file access', () => {
+    const REASON = "Can't edit 'Fetch orders': it runs with file access you don't have";
+    const STORAGE_TOOL: GetPythonCodeToolRequest = {
+        ...STORED_TOOL,
+        use_storage: true,
+        python_code: {
+            ...STORED_TOOL.python_code,
+            venv_id: 3,
+            entrypoint: 'run',
+            global_kwargs: { region: 'eu' },
+        },
+    };
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function element(fixture: ComponentFixture<CreateCustomToolDialogComponent>): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function codeEditorIsReadOnly(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        return (element(fixture).querySelector('app-code-editor') as HTMLElement & { readOnly: boolean }).readOnly;
+    }
+
+    function venvIsReadOnly(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        return element(fixture).querySelector('app-select .selector__readonly-value') !== null;
+    }
+
+    function hints(fixture: ComponentFixture<CreateCustomToolDialogComponent>): string[] {
+        return Array.from(element(fixture).querySelectorAll('app-hint-message')).map(
+            (hint) => hint.textContent?.trim() ?? ''
+        );
+    }
+
+    it('shows the reason and locks the code and venv, leaving name, description and parameters editable', () => {
+        const { fixture, customTools } = openDialog(STORAGE_TOOL, undefined, true, REASON);
+        fixture.componentInstance.togglePythonSection();
+        fixture.detectChanges();
+
+        expect(customTools.getPythonCodeToolById).toHaveBeenCalledExactlyOnceWith(STORAGE_TOOL.id);
+        expect(hints(fixture)).toEqual([REASON]);
+        expect(codeEditorIsReadOnly(fixture)).toBe(true);
+        expect(venvIsReadOnly(fixture)).toBe(true);
+        expect(element(fixture).querySelector<HTMLInputElement>('app-custom-input input')!.disabled).toBe(false);
+        expect(element(fixture).querySelector<HTMLTextAreaElement>('app-textarea textarea')!.disabled).toBe(false);
+        expect(
+            (element(fixture).querySelector('app-parameters-table-view') as HTMLElement & { readOnly: boolean })
+                .readOnly
+        ).toBe(false);
+    });
+
+    it('locks nothing when the detail gives no reason', () => {
+        const { fixture } = openDialog(STORAGE_TOOL, undefined, true, null);
+        fixture.componentInstance.togglePythonSection();
+        fixture.detectChanges();
+
+        expect(hints(fixture)).toEqual([]);
+        expect(codeEditorIsReadOnly(fixture)).toBe(false);
+        expect(venvIsReadOnly(fixture)).toBe(false);
+    });
+
+    it('sends the stored code, entrypoint, venv and arguments when a locked tool is saved', () => {
+        const { fixture, customTools } = openDialog(STORAGE_TOOL, undefined, true, REASON);
+        const form = fixture.componentInstance.form;
+        // A value written before the lock arrived must not reach the backend as a change.
+        form.controls.pythonCode.setValue('def main():\n    return 2\n');
+        form.controls.venvId.setValue(null);
+        form.controls.name.setValue('Fetch all orders');
+
+        fixture.componentInstance.submit();
+
+        const payload = customTools.updatePythonCodeToolV2.mock.calls.at(-1)![1] as CreatePythonCodeToolPayload;
+        expect(payload.name).toBe('Fetch all orders');
+        expect(payload.python_code).toMatchObject({
+            code: 'def main():\n    return 1\n',
+            entrypoint: 'run',
+            venv_id: 3,
+            global_kwargs: { region: 'eu' },
+        });
+    });
+
+    it('asks once for a 409 whose broken connections are all in places the user cannot see', () => {
+        const { fixture, customTools } = openDialog(STORED_TOOL);
+        const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
+        confirm.mockReturnValueOnce(of(true));
+        customTools.updatePythonCodeToolV2.mockReturnValueOnce(
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 409,
+                        error: { code: 'tool_update_breaks_connections', broken_connections: [], hidden_count: 2 },
+                    })
+            )
+        );
+
+        fixture.componentInstance.submit();
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(confirm.mock.calls[0][0].message).toContain("2 places you can't see");
+        expect(customTools.updatePythonCodeToolV2.mock.calls[1][2]).toEqual({ confirmBrokenConnections: true });
     });
 });

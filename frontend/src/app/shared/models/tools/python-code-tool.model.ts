@@ -28,6 +28,11 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     built_in: boolean;
     variables?: unknown[];
     use_storage?: boolean;
+    /**
+     * Why the caller may not change what the tool runs (its code, entrypoint, venv and global kwargs), or null when
+     * they may. Sent only by the tool's detail and update responses, never in a list.
+     */
+    code_edit_locked_reason?: string | null;
     is_favorite: boolean;
     labels: number[];
     created_at: string;
