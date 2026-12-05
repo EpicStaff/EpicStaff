@@ -607,7 +607,7 @@ describe('WebhookTriggersSectionComponent old URL', () => {
             {
                 status_code: 403,
                 code: 'trigger_nodes_require_use_permission',
-                message: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+                message: 'Trigger nodes start flow runs, so editing them requires the Run permission on their flows.',
             },
             { status: 403, statusText: 'Forbidden' }
         );

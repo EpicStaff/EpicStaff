@@ -1,5 +1,4 @@
-/** An action a node may take on a file or folder, as the file access lists name it. */
-export type FileAccessAction = 'list' | 'view' | 'edit' | 'delete';
+import { FileAccessAction } from '@shared/models';
 
 /** A node that may act on a file or folder of the flow's summary. */
 export interface FlowStorageAccessSummaryNode {

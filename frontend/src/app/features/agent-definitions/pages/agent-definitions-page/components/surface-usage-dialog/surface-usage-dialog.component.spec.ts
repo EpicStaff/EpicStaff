@@ -23,8 +23,6 @@ const USAGE: SurfaceUsage = {
             ],
         },
     ],
-    hiddenAgentCount: 0,
-    hiddenFlowCount: 0,
 };
 
 async function render(
@@ -156,19 +154,6 @@ describe('SurfaceUsageDialogComponent', () => {
         expect(headings).toEqual(['Summary 2', 'Agent 1', 'Flow 1']);
     });
 
-    it('adds the rows the user cannot see to the counts and says so in a muted line', async () => {
-        const { host } = await render(
-            of({ agents: [], flows: [], hiddenAgentCount: 3, hiddenFlowCount: 1 } satisfies SurfaceUsage)
-        );
-
-        const hidden = Array.from(host.querySelectorAll('.usage-list__hidden')).map((line) =>
-            line.textContent?.replace(/\s+/g, ' ').trim()
-        );
-        expect(hidden).toEqual(["+3 agents you don't have access to", "+1 flow you don't have access to"]);
-        expect(host.querySelector('.usage-list__empty')).toBeNull();
-        expect(host.querySelector('.usage-section__count')?.textContent).toBe('4');
-    });
-
     it('opens the node in its flow in a new tab', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
         const { fixture, host } = await render(of(USAGE));
@@ -205,8 +190,6 @@ describe('SurfaceUsageDialogComponent', () => {
                 { agentId: null, agentName: 'Payroll bot', placeLabel: null },
             ],
             flows: [{ flowId: null, flowName: 'Salaries', nodes: [] }],
-            hiddenAgentCount: 0,
-            hiddenFlowCount: 0,
         };
 
         it('lists the hidden agent by name with a lock, and offers no way to open it', async () => {

@@ -4,11 +4,10 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { AppSvgIconComponent, HiddenItemLockComponent } from '@shared/components';
-import { NodeType } from '@shared/models';
+import { FileAccessAction, NodeType } from '@shared/models';
 import { catchError, map, of } from 'rxjs';
 
 import {
-    FileAccessAction,
     FlowStorageAccessSummaryItem,
     FlowStorageAccessSummaryNode,
 } from '../../core/models/flow-storage-access-summary.model';

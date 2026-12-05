@@ -6,6 +6,7 @@ import { downloadBlob, escapeHtml, recycleBinNotice } from '@shared/utils';
 import { defer, EMPTY, forkJoin, from, Observable, of, Subject, Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, toArray } from 'rxjs/operators';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import {
@@ -509,7 +510,10 @@ export class StorageTreeFacade {
                         const destination = normalizeStoragePath(response.to);
                         this.reloadTreePreservingExpansion(destination ? [destination] : []);
                     },
-                    error: () => this.toastService.error(`Failed to copy "${item.name}"`),
+                    error: (error: unknown) => {
+                        if (wasHandledByForbiddenInterceptor(error)) return;
+                        this.toastService.error(`Failed to copy "${item.name}"`);
+                    },
                 });
         });
     }
@@ -538,9 +542,10 @@ export class StorageTreeFacade {
                     const extras = renamedItem.type === 'folder' ? [renamed.to] : [];
                     this.reloadTreePreservingExpansion(extras);
                 },
-                error: () => {
-                    this.toastService.error('Failed to rename');
+                error: (error: unknown) => {
                     this.renameFailed.next(to);
+                    if (wasHandledByForbiddenInterceptor(error)) return;
+                    this.toastService.error('Failed to rename');
                 },
             });
     }
@@ -758,7 +763,10 @@ export class StorageTreeFacade {
                             }
                             this.reloadTreePreservingExpansion();
                         },
-                        error: () => this.toastService.error(`Failed to delete "${item.name}"`),
+                        error: (error: unknown) => {
+                            if (wasHandledByForbiddenInterceptor(error)) return;
+                            this.toastService.error(`Failed to delete "${item.name}"`);
+                        },
                     });
             });
     }
@@ -886,7 +894,10 @@ export class StorageTreeFacade {
                             }
                             this.reloadTreePreservingExpansion();
                         },
-                        error: () => this.toastService.error(`Failed to delete item(s)`),
+                        error: (error: unknown) => {
+                            if (wasHandledByForbiddenInterceptor(error)) return;
+                            this.toastService.error(`Failed to delete item(s)`);
+                        },
                     });
             });
     }

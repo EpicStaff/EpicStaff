@@ -252,7 +252,7 @@ describe('VersionHistoryPanelComponent', () => {
                 expect.objectContaining({
                     message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
                     caution:
-                        '<strong>Creating a flow</strong> from it requires the <strong>Use</strong> permission on flows.',
+                        '<strong>Creating a flow</strong> from it requires the <strong>Run</strong> permission on flows.',
                     hideConfirm: true,
                 })
             );

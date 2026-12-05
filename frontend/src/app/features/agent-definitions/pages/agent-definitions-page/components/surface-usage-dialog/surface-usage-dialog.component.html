@@ -80,15 +80,7 @@
                             }
                         </li>
                     } @empty {
-                        @if (loaded.hiddenAgentCount === 0) {
-                            <li class="usage-list__empty">Not used by any agent.</li>
-                        }
-                    }
-                    @if (loaded.hiddenAgentCount > 0) {
-                        <li class="usage-list__hidden">
-                            +{{ loaded.hiddenAgentCount }} {{ loaded.hiddenAgentCount === 1 ? 'agent' : 'agents' }} you
-                            don't have access to
-                        </li>
+                        <li class="usage-list__empty">Not used by any agent.</li>
                     }
                 </ul>
             </section>
@@ -180,15 +172,7 @@
                             </li>
                         }
                     } @empty {
-                        @if (loaded.hiddenFlowCount === 0) {
-                            <li class="usage-list__empty">No direct flow usage yet.</li>
-                        }
-                    }
-                    @if (loaded.hiddenFlowCount > 0) {
-                        <li class="usage-list__hidden">
-                            +{{ loaded.hiddenFlowCount }} {{ loaded.hiddenFlowCount === 1 ? 'flow' : 'flows' }} you
-                            don't have access to
-                        </li>
+                        <li class="usage-list__empty">No direct flow usage yet.</li>
                     }
                 </ul>
             </section>

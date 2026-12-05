@@ -43,7 +43,7 @@ function surface(id: number, name: string, groupId: number | null, ownerAgentId:
     return { id, name, group: groupId, owner_agent: ownerAgentId } as Partial<Surface> as Surface;
 }
 
-const NO_USAGE: SurfaceUsage = { agents: [], flows: [], hiddenAgentCount: 0, hiddenFlowCount: 0 };
+const NO_USAGE: SurfaceUsage = { agents: [], flows: [] };
 
 /**
  * The real store over fake HTTP edges, loaded with the given rows. Like the API, PATCH and POST answer

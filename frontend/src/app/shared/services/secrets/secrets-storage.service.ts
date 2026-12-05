@@ -10,7 +10,7 @@ import { SecretsApiService } from './secrets-api.service';
 
 const TAIL_LENGTH = 4;
 /** Why a selected secret is locked in a picker: read out with it, since a disabled option takes no tooltip. */
-const SECRET_NOT_USABLE = "You can't use this secret";
+export const SECRET_NOT_USABLE = "You can't use this secret";
 
 @Injectable({ providedIn: 'root' })
 export class SecretsStorageService implements StorageService {

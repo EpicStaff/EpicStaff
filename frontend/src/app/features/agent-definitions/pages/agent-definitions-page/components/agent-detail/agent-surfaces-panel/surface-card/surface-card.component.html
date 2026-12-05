@@ -104,20 +104,21 @@
                                     size="14px"
                                 />
                             </button>
-                            <button
-                                *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
-                                type="button"
-                                class="surface-card__action surface-card__action--accent"
-                                aria-label="Detach from this place"
-                                matTooltip="Detach from this place"
-                                matTooltipPosition="above"
-                                (click)="onDetachPlace($event)"
-                            >
-                                <app-svg-icon
-                                    icon="x"
-                                    size="24px"
-                                />
-                            </button>
+                            @if (canUpdateAgent()) {
+                                <button
+                                    type="button"
+                                    class="surface-card__action surface-card__action--accent"
+                                    aria-label="Detach from this place"
+                                    matTooltip="Detach from this place"
+                                    matTooltipPosition="above"
+                                    (click)="onDetachPlace($event)"
+                                >
+                                    <app-svg-icon
+                                        icon="x"
+                                        size="24px"
+                                    />
+                                </button>
+                            }
                         }
 
                         @if (showDelete()) {
@@ -218,7 +219,6 @@
                                         }
                                         @if (showSharedInAgentMenu()) {
                                             <div
-                                                *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
                                                 class="surface-card__places"
                                                 [class.surface-card__places--busy]="placesBusy()"
                                                 (click)="$event.stopPropagation()"

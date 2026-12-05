@@ -17,7 +17,7 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     // (read: R, write: C and U, delete: D); the save's own error handling shows it.
     'key_value_mode_denied',
     // A copy, import, partial import or version restore / new flow from a version of a flow with trigger nodes,
-    // without Flows:Use; UsePermissionRefusalService shows it.
+    // without Run on flows; UsePermissionRefusalService shows it.
     'flow_with_trigger_nodes_requires_use_permission',
     // A copy, version restore or new flow from a version holding code that reads secrets, without Secrets:Use;
     // UsePermissionRefusalService shows it (tool copy shows it in its own error banner or toast).

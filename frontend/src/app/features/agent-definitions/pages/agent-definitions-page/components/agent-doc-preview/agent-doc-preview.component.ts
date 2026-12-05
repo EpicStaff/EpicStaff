@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MarkdownComponent } from 'ngx-markdown';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
@@ -15,14 +15,7 @@ type DocMode = 'preview' | 'markdown';
 
 @Component({
     selector: 'app-agent-doc-preview',
-    imports: [
-        FormsModule,
-        AppSvgIconComponent,
-        MarkdownComponent,
-        MonacoEditorModule,
-        DetailHeaderComponent,
-        HasPermissionDirective,
-    ],
+    imports: [FormsModule, AppSvgIconComponent, MarkdownComponent, MonacoEditorModule, DetailHeaderComponent],
     templateUrl: './agent-doc-preview.component.html',
     styleUrls: ['./agent-doc-preview.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -47,6 +40,10 @@ export class AgentDocPreviewComponent {
 
     readonly mode = signal<DocMode>('preview');
     readonly draft = signal<string>('');
+    /** An instruction is its agent's content: editing it needs Edit on that agent. */
+    protected readonly canEdit = computed(() =>
+        canOnEntity(this.agent(), ActionCode.Update, this.permissionService, ResourceCode.Agents)
+    );
 
     private initialModeApplied = false;
 
@@ -56,8 +53,7 @@ export class AgentDocPreviewComponent {
             const edit = this.initialEditMode();
             if (!this.initialModeApplied) {
                 this.initialModeApplied = true;
-                const canEdit = this.permissionService.can(ResourceCode.Agents, ActionCode.Update);
-                if (edit && canEdit) this.mode.set('markdown');
+                if (edit && this.canEdit()) this.mode.set('markdown');
             }
         });
     }
@@ -86,7 +82,4 @@ export class AgentDocPreviewComponent {
         if (value === this.instruction().content) return;
         this.save.emit(value);
     }
-
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
 }

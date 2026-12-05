@@ -1,9 +1,14 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { EMPTY, map, Observable, of, Subject, throwError } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
+import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import { StorageItem, StorageRenameResponse, StorageTransferResponse } from '../models/storage.models';
@@ -674,5 +679,52 @@ describe('StorageTreeFacade delete confirmation', () => {
         deleteFile();
 
         expect(confirm).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('StorageTreeFacade refused by a per-item rule', () => {
+    const storageUrl = '/api/storage/';
+    const refusal = {
+        code: 'entity_permission_denied',
+        message: `You can't delete the file "report.txt": your role does not have Delete on it.`,
+        denied_entities: [{ entity_type: 'file', id: 7, name: 'report.txt', action: 'delete' }],
+        hidden_denied_count: 0,
+    };
+    let facade: StorageTreeFacade;
+    let http: HttpTestingController;
+    let toastError: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        toastError = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                StorageTreeFacade,
+                StorageApiService,
+                provideHttpClient(withInterceptors([forbiddenInterceptor])),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: CurrentUserRefreshService, useValue: {} },
+                { provide: ToastService, useValue: { success: vi.fn(), error: toastError, info: vi.fn() } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                { provide: Dialog, useValue: {} },
+            ],
+        });
+        facade = TestBed.inject(StorageTreeFacade);
+        http = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => http.verify());
+
+    it.each([
+        ['one item', 'delete' as const, [file('report.txt')]],
+        ['a selection', 'delete-selected' as const, [file('report.txt'), file('notes.txt')]],
+    ])('shows one toast, the refusal naming the item, when deleting %s is refused', (_case, action, items) => {
+        facade.onContextAction({ action, item: items[0], selectedItems: items });
+        const unused = { used: false, items: [] };
+        http.expectOne(`${storageUrl}usage/`).flush({ flows: unused, surfaces: unused, agents: unused });
+        http.expectOne(`${storageUrl}delete/`).flush(refusal, { status: 403, statusText: 'Forbidden' });
+
+        expect(toastError.mock.calls).toEqual([[refusal.message]]);
     });
 });

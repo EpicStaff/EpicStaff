@@ -21,8 +21,8 @@ const DTO: SurfaceUsageDto = {
             ],
         },
     ],
-    hidden_agent_count: 2,
-    hidden_flow_count: 1,
+    hidden_agent_count: 0,
+    hidden_flow_count: 0,
 };
 
 describe('toSurfaceUsage', () => {
@@ -43,14 +43,12 @@ describe('toSurfaceUsage', () => {
                 ],
             },
         ]);
-        expect(usage.hiddenAgentCount).toBe(2);
-        expect(usage.hiddenFlowCount).toBe(1);
     });
 });
 
 describe('surfaceUsageTotal', () => {
-    it('counts an agent once however many places it holds, and adds flows and the rows hidden from the user', () => {
-        expect(surfaceUsageTotal(toSurfaceUsage(DTO))).toBe(1 + 1 + 2 + 1);
+    it('counts an agent once however many places it holds, and adds the flows', () => {
+        expect(surfaceUsageTotal(toSurfaceUsage(DTO))).toBe(1 + 1);
     });
 });
 

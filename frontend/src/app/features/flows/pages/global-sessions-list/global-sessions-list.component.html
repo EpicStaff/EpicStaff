@@ -150,7 +150,7 @@
                     <div class="preview-header-actions">
                         @if (canStopSession(session.status)) {
                             <app-stop-button
-                                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                                *appHasEntityAction="[previewSessionFlow(), ActionCode.Use, ResourceCode.Flows]"
                                 variant="stop"
                                 tooltip="Stop session"
                                 (triggered)="onStopSession(session.id)"

@@ -33,7 +33,7 @@ import {
 } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { LABELS_STORE, SidebarWidthOptions, SidebarWidthService } from '@shared/services';
-import { canOnEntity } from '@shared/utils';
+import { canOnEntity, selectionDenialReason } from '@shared/utils';
 import { filter } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -485,6 +485,15 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
         return (
             selected.length > 0 &&
             selected.every((tool) => canOnEntity(tool, action, this.permissionService, ResourceCode.Tools))
+        );
+    }
+
+    /** Why "Export" is off: the selected tools the user may not export; null when none. */
+    protected exportDenialReason(): string | null {
+        return selectionDenialReason(
+            this.viewState.selectedToolsMeta(),
+            (tool) => canOnEntity(tool, ActionCode.Export, this.permissionService, ResourceCode.Tools),
+            'export'
         );
     }
 

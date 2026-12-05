@@ -280,17 +280,23 @@
         [style.top.px]="moreMenuPosition().y"
         (keydown.escape)="closeMenuOnEscape($event)"
     >
-        <button
+        <!-- A disabled button gets no hover: the wrapper says why it is off. -->
+        <span
             *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
-            type="button"
-            role="menuitem"
-            class="storage-tree__context-menu-item"
-            [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Export)"
-            [disabled]="!selectionAllows(ActionCode.Export)"
-            (click)="onMoreMenuAction('download-selected')"
+            class="storage-tree__tooltip-host"
+            [matTooltip]="selectionDenial(ActionCode.Export, 'export') ?? ''"
         >
-            Download selected
-        </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="storage-tree__context-menu-item"
+                [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Export)"
+                [disabled]="!selectionAllows(ActionCode.Export)"
+                (click)="onMoreMenuAction('download-selected')"
+            >
+                Download selected
+            </button>
+        </span>
         <button
             *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
             type="button"
@@ -305,7 +311,7 @@
         <span
             *appHasPermission="[ResourceCode.Files, ActionCode.Delete]"
             class="storage-tree__tooltip-host"
-            [matTooltip]="deleteSelectionDenialReason() ?? ''"
+            [matTooltip]="selectionDenial(ActionCode.Delete, 'delete') ?? ''"
         >
             <button
                 type="button"

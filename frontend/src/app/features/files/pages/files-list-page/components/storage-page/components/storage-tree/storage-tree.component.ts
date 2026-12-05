@@ -388,13 +388,9 @@ export class StorageTreeComponent {
         return selected.length > 0 && selected.every((item) => this.canOnItem(item, action));
     }
 
-    /** Why "Delete Selected" is off: the selected items the user may not delete; null when there are none. */
-    deleteSelectionDenialReason(): string | null {
-        return selectionDenialReason(
-            this.getSelectedItems(),
-            (item) => this.canOnItem(item, ActionCode.Delete),
-            'delete'
-        );
+    /** Why a bulk entry ("Download selected", "Delete Selected") is off: the selected items refusing it; null when none do. */
+    selectionDenial(action: ActionCode, verb: string): string | null {
+        return selectionDenialReason(this.getSelectedItems(), (item) => this.canOnItem(item, action), verb);
     }
 
     /** Like `selectionAllows`, for a menu opened on `menuItem`: it acts on the selection when that holds several items. */

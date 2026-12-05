@@ -518,10 +518,13 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
                 agents: [
                     { agentId: 1, agentName: 'Researcher', placeLabel: 'Chat' },
                     { agentId: 1, agentName: 'Researcher', placeLabel: 'Flow' },
+                    { agentId: null, agentName: 'Payroll bot', placeLabel: null },
+                    { agentId: null, agentName: 'HR bot', placeLabel: null },
                 ],
-                flows: [{ flowId: 7, flowName: 'My flow', nodes: [] }],
-                hiddenAgentCount: 2,
-                hiddenFlowCount: 1,
+                flows: [
+                    { flowId: 7, flowName: 'My flow', nodes: [] },
+                    { flowId: null, flowName: 'Salaries', nodes: [] },
+                ],
             })
         );
 
@@ -713,7 +716,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     provide: SurfacesApiService,
                     useValue: {
                         getSurfaces: () => of([OTHER_AGENT_SURFACE, SHARED_SURFACE]),
-                        getUsage: () => of({ agents: [], flows: [], hiddenAgentCount: 0, hiddenFlowCount: 0 }),
+                        getUsage: () => of({ agents: [], flows: [] }),
                     },
                 },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },

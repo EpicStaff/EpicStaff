@@ -8,7 +8,7 @@ import {
     MachineFileAccessRow,
     MachineFileTreeNode,
 } from '@shared/components';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, FileAccessAction, ResourceCode } from '@shared/models';
 import { filter, take } from 'rxjs';
 
 import {
@@ -17,8 +17,6 @@ import {
 } from '../../../../../features/files/components/create-folder-dialog/create-folder-dialog.component';
 import { StorageApiService } from '../../../../../features/files/services/storage-api.service';
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
-
-type FileAction = 'list' | 'view' | 'edit' | 'delete';
 
 const REMOVE_ALL_DIALOG = {
     title: 'Remove all files & folders?',
@@ -58,7 +56,7 @@ const REMOVE_ALL_DIALOG = {
 })
 export class NodeFileAccessFieldComponent implements ControlValueAccessor, OnInit {
     /** The columns offered; a file extractor or audio node may only view (`['view']`). */
-    readonly availableActions = input<readonly FileAction[]>(['list', 'view', 'edit', 'delete']);
+    readonly availableActions = input<readonly FileAccessAction[]>(['list', 'view', 'edit', 'delete']);
     readonly readonly = input(false);
     /** Why the list can't be changed; shown above it. */
     readonly lockedReason = input<string | null>(null);

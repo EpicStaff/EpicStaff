@@ -1,10 +1,12 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { SectionHeightService, SidebarWidthService } from '@shared/services';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
+import { AgentDefinition } from '../../../../models/agent-definition.model';
+import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../services/agents-page-store.service';
 import { SurfaceDragService } from '../../../../services/surface-drag.service';
@@ -23,7 +25,13 @@ function render(): {
         providers: [
             {
                 provide: AgentsPageStore,
-                useValue: { isSectionExpanded: () => false, isSectionVisible: () => true, groups: () => [] },
+                useValue: {
+                    isSectionExpanded: () => false,
+                    isSectionVisible: () => true,
+                    groups: signal<LabelDto[]>([]),
+                    surfaces: signal<Surface[]>([]),
+                    agents: signal<AgentDefinition[]>([]),
+                } satisfies Partial<AgentsPageStore>,
             },
             { provide: PermissionsService, useValue: { can: () => true } },
             { provide: StorageDragService, useValue: { isDragging: signal(false) } },

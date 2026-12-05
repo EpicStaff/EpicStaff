@@ -1,15 +1,18 @@
-import { Component, computed, input, output, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { ActionCode } from '@shared/models';
+import { ActionCode, FileAccessAction } from '@shared/models';
+import { catchError, EMPTY, map } from 'rxjs';
 
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
+import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { SelectDropdownComponent } from '../select-dropdown/select-dropdown.component';
 import { SelectDropdownHeaderAction, SelectDropdownTreeNode } from '../select-dropdown/select-dropdown.model';
 import { SelectDropdownTriggerDirective } from '../select-dropdown/select-dropdown-trigger.directive';
 
 type FileAccessState = 'allow' | 'unset' | 'deny';
-type FileAction = 'list' | 'view' | 'edit' | 'delete';
 type FileAccessField = 'can_list' | 'can_view' | 'can_edit' | 'can_delete';
 
 /** One row of a machine's file access list, as the API reads and writes it. */
@@ -36,7 +39,7 @@ export interface MachineFileTreeNode {
 }
 
 interface FileAccessColumn {
-    action: FileAction;
+    action: FileAccessAction;
     field: FileAccessField;
     label: string;
     icon: string;
@@ -96,14 +99,7 @@ const COLUMNS: readonly FileAccessColumn[] = [
     { action: 'delete', field: 'can_delete', label: 'Delete', icon: 'trash' },
 ];
 
-const ALL_ACTIONS: readonly FileAction[] = ['list', 'view', 'edit', 'delete'];
-
-const ACTION_LABELS: Partial<Record<ActionCode, string>> = {
-    [ActionCode.Read]: 'View',
-    [ActionCode.Update]: 'Edit',
-    [ActionCode.Create]: 'Create',
-    [ActionCode.Delete]: 'Delete',
-};
+const ALL_ACTIONS: readonly FileAccessAction[] = ['list', 'view', 'edit', 'delete'];
 
 /**
  * A machine's file access list: files and folders × List / View / Edit / Delete, each allow, deny or unset.
@@ -117,6 +113,7 @@ const ACTION_LABELS: Partial<Record<ActionCode, string>> = {
     imports: [
         AppSvgIconComponent,
         ErrorBannerComponent,
+        HiddenItemLockComponent,
         MatTooltip,
         SelectDropdownComponent,
         SelectDropdownTriggerDirective,
@@ -127,7 +124,7 @@ const ACTION_LABELS: Partial<Record<ActionCode, string>> = {
 export class MachineFileAccessListComponent {
     readonly rows = input<readonly MachineFileAccessRow[]>([]);
     /** The columns shown; a file node passes `['view']`. */
-    readonly availableActions = input<readonly FileAction[]>(ALL_ACTIONS);
+    readonly availableActions = input<readonly FileAccessAction[]>(ALL_ACTIONS);
     readonly fileTree = input<readonly MachineFileTreeNode[]>([]);
     readonly readonly = input<boolean>(false);
     /** Why the list can't be changed; set, it locks the list and is shown above it. */
@@ -141,6 +138,8 @@ export class MachineFileAccessListComponent {
     readonly removeAll = output<void>();
 
     protected readonly pickerOpen = signal<boolean>(false);
+    /** The catalog's action labels (the role editor's words); without the catalog the action codes are shown. */
+    private readonly actionLabels = signal<ReadonlyMap<ActionCode, string>>(new Map());
     private readonly collapsedFolderPaths = signal<ReadonlySet<string>>(new Set());
 
     protected readonly locked = computed(() => this.readonly() || !!this.lockedReason());
@@ -182,7 +181,33 @@ export class MachineFileAccessListComponent {
         return `${files} file(s) selected`;
     });
 
+    /** Some cell says which of the reader's actions it misses: only then are the catalog's labels needed. */
+    private readonly namesMissingActions = computed(() =>
+        this.listedRows().some(
+            (entry) => !entry.hidden && COLUMNS.some((column) => this.missingActions(entry, column).length)
+        )
+    );
+
+    private readonly loadActionLabels = effect(() => {
+        if (!this.namesMissingActions() || this.catalogRequested) return;
+        this.catalogRequested = true;
+        untracked(() =>
+            this.permissions
+                .loadCatalog()
+                .pipe(
+                    map((catalog) => new Map(catalog.actions.map((action) => [action.code, action.label]))),
+                    catchError(() => EMPTY),
+                    takeUntilDestroyed(this.destroyRef)
+                )
+                .subscribe((labels) => this.actionLabels.set(labels))
+        );
+    });
+
     protected readonly addFilesAction: SelectDropdownHeaderAction = { icon: 'plus', label: 'Add files to storage' };
+
+    private catalogRequested = false;
+    private readonly permissions = inject(PermissionsService);
+    private readonly destroyRef = inject(DestroyRef);
 
     protected onPickerSelection(detail: { fileIds: unknown[]; folderIds: (string | number)[] }): void {
         if (this.locked()) return;
@@ -265,7 +290,9 @@ export class MachineFileAccessListComponent {
         const label = `${entry.name}, ${column.label}: ${entry.row[column.field]}`;
         const missing = this.missingActions(entry, column);
         if (entry.hidden || !missing.length) return label;
-        return `${label}. Allowing it needs your ${missing.join(' and ')} on this ${entry.type}`;
+        const labels = this.actionLabels();
+        const missingLabels = missing.map((action) => labels.get(action) ?? action);
+        return `${label}. Allowing it needs your ${missingLabels.join(' and ')} on this ${entry.type}`;
     }
 
     protected columnLabel(column: FileAccessColumn): string {
@@ -286,8 +313,8 @@ export class MachineFileAccessListComponent {
         return this.missingActions(entry, column).length === 0;
     }
 
-    private missingActions(entry: ListedRow, column: FileAccessColumn): string[] {
-        return missingActionLabels(column.action, entry.type, entry.actions);
+    private missingActions(entry: ListedRow, column: FileAccessColumn): ActionCode[] {
+        return missingActions(column.action, entry.type, entry.actions);
     }
 
     private newRow(id: number, item: KnownItem | undefined): MachineFileAccessRow {
@@ -333,7 +360,7 @@ export class MachineFileAccessListComponent {
 export function newMachineFileAccessRow(
     storageFile: number,
     item: { type: 'file' | 'folder'; entity_actions_allowed?: readonly ActionCode[] } | undefined,
-    availableActions: readonly FileAction[] = ALL_ACTIONS
+    availableActions: readonly FileAccessAction[] = ALL_ACTIONS
 ): MachineFileAccessRow {
     const row: MachineFileAccessRow = {
         storage_file: storageFile,
@@ -345,23 +372,21 @@ export function newMachineFileAccessRow(
     const available = new Set(availableActions);
     for (const column of COLUMNS) {
         const readable = column.action === 'list' || column.action === 'view';
-        const missing = missingActionLabels(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
+        const missing = missingActions(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
         if (readable && available.has(column.action) && !missing.length) row[column.field] = 'allow';
     }
     return row;
 }
 
-/** The reader's actions an allow of this action needs and the item lacks, as labels; none when unknown. */
-function missingActionLabels(
-    action: FileAction,
+/** The reader's actions an allow of this action needs and the item lacks; none when unknown. */
+function missingActions(
+    action: FileAccessAction,
     type: 'file' | 'folder',
     held: readonly ActionCode[] | undefined
-): string[] {
+): ActionCode[] {
     if (!held) return [];
     const heldSet = new Set(held);
-    return neededActions(action, type)
-        .filter((needed) => !heldSet.has(needed))
-        .map((needed) => ACTION_LABELS[needed] ?? needed);
+    return neededActions(action, type).filter((needed) => !heldSet.has(needed));
 }
 
 /** Unset → allow → deny → unset; a cell that may not allow goes unset → deny → unset. */
@@ -372,7 +397,7 @@ function nextState(current: FileAccessState, mayAllow: boolean): FileAccessState
 }
 
 /** The reader's actions on an item that a machine's allow needs (spec: list / view → View; edit → Edit, + Create on a folder). */
-function neededActions(action: FileAction, type: 'file' | 'folder'): ActionCode[] {
+function neededActions(action: FileAccessAction, type: 'file' | 'folder'): ActionCode[] {
     if (action === 'list' || action === 'view') return [ActionCode.Read];
     if (action === 'delete') return [ActionCode.Delete];
     return type === 'folder' ? [ActionCode.Update, ActionCode.Create] : [ActionCode.Update];

@@ -118,7 +118,7 @@ describe('MyFlowsComponent copy action', () => {
         expect(confirm).toHaveBeenCalledExactlyOnceWith({
             title: 'Use permission required',
             message: 'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
-            caution: '<strong>Copying</strong> it requires the <strong>Use</strong> permission on flows.',
+            caution: '<strong>Copying</strong> it requires the <strong>Run</strong> permission on flows.',
             type: 'warning',
             hideConfirm: true,
             cancelText: 'OK',

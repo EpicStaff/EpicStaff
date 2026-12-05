@@ -108,11 +108,14 @@ export interface DeniedEntitiesErrorBody {
     hidden_denied_count: number;
 }
 
+/** An action a machine (a surface, a flow node) may take on a file or folder, as the file access lists name it. */
+export type FileAccessAction = 'list' | 'view' | 'edit' | 'delete';
+
 /** A warning on a copy: the copy lost access to a file the source could reach. `path` is "" for a purged file. */
 export interface FileAccessDroppedWarning {
     type: 'file_access_dropped';
     path: string;
-    actions: ('list' | 'view' | 'edit' | 'delete')[];
+    actions: FileAccessAction[];
     source: string;
     message: string;
 }

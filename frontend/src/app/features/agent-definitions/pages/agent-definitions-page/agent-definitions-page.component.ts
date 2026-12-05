@@ -210,12 +210,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return SURFACE_CATEGORIES.find((c) => c.id === place) ?? null;
     });
 
-    /** May the user move the selected agent or shared surface to another group? */
-    private readonly canRegroupAgents = computed<boolean>(() => {
-        this.permissions.active();
-        return this.permissions.can(ResourceCode.Agents, ActionCode.Update);
-    });
-
+    /** May the user move a shared surface to another group? An agent is moved by `canRegroupAgent`. */
     private readonly canRegroupSurfaces = computed<boolean>(() => {
         this.permissions.active();
         return this.permissions.can(ResourceCode.Surfaces, ActionCode.Update);
@@ -228,7 +223,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             // Under its agent the surface is never grouped itself: the crumb is the agent's group, and picking moves the agent.
             return [
                 { label: 'AGENTS' },
-                ...this.groupCrumb(sv.ownerAgent.group, this.canRegroupAgents()),
+                ...this.groupCrumb(sv.ownerAgent.group, this.canRegroupAgent(sv.ownerAgent)),
                 { label: sv.ownerAgent.name, navAgentId: sv.ownerAgent.id },
                 { label: 'Surfaces', navAgentSurfacesId: sv.ownerAgent.id },
                 { label: sv.surface.name },
@@ -247,7 +242,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         if (!doc) return [];
         return [
             { label: 'AGENTS' },
-            ...this.groupCrumb(doc.agent.group, this.canRegroupAgents()),
+            ...this.groupCrumb(doc.agent.group, this.canRegroupAgent(doc.agent)),
             { label: doc.agent.name, navAgentId: doc.agent.id },
             { label: 'Instructions', navAgentInstructionsId: doc.agent.id },
             { label: doc.instruction.name },
@@ -259,7 +254,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         if (agent) {
             return [
                 { label: 'AGENTS' },
-                ...this.groupCrumb(agent.group, this.canRegroupAgents()),
+                ...this.groupCrumb(agent.group, this.canRegroupAgent(agent)),
                 { label: agent.name },
             ];
         }
@@ -719,6 +714,11 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
      * The group crumb: a picker when `editable`, else read-only text of the group. Nothing while
      * ungrouped; a group is assigned from the explorer (drag and drop, or Move to group).
      */
+    /** Moving an agent to another group edits it: Edit on that agent. */
+    private canRegroupAgent(agent: AgentDefinition): boolean {
+        return canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
+    }
+
     private groupCrumb(groupId: number | null, editable: boolean): DetailCrumb[] {
         const group = groupId === null ? undefined : this.store.groupsById().get(groupId);
         if (!group) return [];

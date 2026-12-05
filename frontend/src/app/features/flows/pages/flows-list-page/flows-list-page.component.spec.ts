@@ -48,7 +48,7 @@ const REFUSAL_BODY = {
 const IMPORT_REFUSAL_WARNING = {
     title: 'Use permission required',
     message: 'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-    caution: '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
+    caution: '<strong>Importing</strong> it requires the <strong>Run</strong> permission on flows.',
     type: 'warning',
     hideConfirm: true,
     cancelText: 'OK',

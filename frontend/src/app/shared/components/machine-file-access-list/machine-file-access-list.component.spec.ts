@@ -1,7 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActionCode } from '@shared/models';
+import { ActionCode, CatalogResponse } from '@shared/models';
+import { Observable, of, throwError } from 'rxjs';
 
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { SelectDropdownComponent } from '../select-dropdown/select-dropdown.component';
 import {
     MachineFileAccessListComponent,
@@ -10,6 +12,26 @@ import {
 } from './machine-file-access-list.component';
 
 const { Read, Update, Delete } = ActionCode;
+
+/** The action labels of the permissions catalog (the backend's `rbac/access/catalog.py`). */
+const CATALOG = {
+    actions: [
+        { code: ActionCode.Read, label: 'View', bit: 1 },
+        { code: ActionCode.Create, label: 'Create', bit: 2 },
+        { code: ActionCode.Update, label: 'Edit', bit: 4 },
+        { code: ActionCode.Delete, label: 'Delete', bit: 8 },
+    ],
+    resource_types: [],
+} as unknown as CatalogResponse;
+
+let catalogRequest: () => Observable<CatalogResponse>;
+
+beforeEach(() => {
+    catalogRequest = () => of(CATALOG);
+    TestBed.configureTestingModule({
+        providers: [{ provide: PermissionsService, useValue: { loadCatalog: () => catalogRequest() } }],
+    });
+});
 
 /** `report.csv` (View, Edit, Delete), `hr/` (View and Edit, no Create) and `notes.txt` (View only), all visible. */
 const TREE: MachineFileTreeNode[] = [
@@ -129,6 +151,15 @@ describe('MachineFileAccessListComponent', () => {
         expect(emitted.map((rows) => rows[index][field])).toEqual(['deny', 'unset']);
     });
 
+    it('names what is missing by its action code when the permissions catalog is unavailable', () => {
+        catalogRequest = () => throwError(() => new Error('catalog failed'));
+        const { host } = render([row(13)]);
+
+        expect(cell(host, 'notes.txt', 'Edit').getAttribute('aria-label')).toBe(
+            'notes.txt, Edit: unset. Allowing it needs your update on this file'
+        );
+    });
+
     it('turns an allow the reader could not give into deny, never back into allow', () => {
         const { host, emitted } = render([row(13, { can_edit: 'allow' })]);
 
@@ -194,7 +225,9 @@ describe('MachineFileAccessListComponent', () => {
             const { host } = render([row(12), HIDDEN_ROW]);
 
             expect(host.querySelector('.file-row--hidden .file-row__name')?.textContent?.trim()).toBe('salaries.xlsx');
-            expect(host.querySelector('.file-row--hidden [aria-label="Hidden from you"]')).not.toBeNull();
+            expect(
+                host.querySelector(`.file-row--hidden [aria-label="You don't have access to this file"]`)
+            ).not.toBeNull();
             expect(cell(host, 'salaries.xlsx', 'View').disabled).toBe(true);
             expect(host.querySelector('[aria-label="Remove salaries.xlsx"]')).toBeNull();
             expect(host.querySelector('[aria-label="Remove report.csv"]')).not.toBeNull();

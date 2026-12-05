@@ -77,6 +77,8 @@ export class AgentSurfacesPanelComponent {
 
     surfaces = input<Surface[]>([]);
     agentId = input<number | null>(null);
+    /** The user may not edit this agent: its surfaces, places and attachments are its content (Edit on the agent). */
+    readOnly = input<boolean>(false);
     /** The owning AgentDefinition's llm_config — forwarded to each surface card's
      * RAG panel so suggested-params requests know which LLM's context window to use. */
     llmConfigId = input<number | null>(null);
@@ -176,7 +178,7 @@ export class AgentSurfacesPanelComponent {
     readonly sharedDropCategoryId = signal<SurfaceCategoryId | null>(null);
 
     onSharedDragOver(event: DragEvent, category: SurfaceCategoryId): void {
-        if (!this.surfaceDrag.isDragging()) return;
+        if (this.readOnly() || !this.surfaceDrag.isDragging()) return;
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
         this.sharedDropCategoryId.set(category);

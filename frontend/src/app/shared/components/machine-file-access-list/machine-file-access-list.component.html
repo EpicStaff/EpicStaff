@@ -155,17 +155,10 @@
             } @else {
                 <span class="file-row__resource">
                     @if (row.entry.hidden) {
-                        <span
+                        <app-hidden-item-lock
                             class="file-row__lock"
-                            role="img"
-                            aria-label="Hidden from you"
-                            matTooltip="You can't see this file. Its access stays as it is."
-                        >
-                            <app-svg-icon
-                                icon="lock"
-                                size="12px"
-                            />
-                        </span>
+                            kind="file"
+                        />
                     } @else {
                         <span class="file-row__chevron-spacer"></span>
                     }

@@ -126,6 +126,11 @@ export class SurfaceCardComponent {
 
     surface = input<Surface | null>(null);
     readOnly = input<boolean>(false);
+    /**
+     * The user may not edit the agent this card sits under: detaching, placing and an agent-specific copy edit
+     * that agent. Null when the card doesn't know the agent's own actions; the role answers then.
+     */
+    agentReadOnly = input<boolean | null>(null);
     showMeta = input<boolean>(false);
     /** The owning AgentDefinition's llm_config — forwarded to the knowledge-advanced
      * panel's RAG tab so suggested-params requests know which LLM's context window to use. */
@@ -195,7 +200,12 @@ export class SurfaceCardComponent {
 
     readonly canCreateSurface = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Create));
     readonly canUpdateSurface = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Update));
-    readonly canUpdateAgent = computed(() => this.permissionService.can(ResourceCode.Agents, ActionCode.Update));
+    readonly canUpdateAgent = computed(() => {
+        const agentReadOnly = this.agentReadOnly();
+        return agentReadOnly === null
+            ? this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
+            : !agentReadOnly;
+    });
 
     readonly canViewTools = computed(() => this.permissionService.can(ResourceCode.Tools, ActionCode.Read));
     readonly canViewFiles = computed(() => this.permissionService.can(ResourceCode.Files, ActionCode.Read));
@@ -208,9 +218,7 @@ export class SurfaceCardComponent {
     );
 
     readonly sharedInAgent = computed(() => this.isShared() && !this.showMeta());
-    readonly showSharedInAgentMenu = computed(
-        () => this.sharedInAgent() && (this.canCreateSurface() || this.canUpdateAgent())
-    );
+    readonly showSharedInAgentMenu = computed(() => this.sharedInAgent() && this.canUpdateAgent());
     readonly showSharedSurfacesMenu = computed(
         () => this.isShared() && !this.readOnly() && this.showMeta() && this.canCreateSurface()
     );

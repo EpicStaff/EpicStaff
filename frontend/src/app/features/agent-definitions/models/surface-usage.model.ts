@@ -55,8 +55,6 @@ export interface SurfaceFlowUsage {
 export interface SurfaceUsage {
     agents: SurfaceAgentUsage[];
     flows: SurfaceFlowUsage[];
-    hiddenAgentCount: number;
-    hiddenFlowCount: number;
 }
 
 export function toSurfaceUsage(dto: SurfaceUsageDto): SurfaceUsage {
@@ -75,8 +73,6 @@ export function toSurfaceUsage(dto: SurfaceUsageDto): SurfaceUsage {
                 agentName: node.agent_name,
             })),
         })),
-        hiddenAgentCount: dto.hidden_agent_count,
-        hiddenFlowCount: dto.hidden_flow_count,
     };
 }
 
@@ -87,11 +83,11 @@ export function toSurfaceUsage(dto: SurfaceUsageDto): SurfaceUsage {
 export function surfaceUsageAgentCount(usage: SurfaceUsage): number {
     const visibleAgentIds = new Set(usage.agents.flatMap((agent) => (agent.agentId === null ? [] : [agent.agentId])));
     const hiddenAgentCount = usage.agents.filter((agent) => agent.agentId === null).length;
-    return visibleAgentIds.size + hiddenAgentCount + usage.hiddenAgentCount;
+    return visibleAgentIds.size + hiddenAgentCount;
 }
 
 export function surfaceUsageFlowCount(usage: SurfaceUsage): number {
-    return usage.flows.length + usage.hiddenFlowCount;
+    return usage.flows.length;
 }
 
 /** Everything that uses the surface, hidden rows included, so the number never under-reports. */

@@ -51,32 +51,32 @@ describe('UsePermissionRefusalService', () => {
         [
             'copy',
             'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Copying</strong> it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Copying</strong> it requires the <strong>Run</strong> permission on flows.',
         ],
         [
             'import',
             'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Importing</strong> it requires the <strong>Run</strong> permission on flows.',
         ],
         [
             'partialImport',
             'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Importing</strong> it requires the <strong>Run</strong> permission on flows.',
         ],
         [
             'restore',
             'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Restoring</strong> it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Restoring</strong> it requires the <strong>Run</strong> permission on flows.',
         ],
         [
             'createFromVersion',
             'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Creating a flow</strong> from it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Creating a flow</strong> from it requires the <strong>Run</strong> permission on flows.',
         ],
         [
             'unpack',
             'This subflow contains trigger nodes (Webhook, Telegram, Schedule).',
-            '<strong>Unpacking</strong> it requires the <strong>Use</strong> permission on flows.',
+            '<strong>Unpacking</strong> it requires the <strong>Run</strong> permission on flows.',
         ],
     ])(
         'explains a refused %s in an OK-only warning with its consequence as the caution',
@@ -95,16 +95,16 @@ describe('UsePermissionRefusalService', () => {
     );
 
     it.each<[UsePermissionAction, string]>([
-        ['run', '<strong>Running</strong> this flow requires the <strong>Use</strong> permission on flows.'],
+        ['run', '<strong>Running</strong> this flow requires the <strong>Run</strong> permission on it.'],
         [
             'getCurl',
-            '<strong>Getting the cURL command</strong> for this flow requires the <strong>Use</strong> permission on flows.',
+            '<strong>Getting the cURL command</strong> for this flow requires the <strong>Run</strong> permission on it.',
         ],
         [
             'stopSession',
-            '<strong>Stopping</strong> a session of this flow requires the <strong>Use</strong> permission on flows.',
+            '<strong>Stopping</strong> a session of this flow requires the <strong>Run</strong> permission on it.',
         ],
-    ])('says in an OK-only warning that %s needs the Use permission', (action, message) => {
+    ])('says in an OK-only warning that %s needs the Run permission on the flow', (action, message) => {
         service.showActionRefusal(action);
 
         expect(confirm).toHaveBeenCalledExactlyOnceWith({
@@ -122,7 +122,7 @@ describe('UsePermissionRefusalService', () => {
         expect(confirm).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 message: 'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
-                caution: '<strong>Copying</strong> it requires the <strong>Use</strong> permission on flows.',
+                caution: '<strong>Copying</strong> it requires the <strong>Run</strong> permission on flows.',
             })
         );
         expect(outcome).toEqual({ values: [], error: undefined, completed: true });

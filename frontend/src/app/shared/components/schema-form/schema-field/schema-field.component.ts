@@ -2,7 +2,7 @@ import { Component, computed, effect, inject, input, untracked } from '@angular/
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { JsonSchemaProperty, JsonSchemaType, SchemaWidget } from '@shared/models';
-import { SecretsStorageService } from '@shared/services';
+import { SECRET_NOT_USABLE, SecretsStorageService } from '@shared/services';
 import { startWith, switchMap } from 'rxjs';
 
 import { ChipsInputComponent } from '../../chips-input/chips-input.component';
@@ -93,7 +93,7 @@ export class SchemaFieldComponent {
             const name = markedSecretName(current);
             if (this.secretsStorage.secrets().some((secret) => secret.name === name)) {
                 // Seen but not usable: kept as it is, never picked anew.
-                items.push({ name, value: current, tip: "You can't use this secret", icon: 'lock', disabled: true });
+                items.push({ name, value: current, tip: SECRET_NOT_USABLE, icon: 'lock', disabled: true });
             } else {
                 // Until the secrets are loaded nothing is known to be missing.
                 items.push({ name: this.secretsStorage.secretsLoaded() ? `${name} (missing)` : name, value: current });

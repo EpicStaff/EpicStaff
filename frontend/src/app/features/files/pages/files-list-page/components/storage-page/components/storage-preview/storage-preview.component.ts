@@ -21,7 +21,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, BlobPreviewComponent, ButtonComponent, canPreviewFilePart } from '@shared/components';
 import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { isFocusLost } from '@shared/utils';
+import { canOnEntity, isFocusLost } from '@shared/utils';
 import { catchError, EMPTY, Observable, switchMap, tap } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -112,8 +112,10 @@ export class StoragePreviewComponent {
         return !!item && item.type === 'file';
     }
 
+    /** Downloading a file needs Export on that file. */
     get canDownload(): boolean {
-        return this.permissionsService.can(ResourceCode.Files, ActionCode.Export);
+        const item = this.item();
+        return !!item && canOnEntity(item, ActionCode.Export, this.permissionsService, ResourceCode.Files);
     }
 
     onDownload(): void {

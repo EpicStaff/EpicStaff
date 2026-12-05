@@ -2,10 +2,11 @@ import { CommonModule } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { GraphDto } from '../../models/graph.model';
 import { GraphSessionLight, SessionRunType, SessionTrigger } from '../../services/flows-sessions.service';
 import { FlowSessionTypeFilterDropdownComponent } from './flow-session-type-filter-dropdown.component';
 import { FlowSessionsTableComponent } from './flow-sessions-table.component';
@@ -55,7 +56,7 @@ describe('FlowSessionsTableComponent type column', () => {
         // The other dropdowns and the preview pull in their own services; the type column is under test.
         TestBed.overrideComponent(FlowSessionsTableComponent, {
             set: {
-                imports: [CommonModule, HasPermissionDirective, FlowSessionTypeFilterDropdownComponent],
+                imports: [CommonModule, HasEntityActionDirective, FlowSessionTypeFilterDropdownComponent],
                 schemas: [CUSTOM_ELEMENTS_SCHEMA],
             },
         });
@@ -105,8 +106,9 @@ describe('FlowSessionsTableComponent type column', () => {
     });
 });
 
-describe('FlowSessionsTableComponent stop button', () => {
-    function renderRunningSession(canRun: boolean): HTMLElement {
+describe('FlowSessionsTableComponent per-session actions', () => {
+    /** Renders one running session; `flowActions` are the shown flow's own actions (none: rows of many flows). */
+    function renderRunningSession(roleActions: ActionCode[], flowActions?: ActionCode[]): HTMLElement {
         TestBed.configureTestingModule({
             providers: [
                 provideRouter([]),
@@ -114,26 +116,52 @@ describe('FlowSessionsTableComponent stop button', () => {
                     provide: PermissionsService,
                     useValue: {
                         can: (resource: ResourceCode, action: ActionCode) =>
-                            canRun && resource === ResourceCode.Flows && action === ActionCode.Use,
-                        canAny: () => false,
+                            resource === ResourceCode.Flows && roleActions.includes(action),
                     } as unknown as PermissionsService,
                 },
             ],
         });
         TestBed.overrideComponent(FlowSessionsTableComponent, {
             set: {
-                imports: [CommonModule, HasPermissionDirective, FlowSessionTypeFilterDropdownComponent],
+                imports: [CommonModule, HasEntityActionDirective, FlowSessionTypeFilterDropdownComponent],
                 schemas: [CUSTOM_ELEMENTS_SCHEMA],
             },
         });
         const running = { ...session(4, webhookTrigger(false)), status: GraphSessionStatus.RUNNING };
-        return render([running]).nativeElement as HTMLElement;
+        const fixture = TestBed.createComponent(FlowSessionsTableComponent);
+        fixture.componentRef.setInput('sessions', [running]);
+        if (flowActions) {
+            fixture.componentRef.setInput('flow', {
+                id: 3,
+                name: 'Orders',
+                entity_actions_allowed: flowActions,
+            } as GraphDto);
+        }
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
     }
 
-    it.each([
-        ['offers Stop on a running session to a user who can run flows', true, 1],
-        ['hides Stop from a user who cannot run flows', false, 0],
-    ])('%s', (_case, canRun, stopButtons) => {
-        expect(renderRunningSession(canRun).querySelectorAll('app-stop-button')).toHaveLength(stopButtons);
+    const { Read, Update, Use, Export } = ActionCode;
+
+    it.each<[string, ActionCode[], ActionCode[] | undefined, number]>([
+        ["offers Stop on the flow's sessions when the flow allows Run, though the role doesn't", [], [Read, Use], 1],
+        ["hides Stop when the flow doesn't allow Run, though the role does", [Use], [Read], 0],
+        ['asks the role on rows of many flows: allowed', [Use], undefined, 1],
+        ['asks the role on rows of many flows: denied', [], undefined, 0],
+    ])('%s', (_case, roleActions, flowActions, stopButtons) => {
+        expect(renderRunningSession(roleActions, flowActions).querySelectorAll('app-stop-button')).toHaveLength(
+            stopButtons
+        );
+    });
+
+    it.each<[string, ActionCode[], ActionCode[] | undefined, boolean]>([
+        ['selects to delete with Edit on the flow, though the role has neither', [], [Read, Update], true],
+        ['selects to export with Export on the flow', [], [Read, Export], true],
+        ["doesn't select when the flow allows neither, though the role allows both", [Update, Export], [Read], false],
+        ['asks the role on rows of many flows', [Update], undefined, true],
+    ])('%s', (_case, roleActions, flowActions, selectable) => {
+        const host = renderRunningSession(roleActions, flowActions);
+        expect(host.querySelector('#select-all-checkbox') !== null).toBe(selectable);
+        expect(host.querySelector('td.col-select') !== null).toBe(selectable);
     });
 });

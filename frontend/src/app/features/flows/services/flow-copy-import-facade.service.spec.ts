@@ -111,21 +111,21 @@ describe('FlowCopyImportFacadeService', () => {
                 (facade) => facade.copyFlow(7, 'Orders'),
                 '/api/graphs/7/copy/',
                 'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Copying</strong> it requires the <strong>Use</strong> permission on flows.',
+                '<strong>Copying</strong> it requires the <strong>Run</strong> permission on flows.',
             ],
             [
                 'import',
                 (facade) => facade.importFlow(FILE, SETTINGS),
                 '/api/graphs/import/',
                 'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
+                '<strong>Importing</strong> it requires the <strong>Run</strong> permission on flows.',
             ],
             [
                 'partial import',
                 (facade) => facade.partialImport(5, FILE),
                 '/api/graphs/5/partial-import/',
                 'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-                '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
+                '<strong>Importing</strong> it requires the <strong>Run</strong> permission on flows.',
             ],
         ];
 

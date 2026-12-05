@@ -358,11 +358,8 @@ $remove-col: 28px;
 }
 
 .file-row__lock {
-    display: inline-flex;
-    flex-shrink: 0;
     width: 16px;
     justify-content: center;
-    color: var(--color-text-secondary);
 }
 
 .file-row--hidden .file-row__name {
