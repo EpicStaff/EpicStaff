@@ -10,6 +10,7 @@ from tables.models import Graph, Secret
 from tables.models.base_models import BaseGlobalNode, _storage_access_list_prefetches
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
+from tables.services.flow_node_save_lock import FLOW_LOCKED_CONTEXT_KEY, lock_flow
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
     EdgeListValidationResult,
@@ -100,6 +101,9 @@ class GraphBulkSaveService:
         # fields (e.g. CrewNode.crew_id, SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
         self._request = request
+        # Locked before anything is read, so every node is read and checked as the last
+        # save of the flow, a single node's save included, left it.
+        lock_flow(graph.pk)
         expected_save_version = validated_input["save_version"]
         deleted_data = validated_input.get("deleted", {})
         all_errors: dict = {}
@@ -110,6 +114,7 @@ class GraphBulkSaveService:
         self._serializer_context = {
             "request": self._request,
             _STORED_NODE_ROWS_CONTEXT_KEY: self._stored_node_rows,
+            FLOW_LOCKED_CONTEXT_KEY: True,
         }
         self._last_edit_tracker = LastEditTracker(request.user) if request is not None else None
         if self._last_edit_tracker is not None:

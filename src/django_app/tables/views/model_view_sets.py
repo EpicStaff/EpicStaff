@@ -401,6 +401,7 @@ from tables.views.mixins import (
     BulkDeleteActionMixin,
     CopyActionMixin,
     ExportJobActionMixin,
+    FlowNodeSaveLockViewSetMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
@@ -1445,6 +1446,7 @@ class GraphVersionViewSet(
 
 
 class PythonNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1530,6 +1532,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1581,6 +1584,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -2712,6 +2716,7 @@ class GraphOrganizationUserViewSet(
     partial_update=extend_schema(**WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE),
 )
 class WebhookTriggerNodeViewSet(
+    FlowNodeSaveLockViewSetMixin,
     SecretUseCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
@@ -2848,6 +2853,8 @@ class WebhookTriggerViewSet(
     update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
     partial_update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
 )
+# NOTE: no FlowNodeSaveLockViewSetMixin. The node's post_save calls the Telegram API
+# before returning, which must not run inside a transaction holding the flow's lock.
 class TelegramTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,

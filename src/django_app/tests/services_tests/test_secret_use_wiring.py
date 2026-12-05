@@ -22,6 +22,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.serializers import BaseSerializer, ListSerializer
 from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
 from tables.services.secrets import secret_use_checks
+from tables.views.mixins import FlowNodeSaveLockViewSetMixin
 from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from tests.services_tests.test_secret_reference_coverage import (
     KNOWN_SKIPS,
@@ -68,6 +69,9 @@ DELEGATING_MIXINS_BEFORE_SECRET_CHECK: dict[type, str] = {
     # is a 403 before the secret check counts its configs. It defines no perform_create
     # and its perform_update calls super(), so the secret check still runs.
     BuiltInWriteProtectedMixin: "perform_update calls super(); no perform_create",
+    # First on the flow node viewsets, so the secret check runs after the flow is locked
+    # and the node re-read. Its perform_update calls super() inside that transaction.
+    FlowNodeSaveLockViewSetMixin: "perform_update calls super(); no perform_create",
 }
 
 #: The bulk-save check of every node type whose bulk serializer, or a serializer nested

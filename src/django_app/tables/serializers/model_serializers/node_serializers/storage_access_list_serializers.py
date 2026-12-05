@@ -8,8 +8,8 @@ from agents.serializers.surface_serializers import (
 )
 from django.db import transaction
 from rest_framework import serializers
-from tables.models.graph_models import Graph
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
+from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.node_lists import (
     _prepare_node_lists,
@@ -109,8 +109,8 @@ class _StorageAccessListsSerializerMixin:
         return transaction.atomic(savepoint=_STORED_NODE_ROWS_CONTEXT_KEY not in self.context)
 
     def _take_storage_access_lists(self, instance, validated_data: dict) -> dict:
-        if instance is not None and _STORED_NODE_ROWS_CONTEXT_KEY not in self.context:
-            _lock_flow_and_reread(instance)
+        if instance is not None:
+            lock_flow_for_node_save(instance, self.context)
         ceiling = _ceiling_for_request(self.context.get("request"))
         stored_rows = _StoredNodeRows.for_save(
             self.context, self.Meta.model, instance, validated_data
@@ -122,17 +122,3 @@ class _StorageAccessListsSerializerMixin:
     @staticmethod
     def _write_storage_access_lists(node, incoming: dict) -> None:
         _write_node_lists(node, incoming)
-
-
-def _lock_flow_and_reread(node) -> None:
-    """Lock the node's flow row, then re-read the node, before its save is checked.
-
-    Writers of a whole flow (bulk save, version restore, replace import) take the flow
-    row by bumping its `save_version`; a single node save takes it here, so it waits for
-    them and for any other node save of the flow. The save then checks its stored rows
-    and code as the last writer left them, not as an instance read before that writer
-    committed. The flow bulk save holds the lock already and skips this (its context
-    shares `_StoredNodeRows`). Graph row first, node row second, like the bulk save.
-    """
-    Graph.all_objects.select_for_update(no_key=True).filter(pk=node.graph_id).exists()
-    node.refresh_from_db()

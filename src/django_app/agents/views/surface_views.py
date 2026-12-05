@@ -126,6 +126,9 @@ class SurfaceViewSet(
     @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
+        # Locked and re-read before it is validated or checked: the secret Use and file
+        # access checks judge the surface as the last save of it left it.
+        instance.refresh_from_db(from_queryset=Surface.all_objects.select_for_update(of=("self",)))
         ctx = self.get_serializer_context()
         ctx["partial"] = True
 

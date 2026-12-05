@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ai_models.models import LLMConfig
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.entity_permission_fields import _OwnerFollowingRelatedField
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
@@ -288,19 +288,27 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
     def update(self, instance, validated_data):
         default_surfaces_data = validated_data.pop("default_surfaces", None)
-        if default_surfaces_data is not None:
-            self._assert_default_surface_file_access_may_be_set(instance, default_surfaces_data)
+        with transaction.atomic():
+            if default_surfaces_data is not None:
+                # The check judges the default surfaces as the last save of the agent left
+                # them: the agent is locked and re-read first.
+                instance.refresh_from_db(
+                    from_queryset=AgentDefinition.all_objects.select_for_update(
+                        no_key=True, of=("self",)
+                    )
+                )
+                self._assert_default_surface_file_access_may_be_set(instance, default_surfaces_data)
 
-        try:
-            instance = super().update(instance, validated_data)
-        except IntegrityError as exc:
-            # Backstop for a concurrent insert that slipped past the unique validator.
-            raise serializers.ValidationError({"name": [DUPLICATE_NAME_MESSAGE]}) from exc
+            try:
+                instance = super().update(instance, validated_data)
+            except IntegrityError as exc:
+                # Backstop for a concurrent insert that slipped past the unique validator.
+                raise serializers.ValidationError({"name": [DUPLICATE_NAME_MESSAGE]}) from exc
 
-        if default_surfaces_data is not None:
-            AgentDefinitionSurfaceService.set_default_surfaces(
-                agent_definition=instance,
-                items=default_surfaces_data,
-            )
+            if default_surfaces_data is not None:
+                AgentDefinitionSurfaceService.set_default_surfaces(
+                    agent_definition=instance,
+                    items=default_surfaces_data,
+                )
 
         return instance

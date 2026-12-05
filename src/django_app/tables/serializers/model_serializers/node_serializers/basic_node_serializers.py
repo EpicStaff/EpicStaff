@@ -55,6 +55,7 @@ from tables.serializers.utils.mixins import (
 )
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
@@ -490,12 +491,13 @@ class TaskNodeSerializer(
         return node
 
     def update(self, instance, validated_data):
-        self._assert_surface_file_access_may_be_set(instance, validated_data)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            lock_flow_for_node_save(instance, self.context)
+            self._assert_surface_file_access_may_be_set(instance, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)
             if has_inline:
                 # Refresh stale select_related cache; None evicts it so to_representation re-queries.
@@ -687,14 +689,15 @@ class AgentNodeSerializer(
         return node
 
     def update(self, instance, validated_data):
-        self._assert_surface_file_access_may_be_set(instance, validated_data)
         has_tasks = "tasks" in validated_data
         tasks_data = validated_data.pop("tasks", None)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            lock_flow_for_node_save(instance, self.context)
+            self._assert_surface_file_access_may_be_set(instance, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)
             if has_tasks:
                 self._save_tasks(node, tasks_data)

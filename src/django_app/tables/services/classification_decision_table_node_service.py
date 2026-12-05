@@ -15,6 +15,7 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
+from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
 
@@ -46,6 +47,9 @@ class ClassificationDecisionTableNodeService:
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
         """Save a node with its children.
 
+        Must run inside a transaction: an update locks the node's flow and re-reads the
+        node first, so its secret Use and file access checks judge the stored node.
+
         Args:
             serializer: The node's serializer over the node's own fields
                 (`_split_children`), already validated, its flow already checked by
@@ -53,6 +57,8 @@ class ClassificationDecisionTableNodeService:
             children: The raw children by key, as `_split_children` returns them.
         """
         instance = serializer.instance
+        if instance is not None:
+            lock_flow_for_node_save(instance, serializer.context)
         raw_condition_groups = children["condition_groups"]
         raw_sections = children["sections"]
         raw_prompt_configs = children["prompt_configs"]

@@ -30,6 +30,7 @@ from tables.serializers.transfer_job_serializers import (
 )
 from tables.services.delete_services import BaseDeleteService
 from tables.services.delete_services.base_delete_service import _ItemDeleteRule
+from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.tools_usage_service import ToolNotFoundError, get_tools_usage
 from tables.services.transfer_jobs.export_definitions import ExportJobDefinition
@@ -112,6 +113,21 @@ class CopyActionMixin:
         Allows by default. A viewset whose copies need more than the action's own
         permission overrides it.
         """
+
+
+class FlowNodeSaveLockViewSetMixin:
+    """Run a flow node's update in one transaction that first locks its flow and re-reads it.
+
+    Every check of the update, the secret Use check included, then judges the node as
+    the last save of its flow left it (`lock_flow_for_node_save`), and the serializer
+    does not lock again. Place it first in the bases, before
+    `SecretUseCheckedViewSetMixin`, whose check must run under the lock.
+    """
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            lock_flow_for_node_save(serializer.instance, serializer.context)
+            super().perform_update(serializer)
 
 
 class TriggerNodeUsePermissionMixin:
