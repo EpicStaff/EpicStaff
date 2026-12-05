@@ -238,6 +238,48 @@ def test_folder_delete_is_refused_when_one_item_inside_cannot_be_deleted(member,
 
 
 @pytest.mark.django_db
+def test_folder_delete_refusal_names_twenty_items_inside_and_counts_the_rest(
+    member, backend, acme
+):
+    support, client = member(READ | DELETE)
+    inside = put(backend, acme, *(f"reports/{number:02}.csv" for number in range(23)))
+    hidden = put(backend, acme, "reports/payroll.csv")[0]
+    for item in inside:
+        give_rule(support, item, READ)
+    give_rule(support, hidden, 0)
+
+    response = client.delete(f"{STORAGE}/delete/", {"paths": ["reports"]}, format="json")
+
+    assert response.status_code == 403, response.content
+    body = response.json()
+    assert body["denied_entities"] == refused(*((item, "delete") for item in inside[:20]))
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (3, 1)
+    assert "… and 3 more." in body["message"]
+    assert is_live(acme, "reports/00.csv")
+
+
+@pytest.mark.django_db
+def test_deleting_several_folders_costs_the_queries_of_deleting_one(member, backend, acme):
+    support, client = member(READ | DELETE)
+    folders = [f"team-{number}" for number in range(5)]
+    for folder in folders:
+        give_rule(support, put(backend, acme, f"{folder}/a.csv", f"{folder}/b.csv")[1], READ)
+
+    def refusal_of(paths):
+        with CaptureQueriesContext(connection) as captured:
+            response = client.delete(f"{STORAGE}/delete/", {"paths": paths}, format="json")
+        assert response.status_code == 403, response.content
+        return len(captured), response.json()["denied_entities"]
+
+    refusal_of(folders[:1])  # Warms what a first request caches.
+    one, named_for_one = refusal_of(folders[:1])
+    several, named_for_several = refusal_of(folders)
+
+    assert several == one
+    assert len(named_for_one) == 1 and len(named_for_several) == len(folders)
+
+
+@pytest.mark.django_db
 def test_folder_move_is_all_or_nothing(member, backend, acme):
     support, client = member(READ | CREATE | UPDATE)
     _, view_only = put(backend, acme, "drafts/a.csv", "drafts/b.csv", "archive/keep.csv")[:2]
@@ -642,6 +684,47 @@ def test_list_of_a_folder_with_500_files_uses_a_constant_number_of_queries(
         response = client.get(f"{STORAGE}/list/", {"path": "big"})
 
     assert len(response.json()["items"]) == 499
+
+
+def _ids_of(org, paths):
+    return ",".join(str(row(org, path).id) for path in paths)
+
+
+# The query string each page is asked with, given the paths of the files it should show.
+STORAGE_PAGES = {
+    "tree": ("tree", lambda org, paths: {"path": ""}),
+    "search": ("search", lambda org, paths: {"q": "report"}),
+    "files": ("files", lambda org, paths: {"ids": _ids_of(org, paths)}),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("page", STORAGE_PAGES)
+def test_a_storage_page_under_file_rules_costs_no_query_per_item(member, acme, page):
+    support, client = member(READ)
+    url_path, params = STORAGE_PAGES[page]
+    shown = ["docs/report-0.csv", "docs/report-1.csv"]
+    store(acme, *shown, "hidden/report-h.csv")
+    give_rule(support, row(acme, "docs/"), READ | EXPORT)
+    give_rule(support, row(acme, "hidden/"), 0)
+    give_rule(support, row(acme, "docs/report-1.csv"), READ)
+
+    def queries_of(paths):
+        query = params(acme, paths)
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get(f"{STORAGE}/{url_path}/", query)
+        assert response.status_code == 200, response.content
+        assert "hidden/report-h.csv" not in json.dumps(response.json())
+        return len(captured)
+
+    queries_of(shown)
+    few = queries_of(shown)
+    more = [f"docs/more/report-{number}.csv" for number in range(20)]
+    store(acme, *more)
+    give_rule(support, row(acme, more[3]), READ | EXPORT)
+    give_rule(support, row(acme, "docs/more/"), READ)
+
+    assert queries_of(shown + more) == few
 
 
 # ---- the caller's actions on each item ----

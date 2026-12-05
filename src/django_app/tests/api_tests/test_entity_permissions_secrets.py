@@ -7,16 +7,18 @@ rule, so it is view-only; an own rule gives the role View, Use and Delete on the
 
 import re
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 from ai_models.models import LLMConfig, LLMModel, Provider
-from rbac.models import OrganizationUser, RolePermission
+from rbac.models import OrganizationUser, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, McpTool, PythonCodeTool, Secret
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
+    TelegramTriggerNode,
     WebhookTriggerNode,
 )
 from tables.models.python_models import PythonCode
@@ -27,6 +29,7 @@ from tables.models.webhook_models import (
     WebhookTriggerAuthKind,
 )
 from tables.services.secrets import secret_service
+from tables.services.telegram_trigger_service import TelegramTriggerService
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
@@ -234,6 +237,74 @@ def test_referencing_a_secret_needs_use_on_that_secret(support_client, secrets, 
     assert not LLMConfig.objects.filter(custom_name="Refunds model").exists()
     assert with_use.status_code == 201, with_use.content
     assert LLMConfig.objects.get(custom_name="Orders model").api_key_secret_id == secrets.usable.id
+
+
+# ---- changing the value of a secret trigger nodes authenticate with ----
+
+
+def _webhook_trigger_using(flow, secret, kind):
+    trigger = WebhookTrigger.objects.create(path=f"hook-{flow.id}", org=flow.org)
+    WebhookTriggerAuth.objects.create(trigger=trigger, kind=kind, secret=secret)
+    return trigger
+
+
+# How a trigger node of `flow` comes to authenticate with `secret`.
+TRIGGER_SECRET_BINDINGS = {
+    "webhook trigger auth": lambda flow, secret: WebhookTriggerNode.objects.create(
+        node_name="On order",
+        graph=flow,
+        webhook_trigger=_webhook_trigger_using(flow, secret, WebhookTriggerAuthKind.WEBHOOK),
+        python_code=PythonCode.objects.create(code=""),
+    ),
+    "telegram secret token": lambda flow, secret: TelegramTriggerNode.objects.create(
+        node_name="On message",
+        graph=flow,
+        webhook_trigger=_webhook_trigger_using(flow, secret, WebhookTriggerAuthKind.TELEGRAM),
+    ),
+    "telegram bot key": lambda flow, secret: TelegramTriggerNode.objects.create(
+        node_name="On message", graph=flow, telegram_bot_api_key_secret=secret
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("binding", sorted(TRIGGER_SECRET_BINDINGS))
+def test_changing_a_value_trigger_nodes_use_needs_run_on_every_flow_holding_one(
+    support_client, support_role, acme, binding
+):
+    secret = ITEM_FACTORIES["secret"](acme, "Bot key")
+    give_rule(support_role, secret, READ | UPDATE)
+    runnable, not_runnable, hidden = (
+        ITEM_FACTORIES["flow"](acme, name) for name in ("Orders bot", "Support bot", "Payroll bot")
+    )
+    give_rule(support_role, runnable, READ | USE)
+    give_rule(support_role, hidden, 0)
+    # Saving a Telegram trigger node registers its webhook with Telegram.
+    with patch.object(TelegramTriggerService, "register_telegram_trigger"):
+        for flow in (runnable, not_runnable, hidden):
+            TRIGGER_SECRET_BINDINGS[binding](flow, secret)
+
+    def change_value():
+        return support_client.put(
+            f"{SECRETS_URL}{secret.id}/value/", {"value": "sk-new-value-1111-2222-3333-4444-5555-6666"}, format="json"
+        )
+
+    refused = change_value()
+    secret.refresh_from_db()
+    value_after_refusal = secret.value
+    RoleFlowEntityPermission.objects.filter(role=support_role).update(permissions=int(READ | USE))
+    give_rule(support_role, not_runnable, READ | USE)
+    with patch.object(TelegramTriggerService, "register_telegram_trigger"):
+        allowed = change_value()
+
+    assert refused.status_code == 403, refused.content
+    assert refused.json()["code"] == "trigger_nodes_require_use_permission"
+    assert refused.json()["denied_entities"] == denied(not_runnable, "use")
+    assert refused.json()["hidden_denied_count"] == 1
+    assert value_after_refusal == "ciphertext"
+    assert allowed.status_code == 200, allowed.content
+    secret.refresh_from_db()
+    assert secret.value != "ciphertext"
 
 
 @pytest.mark.django_db

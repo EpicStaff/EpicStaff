@@ -355,8 +355,10 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
         )
         # A name clash on save is renamed to "Name (1)", "Name (2)" and so on.
         candidates = list(
-            SourceCollection.objects.filter(
-                self.get_org_scope_q(org_id), description=data["description"]
+            id_mapper._reusable(
+                SourceCollection.objects.filter(
+                    self.get_org_scope_q(org_id), description=data["description"]
+                )
             )
             .filter(
                 Q(collection_name=name) | Q(collection_name__regex=rf"^{re.escape(name)} \(\d+\)$")

@@ -701,10 +701,23 @@ class PythonCodeToolConfigViewSet(
 class PythonCodeResultReadViewSet(
     OrgScopedViewSetMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
 ):
+    """The result of one run of code, read back by its execution id.
+
+    Only whoever started the run reads its result: the run may be of a tool or a flow
+    another caller cannot view, and the id must not stand in for that check. A run no
+    person started (no author) is read by nobody here.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     queryset = PythonCodeResult.objects.all()
     serializer_class = PythonCodeResultSerializer
+
+    def get_queryset(self):
+        author = resolve_author(self.request.user)
+        if author is None:
+            return PythonCodeResult.objects.none()
+        return super().get_queryset().filter(created_by=author)
 
 
 @extend_schema_view(
@@ -1787,11 +1800,28 @@ class RealtimeTranscriptionConfigModelViewSet(
 
 
 class RealtimeSessionItemViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    # Realtime session items hold conversation payloads (incl. base64 audio).
+    """Realtime session items: conversation payloads, base64 audio included.
+
+    An item follows the agent of its conversation, as the conversation does
+    (`RealtimeAgentChatViewSet`): it is served only when the chat with its connection
+    key belongs to an agent the caller may View; an item of a hidden agent, or of no
+    chat, is not found.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VOICE
     queryset = RealtimeSessionItem.objects.prefetch_related(*authorship_prefetches(last_edit=False))
     serializer_class = RealtimeSessionItemSerializer
+
+    def get_queryset(self):
+        viewable_agents = EntityPermissionResolver.for_request(self.request).accessible(
+            kind_for("agent")
+        )
+        chat_of_a_viewable_agent = RealtimeAgentChat.objects.filter(
+            connection_key=OuterRef("connection_key"),
+            rt_agent_definition__agent_definition__in=viewable_agents.values("pk"),
+        )
+        return super().get_queryset().filter(Exists(chat_of_a_viewable_agent))
 
 
 class RealtimeAgentDefinitionViewSet(
@@ -3001,8 +3031,9 @@ class SecretViewSet(
     declared access grants the action. No caller ever reads a value back.
 
     Each secret is checked per item: only the secrets the caller may View are listed,
-    read or reported in `usage`, changing one's value needs Edit on it and deleting
-    one needs Delete on it.
+    read or reported in `usage`, changing one's value needs Edit on it (and Run on
+    every flow whose trigger nodes authenticate with it) and deleting one needs Delete
+    on it.
     """
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
@@ -3036,6 +3067,12 @@ class SecretViewSet(
     def value(self, request, pk=None):
         """Change this secret's value; its id and name, and so every binding, stay."""
         secret = self.get_object()
+        # The new value re-keys the trigger nodes authenticating with the secret, so it
+        # is a trigger-node write on every flow holding one, as editing a shared webhook
+        # trigger is. After get_object (a hidden secret stays a 404), before the body.
+        trigger_node_access.assert_run_on_every_flow(
+            request.user, secret.org_id, TriggerNodeInspector.graphs_using_secret(secret)
+        )
         serializer = SecretValueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         secret_service.change_value(

@@ -3,6 +3,8 @@
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.db.models import Exists, Model, OuterRef, Q
@@ -237,30 +239,35 @@ class _StoredAccess:
     ) -> Iterator[_OwnRuleChange]:
         """The removals of the role's rules inside each folder whose removal takes them along.
 
-        One query per such folder. An item the save names itself keeps that change; an
-        item inside two such folders is removed once, with the first of them.
+        One query per kind for all its such folders. An item the save names itself keeps
+        that change; an item inside two such folders is removed once, with the first of them.
         """
         named = {(rule.kind, rule.entity_id) for rule in rules}
+        folders_by_kind: dict[EntityPermissionKind, list[Model]] = defaultdict(list)
         for rule in rules:
-            if not rule.include_inside:
-                continue
-            folder = targets[rule.kind.code, rule.entity_id]
-            reset_folder = _ResetFolder(folder.pk, getattr(folder, rule.kind.name_field))
-            for entity_id, before, viewable, _item in self._rules_on(
-                rule.kind, rule.kind._inside_q(folder)
-            ):
-                if (rule.kind, entity_id) in named:
-                    continue
-                named.add((rule.kind, entity_id))
-                yield _OwnRuleChange(
-                    kind=rule.kind,
-                    entity_id=entity_id,
-                    name="",
-                    before=before,
-                    after=None,
-                    inside_folder=reset_folder,
-                    hidden=not viewable,
-                )
+            if rule.include_inside:
+                folders_by_kind[rule.kind].append(targets[rule.kind.code, rule.entity_id])
+        for kind, folders in folders_by_kind.items():
+            inside = self._rules_on(
+                kind, reduce(or_, (kind._inside_q(folder) for folder in folders))
+            )
+            # NOTE: folders x rules inside them, in Python; index the rules by folder path
+            # should a save ever name thousands of such folders over thousands of rules.
+            for folder in folders:
+                reset_folder = _ResetFolder(folder.pk, getattr(folder, kind.name_field))
+                for entity_id, before, viewable, item in inside:
+                    if (kind, entity_id) in named or not kind._lies_inside(item, folder):
+                        continue
+                    named.add((kind, entity_id))
+                    yield _OwnRuleChange(
+                        kind=kind,
+                        entity_id=entity_id,
+                        name="",
+                        before=before,
+                        after=None,
+                        inside_folder=reset_folder,
+                        hidden=not viewable,
+                    )
 
     def _rules_narrowed(self, kind: EntityPermissionKind, removed: int) -> Iterator[_OwnRuleChange]:
         """The role's rules on the kind's stored items, each without the `removed` actions.

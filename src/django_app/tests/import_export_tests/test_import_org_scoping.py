@@ -86,8 +86,8 @@ class TestMcpAndLabelCrossOrg:
         strategy = entity_registry.get_strategy(EntityType.MCP_TOOL)
         data = {"name": "shared-mcp", "transport": "http://x", "tool_name": "t"}
 
-        assert strategy.find_existing(data, None, org_id=org_b.id) is None
-        assert strategy.find_existing(data, None, org_id=default_org.id) == mcp
+        assert strategy.find_existing(data, IDMapper(), org_id=org_b.id) is None
+        assert strategy.find_existing(data, IDMapper(), org_id=default_org.id) == mcp
 
     def test_mcp_created_in_active_org(self, default_org, org_b):
         mcp = McpTool.objects.create(

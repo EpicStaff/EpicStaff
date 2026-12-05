@@ -23,6 +23,8 @@ _RESERVED_NAMES = frozenset(
 )
 _MAX_NAME = 255
 _MAX_DESCRIPTION = 1000
+# Most own-rule changes one save may list: each costs work on the save and its dry run.
+ENTITY_PERMISSION_CHANGES_MAX = 5000
 # A tuple, not a set: a submitted action that is not text must compare, not fail to hash.
 _ACTION_CODES = tuple(entry["code"] for entry in ACTION_METADATA)
 
@@ -249,6 +251,10 @@ class RoleValidationService(BaseRBACValidator):
             return [], []
         if not isinstance(value, list):
             return [], [FieldError("entity_permission_changes", value, "Must be a list.")]
+        if len(value) > ENTITY_PERMISSION_CHANGES_MAX:
+            reason = f"List at most {ENTITY_PERMISSION_CHANGES_MAX} changes in one save."
+            # The list itself is not echoed back: it is what was too large.
+            return [], [FieldError("entity_permission_changes", len(value), reason)]
 
         cleaned: list[dict] = []
         errors: list[FieldError] = []

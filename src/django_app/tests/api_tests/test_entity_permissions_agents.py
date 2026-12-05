@@ -25,6 +25,7 @@ from tables.models.realtime_models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
+    RealtimeSessionItem,
 )
 from tables.models.webhook_models import RealtimeChannel
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
@@ -572,6 +573,29 @@ def test_voice_list_omits_the_rows_of_a_hidden_agent(support_client, voice_rows,
     listed = {item["id"] for item in rows_of(response)}
     assert getattr(voice_rows.order_desk, row).id in listed
     assert getattr(voice_rows.payroll_agent, row).id not in listed
+
+
+@pytest.mark.django_db
+def test_session_items_follow_the_agent_of_their_chat(support_client, acme, voice_rows):
+    def item_of(connection_key):
+        return RealtimeSessionItem.objects.create(
+            org=acme, connection_key=connection_key, data={"audio": "b64"}
+        )
+
+    shown = item_of(voice_rows.order_desk.chat.connection_key)
+    of_hidden_agent = item_of(voice_rows.payroll_agent.chat.connection_key)
+    of_no_chat = item_of("no-chat")
+
+    listed = support_client.get("/api/realtime-session-items/")
+    hidden = support_client.get(f"/api/realtime-session-items/{of_hidden_agent.id}/")
+    missing = support_client.get(f"/api/realtime-session-items/{MISSING_ID}/")
+    without_chat = support_client.get(f"/api/realtime-session-items/{of_no_chat.id}/")
+
+    assert listed.status_code == 200, listed.content
+    assert {item["id"] for item in rows_of(listed)} == {shown.id}
+    assert hidden.status_code == 404, hidden.content
+    assert hidden.json() == missing.json()
+    assert without_chat.status_code == 404, without_chat.content
 
 
 @pytest.mark.django_db

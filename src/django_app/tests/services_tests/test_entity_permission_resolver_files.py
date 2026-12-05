@@ -719,6 +719,7 @@ def test_assert_can_names_the_files_that_lack_the_action(acme, support, django_a
             {"entity_type": "file", "id": kept.id, "name": "b.csv", "action": "delete"}
         ],
         "hidden_denied_count": 0,
+        "more_denied_count": 0,
     }
 
 

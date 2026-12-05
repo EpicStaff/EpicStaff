@@ -1,8 +1,8 @@
 """A list costs no query per row for a custom role with its own rules on single items.
 
-The role "Support" views agents, tools, knowledge sources and surfaces by default. It
-holds an own View rule on one listed item and an own rule without actions on another,
-which the list leaves out; a surface follows the agent that owns it. Twice the rows cost
+The role "Support" views flows, agents, tools, knowledge sources, secrets and surfaces by
+default. It holds an own View rule on one listed item and an own rule without actions on
+another, which the list leaves out; a surface follows the agent that owns it. Twice the rows cost
 the same number of queries, once the first request has filled the caches a process keeps.
 """
 
@@ -46,6 +46,9 @@ class _ListUnderTest(NamedTuple):
 
 
 LISTS = {
+    "flows": _ListUnderTest("/api/graphs/", ITEM_FACTORIES["flow"]),
+    "flows light": _ListUnderTest("/api/graph-light/", ITEM_FACTORIES["flow"]),
+    "secrets": _ListUnderTest("/api/secrets/", ITEM_FACTORIES["secret"]),
     "agents": _ListUnderTest("/api/agent-definitions/", ITEM_FACTORIES["agent"]),
     "python tools": _ListUnderTest("/api/python-code-tool/", ITEM_FACTORIES["python_tool"]),
     "MCP tools": _ListUnderTest("/api/mcp-tools/", ITEM_FACTORIES["mcp_tool"]),
@@ -61,9 +64,11 @@ LISTS = {
 @pytest.fixture
 def support(django_user_model, acme):
     resource_types = [
+        ResourceType.FLOWS,
         ResourceType.AGENTS,
         ResourceType.TOOLS,
         ResourceType.KNOWLEDGE_SOURCES,
+        ResourceType.SECRETS,
         ResourceType.SURFACES,
     ]
     role = make_role(

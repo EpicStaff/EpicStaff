@@ -232,3 +232,22 @@ def test_rule_change_without_actions_is_rejected(validator):
     assert [(error["field"], error["reason"]) for error in exc.value.errors] == [
         ("entity_permission_changes[0].actions", "This field is required.")
     ]
+
+
+@pytest.mark.parametrize("count, accepted", [(5000, True), (5001, False)])
+def test_a_save_lists_at_most_5000_rule_changes(validator, count, accepted):
+    change = {"entity_kind": "flow", "entity_id": 7, "actions": ["read"]}
+    data = {"entity_permission_changes": [change] * count}
+
+    if accepted:
+        assert len(validator.validate_update(data)["entity_permission_changes"]) == count
+        return
+    with pytest.raises(FormValidationError) as refusal:
+        validator.validate_update(data)
+    assert refusal.value.errors == [
+        {
+            "field": "entity_permission_changes",
+            "value": count,
+            "reason": "List at most 5000 changes in one save.",
+        }
+    ]

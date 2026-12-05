@@ -308,9 +308,11 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             data, id_mapper, org_id
         )
         candidates = filter_by_name_or_renamed_copy(
-            AgentDefinition.objects.filter(**filters, **null_filters)
-            .filter(self.get_org_scope_q(org_id))
-            .prefetch_related(
+            id_mapper._reusable(
+                AgentDefinition.objects.filter(**filters, **null_filters).filter(
+                    self.get_org_scope_q(org_id)
+                )
+            ).prefetch_related(
                 "owned_surfaces__python_tools",
                 "owned_surfaces__mcp_tools",
                 *(f"owned_surfaces__{lookup}" for lookup in KNOWLEDGE_PREFETCH),

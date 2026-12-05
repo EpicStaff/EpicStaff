@@ -4,16 +4,11 @@ from functools import reduce
 from operator import or_
 
 from agents.models.surface_models import StorageAccess
-from django.db.models import Model
 from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions.errors import DeniedEntity, _denied_entities
-from rbac.access.entity_permissions.kinds import (
-    _MASK_ANNOTATION,
-    FILE_ACCESS_FLAGS,
-    _FileAccessFlag,
-)
+from rbac.access.entity_permissions.errors import DeniedEntity
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS, _FileAccessFlag
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
@@ -22,7 +17,6 @@ from tables.services.machine_file_access.compiler import FileAccessRow, _entry_p
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 
 _FOLDER = "folder"
-_VIEW = int(Permission.READ)
 
 
 @dataclass(frozen=True)
@@ -61,14 +55,14 @@ class _Shortfall:
         missing: The actions lacking on the path itself, as a bit mask.
         missing_inside: The actions a folder's flags give that something inside it
             lacks, as a bit mask.
-        lacking_inside: Each item inside a folder that lacks one of those actions, with
-            the actions it lacks.
+        needed_inside: What a folder's flags need of (every file, every folder) inside
+            it, as bit masks.
     """
 
     flags: frozenset[str]
     missing: int
     missing_inside: int = 0
-    lacking_inside: tuple[tuple[Model, int], ...] = ()
+    needed_inside: tuple[int, int] = (0, 0)
 
 
 class MachineFileAccessCeiling:
@@ -280,9 +274,9 @@ class MachineFileAccessCeiling:
     def _shortfalls(self, granted_by_path: Mapping[str, _Granted]) -> dict[str, _Shortfall]:
         """Return what the saver lacks, by path, for the paths whose flags they cannot all hand out.
 
-        Two queries at most: the saver's actions on the paths, then what inside the
-        folders whose flags the saver holds on the folder itself lacks one of their
-        actions; what holds them all is never read.
+        Two queries at most: the saver's actions on the paths, then which actions
+        something inside the folders whose flags the saver holds on the folder itself
+        lacks; no item inside is read.
         """
         if not granted_by_path:
             return {}
@@ -316,19 +310,21 @@ class MachineFileAccessCeiling:
             for path, held in held_on_folders.items()
         }
         shortfalls = {}
-        items_inside = self._resolver._items_lacking_inside(needed_inside_by_folder)
+        missing_inside_by_folder = self._resolver.file_actions_lacking_inside(
+            needed_inside_by_folder
+        )
         for path in granted_by_path:
             held = held_on_folders.get(path, [])
-            lacking_inside = tuple(items_inside.get(path, ()))
-            missing_inside = 0
-            for _, lacking in lacking_inside:
-                missing_inside |= lacking
+            missing_inside = missing_inside_by_folder.get(path, 0)
             not_held = not_held_by_path[path] | {
                 flag.field_name for flag in held if _needed_on_a_folder(flag) & missing_inside
             }
             if not_held:
                 shortfalls[path] = _Shortfall(
-                    frozenset(not_held), missing_by_path[path], missing_inside, lacking_inside
+                    frozenset(not_held),
+                    missing_by_path[path],
+                    missing_inside,
+                    needed_inside_by_folder.get(path, (0, 0)),
                 )
         return shortfalls
 
@@ -336,55 +332,54 @@ class MachineFileAccessCeiling:
         """The refusal naming each file the saver can view and counting the others, each once.
 
         An item inside a refused folder is named when the saver can view it and counted
-        otherwise, like a file of the list itself; the folder is named with the action
-        its contents lack.
+        otherwise, like a file of the list itself, up to `NAMED_DENIED_LIMIT` named; the
+        folder is named with the action its contents lack.
         """
-        kind = kind_for(_FILE_KIND_CODE)
-        files = {
-            file.path: file
-            for file in self._resolver.with_actions(
-                kind, kind.model._default_manager.filter(path__in=list(shortfalls))
-            ).only("pk", kind.name_field, *kind._rule_item_fields)
-        }
-        denied: list[DeniedEntity] = []
-        denied_inside: list[DeniedEntity] = []
-        hidden_paths: set[str] = set()
-        applicable = applicable_actions_for(kind.resource_type)
-
-        def is_viewable(item: Model | None) -> bool:
-            return item is not None and getattr(item, _MASK_ANNOTATION) & _VIEW == _VIEW
-
-        def name_or_count(item: Model | None, path: str, missing: int) -> None:
-            if not is_viewable(item):
-                hidden_paths.add(path)
-                return
-            denied.extend(
-                _denied_entities(kind, item.pk, getattr(item, kind.name_field), missing, item=item)
-            )
-
-        for path, shortfall in shortfalls.items():
-            file = files.get(path)
-            if shortfall.missing:
-                name_or_count(file, path, shortfall.missing)
-            for item, lacking in shortfall.lacking_inside:
-                name_or_count(item, item.path, lacking)
-            if is_viewable(file) and shortfall.missing_inside:
-                denied_inside.extend(
-                    DeniedEntity(
-                        entity_type=kind.code,
-                        id=file.pk,
-                        name=getattr(file, kind.name_field),
-                        action=action_code,
-                    )
-                    for action_code in bitmask_to_actions(
-                        shortfall.missing_inside, applicable=applicable
-                    )
-                )
-        return MachineFileAccessDeniedError(
-            denied=list(dict.fromkeys(denied)),
-            denied_inside=denied_inside,
-            hidden_denied_count=len(hidden_paths),
+        refused = self._resolver.refused_files(
+            missing_at={
+                path: shortfall.missing
+                for path, shortfall in shortfalls.items()
+                if shortfall.missing
+            },
+            needed_inside={
+                path: shortfall.needed_inside
+                for path, shortfall in shortfalls.items()
+                if shortfall.missing_inside
+            },
         )
+        return MachineFileAccessDeniedError(
+            denied=refused.denied,
+            denied_inside=self._folders_lacking_inside(shortfalls),
+            hidden_denied_count=refused.hidden_denied_count,
+            more_denied_count=refused.more_denied_count,
+        )
+
+    def _folders_lacking_inside(self, shortfalls: Mapping[str, _Shortfall]) -> list[DeniedEntity]:
+        """Name each refused folder the saver can view with the actions its contents lack."""
+        paths = [path for path, shortfall in shortfalls.items() if shortfall.missing_inside]
+        if not paths:
+            return []
+        kind = kind_for(_FILE_KIND_CODE)
+        viewable = {
+            folder.path: folder
+            for folder in self._resolver.accessible(
+                kind, Permission.READ, kind.model._default_manager.filter(path__in=paths)
+            ).only("pk", "path", kind.name_field)
+        }
+        applicable = applicable_actions_for(kind.resource_type)
+        return [
+            DeniedEntity(
+                entity_type=kind.code,
+                id=viewable[path].pk,
+                name=getattr(viewable[path], kind.name_field),
+                action=action_code,
+            )
+            for path in paths
+            if path in viewable
+            for action_code in bitmask_to_actions(
+                shortfalls[path].missing_inside, applicable=applicable
+            )
+        ]
 
 
 def _needed_on_a_folder(flag: _FileAccessFlag) -> int:

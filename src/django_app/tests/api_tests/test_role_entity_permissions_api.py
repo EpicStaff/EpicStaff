@@ -232,8 +232,8 @@ VIEW_EDIT_DELETE_EXPORT = ["read", "update", "delete", "export"]
             ["read", "export"],
             VIEW_EDIT_DELETE_EXPORT,
         ),
-        # A secret has its own actions: View, Delete and Use.
-        ("secret", "secrets", READ | USE, ["read", "use"], ["read", "delete", "use"]),
+        # A secret has its own actions: View, Edit (change its value), Delete and Use.
+        ("secret", "secrets", READ | USE, ["read", "use"], ["read", "update", "delete", "use"]),
     ],
 )
 def test_list_returns_the_items_of_every_other_kind(
@@ -602,6 +602,34 @@ def test_file_tree_query_count_does_not_grow_with_the_folder(
     for_forty = queries_to_list()
 
     assert for_forty == for_two
+
+
+@pytest.mark.django_db
+def test_dry_run_query_count_does_not_grow_with_the_rule_changes(admin_client, support, acme):
+    flows = [Graph.objects.create(name=f"Flow {number}", org=acme) for number in range(6)]
+    folders = store(acme, *(f"folder-{number}/" for number in range(6)))
+    for item in (*folders, *store(acme, *(f"folder-{number}/plan.csv" for number in range(6)))):
+        RoleFileEntityPermission.objects.create(role=support, storage_file=item, permissions=READ)
+
+    def queries_of(count):
+        body = {
+            "entity_permission_changes": [
+                *({"entity_kind": "flow", "entity_id": flow.id, "actions": ["read"]} for flow in flows[:count]),
+                *(
+                    {"entity_kind": "file", "entity_id": folder.id, "actions": None, "include_inside": True}
+                    for folder in folders[:count]
+                ),
+            ]
+        }
+        with CaptureQueriesContext(connection) as captured:
+            response = admin_client.patch(f"{role_url(support)}?dry_run=true", body, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert sum("1 rule inside it" in line for line in response.json()["summary"]) == count
+        return len(captured)
+
+    queries_of(1)
+
+    assert queries_of(6) == queries_of(1)
 
 
 # ---- resetting a folder with the rules inside it ----

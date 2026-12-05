@@ -465,8 +465,58 @@ def test_assert_can_lists_every_denied_item(
             {"entity_type": "flow", "id": flow_a.id, "name": "A", "action": "delete"},
         ],
         "hidden_denied_count": 0,
+        "more_denied_count": 0,
     }
     assert str(error.value.detail) == 'You can\'t delete 2 flows: "B", "A".'
+
+
+# ---- assert_can_on_every: the refusal over items reached through something else ----
+
+
+@pytest.mark.django_db
+def test_assert_can_on_every_names_twenty_viewable_items_and_counts_the_rest(
+    acme, support, support_resolver, django_assert_num_queries
+):
+    lacking = [Graph.objects.create(name=f"Flow {number:02}", org=acme) for number in range(23)]
+    hidden = Graph.objects.create(name="Payroll", org=acme)
+    flow_rule(support, hidden, 0)
+    runnable = Graph.objects.create(name="Orders", org=acme)
+    flow_rule(support, runnable, READ | USE)
+    missing_id = 999_999
+    asked = [flow.id for flow in lacking] + [hidden.id, runnable.id, missing_id]
+
+    # The counts, then the named items.
+    with django_assert_num_queries(2), pytest.raises(EntityPermissionDeniedError) as error:
+        support_resolver.assert_can_on_every(FLOW, asked, USE)
+
+    body = error.value.extra_response_data
+    assert [entity["name"] for entity in body["denied_entities"]] == [
+        f"Flow {number:02}" for number in range(20)
+    ]
+    assert {entity["action"] for entity in body["denied_entities"]} == {"use"}
+    # A hidden flow and an id that does not exist are both refused, and only counted.
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (3, 2)
+    assert str(error.value.detail).endswith(
+        "… and 3 more. It also affects 2 items you can't see."
+    )
+
+
+@pytest.mark.django_db
+def test_assert_can_on_every_passes_in_one_query_when_every_item_holds_the_action(
+    acme, support, support_resolver, django_assert_num_queries
+):
+    for name in ("A", "B"):
+        flow_rule(support, Graph.objects.create(name=name, org=acme), READ | USE)
+
+    with django_assert_num_queries(1):
+        support_resolver.assert_can_on_every(FLOW, Graph.objects.filter(org=acme), USE)
+
+
+@pytest.mark.django_db
+def test_assert_can_on_every_leaves_rows_of_another_organization_out(acme, beta, support_resolver):
+    Graph.objects.create(name="Beta flow", org=beta)
+
+    support_resolver.assert_can_on_every(FLOW, Graph.objects.filter(org=beta), USE)
 
 
 @pytest.mark.django_db
@@ -623,6 +673,7 @@ def test_denial_is_rendered_with_the_denied_entities():
             {"entity_type": "flow", "id": 7, "name": "Refund bot", "action": "update"}
         ],
         "hidden_denied_count": 0,
+        "more_denied_count": 0,
     }
 
 

@@ -15,6 +15,7 @@ from src.shared.models.graph_nodes import (
     GraphData,
     PythonNodeData,
     SubGraphData,
+    SubGraphNodeData,
     TaskNodeData,
     WebhookTriggerNodeData,
 )
@@ -142,8 +143,23 @@ def test_code_without_storage_and_a_tool_without_use_storage_need_no_account():
     assert collect_storage_demand(_session(graph)) == {}
 
 
+def _subflow(child: GraphData, *, separate_session: bool = False) -> SubGraphNodeData:
+    return SubGraphNodeData(
+        id=child.graph_id,
+        node_name=f"run {child.name}",
+        subgraph_id=child.graph_id,
+        separate_session=separate_session,
+        input_map={},
+    )
+
+
 def test_nodes_with_one_key_share_it_across_sub_flows_and_are_each_named_once():
+    child = _graph(
+        graph_id=2,
+        python_node_list=[PythonNodeData(node_name="inner", python_code=_code("shared"), input_map={})],
+    )
     parent = _graph(
+        subgraph_node_list=[_subflow(child)],
         python_node_list=[
             PythonNodeData(node_name="first", python_code=_code("shared"), input_map={}),
             PythonNodeData(node_name="second", python_code=_code("own"), input_map={}),
@@ -154,12 +170,38 @@ def test_nodes_with_one_key_share_it_across_sub_flows_and_are_each_named_once():
             )
         ],
     )
-    child = _graph(
-        graph_id=2,
-        python_node_list=[PythonNodeData(node_name="inner", python_code=_code("shared"), input_map={})],
-    )
 
     assert collect_storage_demand(_session(parent, child)) == {
         "shared": ["first", "classify", "inner"],
         "own": ["second"],
     }
+
+
+def test_a_sub_flow_run_as_its_own_session_and_what_only_it_reaches_need_no_account_here():
+    nested = _graph(
+        graph_id=3,
+        python_node_list=[PythonNodeData(node_name="nested", python_code=_code("k-nested"), input_map={})],
+    )
+    separate = _graph(
+        graph_id=2,
+        subgraph_node_list=[_subflow(nested)],
+        python_node_list=[PythonNodeData(node_name="apart", python_code=_code("k-apart"), input_map={})],
+    )
+    parent = _graph(
+        subgraph_node_list=[_subflow(separate, separate_session=True)],
+        python_node_list=[PythonNodeData(node_name="own", python_code=_code("k-own"), input_map={})],
+    )
+
+    assert collect_storage_demand(_session(parent, separate, nested)) == {"k-own": ["own"]}
+
+
+def test_a_sub_flow_run_both_apart_and_inside_this_session_needs_its_account():
+    child = _graph(
+        graph_id=2,
+        python_node_list=[PythonNodeData(node_name="inner", python_code=_code("k-inner"), input_map={})],
+    )
+    parent = _graph(
+        subgraph_node_list=[_subflow(child, separate_session=True), _subflow(child)],
+    )
+
+    assert collect_storage_demand(_session(parent, child)) == {"k-inner": ["inner"]}

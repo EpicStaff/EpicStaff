@@ -906,8 +906,8 @@ ALLOW_LISTED: dict[str, str] = {
                      "auditfilterpreset-export-jobs", "auditfilterpreset-import-presets"],
                     _FILTER_PRESETS),
     "python-code-result-detail": (
-        "type-level by decision: a result has no link to a flow and is read by the "
-        "unguessable execution id that run-python-code (swept) returns"
+        "a result has no link to a flow: only whoever started the run reads it; pinned in "
+        "test_org_scoping_global_runtime.py"
     ),
     "storage-mkdir": (
         "a folder made inside a hidden name lands under a numbered name by decision, so the "
@@ -922,8 +922,8 @@ ALLOW_LISTED: dict[str, str] = {
     "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
     **dict.fromkeys(
         ["realtimesessionitem-list", "realtimesessionitem-detail"],
-        "the Conversations inbox data: spec section 2 item 8 keeps the audit pages and the "
-        "Conversations inbox org-wide until their follow-up",
+        "an item reaches its agent only through the chat sharing its connection key, which "
+        "the sweep cannot build; pinned in test_entity_permissions_agents.py",
     ),
 }  # fmt: skip
 

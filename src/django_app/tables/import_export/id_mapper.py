@@ -43,6 +43,9 @@ class IDMapper:
         self._noted_references: dict[str, set[int]] = defaultdict(set)
         # True inside `_writing`, the only place an importer's rows may be written.
         self._is_writing = False
+        # Existing surfaces judged by `_holds_file_access_of` so far, and those refused.
+        self._judged_surface_ids: set[int] = set()
+        self._refused_surface_ids: set[int] = set()
 
     @classmethod
     def _for_importer(
@@ -69,7 +72,10 @@ class IDMapper:
         return id_mapper
 
     def _may_reuse(self, item: Model) -> bool:
-        """Whether the file may be mapped onto this existing row."""
+        """Whether the file may be mapped onto this existing row.
+
+        No query for a row read through `_reusable`, which carries its mask.
+        """
         kind = kind_for_model(type(item))
         if self._entity_permissions is None or kind is None:
             return True
@@ -83,13 +89,18 @@ class IDMapper:
         Mapping the file onto an existing surface attaches it to what the file creates,
         which counts as adding every row it has (spec 8.2); the rows are never exported,
         so the importer must hold them all. A trusted internal import holds everything.
+        Each surface is judged once per import, in one query for the ones not judged yet.
         """
         if self._entity_permissions is None:
             return True
-        return not _surfaces_refused_anew(
-            MachineFileAccessCeiling(self._entity_permissions),
-            [surface.pk for surface in surfaces],
-        )
+        surface_ids = {surface.pk for surface in surfaces}
+        unjudged = surface_ids - self._judged_surface_ids
+        if unjudged:
+            self._refused_surface_ids |= _surfaces_refused_anew(
+                MachineFileAccessCeiling(self._entity_permissions), unjudged
+            )
+            self._judged_surface_ids |= unjudged
+        return not surface_ids & self._refused_surface_ids
 
     def _reusable(self, queryset: QuerySet) -> QuerySet:
         """Narrow existing rows to those the file may be mapped onto, in the same query."""

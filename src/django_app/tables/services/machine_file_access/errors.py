@@ -32,13 +32,15 @@ class _CeilingWording:
         denied: Sequence[DeniedEntity],
         denied_inside: Sequence[DeniedEntity],
         hidden_denied_count: int,
+        more_denied_count: int = 0,
     ):
         self._denied = denied
         self._denied_inside = denied_inside
         self._hidden_denied_count = hidden_denied_count
+        self._more_denied_count = more_denied_count
 
     def text(self) -> str:
-        sentences = [_DenialWording(self._denied, 0).text()]
+        sentences = [_DenialWording(self._denied, 0, self._more_denied_count).text()]
         action_codes_by_folder: dict[str, list[str]] = {}
         for folder in self._denied_inside:
             action_codes_by_folder.setdefault(folder.name, []).append(folder.action)
@@ -81,17 +83,22 @@ class MachineFileAccessDeniedError(EntityPermissionDeniedError):
         denied: list[DeniedEntity],
         denied_inside: list[DeniedEntity] | None = None,
         hidden_denied_count: int = 0,
+        more_denied_count: int = 0,
     ):
         # Kept so refusals of several machines can be told as one.
         self.denied = list(denied)
         self.denied_inside = list(denied_inside or ())
         self.hidden_denied_count = hidden_denied_count
         super().__init__(
-            denied=[*self.denied, *self.denied_inside], hidden_denied_count=hidden_denied_count
+            denied=[*self.denied, *self.denied_inside],
+            hidden_denied_count=hidden_denied_count,
+            more_denied_count=more_denied_count,
         )
 
     def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
-        return _CeilingWording(self.denied, self.denied_inside, hidden_denied_count).text()
+        return _CeilingWording(
+            self.denied, self.denied_inside, hidden_denied_count, self.more_denied_count
+        ).text()
 
 
 class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
@@ -110,6 +117,7 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
             hidden_denied_count=refusal.hidden_denied_count,
+            more_denied_count=refusal.more_denied_count,
         )
 
     def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
@@ -137,6 +145,7 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
             hidden_denied_count=refusal.hidden_denied_count,
+            more_denied_count=refusal.more_denied_count,
         )
 
     def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:

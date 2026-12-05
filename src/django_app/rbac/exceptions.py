@@ -356,7 +356,7 @@ class PermissionEscalationError(CustomAPIExeption):
     default_code = "permission_escalation_denied"
     # Shared by every instance, so never changed in place: a refusal about items sets
     # its own on the instance.
-    extra_response_data = {"denied_entities": [], "hidden_denied_count": 0}
+    extra_response_data = {"denied_entities": [], "hidden_denied_count": 0, "more_denied_count": 0}
 
 
 class RoleNameConflictError(CustomAPIExeption):

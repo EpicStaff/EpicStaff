@@ -5,8 +5,6 @@ from typing import Any
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models, transaction
 from loguru import logger
-from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -41,6 +39,8 @@ from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.validators.file_upload_validator import FileValidator
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
+
+_KNOWLEDGE_SOURCE = kind_for("knowledge_source")
 
 
 class DocumentManagementService:
@@ -629,6 +629,16 @@ class DocumentManagementService:
                     for copy_id, active, collection_active, collection_id in copies
                     if active and collection_active
                 }
+                affected_ids = [document.document_id]
+                affected_collection_ids = {document.source_collection_id}
+                if scope == DocumentContentScope.ALL_COLLECTIONS:
+                    affected_ids += live_copies.keys()
+                    affected_collection_ids |= set(live_copies.values())
+                # Before the content row's lock and the storage call: a refused editor
+                # holds no lock on the shared file and costs no request to storage.
+                entity_permissions.assert_can_on_every(
+                    _KNOWLEDGE_SOURCE, affected_collection_ids, Permission.UPDATE
+                )
                 content = (
                     DocumentContent.objects.select_for_update()
                     .filter(pk=document.document_content_id)
@@ -645,12 +655,6 @@ class DocumentManagementService:
                 if new_hash == content.content_hash:
                     return document
 
-                affected_ids = [document.document_id]
-                affected_collection_ids = {document.source_collection_id}
-                if scope == DocumentContentScope.ALL_COLLECTIONS:
-                    affected_ids += live_copies.keys()
-                    affected_collection_ids |= set(live_copies.values())
-                _assert_may_edit_collections(entity_permissions, affected_collection_ids)
                 # In place only when every document on the content row gets the new version.
                 in_place = len(affected_ids) == len(copies) + 1
                 # Naive before graph, each in id order: two edits lock shared RAGs in one order.
@@ -839,34 +843,3 @@ class DocumentManagementService:
             mark_request_handled()
 
         return copied_documents, skipped_documents
-
-
-def _assert_may_edit_collections(
-    entity_permissions: EntityPermissionResolver, collection_ids: set[int]
-) -> None:
-    """Require Edit on every collection, all or nothing, in one query.
-
-    Unlike `EntityPermissionResolver.assert_can`, a collection the editor cannot view is
-    counted, not answered as missing: the editor reached it through the shared file of
-    a document they may edit, not by asking for it.
-    """
-    kind = kind_for("knowledge_source")
-    rows = (
-        entity_permissions.with_actions(
-            kind, SourceCollection.objects.filter(pk__in=collection_ids)
-        )
-        .order_by(kind.name_field, "pk")
-        .values_list("pk", kind.name_field, _MASK_ANNOTATION)
-    )
-    lacking = [row for row in rows if not row[2] & Permission.UPDATE]
-    if not lacking:
-        return
-    viewable = [(pk, name) for pk, name, mask in lacking if mask & Permission.READ]
-    raise EntityPermissionDeniedError(
-        denied=[
-            entry
-            for pk, name in viewable
-            for entry in _denied_entities(kind, pk, name, int(Permission.UPDATE))
-        ],
-        hidden_denied_count=len(lacking) - len(viewable),
-    )

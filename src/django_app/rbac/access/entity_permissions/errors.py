@@ -43,15 +43,23 @@ class _DenialWording:
     and the items, so the reader knows what was refused without reading the item list.
     """
 
-    def __init__(self, denied: Sequence[DeniedEntity], hidden_denied_count: int):
+    def __init__(
+        self,
+        denied: Sequence[DeniedEntity],
+        hidden_denied_count: int,
+        more_denied_count: int = 0,
+    ):
         self._denied = denied
         self._hidden_denied_count = hidden_denied_count
+        self._more_denied_count = more_denied_count
 
     def text(self) -> str:
         sentences = [
             self._sentence_about(action, entity_type, names)
             for (action, entity_type), names in self._names_by_action_and_type().items()
         ]
+        if self._more_denied_count:
+            sentences.append(f"… and {self._more_denied_count} more.")
         if self._hidden_denied_count:
             sentences.append(self._sentence_about_hidden_items())
         return " ".join(sentences)
@@ -115,11 +123,14 @@ def _denied_entities(
     ]
 
 
-def _denial_body(denied: Sequence[DeniedEntity], hidden_denied_count: int) -> dict:
+def _denial_body(
+    denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int = 0
+) -> dict:
     """Return the keys every refusal about items adds to its response."""
     return {
         "denied_entities": [asdict(entity) for entity in denied],
         "hidden_denied_count": hidden_denied_count,
+        "more_denied_count": more_denied_count,
     }
 
 
@@ -127,9 +138,9 @@ class EntityPermissionDeniedError(PermissionDenied):
     """The caller's role lacks an action on the items (403).
 
     The response carries the envelope's `message` (one readable sentence per action
-    and kind), `denied_entities` and `hidden_denied_count`. An item the caller cannot
-    view is usually not named: the caller answers it as a missing one, or counts it in
-    `hidden_denied_count` (role ceiling, storage). The one exception is a refused
+    and kind), `denied_entities`, `hidden_denied_count` and `more_denied_count`. An
+    item the caller cannot view is usually not named: the caller answers it as a
+    missing one, or counts it in `hidden_denied_count` (role ceiling, storage). The one exception is a refused
     reference (`EntityReferenceGuard`): it names such an item by name with a null id,
     as the referring item shows that name anyway.
 
@@ -137,17 +148,28 @@ class EntityPermissionDeniedError(PermissionDenied):
         denied: The refused items the refusal names.
         hidden_denied_count: How many more items were refused that the caller cannot
             view; only their number is told.
+        more_denied_count: How many more items were refused that the caller can view
+            but the refusal does not name (past `NAMED_DENIED_LIMIT`); told as
+            "… and N more".
     """
 
     default_code = "entity_permission_denied"
 
-    def __init__(self, *, denied: list[DeniedEntity], hidden_denied_count: int = 0):
+    def __init__(
+        self,
+        *,
+        denied: list[DeniedEntity],
+        hidden_denied_count: int = 0,
+        more_denied_count: int = 0,
+    ):
+        # Set first: `_wording` reads it.
+        self.more_denied_count = more_denied_count
         # With nothing to name, the message is the plain refusal, never an empty one.
         super().__init__(detail=self._wording(denied, hidden_denied_count) or None)
-        self.extra_response_data = _denial_body(denied, hidden_denied_count)
+        self.extra_response_data = _denial_body(denied, hidden_denied_count, more_denied_count)
 
     def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
-        return _DenialWording(denied, hidden_denied_count).text()
+        return _DenialWording(denied, hidden_denied_count, self.more_denied_count).text()
 
 
 class _CopyReferenceWording:

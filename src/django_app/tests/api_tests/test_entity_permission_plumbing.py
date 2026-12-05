@@ -280,6 +280,7 @@ def test_edit_refused_on_a_default_flow_with_denied_entities(support_client, flo
             {"entity_type": "flow", "id": flow.id, "name": "Order status", "action": "update"}
         ],
         "hidden_denied_count": 0,
+        "more_denied_count": 0,
     }
     flow.refresh_from_db()
     assert flow.name == "Order status"

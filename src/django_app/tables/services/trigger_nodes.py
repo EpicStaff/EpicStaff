@@ -11,13 +11,9 @@ running a piece of code needs USE because a trigger node owns it.
 """
 
 from collections.abc import Iterable
-from itertools import starmap
-from typing import NamedTuple
 
 from django.db.models import Model, Q, QuerySet
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions.errors import _denied_entities
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
@@ -28,7 +24,7 @@ from tables.exceptions import (
 )
 from tables.import_export.enums import EntityType
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
-from tables.models import Graph, PythonCode, WebhookTrigger
+from tables.models import Graph, PythonCode, Secret, WebhookTrigger
 from tables.services.graph_bulk_save_service.registry import (
     TRIGGER_NODE_LIST_KEYS,
     TRIGGER_NODE_MODELS,
@@ -44,12 +40,6 @@ TRIGGER_NODE_TYPES: frozenset[str] = frozenset(
 )
 
 _FLOW = kind_for("flow")
-
-
-class _FlowActions(NamedTuple):
-    id: int
-    name: str
-    mask: int
 
 
 class TriggerNodeAccess:
@@ -75,20 +65,19 @@ class TriggerNodeAccess:
             OrgDeactivatedError (403): `user` is a member of that org and it is inactive.
             TriggerNodesRequireUsePermissionError (403): the role lacks Run on `flow`.
         """
-        self._assert_run_on_every(user, flow.org_id, Graph.objects.filter(pk=flow.pk))
+        self.assert_run_on_every_flow(user, flow.org_id, Graph.objects.filter(pk=flow.pk))
 
     def assert_may_edit_shared_webhook(self, user, webhook_trigger: WebhookTrigger) -> None:
         """Assert `user` may change a webhook trigger the trigger nodes of several flows may use.
 
-        Changing its auth, path or tunnel can bring those nodes live, so it is a
-        trigger-node write on every flow using it, all or nothing. A trigger no live
-        node uses passes.
+        Changing its auth or path can bring those nodes live, so it is a trigger-node
+        write on every flow using it, all or nothing. A trigger no live node uses passes.
 
         Raises:
             TriggerNodesRequireUsePermissionError (403): the role lacks Run on a flow
                 using the trigger; names the flows the caller can view, counts the others.
         """
-        self._assert_run_on_every(
+        self.assert_run_on_every_flow(
             user,
             webhook_trigger.org_id,
             TriggerNodeInspector.graphs_attached_to_webhook_trigger(webhook_trigger),
@@ -143,7 +132,7 @@ class TriggerNodeAccess:
     def _assert_may_restore_webhook_trigger(
         self, user, org_id: int, webhook_trigger: WebhookTrigger
     ) -> None:
-        self._assert_run_on_every(
+        self.assert_run_on_every_flow(
             user, org_id, TriggerNodeInspector.graphs_attached_to_webhook_trigger(webhook_trigger)
         )
 
@@ -166,37 +155,29 @@ class TriggerNodeAccess:
         """
         # Read through the base manager: a binned flow has no actions while in the bin,
         # yet its own rule stays with it and is what it has again once restored.
-        if self._flows_without_run(resolver, Graph._base_manager.filter(pk=flow.pk)):
+        flow_row = Graph._base_manager.filter(pk=flow.pk)
+        if not resolver.accessible(_FLOW, Permission.USE, flow_row).exists():
             raise FlowWithTriggerNodesRequiresUsePermissionError()
 
     def _entity_resolver(self, user, org_id: int) -> EntityPermissionResolver:
         return EntityPermissionResolver(self._resolver.resolve(user=user, org_id=org_id), org_id)
 
-    def _assert_run_on_every(self, user, org_id: int, flows: QuerySet[Graph]) -> None:
-        lacking = self._flows_without_run(self._entity_resolver(user, org_id), flows)
-        if not lacking:
-            return
-        viewable = [flow for flow in lacking if flow.mask & Permission.READ]
-        raise TriggerNodesRequireUsePermissionError(
-            denied=[
-                entry
-                for flow in viewable
-                for entry in _denied_entities(_FLOW, flow.id, flow.name, int(Permission.USE))
-            ],
-            hidden_denied_count=len(lacking) - len(viewable),
-        )
+    # NOTE: public name provisional, waiting for approval.
+    def assert_run_on_every_flow(self, user, org_id: int, flows: QuerySet[Graph]) -> None:
+        """Assert `user` holds Run on every one of `flows`, all or nothing.
 
-    @staticmethod
-    def _flows_without_run(
-        resolver: EntityPermissionResolver, flows: QuerySet[Graph]
-    ) -> list[_FlowActions]:
-        """Return the flows among `flows` the caller lacks Run on, each with its actions; one query."""
-        rows = (
-            resolver.with_actions(_FLOW, flows)
-            .order_by("name", "pk")
-            .values_list("pk", "name", _MASK_ANNOTATION)
+        For a change that can bring the trigger nodes of several flows live at once: a
+        shared webhook trigger, or a secret those nodes authenticate with. A flow the
+        caller cannot view is counted, never named.
+
+        Raises:
+            OrgMembershipRequiredError (403): `user` is not a member of `org_id`.
+            TriggerNodesRequireUsePermissionError (403): the role lacks Run on a flow;
+                names the flows the caller can view, counts the others.
+        """
+        self._entity_resolver(user, org_id).assert_can_on_every(
+            _FLOW, flows, Permission.USE, refusal=TriggerNodesRequireUsePermissionError
         )
-        return [flow for flow in starmap(_FlowActions, rows) if not flow.mask & Permission.USE]
 
 
 trigger_node_access = TriggerNodeAccess()
@@ -208,6 +189,15 @@ _TRIGGER_NODE_WEBHOOK_TRIGGER_FIELDS: tuple[tuple[type, str], ...] = tuple(
     for model in TRIGGER_NODE_MODELS
     for field in model._meta.get_fields()
     if field.many_to_one and field.related_model is WebhookTrigger
+)
+
+
+# (model, field) for every Secret foreign key on a trigger node type.
+_TRIGGER_NODE_SECRET_FIELDS: tuple[tuple[type, str], ...] = tuple(
+    (model, field.name)
+    for model in TRIGGER_NODE_MODELS
+    for field in model._meta.get_fields()
+    if field.many_to_one and field.related_model is Secret
 )
 
 
@@ -279,6 +269,31 @@ class TriggerNodeInspector:
                 id__in=model.objects.filter(**{field_name: webhook_trigger}).values("graph_id")
             )
         return Graph.objects.filter(attached_to_trigger, org_id=webhook_trigger.org_id)
+
+    # NOTE: public name provisional, waiting for approval.
+    @staticmethod
+    def graphs_using_secret(secret: Secret) -> QuerySet[Graph]:
+        """Return the live flows of the secret's org whose live trigger nodes authenticate with it.
+
+        A trigger node uses a secret as its own field (a Telegram bot API key) or through
+        the auth of the webhook trigger it receives deliveries from (a webhook key, a
+        Telegram `secret_token`); a webhook trigger in the recycle bin counts too, as its
+        restore reconnects the nodes with the value. Changing the value re-keys those
+        nodes. Unevaluated and unordered: one query per evaluation.
+        """
+        # Starts as match-nothing, like `graphs_attached_to_webhook_trigger`.
+        using_secret = Q(pk__in=[])
+        for model, field_name in _TRIGGER_NODE_WEBHOOK_TRIGGER_FIELDS:
+            using_secret |= Q(
+                id__in=model.objects.filter(**{f"{field_name}__auth__secret": secret}).values(
+                    "graph_id"
+                )
+            )
+        for model, field_name in _TRIGGER_NODE_SECRET_FIELDS:
+            using_secret |= Q(
+                id__in=model.objects.filter(**{field_name: secret}).values("graph_id")
+            )
+        return Graph.objects.filter(using_secret, org_id=secret.org_id)
 
     @staticmethod
     def has_any_in_node_entries(node_entries: Iterable[dict]) -> bool:

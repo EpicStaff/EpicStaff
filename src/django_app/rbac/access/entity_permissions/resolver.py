@@ -1,13 +1,14 @@
 """What one principal may do on single items of an organization."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import cached_property, reduce
 from itertools import starmap
 from operator import or_
 from typing import NamedTuple
 
+from django.contrib.postgres.aggregates import BitOr
 from django.db import connection
-from django.db.models import F, IntegerField, Model, Q, QuerySet, Value
+from django.db.models import Count, F, IntegerField, Model, Q, QuerySet, Value
 from django.db.models.lookups import Exact
 from rest_framework.exceptions import APIException
 
@@ -15,12 +16,39 @@ from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules, _StoredPath
-from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
+from rbac.access.entity_permissions.errors import (
+    DeniedEntity,
+    EntityPermissionDeniedError,
+    _denied_entities,
+)
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.models.enums import Permission
 from rbac.scoping.fields import resolve_active_org_id
+
+# A refusal over items the caller reached through something else (what lies inside a
+# folder, the flows using a trigger) names at most this many of the ones they can view,
+# and counts the rest: "… and N more".
+NAMED_DENIED_LIMIT = 20
+
+
+class RefusedItems(NamedTuple):
+    """What a refusal over many items tells about them: `EntityPermissionDeniedError`'s keys.
+
+    Attributes:
+        denied: The refused items the caller can view, at most `NAMED_DENIED_LIMIT`,
+            ordered by name.
+        more_denied_count: The other refused items the caller can view.
+        hidden_denied_count: The refused items the caller cannot view or cannot reach.
+    """
+
+    denied: list[DeniedEntity]
+    more_denied_count: int
+    hidden_denied_count: int
+
+
+_NOTHING_REFUSED = RefusedItems(denied=[], more_denied_count=0, hidden_denied_count=0)
 
 
 class _ViewableItem(NamedTuple):
@@ -76,7 +104,7 @@ class EntityPermissionResolver:
     internal have no actions, exactly like an item that does not exist. The recycle bin
     alone asks about its items (`include_binned`).
 
-    The `file_*` methods, `pass_through_folder_paths` and `_items_lacking_inside` speak about
+    The `file_*` methods, `refused_files` and `pass_through_folder_paths` speak about
     storage paths. A path is written as `StorageFile.path` holds it: from the
     organization's root, no leading "/", a folder ending with "/". They read the
     role's file rules once for this resolver.
@@ -152,7 +180,7 @@ class EntityPermissionResolver:
         # two probes of the rule table's unique index per row. Joining the rule table
         # instead would make it one, should a list ever get large enough to matter.
         rows = self.with_actions(kind, queryset, include_binned=include_binned)
-        return rows.filter(self._holding(action))
+        return rows.filter(self.holding(action))
 
     def _viewable_ids(
         self,
@@ -252,6 +280,108 @@ class EntityPermissionResolver:
                 ]
             )
 
+    # NOTE: public name provisional, waiting for approval.
+    def assert_can_on_every(
+        self,
+        kind: EntityPermissionKind,
+        items: QuerySet | Iterable[int],
+        action: Permission,
+        *,
+        refusal: type[EntityPermissionDeniedError] = EntityPermissionDeniedError,
+    ) -> None:
+        """Require `action` on every one of the items, all or nothing, naming the items the
+        caller can view and counting the others.
+
+        Unlike `assert_can`, an item the caller cannot view is counted, not answered as
+        missing: the caller reached the items through something else (the flows using a
+        trigger or a secret, the collections sharing a document's file, what lies inside
+        a folder), not by asking for them. Given ids, it fails closed: an id out of
+        reach (of another organization, in the recycle bin, or that does not exist)
+        counts as an item lacking `action`, hidden. Given rows, those of another
+        organization are left out: they are not the caller's items.
+
+        One query when every item holds `action`. A refusal names at most
+        `NAMED_DENIED_LIMIT` viewable items, by name, and counts the rest in the
+        database: one more query, however many items there are.
+
+        Args:
+            items: Rows of `kind.model` without `entity_permissions_mask`, or their
+                primary keys.
+            refusal: The error raised: `EntityPermissionDeniedError` or a subclass.
+
+        Raises:
+            refusal: An item lacks `action`.
+        """
+        expected = None
+        if not isinstance(items, QuerySet):
+            wanted = set(items)
+            if not wanted:
+                return
+            items = kind.model._default_manager.filter(pk__in=wanted)
+            expected = (None, len(wanted))
+        refused = self._refused_items(
+            kind,
+            self.with_actions(kind, items),
+            lacking=~Q(self.holding(action)),
+            missing_of=lambda row: int(action) & ~getattr(row, _MASK_ANNOTATION),
+            expected=expected,
+        )
+        if refused is not None:
+            raise refusal(
+                denied=refused.denied,
+                hidden_denied_count=refused.hidden_denied_count,
+                more_denied_count=refused.more_denied_count,
+            )
+
+    def _refused_items(
+        self,
+        kind: EntityPermissionKind,
+        rows: QuerySet,
+        *,
+        lacking: Q,
+        missing_of: Callable[[Model], int],
+        expected: tuple[Q | None, int] | None = None,
+    ) -> RefusedItems | None:
+        """Return what a refusal tells about the `lacking` among `rows`, or None when none lacks.
+
+        Counted in one query; the named items, if any, are read in a second.
+
+        Args:
+            rows: Rows of `kind.model`, each with `entity_permissions_mask`.
+            lacking: The filter for the refused rows.
+            missing_of: The refused actions on one named row, as a bit mask.
+            expected: (the filter for the rows asked for, None for all of `rows`; how many
+                were asked for): those not found among `rows` are refused, and counted
+                as hidden.
+        """
+        viewable_lacking = lacking & Q(self.holding(Permission.READ))
+        counts = rows.aggregate(
+            lacking=Count("pk", filter=lacking),
+            viewable=Count("pk", filter=viewable_lacking),
+            **({"found": Count("pk", filter=expected[0])} if expected else {}),
+        )
+        not_found = expected[1] - counts["found"] if expected else 0
+        if not counts["lacking"] and not not_found:
+            return None
+        named = []
+        if counts["viewable"]:
+            named = list(
+                rows.filter(viewable_lacking)
+                .order_by(kind.name_field, "pk")
+                .only("pk", kind.name_field, *kind._rule_item_fields)[:NAMED_DENIED_LIMIT]
+            )
+        return RefusedItems(
+            denied=[
+                entry
+                for row in named
+                for entry in _denied_entities(
+                    kind, row.pk, getattr(row, kind.name_field), missing_of(row), item=row
+                )
+            ],
+            more_denied_count=counts["viewable"] - len(named),
+            hidden_denied_count=counts["lacking"] - counts["viewable"] + not_found,
+        )
+
     def actions_allowed(self, kind: EntityPermissionKind, mask: int) -> list[str]:
         """Return the codes of the kind's own actions held in `mask`, in catalog order."""
         applicable = applicable_actions_for(kind.resource_type)
@@ -297,61 +427,137 @@ class EntityPermissionResolver:
         """
         return self._holds(mask, Permission.CREATE) and not self._holds(mask, Permission.READ)
 
-    def _items_lacking_inside(
+    # NOTE: public name provisional, waiting for approval.
+    def file_actions_lacking_inside(
         self, needed_by_folder: Mapping[str, tuple[int, int]]
-    ) -> dict[str, list[tuple[Model, int]]]:
-        """Return the stored items inside each folder that lack an action they need, in one query.
+    ) -> dict[str, int]:
+        """Return, for each folder, the actions some stored item inside it lacks, as a bit mask.
 
         Each folder maps to (the actions every file inside it must hold, the actions every
-        folder inside it must hold). The database leaves out the items holding them, so a
-        large folder whose items all hold them reads no row. Each item comes with the
-        actions it lacks, as a bit mask, and carries `entity_permissions_mask`, its name
-        and the kind's rule fields, so a refusal can name it. Hidden items included; a
-        folder is not inside itself, and an item inside two of the folders is listed
-        under each one it lacks an action of. No folders, no query.
+        folder inside it must hold); a folder whose items all hold them maps to 0. Hidden
+        items count; a folder is not inside itself. One query, which returns a row only
+        when something lacks an action: a large folder whose items all hold them reads
+        no row. No folders, no query.
 
         Raises:
             ValueError: A folder path starts with "/".
         """
-        folders = {
+        folders = self._folders_needing(needed_by_folder)
+        if not folders:
+            return {}
+        is_folder = Q(item_type=_FOLDER)
+
+        def lacking_of(needed: int) -> F:
+            return Value(needed) - F(_MASK_ANNOTATION).bitand(needed)
+
+        aggregates = {}
+        for index, (folder, by_files, by_folders) in enumerate(folders.values()):
+            inside = folder.holds_q()
+            aggregates[f"files_{index}"] = BitOr(
+                lacking_of(int(by_files)), filter=inside & ~is_folder, default=0
+            )
+            aggregates[f"folders_{index}"] = BitOr(
+                lacking_of(int(by_folders)), filter=inside & is_folder, default=0
+            )
+        # Grouped by the organization, which every row shares: one group when something
+        # lacks an action, and no row at all when nothing does.
+        groups = (
+            self._file_rows()
+            .filter(self._lacking_inside_q(folders))
+            .order_by()
+            .values("org_id")
+            .annotate(**aggregates)
+        )
+        lacking = next(iter(groups), None)
+        if lacking is None:
+            return dict.fromkeys(folders, 0)
+        return {
+            path: lacking[f"files_{index}"] | lacking[f"folders_{index}"]
+            for index, path in enumerate(folders)
+        }
+
+    # NOTE: public name provisional, waiting for approval.
+    def refused_files(
+        self,
+        *,
+        missing_at: Mapping[str, int],
+        needed_inside: Mapping[str, tuple[int, int]],
+    ) -> RefusedItems:
+        """Return what a refusal tells about stored files and folders that lack actions.
+
+        The item stored at a path of `missing_at` lacks the actions it maps to; an item
+        inside a folder of `needed_inside` lacks what it does not hold of (the actions
+        every file inside must hold, the actions every folder inside must hold). Each
+        item is told once, however many of the paths reach it; a path of `missing_at`
+        with nothing stored at it is counted as hidden. Names at most
+        `NAMED_DENIED_LIMIT` viewable items, by name; two queries at most.
+
+        Raises:
+            ValueError: A folder path starts with "/".
+        """
+        kind = self._file_kind
+        folders = self._folders_needing(needed_inside)
+        at_paths = Q(path__in=list(missing_at))
+        lacking = ([at_paths] if missing_at else []) + (
+            [self._lacking_inside_q(folders)] if folders else []
+        )
+        if not lacking:
+            return _NOTHING_REFUSED
+
+        def missing_of(row: Model) -> int:
+            missing = missing_at.get(row.path, 0)
+            for folder, by_files, by_folders in folders.values():
+                needed = by_folders if kind._is_folder(row) else by_files
+                if folder.holds(row.path):
+                    missing |= int(needed) & ~getattr(row, _MASK_ANNOTATION)
+            return missing
+
+        refused = self._refused_items(
+            kind,
+            self._file_rows(),
+            lacking=reduce(or_, lacking),
+            missing_of=missing_of,
+            expected=(at_paths, len(missing_at)) if missing_at else None,
+        )
+        return refused or _NOTHING_REFUSED
+
+    @staticmethod
+    def _folders_needing(
+        needed_by_folder: Mapping[str, tuple[int, int]],
+    ) -> dict[str, tuple[_StoredPath, Permission, Permission]]:
+        return {
             path: (_StoredPath.of_folder(path), Permission(by_files), Permission(by_folders))
             for path, (by_files, by_folders) in needed_by_folder.items()
         }
-        if not folders:
-            return {}
-        kind = self._file_kind
+
+    def _lacking_inside_q(
+        self, folders: Mapping[str, tuple[_StoredPath, Permission, Permission]]
+    ) -> Q:
+        """The filter for the items inside the folders that lack what the folder needs of them."""
         is_folder = Q(item_type=_FOLDER)
-        lacking = reduce(
+        return reduce(
             or_,
             (
                 folder.holds_q()
                 & (
-                    (~is_folder & ~Q(self._holding(by_files)))
-                    | (is_folder & ~Q(self._holding(by_folders)))
+                    (~is_folder & ~Q(self.holding(by_files)))
+                    | (is_folder & ~Q(self.holding(by_folders)))
                 )
                 for folder, by_files, by_folders in folders.values()
             ),
         )
-        rows = (
-            self._rows_in_scope(kind)
-            .annotate(
-                **{
-                    _MASK_ANNOTATION: self._file_rules.mask_expression(
-                        default_mask=self._default_mask(kind)
-                    )
-                }
-            )
-            .filter(lacking)
-            .only("pk", kind.name_field, *kind._rule_item_fields)
+
+    def _file_rows(self) -> QuerySet:
+        """The organization's stored files and folders, each with the principal's actions,
+        from the rules this resolver already read."""
+        kind = self._file_kind
+        return self._rows_in_scope(kind).annotate(
+            **{
+                _MASK_ANNOTATION: self._file_rules.mask_expression(
+                    default_mask=self._default_mask(kind)
+                )
+            }
         )
-        inside: dict[str, list[tuple[Model, int]]] = {path: [] for path in folders}
-        for row in rows:
-            for path, (folder, by_files, by_folders) in folders.items():
-                needed = by_folders if kind._is_folder(row) else by_files
-                lacking_actions = int(needed) & ~getattr(row, _MASK_ANNOTATION)
-                if folder.holds(row.path) and lacking_actions:
-                    inside[path].append((row, lacking_actions))
-        return inside
 
     @cached_property
     def _file_kind(self) -> EntityPermissionKind:
@@ -393,15 +599,16 @@ class EntityPermissionResolver:
         an OR keeps Postgres from turning that subquery into a semi-join, and it would
         compute the mask of every item of the organization.
         """
-        return Q(self._holding(Permission.READ)) | Q(pk__in=entity_ids)
+        return Q(self.holding(Permission.READ)) | Q(pk__in=entity_ids)
 
     @staticmethod
     def _holds(mask: int, action: Permission) -> bool:
         return mask & int(action) == int(action)
 
+    # NOTE: public name provisional, waiting for approval.
     @staticmethod
-    def _holding(action: Permission) -> Exact:
-        """The filter for rows whose `entity_permissions_mask` holds `action`."""
+    def holding(action: Permission) -> Exact:
+        """The filter, on rows from `with_actions`, for the rows whose actions hold `action`."""
         return Exact(F(_MASK_ANNOTATION).bitand(int(action)), int(action))
 
 

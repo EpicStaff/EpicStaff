@@ -66,6 +66,7 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
                     {"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}
                 ],
                 "hidden_denied_count": 0,
+                "more_denied_count": 0,
             },
             response_only=True,
             status_codes=["403"],

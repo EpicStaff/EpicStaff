@@ -19,6 +19,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import DocumentMetadata, SourceCollection, StorageFile
+from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.manager import StorageManager
 from tests.entity_permission_fixtures import (
     client_of,
@@ -516,6 +517,18 @@ def test_editing_a_shared_file_everywhere_needs_edit_on_every_collection_it_reac
     copy.refresh_from_db()
     assert document.document_content_id == copy.document_content_id == old_content_id
     assert document.document_content.content_hash == copy.document_content.content_hash
+
+
+@pytest.mark.django_db
+def test_a_refused_shared_file_edit_never_reaches_the_object_store(support_client, knowledge):
+    document = knowledge.editable.document
+    shared_copy(document, knowledge.view_only.collection)
+
+    with patch.object(DocumentContentStorage, "exists") as exists:
+        response = edit_text(support_client, document, "all_collections")
+
+    assert response.status_code == 403, response.content
+    exists.assert_not_called()
 
 
 @pytest.mark.django_db

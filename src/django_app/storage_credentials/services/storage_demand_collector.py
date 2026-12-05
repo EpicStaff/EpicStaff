@@ -4,6 +4,8 @@ Walks SessionData and its sub-flows for the code that uses storage, and groups i
 key of the file access it runs with: each key is one account.
 """
 
+from collections import deque
+
 from pydantic import BaseModel
 from src.shared.models.graph_nodes import GraphData
 from src.shared.models.sessions import SessionData
@@ -18,14 +20,27 @@ def collect_storage_demand(session_data: SessionData) -> dict[str, list[str]]:
     and Audio node counts when it uses storage; an agent or task node through each of its
     python tools that uses storage, which runs with the node's access key.
 
+    Only the sub-flows that run inside this session count: a Subflow node with
+    `separate_session` starts its flow as a session of its own, which gets its own
+    accounts, so that flow and what only it reaches are left out.
+
     Returns:
         The names of the nodes that use each `storage_access_key`, in the order met;
         empty when no code uses storage.
     """
     walker = _StorageDemandWalker()
-    walker.visit_graph(session_data.graph)
-    for subgraph in session_data.unique_subgraph_list:
-        walker.visit_graph(subgraph.data)
+    subgraphs = {subgraph.id: subgraph.data for subgraph in session_data.unique_subgraph_list}
+    reached: set[int] = set()
+    pending = deque([session_data.graph])
+    while pending:
+        graph = pending.popleft()
+        walker.visit_graph(graph)
+        for node in graph.subgraph_node_list:
+            if node.separate_session or node.subgraph_id in reached:
+                continue
+            reached.add(node.subgraph_id)
+            if node.subgraph_id in subgraphs:
+                pending.append(subgraphs[node.subgraph_id])
     return walker.node_names_by_key
 
 
