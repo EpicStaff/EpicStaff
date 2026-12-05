@@ -70,13 +70,17 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
-import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    HIDDEN_REFERENCES_MESSAGE,
+} from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../../visual-programming/services/node-save-errors.store';
 import { ScheduleTriggerRuntimeService } from '../../../../visual-programming/services/schedule-trigger-runtime.service';
 import { SidePanelService } from '../../../../visual-programming/services/side-panel.service';
 import { UndoRedoService } from '../../../../visual-programming/services/undo-redo.service';
+import { VisibleReferencesStore } from '../../../../visual-programming/services/visible-references.store';
 import { mapClassificationDecisionTableNodeToModel } from '../../../../visual-programming/utils/load/nodes/classification-decision-table-node.mapper';
 import { mapGraphNoteToModel } from '../../../../visual-programming/utils/load/nodes/graph-note.mapper';
 import { mapWebhookTriggerNodeToModel } from '../../../../visual-programming/utils/load/nodes/webhook-trigger-node.mapper';
@@ -2910,6 +2914,29 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(bulkDelete).not.toHaveBeenCalled();
                 expect(flowService.getFlowState()).toEqual(flowBefore);
                 expect(toast['success']).not.toHaveBeenCalled();
+            });
+
+            it('refuses a subflow with a node whose agent the user cannot see, and changes nothing', () => {
+                const subflowWithHiddenAgent = graphDto({
+                    ...subflowWithoutTriggers,
+                    agent_node_list: [{ ...liveAgent, graph: SUBFLOW_ID, agent_definition: 9 }],
+                });
+                // The agents the canvas loaded: agent 9 is not among them.
+                vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(
+                    (kind, id) => kind === 'agent' && id === 9
+                );
+                const flowBefore = flowService.getFlowState();
+
+                unpack(subflowWithHiddenAgent);
+
+                expect(toast['warning']).toHaveBeenCalledExactlyOnceWith(
+                    `Nothing was unpacked. 1 node was not unpacked. ${HIDDEN_REFERENCES_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowService.getFlowState()).toEqual(flowBefore);
             });
 
             it('still asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {

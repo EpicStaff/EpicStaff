@@ -50,13 +50,13 @@ export function hasStorageAccessRows(node: NodeModel): boolean {
 }
 
 /**
- * The node with every list cut to the rows of files the user can see, and how many rows were cut. A row of a file the
- * user can't see (`storage_file: null`) belongs to the source node only: a new node can't be given it.
+ * The node with every list cut to the rows of files the user can see, and how many rows were cut: its file access
+ * lists, and the file rows of an agent or task node's inline surface. A row of a file the user can't see
+ * (`storage_file: null`) belongs to the source node only: a new node can't be given it (the backend refuses it).
  */
 export function withoutHiddenStorageAccessRows<T extends NodeModel>(node: T): { node: T; droppedCount: number } {
     let droppedCount = 0;
-    const visibleRows = (rows: MachineFileAccessRow[] | undefined): MachineFileAccessRow[] | undefined => {
-        if (!rows) return rows;
+    const visibleRows = <R extends { storage_file: number | null }>(rows: R[]): R[] => {
         const visible = rows.filter((row) => row.storage_file !== null);
         droppedCount += rows.length - visible.length;
         return visible;
@@ -65,6 +65,15 @@ export function withoutHiddenStorageAccessRows<T extends NodeModel>(node: T): { 
     const keys = (['storageAccessList', 'preStorageAccessList', 'postStorageAccessList'] as const).filter(
         (key) => lists[key] !== undefined
     );
-    const cut = Object.fromEntries(keys.map((key) => [key, visibleRows(lists[key])]));
-    return { node: { ...node, ...cut }, droppedCount };
+    const cut: NodeModel = { ...node, ...Object.fromEntries(keys.map((key) => [key, visibleRows(lists[key]!)])) };
+    if (cut.type !== NodeType.AGENT && cut.type !== NodeType.TASK) return { node: cut as T, droppedCount };
+    const surface = cut.data.inline_surface;
+    if (!surface) return { node: cut as T, droppedCount };
+    const data = { ...cut.data, inline_surface: { ...surface, storage_items: visibleRows(surface.storage_items) } };
+    return { node: { ...cut, data } as T, droppedCount };
+}
+
+/** Whether the node holds a row of a file the user can't see, in a list or in its inline surface. */
+export function hasHiddenStorageAccessRows(node: NodeModel): boolean {
+    return withoutHiddenStorageAccessRows(node).droppedCount > 0;
 }

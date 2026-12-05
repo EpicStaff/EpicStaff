@@ -47,6 +47,7 @@ import {
 import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
+import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject, take } from 'rxjs';
 
 import { GetGraphLightRequest, GraphContentDto } from '../../features/flows/models/graph.model';
@@ -108,7 +109,8 @@ import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
 import {
     FlowReadOnlyService,
-    secretCodeNodesLeftMessage,
+    HIDDEN_REFERENCES_MESSAGE,
+    nodesLeftMessage,
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
@@ -118,6 +120,7 @@ import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
+import { VisibleReferencesStore } from '../services/visible-references.store';
 import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
@@ -423,6 +426,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
     private readonly secretsStorage = inject(SecretsStorageService);
+    private readonly visibleReferences = inject(VisibleReferencesStore);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
     private readonly dialog = inject(Dialog);
@@ -785,6 +789,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             .getSecrets()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({ error: () => undefined });
+        // Pasting or moving a node needs to know which of the items it references the user can't see.
+        if (!this.flowReadOnly.isPreview) this.visibleReferences.load();
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);
@@ -985,21 +991,31 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             ? snapPointToGrid(this.toFlowPosition(this.mouseCursorPosition))
             : { x: 0, y: 0 };
 
+        // Each node left out counts under its first reason only. A copy drops the rows of files the user can't see.
         const isTriggerBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeTypeReadOnly(node.type);
-        const isSecretCodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeCodeSecretLocked(node);
+        const isSecretCodeBlocked = (node: NodeModel): boolean =>
+            !isTriggerBlocked(node) && this.flowReadOnly.isNodeCodeSecretLocked(node);
+        const isHiddenReferenceBlocked = (node: NodeModel): boolean =>
+            !isTriggerBlocked(node) && !isSecretCodeBlocked(node) && this.flowReadOnly.holdsHiddenReference(node);
         const { skippedNodeCount, droppedFileAccessRowCount } = this.insertNodes(
             clipboardData,
             pastePosition,
-            (node) => !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
+            (node) => !isTriggerBlocked(node) && !isSecretCodeBlocked(node) && !isHiddenReferenceBlocked(node)
         );
         if (skippedNodeCount > 0 || droppedFileAccessRowCount > 0) {
             const triggerCount = clipboardData.nodes.filter(isTriggerBlocked).length;
-            const secretCodeCount = skippedNodeCount - triggerCount;
+            const secretCodeCount = clipboardData.nodes.filter(isSecretCodeBlocked).length;
+            const hiddenReferenceCount = clipboardData.nodes.filter(isHiddenReferenceBlocked).length;
             const reasons = [
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
                     : null,
-                secretCodeCount > 0 ? secretCodeNodesLeftMessage(secretCodeCount, 'pasted') : null,
+                secretCodeCount > 0
+                    ? nodesLeftMessage(secretCodeCount, 'pasted', SECRET_CODE_COPY_NEEDS_USE_MESSAGE)
+                    : null,
+                hiddenReferenceCount > 0
+                    ? nodesLeftMessage(hiddenReferenceCount, 'pasted', HIDDEN_REFERENCES_MESSAGE)
+                    : null,
                 droppedFileAccessRowCount > 0
                     ? `${droppedFileAccessRowCount} file access row${droppedFileAccessRowCount > 1 ? 's' : ''} of files you can't see ${droppedFileAccessRowCount > 1 ? 'were' : 'was'} not pasted.`
                     : null,
@@ -1622,14 +1638,14 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyNodeTypeBlocked(readOnlyNode.type);
             return;
         }
-        // As on paste, code reading secrets the user can't use is not copied: such nodes stay in this flow.
-        const lockedNodeIds = this.flowService
+        // A node the user may not move into another flow stays in this one (`isNodeMoveLocked`).
+        const lockedNodes = this.flowService
             .nodes()
-            .filter((node) => ids.has(node.id) && this.flowReadOnly.isNodeCodeSecretLocked(node))
-            .map((node) => node.id);
-        if (lockedNodeIds.length > 0) {
+            .filter((node) => ids.has(node.id) && this.flowReadOnly.isNodeMoveLocked(node));
+        const lockedNodeIds = lockedNodes.map((node) => node.id);
+        if (lockedNodes.length > 0) {
             this.toastService.warning(
-                secretCodeNodesLeftMessage(lockedNodeIds.length, 'moved to the subflow'),
+                this.flowReadOnly.moveLockedMessage(lockedNodes, 'moved to the subflow'),
                 6000,
                 'bottom-right'
             );

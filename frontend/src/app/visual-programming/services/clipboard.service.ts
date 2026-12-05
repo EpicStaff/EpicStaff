@@ -158,10 +158,9 @@ export class ClipboardService {
             // A row of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
             // user may give the copy the other rows is the backend's call on save (the delegation ceiling); a refusal
             // then shows on the pasted node's list, as its rows name the refused file.
-            const visible = withoutHiddenStorageAccessRows(oldNode);
-            droppedFileAccessRowCount += visible.droppedCount;
-            return {
-                ...visible.node,
+            // That covers the rows of an agent or task node's inline surface too.
+            const visible = withoutHiddenStorageAccessRows({
+                ...oldNode,
                 id: newNodeId,
                 backendId: null,
                 nodeUuid: generateUuid(),
@@ -172,7 +171,9 @@ export class ClipboardService {
                 },
                 ports: newPorts,
                 data: newData,
-            };
+            } as NodeModel);
+            droppedFileAccessRowCount += visible.droppedCount;
+            return visible.node;
         });
 
         const newConnections = clipboardConnections

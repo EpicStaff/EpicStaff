@@ -51,6 +51,7 @@ import { ConnectionModel } from '../core/models/connection.model';
 import { ConditionGroup } from '../core/models/decision-table.model';
 import { FlowModel } from '../core/models/flow.model';
 import {
+    AgentNodeModel,
     ClassificationDecisionTableNodeModel,
     GraphNoteModel,
     NodeModel,
@@ -60,12 +61,17 @@ import { PythonNode } from '../core/models/python-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
-import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    HIDDEN_REFERENCES_MESSAGE,
+    TRIGGER_NODES_NEED_USE_MESSAGE,
+} from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
 import { VersionPreviewNodeAuthorshipStore } from '../services/version-preview-node-authorship.store';
+import { VisibleReferencesStore } from '../services/visible-references.store';
 import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { EdgeDiffStatus, FlowDiffCanvasState } from '../utils/diff';
@@ -1920,6 +1926,88 @@ describe('FlowGraphComponent', () => {
             );
         });
 
+        describe('pasting nodes that reference items the user cannot see', () => {
+            const HIDDEN_FILE_ROW = {
+                storage_file: null,
+                can_list: 'unset',
+                can_view: 'allow',
+                can_edit: 'unset',
+                can_delete: 'unset',
+                reference_names: { storage_file: 'payroll.xlsx' },
+            } as const;
+
+            function agentNode(
+                id: string,
+                agentId: number,
+                position: { x: number; y: number },
+                storageItems: (typeof HIDDEN_FILE_ROW)[] = []
+            ): NodeModel {
+                return {
+                    ...pythonNode(id, position),
+                    type: NodeType.AGENT,
+                    node_name: id,
+                    data: {
+                        name: id,
+                        agent_definition: agentId,
+                        surface_list: [],
+                        inline_surface: {
+                            instructions: '',
+                            python_tools: [],
+                            mcp_tools: [],
+                            storage_items: storageItems,
+                            knowledge: [],
+                        },
+                        tasks: [],
+                    },
+                } as unknown as NodeModel;
+            }
+
+            async function copyAndPaste(nodeIds: string[]): Promise<NodeModel[]> {
+                vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
+                    fNodeIds: nodeIds,
+                    fGroupIds: [],
+                    fConnectionIds: [],
+                });
+                pressShortcut('c');
+                pressShortcut('v');
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                return flowService.nodes().filter((node) => !nodeIds.includes(node.id));
+            }
+
+            it('pastes an agent node without the inline surface rows of files the user cannot see, saying so', async () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [agentNode('agent-visible', 2, { x: 0, y: 0 }, [HIDDEN_FILE_ROW])]);
+
+                const pasted = await copyAndPaste(['agent-visible']);
+
+                expect(pasted.map((node) => (node as AgentNodeModel).data.inline_surface?.storage_items)).toEqual([[]]);
+                expect(warning).toHaveBeenCalledWith(
+                    "1 file access row of files you can't see was not pasted.",
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('leaves out a node whose agent the user cannot see, saying so', async () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    agentNode('agent-visible', 2, { x: 0, y: 0 }),
+                    agentNode('agent-hidden', 9, { x: 400, y: 0 }),
+                ]);
+                // The agents the canvas loaded: agent 9 is not among them.
+                vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(
+                    (kind, id) => kind === 'agent' && id === 9
+                );
+
+                const pasted = await copyAndPaste(['agent-visible', 'agent-hidden']);
+
+                expect(pasted.map((node) => node.node_name)).toEqual(['agent-visible']);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not pasted. ${HIDDEN_REFERENCES_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+        });
+
         describe('extracting a selection into a subflow, where secret code is copied like a paste', () => {
             /** A python node reading the secret 7, which the user may use, and one they can't see. */
             function hiddenSecretNode(id: string): NodeModel {
@@ -1961,6 +2049,30 @@ describe('FlowGraphComponent', () => {
                 expect(extracted).toEqual([new Set(['python-plain'])]);
                 expect(warning).toHaveBeenCalledWith(
                     `1 node was not moved to the subflow. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('leaves a node holding a row of a file the user cannot see in the flow: a move would cut it', () => {
+                const hiddenRow = {
+                    storage_file: null,
+                    can_list: 'unset',
+                    can_view: 'allow',
+                    can_edit: 'unset',
+                    can_delete: 'unset',
+                    reference_names: { storage_file: 'payroll.xlsx' },
+                } as const;
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    pythonNode('python-plain', { x: 400, y: 0 }),
+                    { ...pythonNode('python-files', { x: 0, y: 0 }), storageAccessList: [hiddenRow] } as NodeModel,
+                ]);
+
+                const extracted = extractSelection(['python-plain', 'python-files']);
+
+                expect(extracted).toEqual([new Set(['python-plain'])]);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not moved to the subflow. ${HIDDEN_REFERENCES_MESSAGE}`,
                     6000,
                     'bottom-right'
                 );
@@ -2149,6 +2261,12 @@ describe('FlowGraphComponent', () => {
                 });
                 // The import selects the new nodes and fits the canvas once they are on it.
                 await new Promise((resolve) => setTimeout(resolve, 0));
+                // The lists of referenceable items the canvas loads on open are not under test here.
+                http.match((request) =>
+                    ['/agent-definitions/', '/graph-light/', '/source-collections/'].some((path) =>
+                        request.url.includes(path)
+                    )
+                );
                 http.verify();
                 return before;
             }
