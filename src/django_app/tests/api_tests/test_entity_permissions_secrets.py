@@ -22,8 +22,6 @@ from tables.models.graph_models import (
 from tables.models.python_models import PythonCode
 from tables.models.realtime_models import OpenAIRealtimeConfig
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -163,6 +161,32 @@ def test_delete_needs_delete_on_that_secret(support_client, secrets):
     assert Secret.objects.filter(pk=secrets.view_only.pk).exists()
     assert with_delete.status_code == 204, with_delete.content
     assert not Secret.objects.filter(pk=secrets.usable.pk).exists()
+
+
+@pytest.mark.django_db
+def test_changing_a_value_needs_edit_on_that_secret(support_client, support_role, acme, secrets):
+    editable = ITEM_FACTORIES["secret"](acme, "Refunds key")
+    give_rule(support_role, editable, READ | UPDATE)
+    old_values = (secrets.view_only.value, editable.value)
+
+    def change_value(secret_id):
+        return support_client.put(
+            f"{SECRETS_URL}{secret_id}/value/", {"value": "sk-new-value"}, format="json"
+        )
+
+    view_only = change_value(secrets.view_only.id)
+    hidden, missing = change_value(secrets.hidden.id), change_value(MISSING_ID)
+    with_edit = change_value(editable.id)
+
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "update")
+    assert hidden.status_code == 404, hidden.content
+    assert hidden.json() == missing.json()
+    assert with_edit.status_code == 200, with_edit.content
+    secrets.view_only.refresh_from_db()
+    editable.refresh_from_db()
+    assert secrets.view_only.value == old_values[0]
+    assert editable.value != old_values[1]
 
 
 @pytest.mark.django_db
@@ -464,14 +488,11 @@ def test_usage_names_a_hidden_flow_and_nothing_else_of_it(support_client, suppor
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(("flow_is_hidden", "shown"), [(False, 1), (True, 0)])
-def test_usage_shows_a_webhook_tunnel_only_through_a_flow_the_caller_may_view(
+def test_usage_shows_a_webhook_trigger_only_through_a_flow_the_caller_may_view(
     support_client, support_role, acme, secrets, flow_is_hidden, shown
 ):
-    # The role reads no model configurations, so only a flow's trigger node can show the tunnel.
-    trigger = WebhookTrigger.objects.create(path="orders", provider_type=ProviderType.NGROK, org=acme)
-    NgrokWebhookConfig.objects.create(
-        name="Orders tunnel", trigger=trigger, auth_token_secret=secrets.view_only
-    )
+    # The role reads no model configurations, so only a flow's trigger node can show the trigger.
+    trigger = webhook_trigger_using(acme, "orders-hook", secrets.view_only)
     flow = Graph.objects.create(name="Orders flow", org=acme)
     WebhookTriggerNode.objects.create(
         node_name="On order",
@@ -489,7 +510,7 @@ def test_usage_shows_a_webhook_tunnel_only_through_a_flow_the_caller_may_view(
 
     assert usage.status_code == 200, usage.content
     assert (usage.json()["readable_total"], usage.json()["hidden_total"]) == (shown, 1 - shown)
-    assert ("Orders tunnel" in usage.content.decode()) is bool(shown)
+    assert ("orders-hook" in usage.content.decode()) is bool(shown)
 
 
 # ---- a secret moved to another program or another destination is a new reference ----
@@ -539,13 +560,13 @@ def test_post_code_cannot_take_a_secret_the_pre_code_declares_without_use(
 
 
 @pytest.mark.django_db
-def test_the_ngrok_token_cannot_become_the_trigger_auth_secret_without_use(
+def test_another_triggers_secret_cannot_become_this_triggers_auth_secret_without_use(
     support_client, acme
 ):
-    token = secret_service.create(text="t" * 40, org=acme, name="Tunnel token")
+    token = secret_service.create(text="t" * 40, org=acme, name="Refunds webhook key")
     old_key = secret_service.create(text="k" * 40, org=acme, name="Old webhook key")
-    trigger = WebhookTrigger.objects.create(path="orders", provider_type=ProviderType.NGROK, org=acme)
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="Orders tunnel", auth_token_secret=token)
+    webhook_trigger_using(acme, "refunds", token)
+    trigger = WebhookTrigger.objects.create(path="orders", org=acme)
     auth = WebhookTriggerAuth.objects.create(
         trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=old_key
     )
@@ -560,36 +581,28 @@ def test_the_ngrok_token_cannot_become_the_trigger_auth_secret_without_use(
     assert auth.secret_id == old_key.id
 
 
-def ngrok_trigger_using(org, path, secret):
-    """An offline ngrok trigger whose tunnel token and auth secret are both `secret`."""
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org, is_enabled=False
-    )
-    NgrokWebhookConfig.objects.create(trigger=trigger, name=path, auth_token_secret=secret)
+def webhook_trigger_using(org, path, secret):
+    """An offline webhook trigger whose auth secret is `secret`."""
+    trigger = WebhookTrigger.objects.create(path=path, org=org, is_enabled=False)
     WebhookTriggerAuth.objects.create(trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=secret)
     return trigger
 
 
 def echo_with_secrets(client, trigger, secret_id):
-    """PUT the trigger back as it was read, with both secret ids set to `secret_id`."""
+    """PUT the trigger back as it was read, with its auth secret id set to `secret_id`."""
     read = client.get(f"/api/webhook-triggers/{trigger.id}/").json()
-    body = {
-        "path": read["path"],
-        "provider_type": read["provider_type"],
-        "ngrok_config": {**read["ngrok_config"], "auth_token_secret_id": secret_id},
-        "auth_secret_id": secret_id,
-    }
+    body = {"path": read["path"], "auth_secret_id": secret_id}
     return client.put(f"/api/webhook-triggers/{trigger.id}/", body, format="json")
 
 
 def stored_secrets(trigger):
     trigger.refresh_from_db()
-    return trigger.auth.secret_id, trigger.ngrok.auth_token_secret_id
+    return trigger.auth.secret_id
 
 
 @pytest.mark.django_db
 def test_a_trigger_shows_a_hidden_secret_as_no_secret_and_keeps_its_kind(support_client, acme, secrets):
-    trigger_using = lambda path, secret: ngrok_trigger_using(acme, path, secret)  # noqa: E731
+    trigger_using = lambda path, secret: webhook_trigger_using(acme, path, secret)  # noqa: E731
     hidden, shown = trigger_using("payroll", secrets.hidden), trigger_using("orders", secrets.view_only)
 
     detail = support_client.get(f"/api/webhook-triggers/{hidden.id}/")
@@ -598,58 +611,53 @@ def test_a_trigger_shows_a_hidden_secret_as_no_secret_and_keeps_its_kind(support
     assert detail.status_code == 200, detail.content
     for row in (detail.json(), listed[hidden.id]):
         assert row["auth"] == {"kind": "webhook", "secret_id": None, "secret_tail": None}
-        assert row["ngrok_config"]["auth_token_secret_id"] is None
     assert listed[shown.id]["auth"]["secret_id"] == secrets.view_only.id
     assert listed[shown.id]["auth"]["secret_tail"] == secrets.view_only.tail
-    assert listed[shown.id]["ngrok_config"]["auth_token_secret_id"] == secrets.view_only.id
 
 
 @pytest.mark.django_db
 def test_a_trigger_names_its_secrets_in_reference_names_hidden_or_viewable(support_client, acme, secrets):
-    hidden = ngrok_trigger_using(acme, "payroll", secrets.hidden)
-    shown = ngrok_trigger_using(acme, "orders", secrets.view_only)
+    hidden = webhook_trigger_using(acme, "payroll", secrets.hidden)
+    shown = webhook_trigger_using(acme, "orders", secrets.view_only)
 
     listed = {row["id"]: row for row in rows_of(support_client.get("/api/webhook-triggers/"))}
 
     hidden_row = listed[hidden.id]
     assert hidden_row["auth"] == {"kind": "webhook", "secret_id": None, "secret_tail": None}
     assert hidden_row["reference_names"] == {"auth_secret_id": secrets.hidden.name}
-    assert hidden_row["ngrok_config"]["auth_token_secret_id"] is None
-    assert hidden_row["ngrok_config"]["reference_names"] == {"auth_token_secret_id": secrets.hidden.name}
     shown_row = listed[shown.id]
     assert shown_row["auth"]["secret_id"] == secrets.view_only.id
     assert shown_row["reference_names"] == {"auth_secret_id": secrets.view_only.name}
-    assert shown_row["ngrok_config"]["reference_names"] == {"auth_token_secret_id": secrets.view_only.name}
 
 
 @pytest.mark.django_db
 def test_echoing_a_hidden_secret_as_null_keeps_it_and_replacing_it_is_refused(
     support_client, acme, secrets, redis_client_mock
 ):
-    trigger = ngrok_trigger_using(acme, "payroll", secrets.hidden)
+    trigger = webhook_trigger_using(acme, "payroll", secrets.hidden)
 
     echoed = echo_with_secrets(support_client, trigger, None)
     kept = stored_secrets(trigger)
     replaced = echo_with_secrets(support_client, trigger, secrets.usable.id)
 
     assert echoed.status_code == 200, echoed.content
-    assert kept == (secrets.hidden.id, secrets.hidden.id)
+    assert kept == secrets.hidden.id
     assert replaced.status_code == 403, replaced.content
     # Named, as a reference to a hidden item is, without its id.
     assert {"entity_type": "secret", "id": None, "name": "Payroll key", "action": "read"} in (
         replaced.json()["denied_entities"]
     )
-    assert stored_secrets(trigger) == (secrets.hidden.id, secrets.hidden.id)
+    assert stored_secrets(trigger) == secrets.hidden.id
 
 
 @pytest.mark.django_db
 def test_a_caller_who_views_the_secret_can_still_clear_it(support_client, acme, secrets, redis_client_mock):
-    trigger = ngrok_trigger_using(acme, "orders", secrets.view_only)
+    trigger = webhook_trigger_using(acme, "orders", secrets.view_only)
 
     cleared = echo_with_secrets(support_client, trigger, None)
 
     assert cleared.status_code == 200, cleared.content
-    assert stored_secrets(trigger) == (None, None)
+    assert stored_secrets(trigger) is None
 
 
 def python_tool_reading(org, *secrets):

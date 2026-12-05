@@ -83,6 +83,7 @@ from tests.entity_permission_fixtures import (
     store,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.knowledge_content import InMemoryKnowledgeBucket
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
 pytestmark = pytest.mark.django_db
@@ -728,6 +729,9 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     ),
     "document-detail": _detail("knowledge_source", names=_stock("document")),
     "document-preview": _detail("knowledge_source", names=_stock("document")),
+    "document-content": _detail(
+        "knowledge_source", names=_stock("document"), bodies={"put": {}}
+    ),
     "document-list": _listing("knowledge_source", filter_by="collection_id"),
     "document-download": _listing(
         "knowledge_source", names=_stock("document"), filter_by="document_ids"
@@ -828,6 +832,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "secret-restore": _detail("secret", binned=True),
     "secret-role-access": _detail("secret"),
     "secret-usage": _detail("secret"),
+    "secret-value": _detail("secret", bodies={"put": {}}),
     "secret-bulk-restore": _body("secret", _ids, binned=True),
     # ---- files and folders ----
     "storage-info": _body("file", lambda path: {"path": path}, names=_file),
@@ -910,7 +915,8 @@ ALLOW_LISTED: dict[str, str] = {
         "storage_tests/test_entity_permissions_files.py"
     ),
     **dict.fromkeys(
-        ["key-value-runtime-read", "key-value-runtime-write", "key-value-runtime-delete"],
+        ["key-value-runtime-read", "key-value-runtime-write", "key-value-runtime-delete",
+         "subflow-dispatch"],
         "the system API key of the crew service only; no role, so no item is hidden from it",
     ),
     "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
@@ -1037,6 +1043,8 @@ if settings.PLUGINS_ENABLED:
 
 # ---- the stored world, built once for the module ----
 
+_KNOWLEDGE_BUCKET = "tables.services.knowledge_services.document_content_storage.knowledge_bucket"
+
 
 def _bin(kind, item):
     if kind == "file":
@@ -1049,8 +1057,17 @@ def _bin(kind, item):
 @pytest.fixture(scope="module")
 def world(django_db_setup, django_db_blocker):
     """The organization, the role "Support" and its client, and a visible and a hidden
-    item of each kind, live and in the recycle bin; rolled back after the module."""
-    with django_db_blocker.unblock(), transaction.atomic():
+    item of each kind, live and in the recycle bin; rolled back after the module.
+
+    The stored documents' files go to an in-memory bucket kept for the module: the
+    per-test bucket of the root conftest does not exist yet while the world is built.
+    """
+    documents_bucket = InMemoryKnowledgeBucket()
+    with (
+        django_db_blocker.unblock(),
+        transaction.atomic(),
+        patch(_KNOWLEDGE_BUCKET, return_value=documents_bucket),
+    ):
         org = Organization.objects.create(name="Acme-hidden-sweep")
         role = make_role(org, "Support", **{rt.value: EVERY_ACTION for rt in ResourceType})
         user = get_user_model().objects.create_user(
@@ -1102,7 +1119,7 @@ def world(django_db_setup, django_db_blocker):
         client.raise_request_exception = False
         yield SimpleNamespace(
             org=org, role=role, user=user, membership=membership, roots=roots, binned=binned,
-            stocks=stocks, client=client,
+            stocks=stocks, client=client, documents_bucket=documents_bucket,
         )  # fmt: skip
         transaction.set_rollback(True)
 
@@ -1111,14 +1128,19 @@ _LIVE_PATHS = ("open/", "open/report.csv", "payroll/", "payroll/report.csv")
 
 
 @pytest.fixture(autouse=True)
-def storage(world):
-    """A fresh in-memory object store per test holding the live files; nothing reaches the real one."""
+def storage(world, knowledge_bucket):
+    """A fresh in-memory object store per test holding the live files; nothing reaches the real one.
+
+    Documents read their files from the world's bucket, in place of the root conftest's
+    empty one (`knowledge_bucket`, asked for so that this patch comes after it).
+    """
     backend = InMemoryStorageBackend(organization_prefix="")
     for path in _LIVE_PATHS:
         if not path.endswith("/"):
             backend.put_bytes(storage_key(world.org.id, path), f"content of {path}".encode())
     manager = StorageManager(backend)
     with (
+        patch(_KNOWLEDGE_BUCKET, return_value=world.documents_bucket),
         patch("tables.views.storage_views.get_storage_manager", return_value=manager),
         patch(
             "tables.views.knowledge_views.document_management_views.get_storage_manager",

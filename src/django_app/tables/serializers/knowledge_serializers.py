@@ -5,6 +5,7 @@ from django.db import DatabaseError
 from django.db.models import Count, Exists, F, OuterRef
 from drf_spectacular.utils import extend_schema_field
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
@@ -18,6 +19,7 @@ from tables.models.knowledge_models import (
 )
 from tables.models.knowledge_models.collection_models import clean_collection_description
 from tables.serializers.utils.bulk_ids import BulkIdListField, BulkIdListSerializer
+from tables.serializers.utils.reference_names import _shown_id
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
@@ -273,7 +275,8 @@ class ImportFromStorageResponseSerializer(serializers.Serializer):
 
 
 class SharedCollectionSerializer(serializers.Serializer):
-    collection_id = serializers.IntegerField()
+    # Null for a collection the reader cannot View; its name stays.
+    collection_id = serializers.IntegerField(allow_null=True)
     collection_name = serializers.CharField()
 
 
@@ -283,7 +286,9 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
 
     `content_hash` is the version an edit sends back, as nodes do;
     `shared_with_collections` lists the other collections whose documents use the same
-    file, so the editor can ask whether an edit reaches them.
+    file, so the editor can ask whether an edit reaches them; a collection the reader
+    cannot View is listed by name with a null id. Rendered for a person only with the
+    request in the context; without it every id is shown.
     """
 
     collection_name = serializers.CharField(
@@ -318,7 +323,7 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
             source_collection=OuterRef("pk"),
             document_content_id=document.document_content_id,
         )
-        collections = (
+        collections = list(
             SourceCollection.objects.filter(
                 Exists(live_copies), org_id=document.source_collection.org_id
             )
@@ -327,7 +332,12 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
         )
         return [
             {
-                "collection_id": collection.collection_id,
+                "collection_id": _shown_id(
+                    self,
+                    kind_for("knowledge_source"),
+                    collection.collection_id,
+                    lambda: (shared.collection_id for shared in collections),
+                ),
                 "collection_name": collection.collection_name,
             }
             for collection in collections

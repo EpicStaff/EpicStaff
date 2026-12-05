@@ -24,10 +24,7 @@ from agents.models.surface_models import (
     SurfaceNaiveSearchConfig,
 )
 from agents.services.node_surface_service import NodeSurfaceService
-from storage_credentials.services.session_credential_service import (
-    SessionStorageCredentials,
-    session_credential_service,
-)
+from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models.graph_models import AgentNode, Graph, KnowledgeNode, TaskNode
 from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
@@ -514,7 +511,7 @@ def _session_manager_reaching_subflows(mocker, org, subflow_ids) -> SessionManag
     mocker.patch.object(
         session_credential_service,
         "issue_session_accounts",
-        lambda **kwargs: SessionStorageCredentials(),
+        lambda **kwargs: {},
     )
     return session_manager
 

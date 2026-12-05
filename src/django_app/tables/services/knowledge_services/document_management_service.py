@@ -5,6 +5,11 @@ from typing import Any
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models, transaction
 from loguru import logger
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
 from rest_framework import serializers
 from src.shared.models import UserAction
 from tables.constants.knowledge_constants import (
@@ -554,6 +559,7 @@ class DocumentManagementService:
         scope: DocumentContentScope,
         expected_hash: str,
         user: object | None,
+        entity_permissions: EntityPermissionResolver,
     ) -> DocumentMetadata:
         """Replace a text document's content and outdate the RAGs that indexed it.
 
@@ -564,6 +570,10 @@ class DocumentManagementService:
         is deleted after the commit only once no document refers to it. Runs its own
         transaction and refuses to run inside another one: if the transaction fails, the
         commit included, the new file is deleted again.
+
+        Args:
+            entity_permissions: The editor's resolver; every collection whose document
+                gets the new version needs Edit, the document's own included.
 
         Returns:
             The document; unchanged when `data` equals its current content.
@@ -577,6 +587,8 @@ class DocumentManagementService:
             ContentHashConflictError: The content is no longer the version
                 `expected_hash` names.
             DocumentIndexingInProgressException: A document the edit reaches is being indexed.
+            EntityPermissionDeniedError: A collection the edit reaches lacks Edit; names
+                the ones the editor can view and counts the others.
             StorageUnavailable: Object storage could not be reached.
         """
         new_key: str | None = None
@@ -603,15 +615,20 @@ class DocumentManagementService:
                         source_collection__org_id=org_id,
                     )
                     .exclude(document_id=document.document_id)
-                    .values_list("document_id", "active", "source_collection__active")
+                    .values_list(
+                        "document_id",
+                        "active",
+                        "source_collection__active",
+                        "source_collection_id",
+                    )
                 )
                 # A copy in the recycle bin, alone or with its collection, keeps the file it
                 # was binned with, so restoring it brings back what was deleted.
-                live_copy_ids = [
-                    copy_id
-                    for copy_id, active, collection_active in copies
+                live_copies = {
+                    copy_id: collection_id
+                    for copy_id, active, collection_active, collection_id in copies
                     if active and collection_active
-                ]
+                }
                 content = (
                     DocumentContent.objects.select_for_update()
                     .filter(pk=document.document_content_id)
@@ -629,8 +646,11 @@ class DocumentManagementService:
                     return document
 
                 affected_ids = [document.document_id]
+                affected_collection_ids = {document.source_collection_id}
                 if scope == DocumentContentScope.ALL_COLLECTIONS:
-                    affected_ids += live_copy_ids
+                    affected_ids += live_copies.keys()
+                    affected_collection_ids |= set(live_copies.values())
+                _assert_may_edit_collections(entity_permissions, affected_collection_ids)
                 # In place only when every document on the content row gets the new version.
                 in_place = len(affected_ids) == len(copies) + 1
                 # Naive before graph, each in id order: two edits lock shared RAGs in one order.
@@ -819,3 +839,34 @@ class DocumentManagementService:
             mark_request_handled()
 
         return copied_documents, skipped_documents
+
+
+def _assert_may_edit_collections(
+    entity_permissions: EntityPermissionResolver, collection_ids: set[int]
+) -> None:
+    """Require Edit on every collection, all or nothing, in one query.
+
+    Unlike `EntityPermissionResolver.assert_can`, a collection the editor cannot view is
+    counted, not answered as missing: the editor reached it through the shared file of
+    a document they may edit, not by asking for it.
+    """
+    kind = kind_for("knowledge_source")
+    rows = (
+        entity_permissions.with_actions(
+            kind, SourceCollection.objects.filter(pk__in=collection_ids)
+        )
+        .order_by(kind.name_field, "pk")
+        .values_list("pk", kind.name_field, _MASK_ANNOTATION)
+    )
+    lacking = [row for row in rows if not row[2] & Permission.UPDATE]
+    if not lacking:
+        return
+    viewable = [(pk, name) for pk, name, mask in lacking if mask & Permission.READ]
+    raise EntityPermissionDeniedError(
+        denied=[
+            entry
+            for pk, name in viewable
+            for entry in _denied_entities(kind, pk, name, int(Permission.UPDATE))
+        ],
+        hidden_denied_count=len(lacking) - len(viewable),
+    )

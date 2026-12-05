@@ -219,7 +219,7 @@ def test_restoring_a_webhook_trigger_needs_run_on_every_flow_it_reconnects(
     member_of, acme, mocker
 ):
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
-    trigger = WebhookTrigger.objects.create(path="orders-hook", org=acme, provider_type=None)
+    trigger = WebhookTrigger.objects.create(path="orders-hook", org=acme)
     flows = [Graph.objects.create(name=name, org=acme) for name in ("Orders", "Payroll")]
     for flow in flows:
         WebhookTriggerNode.objects.create(

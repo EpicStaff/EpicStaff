@@ -635,7 +635,7 @@ def test_shared_webhook_edit_needs_run_on_every_flow_using_it(
     support_client, acme, flows, mocker, other_flow, expected_status, named, hidden_denied_count
 ):
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
-    trigger = WebhookTrigger.objects.create(path="shared", org=acme, provider_type=None)
+    trigger = WebhookTrigger.objects.create(path="shared", org=acme)
     _attach_to_webhook_trigger(trigger, flows.runnable)
     if other_flow is not None:
         _attach_to_webhook_trigger(trigger, getattr(flows, other_flow))
@@ -719,7 +719,7 @@ def test_restore_from_bin_of_a_flow_with_triggers_needs_run_on_it(
 
 
 @pytest.mark.django_db
-def test_moving_a_trigger_node_to_a_flow_without_run_is_403(support_client, flows):
+def test_a_trigger_node_never_moves_to_a_flow_without_run(support_client, flows):
     node = _schedule_node(flows.runnable)
 
     response = support_client.patch(
@@ -728,8 +728,9 @@ def test_moving_a_trigger_node_to_a_flow_without_run_is_403(support_client, flow
         format="json",
     )
 
-    _assert_trigger_denied(response)
-    assert response.json()["denied_entities"] == _denied_run_on(flows.editable)
+    # No node moves to another flow at all, so neither does one into a flow without Run.
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["message"] == "graph: graph cannot be changed"
     node.refresh_from_db()
     assert node.graph_id == flows.runnable.id
 
@@ -835,7 +836,7 @@ def test_flows_using_a_webhook_trigger_name_every_flow_and_hide_ids_not_viewable
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
     alpha = Graph.objects.create(name="Alpha", org=acme)
     beta = Graph.objects.create(name="Beta", org=acme)
-    trigger = WebhookTrigger.objects.create(path="listed", org=acme, provider_type=None)
+    trigger = WebhookTrigger.objects.create(path="listed", org=acme)
     _attach_to_webhook_trigger(trigger, alpha)
     _attach_to_webhook_trigger(trigger, beta)
     role = make_role(acme, "Watcher", **{FLOWS: flows_default, WEBHOOKS: int(READ)})

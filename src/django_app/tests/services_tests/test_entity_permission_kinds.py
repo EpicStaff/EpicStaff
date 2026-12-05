@@ -38,7 +38,7 @@ def test_registry_holds_the_seven_kinds():
         ("python_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
         ("mcp_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
         ("knowledge_source", ResourceType.KNOWLEDGE_SOURCES, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
-        ("secret", ResourceType.SECRETS, Permission.READ | Permission.USE | Permission.DELETE, Permission.USE, True),
+        ("secret", ResourceType.SECRETS, Permission.READ | Permission.UPDATE | Permission.USE | Permission.DELETE, Permission.USE, True),
         # A file row never holds Create; a folder row may (the drop box), through its dependencies.
         ("file", ResourceType.FILES, VIEW_EDIT_DELETE_EXPORT, Permission.READ, False),
     ],
@@ -143,7 +143,7 @@ def test_catalog_lists_entity_actions(client_as, admin_acme):
         "tools": ["read", "update", "delete", "export"],
         "knowledge_sources": ["read", "update", "delete", "export"],
         "files": ["read", "update", "delete", "export"],
-        "secrets": ["read", "delete", "use"],
+        "secrets": ["read", "update", "delete", "use"],
     }
     llm_configs = next(r for r in catalog["resource_types"] if r["code"] == "llm_configs")
     assert llm_configs["entity_actions"] == []

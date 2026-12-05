@@ -412,7 +412,8 @@ class DocumentViewSet(
         document, text = DocumentManagementService.get_document_text(
             document.document_id, org_id=self.get_active_org_id()
         )
-        return Response({**DocumentDetailSerializer(document).data, "text": text})
+        detail = DocumentDetailSerializer(document, context=self.get_serializer_context())
+        return Response({**detail.data, "text": text})
 
     @extend_schema(**DOCUMENTS_CONTENT_PUT)
     @content.mapping.put
@@ -428,8 +429,11 @@ class DocumentViewSet(
             scope=serializer.validated_data["scope"],
             expected_hash=serializer.validated_data["content_hash"],
             user=request.user,
+            entity_permissions=self.get_entity_permission_resolver(),
         )
-        return Response(DocumentDetailSerializer(updated).data)
+        return Response(
+            DocumentDetailSerializer(updated, context=self.get_serializer_context()).data
+        )
 
     @extend_schema(**DOCUMENTS_DESTROY_DELETE)
     def destroy(self, request, *args, **kwargs):

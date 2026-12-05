@@ -8,6 +8,7 @@ chunk of that document, and a graph RAG. Documents, RAGs, configurations, chunks
 indexing follow their collection: reading needs View on it, every change Edit.
 """
 
+import hashlib
 import re
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -110,6 +111,8 @@ ROUTES = {
     ),
     "document": lambda i: ("get", f"/api/documents/{i.document}/", None),
     "document preview": lambda i: ("get", f"/api/documents/{i.document}/preview/", None),
+    "document content": lambda i: ("get", f"/api/documents/{i.document}/content/", None),
+    "document content edit": lambda i: ("put", f"/api/documents/{i.document}/content/", {}),
     "document delete": lambda i: ("delete", f"/api/documents/{i.document}/", None),
     "naive rag of collection": lambda i: (
         "get", f"/api/naive-rag/collections/{i.collection}/naive-rag/", None
@@ -222,6 +225,7 @@ def test_rag_api_view_answers_403_for_every_id_without_the_type_permission(
     [
         *((route, "update") for route in [
             "collection rename", "upload", "import from storage", "document delete",
+            "document content edit",
             "naive rag configure", "naive rag delete", "naive rag initialize",
             "document config update", "document configs bulk delete", "graph rag index config",
             "graph rag initialize",
@@ -254,7 +258,7 @@ def test_rag_api_view_that_changes_needs_edit_on_the_collection(support_client, 
     [
         *((ROUTES, route) for route in [
             "collection", "available rags", "collection documents", "document",
-            "document preview", "naive rag of collection", "naive rag", "document configs",
+            "document preview", "document content", "naive rag of collection", "naive rag", "document configs",
             "document config", "graph rag of collection", "graph rag", "graph rag documents",
         ]),
         *((RAG_API_VIEWS, view) for view in ["chunk preview", "chunk search", "chunks by ids"]),
@@ -460,6 +464,109 @@ def test_document_copy_needs_view_on_the_source_and_edit_on_the_target(
     # Copying a document into its own collection is skipped, not refused.
     assert allowed.status_code == 201, allowed.content
     assert DocumentMetadata.objects.filter(source_collection=editable.collection).count() == 2
+
+
+# ---- editing the text of a document whose file other collections share ----
+
+
+def shared_copy(document, collection):
+    """A document of `collection` using the same stored file as `document`."""
+    return DocumentMetadata.objects.create(
+        source_collection=collection,
+        document_content=document.document_content,
+        file_name=document.file_name,
+        file_type=document.file_type,
+        file_size=document.file_size,
+    )
+
+
+def edit_text(client, document, scope):
+    return client.put(
+        f"/api/documents/{document.pk}/content/",
+        {
+            "file": SimpleUploadedFile(document.file_name, b"new text", content_type="text/plain"),
+            "content_hash": document.document_content.content_hash,
+            "scope": scope,
+        },
+        format="multipart",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("copy_in", "named", "hidden_count"),
+    [("view_only", True, 0), ("hidden", False, 1)],
+)
+def test_editing_a_shared_file_everywhere_needs_edit_on_every_collection_it_reaches(
+    support_client, knowledge, copy_in, named, hidden_count
+):
+    document = knowledge.editable.document
+    reached = getattr(knowledge, copy_in).collection
+    copy = shared_copy(document, reached)
+    old_content_id = document.document_content_id
+
+    response = edit_text(support_client, document, "all_collections")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "entity_permission_denied"
+    assert response.json()["denied_entities"] == (denied(reached, "update") if named else [])
+    assert response.json()["hidden_denied_count"] == hidden_count
+    assert "Payroll records" not in response.content.decode()
+    document.refresh_from_db()
+    copy.refresh_from_db()
+    assert document.document_content_id == copy.document_content_id == old_content_id
+    assert document.document_content.content_hash == copy.document_content.content_hash
+
+
+@pytest.mark.django_db
+def test_editing_only_this_collection_asks_nothing_of_the_collections_sharing_the_file(
+    support_client, knowledge
+):
+    document = knowledge.editable.document
+    copy = shared_copy(document, knowledge.hidden.collection)
+
+    response = edit_text(support_client, document, "this_collection")
+
+    assert response.status_code == 200, response.content
+    document.refresh_from_db()
+    copy.refresh_from_db()
+    assert document.document_content.content_hash == hashlib.sha256(b"new text").hexdigest()
+    assert copy.document_content.content_hash != document.document_content.content_hash
+
+
+@pytest.mark.django_db
+def test_editing_a_shared_file_everywhere_passes_with_edit_on_every_collection_it_reaches(
+    support_client, support_role, acme, knowledge
+):
+    document = knowledge.editable.document
+    archive = stocked(acme, "Refund archive").collection
+    give_rule(support_role, archive, READ | UPDATE)
+    copy = shared_copy(document, archive)
+
+    response = edit_text(support_client, document, "all_collections")
+
+    assert response.status_code == 200, response.content
+    copy.refresh_from_db()
+    assert copy.document_content.content_hash == hashlib.sha256(b"new text").hexdigest()
+
+
+@pytest.mark.django_db
+def test_shared_collections_show_a_hidden_one_by_name_without_its_id(support_client, knowledge):
+    document = knowledge.editable.document
+    shared_copy(document, knowledge.view_only.collection)
+    shared_copy(document, knowledge.hidden.collection)
+
+    detail = support_client.get(f"/api/documents/{document.pk}/")
+    for_editing = support_client.get(f"/api/documents/{document.pk}/content/")
+
+    expected = [
+        {"collection_id": knowledge.view_only.collection.pk, "collection_name": "Order manuals"},
+        {"collection_id": None, "collection_name": "Payroll records"},
+    ]
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["shared_with_collections"] == expected
+    assert for_editing.status_code == 200, for_editing.content
+    assert for_editing.json()["shared_with_collections"] == expected
 
 
 # ---- import from storage ----

@@ -1,3 +1,4 @@
+from rbac.access.entity_permissions.registry import kind_for
 from rest_framework import serializers
 from tables.models.graph_models import Graph
 from tables.models.session_models import (
@@ -8,6 +9,7 @@ from tables.models.session_models import (
     TaskSessionMessage,
     UserSessionMessage,
 )
+from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
 
 
 class UserSessionMessageSerializer(serializers.ModelSerializer):
@@ -36,8 +38,10 @@ class SessionTriggerSerializer(serializers.ModelSerializer):
     The `triggered_by_session_graph_*` fields name the flow of the session that started
     this one (a parent flow or a dispatching flow). They are null when there is no such
     session, its flow is in the recycle bin (its sessions answer like missing ones), or
-    its flow belongs to another organization than this session's. Callers serializing a
-    list select `trigger__triggered_by_session__graph` and `graph` to avoid a query per row.
+    its flow belongs to another organization than this session's. The id is also null
+    when the reader cannot View that flow; its name stays, as a reference's does. Callers
+    serializing a list select `trigger__triggered_by_session__graph` and `graph` to avoid a
+    query per row; the flows of every rendered trigger are judged in one query.
     """
 
     trigger_id = serializers.IntegerField(read_only=True, allow_null=True)
@@ -57,7 +61,18 @@ class SessionTriggerSerializer(serializers.ModelSerializer):
 
     def get_triggered_by_session_graph_id(self, trigger: SessionTrigger) -> int | None:
         graph = self._triggered_by_session_graph(trigger)
-        return graph.id if graph is not None else None
+        if graph is None:
+            return None
+        return _shown_id(
+            self,
+            kind_for("flow"),
+            graph.id,
+            lambda: (
+                rendered_graph.id
+                for rendered in _rendered_objects(self) or []
+                if (rendered_graph := self._triggered_by_session_graph(rendered)) is not None
+            ),
+        )
 
     def get_triggered_by_session_graph_name(self, trigger: SessionTrigger) -> str | None:
         graph = self._triggered_by_session_graph(trigger)

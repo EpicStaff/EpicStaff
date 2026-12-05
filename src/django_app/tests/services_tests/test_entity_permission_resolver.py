@@ -137,19 +137,19 @@ def test_every_flat_kind_resolves_its_own_rule_and_names_the_item(acme, kind):
 
 @pytest.mark.django_db
 def test_stale_bit_never_grants_an_action_the_kind_does_not_have(acme):
-    """Edit is no action of a secret: neither a rule nor the Default Actions give it."""
-    role = make_custom_role(acme, "Support", {ResourceType.SECRETS: READ | UPDATE})
+    """Export is no action of a secret: neither a rule nor the Default Actions give it."""
+    role = make_custom_role(acme, "Support", {ResourceType.SECRETS: READ | EXPORT})
     by_default = Secret.objects.create(name="BY_DEFAULT", value="ciphertext", org=acme)
     by_rule = Secret.objects.create(name="BY_RULE", value="ciphertext", org=acme)
     RoleSecretEntityPermission.objects.create(
-        role=role, secret=by_rule, permissions=READ | UPDATE | USE
+        role=role, secret=by_rule, permissions=READ | EXPORT | USE
     )
     resolver = resolver_of(role, acme)
 
     assert resolver.mask_of(SECRET, by_default) == READ
     assert resolver.mask_of(SECRET, by_rule) == READ | USE
-    assert resolver.can(SECRET, by_rule, UPDATE) is False
-    assert list(resolver.accessible(SECRET, UPDATE)) == []
+    assert resolver.can(SECRET, by_rule, EXPORT) is False
+    assert list(resolver.accessible(SECRET, EXPORT)) == []
 
 
 @pytest.mark.django_db
@@ -501,12 +501,12 @@ def test_assert_can_names_only_actions_a_rule_on_the_item_may_hold(
 
 @pytest.mark.django_db
 def test_assert_can_refuses_an_action_the_kind_does_not_have(acme):
-    """Edit is no action of a secret and has no code to report: still a refusal."""
-    role = make_custom_role(acme, "Support", {ResourceType.SECRETS: READ | UPDATE})
+    """Export is no action of a secret and has no code to report: still a refusal."""
+    role = make_custom_role(acme, "Support", {ResourceType.SECRETS: READ | EXPORT})
     secret = Secret.objects.create(name="ACME_KEY", value="ciphertext", org=acme)
 
     with pytest.raises(EntityPermissionDeniedError) as error:
-        resolver_of(role, acme).assert_can(SECRET, [secret.id], UPDATE, not_found=NotFound())
+        resolver_of(role, acme).assert_can(SECRET, [secret.id], EXPORT, not_found=NotFound())
 
     assert str(error.value.detail) == "You do not have permission to perform this action."
     response = custom_exception_handler(error.value, {})
@@ -679,7 +679,7 @@ def test_denial_says_which_items_and_which_action(denied, hidden_denied_count, e
     [
         (FLOW, EVERY_BIT, ["read", "update", "delete", "export", "use"]),
         (FLOW, CREATE | USE | READ, ["read", "use"]),
-        (SECRET, EVERY_BIT, ["read", "delete", "use"]),
+        (SECRET, EVERY_BIT, ["read", "update", "delete", "use"]),
         (PYTHON_TOOL, READ | USE, ["read"]),
         (FLOW, 0, []),
     ],

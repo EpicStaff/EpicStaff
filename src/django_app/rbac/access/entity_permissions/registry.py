@@ -89,7 +89,8 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         model_label="tables.Secret",
         rule_model_label="rbac.RoleSecretEntityPermission",
         link_field="secret",
-        entity_actions=Permission.READ | Permission.USE | Permission.DELETE,
+        # Edit changes the value in place; the name never changes.
+        entity_actions=Permission.READ | Permission.UPDATE | Permission.USE | Permission.DELETE,
         reference_action=Permission.USE,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
         supports_auto_grant=True,

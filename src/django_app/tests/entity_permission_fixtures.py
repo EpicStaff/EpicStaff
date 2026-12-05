@@ -20,7 +20,6 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
 from tables.services.storage_service.access import StorageAccess
 from tables.models import (
-    DocumentContent,
     DocumentMetadata,
     Graph,
     McpTool,
@@ -61,6 +60,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
+from tests.knowledge_content import stored_document_content
 
 # Only these reach a module that star-imports this one.
 __all__ = [
@@ -166,7 +166,7 @@ def stocked(org, name):
     collection = SourceCollection.objects.create(collection_name=name, org=org)
     document = DocumentMetadata.objects.create(
         source_collection=collection,
-        document_content=DocumentContent.objects.create(content=f"{name} text".encode()),
+        document_content=stored_document_content(f"{name} text".encode(), org_id=org.id),
         file_name=f"{name}.txt",
         file_type="txt",
         file_size=12,
