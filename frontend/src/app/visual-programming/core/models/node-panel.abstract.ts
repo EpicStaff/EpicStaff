@@ -9,6 +9,7 @@ import {
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../../services/flow-readonly.service';
 import { NodeSaveErrorsStore } from '../../services/node-save-errors.store';
+import { withCurrentReferenceNames } from '../helpers/hidden-reference.util';
 import { NodeModel } from './node.model';
 
 /** The backend's `node_name` column length. */
@@ -57,7 +58,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (!this.form) return false;
         if (this.hasUnsavedEditsOutsideNode()) return true;
         try {
-            return JSON.stringify(this.createUpdatedNode()) !== this.initialNodeSnapshot;
+            return JSON.stringify(this.updatedNode()) !== this.initialNodeSnapshot;
         } catch {
             return false;
         }
@@ -77,7 +78,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
             this.form = this.initializeForm();
             this.lastInitializedNodeId = node.id;
 
-            this.initialNodeSnapshot = JSON.stringify(this.createUpdatedNode());
+            this.initialNodeSnapshot = JSON.stringify(this.updatedNode());
 
             if (this.isReadOnly()) {
                 this.form.disable({ emitEvent: false });
@@ -101,7 +102,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (this.form && this.form.invalid) {
             return this.saveWhenFormInvalid();
         }
-        const updatedNode = this.createUpdatedNode();
+        const updatedNode = this.updatedNode();
         this.initialNodeSnapshot = JSON.stringify(updatedNode);
         this.dirtyCheckTick.update((v) => v + 1);
         this.afterNodeSaved();
@@ -117,7 +118,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (!this.form) return null;
         if (this.form.invalid) return null;
         try {
-            const updatedNode = this.createUpdatedNode();
+            const updatedNode = this.updatedNode();
             this.initialNodeSnapshot = JSON.stringify(updatedNode);
             this.dirtyCheckTick.update((v) => v + 1);
             this.afterNodeSaved();
@@ -142,7 +143,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         this.form.markAllAsTouched();
         this.notifyExternalChange();
         try {
-            return this.createUpdatedNode();
+            return this.updatedNode();
         } catch {
             return null;
         }
@@ -154,7 +155,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
 
     protected resetBaseline(): void {
         if (!this.form) return;
-        this.initialNodeSnapshot = JSON.stringify(this.createUpdatedNode());
+        this.initialNodeSnapshot = JSON.stringify(this.updatedNode());
         this.dirtyCheckTick.update((v) => v + 1);
     }
 
@@ -223,6 +224,11 @@ export abstract class BaseSidePanel<T extends NodeModel> {
 
     protected shouldReinitializeForm(node: T): boolean {
         return this.lastInitializedNodeId !== node.id;
+    }
+
+    /** The node as the panel would save it, its `referenceNames` only for the references it still holds. */
+    private updatedNode(): T {
+        return withCurrentReferenceNames(this.node(), this.createUpdatedNode());
     }
 
     protected abstract initializeForm(): FormGroup;

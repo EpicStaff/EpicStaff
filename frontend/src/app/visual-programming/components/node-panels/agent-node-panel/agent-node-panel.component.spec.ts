@@ -236,6 +236,18 @@ describe('AgentNodePanelComponent with an agent the user cannot see', () => {
         expect(fixture.componentInstance.onSave()!.data.agent_definition).toBe(9);
     });
 
+    it('keeps the name of the hidden agent only for that agent: a node re-pointed to another agent no longer names it', () => {
+        // The loaded lists of the canvas may predate the picked agent; a name left on the node would make it read as
+        // the hidden agent's, locking a node the user may copy and move.
+        const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, [...VISIBLE_AGENTS, { id: 10, name: 'Made just now' }]);
+        const panel = fixture.componentInstance;
+
+        expect(panel.onSave()!.referenceNames).toEqual({ agent_definition: 'Payroll agent' });
+        panel.onAgentSelectionChange([10]);
+
+        expect(panel.onSave()!.referenceNames).toEqual({});
+    });
+
     it('replaces it with a picked agent, after which it is no longer offered', () => {
         const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, VISIBLE_AGENTS);
         const panel = fixture.componentInstance;
