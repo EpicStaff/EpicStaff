@@ -22,9 +22,13 @@ export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
 /** Why nodes holding a reference to an item the user can't see were left out of a copy or a move. */
 export const HIDDEN_REFERENCES_MESSAGE = "Nodes that reference items you can't see can't be copied or moved.";
 
+/** Why nodes holding rows of files the user can't see were not moved: a copy drops the rows, a move can't. */
+export const HIDDEN_FILE_ROWS_MOVE_MESSAGE = "Nodes with access to files you can't see can't be moved.";
+
 /**
  * Says that `count` nodes were left where they are by a copy or a move into a flow (paste, extract to subflow,
- * unpack), and why: `reason` is `SECRET_CODE_COPY_NEEDS_USE_MESSAGE` or `HIDDEN_REFERENCES_MESSAGE`. `notDone` says
+ * unpack), and why: `reason` is `SECRET_CODE_COPY_NEEDS_USE_MESSAGE`, `HIDDEN_REFERENCES_MESSAGE` or
+ * `HIDDEN_FILE_ROWS_MOVE_MESSAGE`. `notDone` says
  * what did not happen to them ("pasted").
  */
 export function nodesLeftMessage(count: number, notDone: string, reason: string): string {
@@ -104,26 +108,34 @@ export class FlowReadOnlyService {
 
     /**
      * Whether the node references an item the user can't see, which a new node can't be given (the backend refuses
-     * it on create): an agent, subflow or knowledge collection outside the lists they see (an inline surface's
-     * collections too), or a Telegram bot key secret they can't see. Its file rows are judged apart
-     * (`hasHiddenStorageAccessRows`): a copy drops them, a move can't.
+     * it on create): an agent, subflow or knowledge collection the node's `reference_names` names (an inline surface's
+     * collections by their row's) while the loaded list lacks it, or a Telegram bot key secret they can't see.
+     * A reference made in this session carries no name, so it never counts: the list may predate the item. While a list
+     * is not loaded nothing counts either; the backend still refuses a hidden reference on save. Its file rows are
+     * judged apart (`hasHiddenStorageAccessRows`): a copy drops them, a move can't.
      */
     public holdsHiddenReference(node: NodeModel): boolean {
-        const hidden = this.visibleReferences;
+        const isHiddenNamed = (
+            kind: 'agent' | 'flow' | 'collection',
+            id: number | null | undefined,
+            name: string | null | undefined
+        ): boolean => !!name && id != null && this.visibleReferences.isHidden(kind, id);
         switch (node.type) {
             case NodeType.AGENT:
             case NodeType.TASK:
                 return (
-                    (node.data.agent_definition !== null && hidden.isHidden('agent', node.data.agent_definition)) ||
+                    isHiddenNamed('agent', node.data.agent_definition, node.referenceNames?.['agent_definition']) ||
                     (node.data.inline_surface?.knowledge ?? []).some((item) =>
-                        hidden.isHidden('collection', item.collection)
+                        isHiddenNamed('collection', item.collection, item.reference_names?.collection)
                     )
                 );
             case NodeType.SUBGRAPH:
-                return !node.isBlocked && node.data.id != null && hidden.isHidden('flow', node.data.id);
+                return !node.isBlocked && isHiddenNamed('flow', node.data.id, node.referenceNames?.['subgraph']);
             case NodeType.KNOWLEDGE_RETRIEVER:
-                return (
-                    node.data.source_collection != null && hidden.isHidden('collection', node.data.source_collection)
+                return isHiddenNamed(
+                    'collection',
+                    node.data.source_collection,
+                    node.referenceNames?.['source_collection']
                 );
             case NodeType.TELEGRAM_TRIGGER:
                 // A hidden key reads as null and is named in `reference_names`; a new node would get no key at all.
@@ -146,19 +158,22 @@ export class FlowReadOnlyService {
     }
 
     /**
-     * Why `nodes`, all move-locked (`isNodeMoveLocked`), were not moved (`notDone`): those whose code reads secrets
-     * the user can't use, then the others, which reference items the user can't see.
+     * Why `nodes`, all move-locked (`isNodeMoveLocked`), were not moved (`notDone`), each under its first reason:
+     * code reading secrets the user can't use, a reference to an item they can't see, then rows of files they can't
+     * see (which a copy would drop, so only the move is refused).
      */
     public moveLockedMessage(nodes: readonly NodeModel[], notDone: string): string {
-        const secretCodeCount = nodes.filter((node) => this.isNodeCodeSecretLocked(node)).length;
-        const hiddenReferenceCount = nodes.length - secretCodeCount;
-        return [
-            secretCodeCount > 0 ? nodesLeftMessage(secretCodeCount, notDone, SECRET_CODE_COPY_NEEDS_USE_MESSAGE) : null,
-            hiddenReferenceCount > 0
-                ? nodesLeftMessage(hiddenReferenceCount, notDone, HIDDEN_REFERENCES_MESSAGE)
-                : null,
-        ]
-            .filter(Boolean)
+        const reasonOf = (node: NodeModel): string =>
+            this.isNodeCodeSecretLocked(node)
+                ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE
+                : this.holdsHiddenReference(node)
+                  ? HIDDEN_REFERENCES_MESSAGE
+                  : HIDDEN_FILE_ROWS_MOVE_MESSAGE;
+        const reasons = nodes.map(reasonOf);
+        return [SECRET_CODE_COPY_NEEDS_USE_MESSAGE, HIDDEN_REFERENCES_MESSAGE, HIDDEN_FILE_ROWS_MOVE_MESSAGE]
+            .map((reason) => ({ reason, count: reasons.filter((nodeReason) => nodeReason === reason).length }))
+            .filter(({ count }) => count > 0)
+            .map(({ reason, count }) => nodesLeftMessage(count, notDone, reason))
             .join(' ');
     }
 

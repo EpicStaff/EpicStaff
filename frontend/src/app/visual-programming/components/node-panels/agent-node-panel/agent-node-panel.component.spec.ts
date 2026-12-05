@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
 import { HasPermissionDirective } from '@shared/directives';
 import { NodeType } from '@shared/models';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { AgentDefinition } from '../../../../features/agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
@@ -61,11 +61,16 @@ function agentNode(id: string, tempIdPrefix = ''): AgentNodeModel {
 
 function createCollapsedPanel(
     node: AgentNodeModel = agentNode('node-1'),
-    agents: Partial<AgentDefinition>[] = []
+    agents: Partial<AgentDefinition>[] | Error = []
 ): ComponentFixture<AgentNodePanelComponent> {
     TestBed.configureTestingModule({
         providers: [
-            { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of(agents) } },
+            {
+                provide: AgentDefinitionsApiService,
+                useValue: {
+                    getAgentDefinitions: () => (agents instanceof Error ? throwError(() => agents) : of(agents)),
+                },
+            },
             { provide: SurfacesApiService, useValue: { getSurfaces: () => of([]) } },
             {
                 provide: SidePanelService,
@@ -220,6 +225,14 @@ describe('AgentNodePanelComponent with an agent the user cannot see', () => {
     it('saves the hidden agent unchanged', () => {
         const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, VISIBLE_AGENTS);
 
+        expect(fixture.componentInstance.onSave()!.data.agent_definition).toBe(9);
+    });
+
+    it('shows no lock when the agents failed to load: the agent may well be one the user can see', () => {
+        const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, new Error('agents failed to load'));
+
+        expect(agentTrigger(fixture).lock).toBeNull();
+        expect(fixture.componentInstance.agentItems()).toEqual([]);
         expect(fixture.componentInstance.onSave()!.data.agent_definition).toBe(9);
     });
 

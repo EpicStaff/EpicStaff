@@ -285,8 +285,9 @@ export function fieldGroupChange(
  * among the options the panel already loaded, else as `<kind> #<id>`, the words of the missing-reference notes.
  * `canvasReference` is the reference the canvas node holds in the field, with the name its `reference_names` gives:
  * when the lists lack that id, a name means the user can't see the entity (`<name> (No access)`), none that it no
- * longer exists (`<kind> #<id> (Deleted)`). The version side carries no names, so an id only it holds stays
- * `<kind> #<id>`: the preview counts a hidden entity as missing.
+ * longer exists (`<kind> #<id> (Deleted)`). It must return `null` until the lists `nameOf` reads have loaded:
+ * a list that is loading or failed to load proves nothing. The version side carries no names, so an id only it holds
+ * stays `<kind> #<id>`: the preview counts a hidden entity as missing.
  */
 export function linkedEntityFormat(
     kind: string,

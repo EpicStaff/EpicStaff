@@ -1,5 +1,6 @@
 import { inject, Injectable, Injector, signal, WritableSignal } from '@angular/core';
-import { catchError, Observable, of } from 'rxjs';
+import { StorageService } from '@shared/services';
+import { catchError, Observable, of, Subscription } from 'rxjs';
 
 import { AgentDefinitionsApiService } from '../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowsApiService } from '../../features/flows/services/flows-api.service';
@@ -12,12 +13,12 @@ type VisibleReferenceKind = 'agent' | 'flow' | 'collection';
  * The agents, flows and knowledge collections the user can see, by id. A node referencing an item outside them
  * references one the user can't see: a new node (a paste, a move into another flow) can't be given it.
  * The canvas loads them, as it loads the secrets. A kind not loaded (yet, or after a failed load) judges nothing
- * hidden: the backend still refuses such a reference on save.
+ * hidden: the backend still refuses such a reference on save. Cleared on logout (`APP_STORAGE`).
  */
 // ponytail: loaded once per canvas; an item made visible meanwhile in another tab counts as hidden until the next
 // canvas opens. Reload at the gesture if that matters.
 @Injectable({ providedIn: 'root' })
-export class VisibleReferencesStore {
+export class VisibleReferencesStore implements StorageService {
     // Resolved on load only: everything that asks `isHidden` (the read-only service, so every node panel) would
     // otherwise need the HTTP stack of three features.
     private readonly injector = inject(Injector);
@@ -28,7 +29,11 @@ export class VisibleReferencesStore {
         collection: signal(null),
     };
 
+    private loading = new Subscription();
+
+    /** Forgets the lists, then reads them again; an answer to an earlier load is dropped. */
     public load(): void {
+        this.clear();
         const api = <T>(token: new (...args: never[]) => T): T => this.injector.get(token);
         this.loadIds('agent', api(AgentDefinitionsApiService).getAgentDefinitions(), (agent) => agent.id);
         this.loadIds('flow', api(FlowsApiService).getGraphsLight(), (flow) => flow.id);
@@ -39,6 +44,12 @@ export class VisibleReferencesStore {
         );
     }
 
+    public clear(): void {
+        this.loading.unsubscribe();
+        this.loading = new Subscription();
+        Object.values(this.visibleIds).forEach((ids) => ids.set(null));
+    }
+
     /** Whether the user can't see this item: its kind is loaded and lacks it. */
     public isHidden(kind: VisibleReferenceKind, id: number): boolean {
         const ids = this.visibleIds[kind]();
@@ -46,8 +57,10 @@ export class VisibleReferencesStore {
     }
 
     private loadIds<T>(kind: VisibleReferenceKind, items$: Observable<T[]>, idOf: (item: T) => number): void {
-        items$
-            .pipe(catchError(() => of(null)))
-            .subscribe((items) => this.visibleIds[kind].set(items ? new Set(items.map(idOf)) : null));
+        this.loading.add(
+            items$
+                .pipe(catchError(() => of(null)))
+                .subscribe((items) => this.visibleIds[kind].set(items ? new Set(items.map(idOf)) : null))
+        );
     }
 }

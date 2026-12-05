@@ -164,7 +164,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
         (id) => this.collections().find((collection) => collection.collection_id === id)?.collection_name,
         () => {
             const canvasNode = this.panelDiff()?.currentNode;
-            return canvasNode?.type === NodeType.KNOWLEDGE_RETRIEVER
+            return canvasNode?.type === NodeType.KNOWLEDGE_RETRIEVER && this.collectionsLoaded()
                 ? { id: canvasNode.data.source_collection, name: canvasNode.referenceNames?.['source_collection'] }
                 : null;
         }

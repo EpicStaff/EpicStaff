@@ -327,7 +327,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name,
         () => {
             const canvasNode = this.panelDiff()?.currentNode;
-            return canvasNode?.type === NodeType.AGENT
+            return canvasNode?.type === NodeType.AGENT && this.agentDefinitionsLoaded()
                 ? { id: canvasNode.data.agent_definition, name: canvasNode.referenceNames?.['agent_definition'] }
                 : null;
         }
@@ -353,10 +353,12 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         this.agentDefinitionsApi
             .getAgentDefinitions()
             .pipe(
-                catchError(() => of([])),
+                // A failed load leaves the list unloaded: the saved agent is kept but not judged hidden.
+                catchError(() => of(null)),
                 takeUntilDestroyed()
             )
             .subscribe((defs) => {
+                if (!defs) return;
                 this.agentDefinitions.set(defs);
                 this.agentDefinitionsLoaded.set(true);
             });

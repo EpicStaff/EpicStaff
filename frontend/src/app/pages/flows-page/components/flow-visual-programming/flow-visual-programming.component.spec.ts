@@ -2919,7 +2919,14 @@ describe('FlowVisualProgrammingComponent', () => {
             it('refuses a subflow with a node whose agent the user cannot see, and changes nothing', () => {
                 const subflowWithHiddenAgent = graphDto({
                     ...subflowWithoutTriggers,
-                    agent_node_list: [{ ...liveAgent, graph: SUBFLOW_ID, agent_definition: 9 }],
+                    agent_node_list: [
+                        {
+                            ...liveAgent,
+                            graph: SUBFLOW_ID,
+                            agent_definition: 9,
+                            reference_names: { agent_definition: 'Payroll' },
+                        },
+                    ],
                 });
                 // The agents the canvas loaded: agent 9 is not among them.
                 vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(

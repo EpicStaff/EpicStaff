@@ -60,3 +60,38 @@ describe('AgentDefinitionsApiService.copy', () => {
         http.verify();
     });
 });
+
+describe('AgentDefinitionsApiService.getAgentDefinitions', () => {
+    it('reads every page: an organization may hold more agents than one page carries', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+            ],
+        });
+        const http = TestBed.inject(HttpTestingController);
+        let agentIds: number[] = [];
+
+        TestBed.inject(AgentDefinitionsApiService)
+            .getAgentDefinitions()
+            .subscribe((agents) => (agentIds = agents.map((agent) => agent.id)));
+
+        http.expectOne('/api/agent-definitions/?limit=1000&offset=0').flush({
+            count: 1001,
+            next: '/api/agent-definitions/?limit=1000&offset=1000',
+            previous: null,
+            results: Array.from({ length: 1000 }, (_, index) => ({ ...SOURCE, id: index + 1 })),
+        });
+        http.expectOne('/api/agent-definitions/?limit=1000&offset=1000').flush({
+            count: 1001,
+            next: null,
+            previous: '/api/agent-definitions/?limit=1000&offset=0',
+            results: [{ ...SOURCE, id: 1001 }],
+        });
+
+        expect(agentIds.length).toBe(1001);
+        expect(agentIds.at(-1)).toBe(1001);
+        http.verify();
+    });
+});

@@ -88,7 +88,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
         (id) => this.availableFlows().find((flow) => flow.id === id)?.name,
         () => {
             const canvasNode = this.panelDiff()?.currentNode;
-            return canvasNode?.type === NodeType.SUBGRAPH
+            return canvasNode?.type === NodeType.SUBGRAPH && this.availableFlowsLoaded()
                 ? { id: canvasNode.data.id, name: canvasNode.referenceNames?.['subgraph'] }
                 : null;
         }

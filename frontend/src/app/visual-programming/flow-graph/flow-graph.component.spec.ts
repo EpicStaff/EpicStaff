@@ -63,6 +63,7 @@ import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import {
     FlowReadOnlyService,
+    HIDDEN_FILE_ROWS_MOVE_MESSAGE,
     HIDDEN_REFERENCES_MESSAGE,
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../services/flow-readonly.service';
@@ -1990,16 +1991,22 @@ describe('FlowGraphComponent', () => {
             it('leaves out a node whose agent the user cannot see, saying so', async () => {
                 mountCanvas(FLOW_ACTIONS_WITH_USE, [
                     agentNode('agent-visible', 2, { x: 0, y: 0 }),
-                    agentNode('agent-hidden', 9, { x: 400, y: 0 }),
+                    // Loaded from the flow: the backend names the agent it holds.
+                    {
+                        ...agentNode('agent-hidden', 9, { x: 400, y: 0 }),
+                        referenceNames: { agent_definition: 'Payroll' },
+                    },
+                    // Made in this session (an agent created after the canvas opened): no name, never hidden.
+                    agentNode('agent-new', 10, { x: 800, y: 0 }),
                 ]);
-                // The agents the canvas loaded: agent 9 is not among them.
+                // The agents the canvas loaded: agents 9 and 10 are not among them.
                 vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(
-                    (kind, id) => kind === 'agent' && id === 9
+                    (kind, id) => kind === 'agent' && (id === 9 || id === 10)
                 );
 
-                const pasted = await copyAndPaste(['agent-visible', 'agent-hidden']);
+                const pasted = await copyAndPaste(['agent-visible', 'agent-hidden', 'agent-new']);
 
-                expect(pasted.map((node) => node.node_name)).toEqual(['agent-visible']);
+                expect(pasted.map((node) => node.node_name)).toEqual(['agent-visible', 'agent-new']);
                 expect(warning).toHaveBeenCalledWith(
                     `1 node was not pasted. ${HIDDEN_REFERENCES_MESSAGE}`,
                     6000,
@@ -2072,7 +2079,7 @@ describe('FlowGraphComponent', () => {
 
                 expect(extracted).toEqual([new Set(['python-plain'])]);
                 expect(warning).toHaveBeenCalledWith(
-                    `1 node was not moved to the subflow. ${HIDDEN_REFERENCES_MESSAGE}`,
+                    `1 node was not moved to the subflow. ${HIDDEN_FILE_ROWS_MOVE_MESSAGE}`,
                     6000,
                     'bottom-right'
                 );

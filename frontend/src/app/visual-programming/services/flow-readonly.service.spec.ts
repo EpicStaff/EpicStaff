@@ -1,4 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
@@ -6,6 +7,7 @@ import { SecretsStorageService } from '@shared/services';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
+import { NodeModel } from '../core/models/node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import {
     FLOW_ACTIONS_USE_WITHOUT_UPDATE,
@@ -14,6 +16,7 @@ import {
     grantPermissions,
 } from '../utils/testing/permissions.fixture';
 import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from './flow-readonly.service';
+import { VisibleReferencesStore } from './visible-references.store';
 
 function setUp({
     isPreview,
@@ -218,6 +221,115 @@ describe('FlowReadOnlyService', () => {
             grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
 
             expect(TestBed.inject(FlowReadOnlyService).isSecretCodeLocked(secretIds)).toBe(locked);
+        });
+    });
+
+    describe('nodes referencing items the user cannot see', () => {
+        // What the canvas loaded: agent 2, flow 5 and collection 8 are visible; 9 of each kind is not listed.
+        const LISTED = { agents: [2], flows: [5], collections: [8] };
+
+        /** The service with the real store; `listsLoaded: false` leaves the list requests unanswered. */
+        function serviceWithLists(listsLoaded: boolean): FlowReadOnlyService {
+            TestBed.configureTestingModule({
+                providers: [
+                    provideHttpClient(),
+                    provideHttpClientTesting(),
+                    { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                    { provide: SecretsStorageService, useValue: { canUseSecret: () => true } },
+                ],
+            });
+            TestBed.inject(VisibleReferencesStore).load();
+            if (listsLoaded) {
+                const http = TestBed.inject(HttpTestingController);
+                const results = (ids: number[]) => ({
+                    count: ids.length,
+                    next: null,
+                    previous: null,
+                    results: ids.map((id) => ({ id })),
+                });
+                http.expectOne((request) => request.url.endsWith('/agent-definitions/')).flush(results(LISTED.agents));
+                http.expectOne((request) => request.url.endsWith('/graph-light/')).flush(results(LISTED.flows));
+                http.expectOne((request) => request.url.endsWith('/source-collections/')).flush(
+                    LISTED.collections.map((collection_id) => ({ collection_id }))
+                );
+            }
+            return TestBed.inject(FlowReadOnlyService);
+        }
+
+        const subflowNode = (flowId: number, flowName?: string): NodeModel =>
+            ({
+                type: NodeType.SUBGRAPH,
+                data: { id: flowId },
+                ...(flowName ? { referenceNames: { subgraph: flowName } } : {}),
+            }) as unknown as NodeModel;
+        const agentNode = (
+            agentId: number,
+            agentName?: string,
+            knowledge: { collection: number; reference_names?: { collection: string } }[] = []
+        ): NodeModel =>
+            ({
+                type: NodeType.AGENT,
+                data: {
+                    agent_definition: agentId,
+                    inline_surface: { python_tools: [], mcp_tools: [], storage_items: [], knowledge },
+                },
+                ...(agentName ? { referenceNames: { agent_definition: agentName } } : {}),
+            }) as unknown as NodeModel;
+        const retrieverNode = (collectionId: number, collectionName?: string): NodeModel =>
+            ({
+                type: NodeType.KNOWLEDGE_RETRIEVER,
+                data: { source_collection: collectionId },
+                ...(collectionName ? { referenceNames: { source_collection: collectionName } } : {}),
+            }) as unknown as NodeModel;
+
+        it.each([
+            // A node made in this session (an extracted subflow, an agent created after the canvas opened) has no names.
+            { node: 'a subflow made by extract, its flow not listed', make: () => subflowNode(42), locked: false },
+            {
+                node: 'a loaded subflow named, its flow not listed',
+                make: () => subflowNode(9, 'Payroll'),
+                locked: true,
+            },
+            { node: 'a loaded subflow named, its flow listed', make: () => subflowNode(5, 'Reports'), locked: false },
+            { node: 'an agent node with an unnamed new agent', make: () => agentNode(43), locked: false },
+            { node: 'an agent node naming an unlisted agent', make: () => agentNode(9, 'Payroll'), locked: true },
+            {
+                node: 'an agent node with an inline collection named and unlisted',
+                make: () => agentNode(2, 'Researcher', [{ collection: 9, reference_names: { collection: 'HR' } }]),
+                locked: true,
+            },
+            {
+                node: 'an agent node with an inline collection added in this session',
+                make: () => agentNode(2, 'Researcher', [{ collection: 44 }]),
+                locked: false,
+            },
+            { node: 'a retriever naming an unlisted collection', make: () => retrieverNode(9, 'HR'), locked: true },
+            { node: 'a retriever with a new collection', make: () => retrieverNode(45), locked: false },
+        ])('$node: may not be copied or moved: $locked', ({ make, locked }) => {
+            const service = serviceWithLists(true);
+
+            expect([service.holdsHiddenReference(make()), service.isNodeMoveLocked(make())]).toEqual([locked, locked]);
+        });
+
+        it('locks nothing while the lists are not loaded: the backend refuses a hidden reference on save', () => {
+            const service = serviceWithLists(false);
+
+            expect(
+                [subflowNode(9, 'Payroll'), agentNode(9, 'Payroll'), retrieverNode(9, 'HR')].map((node) =>
+                    service.isNodeMoveLocked(node)
+                )
+            ).toEqual([false, false, false]);
+        });
+
+        it('says a node held back only by rows of files the user cannot see may not be moved, not that it may not be copied', () => {
+            const service = serviceWithLists(true);
+            const hiddenFileRow = { storage_file: null, reference_names: { storage_file: 'payroll.xlsx' } };
+            const withHiddenFile = { ...retrieverNode(8, 'Docs'), storageAccessList: [hiddenFileRow] } as NodeModel;
+
+            expect(service.moveLockedMessage([withHiddenFile, agentNode(9, 'Payroll')], 'unpacked')).toBe(
+                "1 node was not unpacked. Nodes that reference items you can't see can't be copied or moved. " +
+                    "1 node was not unpacked. Nodes with access to files you can't see can't be moved."
+            );
         });
     });
 });
