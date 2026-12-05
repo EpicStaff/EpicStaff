@@ -512,10 +512,14 @@ class EntityPermissionResolver:
                     missing |= int(needed) & ~getattr(row, _MASK_ANNOTATION)
             return missing
 
+        lacking = reduce(or_, lacking)
+        # Narrowed in WHERE, not only in the counts' FILTER, so a refusal does not compute
+        # the actions of every stored item of the organization. `at_paths` is one of the
+        # `lacking` terms, so every row the `found` count looks for is kept.
         refused = self._refused_items(
             kind,
-            self._file_rows(),
-            lacking=reduce(or_, lacking),
+            self._file_rows().filter(lacking),
+            lacking=lacking,
             missing_of=missing_of,
             expected=(at_paths, len(missing_at)) if missing_at else None,
         )

@@ -251,14 +251,15 @@ class _StoredAccess:
             inside = self._rules_on(
                 kind, reduce(or_, (kind._inside_q(folder) for folder in folders))
             )
-            # NOTE: folders x rules inside them, in Python; index the rules by folder path
-            # should a save ever name thousands of such folders over thousands of rules.
+            first_folder_holding = kind._first_folder_holding(folders)
+            inside_by_folder: dict[int, list[tuple[int, int, bool, Model]]] = defaultdict(list)
+            for entity_id, before, viewable, item in inside:
+                folder = first_folder_holding(item)
+                if (kind, entity_id) not in named and folder is not None:
+                    inside_by_folder[folder.pk].append((entity_id, before, viewable, item))
             for folder in folders:
                 reset_folder = _ResetFolder(folder.pk, getattr(folder, kind.name_field))
-                for entity_id, before, viewable, item in inside:
-                    if (kind, entity_id) in named or not kind._lies_inside(item, folder):
-                        continue
-                    named.add((kind, entity_id))
+                for entity_id, before, viewable, _item in inside_by_folder.pop(folder.pk, []):
                     yield _OwnRuleChange(
                         kind=kind,
                         entity_id=entity_id,

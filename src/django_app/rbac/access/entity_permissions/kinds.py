@@ -161,9 +161,10 @@ class EntityPermissionKind(ABC):
         item itself left out: none for a flat kind, whose items hold nothing."""
         return Q(pk__in=[])
 
-    def _lies_inside(self, item: Model, folder: Model) -> bool:
-        """Return whether the stored `item` lies inside `folder`, as `_inside_q(folder)` decides."""
-        return False
+    def _first_folder_holding(self, folders: Sequence[Model]) -> Callable[[Model], Model | None]:
+        """Return a lookup of the first of `folders` a stored item lies inside, as
+        `_inside_q` decides, or None: a flat kind's items lie inside nothing."""
+        return lambda item: None
 
     def _rules_deciding_for(self, item: Model) -> Q:
         """Return the filter, on `rule_model`, for the rules of any role that may decide its
@@ -282,8 +283,20 @@ class StorageEntityPermissionKind(EntityPermissionKind):
             return super()._inside_q(item)
         return _StoredPath.of_folder(item.path).holds_q()
 
-    def _lies_inside(self, item: Model, folder: Model) -> bool:
-        return self._is_folder(folder) and _StoredPath.of_folder(folder.path).holds(item.path)
+    def _first_folder_holding(self, folders: Sequence[Model]) -> Callable[[Model], Model | None]:
+        # Indexed by path, so a lookup walks the item's own folders, not all of `folders`.
+        by_path: dict[str, tuple[int, Model]] = {}
+        for index, folder in enumerate(folders):
+            if self._is_folder(folder):
+                by_path.setdefault(_StoredPath.of_folder(folder.path).text, (index, folder))
+
+        def first_holding(item: Model) -> Model | None:
+            holding = [
+                by_path[path] for path in _StoredPath(item.path).folders_above() if path in by_path
+            ]
+            return min(holding, key=lambda entry: entry[0])[1] if holding else None
+
+        return first_holding
 
     def _rule_point_rows(self) -> QuerySet:
         # A binned point is judged within its batch (see `_RoleFileRules`).

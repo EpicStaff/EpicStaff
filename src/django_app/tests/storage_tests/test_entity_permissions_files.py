@@ -7,6 +7,7 @@ it, else the Default Actions. Only the object store is replaced, by the in-memor
 
 import io
 import json
+import re
 import zipfile
 from unittest.mock import patch
 
@@ -709,22 +710,28 @@ def test_a_storage_page_under_file_rules_costs_no_query_per_item(member, acme, p
     give_rule(support, row(acme, "hidden/"), 0)
     give_rule(support, row(acme, "docs/report-1.csv"), READ)
 
-    def queries_of(paths):
+    def queries_and_body_of(paths):
         query = params(acme, paths)
         with CaptureQueriesContext(connection) as captured:
             response = client.get(f"{STORAGE}/{url_path}/", query)
         assert response.status_code == 200, response.content
-        assert "hidden/report-h.csv" not in json.dumps(response.json())
-        return len(captured)
+        body = json.dumps(response.json())
+        assert "report-h.csv" not in body
+        return len(captured), body
 
-    queries_of(shown)
-    few = queries_of(shown)
+    queries_and_body_of(shown)
+    few, _ = queries_and_body_of(shown)
     more = [f"docs/more/report-{number}.csv" for number in range(20)]
     store(acme, *more)
     give_rule(support, row(acme, more[3]), READ | EXPORT)
     give_rule(support, row(acme, "docs/more/"), READ)
 
-    assert queries_of(shown + more) == few
+    queries, body = queries_and_body_of(shown + more)
+    assert queries == few
+    # A page that left the added files out would measure nothing. Some pages name an
+    # item by its path, the tree by its name alone, so the name is looked for.
+    listed = {int(number) for number in re.findall(r"report-(\d+)\.csv", body)}
+    assert listed >= set(range(20))
 
 
 # ---- the caller's actions on each item ----

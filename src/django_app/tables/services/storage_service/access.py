@@ -337,7 +337,10 @@ class StorageAccess:
         stored = {
             row.path: row
             for row in self._resolver.with_actions(
-                self._kind, StorageFile.objects.filter(path__in=candidates)
+                self._kind,
+                StorageFile.objects.filter(path__in=candidates).only(
+                    "org", "active", self._kind.name_field, *self._kind._rule_item_fields
+                ),
             )
         }
         found = {}
