@@ -721,7 +721,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(confirm).toHaveBeenCalledExactlyOnceWith(
                     expect.objectContaining({
                         message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-                        caution: '<strong>Restoring</strong> it requires the <strong>Use</strong> permission on flows.',
+                        caution: '<strong>Restoring</strong> it requires the <strong>Run</strong> permission on flows.',
                     })
                 );
                 expect(unsavedChangesDialog.confirm).not.toHaveBeenCalled();
@@ -788,7 +788,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(confirm).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
                     message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-                    caution: '<strong>Restoring</strong> it requires the <strong>Use</strong> permission on flows.',
+                    caution: '<strong>Restoring</strong> it requires the <strong>Run</strong> permission on flows.',
                     hideConfirm: true,
                 })
             );
@@ -1181,7 +1181,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
         function useRefusalShown(): boolean {
             return confirm.mock.calls.some(
-                ([dialog]: unknown[]) => (dialog as { title?: string }).title === 'Use permission required'
+                ([dialog]: unknown[]) => (dialog as { title?: string }).title === 'Run permission required'
             );
         }
 
@@ -1268,13 +1268,13 @@ describe('FlowVisualProgrammingComponent', () => {
         it.each([
             ['Ctrl+Enter', CTRL_ENTER],
             ['Alt+K', ALT_K],
-        ])('%s says the Use permission is required and does nothing for a user who cannot run flows', (_key, init) => {
+        ])('%s says the Run permission is required and does nothing for a user who cannot run flows', (_key, init) => {
             canRunFlows.set(false);
 
             press(init);
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ title: 'Use permission required', hideConfirm: true })
+                expect.objectContaining({ title: 'Run permission required', hideConfirm: true })
             );
             expect(runGraph['runGraph']).not.toHaveBeenCalled();
             expect(copyToClipboard).not.toHaveBeenCalled();
@@ -1466,7 +1466,7 @@ describe('FlowVisualProgrammingComponent', () => {
             }
         );
 
-        it('Ctrl+Shift+Enter says the Use permission is required and stops nothing for a user who cannot run flows', () => {
+        it('Ctrl+Shift+Enter says the Run permission is required and stops nothing for a user who cannot run flows', () => {
             canRunFlows.set(false);
             openSessionsPanel([GraphSessionStatus.RUNNING]);
 
@@ -1474,9 +1474,9 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
-                    title: 'Use permission required',
+                    title: 'Run permission required',
                     message:
-                        '<strong>Stopping</strong> a session of this flow requires the <strong>Use</strong> permission on flows.',
+                        '<strong>Stopping</strong> a session of this flow requires the <strong>Run</strong> permission on it.',
                     hideConfirm: true,
                 })
             );
@@ -2896,9 +2896,9 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 expect(confirm).toHaveBeenCalledExactlyOnceWith(
                     expect.objectContaining({
-                        title: 'Use permission required',
+                        title: 'Run permission required',
                         message: 'This subflow contains trigger nodes (Webhook, Telegram, Schedule).',
-                        caution: '<strong>Unpacking</strong> it requires the <strong>Use</strong> permission on flows.',
+                        caution: '<strong>Unpacking</strong> it requires the <strong>Run</strong> permission on flows.',
                         hideConfirm: true,
                     })
                 );

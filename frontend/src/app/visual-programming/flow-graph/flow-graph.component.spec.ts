@@ -31,7 +31,6 @@ import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { EMPTY, of } from 'rxjs';
 
 import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/graph.model';
-import { USE_PERMISSION_REQUIRED_TITLE } from '../../features/flows/services/use-permission-refusal.service';
 import { PermissionRequirement, PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
@@ -2293,7 +2292,7 @@ describe('FlowGraphComponent', () => {
                         { status: 403, statusText: 'Forbidden' }
                     );
 
-                expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: USE_PERMISSION_REQUIRED_TITLE }));
+                expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Run permission required' }));
                 expect(error).not.toHaveBeenCalled();
                 expect(flowService.nodes()).toBe(nodesBefore);
             });
