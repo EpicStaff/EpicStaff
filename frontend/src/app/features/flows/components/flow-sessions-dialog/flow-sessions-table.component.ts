@@ -18,6 +18,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     CheckboxComponent,
+    HiddenItemLockComponent,
     IconButtonComponent,
     LoadingSpinnerComponent,
     StopButtonComponent,
@@ -44,6 +45,7 @@ import { FlowSessionStatusBadgeComponent } from './flow-session-status-badge.com
 import { FlowSessionStatusFilterDropdownComponent } from './flow-session-status-filter-dropdown.component';
 import { FlowSessionTypeFilterDropdownComponent } from './flow-session-type-filter-dropdown.component';
 import {
+    getHiddenStartedByFlowText,
     getSessionRunType,
     getStartedByFlowLink,
     getTriggerDisplay,
@@ -59,6 +61,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         CommonModule,
         CheckboxComponent,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         FlowSessionStatusBadgeComponent,
         LoadingSpinnerComponent,
         IconButtonComponent,
@@ -241,6 +244,14 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 (click)="onStartedByClick($event, startedBy)"
                                                 >{{ startedBy.text }}</a
                                             >
+                                        } @else if (getHiddenStartedByText(session.trigger); as hiddenStartedBy) {
+                                            <span
+                                                class="trigger-label"
+                                                [matTooltip]="hiddenStartedBy"
+                                                appTooltipOnOverflow
+                                                >{{ hiddenStartedBy }}</span
+                                            >
+                                            <app-hidden-item-lock kind="flow" />
                                         } @else {
                                             <span class="trigger-label">{{
                                                 getTriggerChip(session.trigger).label
@@ -484,6 +495,10 @@ export class FlowSessionsTableComponent implements OnChanges {
 
     public getStartedByLink(trigger: SessionTrigger | null): StartedByFlowLink | null {
         return getStartedByFlowLink(trigger);
+    }
+
+    public getHiddenStartedByText(trigger: SessionTrigger | null): string | null {
+        return getHiddenStartedByFlowText(trigger);
     }
 
     /** The real address, so middle-click and "open in new tab" work; a plain click goes through the output. */

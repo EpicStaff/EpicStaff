@@ -23,6 +23,12 @@ describe('SelectComponent', () => {
         return (fixture.nativeElement as HTMLElement).querySelector('.selector__btn') as HTMLButtonElement;
     }
 
+    function rows(): string[] {
+        return Array.from(document.querySelectorAll<HTMLElement>('.selector__option')).map((option) =>
+            option.textContent!.trim()
+        );
+    }
+
     function clickOption(fixture: ComponentFixture<SelectComponent>, name: string): void {
         Array.from(document.querySelectorAll<HTMLElement>('.selector__option'))
             .find((option) => option.textContent!.includes(name))!

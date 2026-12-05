@@ -3,6 +3,7 @@ import { DebugElement, NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService, ConfirmationResultWithOptions } from '@shared/components';
+import { ActionCode } from '@shared/models';
 import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -76,12 +77,16 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
             { provide: DocumentsApiService, useValue: api },
             { provide: ToastService, useValue: toast },
             { provide: ConfirmationDialogService, useValue: { confirm, confirmWithOptions } },
-            { provide: PermissionsService, useValue: { can: () => setup.canUpdate ?? true } },
+            // The type-level right is always granted: only the collection's own actions may decide.
+            { provide: PermissionsService, useValue: { can: () => true } },
         ],
     });
     TestBed.overrideComponent(DocumentContentEditorComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } });
     const fixture = TestBed.createComponent(DocumentContentEditorComponent);
     fixture.componentRef.setInput('document', document);
+    fixture.componentRef.setInput('collection', {
+        entity_actions_allowed: (setup.canUpdate ?? true) ? [ActionCode.Read, ActionCode.Update] : [ActionCode.Read],
+    });
     fixture.componentRef.setInput('blob', new Blob([bytes]));
     fixture.componentRef.setInput('fileName', document.file_name);
     await settle(fixture);

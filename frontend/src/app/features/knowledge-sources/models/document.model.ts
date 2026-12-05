@@ -70,7 +70,8 @@ export interface CollectionDocument {
 export type DocumentContentScope = 'this_collection' | 'all_collections';
 
 export interface SharedCollection {
-    collection_id: number;
+    /** Null for a collection the user cannot see: it is named, never linked. */
+    collection_id: number | null;
     collection_name: string;
 }
 

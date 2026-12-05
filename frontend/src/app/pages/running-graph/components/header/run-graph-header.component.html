@@ -89,6 +89,9 @@
                             [routerLink]="startedBy.route"
                             >{{ startedBy.text }}</a
                         >
+                    } @else if (hiddenStartedByText; as hiddenStartedBy) {
+                        <span>{{ hiddenStartedBy }}</span>
+                        <app-hidden-item-lock kind="flow" />
                     } @else {
                         <span>{{ triggerDisplay.label }}</span>
                     }

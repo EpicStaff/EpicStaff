@@ -18,7 +18,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { BlobPreviewComponent, ButtonComponent, ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
+import { canOnEntity, escapeHtml } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { filter, finalize, map, Observable, of, switchMap } from 'rxjs';
@@ -52,6 +52,8 @@ async function isUtf8Text(blob: Blob): Promise<boolean> {
 })
 export class DocumentContentEditorComponent {
     readonly document = input<DisplayedListDocument | null>(null);
+    /** The collection that holds the document; its own Edit right decides whether the text can be edited. */
+    readonly collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
     readonly blob = input<Blob | null>(null);
     readonly fileName = input<string>('');
     /** The stored content changed (saved here, or by someone else): the parent reloads the preview. */
@@ -69,7 +71,9 @@ export class DocumentContentEditorComponent {
     private readonly opened = signal<DocumentText | null>(null);
 
     private readonly isEditableType = computed(() => EDITABLE_FILE_TYPES.includes(this.document()?.file_type ?? ''));
-    private readonly canUpdate = computed(() => this.permissions.can(ResourceCode.KnowledgeSources, ActionCode.Update));
+    private readonly canUpdate = computed(() =>
+        canOnEntity(this.collection(), ActionCode.Update, this.permissions, ResourceCode.KnowledgeSources)
+    );
     protected readonly canEdit = computed(
         () => !!this.document()?.document_id && this.isUtf8() === true && this.canUpdate()
     );

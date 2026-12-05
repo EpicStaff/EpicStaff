@@ -78,6 +78,7 @@
                 />
                 <app-document-content-editor
                     [document]="selectedDocument()"
+                    [collection]="collection()"
                     [blob]="previewState().blob"
                     [fileName]="previewState().fileName"
                     (contentChanged)="reloadSelectedDocument()"

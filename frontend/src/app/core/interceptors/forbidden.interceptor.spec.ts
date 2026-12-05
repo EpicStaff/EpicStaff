@@ -204,9 +204,7 @@ describe('forbiddenInterceptor', () => {
         expect(await navigations()).toEqual([]);
     });
 
-    it.each([
-        ['a stale-permissions', 'permission_denied', 'You do not have access to this resource.'],
-    ])(
+    it.each([['a stale-permissions', 'permission_denied', 'You do not have access to this resource.']])(
         'shows %s 403 once, reloads the user, re-enters the page, then fails the caller',
         async (_case, code, message) => {
             const errors = send('/api/flows/1/');
