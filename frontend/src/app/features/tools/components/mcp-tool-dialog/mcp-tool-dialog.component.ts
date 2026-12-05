@@ -194,14 +194,14 @@ export class McpToolDialogComponent implements OnInit {
         // Clear previous backend error message
         this.backendErrorMessage = null;
 
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
 
         const toolData: CreateMcpToolRequest = {
             name: formValue.name.trim(),
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
             timeout: formValue.timeout ?? 30,
-            // Only secrets the user may use are offered; a locked hidden one is left out of the value: null keeps it.
+            // Only secrets the user may use are offered; a locked hidden one reads as null from getRawValue: null keeps it.
             auth_secret_id: formValue.auth_secret_id ?? null,
             init_timeout: formValue.init_timeout ?? 10,
         };

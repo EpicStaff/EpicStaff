@@ -129,7 +129,7 @@ export class VoiceModelConfigDialogComponent {
 
         this.isSaving.set(true);
         this.errorMessage.set(null);
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
 
         const request$ = this.isEditMode()
             ? this.realtimeModelConfigsService.updateConfig({ id: this.data!.configId!, ...formValue })

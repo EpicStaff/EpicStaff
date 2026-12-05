@@ -119,23 +119,20 @@
                                     />
                                 </button>
 
-                                <button
-                                    *appHasEntityAction="[
-                                        fullCollection() ?? {},
-                                        ActionCode.Update,
-                                        ResourceCode.KnowledgeSources,
-                                    ]"
-                                    type="button"
-                                    class="details__action details__action--medium"
-                                    aria-label="Add file"
-                                    matTooltip="Add file"
-                                    (click)="fileInput.click()"
-                                >
-                                    <app-svg-icon
-                                        icon="plus"
-                                        size="1rem"
-                                    />
-                                </button>
+                                @if (canEditCollection()) {
+                                    <button
+                                        type="button"
+                                        class="details__action details__action--medium"
+                                        aria-label="Add file"
+                                        matTooltip="Add file"
+                                        (click)="fileInput.click()"
+                                    >
+                                        <app-svg-icon
+                                            icon="plus"
+                                            size="1rem"
+                                        />
+                                    </button>
+                                }
                                 <input
                                     #fileInput
                                     type="file"

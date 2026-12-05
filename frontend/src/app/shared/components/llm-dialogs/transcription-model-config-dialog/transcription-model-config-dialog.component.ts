@@ -131,7 +131,7 @@ export class TranscriptionModelConfigDialogComponent {
 
         this.isSaving.set(true);
         this.errorMessage.set(null);
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
 
         const request$ = this.isEditMode()
             ? this.transcriptionConfigsService.updateConfig({ id: this.data!.configId!, ...formValue })

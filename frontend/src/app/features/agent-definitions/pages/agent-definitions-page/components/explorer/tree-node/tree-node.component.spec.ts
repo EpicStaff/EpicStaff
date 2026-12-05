@@ -5,6 +5,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { StorageDragService } from '../../../../../../files/services/storage-drag.service';
+import { AgentDefinition } from '../../../../../models/agent-definition.model';
 import { Surface } from '../../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
@@ -21,6 +22,7 @@ const READ_ONLY: PermissionCheck = (_resource, action) => action === ActionCode.
 /** The parts of the store a row reads: the surfaces (who owns what) and the export selection. */
 interface TreeNodeStore {
     surfaces: WritableSignal<Surface[]>;
+    agents: WritableSignal<AgentDefinition[]>;
     agentExportMode: WritableSignal<boolean>;
     selectedAgentIds: WritableSignal<Set<number>>;
     toggleAgentSelection(id: number): void;
@@ -31,6 +33,7 @@ function exportSelectionStore(exportMode = false): TreeNodeStore {
     const selectedAgentIds = signal(new Set<number>());
     return {
         surfaces: signal<Surface[]>([]),
+        agents: signal<AgentDefinition[]>([]),
         agentExportMode: signal(exportMode),
         selectedAgentIds,
         toggleAgentSelection: (id) =>

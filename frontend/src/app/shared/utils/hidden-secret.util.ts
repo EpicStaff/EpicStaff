@@ -1,4 +1,4 @@
-import { AbstractControl, Validators } from '@angular/forms';
+import { AbstractControl } from '@angular/forms';
 
 import type { HiddenSelectValue } from '../components/select/select.component';
 
@@ -11,13 +11,6 @@ export function hiddenSecretOf(
     referenceName: string | null | undefined
 ): HiddenSelectValue | null {
     return secretId === null && referenceName ? { name: referenceName, kind: 'secret' } : null;
-}
-
-/** A hidden saved secret fills a required secret field: sending null back keeps it. */
-export function relaxRequiredForHiddenSecret(control: AbstractControl, hidden: HiddenSelectValue | null): void {
-    if (!hidden) return;
-    control.removeValidators(Validators.required);
-    control.updateValueAndValidity();
 }
 
 /**
