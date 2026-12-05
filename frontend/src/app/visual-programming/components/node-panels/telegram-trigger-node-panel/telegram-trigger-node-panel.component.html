@@ -53,6 +53,7 @@
                                     [required]="true"
                                     [items]="secretItems()"
                                     [hiddenValue]="hiddenBotKey()"
+                                    [locked]="!!hiddenBotKey()"
                                     [showSearch]="true"
                                     [showCreate]="canCreateSecrets()"
                                     [readonly]="isReadOnly()"

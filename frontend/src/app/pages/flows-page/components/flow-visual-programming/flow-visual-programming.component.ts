@@ -271,7 +271,7 @@ export const extractParentNotUpdatedMessage = (subflowName: string): string =>
     `Subflow "${subflowName}" was created, but another flow was opened before the original flow was updated — the extracted nodes are still in it`;
 export const REMOTE_SAVE_RELOAD_FAILED_MESSAGE = 'Failed to load the latest version of this flow — refresh it';
 export const TRIGGER_NODE_CHANGES_NEED_USE_MESSAGE =
-    'This change includes trigger nodes, which need the Use permission on flows. Remove or revert the trigger node changes to save.';
+    'This change includes trigger nodes, which need the Run permission on this flow. Remove or revert the trigger node changes to save.';
 
 @Component({
     selector: 'app-flow-visual-programming',

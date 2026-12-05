@@ -198,7 +198,7 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
         )
     );
 
-    /** The saved bot key when the user can't see it: shown by name, and null sent back keeps it. */
+    /** The saved bot key when the user can't see it: shown by name and locked; null sent back keeps it. */
     protected readonly hiddenBotKey = computed(() =>
         hiddenSecretOf(
             this.node().data.telegram_bot_api_key_secret_id,
@@ -273,7 +273,10 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
 
             data: {
                 ...this.node().data,
-                telegram_bot_api_key_secret_id: this.form.value.telegram_bot_api_key_secret_id,
+                // A hidden key is locked: the backend accepts only null (keep) for it, never a replacement.
+                telegram_bot_api_key_secret_id: this.hiddenBotKey()
+                    ? null
+                    : this.form.value.telegram_bot_api_key_secret_id,
                 webhook_trigger: this.form.value.webhook_trigger ?? null,
                 fields: this.form.value.fields,
                 test_payload: this.testPayload.payloadToSave(this.node().data.test_payload),

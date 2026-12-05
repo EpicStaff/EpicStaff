@@ -2751,12 +2751,12 @@ describe('FlowVisualProgrammingComponent', () => {
         });
     });
 
-    describe('trigger nodes and the Use permission on flows', () => {
+    describe('trigger nodes and the Run permission on this flow', () => {
         const savedWebhook = liveGraph.webhook_trigger_node_list![0];
         const savedSchedule = liveGraph.schedule_trigger_node_list![0];
         let nextRouteId = 500;
         const TRIGGER_CHANGES_WARNING =
-            'This change includes trigger nodes, which need the Use permission on flows. Remove or revert the trigger node changes to save.';
+            'This change includes trigger nodes, which need the Run permission on this flow. Remove or revert the trigger node changes to save.';
 
         function openFlow(graph: GraphDto): void {
             flowsApi['getGraphById'].mockReturnValue(of(graph));

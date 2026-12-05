@@ -1233,13 +1233,12 @@ describe('TelegramTriggerNodePanelComponent with a bot key the user cannot see',
         expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBeNull();
     });
 
-    // The select shows the hidden key only while its value is null (select.component.spec).
-    it('replaces it with a picked key', () => {
+    it('cannot be replaced: a picked key is never saved, null keeps the hidden one', () => {
         const { panel } = openEditable(HIDDEN_KEY_NODE);
 
         panel.form.get('telegram_bot_api_key_secret_id')!.setValue(5);
 
-        expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBe(5);
+        expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBeNull();
     });
 
     it('requires a key on a node that holds none', () => {
