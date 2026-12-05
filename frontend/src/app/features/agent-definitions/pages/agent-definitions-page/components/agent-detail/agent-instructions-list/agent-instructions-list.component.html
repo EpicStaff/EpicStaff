@@ -109,7 +109,6 @@
     />
     <div class="doc-actions">
         <button
-            *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
             type="button"
             class="doc-actions__btn"
             matTooltip="Add a new .md instruction"
@@ -124,7 +123,6 @@
         </button>
         <ng-container *appHasPermission="[ResourceCode.Files, ActionCode.Read]">
             <button
-                *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
                 type="button"
                 class="doc-actions__btn"
                 matTooltip="Add a text file from storage as an instruction"
@@ -140,7 +138,6 @@
             </button>
         </ng-container>
         <button
-            *appHasPermission="[ResourceCode.Agents, ActionCode.Update]"
             type="button"
             class="doc-actions__btn"
             matTooltip="Add a text file from your computer as an instruction"

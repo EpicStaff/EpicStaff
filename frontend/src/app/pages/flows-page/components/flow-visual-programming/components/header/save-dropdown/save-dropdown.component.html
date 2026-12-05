@@ -34,13 +34,14 @@
             size="1rem"
         />
     </button>
-    <button
-        *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
-        type="button"
-        role="menuitem"
-        class="save-dropdown__item"
-        (click)="exportFlow.emit()"
-    >
-        Export flow
-    </button>
+    @if (canExport()) {
+        <button
+            type="button"
+            role="menuitem"
+            class="save-dropdown__item"
+            (click)="exportFlow.emit()"
+        >
+            Export flow
+        </button>
+    }
 </div>

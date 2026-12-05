@@ -38,7 +38,7 @@ import {
     SelectComponent,
     SelectItem,
 } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import {
     ExecutionTimeoutLimitsStorageService,
@@ -159,7 +159,6 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         NodeSecretsFieldComponent,
         ColumnResizeDividerComponent,
         JsonEditorComponent,
-        HasPermissionDirective,
         IfFlowEditableDirective,
         ExecutionTimeoutFieldComponent,
         HintMessageComponent,
@@ -1146,7 +1145,9 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     // ── Export ──
 
     /** A version preview has no saved state of its own, and exporting would serve the live node, not the version. */
-    protected readonly showsExport = !this.flowReadOnly.isPreview;
+    protected readonly showsExport = computed(
+        () => !this.flowReadOnly.isPreview && this.flowReadOnly.canOnOpenFlow(ActionCode.Export)
+    );
 
     readonly exportFormatItems: ActionDropdownItem[] = [
         { label: 'JSON', value: 'json' },
@@ -1374,7 +1375,5 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         };
     }
 
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
     protected readonly readonly = readonly;
 }

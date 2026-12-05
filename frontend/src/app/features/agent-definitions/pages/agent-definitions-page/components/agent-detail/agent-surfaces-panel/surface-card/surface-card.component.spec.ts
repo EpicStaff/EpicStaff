@@ -329,6 +329,24 @@ describe('SurfaceCardComponent "View usage" action', () => {
     });
 });
 
+describe('SurfaceCardComponent "Delete surface"', () => {
+    const deleteButton = (host: HTMLElement) => host.querySelector('[aria-label="Delete surface"]');
+
+    it('is not offered on a shared surface shown under an agent the user cannot edit', () => {
+        const { fixture, host } = renderMenu({ canWrite: true, isShared: true, readOnly: true });
+        fixture.componentRef.setInput('agentReadOnly', true);
+        fixture.detectChanges();
+
+        expect(deleteButton(host)).toBeNull();
+    });
+
+    it('is offered on an agent-specific surface', () => {
+        const { host } = renderMenu({ canWrite: true });
+
+        expect(deleteButton(host)).not.toBeNull();
+    });
+});
+
 describe('SurfaceCardComponent more menu "View details"', () => {
     it('follows Duplicate on a shared surface opened from Shared Surfaces', () => {
         const { fixture, overlay } = renderMenu({ canWrite: true, isShared: true, showMeta: true });

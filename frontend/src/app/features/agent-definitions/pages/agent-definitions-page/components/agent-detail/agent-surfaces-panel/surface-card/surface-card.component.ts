@@ -234,7 +234,7 @@ export class SurfaceCardComponent {
             this.showSharedSurfacesMenu() ||
             this.canViewDetails()
     );
-    readonly showDelete = computed(() => !this.showSharedInAgentMenu());
+    readonly showDelete = computed(() => !this.sharedInAgent());
 
     toggleExpand(): void {
         this.menuOpen.set(false);

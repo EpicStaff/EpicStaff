@@ -721,15 +721,15 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             });
     }
 
-    /**
-     * The group crumb: a picker when `editable`, else read-only text of the group. Nothing while
-     * ungrouped; a group is assigned from the explorer (drag and drop, or Move to group).
-     */
     /** Moving an agent to another group edits it: Edit on that agent. */
     private canRegroupAgent(agent: AgentDefinition): boolean {
         return canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
     }
 
+    /**
+     * The group crumb: a picker when `editable`, else read-only text of the group. Nothing while
+     * ungrouped; a group is assigned from the explorer (drag and drop, or Move to group).
+     */
     private groupCrumb(groupId: number | null, editable: boolean): DetailCrumb[] {
         const group = groupId === null ? undefined : this.store.groupsById().get(groupId);
         if (!group) return [];

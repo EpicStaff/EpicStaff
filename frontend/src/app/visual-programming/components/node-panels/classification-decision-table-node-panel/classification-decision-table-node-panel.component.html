@@ -1,7 +1,6 @@
 <ng-template #headerActionsTpl>
-    @if (showsExport) {
+    @if (showsExport()) {
         <app-action-dropdown-button
-            *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
             label="Export"
             [items]="exportFormatItems"
             mod="small"
