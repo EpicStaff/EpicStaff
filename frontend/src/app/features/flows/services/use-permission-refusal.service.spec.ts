@@ -84,7 +84,7 @@ describe('UsePermissionRefusalService', () => {
             service.showRefusal(operation);
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith({
-                title: 'Use permission required',
+                title: 'Run permission required',
                 message,
                 caution,
                 type: 'warning',
@@ -108,7 +108,7 @@ describe('UsePermissionRefusalService', () => {
         service.showActionRefusal(action);
 
         expect(confirm).toHaveBeenCalledExactlyOnceWith({
-            title: 'Use permission required',
+            title: 'Run permission required',
             message,
             type: 'warning',
             hideConfirm: true,

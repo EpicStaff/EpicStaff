@@ -101,7 +101,7 @@
 
                             <app-surface-detail
                                 [surface]="view.surface"
-                                [readOnly]="view.readOnly"
+                                [readOnly]="view.readOnly || selectedSurfaceOwnerReadOnly()"
                                 [isShared]="store.isSurfaceShared(view.surface.id)"
                                 [showMeta]="!view.ownerAgent && store.isSurfaceShared(view.surface.id)"
                                 [currentPlace]="view.place"

@@ -137,7 +137,7 @@ describe('FlowCopyImportFacadeService', () => {
             httpMock.expectOne(url).flush(REFUSAL_BODY, { status: 403, statusText: 'Forbidden' });
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith({
-                title: 'Use permission required',
+                title: 'Run permission required',
                 message,
                 caution,
                 type: 'warning',

@@ -116,7 +116,7 @@ describe('MyFlowsComponent copy action', () => {
         openCopyDialog('Support Flow');
 
         expect(confirm).toHaveBeenCalledExactlyOnceWith({
-            title: 'Use permission required',
+            title: 'Run permission required',
             message: 'This flow contains trigger nodes (Webhook, Telegram, Schedule).',
             caution: '<strong>Copying</strong> it requires the <strong>Run</strong> permission on flows.',
             type: 'warning',

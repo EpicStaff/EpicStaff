@@ -29,7 +29,7 @@ import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.s
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
 import { AgentGroupsStorageService } from '../../services/agent-groups-storage.service';
-import { AgentsPageStore } from '../../services/agents-page-store.service';
+import { AgentsPageStore, SurfaceView } from '../../services/agents-page-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
 import { SurfacesApiService } from '../../services/surfaces-api.service';
 import { AgentDefinitionsPageComponent } from './agent-definitions-page.component';
@@ -137,7 +137,14 @@ function render(
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
     TestBed.overrideComponent(AgentDefinitionsPageComponent, {
         set: {
-            imports: [DetailHeaderComponent, AppSvgIconComponent, OverlayModule, CdkTrapFocus, HasPermissionDirective],
+            imports: [
+                DetailHeaderComponent,
+                AppSvgIconComponent,
+                OverlayModule,
+                CdkTrapFocus,
+                HasPermissionDirective,
+                MatTooltip,
+            ],
             providers: [
                 { provide: AgentsPageStore, useValue: agentSelectedStore() },
                 {
@@ -1364,5 +1371,47 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(descriptionInput(fixture).value).toBe('');
         expect(nameError(fixture)).toBeNull();
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
+    });
+});
+
+describe('AgentDefinitionsPageComponent surface owned by an agent', () => {
+    const OWNED_SURFACE = {
+        id: 40,
+        name: 'CV rules',
+        group: null,
+        owner_agent: AGENT.id,
+        python_tools: [],
+        mcp_tools: [],
+        storage_items: [],
+        knowledge: [],
+    } as Partial<Surface> as Surface;
+
+    /** Opens the owned surface on its own, the role granting everything; true when its detail is read-only. */
+    function detailReadOnly(ownerActions: ActionCode[]): boolean {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        Object.assign(store, {
+            selectedSurfaceUsage: { error: () => undefined, hasValue: () => false },
+            isSurfaceShared: () => false,
+        });
+        (store.agents as WritableSignal<AgentDefinition[]>).set([{ ...AGENT, entity_actions_allowed: ownerActions }]);
+        (store.selectedAgent as WritableSignal<AgentDefinition | null>).set(null);
+        (store.selectedSurfaceView as WritableSignal<SurfaceView | null>).set({
+            surface: OWNED_SURFACE,
+            ownerAgent: null,
+            readOnly: false,
+            place: null,
+            places: [],
+        });
+        fixture.detectChanges();
+        const detail = (fixture.nativeElement as HTMLElement).querySelector('app-surface-detail');
+        return (detail as unknown as { readOnly: boolean }).readOnly;
+    }
+
+    it.each<[string, ActionCode[], boolean]>([
+        ['is read-only when the user may not edit its agent, whatever the role allows', [ActionCode.Read], true],
+        ['is editable when the user may edit its agent', [ActionCode.Read, ActionCode.Update], false],
+    ])('%s', (_case, ownerActions, readOnly) => {
+        expect(detailReadOnly(ownerActions)).toBe(readOnly);
     });
 });

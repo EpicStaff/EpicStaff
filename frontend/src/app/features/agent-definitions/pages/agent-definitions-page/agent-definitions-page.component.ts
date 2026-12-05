@@ -210,6 +210,17 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return SURFACE_CATEGORIES.find((c) => c.id === place) ?? null;
     });
 
+    /**
+     * A surface an agent owns is that agent's content: changing it needs Edit on the agent. A shared surface keeps
+     * the type-level check of the surface detail.
+     */
+    protected readonly selectedSurfaceOwnerReadOnly = computed<boolean>(() => {
+        const ownerAgentId = this.store.selectedSurfaceView()?.surface.owner_agent;
+        if (ownerAgentId == null) return false;
+        const ownerAgent = this.store.agents().find((agent) => agent.id === ownerAgentId);
+        return !!ownerAgent && !canOnEntity(ownerAgent, ActionCode.Update, this.permissions, ResourceCode.Agents);
+    });
+
     /** May the user move a shared surface to another group? An agent is moved by `canRegroupAgent`. */
     private readonly canRegroupSurfaces = computed<boolean>(() => {
         this.permissions.active();

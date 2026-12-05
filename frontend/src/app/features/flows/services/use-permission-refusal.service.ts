@@ -13,6 +13,8 @@ export const FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION = 'flow_with_trigge
 export const CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION = 'code_with_secrets_requires_secrets_use_permission';
 
 export const USE_PERMISSION_REQUIRED_TITLE = 'Use permission required';
+/** The title of a refusal over Run on flows: trigger nodes brought in, or an action on the open flow. */
+const RUN_PERMISSION_REQUIRED_TITLE = 'Run permission required';
 
 /** An operation refused when what it brings in contains trigger nodes (without Run on flows) or code that reads
  *  secrets (without Secrets:Use). */
@@ -88,7 +90,7 @@ export class UsePermissionRefusalService {
         // Static text only, so the markup the dialog renders as HTML needs no escaping.
         // The dialog opens on the call; the result (always a close) needs no subscriber.
         this.confirmationDialog.confirm({
-            title: USE_PERMISSION_REQUIRED_TITLE,
+            title: RUN_PERMISSION_REQUIRED_TITLE,
             message: `${source} contains trigger nodes (Webhook, Telegram, Schedule).`,
             caution: `${action} requires the <strong>Run</strong> permission on flows.`,
             type: 'warning',
@@ -115,7 +117,7 @@ export class UsePermissionRefusalService {
     showActionRefusal(action: UsePermissionAction): void {
         // Static text only, as in `showRefusal`.
         this.confirmationDialog.confirm({
-            title: USE_PERMISSION_REQUIRED_TITLE,
+            title: RUN_PERMISSION_REQUIRED_TITLE,
             message: `${ACTION_REFUSAL_COPY[action]} requires the <strong>Run</strong> permission on it.`,
             type: 'warning',
             hideConfirm: true,
