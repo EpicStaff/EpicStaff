@@ -2847,7 +2847,9 @@ describe('FlowVisualProgrammingComponent', () => {
                     (secretId) => secretId === livePython.python_code.secrets![0].id
                 );
                 // Used by this flow only, so an allowed unpack asks nothing and deletes the subflow.
-                flowsApi['getSubflowUsage'] = vi.fn().mockReturnValue(of({ parent_flow_ids: [1] }));
+                flowsApi['getSubflowUsage'] = vi
+                    .fn()
+                    .mockReturnValue(of({ parent_flow_ids: [1], parent_flows: [{ id: 1, name: 'Current' }] }));
                 bulkDelete = flowsStorage.bulkDelete;
                 const dialogs = TestBed.inject(ConfirmationDialogService);
                 confirm = vi.spyOn(dialogs, 'confirm').mockReturnValue(of<ConfirmationResult>('close'));
@@ -2879,7 +2881,15 @@ describe('FlowVisualProgrammingComponent', () => {
             it('refuses a subflow with trigger nodes without Run, before asking anything, and changes nothing', () => {
                 canRunFlows.set(false);
                 // Used elsewhere too: the usage question would come next, but the refusal comes first.
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1, 77],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: 77, name: 'Other' },
+                        ],
+                    })
+                );
                 const flowBefore = flowService.getFlowState();
 
                 unpack(subflowWithTrigger);
@@ -2973,7 +2983,15 @@ describe('FlowVisualProgrammingComponent', () => {
             });
 
             it('still asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1, 77],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: 77, name: 'Other' },
+                        ],
+                    })
+                );
 
                 unpack(subflowWithTrigger);
 
@@ -2981,6 +2999,25 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
                 expect(bulkDelete).not.toHaveBeenCalled();
                 expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current flow');
+            });
+
+            it('still asks when the only other flow using the subflow is hidden, naming it', () => {
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: null, name: 'Secret flow' },
+                        ],
+                    })
+                );
+
+                unpack(subflowWithTrigger);
+
+                expect(confirmWithOptions).toHaveBeenCalledWith(
+                    expect.objectContaining({ message: expect.stringContaining('Secret flow') })
+                );
+                expect(bulkDelete).not.toHaveBeenCalled();
             });
         });
 
@@ -3917,7 +3954,9 @@ describe('FlowVisualProgrammingComponent', () => {
                 flowsApi['getGraphById'].mockReturnValue(of({ ...CDT_GRAPH, subgraph_node_list: [SUBGRAPH_NODE] }));
                 component.refreshCurrentFlow();
                 flowsApi['getGraphById'].mockReturnValue(of(INNER_FLOW));
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({ parent_flow_ids: [1], parent_flows: [{ id: 1, name: 'Current' }] })
+                );
             });
 
             it('changes the canvas only once an explanation save in flight has answered, then saves with its version', () => {

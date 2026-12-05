@@ -1,11 +1,9 @@
 import { SelectItem } from '@shared/components';
+import { hiddenReferenceReason } from '@shared/utils';
 
 import { NodeModel } from '../models/node.model';
 
-/** Why a saved reference the user can't see is locked, e.g. "You don't have access to this agent". */
-export function hiddenReferenceReason(kind: string): string {
-    return `You don't have access to this ${kind}`;
-}
+export { hiddenReferenceReason };
 
 /**
  * The options of a reference picker plus the reference the node saved, when the options lack it: shown by `name`

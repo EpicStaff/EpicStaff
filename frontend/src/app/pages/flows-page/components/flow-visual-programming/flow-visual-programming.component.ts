@@ -710,15 +710,22 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                             return EMPTY;
                         }),
                         // Step 4: If used elsewhere, show a confirmation dialog; otherwise skip it.
-                        switchMap(({ parent_flow_ids }) => {
+                        switchMap(({ parent_flows }) => {
                             const currentGraphId = this.graph!.id;
-                            const otherFlowIds = parent_flow_ids.filter((id) => id !== currentGraphId);
-                            if (otherFlowIds.length > 0) {
+                            // Hidden parents count too: the backend refuses to delete a subflow they still use.
+                            const otherFlows = parent_flows.filter((parent) => parent.id !== currentGraphId);
+                            if (otherFlows.length > 0) {
+                                const hiddenNames = otherFlows
+                                    .filter((parent) => parent.id === null)
+                                    .map((parent) => escapeHtml(parent.name));
+                                const hiddenNote = hiddenNames.length
+                                    ? `<br>No access to: ${hiddenNames.join(', ')}.<br>`
+                                    : ' ';
                                 return this.confirmationDialogService
                                     .confirmWithOptions({
                                         title: 'Unpack Subflow',
                                         message:
-                                            `This subflow is used in ${otherFlowIds.length} other flow(s). ` +
+                                            `This subflow is used in ${otherFlows.length} other flow(s).${hiddenNote}` +
                                             `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`,
                                         confirmText: 'Unpack',
                                         cancelText: 'Cancel',
