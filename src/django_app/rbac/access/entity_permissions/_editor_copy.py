@@ -92,7 +92,10 @@ class _RoleAccessCopy:
         return [f"{counted} ({hidden} hidden from the saver)" if hidden else counted]
 
     def _copy_rules(self, kind: EntityPermissionKind) -> tuple[int, int]:
-        """Copy the rules of one kind; return how many, and how many are on items the copier cannot view."""
+        """Copy the rules of one kind; return how many, and how many are on hidden items.
+
+        Hidden: items the copier cannot view, judged as if restored from the recycle bin.
+        """
         item_id = f"{kind.link_field}_id"
         rules = list(
             kind.rule_model.objects.filter(role=self._source).values_list(item_id, "permissions")
@@ -106,7 +109,7 @@ class _RoleAccessCopy:
         if not rules:
             return 0, 0
         viewable = (
-            self._actor_resolver.accessible(kind)
+            self._actor_resolver.accessible(kind, include_binned=True)
             .filter(pk__in=[entity_id for entity_id, _ in rules])
             .count()
         )

@@ -12,6 +12,7 @@ from rbac.models import (
 )
 from rbac.models.enums import Permission
 from tables.models import Graph
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -294,3 +295,33 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
             ],
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("saver_flow_actions", "expected_line"),
+    [(READ, "Copied 1 own rule"), (0, "Copied 1 own rule (1 hidden from the saver)")],
+)
+def test_role_duplicate_counts_a_rule_on_a_binned_item_by_what_the_saver_could_view(
+    django_user_model,
+    acme,
+    sent_events,
+    django_capture_on_commit_callbacks,
+    saver_flow_actions,
+    expected_line,
+):
+    source = make_role(acme, "Support", flows=READ)
+    saver_role = make_role(acme, "Role copier", roles=READ | CREATE, flows=READ)
+    binned_bot = Graph.objects.create(name="Binned bot", org=acme)
+    RoleFlowEntityPermission.objects.create(role=saver_role, graph=binned_bot, permissions=saver_flow_actions)
+    RoleFlowEntityPermission.objects.create(role=source, graph=binned_bot, permissions=READ if saver_flow_actions else 0)
+    move_to_recycle_bin(binned_bot, None)
+    saver = django_user_model.objects.create_user(email="role-copier@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=saver, org=acme, role=saver_role)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client_of(saver, acme).post(
+            f"{role_url(source)}duplicate/", {"name": "Support copy"}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert sent_events[0].details[-1] == expected_line

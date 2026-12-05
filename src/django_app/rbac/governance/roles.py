@@ -162,9 +162,7 @@ class RoleManagementService(CrossOrgResourceService):
             if target_org_id is None:
                 raise _built_in_role_needs_org_id()
             role, effective = self._insert_custom_role(actor, target_org_id, name, description)
-            copied = self._access_editor.copy_access(
-                source=source, target=role, actor=effective
-            )
+            copied = self._access_editor.copy_access(source=source, target=role, actor=effective)
             # Imported here: the plugins app depends on rbac, so a module-level import cycles.
             from plugins.access.role_permission_service import PluginRolePermissionService
             from plugins.audit import log_role_plugin_actions
