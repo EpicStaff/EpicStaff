@@ -28,7 +28,13 @@ import {
 } from '@shared/components';
 import { ElevenLabsRealtimeConfig, GeminiRealtimeConfig, OpenAIRealtimeConfig } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, hiddenSecretOf, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    hiddenSecretOf,
+    isClientError,
+    lockHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
@@ -179,6 +185,8 @@ export class RealtimeConfigFormComponent implements OnInit {
             // the config carries extra fields (id, authorship) that patchValue ignores but the typed form rejects.
             const form: FormGroup = this.activeForm();
             form.patchValue(Object.fromEntries(Object.entries(config).filter(([, value]) => value !== null)));
+            lockHiddenSecret(this.activeForm().controls.api_key_secret_id, this.hiddenApiKey());
+            lockHiddenSecret(this.openaiForm.controls.transcription_api_key_secret_id, this.hiddenTranscriptionKey());
         }
 
         for (const provider of PROVIDERS) {

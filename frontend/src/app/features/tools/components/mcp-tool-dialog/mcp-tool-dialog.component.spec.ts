@@ -105,12 +105,12 @@ describe('McpToolDialogComponent auth secret', () => {
         );
     });
 
-    it('shows a hidden auth secret by name, locked, with no picker: the backend refuses to replace it', () => {
+    it('shows a hidden auth secret by name, locked, and can neither replace nor clear it', () => {
         const { host } = create(toolWithHiddenSecret, true);
 
-        expect(authSelect(host).querySelector('.selector__readonly-value')?.textContent?.trim()).toBe('Vendor key');
+        expect(authSelect(host).querySelector('.selector__text')?.textContent?.trim()).toBe('Vendor key');
         expect(authSelect(host).querySelector('app-hidden-item-lock')).not.toBeNull();
-        expect(authSelect(host).querySelector('.selector__btn')).toBeNull();
+        expect(authSelect(host).querySelector<HTMLButtonElement>('.selector__btn')?.disabled).toBe(true);
     });
 
     it('keeps a hidden auth secret on save by sending null back', () => {

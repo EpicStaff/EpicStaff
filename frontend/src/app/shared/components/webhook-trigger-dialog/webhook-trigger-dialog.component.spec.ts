@@ -13,7 +13,6 @@ import { ToastComponent } from '../../../services/notifications';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
-const BANNER_TEXT = "You can't edit it because you don't have the Use permission on flows.";
 
 const TRIGGER: WebhookTriggerModel = {
     id: 4,
@@ -124,47 +123,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe('WebhookTriggerDialogComponent', () => {
     afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-    describe('read-only', () => {
-        it('explains why the trigger cannot be edited, under the same title as editing', () => {
-            const { host } = render({ trigger: TRIGGER, readonly: true });
-
-            expect(text(host, '.dialog__header')).toBe('Edit Webhook Trigger');
-            expect(text(host, '.dialog__readonly-banner')).toBe(BANNER_TEXT);
-            expect(
-                Array.from(host.querySelectorAll('.dialog__readonly-banner strong'), (strong) => strong.textContent)
-            ).toEqual(['edit', 'Use']);
-        });
-
-        it('shows the fields as plain text, with no inputs to change them', () => {
-            const { host } = render({ trigger: TRIGGER, readonly: true });
-
-            expect(host.querySelectorAll('.dialog__form input, .dialog__form .selector__btn')).toHaveLength(0);
-        });
-
-        it('offers only Cancel, which closes without a result', () => {
-            const { host, close } = render({ trigger: TRIGGER, readonly: true });
-
-            expect(buttons(host)).toEqual(['Cancel']);
-            clickButton(host, 'Cancel');
-
-            expect(close).toHaveBeenCalledExactlyOnceWith(null);
-        });
-
-        it('saves nothing when Enter is pressed', () => {
-            const { host, httpMock, close, keydown } = render({ trigger: TRIGGER, readonly: true });
-
-            pressEnter(keydown, host);
-
-            httpMock.expectNone(TRIGGER_URL);
-            expect(close).not.toHaveBeenCalled();
-        });
-    });
-
     describe('editing', () => {
-        it('shows the fields as inputs and offers Save, without the read-only banner', () => {
+        it('shows the fields as inputs and offers Save', () => {
             const { host } = render({ trigger: TRIGGER });
 
-            expect(host.querySelector('.dialog__readonly-banner')).toBeNull();
             expect(
                 host.querySelectorAll('.dialog__form .readonly-value, .dialog__form .selector__readonly-value')
             ).toHaveLength(0);
@@ -455,17 +417,6 @@ describe('WebhookTriggerDialogComponent', () => {
             expect(onlineSwitch(setup.host)?.checked).toBe(false);
             expect(saveAndTakeBody(setup)).not.toHaveProperty('is_enabled');
         });
-
-        it.each<[boolean, string]>([
-            [false, 'Offline'],
-            [true, 'Online'],
-        ])('shows is_enabled: %s as Status "%s" when read-only', (isEnabled, shown) => {
-            const { host } = render({ trigger: { ...TRIGGER, is_enabled: isEnabled }, readonly: true });
-
-            expect(onlineSwitch(host)).toBeNull();
-            expect(text(host, '.wt-online app-tooltip')).toBe('Status');
-            expect(text(host, '.wt-online__readonly')).toBe(shown);
-        });
     });
 
     describe('saving a change Telegram has to be told about', () => {
@@ -625,7 +576,7 @@ describe('WebhookTriggerDialogComponent', () => {
             return {
                 text: (select.querySelector('.selector__readonly-value, .selector__text')?.textContent ?? '').trim(),
                 locked: select.querySelector('app-hidden-item-lock') !== null,
-                canPick: select.querySelector('.selector__btn') !== null,
+                canPick: select.querySelector<HTMLButtonElement>('.selector__btn')?.disabled === false,
             };
         }
 

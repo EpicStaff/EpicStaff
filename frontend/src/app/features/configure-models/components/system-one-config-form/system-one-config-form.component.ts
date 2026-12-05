@@ -32,7 +32,7 @@ import {
     getProviderIconPath,
     hiddenSecretOf,
     isClientError,
-    relaxRequiredForHiddenSecret,
+    lockHiddenSecret,
     trackPickedSecrets,
 } from '@shared/utils';
 
@@ -159,7 +159,6 @@ export class SystemOneConfigFormComponent implements OnInit {
                 api_key_secret_id: config.api_key_secret_id,
             });
         }
-        relaxRequiredForHiddenSecret(this.form.controls.api_key_secret_id, this.hiddenApiKey());
         this.toggleApiKey();
 
         trackPickedSecrets(this.form, ['api_key_secret_id'], this.pickedApiKeyIds, this.destroyRef);
@@ -210,11 +209,15 @@ export class SystemOneConfigFormComponent implements OnInit {
         this.errorMessage.set(null);
     }
 
-    /** Only a key-based provider's secret is validated and sent; LLM sends none. */
+    /** Only a key-based provider's secret is validated and sent; LLM sends none. A hidden saved key stays locked. */
     private toggleApiKey(): void {
         const apiKey = this.form.controls.api_key_secret_id;
-        if (this.usesKey()) apiKey.enable();
-        else apiKey.disable();
+        if (this.usesKey()) {
+            apiKey.enable();
+            lockHiddenSecret(apiKey, this.hiddenApiKey());
+        } else {
+            apiKey.disable();
+        }
     }
 
     private buildBody(choice: ModelChoice): SystemOneConfigWrite {

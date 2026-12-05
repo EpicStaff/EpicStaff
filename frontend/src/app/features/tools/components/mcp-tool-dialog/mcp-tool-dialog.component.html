@@ -89,13 +89,8 @@
                     [hiddenValue]="hiddenAuthSecret()"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
-                    [readonly]="!!hiddenAuthSecret()"
-                    readonlyEmptyPlaceholder="No secret"
                 />
-                <app-binned-secret-note
-                    [selected]="form.get('auth_secret_id')?.value"
-                    [readonly]="!!hiddenAuthSecret()"
-                />
+                <app-binned-secret-note [selected]="form.get('auth_secret_id')?.value" />
                 @if (!form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
                     <app-hint-message>
                         Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.

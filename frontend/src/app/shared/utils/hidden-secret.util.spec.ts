@@ -1,6 +1,6 @@
-import { FormControl, Validators } from '@angular/forms';
+import { FormControl, FormGroup, Validators } from '@angular/forms';
 
-import { hiddenSecretOf, relaxRequiredForHiddenSecret } from './hidden-secret.util';
+import { hiddenSecretOf, lockHiddenSecret, relaxRequiredForHiddenSecret } from './hidden-secret.util';
 
 describe('hiddenSecretOf', () => {
     it.each([
@@ -23,5 +23,29 @@ describe('relaxRequiredForHiddenSecret', () => {
         relaxRequiredForHiddenSecret(control, hidden);
 
         expect(control.valid).toBe(valid);
+    });
+});
+
+describe('lockHiddenSecret', () => {
+    it.each([
+        [
+            'locks a field holding a hidden secret, which then still reads as null and blocks no save',
+            null,
+            { name: 'Payroll key', kind: 'secret' },
+            true,
+        ],
+        ['leaves a field holding a visible secret changeable', 7, null, false],
+        ['leaves an empty field changeable', null, null, false],
+    ])('%s', (_case, secretId, hidden, locked) => {
+        const form = new FormGroup({
+            custom_name: new FormControl('Payroll'),
+            api_key_secret_id: new FormControl<number | null>(secretId, Validators.required),
+        });
+
+        lockHiddenSecret(form.controls.api_key_secret_id, hidden);
+
+        expect(form.controls.api_key_secret_id.disabled).toBe(locked);
+        expect(form.getRawValue().api_key_secret_id).toBe(secretId);
+        if (locked) expect(form.valid).toBe(true);
     });
 });

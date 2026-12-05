@@ -44,7 +44,7 @@ import {
 
 import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
-import { hiddenSecretOf } from '../../utils/hidden-secret.util';
+import { hiddenSecretOf, lockHiddenSecret } from '../../utils/hidden-secret.util';
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
@@ -482,7 +482,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         // A direct trigger has no settings of its own: only ngrok has required fields.
         if (pt === 'ngrok') {
             ngrokName.setValidators([Validators.required]);
-            ngrokToken.setValidators(this.hiddenNgrokToken() ? [] : [Validators.required]);
+            ngrokToken.setValidators([Validators.required]);
         } else {
             ngrokName.clearValidators();
             ngrokToken.clearValidators();
@@ -718,6 +718,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                     ? hiddenSecretOf(existingAuth?.secret_id, value.reference_names?.auth_secret_id)
                     : null
             );
+            this.lockHiddenSecrets();
             this.applyProviderValidators(value.provider_type ?? null);
             return;
         }
@@ -747,6 +748,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.existingNgrokTokenSecretId.set(null);
         this.hiddenNgrokToken.set(null);
         this.hiddenAuthSecret.set(null);
+        this.lockHiddenSecrets();
         this.applyProviderValidators(null);
     }
 
@@ -781,6 +783,21 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     setDisabledState(isDisabled: boolean): void {
         this.disabled.set(isDisabled);
         isDisabled ? this.form.disable({ emitEvent: false }) : this.form.enable({ emitEvent: false });
+        this.lockHiddenSecrets();
+    }
+
+    /**
+     * Locks the ngrok token and the auth secret while each holds a secret the user can't see (`lockHiddenSecret`);
+     * otherwise each follows the field's own enabled state.
+     */
+    private lockHiddenSecrets(): void {
+        const { ngrok_auth_token_secret_id: ngrokToken, auth_secret_id: authSecret } = this.form.controls;
+        if (!this.disabled()) {
+            ngrokToken.enable({ emitEvent: false });
+            authSecret.enable({ emitEvent: false });
+        }
+        lockHiddenSecret(ngrokToken, this.hiddenNgrokToken());
+        lockHiddenSecret(authSecret, this.hiddenAuthSecret());
     }
 
     // --- Validator ---

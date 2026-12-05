@@ -10,7 +10,7 @@ import {
     extractHttpErrorMessage,
     hiddenSecretOf,
     isClientError,
-    relaxRequiredForHiddenSecret,
+    lockHiddenSecret,
     trackPickedSecrets,
 } from '@shared/utils';
 
@@ -107,7 +107,7 @@ export class VoiceModelConfigDialogComponent {
                     this.hiddenSecret.set(
                         hiddenSecretOf(config.api_key_secret_id, config.reference_names?.api_key_secret_id)
                     );
-                    relaxRequiredForHiddenSecret(this.form.get('api_key_secret_id')!, this.hiddenSecret());
+                    lockHiddenSecret(this.form.get('api_key_secret_id')!, this.hiddenSecret());
                     this.isLoading.set(false);
                 },
                 error: () => {

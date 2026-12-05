@@ -87,7 +87,7 @@
                 [hiddenValue]="hiddenNgrokToken()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
-                [readonly]="readonly() || !!hiddenNgrokToken()"
+                [readonly]="readonly()"
             />
             <app-binned-secret-note
                 [selected]="form.get('ngrok_auth_token_secret_id')?.value"
@@ -133,7 +133,7 @@
                     [hiddenValue]="hiddenAuthSecret()"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
-                    [readonly]="readonly() || !!hiddenAuthSecret()"
+                    [readonly]="readonly()"
                 />
                 <app-binned-secret-note
                     [selected]="form.get('auth_secret_id')?.value"

@@ -13,11 +13,11 @@ import { map, Observable, Subject, tap } from 'rxjs';
 import { ConfigService } from '../../../services/config';
 
 /**
- * Why a trigger node's Online / Offline switch goes no further: switching the trigger edits it, which the backend
- * refuses without Run on the flows using it.
+ * Why a trigger node's Online / Offline switch goes no further: switching the trigger edits its trigger nodes, which
+ * needs the Run permission on the flow the node is in.
  */
 export const WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE =
-    "You can't take this trigger online or offline because flows use it and you don't have the Use permission on flows.";
+    "You can't take this trigger online or offline because you don't have the Run permission on this flow.";
 
 interface ApiListResponse<T> {
     results: T[];

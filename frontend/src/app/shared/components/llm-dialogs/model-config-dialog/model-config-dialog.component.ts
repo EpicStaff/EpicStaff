@@ -31,9 +31,9 @@ import {
     extractHttpErrorMessage,
     hiddenSecretOf,
     isClientError,
+    lockHiddenSecret,
     perMillionToPerToken,
     perTokenToPerMillion,
-    relaxRequiredForHiddenSecret,
     trackPickedSecrets,
 } from '@shared/utils';
 import { catchError, debounceTime, EMPTY, finalize, map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
@@ -554,7 +554,7 @@ export class ModelConfigDialogComponent implements OnInit {
                     this.hiddenSecret.set(
                         hiddenSecretOf(config.api_key_secret_id, config.reference_names?.api_key_secret_id)
                     );
-                    relaxRequiredForHiddenSecret(this.form.controls.api_key_secret_id, this.hiddenSecret());
+                    lockHiddenSecret(this.form.controls.api_key_secret_id, this.hiddenSecret());
                     this.parameters.set(config.parameters);
                     this.connection.set(config.connection);
                     this.needsReview.set(config.needs_review);

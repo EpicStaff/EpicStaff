@@ -37,7 +37,7 @@ import { EnterSubmitDirective, HasEntityActionDirective, HasPermissionDirective 
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, hiddenSecretOf, trackPickedSecrets } from '@shared/utils';
+import { extractHttpErrorMessage, hiddenSecretOf, lockHiddenSecret, trackPickedSecrets } from '@shared/utils';
 import { Observable, of, timer } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
@@ -175,6 +175,7 @@ export class McpToolDialogComponent implements OnInit {
                 Validators.max(120),
             ]),
         });
+        lockHiddenSecret(this.form.controls['auth_secret_id'], this.hiddenAuthSecret());
         trackPickedSecrets(this.form, ['auth_secret_id'], this.pickedSecretIds, this.destroyRef);
     }
 
@@ -200,7 +201,7 @@ export class McpToolDialogComponent implements OnInit {
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
             timeout: formValue.timeout ?? 30,
-            // Only secrets the user may use are offered; a hidden one stays null, which keeps it.
+            // Only secrets the user may use are offered; a locked hidden one is left out of the value: null keeps it.
             auth_secret_id: formValue.auth_secret_id ?? null,
             init_timeout: formValue.init_timeout ?? 10,
         };

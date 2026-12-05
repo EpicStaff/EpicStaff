@@ -19,3 +19,14 @@ export function relaxRequiredForHiddenSecret(control: AbstractControl, hidden: H
     control.removeValidators(Validators.required);
     control.updateValueAndValidity();
 }
+
+/**
+ * Locks a single secret field that holds a hidden secret: the backend keeps the link only while null is sent back
+ * and refuses any other secret, so the field can be neither replaced nor cleared. The control is disabled (the
+ * picker shows the name with the lock, and validators no longer apply); read the form with `getRawValue()` so the
+ * null still goes out. A field holding a visible secret, or none, stays as it is.
+ */
+export function lockHiddenSecret(control: AbstractControl, hidden: HiddenSelectValue | null): void {
+    if (!hidden) return;
+    control.disable({ emitEvent: false });
+}

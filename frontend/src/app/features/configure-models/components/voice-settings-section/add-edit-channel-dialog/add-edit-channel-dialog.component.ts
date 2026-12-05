@@ -46,6 +46,7 @@ import {
     extractHttpErrorMessage,
     hiddenSecretOf,
     isClientError,
+    lockHiddenSecret,
     showTelegramRegistrationWarning,
     trackPickedSecrets,
 } from '@shared/utils';
@@ -158,11 +159,11 @@ export class AddEditChannelDialogComponent implements OnInit {
             realtime_agent_definition: [ch?.realtime_agent_definition ?? null],
             is_enabled: [ch?.is_enabled ?? true],
             account_sid: [tw?.account_sid ?? '', Validators.required],
-            // A hidden saved token fills the required field: null keeps it.
-            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, this.hiddenAuthToken ? [] : [Validators.required]],
+            auth_token_secret_id: [tw?.auth_token_secret_id ?? null, Validators.required],
             phone_number: [tw?.phone_number ?? ''],
             webhook_trigger: [(tw?.webhook_trigger?.id ?? null) as WebhookTriggerWrite | null],
         });
+        lockHiddenSecret(this.form.controls['auth_token_secret_id'], this.hiddenAuthToken);
         trackPickedSecrets(this.form, ['auth_token_secret_id'], this.pickedSecretIds, this.destroyRef);
         this.syncPhoneNumberDisabledState();
 
@@ -229,6 +230,8 @@ export class AddEditChannelDialogComponent implements OnInit {
         this.errorMessage.set(null);
 
         const v = this.form.value;
+        // Raw: a locked hidden token is sent back as null, which keeps it.
+        const authTokenSecretId: number | null = this.form.getRawValue().auth_token_secret_id;
         const saved = this.savedChannel();
 
         if (!saved) {
@@ -248,7 +251,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                             channel.id,
                             channel.token,
                             v.account_sid,
-                            v.auth_token_secret_id,
+                            authTokenSecretId,
                             v.phone_number,
                             channel.twilio ?? null
                         );
@@ -280,7 +283,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                             saved.id,
                             saved.token,
                             v.account_sid,
-                            v.auth_token_secret_id,
+                            authTokenSecretId,
                             v.phone_number,
                             saved.twilio ?? null
                         );
