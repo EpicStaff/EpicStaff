@@ -137,8 +137,17 @@ export interface StorageZipDownload {
     skipped: StorageZipSkipped;
 }
 
-/** Response of POST storage/copy/. */
-export type StorageCopyResponse = StorageWriteResponse;
+/**
+ * Response of POST storage/rename/: `to` is where the item went, "#N"-suffixed when an item the user can't see
+ * holds the asked-for name.
+ */
+export interface StorageRenameResponse {
+    from: string;
+    to: string;
+}
+
+/** Response of POST storage/move/ and storage/copy/: `to` is the destination folder the server used ("#N" as above). */
+export interface StorageTransferResponse extends StorageWriteResponse, StorageRenameResponse {}
 
 /** A flow, surface or agent linked to storage items; a flow or agent the user cannot view has a null `id`. */
 export interface StorageUsageItem {

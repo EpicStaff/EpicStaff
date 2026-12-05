@@ -363,6 +363,18 @@ describe('BulkDeleteDialogComponent', () => {
             );
         });
 
+        it('ends a usage line at its count when no names were sent', () => {
+            const unnamed: BulkDeletePreviewItem = {
+                id: 1,
+                name: 'Alpha',
+                usage: [{ label: 'agents', count: 2, sampleNames: [], hasMore: true }],
+            };
+            const fixture = renderFixture([flowsGroup({ deletable: [unnamed, ...plainItems(1, 2)] })]);
+
+            const inUseRow = rows(sections(fixture.nativeElement as HTMLElement)[0])[0];
+            expect(tooltipOf(fixture, inUseRow)).toBe('Used in 2 agents');
+        });
+
         it('lists the usage of an in-use row, one line each', () => {
             const fixture = renderFixture([flowsGroup({ deletable: [TWO_LINE_USAGE_ITEM, ...plainItems(1, 2)] })]);
 

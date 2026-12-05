@@ -532,9 +532,9 @@
                                         }
                                     </button>
                                 </span>
-                                <ng-container
-                                    [ngTemplateOutlet]="hiddenReferenceLock"
-                                    [ngTemplateOutletContext]="{ $implicit: 'tool' }"
+                                <app-hidden-item-lock
+                                    class="res-row__lock"
+                                    kind="tool"
                                 />
                             </div>
                         }
@@ -655,9 +655,9 @@
                                     matTooltipPosition="above"
                                     >{{ col.name }}</span
                                 >
-                                <ng-container
-                                    [ngTemplateOutlet]="hiddenReferenceLock"
-                                    [ngTemplateOutletContext]="{ $implicit: 'knowledge collection' }"
+                                <app-hidden-item-lock
+                                    class="res-row__lock"
+                                    kind="knowledge collection"
                                 />
                             </div>
                         }
@@ -694,20 +694,3 @@
         </div>
     }
 </div>
-
-<ng-template
-    #hiddenReferenceLock
-    let-kind
->
-    <span
-        class="res-row__lock"
-        role="img"
-        [attr.aria-label]="hiddenReferenceLabel(kind)"
-        [matTooltip]="hiddenReferenceLabel(kind)"
-    >
-        <app-svg-icon
-            icon="lock"
-            size="14px"
-        />
-    </span>
-</ng-template>

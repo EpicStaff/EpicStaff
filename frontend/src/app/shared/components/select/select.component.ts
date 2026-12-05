@@ -21,11 +21,12 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { deepEqual, hiddenReferenceReason } from '@shared/utils';
+import { deepEqual } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
@@ -97,6 +98,7 @@ let nextSelectId = 0;
         CdkTrapFocus,
         TooltipComponent,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
     ],
@@ -269,10 +271,6 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly shownHiddenValue = computed(() => {
         const value = this.selectedValue();
         return value === null || value === undefined ? this.hiddenValue() : null;
-    });
-    protected readonly hiddenValueTooltip = computed(() => {
-        const hidden = this.shownHiddenValue();
-        return hidden ? hiddenReferenceReason(hidden.kind) : '';
     });
 
     protected readonly displayText = computed<string>(() => {

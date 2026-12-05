@@ -56,7 +56,8 @@ describe('SecretUsageDialogComponent', () => {
         fixture.detectChanges();
         TestBed.inject(HttpTestingController).expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`).flush(response);
         fixture.detectChanges();
-        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')?.click();
+        // The visible flow's nodes toggle; a hidden flow has none.
+        element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')!.click();
         fixture.detectChanges();
     }
 

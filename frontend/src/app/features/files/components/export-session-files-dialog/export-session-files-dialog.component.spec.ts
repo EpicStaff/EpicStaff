@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 
@@ -16,6 +16,7 @@ const OUTPUT_FILES: SessionOutputFile[] = [
 ];
 
 function render(): {
+    fixture: ComponentFixture<ExportSessionFilesDialogComponent>;
     host: HTMLElement;
     downloadZip: ReturnType<typeof vi.fn>;
     warning: ReturnType<typeof vi.fn>;
@@ -33,7 +34,7 @@ function render(): {
     });
     const fixture = TestBed.createComponent(ExportSessionFilesDialogComponent);
     fixture.detectChanges();
-    return { host: fixture.nativeElement as HTMLElement, downloadZip, warning };
+    return { fixture, host: fixture.nativeElement as HTMLElement, downloadZip, warning };
 }
 
 function rowNamed(host: HTMLElement, name: string): HTMLElement {
@@ -77,5 +78,16 @@ describe('ExportSessionFilesDialogComponent', () => {
         expect(warning).toHaveBeenCalledExactlyOnceWith(
             "1 file was left out of the download because you can't export it: out/data.json."
         );
+    });
+    it('filters the files the user cannot view by the search too', () => {
+        const { fixture, host } = render();
+
+        const search = host.querySelector<HTMLInputElement>('.files-dialog__search-input')!;
+        search.value = 'report';
+        search.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        expect(host.textContent).toContain('report.txt');
+        expect(host.textContent).not.toContain('salaries.csv');
     });
 });

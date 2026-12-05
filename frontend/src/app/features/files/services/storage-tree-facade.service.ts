@@ -30,6 +30,7 @@ import { StorageItem, StorageItemInfo, StorageUsage, StorageUsageGroup } from '.
 import { recycleBinPurgeMessage } from '../utils/recycle-bin-purge.utils';
 import { movedStorageItemsMessage } from '../utils/storage-delete-message.utils';
 import { getFileExtension } from '../utils/storage-file.utils';
+import { normalizeStoragePath } from '../utils/storage-path.utils';
 import { toStorageItems } from '../utils/storage-tree.utils';
 import { describeUploadFailures } from '../utils/upload-error.utils';
 import { zipSkippedMessage } from '../utils/zip-download.utils';
@@ -54,6 +55,8 @@ interface TreeRefreshRequest {
 interface MoveOutcome {
     moved: StorageItem[];
     failed: StorageItem[];
+    /** The folder the server moved into ("#N" when a hidden item held the asked-for name); null when nothing moved. */
+    destination: string | null;
 }
 
 /** Names listed per resource kind in the delete warning before the rest collapse into "and N more". */
@@ -503,7 +506,8 @@ export class StorageTreeFacade {
                         this.toastService.success(`"${item.name}" copied`);
                         const purgeMessage = recycleBinPurgeMessage(response.recycle_bin_purged);
                         if (purgeMessage) this.toastService.warning(purgeMessage);
-                        this.reloadTreePreservingExpansion(result.toPath ? [result.toPath] : []);
+                        const destination = normalizeStoragePath(response.to);
+                        this.reloadTreePreservingExpansion(destination ? [destination] : []);
                     },
                     error: () => this.toastService.error(`Failed to copy "${item.name}"`),
                 });
@@ -520,12 +524,18 @@ export class StorageTreeFacade {
             .rename(from, to)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: () => {
-                    this.toastService.success(`Renamed to "${event.item.name}"`);
+                // `renamed.to` is the server's path: "#N"-suffixed when an item the user can't see holds the name.
+                next: (renamed) => {
+                    const renamedItem = {
+                        ...event.item,
+                        path: renamed.to,
+                        name: normalizeStoragePath(renamed.to).split('/').pop() ?? renamed.to,
+                    };
+                    this.toastService.success(`Renamed to "${renamedItem.name}"`);
                     if (this.selectedFile()?.path === from) {
-                        this.selectedFile.set(event.item);
+                        this.selectedFile.set(renamedItem);
                     }
-                    const extras = event.item.type === 'folder' ? [to] : [];
+                    const extras = renamedItem.type === 'folder' ? [renamed.to] : [];
                     this.reloadTreePreservingExpansion(extras);
                 },
                 error: () => {
@@ -544,7 +554,7 @@ export class StorageTreeFacade {
         );
         if (items.length === 0) return;
 
-        const destination = to === '/' ? '' : to;
+        let destination = normalizeStoragePath(to);
         this.moveSequentially(items, to)
             .pipe(
                 finalize(() => {
@@ -554,6 +564,7 @@ export class StorageTreeFacade {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((outcome) => {
+                destination = outcome.destination ?? destination;
                 this.clearSelectedFileIfMoved(outcome.moved);
                 this.notifyMoveOutcome(outcome, {
                     success: items.length === 1 ? `"${items[0].name}" moved` : `${items.length} items moved`,
@@ -617,14 +628,15 @@ export class StorageTreeFacade {
         return from(items).pipe(
             concatMap((item) =>
                 this.storageApiService.move(item.path, to).pipe(
-                    map(() => ({ item, moved: true })),
-                    catchError(() => of({ item, moved: false }))
+                    map((response) => ({ item, moved: true, destination: normalizeStoragePath(response.to) })),
+                    catchError(() => of({ item, moved: false, destination: null }))
                 )
             ),
             toArray(),
             map((results) => ({
                 moved: results.filter((result) => result.moved).map((result) => result.item),
                 failed: results.filter((result) => !result.moved).map((result) => result.item),
+                destination: [...results].reverse().find((result) => result.moved)?.destination ?? null,
             }))
         );
     }

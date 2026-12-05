@@ -216,8 +216,10 @@ function plainRow(id: number, name: string): BulkDeleteDialogRow {
 }
 
 function usageLineText(line: BulkDeleteUsageLine): string {
+    const used = `Used in ${line.count} ${line.label}`;
+    if (line.sampleNames.length === 0) return used;
     const more = line.hasMore ? ' and more' : '';
-    return `Used in ${line.count} ${line.label}: ${line.sampleNames.join(', ')}${more}`;
+    return `${used}: ${line.sampleNames.join(', ')}${more}`;
 }
 
 function capitalize(text: string): string {

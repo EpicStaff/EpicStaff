@@ -47,10 +47,15 @@ export class ExportSessionFilesDialogComponent {
     private readonly destroyRef = inject(DestroyRef);
 
     readonly outputFiles = signal<SessionOutputFile[]>(this.data.outputFiles);
-    /** Files the user cannot view: listed by name only, never picked, opened or downloaded. */
-    readonly hiddenFiles = computed(() => this.outputFiles().filter((file) => file.path === null));
     readonly rootNodes = signal<TreeNode[]>([]);
     readonly searchQuery = signal('');
+    /** Files the user cannot view: listed by name only, never picked, opened or downloaded. */
+    readonly hiddenFiles = computed(() => {
+        const query = this.searchQuery().toLowerCase().trim();
+        return this.outputFiles().filter(
+            (file) => file.path === null && (!query || file.name.toLowerCase().includes(query))
+        );
+    });
     readonly selected = signal<Set<string>>(new Set());
     readonly isDownloading = signal(false);
 

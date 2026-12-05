@@ -25,14 +25,10 @@
                     [style.background-color]="dotColor"
                 ></span>
             }
-            @if (shownHiddenValue()) {
-                <app-svg-icon
+            @if (shownHiddenValue(); as hidden) {
+                <app-hidden-item-lock
                     class="selector__hidden-lock"
-                    icon="lock"
-                    size="14px"
-                    role="img"
-                    [attr.aria-label]="hiddenValueTooltip()"
-                    [matTooltip]="hiddenValueTooltip()"
+                    [kind]="hidden.kind"
                 />
             }
             {{ readonlyDisplayText() }}
@@ -81,14 +77,10 @@
                             [style.background-color]="dotColor"
                         ></span>
                     }
-                    @if (shownHiddenValue()) {
-                        <app-svg-icon
+                    @if (shownHiddenValue(); as hidden) {
+                        <app-hidden-item-lock
                             class="selector__hidden-lock"
-                            icon="lock"
-                            size="14px"
-                            role="img"
-                            [attr.aria-label]="hiddenValueTooltip()"
-                            [matTooltip]="hiddenValueTooltip()"
+                            [kind]="hidden.kind"
                         />
                     }
                     @if (showsOnlyIcon()) {

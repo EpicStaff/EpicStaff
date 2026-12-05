@@ -2,11 +2,11 @@ import { Dialog } from '@angular/cdk/dialog';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
+import { EMPTY, map, Observable, of, Subject, throwError } from 'rxjs';
 
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
-import { StorageItem } from '../models/storage.models';
+import { StorageItem, StorageRenameResponse, StorageTransferResponse } from '../models/storage.models';
 import { StorageApiService } from './storage-api.service';
 import { StorageTreeFacade } from './storage-tree-facade.service';
 
@@ -42,10 +42,10 @@ describe('StorageTreeFacade moves', () => {
             mkdir: vi.fn((path: string) => of({ path, created: true })),
             downloadZip: vi.fn(() => of({ blob: new Blob(['zip']), skipped: { count: 0, names: [] } })),
             delete: vi.fn(() => of(undefined)),
-            move: vi.fn((from: string): Observable<void> => {
+            move: vi.fn((from: string, to: string): Observable<StorageTransferResponse> => {
                 const request = new Subject<void>();
                 pendingMoves.set(from, request);
-                return request;
+                return request.pipe(map(() => ({ from, to, recycle_bin_purged: [] })));
             }),
         };
         toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
@@ -248,7 +248,12 @@ describe('StorageTreeFacade loading state', () => {
 });
 
 describe('StorageTreeFacade rename', () => {
-    function setUp(rename: () => Observable<void>): { facade: StorageTreeFacade; failedPaths: string[] } {
+    function setUp(rename: () => Observable<StorageRenameResponse>): {
+        facade: StorageTreeFacade;
+        failedPaths: string[];
+        success: ReturnType<typeof vi.fn>;
+    } {
+        const success = vi.fn();
         TestBed.configureTestingModule({
             providers: [
                 StorageTreeFacade,
@@ -256,7 +261,7 @@ describe('StorageTreeFacade rename', () => {
                     provide: StorageApiService,
                     useValue: { refreshTick: signal(0), triggerRefresh: vi.fn(), list: vi.fn(() => of([])), rename },
                 },
-                { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn() } },
+                { provide: ToastService, useValue: { error: vi.fn(), success } },
                 { provide: ConfirmationDialogService, useValue: {} },
                 { provide: Dialog, useValue: {} },
             ],
@@ -264,7 +269,7 @@ describe('StorageTreeFacade rename', () => {
         const facade = TestBed.inject(StorageTreeFacade);
         const failedPaths: string[] = [];
         facade.renameFailed.subscribe((path) => failedPaths.push(path));
-        return { facade, failedPaths };
+        return { facade, failedPaths, success };
     }
 
     function renameNotes(facade: StorageTreeFacade): void {
@@ -280,11 +285,23 @@ describe('StorageTreeFacade rename', () => {
     });
 
     it('reports nothing when the rename succeeds', () => {
-        const { facade, failedPaths } = setUp(() => of(undefined));
+        const { facade, failedPaths } = setUp(() => of({ from: 'docs/notes.txt', to: 'docs/memo.txt' }));
 
         renameNotes(facade);
 
         expect(failedPaths).toEqual([]);
+    });
+
+    it('names and selects the "#N" item the server made when a hidden item holds the name', () => {
+        const { facade, success } = setUp(() => of({ from: 'docs/notes.txt', to: 'docs/memo #2.txt' }));
+        facade.selectedFile.set(file('docs/notes.txt'));
+
+        renameNotes(facade);
+
+        expect(success).toHaveBeenCalledWith('Renamed to "memo #2.txt"');
+        expect(facade.selectedFile()).toEqual(
+            expect.objectContaining({ path: 'docs/memo #2.txt', name: 'memo #2.txt' })
+        );
     });
 });
 

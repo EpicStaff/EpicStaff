@@ -1,3 +1,4 @@
+import type { TransferJobMainEntity } from '../../core/models/transfer-job.model';
 import { ToastPosition, ToastService } from '../../services/notifications';
 import { EXPORT_WARNING_DURATION_MS } from '../constants/export-warning.constants';
 import { ExcludedExportEntity, ExcludedExportItem } from '../models/export-result.model';
@@ -28,7 +29,10 @@ const SESSION_EXPORT_FLOW_LABEL = { singular: 'flow', plural: 'flows' };
  *  [{ type: 'Flow', count: 1, names: ['Payroll'] }], 'Session'
  *    → 'Exported without the sub-sessions of 1 flow (Payroll). You do not have permission to export this flow.'
  */
-export function formatExportExclusionWarning(excluded: ExcludedExportEntity[], mainEntity?: string): string | null {
+export function formatExportExclusionWarning(
+    excluded: ExcludedExportEntity[],
+    mainEntity?: TransferJobMainEntity
+): string | null {
     if (excluded.length === 0) {
         return null;
     }
@@ -45,7 +49,7 @@ export function formatExportExclusionWarning(excluded: ExcludedExportEntity[], m
 export function showExportExclusionWarning(
     toastService: ToastService,
     excluded: ExcludedExportEntity[],
-    mainEntity?: string,
+    mainEntity?: TransferJobMainEntity,
     position?: ToastPosition
 ): void {
     const warning = formatExportExclusionWarning(excluded, mainEntity);

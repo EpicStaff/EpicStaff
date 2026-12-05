@@ -26,9 +26,9 @@ export interface SurfaceUsageFlowDto {
 export interface SurfaceUsageDto {
     agents: SurfaceUsageAgentDto[];
     flows: SurfaceUsageFlowDto[];
-    /** Always 0 now: agents the caller cannot view are listed by name. Kept for older servers. */
+    /** Always 0: the server lists agents the caller cannot view by name, in `agents`. */
     hidden_agent_count: number;
-    /** Always 0 now: flows the caller cannot view are listed by name. Kept for older servers. */
+    /** Always 0: the server lists flows the caller cannot view by name, in `flows`. */
     hidden_flow_count: number;
 }
 

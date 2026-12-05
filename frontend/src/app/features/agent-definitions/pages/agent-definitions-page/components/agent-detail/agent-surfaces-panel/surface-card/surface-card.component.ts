@@ -25,6 +25,7 @@ import {
     AuthorshipDetailsDialogService,
     CheckboxComponent,
     ConfirmationDialogService,
+    HiddenItemLockComponent,
     MachineFileAccessListComponent,
     newMachineFileAccessRow,
     SelectDropdownComponent,
@@ -40,7 +41,6 @@ import {
     TooltipOnOverflowDirective,
 } from '@shared/directives';
 import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
-import { hiddenReferenceReason } from '@shared/utils';
 import { map, switchMap, take } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -93,6 +93,7 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
     imports: [
         FormsModule,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         MatTooltipModule,
         SelectDropdownComponent,
         SelectDropdownTriggerDirective,
@@ -1289,10 +1290,6 @@ export class SurfaceCardComponent {
 
     onCancel(): void {
         this.cancel.emit();
-    }
-
-    protected hiddenReferenceLabel(kind: string): string {
-        return hiddenReferenceReason(kind);
     }
 
     private visibleCollectionIds(): Set<number> {

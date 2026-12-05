@@ -8,12 +8,13 @@ import { withPermission } from '../../../core/http/permission-context';
 import { ConfigService } from '../../../services/config';
 import {
     SessionOutputFile,
-    StorageCopyResponse,
     StorageFileRecord,
     StorageItem,
     StorageItemInfo,
     StorageMkdirResponse,
+    StorageRenameResponse,
     StorageStreamUploadResponse,
+    StorageTransferResponse,
     StorageTreeResponse,
     StorageUploadLimits,
     StorageUsage,
@@ -139,19 +140,19 @@ export class StorageApiService {
         return this.http.post<StorageUsage>(`${this.apiUrl}usage/`, { paths });
     }
 
-    rename(from: string, to: string): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}rename/`, { from_path: from, to_path: to });
+    rename(from: string, to: string): Observable<StorageRenameResponse> {
+        return this.http.post<StorageRenameResponse>(`${this.apiUrl}rename/`, { from_path: from, to_path: to });
     }
 
-    move(from: string, to: string): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}move/`, {
+    move(from: string, to: string): Observable<StorageTransferResponse> {
+        return this.http.post<StorageTransferResponse>(`${this.apiUrl}move/`, {
             from_path: from,
             to_path: this.normalizeCopyTargetPath(to),
         });
     }
 
-    copy(from: string, to: string): Observable<StorageCopyResponse> {
-        return this.http.post<StorageCopyResponse>(`${this.apiUrl}copy/`, {
+    copy(from: string, to: string): Observable<StorageTransferResponse> {
+        return this.http.post<StorageTransferResponse>(`${this.apiUrl}copy/`, {
             from_path: from,
             to_path: this.normalizeCopyTargetPath(to),
         });
