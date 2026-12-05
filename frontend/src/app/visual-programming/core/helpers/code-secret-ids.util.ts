@@ -29,6 +29,31 @@ export function withHiddenSecretIds(
     return [...pickedSecretIds, ...(nodeSecretIds ?? []).filter((secretId) => secretId === null)];
 }
 
+/** The secrets of a node's code block as the node keeps them: `secret_names` follows `secret_ids` position by position. */
+type CodeSecrets = { readonly secret_ids?: readonly CodeSecretId[]; readonly secret_names?: readonly string[] };
+
+/** The names of the code's secrets the user can't see, in order. The secrets field shows them locked. */
+export function hiddenSecretNames(code: CodeSecrets | null | undefined): string[] {
+    const names = code?.secret_names ?? [];
+    return (code?.secret_ids ?? []).flatMap((secretId, index) =>
+        secretId === null && names[index] !== undefined ? [names[index]] : []
+    );
+}
+
+/**
+ * The names of the picked secrets, one per id in order: from `nameOf` (the secrets list), else the name the code held
+ * for it, else `secret #id`. Followed by `hiddenSecretNames`, they line up with `withHiddenSecretIds`.
+ */
+export function pickedSecretNames(
+    pickedSecretIds: readonly number[],
+    code: CodeSecrets | null | undefined,
+    nameOf: (secretId: number) => string | undefined
+): string[] {
+    const names = code?.secret_names ?? [];
+    const heldNames = new Map((code?.secret_ids ?? []).map((secretId, index) => [secretId, names[index]]));
+    return pickedSecretIds.map((secretId) => nameOf(secretId) ?? heldNames.get(secretId) ?? `secret #${secretId}`);
+}
+
 /** The ids of the secrets the node's Python code reads (both blocks of a classification table); empty for other nodes. */
 export function codeSecretIds(node: NodeModel): CodeSecretId[] {
     switch (node.type) {

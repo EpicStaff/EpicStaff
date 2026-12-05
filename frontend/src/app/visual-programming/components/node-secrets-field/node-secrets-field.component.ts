@@ -12,6 +12,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     BinnedSecretNoteComponent,
@@ -24,6 +25,7 @@ import { codeSuggestionKeyLabel } from '@shared/utils';
 
 import { PLATFORM_IS_MAC } from '../../../core/services/platform-is-mac.token';
 import { ToastService } from '../../../services/notifications';
+import { hiddenReferenceReason } from '../../core/helpers/hidden-reference.util';
 import { FieldName } from '../../utils/diff';
 import { MissingReferenceNoteComponent } from '../missing-reference-note/missing-reference-note.component';
 
@@ -36,6 +38,7 @@ type SecretsDiffField = Extract<FieldName, `${string}.secret_names`>;
 @Component({
     selector: 'app-node-secrets-field',
     imports: [
+        MatTooltipModule,
         AppSvgIconComponent,
         BinnedSecretNoteComponent,
         HelpTooltipComponent,
@@ -59,11 +62,18 @@ export class NodeSecretsFieldComponent {
     );
     public readonly readonly = input<boolean>(false);
     public readonly names = input<string[]>([]);
+    /**
+     * Names of the secrets the code reads that the user can't see. Shown locked under the field, never offered and
+     * never removable: the backend keeps them whatever the field sends.
+     */
+    public readonly hiddenNames = input<readonly string[]>([]);
     /** Dropdown width — narrow panels (e.g. CDT's 350px sidebar) need a smaller value than
      *  the 390px default so the panel doesn't overflow past the field's own column. */
     public readonly panelWidth = input<string>('390px');
     /** The diff field these secrets are, for the note on the Changes tab of a version preview about deleted ones. */
     public readonly diffField = input<SecretsDiffField | null>(null);
+
+    protected readonly hiddenSecretReason = hiddenReferenceReason('secret');
 
     private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
     public readonly multiSelectRef = viewChild<MultiSelectComponent>('multiSelect');

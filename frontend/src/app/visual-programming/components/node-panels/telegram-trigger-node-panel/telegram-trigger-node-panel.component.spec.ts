@@ -1209,3 +1209,43 @@ describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger 
         expect(fixture.componentInstance.form.value.webhook_trigger).toBe(3);
     });
 });
+
+describe('TelegramTriggerNodePanelComponent with a bot key the user cannot see', () => {
+    // The backend reads a secret the user can't see as null and names it in `reference_names`; null keeps it.
+    const HIDDEN_KEY_NODE = registrationNode(
+        { telegram_bot_api_key_secret_id: null },
+        { referenceNames: { telegram_bot_api_key_secret_id: 'Support bot key' } }
+    );
+
+    /** As `openSaved`, for a user who may edit and run the flow. */
+    function openEditable(node: TelegramTriggerNodeModel): Panel {
+        configure();
+        TestBed.overrideProvider(PermissionsService, { useValue: { can: () => true } });
+        markSaved(node);
+        return open(node);
+    }
+
+    it('shows the key by name, accepts the form without picking another, and keeps it on save', () => {
+        const { panel } = openEditable(HIDDEN_KEY_NODE);
+
+        expect(panel['hiddenBotKey']()).toEqual({ name: 'Support bot key', kind: 'secret' });
+        expect(panel.form.valid).toBe(true);
+        expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBeNull();
+    });
+
+    // The select shows the hidden key only while its value is null (select.component.spec).
+    it('replaces it with a picked key', () => {
+        const { panel } = openEditable(HIDDEN_KEY_NODE);
+
+        panel.form.get('telegram_bot_api_key_secret_id')!.setValue(5);
+
+        expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBe(5);
+    });
+
+    it('requires a key on a node that holds none', () => {
+        const { panel } = openEditable(registrationNode({ telegram_bot_api_key_secret_id: null }));
+
+        expect(panel['hiddenBotKey']()).toBeNull();
+        expect(panel.form.get('telegram_bot_api_key_secret_id')!.hasError('required')).toBe(true);
+    });
+});

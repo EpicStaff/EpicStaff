@@ -27,7 +27,12 @@ import { toVenvSelectItems } from '../../../../features/virtual-environments/uti
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
-import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { PythonNode } from '../../../core/models/python-node.model';
@@ -123,11 +128,17 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     );
     protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
     public readonly selectedSecretIds = signal<number[]>([]);
-    public readonly secretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
-            : (this.node().data.secret_names ?? [])
+    /** The secrets the code reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly hiddenSecretNames = computed(() => hiddenSecretNames(this.node().data));
+    protected readonly visibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.selectedSecretIds(),
+            this.node().data,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
     );
+    /** Every secret the code reads, hidden ones last, in the order of the saved `secret_ids`. */
+    public readonly secretNames = computed(() => [...this.visibleSecretNames(), ...this.hiddenSecretNames()]);
     public readonly venvs = signal<Venv[]>([]);
     public readonly loadingVenvs = signal<boolean>(false);
     public readonly venvItems = computed<SelectItem[]>(() => [

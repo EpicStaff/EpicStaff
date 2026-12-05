@@ -2,18 +2,28 @@ import { computed, DestroyRef, inject, Injectable, Signal, signal } from '@angul
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { canOnEntity, isSecretCodeLocked } from '@shared/utils';
+import { canOnEntity, isSecretCodeLocked, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Subject, throttleTime } from 'rxjs';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
+import { codeSecretIds } from '../core/helpers/code-secret-ids.util';
 import { isTriggerNodeType } from '../core/helpers/trigger-node-type.util';
+import { NodeModel } from '../core/models/node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 
 export const TRIGGER_NODES_NEED_USE_MESSAGE =
     'Adding or changing trigger nodes (Webhook, Telegram, Schedule) needs the Run permission on this flow.';
 
 export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
+
+/**
+ * Why `count` nodes were left where they are by a copy into a flow (paste, extract to subflow, unpack): their code
+ * reads secrets the user can't use (`isNodeCodeSecretLocked`). `notDone` says what did not happen to them.
+ */
+export function secretCodeNodesLeftMessage(count: number, notDone: string): string {
+    return `${count} node${count > 1 ? 's were' : ' was'} not ${notDone}. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`;
+}
 
 /** What the editor knows of the open flow: the user's own actions on it. */
 type OpenFlowActions = { readonly entity_actions_allowed?: readonly ActionCode[] };
@@ -75,6 +85,14 @@ export class FlowReadOnlyService {
     /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`); a secret the user can't see (`null`) locks it. */
     public isSecretCodeLocked(secretIds: readonly (number | null)[]): boolean {
         return isSecretCodeLocked(secretIds, (secretId) => this.secretsStorage.canUseSecret(secretId));
+    }
+
+    /**
+     * Whether this node may not be copied into a flow (paste, extract to subflow, unpack): its code reads a secret the
+     * user can't see or can't use, and the backend refuses creating such code. Nodes without code never are.
+     */
+    public isNodeCodeSecretLocked(node: NodeModel): boolean {
+        return this.isSecretCodeLocked(codeSecretIds(node));
     }
 
     /** Say why a write interaction was blocked, at most once per 3 seconds. */

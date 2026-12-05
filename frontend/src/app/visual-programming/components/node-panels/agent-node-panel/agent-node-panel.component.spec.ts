@@ -6,6 +6,7 @@ import { HasPermissionDirective } from '@shared/directives';
 import { NodeType } from '@shared/models';
 import { of, Subject } from 'rxjs';
 
+import { AgentDefinition } from '../../../../features/agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { SurfacesApiService } from '../../../../features/agent-definitions/services/surfaces-api.service';
 import { ToastService } from '../../../../services/notifications';
@@ -58,10 +59,13 @@ function agentNode(id: string, tempIdPrefix = ''): AgentNodeModel {
     };
 }
 
-function createCollapsedPanel(): ComponentFixture<AgentNodePanelComponent> {
+function createCollapsedPanel(
+    node: AgentNodeModel = agentNode('node-1'),
+    agents: Partial<AgentDefinition>[] = []
+): ComponentFixture<AgentNodePanelComponent> {
     TestBed.configureTestingModule({
         providers: [
-            { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+            { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of(agents) } },
             { provide: SurfacesApiService, useValue: { getSurfaces: () => of([]) } },
             {
                 provide: SidePanelService,
@@ -94,7 +98,7 @@ function createCollapsedPanel(): ComponentFixture<AgentNodePanelComponent> {
         },
     });
     const fixture = TestBed.createComponent(AgentNodePanelComponent);
-    fixture.componentRef.setInput('node', agentNode('node-1'));
+    fixture.componentRef.setInput('node', node);
     fixture.detectChanges();
     return fixture;
 }
@@ -163,5 +167,73 @@ describe('AgentNodePanelComponent inserting an input into instructions (collapse
         clickInputChip(fixture, 'topic');
 
         expect(instructionsOf(fixture)).toEqual(['alpha {topic}', 'beta {topic}']);
+    });
+});
+
+describe('AgentNodePanelComponent with an agent the user cannot see', () => {
+    // The backend keeps the id of an agent the user can't view and names it in `reference_names`.
+    const HIDDEN_AGENT_NODE: AgentNodeModel = {
+        ...agentNode('node-hidden'),
+        data: { ...agentNode('node-hidden').data, agent_definition: 9 },
+        referenceNames: { agent_definition: 'Payroll agent' },
+    };
+    const VISIBLE_AGENTS: Partial<AgentDefinition>[] = [{ id: 2, name: 'Researcher', default_surfaces: [] }];
+
+    beforeEach(() =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        )
+    );
+
+    function agentTrigger(fixture: ComponentFixture<AgentNodePanelComponent>): { name: string; lock: string | null } {
+        const trigger = (fixture.nativeElement as HTMLElement).querySelector('.dropdown-trigger')!;
+        return {
+            name: trigger.querySelector('.dropdown-trigger__label')!.textContent!.trim(),
+            lock: trigger.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null,
+        };
+    }
+
+    it('shows the saved agent by name, locked, and lists it as an option that cannot be picked', () => {
+        const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, VISIBLE_AGENTS);
+
+        expect(agentTrigger(fixture)).toEqual({
+            name: 'Payroll agent',
+            lock: "You don't have access to this agent",
+        });
+        expect(fixture.componentInstance.agentItems()).toEqual([
+            { name: 'Researcher', value: 2 },
+            {
+                name: 'Payroll agent',
+                value: 9,
+                icon: 'lock',
+                disabled: true,
+                tip: "You don't have access to this agent",
+            },
+        ]);
+    });
+
+    it('saves the hidden agent unchanged', () => {
+        const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, VISIBLE_AGENTS);
+
+        expect(fixture.componentInstance.onSave()!.data.agent_definition).toBe(9);
+    });
+
+    it('replaces it with a picked agent, after which it is no longer offered', () => {
+        const fixture = createCollapsedPanel(HIDDEN_AGENT_NODE, VISIBLE_AGENTS);
+        const panel = fixture.componentInstance;
+
+        panel.onAgentSelectionChange([2]);
+        const saved = panel.onSave()!;
+        fixture.componentRef.setInput('node', saved);
+        fixture.detectChanges();
+
+        expect(saved.data.agent_definition).toBe(2);
+        expect(agentTrigger(fixture)).toEqual({ name: 'Researcher', lock: null });
+        expect(panel.agentItems()).toEqual([{ name: 'Researcher', value: 2 }]);
     });
 });

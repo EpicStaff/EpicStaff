@@ -66,7 +66,12 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
-import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
 import { CdtSection, reconcileCdtSections } from '../../../core/models/cdt-section.model';
@@ -363,18 +368,33 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     );
     public readonly preSelectedSecretIds = signal<number[]>([]);
     public readonly postSelectedSecretIds = signal<number[]>([]);
-    public readonly preSecretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.preSelectedSecretIds())
-            : ((this.node().data as { table?: ClassificationDecisionTableData })?.table?.pre_computation
-                  ?.secret_names ?? [])
+    /** The secrets each computation reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly preHiddenSecretNames = computed(() =>
+        hiddenSecretNames(this.node().data.table?.pre_computation)
     );
-    public readonly postSecretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.postSelectedSecretIds())
-            : ((this.node().data as { table?: ClassificationDecisionTableData })?.table?.post_computation
-                  ?.secret_names ?? [])
+    protected readonly postHiddenSecretNames = computed(() =>
+        hiddenSecretNames(this.node().data.table?.post_computation)
     );
+    protected readonly preVisibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.preSelectedSecretIds(),
+            this.node().data.table?.pre_computation,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
+    );
+    protected readonly postVisibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.postSelectedSecretIds(),
+            this.node().data.table?.post_computation,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
+    );
+    /** Every secret each computation reads, hidden ones last, in the order of its saved `secret_ids`. */
+    public readonly preSecretNames = computed(() => [...this.preVisibleSecretNames(), ...this.preHiddenSecretNames()]);
+    public readonly postSecretNames = computed(() => [
+        ...this.postVisibleSecretNames(),
+        ...this.postHiddenSecretNames(),
+    ]);
     private readonly codeChange$ = new Subject<void>();
     private sidePanelService = inject(SidePanelService);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);

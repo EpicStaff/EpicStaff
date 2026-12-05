@@ -11,8 +11,12 @@ export interface SubGraphNode extends AuthorshipFields, NodeIdentityDto, Numbere
     graph: number;
     /** Null when the referenced flow was deleted (`on_delete=SET_NULL`). */
     subgraph: number | null;
-    /** Nested light graph object (populated by backend serializer). */
+    /**
+     * Nested light graph object (populated by backend serializer). For a flow the user can't see, only its name, with
+     * a null id: `subgraph` keeps the id.
+     */
     subgraph_detail?: GetGraphLightRequest | null;
+    reference_names?: { subgraph: string | null };
     input_map: Record<string, unknown>;
     output_variable_path: string | null;
     metadata: Record<string, unknown>;

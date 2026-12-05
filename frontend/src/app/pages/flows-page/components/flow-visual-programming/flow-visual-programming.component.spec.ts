@@ -14,7 +14,8 @@ import {
     UnsavedChangesDialogService,
 } from '@shared/components';
 import { ActionCode, BulkDeleteResponse, GraphSessionStatus, NodeType, ResourceCode } from '@shared/models';
-import { LlmConfigStorageService } from '@shared/services';
+import { LlmConfigStorageService, SecretsStorageService } from '@shared/services';
+import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
@@ -2808,6 +2809,10 @@ describe('FlowVisualProgrammingComponent', () => {
 
             beforeEach(() => {
                 openFlow(parentGraph);
+                // The canvas loads the secrets the user can see; here the user may use the one the subflow's code reads.
+                vi.spyOn(TestBed.inject(SecretsStorageService), 'canUseSecret').mockImplementation(
+                    (secretId) => secretId === livePython.python_code.secrets![0].id
+                );
                 // Used by this flow only, so an allowed unpack asks nothing and deletes the subflow.
                 flowsApi['getSubflowUsage'] = vi.fn().mockReturnValue(of({ parent_flow_ids: [1] }));
                 bulkDelete = flowsStorage.bulkDelete;
@@ -2877,6 +2882,34 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(toast['success']).toHaveBeenCalledWith(
                     'Unpacked "Sub" into the current flow and deleted the subflow'
                 );
+            });
+
+            it('refuses a subflow whose code reads a secret the user cannot see, like a paste, and changes nothing', () => {
+                const subflowWithHiddenSecret = graphDto({
+                    ...subflowWithoutTriggers,
+                    python_node_list: [
+                        {
+                            ...livePython,
+                            graph: SUBFLOW_ID,
+                            node_name: 'Sub python',
+                            python_code: { ...livePython.python_code, secrets: [{ id: null, name: 'PAYROLL_KEY' }] },
+                        },
+                    ],
+                });
+                const flowBefore = flowService.getFlowState();
+
+                unpack(subflowWithHiddenSecret);
+
+                expect(toast['warning']).toHaveBeenCalledExactlyOnceWith(
+                    `Nothing was unpacked. 1 node was not unpacked. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+                expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
+                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowService.getFlowState()).toEqual(flowBefore);
+                expect(toast['success']).not.toHaveBeenCalled();
             });
 
             it('still asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {

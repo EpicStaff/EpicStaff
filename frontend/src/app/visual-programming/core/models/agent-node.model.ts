@@ -48,6 +48,7 @@ export interface AgentNode extends AuthorshipFields, NodeIdentityDto, NumberedNo
     tasks: AgentNodeTaskDto[];
     inline_surface: InlineSurface | null;
     content_hash?: string;
+    reference_names?: { agent_definition: string | null };
 }
 
 export interface CreateAgentNodeRequest {

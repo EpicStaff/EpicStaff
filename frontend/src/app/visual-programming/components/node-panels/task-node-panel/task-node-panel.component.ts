@@ -32,7 +32,7 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
 
@@ -51,6 +51,7 @@ import { ToastService } from '../../../../services/notifications';
 import { CODE_DIFF_HINT_EXPAND_EDITOR } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { hiddenReferenceReason, withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { TaskNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { InlineSurface } from '../../../core/models/task-node.model';
@@ -124,6 +125,7 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     public readonly graphId = input<number | null>(null);
 
     public readonly agentDefinitions = signal<AgentDefinition[]>([]);
+    private readonly agentDefinitionsLoaded = signal(false);
     public readonly surfaces = signal<Surface[]>([]);
     private readonly surfacesById = computed(() => new Map(this.surfaces().map((s) => [s.id, s])));
     public readonly agentDefinitionId = signal<number | null>(null);
@@ -165,8 +167,17 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     outputSchemaError = '';
     private outputSchemaDraftInvalid = false;
 
+    /** The agents the user can see, plus the node's saved agent when it is not one of them (locked, kept on save). */
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id }))
+        withSavedReference(
+            this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id })),
+            {
+                value: this.node().data.agent_definition,
+                name: this.node().referenceNames?.['agent_definition'],
+                reason: hiddenReferenceReason('agent'),
+            },
+            this.agentDefinitionsLoaded()
+        )
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -177,7 +188,13 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     public readonly selectedAgentName = computed<string | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
+        return this.agentItems().find((agent) => agent.value === id)?.name ?? null;
+    });
+
+    /** Why the selected agent is locked: the user can't see it; `null` for an agent they can pick. */
+    protected readonly selectedAgentLockReason = computed<string | null>(() => {
+        const selected = this.agentItems().find((agent) => agent.value === this.agentDefinitionId());
+        return selected?.disabled ? (selected.tip ?? null) : null;
     });
 
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
@@ -291,7 +308,13 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     /** The loaded agents name a changed agent in the mark's tooltip; one not loaded (or gone): `agent #id`. */
     protected readonly agentNameFormat = linkedEntityFormat(
         'agent',
-        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name
+        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name,
+        () => {
+            const canvasNode = this.panelDiff()?.currentNode;
+            return canvasNode?.type === NodeType.TASK
+                ? { id: canvasNode.data.agent_definition, name: canvasNode.referenceNames?.['agent_definition'] }
+                : null;
+        }
     );
 
     private readonly surfaceNameFormat = linkedEntityFormat(
@@ -318,7 +341,10 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
                 catchError(() => of([])),
                 takeUntilDestroyed()
             )
-            .subscribe((defs) => this.agentDefinitions.set(defs));
+            .subscribe((defs) => {
+                this.agentDefinitions.set(defs);
+                this.agentDefinitionsLoaded.set(true);
+            });
 
         this.surfacesApi
             .getSurfaces()

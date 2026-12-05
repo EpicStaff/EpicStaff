@@ -30,7 +30,12 @@ import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_EDITOR } from '../../../core/constants/code-diff-hints';
-import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
@@ -205,11 +210,17 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
     );
     protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
     public readonly selectedSecretIds = signal<number[]>([]);
-    public readonly secretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
-            : (this.node().data.python_code.secret_names ?? [])
+    /** The secrets the code reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly hiddenSecretNames = computed(() => hiddenSecretNames(this.node().data.python_code));
+    protected readonly visibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.selectedSecretIds(),
+            this.node().data.python_code,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
     );
+    /** Every secret the code reads, hidden ones last, in the order of the saved `secret_ids`. */
+    public readonly secretNames = computed(() => [...this.visibleSecretNames(), ...this.hiddenSecretNames()]);
 
     /** The picked trigger, as the trigger card resolves it and keeps it current. */
     selectedTrigger = signal<WebhookTriggerModel | null>(null);

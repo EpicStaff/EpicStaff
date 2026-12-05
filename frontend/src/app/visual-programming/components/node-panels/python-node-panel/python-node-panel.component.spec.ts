@@ -1290,3 +1290,99 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
         expect(locks()).toEqual({ codeEditor: false, venv: false, hint: false });
     });
 });
+
+describe('PythonNodePanelComponent secrets the user cannot see', () => {
+    let fixture: ComponentFixture<PythonNodePanelComponent>;
+
+    // The backend reads a secret the user can't see as `{ id: null, name }`; the node keeps it as a null id.
+    const NODE_WITH_HIDDEN_SECRET = mapPythonNodeToModel({
+        ...STORED_NODE,
+        python_code: {
+            ...STORED_NODE.python_code,
+            secrets: [
+                { id: null, name: 'PAYROLL_KEY' },
+                { id: 7, name: 'STRIPE_KEY' },
+            ],
+        },
+    });
+    const SECRET_NAMES: Record<number, string> = { 7: 'STRIPE_KEY', 8: 'DB_PASS' };
+
+    /** The real panel template and the real secrets field, for a user who may use the secrets they see. */
+    function open(): PythonNodePanelComponent {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
+                { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
+                {
+                    provide: SecretsStorageService,
+                    useValue: {
+                        getSecrets: () => of([]),
+                        selectItems: () => [
+                            { name: 'STRIPE_KEY', value: 7 },
+                            { name: 'DB_PASS', value: 8 },
+                        ],
+                        namesForIds: (ids: number[]) => ids.map((id) => SECRET_NAMES[id]).filter(Boolean),
+                        canUseSecret: () => true,
+                        isBinned: () => false,
+                    },
+                },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
+            ],
+        });
+        TestBed.overrideComponent(PythonNodePanelComponent, {
+            set: {
+                imports: [
+                    CodeEditorComponent,
+                    VenvSelectStubComponent,
+                    InputMapStubComponent,
+                    NodeSecretsFieldComponent,
+                ],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        });
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        fixture = TestBed.createComponent(PythonNodePanelComponent);
+        fixture.componentRef.setInput('node', NODE_WITH_HIDDEN_SECRET);
+        fixture.detectChanges();
+        return fixture.componentInstance;
+    }
+
+    function lockedSecretRows(): { name: string; label: string | null }[] {
+        const field = (fixture.nativeElement as HTMLElement).querySelector('app-node-secrets-field')!;
+        return Array.from(field.querySelectorAll<HTMLElement>('.hidden-secret')).map((row) => ({
+            name: row.textContent!.trim(),
+            label: row.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null,
+        }));
+    }
+
+    it('shows the hidden secret by name with a lock, apart from the secrets that can be picked', () => {
+        open();
+
+        expect(lockedSecretRows()).toEqual([{ name: 'PAYROLL_KEY', label: "You don't have access to this secret" }]);
+        expect(fixture.nativeElement.querySelector('.secrets-trigger__text').textContent.trim()).toBe('1 selected');
+    });
+
+    it('keeps the hidden secret, id and name, when the node is saved unchanged', () => {
+        const saved = open().onSave()!;
+
+        expect(saved.data.secret_ids).toEqual([7, null]);
+        expect(saved.data.secret_names).toEqual(['STRIPE_KEY', 'PAYROLL_KEY']);
+    });
+
+    it('keeps the hidden secret next to the secrets the user picks', () => {
+        const panel = open();
+
+        panel.onSecretsChange([8]);
+        fixture.detectChanges();
+        const saved = panel.onSave()!;
+
+        expect(saved.data.secret_ids).toEqual([8, null]);
+        expect(saved.data.secret_names).toEqual(['DB_PASS', 'PAYROLL_KEY']);
+        expect(lockedSecretRows().map((row) => row.name)).toEqual(['PAYROLL_KEY']);
+    });
+});

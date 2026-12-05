@@ -1920,6 +1920,69 @@ describe('FlowGraphComponent', () => {
             );
         });
 
+        describe('extracting a selection into a subflow, where secret code is copied like a paste', () => {
+            /** A python node reading the secret 7, which the user may use, and one they can't see. */
+            function hiddenSecretNode(id: string): NodeModel {
+                const loaded = mapPythonNodeToModel({
+                    id: 1,
+                    node_name: id,
+                    python_code: {
+                        code: 'def main(): pass',
+                        entrypoint: 'main',
+                        secrets: [
+                            { id: 7, name: 'VISIBLE_KEY' },
+                            { id: null, name: 'HIDDEN_KEY' },
+                        ],
+                    },
+                    metadata: {},
+                } as unknown as PythonNode);
+                return { ...pythonNode(id, { x: 0, y: 0 }), data: loaded.data } as NodeModel;
+            }
+
+            function extractSelection(nodeIds: string[]): Set<string>[] {
+                const extracted: Set<string>[] = [];
+                fixture.componentInstance.extractToSubflow.subscribe((ids) => extracted.push(ids));
+                flowElement().triggerEventHandler('fSelectionChange', { nodeIds });
+                fixture.detectChanges();
+                (fixture.nativeElement.querySelector('.extract-subflow-btn') as HTMLButtonElement).click();
+                return extracted;
+            }
+
+            beforeEach(() => (usableSecretIds = new Set([7])));
+
+            it('leaves a node whose code reads a secret the user cannot see in the flow, and says so', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    pythonNode('python-plain', { x: 400, y: 0 }),
+                    hiddenSecretNode('python-hidden'),
+                ]);
+
+                const extracted = extractSelection(['python-plain', 'python-hidden']);
+
+                expect(extracted).toEqual([new Set(['python-plain'])]);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not moved to the subflow. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('extracts nothing when every selected node is locked, and only says so', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    hiddenSecretNode('python-hidden-1'),
+                    { ...hiddenSecretNode('python-hidden-2'), position: { x: 400, y: 0 } },
+                ]);
+
+                const extracted = extractSelection(['python-hidden-1', 'python-hidden-2']);
+
+                expect(extracted).toEqual([]);
+                expect(warning).toHaveBeenCalledWith(
+                    `2 nodes were not moved to the subflow. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+        });
+
         describe('file nodes, for a user without any Files permission', () => {
             function fileExtractorNode(storageAccessList: NodeModel['storageAccessList'] = []): NodeModel {
                 return {

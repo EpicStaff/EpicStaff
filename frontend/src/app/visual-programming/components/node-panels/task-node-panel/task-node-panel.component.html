@@ -62,6 +62,15 @@
                                         [class.dropdown-trigger--readonly]="isReadOnly()"
                                         [class.dropdown-trigger--invalid]="agentInvalid()"
                                     >
+                                        @if (selectedAgentLockReason(); as lockReason) {
+                                            <app-svg-icon
+                                                icon="lock"
+                                                size="14px"
+                                                role="img"
+                                                [attr.aria-label]="lockReason"
+                                                [matTooltip]="lockReason"
+                                            />
+                                        }
                                         <span
                                             class="dropdown-trigger__label"
                                             [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"
@@ -442,6 +451,15 @@
                                     [class.dropdown-trigger--invalid]="agentInvalid()"
                                     [class.dropdown-trigger--readonly]="isReadOnly()"
                                 >
+                                    @if (selectedAgentLockReason(); as lockReason) {
+                                        <app-svg-icon
+                                            icon="lock"
+                                            size="14px"
+                                            role="img"
+                                            [attr.aria-label]="lockReason"
+                                            [matTooltip]="lockReason"
+                                        />
+                                    }
                                     <span
                                         class="dropdown-trigger__label"
                                         [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"

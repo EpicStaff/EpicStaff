@@ -7,14 +7,18 @@ import { mapNodeDtoMetadataToFlowNodeMetadata } from '../node-dto-metadata-to-fl
 
 export function mapSubGraphNodeToModel(sn: SubGraphNode): SubGraphNodeModel {
     const ui = mapNodeDtoMetadataToFlowNodeMetadata(sn.metadata, NodeType.SUBGRAPH);
-    const subgraphDetail = sn.subgraph_detail ?? {
-        // A deleted subgraph keeps its null id (saved back as null); the loader flags the node isBlocked.
-        id: sn.subgraph as number,
-        uuid: '',
-        name: sn.node_name,
-        description: '',
-        tags: [],
-    };
+    // The node's own `subgraph` is the reference: the detail of a flow the user can't see carries no id, and the id
+    // saved back must be the one the node holds, so an unchanged reference is kept.
+    const subgraphDetail = sn.subgraph_detail
+        ? { ...sn.subgraph_detail, id: sn.subgraph as number }
+        : {
+              // A deleted subgraph keeps its null id (saved back as null); the loader flags the node isBlocked.
+              id: sn.subgraph as number,
+              uuid: '',
+              name: sn.node_name,
+              description: '',
+              tags: [],
+          };
     return {
         id: generateUuid(),
         backendId: sn.id,
@@ -29,5 +33,6 @@ export function mapSubGraphNodeToModel(sn: SubGraphNode): SubGraphNodeModel {
         output_variable_path: sn.output_variable_path,
         size: ui.size,
         isBlocked: false,
+        referenceNames: sn.reference_names,
     };
 }

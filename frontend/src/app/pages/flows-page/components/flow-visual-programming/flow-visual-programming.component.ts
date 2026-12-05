@@ -135,7 +135,10 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
-import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    secretCodeNodesLeftMessage,
+} from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowTestRunRequest, FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { KeymapService } from '../../../../visual-programming/services/keymap.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
@@ -699,6 +702,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 takeUntilDestroyed(this.destroyRef),
                 map((graphDto) => normalizeFlowPorts(mapGraphDtoToFlowModel(graphDto))),
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
+                filter((subflowFlowModel) => !this.refuseUnpackOfSecretCode(subflowFlowModel)),
                 // Step 3: Check how many other flows reference this subflow.
                 switchMap((subflowFlowModel) =>
                     this.flowApiService.getSubflowUsage(subgraphId).pipe(
@@ -792,6 +796,25 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             return false;
         }
         this.usePermissionRefusal.showRefusal('unpack');
+        return true;
+    }
+
+    /**
+     * Unpacking copies the subflow's nodes into this flow, so as on paste a node whose code reads a secret the user
+     * can't use may not be copied. The subflow is refused as a whole: unpacking only part of it would drop the left
+     * nodes from this flow's run, and the subflow might be deleted with them. Returns true when it refused, after
+     * telling the user why.
+     */
+    private refuseUnpackOfSecretCode(subflowFlowModel: FlowModel): boolean {
+        const lockedCount = subflowFlowModel.nodes.filter((node) =>
+            this.flowReadOnly.isNodeCodeSecretLocked(node)
+        ).length;
+        if (lockedCount === 0) return false;
+        this.toastService.warning(
+            `Nothing was unpacked. ${secretCodeNodesLeftMessage(lockedCount, 'unpacked')}`,
+            6000,
+            'bottom-right'
+        );
         return true;
     }
 

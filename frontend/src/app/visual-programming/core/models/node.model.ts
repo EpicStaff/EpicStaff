@@ -43,6 +43,13 @@ export interface BaseNodeModel {
      * then leaves the list out) and for a type without one.
      */
     storageAccessList?: MachineFileAccessRow[];
+    /**
+     * The backend's `reference_names` of the node: the name of each item a single reference field points at, by
+     * field (`agent_definition`, `subgraph`, `source_collection`, `telegram_bot_api_key_secret_id`), also for an item
+     * the user can't see; `null` for an item that no longer exists. Read only, never sent: an unchanged reference is
+     * saved as its id. `undefined` for a node not loaded from the backend.
+     */
+    referenceNames?: Readonly<Record<string, string | null>>;
 }
 export interface StartNodeData {
     initialState: Record<string, unknown>;

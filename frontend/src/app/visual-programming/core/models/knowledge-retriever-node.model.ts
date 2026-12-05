@@ -19,4 +19,5 @@ export interface GetKnowledgeRetrieverNodeRequest extends AuthorshipFields, Node
     rag_type: 'naive' | 'graph' | null;
     rag_id: number | null;
     content_hash: string | null;
+    reference_names?: { source_collection: string | null };
 }

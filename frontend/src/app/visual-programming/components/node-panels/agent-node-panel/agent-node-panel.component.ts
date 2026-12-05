@@ -49,6 +49,7 @@ import { SurfacesApiService } from '../../../../features/agent-definitions/servi
 import { ToastService } from '../../../../services/notifications';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { hiddenReferenceReason, withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { AgentNodeTaskUi } from '../../../core/models/agent-node.model';
 import { AgentNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -123,6 +124,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly graphId = input<number | null>(null);
 
     public readonly agentDefinitions = signal<AgentDefinition[]>([]);
+    private readonly agentDefinitionsLoaded = signal(false);
     public readonly surfaces = signal<Surface[]>([]);
     private readonly surfacesById = computed(() => new Map(this.surfaces().map((s) => [s.id, s])));
     public readonly agentDefinitionId = signal<number | null>(null);
@@ -152,8 +154,17 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     private readonly rightSchemaErrors = signal<Record<string, string>>({});
     public readonly outputSchemaExampleHint = OUTPUT_SCHEMA_EXAMPLE_HINT;
 
+    /** The agents the user can see, plus the node's saved agent when it is not one of them (locked, kept on save). */
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id }))
+        withSavedReference(
+            this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id })),
+            {
+                value: this.node().data.agent_definition,
+                name: this.node().referenceNames?.['agent_definition'],
+                reason: hiddenReferenceReason('agent'),
+            },
+            this.agentDefinitionsLoaded()
+        )
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -164,7 +175,13 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly selectedAgentName = computed<string | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
+        return this.agentItems().find((agent) => agent.value === id)?.name ?? null;
+    });
+
+    /** Why the selected agent is locked: the user can't see it; `null` for an agent they can pick. */
+    protected readonly selectedAgentLockReason = computed<string | null>(() => {
+        const selected = this.agentItems().find((agent) => agent.value === this.agentDefinitionId());
+        return selected?.disabled ? (selected.tip ?? null) : null;
     });
 
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
@@ -307,7 +324,13 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     /** The loaded agents name a changed agent in the mark's tooltip; one not loaded (or gone): `agent #id`. */
     protected readonly agentNameFormat = linkedEntityFormat(
         'agent',
-        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name
+        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name,
+        () => {
+            const canvasNode = this.panelDiff()?.currentNode;
+            return canvasNode?.type === NodeType.AGENT
+                ? { id: canvasNode.data.agent_definition, name: canvasNode.referenceNames?.['agent_definition'] }
+                : null;
+        }
     );
 
     private readonly surfaceNameFormat = linkedEntityFormat(
@@ -333,7 +356,10 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
                 catchError(() => of([])),
                 takeUntilDestroyed()
             )
-            .subscribe((defs) => this.agentDefinitions.set(defs));
+            .subscribe((defs) => {
+                this.agentDefinitions.set(defs);
+                this.agentDefinitionsLoaded.set(true);
+            });
 
         this.surfacesApi
             .getSurfaces()

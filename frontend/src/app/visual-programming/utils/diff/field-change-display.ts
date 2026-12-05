@@ -283,12 +283,23 @@ export function fieldGroupChange(
 /**
  * How a field holding the id of a linked entity (a flow, a trigger, a table) shows it: by the name `nameOf` finds
  * among the options the panel already loaded, else as `<kind> #<id>`, the words of the missing-reference notes.
+ * `canvasReference` is the reference the canvas node holds in the field, with the name its `reference_names` gives:
+ * when the lists lack that id, a name means the user can't see the entity (`<name> (No access)`), none that it no
+ * longer exists (`<kind> #<id> (Deleted)`). The version side carries no names, so an id only it holds stays
+ * `<kind> #<id>`: the preview counts a hidden entity as missing.
  */
 export function linkedEntityFormat(
     kind: string,
-    nameOf: (id: unknown) => string | null | undefined
+    nameOf: (id: unknown) => string | null | undefined,
+    canvasReference?: () => { id: unknown; name: string | null | undefined } | null
 ): (value: unknown) => string {
-    return (value) => nameOf(value) ?? `${kind} #${String(value)}`;
+    return (value) => {
+        const name = nameOf(value);
+        if (name != null) return name;
+        const reference = canvasReference?.();
+        if (!reference || reference.id !== value) return `${kind} #${String(value)}`;
+        return reference.name ? `${reference.name} (No access)` : `${kind} #${String(value)} (Deleted)`;
+    };
 }
 
 /** The change of `field`, or of one of its items when `path` is given; `null` when it has none. */

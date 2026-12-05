@@ -47,7 +47,6 @@ import {
 import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject, take } from 'rxjs';
 
 import { GetGraphLightRequest, GraphContentDto } from '../../features/flows/models/graph.model';
@@ -77,7 +76,6 @@ import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directiv
 import { WaypointTooltipDirective } from '../core/directives/waypoint-tooltip.directive';
 import { PANEL_COMPONENT_MAP } from '../core/enums/node-panel.map';
 import { computeRowSnapY } from '../core/helpers/cdt-row-snap.util';
-import { codeSecretIds } from '../core/helpers/code-secret-ids.util';
 import { buildInsertionConnections, findConnectionUnderNode } from '../core/helpers/drop-on-connection.util';
 import { getMinimapClassForNode } from '../core/helpers/get-minimap-class.util';
 import { defineSourceTargetPair, isConnectionValid } from '../core/helpers/helpers';
@@ -108,7 +106,11 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
-import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    secretCodeNodesLeftMessage,
+    TRIGGER_NODES_NEED_USE_MESSAGE,
+} from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
 import { KeyValueEntryDraftsService } from '../services/key-value-entry-drafts.service';
 import { KeymapService } from '../services/keymap.service';
@@ -984,8 +986,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             : { x: 0, y: 0 };
 
         const isTriggerBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeTypeReadOnly(node.type);
-        const isSecretCodeBlocked = (node: NodeModel): boolean =>
-            this.flowReadOnly.isSecretCodeLocked(codeSecretIds(node));
+        const isSecretCodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.isNodeCodeSecretLocked(node);
         const { skippedNodeCount, droppedFileAccessRowCount } = this.insertNodes(
             clipboardData,
             pastePosition,
@@ -998,9 +999,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
                     : null,
-                secretCodeCount > 0
-                    ? `${secretCodeCount} node${secretCodeCount > 1 ? 's were' : ' was'} not pasted. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`
-                    : null,
+                secretCodeCount > 0 ? secretCodeNodesLeftMessage(secretCodeCount, 'pasted') : null,
                 droppedFileAccessRowCount > 0
                     ? `${droppedFileAccessRowCount} file access row${droppedFileAccessRowCount > 1 ? 's' : ''} of files you can't see ${droppedFileAccessRowCount > 1 ? 'were' : 'was'} not pasted.`
                     : null,
@@ -1623,7 +1622,21 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyNodeTypeBlocked(readOnlyNode.type);
             return;
         }
-        this.extractToSubflow.emit(ids);
+        // As on paste, code reading secrets the user can't use is not copied: such nodes stay in this flow.
+        const lockedNodeIds = this.flowService
+            .nodes()
+            .filter((node) => ids.has(node.id) && this.flowReadOnly.isNodeCodeSecretLocked(node))
+            .map((node) => node.id);
+        if (lockedNodeIds.length > 0) {
+            this.toastService.warning(
+                secretCodeNodesLeftMessage(lockedNodeIds.length, 'moved to the subflow'),
+                6000,
+                'bottom-right'
+            );
+        }
+        const movedIds = new Set([...ids].filter((id) => !lockedNodeIds.includes(id)));
+        if (movedIds.size === 0) return;
+        this.extractToSubflow.emit(movedIds);
     }
 
     public onExportSelectedAsJson(): void {
