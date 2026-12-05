@@ -28,7 +28,7 @@ import { ClassificationDecisionTableNodePanelComponent } from './classification-
 import { DecisionTableNodePanelComponent } from './decision-table-node-panel/decision-table-node-panel.component';
 import { KeyValueNodePanelComponent } from './key-value-node-panel/key-value-node-panel.component';
 import { PythonNodePanelComponent } from './python-node-panel/python-node-panel.component';
-import { StorageGrantsFieldComponent } from './shared/storage-grants-field/storage-grants-field.component';
+import { NodeFileAccessFieldComponent } from './shared/node-file-access-field/node-file-access-field.component';
 import { WebhookTriggerCardComponent } from './shared/webhook-trigger-card/webhook-trigger-card.component';
 import { SubGraphNodePanelComponent } from './subgraph-node-panel/subgraph-node-panel.component';
 import { TaskNodePanelComponent } from './task-node-panel/task-node-panel.component';
@@ -112,7 +112,7 @@ const PANEL_CASES: PanelCase[] = [
             ReactiveFormsModule,
             WebhookTriggerCardComponent,
             CustomInputComponent,
-            StorageGrantsFieldComponent,
+            NodeFileAccessFieldComponent,
         ],
         // Its venv has no field here: the canvas marker and the warnings dialog show a cleared one.
         references: [

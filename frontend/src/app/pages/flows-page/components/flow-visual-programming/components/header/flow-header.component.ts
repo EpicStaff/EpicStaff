@@ -16,7 +16,7 @@ import { Router, RouterModule } from '@angular/router';
 // import { RunGraphService } from '../../../../../../features/flows/services/run-graph-session.service';
 // import { ToastService } from '../../../../../../services/notifications';
 import { AppSvgIconComponent, Spinner2Component, StatusBadgeComponent } from '@shared/components';
-import { CollapseOnOverflowDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { CollapseOnOverflowDirective, HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { PresentEditor } from 'src/app/features/flows/services/graph-collaboration.ws.service';
@@ -45,7 +45,7 @@ import { SaveDropdownComponent } from './save-dropdown/save-dropdown.component';
         SaveDropdownComponent,
         GraphPresenceIndicatorsComponent,
         MatTooltipModule,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         StatusBadgeComponent,
     ],
     templateUrl: './flow-header.component.html',

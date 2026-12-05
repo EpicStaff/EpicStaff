@@ -34,17 +34,22 @@ describe('NodeFactoryService', () => {
         expect(created.nodeNumber).toBe(5);
     });
 
-    it('new python node starts with every box false', () => {
-        const created = factory.createNode(NodeType.PYTHON);
+    it.each([NodeType.PYTHON, NodeType.WEBHOOK_TRIGGER, NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
+        'gives a new %s node an empty file access list',
+        (type) => {
+            expect(factory.createNode(type).storageAccessList).toEqual([]);
+        }
+    );
 
-        expect(created.storageGrants).toEqual({ read: false, write: false, delete: false });
+    it('gives a new classification table an empty list for its pre and its post code', () => {
+        expect(factory.createNode(NodeType.CLASSIFICATION_TABLE)).toMatchObject({
+            preStorageAccessList: [],
+            postStorageAccessList: [],
+        });
     });
 
-    it('gives a node type that has no grants no storage grants', () => {
-        expect(factory.createNode(NodeType.TASK).storageGrants).toBeUndefined();
-        expect(factory.createNode(NodeType.AGENT).storageGrants).toBeUndefined();
-        expect(factory.createNode(NodeType.FILE_EXTRACTOR).storageGrants).toBeUndefined();
-        expect(factory.createNode(NodeType.AUDIO_TO_TEXT).storageGrants).toBeUndefined();
+    it.each([NodeType.TASK, NodeType.AGENT])('gives a new %s node no file access list', (type) => {
+        expect(factory.createNode(type).storageAccessList).toBeUndefined();
     });
 
     it.each([NodeType.NOTE, NodeType.START, NodeType.END])('gives a new %s node no number', (type) => {

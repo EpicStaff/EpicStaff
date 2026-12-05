@@ -316,39 +316,6 @@ describe('fieldValueSegments with a display format of its own', () => {
     });
 });
 
-describe('fieldValueSegments of storage grants', () => {
-    const EVERYTHING = { read: true, write: true, delete: true };
-
-    it.each<{ case: string; current: unknown; version: unknown; segments: DisplaySegment[] }>([
-        {
-            case: 'the ticked actions in Read, Write, Delete order',
-            current: { read: true, write: false, delete: true },
-            version: EVERYTHING,
-            segments: [struck('Read, Delete')],
-        },
-        {
-            case: 'no access when all three are unticked',
-            current: { read: false, write: false, delete: false },
-            version: EVERYTHING,
-            segments: [struck('No access')],
-        },
-        {
-            case: 'the same grants on both sides',
-            current: { read: true, write: true, delete: true },
-            version: { read: true, write: true, delete: true },
-            segments: [kept('Read, Write, Delete')],
-        },
-    ])('shows $case', ({ current, version, segments }) => {
-        expect(fieldValueSegments('storage_grants', current, version)).toEqual(segments);
-    });
-
-    it.each(['pre_storage_grants', 'post_storage_grants'] as const)('formats %s the same way', (field) => {
-        expect(fieldValueSegments(field, { read: false, write: true, delete: false }, EVERYTHING)).toEqual([
-            struck('Write'),
-        ]);
-    });
-});
-
 describe('jsonChangeFor', () => {
     const diffOf = (status: NodeDiffStatus, fields: FieldChange[]) => ({ status, fields, missingReferences: [] });
     const outputMapChange: FieldChange = {

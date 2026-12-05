@@ -12,7 +12,7 @@ import {
     ExecutionTimeoutFormField,
     SelectComponent,
 } from '@shared/components';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { of, Subject } from 'rxjs';
@@ -34,11 +34,9 @@ import {
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { PythonNode } from '../../../core/models/python-node.model';
-import { StorageGrants } from '../../../core/models/storage-grants.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../services/flow.service';
 import { PollEvent, PythonCodeRunService } from '../../../services/python-code-run.service';
-import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { SidePanelService } from '../../../services/side-panel.service';
 import { FieldChange, FieldName, NodeDiffStatus } from '../../../utils/diff';
 import { mapPythonNodeToModel } from '../../../utils/load/nodes/python-node.mapper';
@@ -52,6 +50,7 @@ import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.co
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import {
     NODE_SAVING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -59,7 +58,6 @@ import {
     SAVE_TO_RUN_LATEST_CODE_MESSAGE,
     STORED_GRAPH_OUTDATED_MESSAGE,
 } from '../shared/python-code-test-run/stored-python-code';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import { PythonNodePanelComponent } from './python-node-panel.component';
 
 const pythonNode = {
@@ -407,6 +405,31 @@ describe('PythonNodePanelComponent test run', () => {
                 TEST_EXECUTION_TIMEOUT_LIMITS.maxSeconds
             );
         });
+    });
+});
+
+describe('PythonNodePanelComponent file access list', () => {
+    it('saves the rows the list holds, the row of a file the user cannot see included', () => {
+        const hidden = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'payroll.xlsx' },
+        } as const;
+        const added = {
+            storage_file: 6,
+            can_list: 'allow',
+            can_view: 'allow',
+            can_edit: 'deny',
+            can_delete: 'unset',
+        } as const;
+        const panel = create(false);
+
+        panel.form.get('storage_access_list')!.setValue([hidden, added]);
+
+        expect(panel.onSaveSilently()?.storageAccessList).toEqual([hidden, added]);
     });
 });
 
@@ -838,7 +861,7 @@ describe('PythonNodePanelComponent on the Changes tab of a version preview', () 
                     InputMapComponent,
                     NodeSecretsFieldComponent,
                     ExecutionTimeoutFieldComponent,
-                    StorageGrantsFieldComponent,
+                    NodeFileAccessFieldComponent,
                     DiffFieldMarkComponent,
                     CodeDiffViewComponent,
                     SelectComponent,
@@ -991,31 +1014,13 @@ describe('PythonNodePanelComponent on the Changes tab of a version preview', () 
         }
     );
 
-    describe('changed storage grants', () => {
-        const EVERYTHING: StorageGrants = { read: true, write: true, delete: true };
+    it('boxes the whole file access list when a restore changes it', () => {
+        const root = open('changed', [change('storage_access_list', { '#5': 'View allowed' }, {})]);
 
-        it.each([
-            {
-                kind: 'ticked actions',
-                current: { read: true, write: true, delete: false },
-                version: EVERYTHING,
-                shown: '[Read, Write]',
-            },
-            {
-                kind: 'no access',
-                current: { read: false, write: false, delete: false },
-                version: EVERYTHING,
-                shown: '[No access]',
-            },
-        ])('boxes the whole group and shows the current $kind in the tooltip', ({ current, version, shown }) => {
-            const root = open('changed', [change('storage_grants', current, version)]);
-
-            expect(markedFields(root)).toEqual(['storage_grants']);
-            expect(
-                root.querySelector('app-diff-field-mark.diff-field-mark--group app-storage-grants-field')
-            ).not.toBeNull();
-            expect(hoverTooltip(root)).toBe(shown);
-        });
+        expect(markedFields(root)).toEqual(['storage_access_list']);
+        expect(
+            root.querySelector('app-diff-field-mark.diff-field-mark--group app-node-file-access-field')
+        ).not.toBeNull();
     });
 
     describe('a changed venv', () => {
@@ -1273,7 +1278,7 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
         };
     }
 
-    it('locks the code, venv and storage toggle, saying why, for a user without Secrets:Use', () => {
+    it('locks the code and venv, saying why, for a user without Secrets:Use', () => {
         open(false);
 
         expect(locks()).toEqual({ codeEditor: true, venv: true, hint: true });
@@ -1283,122 +1288,5 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
         open(true);
 
         expect(locks()).toEqual({ codeEditor: false, venv: false, hint: false });
-    });
-});
-
-describe('PythonNodePanelComponent storage grant lock', () => {
-    const ALL_FILES = [ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete];
-    const EVERYTHING: StorageGrants = { read: true, write: true, delete: true };
-    const NOTHING: StorageGrants = { read: false, write: false, delete: false };
-
-    /** `savedGrants` are what the backend holds (`null`: the node was never saved); `storageGrants` are the canvas node's. */
-    function open(
-        files: ActionCode[],
-        storageGrants: StorageGrants,
-        savedGrants: StorageGrants | null = storageGrants
-    ): PythonNodePanelComponent {
-        TestBed.configureTestingModule({
-            providers: [
-                provideLoadedExecutionTimeoutLimits(),
-                { provide: FLOW_EDITOR_PREVIEW, useValue: false },
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
-                },
-            ],
-        });
-        TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
-        const fixture = TestBed.createComponent(PythonNodePanelComponent);
-        const canvasNode = {
-            ...pythonNode,
-            data: { ...pythonNode.data, secret_ids: [] },
-            storageGrants,
-        };
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: savedGrants ? [{ ...canvasNode, storageGrants: savedGrants }] : [],
-            connections: [],
-        });
-        fixture.componentRef.setInput('node', canvasNode);
-        fixture.detectChanges();
-        return fixture.componentInstance;
-    }
-
-    it('locks the panel when a ticked box needs a Files permission the user lacks', () => {
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
-
-        expect(panel.storageGrantLock()).toContain('Files: Delete');
-        expect(panel.isReadOnly()).toBe(true);
-        expect(panel.form.disabled).toBe(true);
-    });
-
-    it('still saves a lock-lowering change: unticking Delete, and nothing else', () => {
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
-
-        panel.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
-        const saved = panel.onSave();
-
-        expect(saved?.storageGrants).toEqual({ read: true, write: true, delete: false });
-        expect(saved?.node_name).toBe(pythonNode.node_name);
-        expect(saved?.data.code).toBe(pythonNode.data.code);
-    });
-
-    it('does not lock a node whose boxes are all unticked, whatever the role holds', () => {
-        const panel = open([], NOTHING);
-
-        expect(panel.storageGrantLock()).toBeNull();
-        expect(panel.isReadOnly()).toBe(false);
-        expect(panel.form.enabled).toBe(true);
-    });
-
-    it('does not lock a user holding every permission behind the ticked boxes', () => {
-        const panel = open(ALL_FILES, EVERYTHING);
-
-        expect(panel.storageGrantLock()).toBeNull();
-        expect(panel.isReadOnly()).toBe(false);
-    });
-
-    it('stays locked, asking to save first, when the canvas boxes are unticked but the backend still holds them', () => {
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], NOTHING, EVERYTHING);
-
-        expect(panel.storageGrantLock()).toBe('Save your file access changes first, then you can edit the code.');
-        expect(panel.isReadOnly()).toBe(true);
-        expect(panel.form.disabled).toBe(true);
-    });
-
-    it('does not lock a node that was never saved, even with ticked boxes the role lacks', () => {
-        const panel = open([], EVERYTHING, null);
-
-        expect(panel.storageGrantLock()).toBeNull();
-        expect(panel.isReadOnly()).toBe(false);
-    });
-
-    it('does not lock once the saved grants no longer hold the box the role lacks', () => {
-        const panel = open(
-            [ActionCode.Read, ActionCode.Create, ActionCode.Update],
-            { read: true, write: true, delete: false },
-            { read: true, write: true, delete: false }
-        );
-
-        expect(panel.storageGrantLock()).toBeNull();
-        expect(panel.form.enabled).toBe(true);
-    });
-
-    it('unlocks without reopening once the unticked boxes are saved', () => {
-        const unticked = { read: true, write: true, delete: false };
-        const panel = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], unticked, EVERYTHING);
-
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: [{ ...panel.node(), storageGrants: unticked }],
-            connections: [],
-        });
-        TestBed.tick();
-
-        expect(panel.storageGrantLock()).toBeNull();
-        expect(panel.form.enabled).toBe(true);
     });
 });

@@ -42,6 +42,7 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { parseTestInputValues, PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     NODE_SAVING_MESSAGE,
@@ -53,7 +54,6 @@ import {
     STORED_GRAPH_OUTDATED_MESSAGE,
     StoredCodeState,
 } from '../shared/python-code-test-run/stored-python-code';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     areValidParameterNames,
     diffNames,
@@ -82,7 +82,7 @@ import { PythonTerminalComponent } from './python-terminal/python-terminal.compo
         MissingReferenceNoteComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        StorageGrantsFieldComponent,
+        NodeFileAccessFieldComponent,
     ],
     templateUrl: './python-node-panel.component.html',
     styleUrls: ['./python-node-panel.component.scss'],
@@ -117,7 +117,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
               ? 'Secrets assigned to this Python code.'
               : "Secrets already assigned to this Python code. You don't have permission to change which secrets are selected."
     );
-    /** The code reads secrets and the user lacks Secrets:Use: the code, venv and storage flag (which edits the code) are locked, the rest is not. */
+    /** The code reads secrets and the user lacks Secrets:Use: the code and venv are locked, the rest is not. */
     protected readonly isSecretCodeLocked = computed(
         () => !this.isReadOnly() && this.flowReadOnly.isSecretCodeLocked(this.node().data.secret_ids ?? [])
     );
@@ -383,7 +383,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             venv: [this.node().data.venv_id ?? null],
             execution_timeout: this.executionTimeout.control,
             test_input: this.fb.array([]),
-            storage_grants: [this.node().storageGrants],
+            storage_access_list: [this.node().storageAccessList],
         });
 
         this.initializeInputMap(form);
@@ -434,7 +434,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
-            storageGrants: this.form.get('storage_grants')?.value ?? undefined,
+            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 name: this.form.value.node_name || 'Python Code',

@@ -11,7 +11,7 @@ import {
     ExecutionTimeoutFormField,
     JsonEditorComponent,
 } from '@shared/components';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { NodeType, ResourceCode } from '@shared/models';
 import { FullLLMConfigService, SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Observable, of } from 'rxjs';
@@ -45,7 +45,7 @@ import {
     shownCodeDiffs,
 } from '../../code-diff-view/code-diff-view.testing';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { CDT_ROUTE_CONTINUE_COPY } from './cdt.constants';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
@@ -785,107 +785,49 @@ describe('ClassificationDecisionTableNodePanelComponent — execution timeouts o
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — storage grant lock per slot', () => {
-    let fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+describe('ClassificationDecisionTableNodePanelComponent — a file access list per code', () => {
+    const PRE_ROW = {
+        storage_file: 5,
+        can_list: 'allow',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+    } as const;
+    const POST_ROW = {
+        storage_file: 6,
+        can_list: 'unset',
+        can_view: 'allow',
+        can_edit: 'allow',
+        can_delete: 'deny',
+    } as const;
 
-    /**
-     * A user holding exactly these Files actions (and everything outside Files). The backend holds the node with its
-     * grants unless `neverSaved`; `canvasPreGrants` are the pre-code boxes on the canvas when they differ from it.
-     */
-    function open(
-        files: ActionCode[],
-        options: { neverSaved?: boolean; canvasPreGrants?: { read: boolean; write: boolean; delete: boolean } } = {}
-    ): void {
-        configurePanelTestBed({
-            providers: [
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
-                },
-            ],
-        });
-        const node = {
-            ...tableNode(),
-            // Pre-code runs with Write; post-code with Read only.
-            preStorageGrants: { read: false, write: true, delete: false },
-            postStorageGrants: { read: true, write: false, delete: false },
-        };
-        const canvasNode = options.canvasPreGrants ? { ...node, preStorageGrants: options.canvasPreGrants } : node;
-        TestBed.inject(FlowService).setFlow({ nodes: [canvasNode], connections: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: options.neverSaved ? [] : [node],
-            connections: [],
-        });
-        fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
-        fixture.componentRef.setInput('node', canvasNode);
+    function open(): ComponentFixture<ClassificationDecisionTableNodePanelComponent> {
+        configurePanelTestBed();
+        const fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
+        fixture.componentRef.setInput('node', { ...tableNode(), preStorageAccessList: [], postStorageAccessList: [] });
         fixture.detectChanges();
+        return fixture;
     }
 
-    function showTab(tab: 'precomputation' | 'postcomputation'): void {
+    it.each(['precomputation', 'postcomputation'] as const)('shows the list on the %s tab', (tab) => {
+        const fixture = open();
+
         fixture.componentInstance.setActiveTab(tab);
         fixture.detectChanges();
-    }
 
-    function banner(): string | null {
-        const element = (fixture.nativeElement as HTMLElement).querySelector('app-hint-message');
-        return element ? (element.textContent ?? '').trim() : null;
-    }
-
-    function editorReadOnly(): boolean {
-        return fixture.debugElement.query(By.directive(CodeEditorStubComponent)).componentInstance.readOnly();
-    }
-
-    function storageBoxesReadOnly(): boolean {
-        return fixture.debugElement.query(By.directive(StorageGrantsFieldComponent)).componentInstance.readonly();
-    }
-
-    it('locks the pre-code slot code editor but leaves its storage boxes shown and editable when the user lacks Write', () => {
-        open([ActionCode.Read]);
-        showTab('precomputation');
-
-        expect(banner()).toContain("Files: Create, Files: Update, which you don't have");
-        expect(editorReadOnly()).toBe(true);
-        expect(storageBoxesReadOnly()).toBe(false);
+        expect(fixture.debugElement.query(By.directive(NodeFileAccessFieldComponent))).not.toBeNull();
     });
 
-    it('leaves the post-code slot editable when only the pre-code slot exceeds the permissions', () => {
-        open([ActionCode.Read]);
-        showTab('postcomputation');
+    it('saves the rows of each code on its own list', () => {
+        const fixture = open();
 
-        expect(banner()).toBeNull();
-        expect(editorReadOnly()).toBe(false);
-        expect(storageBoxesReadOnly()).toBe(false);
-    });
+        fixture.componentInstance.form.get('pre_storage_access_list')!.setValue([PRE_ROW]);
+        fixture.componentInstance.form.get('post_storage_access_list')!.setValue([POST_ROW]);
 
-    it('locks neither slot for a user who holds every permission', () => {
-        open([ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
-        showTab('precomputation');
-
-        expect(banner()).toBeNull();
-        expect(editorReadOnly()).toBe(false);
-        expect(storageBoxesReadOnly()).toBe(false);
-    });
-
-    it('keeps the pre-code slot locked, asking to save first, while the canvas boxes are unticked but not saved', () => {
-        open([ActionCode.Read], { canvasPreGrants: { read: false, write: false, delete: false } });
-        showTab('precomputation');
-
-        expect(banner()).toContain('Save your file access changes first');
-        expect(editorReadOnly()).toBe(true);
-        expect(storageBoxesReadOnly()).toBe(false);
-    });
-
-    it('locks no slot of a node that was never saved', () => {
-        open([ActionCode.Read], { neverSaved: true });
-        showTab('precomputation');
-
-        expect(banner()).toBeNull();
-        expect(editorReadOnly()).toBe(false);
+        expect(fixture.componentInstance.onSaveSilently()).toMatchObject({
+            preStorageAccessList: [PRE_ROW],
+            postStorageAccessList: [POST_ROW],
+        });
     });
 });
 
@@ -1353,15 +1295,15 @@ describe('ClassificationDecisionTableNodePanelComponent — code that reads secr
         expect([codeEditorReadOnly(), showsLockHint()]).toEqual([false, false]);
     });
 
-    it('locks the storage boxes in a version preview', () => {
+    it('locks the file access list in a version preview', () => {
         configurePanelTestBed({ isPreview: true });
         fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
         fixture.componentRef.setInput('node', tableNode());
         fixture.detectChanges();
 
         showTab('postcomputation');
-        const boxes = fixture.debugElement.query(By.directive(StorageGrantsFieldComponent));
-        expect(boxes.componentInstance.readonly()).toBe(true);
+        const list = fixture.debugElement.query(By.directive(NodeFileAccessFieldComponent));
+        expect(list.componentInstance.readonly()).toBe(true);
     });
 });
 

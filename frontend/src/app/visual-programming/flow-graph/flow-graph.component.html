@@ -368,6 +368,19 @@
                         (import)="onImportNodes()"
                     ></app-flow-export-import-button>
                 }
+                @if (currentFlowId !== null && !isPreview) {
+                    <button
+                        type="button"
+                        class="arrange-btn"
+                        data-hide-on-overflow
+                        aria-label="Files"
+                        matTooltip="Files used by this flow"
+                        matTooltipPosition="below"
+                        (click)="openFilesSummary()"
+                    >
+                        <i class="ti ti-files"></i>
+                    </button>
+                }
                 @if (!flowReadOnly.isReadOnly()) {
                     <!-- aria-disabled, not disabled: arranging disables it, which would drop the keyboard focus. -->
                     <button

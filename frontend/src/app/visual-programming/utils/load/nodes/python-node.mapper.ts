@@ -2,7 +2,6 @@ import { NodeType, toSecretNames } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
 import { toCodeSecretIds } from '../../../core/helpers/code-secret-ids.util';
-import { storageGrantsFromDto } from '../../../core/helpers/storage-grants.util';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { PythonNode } from '../../../core/models/python-node.model';
 import { mapNodeDtoMetadataToFlowNodeMetadata } from '../node-dto-metadata-to-flow-metadata.mapper';
@@ -32,6 +31,6 @@ export function mapPythonNodeToModel(pn: PythonNode): PythonNodeModel {
         input_map: pn.input_map ?? {},
         output_variable_path: pn.output_variable_path,
         size: ui.size,
-        storageGrants: storageGrantsFromDto(pn),
+        storageAccessList: pn.storage_access_list,
     };
 }

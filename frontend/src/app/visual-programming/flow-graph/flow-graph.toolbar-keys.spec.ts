@@ -127,7 +127,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             connections: [],
         });
         fixture.componentRef.setInput('currentFlowId', FLOW_ID);
-        fixture.componentRef.setInput('flowName', 'Support flow');
         fixture.detectChanges();
         return fixture.componentInstance;
     }

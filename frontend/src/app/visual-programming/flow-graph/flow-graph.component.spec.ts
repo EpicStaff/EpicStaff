@@ -60,11 +60,7 @@ import { PythonNode } from '../core/models/python-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
-import {
-    FILE_NODES_NEED_FILES_READ_MESSAGE,
-    FlowReadOnlyService,
-    TRIGGER_NODES_NEED_USE_MESSAGE,
-} from '../services/flow-readonly.service';
+import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
@@ -1924,28 +1920,21 @@ describe('FlowGraphComponent', () => {
             );
         });
 
-        describe.each([
-            { canReadFiles: true, nodeAdded: true },
-            { canReadFiles: false, nodeAdded: false },
-        ])('for a user with Files:Read $canReadFiles', ({ canReadFiles, nodeAdded }) => {
-            const FILES_ACTIONS = canReadFiles ? [ActionCode.Read] : [ActionCode.Create];
-
-            function fileExtractorNode(): NodeModel {
+        describe('file nodes, for a user without any Files permission', () => {
+            function fileExtractorNode(storageAccessList: NodeModel['storageAccessList'] = []): NodeModel {
                 return {
                     ...pythonNode('file-extractor-1', { x: 0, y: 0 }),
                     type: NodeType.FILE_EXTRACTOR,
                     node_name: 'File Extractor #1',
+                    storageAccessList,
                 } as unknown as NodeModel;
             }
 
             it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
-                `adds a %s node from the context menu: ${nodeAdded}`,
+                'adds a %s node from the context menu',
                 (type) => {
                     mountCanvas(FLOW_ACTIONS_WITH_USE);
-                    grantPermissions({
-                        [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
-                        [ResourceCode.Files]: FILES_ACTIONS,
-                    });
+                    grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
 
                     flowElement().triggerEventHandler(
                         'contextmenu',
@@ -1954,20 +1943,23 @@ describe('FlowGraphComponent', () => {
                     fixture.detectChanges();
                     child('app-flow-graph-context-menu').triggerEventHandler('nodeSelected', { type });
 
-                    expect(flowService.nodes().filter((node) => node.type === type).length).toBe(nodeAdded ? 1 : 0);
-                    if (nodeAdded) {
-                        expect(info).not.toHaveBeenCalledWith(FILE_NODES_NEED_FILES_READ_MESSAGE);
-                    } else {
-                        expect(info).toHaveBeenCalledWith(FILE_NODES_NEED_FILES_READ_MESSAGE);
-                    }
+                    expect(flowService.nodes().filter((node) => node.type === type).length).toBe(1);
                 }
             );
 
-            it(`pastes the copied nodes without the file node, saying why: ${nodeAdded}`, async () => {
-                mountCanvas(FLOW_ACTIONS_WITH_USE, [noteNode(), fileExtractorNode()]);
-                grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Files]: FILES_ACTIONS });
+            it('pastes a file node without the rows of files the user cannot see, saying so', async () => {
+                const hiddenRow = {
+                    storage_file: null,
+                    can_list: 'unset',
+                    can_view: 'allow',
+                    can_edit: 'unset',
+                    can_delete: 'unset',
+                    reference_names: { storage_file: 'payroll.xlsx' },
+                } as const;
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [fileExtractorNode([hiddenRow])]);
+                grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
                 vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
-                    fNodeIds: ['note-1', 'file-extractor-1'],
+                    fNodeIds: ['file-extractor-1'],
                     fGroupIds: [],
                     fConnectionIds: [],
                 });
@@ -1976,23 +1968,15 @@ describe('FlowGraphComponent', () => {
                 pressShortcut('v');
                 await new Promise((resolve) => setTimeout(resolve, 0));
 
-                const pastedTypes = flowService
-                    .nodes()
-                    .filter((node) => !['note-1', 'file-extractor-1'].includes(node.id))
-                    .map((node) => node.type)
-                    .sort();
-                expect(pastedTypes).toEqual(
-                    nodeAdded ? [NodeType.FILE_EXTRACTOR, NodeType.NOTE].sort() : [NodeType.NOTE]
+                const pasted = flowService.nodes().filter((node) => node.id !== 'file-extractor-1');
+                expect(pasted.map((node) => [node.type, node.storageAccessList])).toEqual([
+                    [NodeType.FILE_EXTRACTOR, []],
+                ]);
+                expect(warning).toHaveBeenCalledWith(
+                    "1 file access row of files you can't see was not pasted.",
+                    6000,
+                    'bottom-right'
                 );
-                if (nodeAdded) {
-                    expect(warning).not.toHaveBeenCalled();
-                } else {
-                    expect(warning).toHaveBeenCalledWith(
-                        `1 node was not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`,
-                        6000,
-                        'bottom-right'
-                    );
-                }
             });
         });
 

@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
@@ -13,11 +13,7 @@ import {
     FLOW_ACTIONS_WITHOUT_USE,
     grantPermissions,
 } from '../utils/testing/permissions.fixture';
-import {
-    FILE_NODES_NEED_FILES_READ_MESSAGE,
-    FlowReadOnlyService,
-    TRIGGER_NODES_NEED_USE_MESSAGE,
-} from './flow-readonly.service';
+import { FlowReadOnlyService, TRIGGER_NODES_NEED_USE_MESSAGE } from './flow-readonly.service';
 
 function setUp({
     isPreview,
@@ -151,48 +147,51 @@ describe('FlowReadOnlyService', () => {
         });
     });
 
-    describe('nodes that always read the flow files', () => {
-        const FILE_NODE_TYPES = [NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT];
-
-        /** The real PermissionsService, holding Flows:Update and exactly these Files actions. */
-        function serviceWithFiles(filesActions: ActionCode[]): { service: FlowReadOnlyService; toast: { info: Mock } } {
-            const toast = { info: vi.fn() };
+    describe('the open flow', () => {
+        /** The real PermissionsService holding exactly `roleActions` on flows, with `openFlowActions` on the open flow. */
+        function serviceForOpenFlow(
+            roleActions: ActionCode[],
+            openFlowActions: ActionCode[] | undefined
+        ): FlowReadOnlyService {
             TestBed.configureTestingModule({
-                providers: [
-                    provideHttpClient(),
-                    { provide: FLOW_EDITOR_PREVIEW, useValue: false },
-                    { provide: ToastService, useValue: toast },
-                ],
+                providers: [provideHttpClient(), { provide: FLOW_EDITOR_PREVIEW, useValue: false }],
             });
-            grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Files]: filesActions });
-            return { service: TestBed.inject(FlowReadOnlyService), toast };
+            grantPermissions({ [ResourceCode.Flows]: roleActions });
+            const service = TestBed.inject(FlowReadOnlyService);
+            service.bindOpenFlow(signal({ entity_actions_allowed: openFlowActions }));
+            return service;
         }
 
-        it.each(FILE_NODE_TYPES)('a %s node is read-only without Files:Read', (type) => {
-            expect(serviceWithFiles([ActionCode.Create]).service.isNodeTypeReadOnly(type)).toBe(true);
+        it.each([
+            { flow: 'allows only View', role: FLOW_ACTIONS_WITH_USE, open: [ActionCode.Read], readOnly: true },
+            {
+                flow: 'allows Edit while the role does not',
+                role: [ActionCode.Read],
+                open: [ActionCode.Read, ActionCode.Update],
+                readOnly: false,
+            },
+            { flow: 'says nothing (the role decides)', role: [ActionCode.Read], open: undefined, readOnly: true },
+        ])('is read-only when the open flow $flow: $readOnly', ({ role, open, readOnly }) => {
+            expect(serviceForOpenFlow(role, open).isReadOnly()).toBe(readOnly);
         });
 
-        it.each(FILE_NODE_TYPES)('a %s node stays editable with Files:Read', (type) => {
-            expect(serviceWithFiles([ActionCode.Read]).service.isNodeTypeReadOnly(type)).toBe(false);
+        it.each([
+            { flow: 'allows Edit and Run', open: [ActionCode.Read, ActionCode.Update, ActionCode.Use], canEdit: true },
+            { flow: 'allows Edit but not Run', open: [ActionCode.Read, ActionCode.Update], canEdit: false },
+        ])('trigger nodes may be changed when the open flow $flow: $canEdit', ({ open, canEdit }) => {
+            // The role grants every flow action: only the open flow's own actions count.
+            const service = serviceForOpenFlow(FLOW_ACTIONS_WITH_USE, open);
+
+            expect(service.canEditTriggerNodes()).toBe(canEdit);
+            expect(service.isNodeTypeReadOnly(NodeType.WEBHOOK_TRIGGER)).toBe(!canEdit);
         });
 
-        it.each([NodeType.PYTHON, NodeType.START, NodeType.NOTE, NodeType.END])(
-            'a %s node does not need Files:Read',
+        it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
+            'a %s node is editable without any Files permission',
             (type) => {
-                expect(serviceWithFiles([]).service.isNodeTypeReadOnly(type)).toBe(false);
+                expect(serviceForOpenFlow([], FLOW_ACTIONS_WITH_USE).isNodeTypeReadOnly(type)).toBe(false);
             }
         );
-
-        it('explains a blocked file node with the Files:Read message, throttled, and not with the Use message', () => {
-            const { service, toast } = serviceWithFiles([]);
-
-            service.notifyNodeTypeBlocked(NodeType.FILE_EXTRACTOR);
-            service.notifyNodeTypeBlocked(NodeType.AUDIO_TO_TEXT);
-
-            expect(FILE_NODES_NEED_FILES_READ_MESSAGE).toBe('You need Files: Read to use this node.');
-            expect(toast.info).toHaveBeenCalledTimes(1);
-            expect(toast.info).toHaveBeenCalledWith(FILE_NODES_NEED_FILES_READ_MESSAGE);
-        });
     });
 
     describe('Python code that reads secrets', () => {

@@ -18,15 +18,13 @@ const DELETED_AGENT: RestoreWarning = {
     reason: 'agent 9 no longer exists',
 };
 
-function capped(overrides: Partial<RestoreWarning> = {}): RestoreWarning {
+function fileAccessDropped(overrides: Partial<RestoreWarning> = {}): RestoreWarning {
     return {
-        type: 'storage_grant_capped',
-        node_name: 'Fetch data',
-        node_type: 'python-node',
-        node_id: 11,
-        field: 'python_code',
-        dropped_grants: ['delete'],
-        missing_permissions: ['Files: Delete'],
+        type: 'file_access_dropped',
+        path: 'reports/q1.csv',
+        actions: ['edit'],
+        source: 'Fetch data',
+        message: "Dropped edit on 'reports/q1.csv' in 'Fetch data' — you do not hold it",
         ...overrides,
     };
 }
@@ -63,29 +61,18 @@ describe('RestoreWarningsDialogComponent', () => {
             (item.textContent ?? '').replace(/\s+/g, ' ').trim()
         );
 
-    it('names the node and the unticked box for a capped warning, with a header that fits', () => {
-        open([capped()]);
+    it('shows the message of a dropped file action under a header that fits', () => {
+        open([fileAccessDropped()]);
 
-        expect(title()).toBe('Storage Permissions Reduced');
+        expect(title()).toBe('File Access Reduced');
         expect(message()).not.toContain('deleted');
-        expect(items()).toEqual(["Fetch data: Delete unticked — you don't have Files: Delete"]);
+        expect(items()).toEqual(["Dropped edit on 'reports/q1.csv' in 'Fetch data' — you do not hold it"]);
     });
 
-    it('lists every dropped box and missing permission', () => {
-        open([
-            capped({ dropped_grants: ['write', 'delete'], missing_permissions: ['Files: Create', 'Files: Delete'] }),
-        ]);
+    it('shows a dropped action on a purged file (no path) by its message', () => {
+        open([fileAccessDropped({ path: '', message: "Dropped view on a deleted file in 'Fetch data'" })]);
 
-        expect(items()).toEqual(["Fetch data: Write, Delete unticked — you don't have Files: Create, Files: Delete"]);
-    });
-
-    it.each([
-        ['pre_python_code', 'pre-computation'],
-        ['post_python_code', 'post-computation'],
-    ])('says which code of a Classification Decision Table lost its box (%s)', (field, slot) => {
-        open([capped({ node_name: 'Classifier', field })]);
-
-        expect(items()).toEqual([`Classifier: Delete unticked in ${slot} code — you don't have Files: Delete`]);
+        expect(items()).toEqual(["Dropped view on a deleted file in 'Fetch data'"]);
     });
 
     it('keeps the missing-dependencies header and text for the existing warning types', () => {
@@ -96,22 +83,23 @@ describe('RestoreWarningsDialogComponent', () => {
     });
 
     it('shows both kinds under a header that covers them', () => {
-        open([DELETED_AGENT, capped()]);
+        open([DELETED_AGENT, fileAccessDropped()]);
 
         expect(title()).toBe('Restore Warnings');
         expect(message()).toContain('dependencies');
-        expect(message()).toContain('unticked');
+        expect(message()).toContain('file access');
         expect(items()).toEqual([
             'In node Writer, agent 9 no longer exists',
-            "Fetch data: Delete unticked — you don't have Files: Delete",
+            "Dropped edit on 'reports/q1.csv' in 'Fetch data' — you do not hold it",
         ]);
     });
 
-    it('closes with the restored node id when a capped warning is clicked', () => {
-        open([capped()]);
+    it('closes with the node id when a warning about a node is clicked; a dropped file action opens nothing', () => {
+        open([fileAccessDropped(), DELETED_AGENT]);
 
+        expect(root().querySelectorAll('.warning-item--clickable')).toHaveLength(1);
         root().querySelector<HTMLButtonElement>('.warning-item--clickable')?.click();
 
-        expect(close).toHaveBeenCalledExactlyOnceWith(11);
+        expect(close).toHaveBeenCalledExactlyOnceWith(3);
     });
 });

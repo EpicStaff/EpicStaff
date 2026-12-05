@@ -229,7 +229,7 @@
                                 <div class="cdt-input-map-wrapper">
                                     <app-input-map
                                         [activeColor]="activeColor"
-                                        [readonly]="isPreReadOnly()"
+                                        [readonly]="isReadOnly()"
                                         [rowChanges]="preInputMapRowChanges()"
                                     ></app-input-map>
                                 </div>
@@ -238,7 +238,7 @@
                                 <app-node-secrets-field
                                     [activeColor]="activeColor"
                                     [value]="preSelectedSecretIds()"
-                                    [readonly]="!canEditSecrets() || preStorageGrantLock() !== null"
+                                    [readonly]="!canEditSecrets()"
                                     [names]="preSecretNames()"
                                     [tooltipText]="preSecretsTooltip()"
                                     panelWidth="346px"
@@ -256,23 +256,24 @@
                                     formControlName="pre_output_variable_path"
                                     placeholder="Enter output variable path (leave empty for null)"
                                     [activeColor]="activeColor"
-                                    [readonly]="isPreReadOnly()"
+                                    [readonly]="isReadOnly()"
                                 ></app-custom-input>
                             </app-diff-field-mark>
                             <app-diff-field-mark [diffField]="'pre_computation.execution_timeout'">
                                 <app-execution-timeout-field
                                     [field]="preExecutionTimeout"
-                                    [readonly]="isPreReadOnly()"
+                                    [readonly]="isReadOnly()"
                                     label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
-                                [diffField]="'pre_storage_grants'"
+                                [diffField]="'pre_storage_access_list'"
                                 [diffGroup]="true"
                             >
-                                <app-storage-grants-field
-                                    formControlName="pre_storage_grants"
+                                <app-node-file-access-field
+                                    formControlName="pre_storage_access_list"
                                     [readonly]="isReadOnly()"
+                                    [refusal]="fileAccessRefusal()"
                                 />
                             </app-diff-field-mark>
                         </div>
@@ -293,9 +294,6 @@
                             [diffHint]="codeDiffHint"
                             [diffDrawsBadge]="true"
                         >
-                            @if (preStorageGrantLock(); as lock) {
-                                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                            }
                             <div
                                 #preCodeColumn
                                 class="code-editor-section"
@@ -310,7 +308,7 @@
                                         [pythonCode]="preCode"
                                         [secretNames]="preSecretNames()"
                                         [inputMapKeys]="preInputMapKeys()"
-                                        [readOnly]="isPreReadOnly() || isPreCodeLocked()"
+                                        [readOnly]="isReadOnly() || isPreCodeLocked()"
                                         (pythonCodeChange)="onPreCodeChange($event)"
                                     ></app-code-editor>
                                 }
@@ -334,7 +332,7 @@
                                 <div class="cdt-input-map-wrapper">
                                     <app-input-map
                                         [activeColor]="activeColor"
-                                        [readonly]="isPostReadOnly()"
+                                        [readonly]="isReadOnly()"
                                         [rowChanges]="postInputMapRowChanges()"
                                     ></app-input-map>
                                 </div>
@@ -343,7 +341,7 @@
                                 <app-node-secrets-field
                                     [activeColor]="activeColor"
                                     [value]="postSelectedSecretIds()"
-                                    [readonly]="!canEditSecrets() || postStorageGrantLock() !== null"
+                                    [readonly]="!canEditSecrets()"
                                     [names]="postSecretNames()"
                                     [tooltipText]="postSecretsTooltip()"
                                     panelWidth="346px"
@@ -361,23 +359,24 @@
                                     formControlName="post_output_variable_path"
                                     placeholder="Enter output variable path (leave empty for null)"
                                     [activeColor]="activeColor"
-                                    [readonly]="isPostReadOnly()"
+                                    [readonly]="isReadOnly()"
                                 ></app-custom-input>
                             </app-diff-field-mark>
                             <app-diff-field-mark [diffField]="'post_computation.execution_timeout'">
                                 <app-execution-timeout-field
                                     [field]="postExecutionTimeout"
-                                    [readonly]="isPostReadOnly()"
+                                    [readonly]="isReadOnly()"
                                     label="Post-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
-                                [diffField]="'post_storage_grants'"
+                                [diffField]="'post_storage_access_list'"
                                 [diffGroup]="true"
                             >
-                                <app-storage-grants-field
-                                    formControlName="post_storage_grants"
+                                <app-node-file-access-field
+                                    formControlName="post_storage_access_list"
                                     [readonly]="isReadOnly()"
+                                    [refusal]="fileAccessRefusal()"
                                 />
                             </app-diff-field-mark>
                         </div>
@@ -398,9 +397,6 @@
                             [diffHint]="codeDiffHint"
                             [diffDrawsBadge]="true"
                         >
-                            @if (postStorageGrantLock(); as lock) {
-                                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                            }
                             <div
                                 #postCodeColumn
                                 class="code-editor-section"
@@ -415,7 +411,7 @@
                                         [pythonCode]="postCode"
                                         [secretNames]="postSecretNames()"
                                         [inputMapKeys]="postInputMapKeys()"
-                                        [readOnly]="isPostReadOnly() || isPostCodeLocked()"
+                                        [readOnly]="isReadOnly() || isPostCodeLocked()"
                                         (pythonCodeChange)="onPostCodeChange($event)"
                                     ></app-code-editor>
                                 }

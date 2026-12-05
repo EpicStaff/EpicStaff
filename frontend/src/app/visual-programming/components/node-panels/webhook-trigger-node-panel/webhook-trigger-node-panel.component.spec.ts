@@ -29,6 +29,7 @@ import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigg
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../services/flow.service';
 import { TRIGGER_NODES_NEED_USE_MESSAGE } from '../../../services/flow-readonly.service';
+import { NodeSaveErrorsStore } from '../../../services/node-save-errors.store';
 import { PollEvent, PythonCodeRunService } from '../../../services/python-code-run.service';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { SidePanelService } from '../../../services/side-panel.service';
@@ -48,6 +49,7 @@ import {
 } from '../../code-diff-view/code-diff-view.testing';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -56,7 +58,6 @@ import {
     SAVE_TO_RUN_LATEST_CODE_MESSAGE,
     STORED_GRAPH_OUTDATED_MESSAGE,
 } from '../shared/python-code-test-run/stored-python-code';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     INVALID_TEST_PAYLOAD_NOT_SAVED_MESSAGE,
     TEST_PAYLOAD_SAVED_OTHER_CHANGES_NOT_SAVED_MESSAGE,
@@ -337,10 +338,10 @@ describe('WebhookTriggerNodePanelComponent storage', () => {
         fixture.detectChanges();
     });
 
-    it('always shows the file access boxes, with no switch to turn storage on', () => {
+    it('always shows the file access list, with no switch to turn storage on', () => {
         const host: HTMLElement = fixture.nativeElement;
 
-        expect(host.querySelector('app-storage-grants-field')).not.toBeNull();
+        expect(host.querySelector('app-node-file-access-field')).not.toBeNull();
         expect(host.querySelector('app-toggle-switch')).toBeNull();
     });
 });
@@ -1274,25 +1275,24 @@ describe('WebhookTriggerNodePanelComponent and the Use permission on flows', () 
     );
 });
 
-describe('WebhookTriggerNodePanelComponent storage grant lock', () => {
-    const ALL_FILES = [ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete];
-    const EVERYTHING: Partial<GetWebhookTriggerNodeRequest> = {
-        storage_grant_read: true,
-        storage_grant_write: true,
-        storage_grant_delete: true,
-    };
-    const NOTHING: Partial<GetWebhookTriggerNodeRequest> = {
-        storage_grant_read: false,
-        storage_grant_write: false,
-        storage_grant_delete: false,
-    };
+describe('WebhookTriggerNodePanelComponent file access list', () => {
+    const HIDDEN_ROW = {
+        storage_file: null,
+        can_list: 'unset',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+        reference_names: { storage_file: 'payroll.xlsx' },
+    } as const;
+    const ADDED_ROW = {
+        storage_file: 6,
+        can_list: 'allow',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+    } as const;
 
-    /** `savedGrants` are what the backend holds; `grants` are the canvas node's. */
-    function open(
-        files: ActionCode[],
-        grants: Partial<GetWebhookTriggerNodeRequest>,
-        savedGrants: Partial<GetWebhookTriggerNodeRequest> = grants
-    ): ComponentFixture<WebhookTriggerNodePanelComponent> {
+    function open(): ComponentFixture<WebhookTriggerNodePanelComponent> {
         TestBed.configureTestingModule({
             providers: [
                 provideLoadedExecutionTimeoutLimits(),
@@ -1301,13 +1301,7 @@ describe('WebhookTriggerNodePanelComponent storage grant lock', () => {
                 { provide: ToastService, useValue: { warning: vi.fn() } },
                 {
                     provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canAny: () => true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
+                    useValue: { can: () => true, canAny: () => true, canEditSecrets: () => true },
                 },
                 {
                     provide: SecretsStorageService,
@@ -1319,75 +1313,39 @@ describe('WebhookTriggerNodePanelComponent storage grant lock', () => {
             set: { imports: [NgTemplateOutlet], schemas: [NO_ERRORS_SCHEMA] },
         });
         const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
-        const canvasNode = mapWebhookTriggerNodeToModel({ ...DTO, ...grants });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: [{ ...mapWebhookTriggerNodeToModel({ ...DTO, ...savedGrants }), id: canvasNode.id }],
-            connections: [],
-        });
-        fixture.componentRef.setInput('node', canvasNode);
+        fixture.componentRef.setInput(
+            'node',
+            mapWebhookTriggerNodeToModel({ ...DTO, storage_access_list: [HIDDEN_ROW] })
+        );
         fixture.detectChanges();
         return fixture;
     }
 
-    function hints(fixture: ComponentFixture<WebhookTriggerNodePanelComponent>): string[] {
-        return fixture.debugElement
-            .queryAll(By.css('app-hint-message'))
-            .map((element) => (element.nativeElement.textContent ?? '').trim());
-    }
-
-    it('locks the whole panel when a ticked box needs a Files permission the user lacks', () => {
-        const fixture = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(true);
-        expect(fixture.componentInstance.form.disabled).toBe(true);
-        expect(hints(fixture).join(' ')).toContain("Files: Delete, which you don't have");
-    });
-
-    it('stays locked, asking to save first, while the canvas boxes are unticked but the backend still holds them', () => {
-        const fixture = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], NOTHING, EVERYTHING);
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(true);
-        expect(hints(fixture).join(' ')).toContain('Save your file access changes first');
-    });
-
-    it('still saves unticking Delete from a locked panel, and nothing else', () => {
-        const fixture = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
-        const before = fixture.componentInstance.node();
-
-        fixture.componentInstance.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
-        const saved = fixture.componentInstance.onSave();
-
-        expect(saved?.storageGrants).toEqual({ read: true, write: true, delete: false });
-        expect(saved?.node_name).toBe(before.node_name);
-        expect(saved?.data.python_code.code).toBe(before.data.python_code.code);
-    });
-
-    it("saves unticking Delete from a locked panel through the shell's Save", () => {
-        const fixture = open([ActionCode.Read, ActionCode.Create, ActionCode.Update], EVERYTHING);
+    it("saves an added row through the shell's Save, keeping the row of a file the user cannot see", () => {
+        const fixture = open();
         const requestSaveNode = vi
             .spyOn(TestBed.inject(SidePanelService), 'requestSaveNode')
             .mockImplementation(() => undefined);
 
-        fixture.componentInstance.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
+        fixture.componentInstance.form.get('storage_access_list')!.setValue([HIDDEN_ROW, ADDED_ROW]);
         fixture.componentInstance.onSaveClick();
 
-        expect(requestSaveNode).toHaveBeenCalledTimes(1);
         const savedNode = requestSaveNode.mock.calls[0][0] as WebhookTriggerNodeModel;
-        expect(savedNode.storageGrants).toEqual({ read: true, write: true, delete: false });
+        expect(savedNode.storageAccessList).toEqual([HIDDEN_ROW, ADDED_ROW]);
     });
 
-    it('does not lock a node whose boxes are all unticked, whatever the role holds', () => {
-        const fixture = open([], NOTHING);
+    it("passes the refusal of the node's last save to its list, until a save of the node goes through", () => {
+        const fixture = open();
+        const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+        const nodeId = fixture.componentInstance.node().id;
 
-        expect(fixture.componentInstance.isReadOnly()).toBe(false);
-        expect(hints(fixture)).toEqual([]);
-    });
+        saveErrors.setFileAccessRefusal([nodeId], 'Too many single files — grant their folder instead');
+        expect(fixture.componentInstance.fileAccessRefusal()).toBe(
+            'Too many single files — grant their folder instead'
+        );
 
-    it('does not lock a user holding every permission behind the ticked boxes', () => {
-        const fixture = open(ALL_FILES, EVERYTHING);
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(false);
-        expect(hints(fixture)).toEqual([]);
+        saveErrors.setForNode(nodeId, []);
+        expect(fixture.componentInstance.fileAccessRefusal()).toBeNull();
     });
 });
 
@@ -1432,13 +1390,7 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         vi.unstubAllGlobals();
     });
 
-    /** `storageGrants` are ticked on the node as saved; `fileActions` are what the role holds on files. */
-    function open(permissions: {
-        flowActions: ActionCode[];
-        webhookActions: ActionCode[];
-        fileActions?: ActionCode[];
-        storageGrants?: Partial<GetWebhookTriggerNodeRequest>;
-    }): void {
+    function open(permissions: { flowActions: ActionCode[]; webhookActions: ActionCode[] }): void {
         TestBed.configureTestingModule({
             providers: [
                 provideLoadedExecutionTimeoutLimits(),
@@ -1461,7 +1413,7 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    StorageGrantsFieldComponent,
+                    NodeFileAccessFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookLegacyUrlComponent,
@@ -1475,12 +1427,11 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
             [ResourceCode.Flows]: permissions.flowActions,
             [ResourceCode.Webhooks]: permissions.webhookActions,
             [ResourceCode.Secrets]: [ActionCode.Use],
-            [ResourceCode.Files]: permissions.fileActions ?? [],
         });
         httpMock = TestBed.inject(HttpTestingController);
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
-        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7, ...permissions.storageGrants });
+        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7 });
         TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
@@ -1631,18 +1582,6 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         expect(oldUrlLine()).toBeNull();
     });
 
-    it('offers Stop to a user locked out of the node only by a storage grant, which is about files, not the trigger', () => {
-        open({
-            flowActions: FLOW_ACTIONS_WITH_USE,
-            webhookActions: [ActionCode.Read, ActionCode.Update],
-            fileActions: [ActionCode.Read, ActionCode.Create, ActionCode.Update],
-            storageGrants: { storage_grant_read: true, storage_grant_write: true, storage_grant_delete: true },
-        });
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(true);
-        expect(stopButton()).not.toBeNull();
-    });
-
     it('keeps the trigger picked meanwhile when a stop of the previous one is answered late', () => {
         openAsEditor();
         stopAndAnswer('confirm');
@@ -1738,7 +1677,7 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    StorageGrantsFieldComponent,
+                    NodeFileAccessFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookTriggerCardComponent,

@@ -4,9 +4,6 @@
             [formGroup]="form"
             class="form-container"
         >
-            @if (filesReadLock(); as lock) {
-                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-            }
             <!-- Node Name Field -->
             <div class="field-isolated">
                 <app-diff-field-mark [diffField]="'node_name'">
@@ -41,6 +38,18 @@
                     [activeColor]="activeColor"
                     [readonly]="isReadOnly()"
                 ></app-custom-input>
+            </app-diff-field-mark>
+
+            <app-diff-field-mark
+                [diffField]="'storage_access_list'"
+                [diffGroup]="true"
+            >
+                <app-node-file-access-field
+                    formControlName="storage_access_list"
+                    [availableActions]="viewOnly"
+                    [readonly]="isReadOnly()"
+                    [refusal]="fileAccessRefusal()"
+                />
             </app-diff-field-mark>
         </form>
     </div>

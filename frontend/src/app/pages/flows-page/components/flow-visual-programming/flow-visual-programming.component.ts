@@ -1,5 +1,5 @@
 import { Dialog as CdkDialog } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
     ChangeDetectorRef,
@@ -37,7 +37,15 @@ import {
     SystemOnePromptKind,
 } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService, LABELS_STORE, LlmConfigStorageService } from '@shared/services';
-import { escapeHtml, extractHttpErrorMessage, formatNodeLabel, generateUuid, joinErrorMessages } from '@shared/utils';
+import {
+    escapeHtml,
+    extractHttpErrorMessage,
+    fileAccessRefusalMessage,
+    formatDeniedEntitiesMessage,
+    formatNodeLabel,
+    generateUuid,
+    joinErrorMessages,
+} from '@shared/utils';
 import {
     catchError,
     debounceTime,
@@ -59,6 +67,8 @@ import {
 import { GraphCollaborationWsService } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
 import { CanComponentDeactivate } from '../../../../core/guards/unsaved-changes.guard';
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
+import { SKIP_FORBIDDEN_RELOAD } from '../../../../core/interceptors/skip-forbidden-reload.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantPanelComponent } from '../../../../features/flow-assistant/components/flow-assistant-panel/flow-assistant-panel.component';
@@ -100,6 +110,7 @@ import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
+import { hasStorageAccessRows } from '../../../../visual-programming/core/helpers/node-storage-access.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
 import {
@@ -121,10 +132,7 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
-import {
-    FILE_NODES_NEED_FILES_READ_MESSAGE,
-    FlowReadOnlyService,
-} from '../../../../visual-programming/services/flow-readonly.service';
+import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowTestRunRequest, FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { KeymapService } from '../../../../visual-programming/services/keymap.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
@@ -153,6 +161,7 @@ import {
     hasTriggerNodeWrites,
     mapBulkSaveErrors,
     MappedSaveErrors,
+    NodeDiff,
     NodeDiffByType,
     patchCdtPromptBackendIds,
     patchFlowStateWithBackendIds,
@@ -196,6 +205,25 @@ interface ButtonShortcut {
  * short enough to catch a dialog closed right after a single one.
  */
 const CDT_EXPLANATIONS_SAVE_DEBOUNCE_MS = 1500;
+
+/** A flow save shows a file access refusal on the nodes' lists itself, so the interceptor stays quiet. */
+const FILE_ACCESS_SAVE_CONTEXT = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true);
+
+/** A refusal about the files of the saved lists: a list too long, or only files refused (or none named). */
+function isFileAccessRefusal(body: unknown): boolean {
+    const { code, denied_entities } = (body ?? {}) as { code?: unknown; denied_entities?: unknown };
+    if (code === 'temporary_policy_too_large') return true;
+    return (
+        !Array.isArray(denied_entities) ||
+        denied_entities.every((entity: { entity_type?: unknown }) => entity.entity_type === 'file')
+    );
+}
+
+/** The toast text of a refused save: a 403 about items names them, as the interceptor would have. */
+function forbiddenOrHttpErrorMessage(error: HttpErrorResponse): string {
+    const fallback = extractHttpErrorMessage(error);
+    return error.status === 403 ? formatDeniedEntitiesMessage(error.error, fallback) : fallback;
+}
 /** localStorage prefix of a decision table's grid layout, keyed `<graphId>_<node number, else backend id>`. */
 const CDT_GRID_STATE_PREFIX = 'cdt-grid-state-';
 
@@ -347,6 +375,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         );
     });
 
+    /** The banner text: "2 missing dependencies", or "3 warnings" once a dropped file action is among them. */
+    protected readonly restoreWarningsLabel = computed(() => {
+        const warnings = this.activeRestoreWarnings();
+        const count = warnings.length;
+        if (warnings.some((warning) => warning.type === 'file_access_dropped')) {
+            return `${count} ${count === 1 ? 'warning' : 'warnings'}`;
+        }
+        return `${count} missing ${count === 1 ? 'dependency' : 'dependencies'}`;
+    });
+
     public isPanelOpen = signal(false);
     public isPanelCollapsed = signal(true);
     public currentSessionId: string | null = null;
@@ -425,7 +463,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         });
 
         this.flowService.bindSavedGraph(this.storedGraph);
-        this.destroyRef.onDestroy(() => this.flowService.bindSavedGraph(null));
+        this.flowReadOnly.bindOpenFlow(this.graphState);
+        this.destroyRef.onDestroy(() => {
+            this.flowService.bindSavedGraph(null);
+            this.flowReadOnly.bindOpenFlow(null);
+        });
         this.keymap.register('editing.save', () => this.saveFromShortcut(), {
             allowInEditable: true,
             destroyRef: this.destroyRef,
@@ -649,7 +691,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 takeUntilDestroyed(this.destroyRef),
                 map((graphDto) => normalizeFlowPorts(mapGraphDtoToFlowModel(graphDto))),
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
-                filter((subflowFlowModel) => !this.refuseUnpackOfFileNodes(subflowFlowModel)),
                 // Step 3: Check how many other flows reference this subflow.
                 switchMap((subflowFlowModel) =>
                     this.flowApiService.getSubflowUsage(subgraphId).pipe(
@@ -743,23 +784,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             return false;
         }
         this.usePermissionRefusal.showRefusal('unpack');
-        return true;
-    }
-
-    /**
-     * Unpacking creates the subflow's nodes in this flow, and a File Extractor or Audio to Text node needs
-     * Files:Read to be created, so a subflow holding one is refused as a whole for a user without it. Returns true
-     * when it refused, after telling the user why.
-     */
-    private refuseUnpackOfFileNodes(subflowFlowModel: FlowModel): boolean {
-        if (!subflowFlowModel.nodes.some((node) => this.flowReadOnly.needsFilesRead(node.type))) {
-            return false;
-        }
-        this.toastService.warning(
-            `Cannot unpack this subflow. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`,
-            6000,
-            'bottom-right'
-        );
         return true;
     }
 
@@ -1212,7 +1236,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
             switchMap((graph) =>
                 this.flowApiService.getGraphsLight().pipe(
                     map((flows) => ({ graph, flows })),
@@ -1231,6 +1255,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
+                } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save flow')) {
+                    // Shown above the file access lists of the nodes it is about.
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
@@ -1238,7 +1264,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.nodeSaveErrors.setAll(refused.byNodeId);
                     this.toastService.error(this.saveRefusedMessage('Failed to save flow', refused, err));
                 } else {
-                    this.toastService.error(`Failed to save flow: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Failed to save flow: ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
             })
@@ -1262,6 +1288,31 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (labels.length === 0) return `${prefix}: ${extractHttpErrorMessage(error)}`;
         const fixIn = `${prefix} — fix the refused fields in ${labels.map((label) => `"${label}"`).join(', ')}.`;
         return refused.unplaced.length > 0 ? `${fixIn} Also: ${joinErrorMessages(refused.unplaced)}` : fixIn;
+    }
+
+    /**
+     * A save refused over file access (an action the saver does not hold on a file, a list too long for one storage
+     * credential) is shown above the file access lists of the sent nodes that have rows; toasted only when no such
+     * node was sent. False for any other error.
+     */
+    private showFileAccessRefusal(
+        error: HttpErrorResponse,
+        nodeDiff: ReturnType<typeof getNodeDiff>,
+        prefix: string
+    ): boolean {
+        const message = fileAccessRefusalMessage(error.error);
+        if (message === null || !isFileAccessRefusal(error.error)) return false;
+        const diffs: NodeDiff<NodeModel>[] = Object.values(nodeDiff);
+        const nodeIds = diffs
+            .flatMap((diff) => [...diff.toCreate, ...diff.toUpdate.map(({ current }) => current)])
+            .filter(hasStorageAccessRows)
+            .map((node) => node.id);
+        if (nodeIds.length > 0) {
+            this.nodeSaveErrors.setFileAccessRefusal(nodeIds, message);
+        } else {
+            this.toastService.error(`${prefix}: ${message}`);
+        }
+        return true;
     }
 
     private onFlowSaved(
@@ -1401,7 +1452,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.flowApiService.bulkSaveGraph(graphId, payload, FILE_ACCESS_SAVE_CONTEXT).pipe(
             tap((responseGraph) => {
                 if (!this.isCurrentGraph(graphId)) return;
                 this.setGraphState(responseGraph);
@@ -1451,6 +1502,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
+                } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save node')) {
+                    // Shown above the node's file access lists.
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // Only this node was sent; the errors of the others stand.
@@ -1458,7 +1511,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);
                     this.toastService.error(this.saveRefusedMessage('Failed to save node', refused, err));
                 } else {
-                    this.toastService.error(`Failed to save node: ${extractHttpErrorMessage(err)}`);
+                    this.toastService.error(`Failed to save node: ${forbiddenOrHttpErrorMessage(err)}`);
                 }
                 return EMPTY;
             })
@@ -1724,7 +1777,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     public canDeactivate(): boolean | Observable<boolean> {
         if (this.isDeactivating) return true;
-        if (!this.permissionsService.can(ResourceCode.Flows, ActionCode.Update)) return true;
+        if (this.flowReadOnly.isReadOnly()) return true;
         if (!this.hasUnsavedChanges()) return true;
 
         this.isDeactivating = true;
@@ -2091,7 +2144,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             )
             .subscribe({
                 error: (err: HttpErrorResponse) => {
-                    // A refusal such as a missing Files permission carries its own explanation.
+                    // A refusal over items (a file action the restorer does not hold) the interceptor has told.
+                    if (wasHandledByForbiddenInterceptor(err)) return;
+                    // Any other refusal carries its own explanation.
                     const serverMessage: unknown = err?.error?.message;
                     this.toastService.error(
                         typeof serverMessage === 'string' && serverMessage ? serverMessage : 'Failed to restore version'
@@ -2156,6 +2211,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     public onSaveVersion(): void {
         if (!this.graph.id) return;
+        if (this.flowReadOnly.isReadOnly()) {
+            this.flowReadOnly.notifyBlocked();
+            return;
+        }
 
         const openVersionDialog = () => {
             const dialogRef = this.dialog.open<SaveVersionDialogResult>(SaveVersionDialogComponent, {
@@ -2327,14 +2386,17 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     private onVersionRestored(graphId: number, response: GraphRestoreResponse): Observable<void> {
         if (response.warnings.length > 0) {
-            const isCapped = (warning: { type: string }) => warning.type === 'storage_grant_capped';
-            const hasCapped = response.warnings.some(isCapped);
-            const hasOther = !response.warnings.every(isCapped);
-            const cappedText =
-                "some storage permissions were unticked because you don't have the matching Files permissions";
+            const isFileAccessDropped = (warning: { type: string }) => warning.type === 'file_access_dropped';
+            const hasFileAccessDropped = response.warnings.some(isFileAccessDropped);
+            const hasOther = !response.warnings.every(isFileAccessDropped);
+            const fileAccessText = 'some file access of its nodes was dropped';
             const otherText = 'some dependencies have since been deleted';
             const details =
-                hasCapped && hasOther ? `${otherText}, and ${cappedText}` : hasCapped ? cappedText : otherText;
+                hasFileAccessDropped && hasOther
+                    ? `${otherText}, and ${fileAccessText}`
+                    : hasFileAccessDropped
+                      ? fileAccessText
+                      : otherText;
             this.toastService.warning(`Version restored with ${response.warnings.length} warning(s): ${details}`);
         } else {
             this.toastService.success('Version restored successfully');

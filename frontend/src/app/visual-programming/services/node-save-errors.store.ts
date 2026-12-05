@@ -35,6 +35,18 @@ const NO_MESSAGES: readonly string[] = [];
 export class NodeSaveErrorsStore {
     private readonly errorsSignal = signal<SaveErrorsByNodeId>(new Map());
     public readonly errors: Signal<SaveErrorsByNodeId> = this.errorsSignal.asReadonly();
+    /** The backend's refusal of the file access a save gave, per canvas node id it is shown on. */
+    private readonly fileAccessRefusalsSignal = signal<ReadonlyMap<string, string>>(new Map());
+
+    /** A save was refused over file access: `message` shows above the file access lists of these nodes. */
+    public setFileAccessRefusal(nodeIds: readonly string[], message: string): void {
+        this.fileAccessRefusalsSignal.set(new Map(nodeIds.map((nodeId) => [nodeId, message])));
+    }
+
+    /** The refusal shown above the node's file access lists; `null` without one. */
+    public fileAccessRefusal(nodeId: string): string | null {
+        return this.fileAccessRefusalsSignal().get(nodeId) ?? null;
+    }
 
     /** A full save was refused: its errors replace those of every node. */
     public setAll(errors: SaveErrorsByNodeId): void {
@@ -44,6 +56,13 @@ export class NodeSaveErrorsStore {
 
     /** A one-node save answered: `errors` are that node's now (none once it saved). */
     public setForNode(nodeId: string, errors: readonly SaveFieldError[]): void {
+        if (this.fileAccessRefusalsSignal().has(nodeId)) {
+            this.fileAccessRefusalsSignal.update((current) => {
+                const next = new Map(current);
+                next.delete(nodeId);
+                return next;
+            });
+        }
         if (errors.length === 0 && !this.errorsSignal().has(nodeId)) return;
         this.errorsSignal.update((current) => {
             const next = new Map(current);
@@ -59,6 +78,7 @@ export class NodeSaveErrorsStore {
     /** A save went through, or another graph loaded (canvas ids are minted per load). */
     public clear(): void {
         this.setAll(new Map());
+        if (this.fileAccessRefusalsSignal().size > 0) this.fileAccessRefusalsSignal.set(new Map());
     }
 
     /**

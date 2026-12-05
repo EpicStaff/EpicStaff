@@ -1,10 +1,10 @@
+import type { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, GetPythonCodeRequest } from '@shared/models';
 
 import { NodeIdentityDto } from './node-identity.model';
 import { NumberedNodeDto } from './numbered-node-dto.model';
-import { StorageGrantFields } from './storage-grants.model';
 
-export interface PythonNode extends AuthorshipFields, NodeIdentityDto, NumberedNodeDto, StorageGrantFields {
+export interface PythonNode extends AuthorshipFields, NodeIdentityDto, NumberedNodeDto {
     id: number;
     node_name: string;
     graph: number;
@@ -14,4 +14,6 @@ export interface PythonNode extends AuthorshipFields, NodeIdentityDto, NumberedN
     output_variable_path: string | null;
     metadata: Record<string, unknown>;
     created_at: string;
+    /** Absent in a version snapshot older than file access lists. */
+    storage_access_list?: MachineFileAccessRow[];
 }

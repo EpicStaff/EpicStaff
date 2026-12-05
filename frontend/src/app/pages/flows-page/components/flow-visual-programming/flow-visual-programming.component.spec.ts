@@ -1,5 +1,5 @@
 import { Dialog as CdkDialog, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, inject, input, NO_ERRORS_SCHEMA, output, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -17,6 +17,7 @@ import { ActionCode, BulkDeleteResponse, GraphSessionStatus, NodeType, ResourceC
 import { LlmConfigStorageService } from '@shared/services';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
+import { SKIP_FORBIDDEN_RELOAD } from '../../../../core/interceptors/skip-forbidden-reload.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantService } from '../../../../features/flow-assistant/flow-assistant.service';
@@ -67,6 +68,7 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import { FlowReadOnlyService } from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../../visual-programming/services/node-save-errors.store';
@@ -229,6 +231,7 @@ class ShortcutsModalStubComponent {
 class VersionHistoryStubComponent {
     readonly graphId = input<number>();
     readonly graphSaveVersion = input<number | undefined>();
+    readonly entityActionsAllowed = input<ActionCode[] | undefined>();
     readonly hasUnsavedChanges = input(false);
     readonly selectedVersionId = input<number | null>(null);
     readonly previewedVersionId = input<number | null>(null);
@@ -806,7 +809,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(liveCanvas()).toBeDefined();
         });
 
-        it('shows the server message when a restore is refused for missing Files permissions', () => {
+        it('leaves a restore refused over file actions the restorer does not hold to the interceptor toast', () => {
             enterPreview(VERSION_A);
             flowsApi['restoreGraphVersion'].mockReturnValue(
                 throwError(
@@ -815,9 +818,10 @@ describe('FlowVisualProgrammingComponent', () => {
                             status: 403,
                             error: {
                                 status_code: 403,
-                                code: 'storage_grant_denied',
-                                message: 'You lack Files permissions: read, update.',
-                                missing_grants: ['read', 'update'],
+                                code: 'entity_permission_denied',
+                                message: "You can't give a machine Edit on File 'q1.csv'.",
+                                denied_entities: [{ entity_type: 'file', id: 5, name: 'q1.csv', action: 'update' }],
+                                hidden_denied_count: 0,
                             },
                         })
                 )
@@ -827,7 +831,7 @@ describe('FlowVisualProgrammingComponent', () => {
             component.onVersionRestoreRequested(VERSION_A);
             fixture.detectChanges();
 
-            expect(toast['error']).toHaveBeenCalledExactlyOnceWith('You lack Files permissions: read, update.');
+            expect(toast['error']).not.toHaveBeenCalled();
             expect(toast['success']).not.toHaveBeenCalled();
         });
 
@@ -2103,6 +2107,99 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(toast['error']).not.toHaveBeenCalled();
             expect(saveErrors.errors().size).toBe(0);
+        });
+    });
+
+    describe('a save the backend refuses over file access', () => {
+        const ROW = {
+            storage_file: 5,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'allow',
+            can_delete: 'unset',
+        } as const;
+        const MESSAGE = 'You can\'t give a machine Edit on File "q1.csv".';
+
+        function canvasPython(): NodeModel {
+            return flowService.nodes().find((node) => node.backendId === livePython.id)!;
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, storage_access_list: [] }],
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+            flowService.updateNode({ ...canvasPython(), storageAccessList: [ROW] });
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 403,
+                            error: {
+                                code: 'entity_permission_denied',
+                                message: MESSAGE,
+                                denied_entities: [{ entity_type: 'file', id: 5, name: 'q1.csv', action: 'update' }],
+                                hidden_denied_count: 0,
+                            },
+                        })
+                )
+            );
+        });
+
+        it("shows the refusal on the list of the node that gave the access, without a toast or the interceptor's reload", () => {
+            component.onGraphSave(flowService.getFlowState());
+
+            const [, payload, context] = flowsApi['bulkSaveGraph'].mock.calls[0] as [number, unknown, HttpContext];
+            expect((payload as { python_node_list: unknown[] }).python_node_list).toEqual([
+                expect.objectContaining({ storage_access_list: [ROW] }),
+            ]);
+            expect(context.get(SKIP_FORBIDDEN_RELOAD)).toBe(true);
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBe(MESSAGE);
+            expect(toast['error']).not.toHaveBeenCalled();
+            expect(component.hasUnsavedChanges()).toBe(true);
+        });
+
+        it('toasts a refusal about something other than files', () => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 403,
+                            error: {
+                                code: 'entity_permission_denied',
+                                message: "You can't use the agent.",
+                                denied_entities: [{ entity_type: 'agent', id: 3, name: 'Writer', action: 'use' }],
+                                hidden_denied_count: 0,
+                            },
+                        })
+                )
+            );
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBeNull();
+            expect(toast['error']).toHaveBeenCalledWith(
+                'Failed to save flow: You can\'t use the agent. Not allowed: Agent "Writer".'
+            );
+        });
+    });
+
+    describe("the open flow's own actions", () => {
+        it('makes the editor read-only and saves nothing on a flow the user may only view, whatever the role', () => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(graphDto({ start_node_list: [liveStart], entity_actions_allowed: [ActionCode.Read] }))
+            );
+            component.refreshCurrentFlow();
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(true);
+            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
         });
     });
 

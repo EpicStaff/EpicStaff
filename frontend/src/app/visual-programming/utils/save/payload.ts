@@ -4,7 +4,7 @@ import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/const
 import { visibleSecretIds } from '../../core/helpers/code-secret-ids.util';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
-import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
+import { storageAccessListPayload } from '../../core/helpers/node-storage-access.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import {
@@ -228,7 +228,7 @@ function buildCdtNodePayload(
             : null,
         pre_input_map: preComp?.input_map ?? tableData.pre_input_map ?? {},
         pre_output_variable_path: preComp?.output_variable_path || tableData.pre_output_variable_path || null,
-        ...storageGrantsToPayload(node.preStorageGrants, 'pre'),
+        ...storageAccessListPayload(node.preStorageAccessList, 'pre_storage_access_list'),
         post_python_code: isPythonCodeBlockSaved(postCodeValue, postSecretIds)
             ? {
                   code: postCodeValue,
@@ -240,7 +240,7 @@ function buildCdtNodePayload(
             : null,
         post_input_map: postComp?.input_map ?? tableData.post_input_map ?? {},
         post_output_variable_path: postComp?.output_variable_path || tableData.post_output_variable_path || null,
-        ...storageGrantsToPayload(node.postStorageGrants, 'post'),
+        ...storageAccessListPayload(node.postStorageAccessList, 'post_storage_access_list'),
         prompt_configs: Object.entries(tableData.prompts ?? {}).map(
             ([key, cfg]) =>
                 ({
@@ -404,7 +404,7 @@ export function buildBulkSavePayload(
                 input_map: n.input_map || {},
                 output_variable_path: n.output_variable_path || null,
                 test_input: n.test_input ?? {},
-                ...storageGrantsToPayload(n.storageGrants),
+                ...storageAccessListPayload(n.storageAccessList),
                 metadata: toNodeMetadata(n),
             };
         }),
@@ -437,6 +437,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            ...storageAccessListPayload(n.storageAccessList),
             metadata: toNodeMetadata(n),
         })),
         audio_transcription_node_list: nodeItems(nodeDiff.audioToTextNodes, (n) => ({
@@ -444,6 +445,7 @@ export function buildBulkSavePayload(
             graph: graphId,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            ...storageAccessListPayload(n.storageAccessList),
             metadata: toNodeMetadata(n),
         })),
         end_node_list: nodeItems(nodeDiff.endNodes, (n) => ({
@@ -468,7 +470,7 @@ export function buildBulkSavePayload(
             webhook_trigger_path: '',
             webhook_trigger: n.data.webhook_trigger,
             test_payload: n.data.test_payload ?? {},
-            ...storageGrantsToPayload(n.storageGrants),
+            ...storageAccessListPayload(n.storageAccessList),
             metadata: toNodeMetadata(n),
         })),
         telegram_trigger_node_list: nodeItems(nodeDiff.telegramNodes, (n) => ({

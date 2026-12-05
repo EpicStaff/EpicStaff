@@ -1,4 +1,4 @@
-import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import {
     ActionCode,
@@ -98,9 +98,10 @@ export class FlowsApiService {
         });
     }
 
-    bulkSaveGraph(graphId: number, payload: Record<string, unknown>): Observable<GraphDto> {
+    bulkSaveGraph(graphId: number, payload: Record<string, unknown>, context?: HttpContext): Observable<GraphDto> {
         return this.http.post<GraphDto>(`${this.apiUrl}${graphId}/save/`, payload, {
             headers: this.httpHeaders,
+            context,
         });
     }
 

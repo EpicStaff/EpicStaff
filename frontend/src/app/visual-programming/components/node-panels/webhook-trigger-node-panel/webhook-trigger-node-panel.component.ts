@@ -43,6 +43,7 @@ import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.compo
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { PythonTerminalComponent } from '../python-node-panel/python-terminal/python-terminal.component';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -55,7 +56,6 @@ import {
     StoredCodeState,
 } from '../shared/python-code-test-run/stored-python-code';
 import { RunTestPayloadButtonComponent } from '../shared/run-test-payload-button/run-test-payload-button.component';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import { TestPayloadSectionComponent } from '../shared/test-payload-section/test-payload-section.component';
 import { TriggerTestPayloadState, withTestPayload } from '../shared/test-payload-section/trigger-test-payload.state';
 import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
@@ -82,7 +82,7 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        StorageGrantsFieldComponent,
+        NodeFileAccessFieldComponent,
         WebhookLegacyUrlComponent,
         WebhookTriggerCardComponent,
     ],
@@ -199,7 +199,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
               ? "Secrets assigned to this webhook's code."
               : "Secrets already assigned to this webhook's code. You don't have permission to change which secrets are selected."
     );
-    /** The code reads secrets and the user lacks Secrets:Use: the code and storage flag (which edits the code) are locked, the rest is not. */
+    /** The code reads secrets and the user lacks Secrets:Use: the code is locked, the rest is not. */
     protected readonly isSecretCodeLocked = computed(
         () => !this.isReadOnly() && this.flowReadOnly.isSecretCodeLocked(this.node().data.python_code.secret_ids ?? [])
     );
@@ -216,8 +216,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
     /**
      * Stopping the trigger's old URL changes the trigger: Webhooks:Update, and, as it decides whether this node gets
      * deliveries, a trigger node the user may change (Flows:Update and Flows:Use, outside a preview; the backend
-     * requires Flows:Use for a trigger with nodes attached). A storage grant lock does not count: it concerns the
-     * node's file access, not its trigger.
+     * requires Flows:Use for a trigger with nodes attached).
      */
     protected readonly canStopLegacyUrl = computed(
         () =>
@@ -310,7 +309,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             webhook_trigger: [this.node().data.webhook_trigger ?? null],
             execution_timeout: this.executionTimeout.control,
-            storage_grants: [this.node().storageGrants],
+            storage_access_list: [this.node().storageAccessList],
         });
         this.pythonCode = this.node().data.python_code.code || '';
         this.initialPythonCode = this.pythonCode;
@@ -329,7 +328,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: this.form.value.node_name,
             input_map: {},
             output_variable_path: null,
-            storageGrants: this.form.get('storage_grants')?.value ?? undefined,
+            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 webhook_trigger: this.form.value.webhook_trigger ?? null,

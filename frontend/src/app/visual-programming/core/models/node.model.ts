@@ -1,3 +1,4 @@
+import type { MachineFileAccessRow } from '@shared/components';
 import { CustomPythonCode, NodeType } from '@shared/models';
 
 import { GetGraphLightRequest } from '../../../features/flows/models/graph.model';
@@ -9,7 +10,6 @@ import { KeyValueNodeData } from './key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from './knowledge-retriever-node.model';
 import { ViewPort } from './port.model';
 import { ScheduleTriggerNodeData } from './schedule-trigger.model';
-import { StorageGrants } from './storage-grants.model';
 import { TaskNodeData } from './task-node.model';
 import { TelegramTriggerNodeField } from './telegram-trigger.model';
 
@@ -36,11 +36,13 @@ export interface BaseNodeModel {
     nodeNumber?: number;
     isBlocked?: boolean;
     /**
-     * What this node's code may do with the flow's attached files. At the root and not in `data` on purpose: python
-     * and webhook `data` is sent as the code block, and panels rebuild `data` on every edit. `undefined` for a node
-     * the server has not stored yet and for a type that has no granted code.
+     * The node's file access list (python, webhook trigger, file extractor, audio to text): which files and folders
+     * it may list, view, edit or delete. At the root and not in `data` on purpose: python and webhook `data` is sent
+     * as the code block, and panels rebuild `data` on every edit. A row of a file the user can't see has
+     * `storage_file: null` and is sent back as it is. `undefined` for a version older than file access lists (a save
+     * then leaves the list out) and for a type without one.
      */
-    storageGrants?: StorageGrants;
+    storageAccessList?: MachineFileAccessRow[];
 }
 export interface StartNodeData {
     initialState: Record<string, unknown>;
@@ -148,9 +150,9 @@ export interface ClassificationDecisionTableNodeModel extends BaseNodeModel {
      * dropped the first time a user touched the grid.
      */
     explanations?: CdtExplanations;
-    /** Grants of the pre-code and the post-code slot; they replace `storageGrants`, which this node never uses. */
-    preStorageGrants?: StorageGrants;
-    postStorageGrants?: StorageGrants;
+    /** File access lists of the pre-code and the post-code; they replace `storageAccessList`, which this node never uses. */
+    preStorageAccessList?: MachineFileAccessRow[];
+    postStorageAccessList?: MachineFileAccessRow[];
 }
 
 export interface EndNodeData {
