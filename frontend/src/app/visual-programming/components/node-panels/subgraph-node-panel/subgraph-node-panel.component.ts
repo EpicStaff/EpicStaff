@@ -9,12 +9,12 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { canOnEntity } from '@shared/utils';
+import { canOnEntity, hiddenReferenceReason } from '@shared/utils';
 
 import { GetGraphLightRequest } from '../../../../features/flows/models/graph.model';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { hiddenReferenceReason, withSavedReference } from '../../../core/helpers/hidden-reference.util';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 // import { flowUrl } from '@shared/utils';
 import { SubGraphNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';

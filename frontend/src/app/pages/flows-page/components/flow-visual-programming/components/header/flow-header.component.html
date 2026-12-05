@@ -155,7 +155,7 @@
                 <span class="btn-label">Sessions</span>
             </button>
         </span>
-        @if (canUseFlow()) {
+        <ng-container *appHasEntityAction="[graph ?? {}, ActionCode.Use, ResourceCode.Flows]">
             <span
                 #curlTooltip="matTooltip"
                 class="tooltip-host"
@@ -179,7 +179,7 @@
                     <span class="btn-label">Get cURL</span>
                 </button>
             </span>
-        }
+        </ng-container>
         <button
             type="button"
             class="open-chat-button"
@@ -293,7 +293,7 @@
                 />
             </ng-template>
         </ng-container>
-        @if (canUseFlow()) {
+        <ng-container *appHasEntityAction="[graph ?? {}, ActionCode.Use, ResourceCode.Flows]">
             <span
                 #runTooltip="matTooltip"
                 class="tooltip-host"
@@ -326,6 +326,6 @@
                     <span class="btn-label">Run</span>
                 </button>
             </span>
-        }
+        </ng-container>
     </div>
 </div>

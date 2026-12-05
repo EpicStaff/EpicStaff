@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -5,9 +7,13 @@ import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode } from '@shared/models';
 
+import { GraphDto } from '../../../../../../features/flows/models/graph.model';
 import { PermissionRequirement, PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../../../services/config';
+import { EditorActionId } from '../../../../../../visual-programming/core/keymap/editor-actions';
+import { FlowReadOnlyService } from '../../../../../../visual-programming/services/flow-readonly.service';
+import { KeymapService } from '../../../../../../visual-programming/services/keymap.service';
 import { FlowHeaderComponent } from './flow-header.component';
 
 describe('FlowHeaderComponent', () => {
@@ -28,6 +34,8 @@ describe('FlowHeaderComponent', () => {
             imports: [FlowHeaderComponent],
             providers: [
                 provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -115,13 +123,15 @@ describe('FlowHeaderComponent Run and Get cURL buttons', () => {
 
     let fixture: ComponentFixture<FlowHeaderComponent>;
 
-    function render(granted: ActionCode[]): HTMLElement {
+    function render(granted: ActionCode[], graph?: GraphDto): HTMLElement {
         const can = (resource: ResourceCode, action: ActionCode): boolean =>
             resource === ResourceCode.Flows && granted.includes(action);
         TestBed.configureTestingModule({
             imports: [FlowHeaderComponent],
             providers: [
                 provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -143,6 +153,7 @@ describe('FlowHeaderComponent Run and Get cURL buttons', () => {
             ],
         });
         fixture = TestBed.createComponent(FlowHeaderComponent);
+        fixture.componentInstance.graph = graph;
         fixture.detectChanges();
         return fixture.nativeElement as HTMLElement;
     }
@@ -181,5 +192,23 @@ describe('FlowHeaderComponent Run and Get cURL buttons', () => {
         expect(host.querySelector('.run-button')).toBeNull();
         expect(host.querySelector('.get-curl-button')).toBeNull();
         expect(host.querySelector('.save-split-btn')).not.toBeNull();
+    });
+
+    it.each([
+        ['the flow allows Run though the role does not', [ActionCode.Read], [ActionCode.Read, ActionCode.Use], true],
+        ['the flow refuses Run though the role allows it', [ActionCode.Read, ActionCode.Use], [ActionCode.Read], false],
+        ['a flow without its own actions, the role allowing Run', [ActionCode.Read, ActionCode.Use], undefined, true],
+        ['a flow without its own actions, the role refusing Run', [ActionCode.Read], undefined, false],
+    ])('with %s, Run, Get cURL and their keys follow that one flow', (_case, roleActions, flowActions, canRun) => {
+        const graph = { id: 7, name: 'Flow X', entity_actions_allowed: flowActions } as GraphDto;
+        const host = render(roleActions, graph);
+        TestBed.inject(FlowReadOnlyService).bindOpenFlow(signal(graph));
+
+        expect(host.querySelector('.run-button') !== null).toBe(canRun);
+        expect(host.querySelector('.get-curl-button') !== null).toBe(canRun);
+        const unavailable = TestBed.inject(KeymapService).unavailableActionIds();
+        expect(
+            ['flow.run', 'flow.curl', 'flow.stop-session'].map((id) => unavailable.has(id as EditorActionId))
+        ).toEqual([!canRun, !canRun, !canRun]);
     });
 });

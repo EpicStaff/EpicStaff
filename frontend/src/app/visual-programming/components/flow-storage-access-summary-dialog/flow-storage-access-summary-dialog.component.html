@@ -26,14 +26,7 @@
                         />
                         @if (file.hidden) {
                             <span class="summary-file__path text-body-small">{{ file.path }}</span>
-                            <app-svg-icon
-                                class="summary-file__lock"
-                                icon="lock"
-                                size="14px"
-                                role="img"
-                                aria-label="You can't see this file"
-                                matTooltip="You can't see this file"
-                            />
+                            <app-hidden-item-lock kind="file" />
                         } @else {
                             <a
                                 class="summary-file__path summary-file__link text-body-small"

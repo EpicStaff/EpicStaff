@@ -1,4 +1,4 @@
-import { NodeType } from '@shared/models';
+import { ActionCode, NodeType } from '@shared/models';
 
 import { PermissionRequirement } from '../../../services/auth/permissions.service';
 import { FLOW_ACTION_PERMISSIONS } from '../constants/flow-action-permissions';
@@ -35,6 +35,8 @@ export interface EditorAction<Id extends string = EditorActionId> {
     readonly listed?: false;
     /** The permission its button needs; without it the action is left out of the shortcuts list and picker. */
     readonly requires?: PermissionRequirement;
+    /** The action its button needs on the open flow (`FlowReadOnlyService.canOnOpenFlow`); left out the same way. */
+    readonly requiresOnOpenFlow?: ActionCode;
 }
 
 function panAction<const Id extends `navigating.pan-${string}`>(id: Id, chord: KeyChord, pan: CanvasPan) {
@@ -65,7 +67,7 @@ function flowAction<const Id extends `flow.${string}`>(
     id: Id,
     label: string,
     chord: KeyChord,
-    requires?: PermissionRequirement
+    access?: { readonly requires?: PermissionRequirement; readonly requiresOnOpenFlow?: ActionCode }
 ) {
     return {
         id,
@@ -73,7 +75,7 @@ function flowAction<const Id extends `flow.${string}`>(
         section: 'Flow actions',
         defaultChords: [chord],
         customizable: true,
-        ...(requires ? { requires } : {}),
+        ...access,
     } as const satisfies EditorAction<Id>;
 }
 
@@ -89,13 +91,15 @@ function nodeAction<const Id extends `node.${string}`>(id: Id, nodeType: MenuNod
 }
 
 export const EDITOR_ACTIONS = [
-    flowAction('flow.run', 'Run', 'Mod+Enter', FLOW_ACTION_PERMISSIONS.useFlow),
-    flowAction('flow.stop-session', 'Stop session', 'Mod+Shift+Enter', FLOW_ACTION_PERMISSIONS.useFlow),
+    flowAction('flow.run', 'Run', 'Mod+Enter', { requiresOnOpenFlow: ActionCode.Use }),
+    flowAction('flow.stop-session', 'Stop session', 'Mod+Shift+Enter', { requiresOnOpenFlow: ActionCode.Use }),
     flowAction('flow.sessions', 'Sessions', 'Alt+KeyS'),
     flowAction('flow.chat', 'Open / close chat', 'Alt+KeyC'),
-    flowAction('flow.curl', 'Get cURL', 'Alt+KeyK', FLOW_ACTION_PERMISSIONS.useFlow),
+    flowAction('flow.curl', 'Get cURL', 'Alt+KeyK', { requiresOnOpenFlow: ActionCode.Use }),
     flowAction('flow.auto-arrange', 'Auto arrange', 'Alt+KeyL'),
-    flowAction('flow.export-import', 'Export / Import menu', 'Alt+KeyX', FLOW_ACTION_PERMISSIONS.exportImport),
+    flowAction('flow.export-import', 'Export / Import menu', 'Alt+KeyX', {
+        requires: FLOW_ACTION_PERMISSIONS.exportImport,
+    }),
     flowAction('flow.extract-subflow', 'Extract to Subflow', 'Alt+KeyG'),
     flowAction('flow.settings', 'Flow settings', 'Alt+Comma'),
     flowAction('flow.domain', 'Domain', 'Alt+KeyM'),

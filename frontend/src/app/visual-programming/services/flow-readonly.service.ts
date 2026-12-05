@@ -191,7 +191,8 @@ export class FlowReadOnlyService {
         }
     }
 
-    private canOnOpenFlow(action: ActionCode): boolean {
+    /** Whether the user may do `action` on the open flow; the role's Flows action while no flow is bound. */
+    public canOnOpenFlow(action: ActionCode): boolean {
         return canOnEntity(this.openFlowSource()?.() ?? {}, action, this.perms, ResourceCode.Flows);
     }
 }

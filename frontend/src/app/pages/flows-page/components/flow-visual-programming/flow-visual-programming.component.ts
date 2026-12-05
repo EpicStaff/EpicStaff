@@ -790,7 +790,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
-     * Unpacking creates the subflow's nodes in this flow, and creating a trigger node needs Flows:Use, so for a
+     * Unpacking creates the subflow's nodes in this flow, and creating a trigger node needs Run on this flow, so for a
      * user without it a subflow with trigger nodes is refused as a whole. Returns true when it refused, after
      * telling the user why.
      */
@@ -1415,7 +1415,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
-     * Last line of defence: the editor already keeps a user without Flows:Use from creating or changing a
+     * Last line of defence: the editor already keeps a user without Run on this flow from creating or changing a
      * trigger node, but a diff can still carry one (undo bringing back a deleted trigger node, say). The backend
      * would refuse the whole save, so it is not sent; the unsaved changes stay for the user to revert.
      * Returns true when it refused the save, after telling the user why.
@@ -1959,7 +1959,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         // Eagerly rewrite legacy "at HH:MM" once-schedule names to "at HH-MM" in the
         // live canvas state. Because the saved baseline already holds the old names, the
         // flow will be marked dirty until the user saves, which is the intended UX.
-        // Renaming changes the schedule node, which needs Flows:Use: without it the old name stays,
+        // Renaming changes the schedule node, which needs Run on this flow: without it the old name stays,
         // or every save of the flow would be refused.
         const rewrittenFlow: FlowModel = this.flowReadOnly.canEditTriggerNodes()
             ? {
@@ -2206,7 +2206,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     /**
-     * Restoring creates the version's nodes again. Creating a trigger node needs Flows:Use, and getting code that
+     * Restoring creates the version's nodes again. Creating a trigger node needs Run on this flow, and getting code that
      * reads secrets needs Secrets:Use, so for a user without either a version holding such nodes is refused as a
      * whole; the trigger refusal wins when both apply, as on the backend. Emits true when it refused, after telling
      * the user why. A user with both permissions gets `false` at once, without fetching the version.
@@ -2344,7 +2344,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
      * The header's Run, Sessions, Open / close chat and Get cURL keys, and the sessions panel's Stop session key. The
      * page owns them, not the header or the panel: it handles what those buttons emit, or holds the panel, and knows
      * the state they depend on. Each key calls the same handler its button's output is bound to, after the checks
-     * made by hiding or disabling that button: without Flows:Use it says the action needs it, and in a version
+     * made by hiding or disabling that button: without Run on this flow it says the action needs it, and in a version
      * preview it says what the button's tooltip says.
      */
     private registerButtonShortcuts(): void {

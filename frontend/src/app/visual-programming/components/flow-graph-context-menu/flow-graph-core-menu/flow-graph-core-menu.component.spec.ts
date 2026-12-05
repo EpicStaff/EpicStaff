@@ -153,19 +153,16 @@ describe('FlowGraphCoreMenuComponent', () => {
             )
         );
     });
-    it('hides File Extractor and Audio to text, and only them, from a user without Files:Read', () => {
+
+    it('offers File Extractor and Audio to text to a user with no Files permission, as to any other', () => {
         const offeredWithFiles = itemLabels();
 
-        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Files]: [ActionCode.Create] });
+        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
         fixture.detectChanges();
 
-        expect(offeredWithFiles).toContain('File Extractor');
-        expect(offeredWithFiles).toContain('Audio to text');
-        expect(itemLabels()).toEqual(
-            offeredWithFiles.filter((label) => !['File Extractor', 'Audio to text'].includes(label ?? ''))
-        );
+        expect(itemLabels()).toEqual(offeredWithFiles);
         search('file');
-        expect(itemLabels()).toEqual([]);
+        expect(itemLabels()).toEqual(['File Extractor']);
     });
 });
 

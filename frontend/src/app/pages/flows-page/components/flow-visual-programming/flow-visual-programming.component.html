@@ -107,6 +107,7 @@
             <app-flow-messages-panel
                 [style.width.px]="panelWidthPx"
                 [graphId]="graph.id"
+                [graph]="graph"
                 [sessionId]="currentSessionId"
                 (close)="closeMessagesPanel()"
                 (sessionSelected)="onSessionSelected($event)"

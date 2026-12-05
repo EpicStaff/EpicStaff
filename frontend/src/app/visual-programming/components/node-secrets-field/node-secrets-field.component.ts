@@ -12,11 +12,11 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     BinnedSecretNoteComponent,
     HelpTooltipComponent,
+    HiddenItemLockComponent,
     MultiSelectComponent,
     SelectItem,
 } from '@shared/components';
@@ -25,7 +25,6 @@ import { codeSuggestionKeyLabel } from '@shared/utils';
 
 import { PLATFORM_IS_MAC } from '../../../core/services/platform-is-mac.token';
 import { ToastService } from '../../../services/notifications';
-import { hiddenReferenceReason } from '../../core/helpers/hidden-reference.util';
 import { FieldName } from '../../utils/diff';
 import { MissingReferenceNoteComponent } from '../missing-reference-note/missing-reference-note.component';
 
@@ -38,7 +37,7 @@ type SecretsDiffField = Extract<FieldName, `${string}.secret_names`>;
 @Component({
     selector: 'app-node-secrets-field',
     imports: [
-        MatTooltipModule,
+        HiddenItemLockComponent,
         AppSvgIconComponent,
         BinnedSecretNoteComponent,
         HelpTooltipComponent,
@@ -72,8 +71,6 @@ export class NodeSecretsFieldComponent {
     public readonly panelWidth = input<string>('390px');
     /** The diff field these secrets are, for the note on the Changes tab of a version preview about deleted ones. */
     public readonly diffField = input<SecretsDiffField | null>(null);
-
-    protected readonly hiddenSecretReason = hiddenReferenceReason('secret');
 
     private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
     public readonly multiSelectRef = viewChild<MultiSelectComponent>('multiSelect');

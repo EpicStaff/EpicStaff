@@ -79,7 +79,7 @@ describe('FlowStorageAccessSummaryDialogComponent', () => {
 
         const payroll = files()[1];
         expect(text(payroll.querySelector('.summary-file__path'))).toBe('hr/payroll.xlsx');
-        expect(payroll.querySelector('[aria-label="You can\'t see this file"]')).not.toBeNull();
+        expect(payroll.querySelector('[aria-label="You don\'t have access to this file"]')).not.toBeNull();
         expect(payroll.querySelector('a')).toBeNull();
         expect(files()[0].querySelector('a')).not.toBeNull();
     });

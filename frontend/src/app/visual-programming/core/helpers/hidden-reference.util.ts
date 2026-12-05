@@ -1,9 +1,6 @@
 import { SelectItem } from '@shared/components';
-import { hiddenReferenceReason } from '@shared/utils';
 
 import { NodeModel } from '../models/node.model';
-
-export { hiddenReferenceReason };
 
 /**
  * The options of a reference picker plus the reference the node saved, when the options lack it: shown by `name`

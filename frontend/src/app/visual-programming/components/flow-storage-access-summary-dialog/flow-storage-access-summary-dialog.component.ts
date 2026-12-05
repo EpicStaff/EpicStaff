@@ -3,7 +3,7 @@ import { Component, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, HiddenItemLockComponent } from '@shared/components';
 import { NodeType } from '@shared/models';
 import { catchError, map, of } from 'rxjs';
 
@@ -62,7 +62,7 @@ interface SummaryFileRow {
  */
 @Component({
     selector: 'app-flow-storage-access-summary-dialog',
-    imports: [AppSvgIconComponent, MatTooltip, RouterLink],
+    imports: [AppSvgIconComponent, HiddenItemLockComponent, MatTooltip, RouterLink],
     templateUrl: './flow-storage-access-summary-dialog.component.html',
     styleUrl: './flow-storage-access-summary-dialog.component.scss',
 })

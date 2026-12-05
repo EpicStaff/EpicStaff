@@ -2,6 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
+import { HiddenItemLockComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { NodeType } from '@shared/models';
 import { of, Subject, throwError } from 'rxjs';
@@ -98,6 +99,7 @@ function createCollapsedPanel(
                 InputsYouCanUseComponent,
                 IfFlowEditableDirective,
                 HasPermissionDirective,
+                HiddenItemLockComponent,
             ],
             schemas: [CUSTOM_ELEMENTS_SCHEMA],
         },

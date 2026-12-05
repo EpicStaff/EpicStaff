@@ -17,6 +17,7 @@ import {
 } from '@shared/components';
 import { AgentSearchConfigs, GraphSearchMethod, NodeType } from '@shared/models';
 import { RAG_SUGGEST_API } from '@shared/services';
+import { hiddenReferenceReason } from '@shared/utils';
 import { Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
@@ -27,7 +28,7 @@ import {
 import { CollectionsApiService } from '../../../../features/knowledge-sources/services/collections-api.service';
 import { AgentsService } from '../../../../features/staff/services/staff.service';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
-import { hiddenReferenceReason, withSavedReference } from '../../../core/helpers/hidden-reference.util';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { KnowledgeRetrieverNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';

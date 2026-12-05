@@ -21,6 +21,7 @@ import {
     createColumnWidthState,
     CustomInputComponent,
     HelpTooltipComponent,
+    HiddenItemLockComponent,
     JsonEditorComponent,
     MultiSelectComponent,
     SelectDropdownComponent,
@@ -31,7 +32,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { generateUuid } from '@shared/utils';
+import { generateUuid, hiddenReferenceReason } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
 
@@ -49,7 +50,7 @@ import { SurfacesApiService } from '../../../../features/agent-definitions/servi
 import { ToastService } from '../../../../services/notifications';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
-import { hiddenReferenceReason, withSavedReference } from '../../../core/helpers/hidden-reference.util';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { AgentNodeTaskUi } from '../../../core/models/agent-node.model';
 import { AgentNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -94,6 +95,7 @@ const LOCAL_SURFACE_VALUE = '__local_surface__';
     selector: 'app-agent-node-panel',
     imports: [
         ReactiveFormsModule,
+        HiddenItemLockComponent,
         CustomInputComponent,
         InputMapComponent,
         SelectDropdownComponent,
@@ -178,11 +180,10 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         return this.agentItems().find((agent) => agent.value === id)?.name ?? null;
     });
 
-    /** Why the selected agent is locked: the user can't see it; `null` for an agent they can pick. */
-    protected readonly selectedAgentLockReason = computed<string | null>(() => {
-        const selected = this.agentItems().find((agent) => agent.value === this.agentDefinitionId());
-        return selected?.disabled ? (selected.tip ?? null) : null;
-    });
+    /** The node's saved agent is one the user can't see (the locked item `withSavedReference` adds). */
+    protected readonly isSelectedAgentHidden = computed<boolean>(
+        () => !!this.agentItems().find((agent) => agent.value === this.agentDefinitionId())?.disabled
+    );
 
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
         const id = this.agentDefinitionId();
