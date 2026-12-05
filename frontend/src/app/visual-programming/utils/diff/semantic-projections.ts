@@ -390,17 +390,18 @@ const FILE_ACCESS_COLUMNS = [
 /**
  * A file access list as a map compared whole, like `input_map`: each row by its file, `#12`, to what it allows and
  * denies: `List, View allowed; Delete denied`. A file the reader can't see has no id on either side, and a version
- * preview gives it no name either (the backend nulls the id and adds nothing), so such rows are keyed by their order
- * among the hidden rows: `Hidden file 1`, `Hidden file 2`. A node without a list (a version older than file access
- * lists) reads as an empty list, as a restore leaves it.
+ * preview gives it no name either (the backend nulls the id and adds nothing), so such rows are told apart by what
+ * they allow alone: their texts are sorted, as rows come in no set order, then numbered `Hidden file 1`, `Hidden file 2`.
+ * A node without a list (a version older than file access lists) reads as an empty list, as a restore leaves it.
  */
 function storageAccessList(rows: readonly MachineFileAccessRow[] | undefined): Projection {
     const projection: Record<string, string> = Object.create(null);
-    let hiddenCount = 0;
+    const hiddenTexts: string[] = [];
     for (const row of rows ?? []) {
-        const file = row.storage_file === null ? `Hidden file ${++hiddenCount}` : `#${row.storage_file}`;
-        projection[file] = fileAccessText(row);
+        if (row.storage_file === null) hiddenTexts.push(fileAccessText(row));
+        else projection[`#${row.storage_file}`] = fileAccessText(row);
     }
+    hiddenTexts.sort().forEach((text, index) => (projection[`Hidden file ${index + 1}`] = text));
     return projection;
 }
 

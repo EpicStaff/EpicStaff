@@ -409,6 +409,32 @@ describe('buildFlowDiff', () => {
             expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
         });
 
+        describe('two hidden rows that allow different things', () => {
+            const VIEW_ONLY = { ...HIDDEN_ROW, reference_names: undefined };
+            const VIEW_EDIT = { ...HIDDEN_ROW, reference_names: undefined, can_edit: 'allow' } as const;
+            const version = withSnapshotNode(snapshot, ID.python, { storage_access_list: [VIEW_ONLY, VIEW_EDIT] });
+
+            it('shows no change when the canvas holds them in the other order', () => {
+                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
+                    ...node,
+                    storageAccessList: [VIEW_EDIT, VIEW_ONLY],
+                }));
+
+                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
+            });
+
+            it('shows a change when the canvas lost one of them', () => {
+                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
+                    ...node,
+                    storageAccessList: [VIEW_EDIT],
+                }));
+
+                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([
+                    expect.objectContaining({ path: 'storage_access_list' }),
+                ]);
+            });
+        });
+
         it('treats a node with an empty list and one without a list as the same', () => {
             const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({ ...node, storageAccessList: [] }));
 

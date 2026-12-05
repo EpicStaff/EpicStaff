@@ -1263,11 +1263,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
-                } else if (!this.isCurrentGraph(graphId)) {
-                    return EMPTY;
-                } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save flow')) {
+                } else if (
+                    this.isCurrentGraph(graphId) &&
+                    this.showFileAccessRefusal(err, nodeDiff, 'Failed to save flow')
+                ) {
                     // Shown above the file access lists of the nodes it is about.
                 } else if (err.status === 400) {
+                    if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
                     const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
                     this.nodeSaveErrors.setAll(refused.byNodeId);
@@ -1302,9 +1304,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     /**
      * A save refused over file access (an action the saver does not hold on a file, a list too long for one storage
      * credential) is shown above the file access lists of the sent nodes whose rows name a refused file. When no row
-     * names one (a list too long, a file inside a granted folder, a file the user can't see), it goes on every sent
-     * node with rows; toasted only when no such node was sent. False for any other error, a refusal naming no file
-     * included.
+     * names one (a list too long, a file inside a granted folder), it goes on every sent node with rows; toasted only
+     * when no such node was sent. False for any other error, a refusal naming no file included.
      */
     private showFileAccessRefusal(
         error: HttpErrorResponse,
@@ -1518,11 +1519,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
-                } else if (!this.isCurrentGraph(graphId)) {
-                    return EMPTY;
-                } else if (this.showFileAccessRefusal(err, nodeDiff, 'Failed to save node')) {
+                } else if (
+                    this.isCurrentGraph(graphId) &&
+                    this.showFileAccessRefusal(err, nodeDiff, 'Failed to save node')
+                ) {
                     // Shown above the node's file access lists.
                 } else if (err.status === 400) {
+                    if (!this.isCurrentGraph(graphId)) return EMPTY;
                     // Only this node was sent; the errors of the others stand.
                     const refused = mapBulkSaveErrors(payload, err.error?.errors, this.flowService.nodes());
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);

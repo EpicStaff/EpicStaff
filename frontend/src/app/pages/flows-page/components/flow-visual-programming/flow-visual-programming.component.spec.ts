@@ -2286,6 +2286,19 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining("You can't do this."));
         });
 
+        it('still tells about a failed save of a flow the page has left', () => {
+            const answer = new Subject<GraphDto>();
+            flowsApi['bulkSaveGraph'].mockReturnValue(answer);
+            component.onGraphSave(flowService.getFlowState());
+            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ id: 2, start_node_list: [liveStart] })));
+            paramMap$.next(convertToParamMap({ id: '2' }));
+            fixture.detectChanges();
+
+            answer.error(new HttpErrorResponse({ status: 500, statusText: 'Server Error' }));
+
+            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining('Failed to save flow'));
+        });
+
         it('leaves a plain 403 to the interceptor, which reloads the permissions, and toasts nothing itself', () => {
             refuseWith({ status_code: 403, code: 'permission_denied', message: 'You do not have access.' });
 
