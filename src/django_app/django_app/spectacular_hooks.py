@@ -180,11 +180,7 @@ _UPLOAD_STREAM_RESPONSE = {
                 "properties": {
                     "name": {
                         "type": "string",
-                        "nullable": True,
-                        "description": (
-                            "Org-relative path of the entry; a folder's ends in '/'. "
-                            "Null unless the caller has FILES:READ in the organization."
-                        ),
+                        "description": "Org-relative path of the entry; a folder's ends in '/'.",
                     },
                     "size": {"type": "integer", "description": "Bytes freed."},
                 },

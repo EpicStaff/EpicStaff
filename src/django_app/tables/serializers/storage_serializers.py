@@ -297,11 +297,7 @@ class StorageFromToResponseSerializer(serializers.Serializer):
 
 class StorageRecycleBinPurgedSerializer(serializers.Serializer):
     name = serializers.CharField(
-        allow_null=True,
-        help_text=(
-            "Org-relative path of the purged recycle bin entry; a folder's ends in '/'. "
-            "Null unless the caller has FILES:READ in the organization"
-        ),
+        help_text="Org-relative path of the purged recycle bin entry; a folder's ends in '/'",
     )
     size = serializers.IntegerField(
         help_text="Bytes freed: a folder's counts everything deleted with it"
