@@ -1,12 +1,15 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../services/config';
+import { ToastComponent } from '../../../services/notifications';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -43,14 +46,16 @@ interface Setup {
 }
 
 /** Renders the dialog for a user without Secrets read: both secret lists answer 403. */
-function render(data: WebhookTriggerDialogData): Setup {
+function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[] = []): Setup {
     const close = vi.fn();
     const keydown = new Subject<KeyboardEvent>();
     TestBed.configureTestingModule({
         imports: [WebhookTriggerDialogComponent],
         providers: [
-            provideHttpClient(),
+            provideHttpClient(withInterceptors(interceptors)),
             provideHttpClientTesting(),
+            // Reached only for a 403 that may mean the role changed; the refusals tested here never get there.
+            { provide: CurrentUserRefreshService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
             { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
             { provide: DIALOG_DATA, useValue: data },
@@ -247,6 +252,37 @@ describe('WebhookTriggerDialogComponent', () => {
             'Auth secret: Changing the secrets referenced here requires the "Use" permission ' +
                 'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
+        expect(setup.close).not.toHaveBeenCalled();
+    });
+
+    it('names the flows the backend refused in one toast, and adds no banner, when Run is missing on them', () => {
+        const setup = render({ trigger: TRIGGER }, [forbiddenInterceptor]);
+        const toasts = TestBed.createComponent(ToastComponent);
+
+        clickButton(setup.host, 'Save');
+        setup.fixture.detectChanges();
+        setup.httpMock.expectOne(TRIGGER_URL).flush(
+            {
+                status_code: 403,
+                code: 'trigger_nodes_require_use_permission',
+                message: 'Editing this trigger needs the Run permission on every flow that uses it.',
+                denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
+                hidden_denied_count: 1,
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
+        setup.fixture.detectChanges();
+        toasts.detectChanges();
+
+        expect(
+            Array.from(
+                (toasts.nativeElement as HTMLElement).querySelectorAll('.toast-item.error .toast-message'),
+                (message) => (message.textContent ?? '').trim()
+            )
+        ).toEqual([
+            `Editing this trigger needs the Run permission on every flow that uses it. Not allowed: Flow "Billing" … and 1 you can't see.`,
+        ]);
+        expect(setup.host.querySelector('app-error-banner')?.textContent?.trim() ?? '').toBe('');
         expect(setup.close).not.toHaveBeenCalled();
     });
 

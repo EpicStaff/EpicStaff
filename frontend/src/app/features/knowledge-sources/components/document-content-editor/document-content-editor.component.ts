@@ -23,6 +23,7 @@ import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { filter, finalize, map, Observable, of, switchMap } from 'rxjs';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { EDITABLE_FILE_TYPES, MAX_DOCUMENT_SIZE } from '../../constants/constants';
@@ -213,7 +214,11 @@ export class DocumentContentEditorComponent {
         const sharedWith = opened.shared_with_collections;
         if (!sharedWith.length) return of('this_collection');
         const names = sharedWith
-            .map((collection) => `<strong>${escapeHtml(collection.collection_name)}</strong>`)
+            // A collection the user can't see is marked, so a save "in those collections too" is expected to be refused.
+            .map(
+                (collection) =>
+                    `<strong>${escapeHtml(collection.collection_name)}</strong>${collection.collection_id === null ? ' (No access)' : ''}`
+            )
             .join(', ');
         return this.confirmation
             .confirmWithOptions({
@@ -234,6 +239,7 @@ export class DocumentContentEditorComponent {
     }
 
     private onSaveError(error: HttpErrorResponse): void {
+        if (wasHandledByForbiddenInterceptor(error)) return;
         if (error.error?.code === 'content_hash_conflict') {
             this.conflict.set(true);
             return;

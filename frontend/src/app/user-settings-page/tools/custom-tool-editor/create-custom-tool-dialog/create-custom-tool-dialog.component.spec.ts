@@ -1,5 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA, EnvironmentProviders, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, JsonEditorComponent } from '@shared/components';
@@ -13,9 +14,12 @@ import {
 import { ExecutionTimeoutLimitsApiService, SecretsStorageService } from '@shared/services';
 import { of, Subject, throwError } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { ToolsEventsService } from '../../../../features/tools/services/tools-events.service';
+import { CurrentUserRefreshService } from '../../../../services/auth/current-user-refresh.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import {
     executionTimeoutLimitsResponse,
@@ -83,7 +87,9 @@ function openDialog(
     canUseSecrets = true,
     limitsProviders: (Provider | EnvironmentProviders)[] = [provideLoadedExecutionTimeoutLimits()],
     // a Subject stands for a detail that has not answered yet
-    codeEditLockedReason: string | null | Subject<GetPythonCodeToolRequest> = null
+    codeEditLockedReason: string | null | Subject<GetPythonCodeToolRequest> = null,
+    // added last, so they replace the fakes above (e.g. the real CustomToolsService)
+    extraProviders: (Provider | EnvironmentProviders)[] = []
 ): OpenedDialog {
     const customTools: CustomToolsFake = {
         getPythonCodeTools: vi.fn().mockReturnValue(of([])),
@@ -129,6 +135,7 @@ function openDialog(
                     canAny: () => true,
                 },
             },
+            ...extraProviders,
         ],
     });
     // The editors run Monaco, which does not run in jsdom; none of them plays a part here.
@@ -347,6 +354,39 @@ describe('CreateCustomToolDialogComponent', () => {
 
         expect(confirm).not.toHaveBeenCalled();
         expect(dialogRef.close).toHaveBeenCalledOnce();
+    });
+
+    it('tells a refusal for file access the user lacks once, through the app 403 handling', () => {
+        const message = "Can't edit 'Fetch orders': it runs with file access you don't have";
+        const { fixture, toast } = openDialog(STORED_TOOL, true, undefined, null, [
+            // the real service and the app's 403 handling, so a refusal is told once, whoever tells it
+            { provide: CustomToolsService, useClass: CustomToolsService },
+            provideHttpClient(withInterceptors([forbiddenInterceptor])),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            { provide: CurrentUserRefreshService, useValue: { handleForbidden: vi.fn() } },
+        ]);
+        fixture.componentInstance.form.controls.useStorage.setValue(true);
+
+        fixture.componentInstance.submit();
+        fixture.detectChanges();
+        TestBed.inject(HttpTestingController)
+            .expectOne({ method: 'PUT', url: '/api/python-code-tool/7/' })
+            .flush(
+                {
+                    status_code: 403,
+                    code: 'entity_permission_denied',
+                    message,
+                    denied_entities: [{ entity_type: 'file', id: 3, name: 'report.csv', action: 'delete' }],
+                    hidden_denied_count: 0,
+                },
+                { status: 403, statusText: '' }
+            );
+        fixture.detectChanges();
+
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(`${message} Not allowed: File "report.csv".`);
+        expect(dialogElement(fixture).querySelector('app-error-banner')?.textContent?.trim()).toBe('');
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 
     it('keeps the dialog open and saves nothing when the user declines to break connections', () => {

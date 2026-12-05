@@ -239,6 +239,27 @@ describe('AddEditChannelDialogComponent webhook setup on save', () => {
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
     });
 
+    it('saves and closes, leaving Twilio alone, when the auth token is a secret the user cannot see', () => {
+        const configureWebhook = vi.fn(() => of({}));
+        const fixture = render(saveAsSent, {
+            channel: {
+                ...EDITED_CHANNEL,
+                twilio: {
+                    ...EDITED_CHANNEL.twilio!,
+                    auth_token_secret_id: null,
+                    reference_names: { auth_token_secret_id: 'Twilio token' },
+                },
+            },
+            configureWebhook,
+        });
+
+        submit(fixture);
+
+        expect(configureWebhook).not.toHaveBeenCalled();
+        expect(fixture.componentInstance.errorMessage()).toBeNull();
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
+    });
+
     it('points the webhook at the channel when an edit is saved before the numbers loaded on open', () => {
         const loadOnOpen = new Subject<TwilioPhoneNumber[]>();
         const lookups = [loadOnOpen, of([SUPPORT_PHONE])];

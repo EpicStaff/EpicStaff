@@ -317,15 +317,18 @@ export class AddEditChannelDialogComponent implements OnInit {
     /**
      * Points the saved number's Twilio webhook at the channel; `twilio` is the row as the server saved it. While Twilio
      * cannot reach the voice address the number is left alone: the dialog closes and the Voice section shows why.
+     * So it is when the auth token is a secret the user can't see (saved with a null id): the numbers can't be
+     * looked up with it, and the webhook stays as it was.
      */
     private configureWebhookAndClose(channelToken: string, twilio: TwilioChannel): void {
         const phoneNumber = twilio.phone_number;
-        if (!phoneNumber || twilio.voice_url_error) {
+        const authTokenSecretId = twilio.auth_token_secret_id;
+        if (!phoneNumber || twilio.voice_url_error || authTokenSecretId == null) {
             this.dialogRef.close(true);
             return;
         }
 
-        this.resolvePhoneSid(twilio, phoneNumber)
+        this.resolvePhoneSid(twilio.account_sid, authTokenSecretId, phoneNumber)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (phoneSid) =>
@@ -350,13 +353,15 @@ export class AddEditChannelDialogComponent implements OnInit {
      * lookup (an edited channel loads it on open) or the lookup failed — then the saved account's numbers are
      * asked for again.
      */
-    private resolvePhoneSid(twilio: TwilioChannel, phoneNumber: string): Observable<string | null> {
+    private resolvePhoneSid(
+        accountSid: string,
+        authTokenSecretId: number,
+        phoneNumber: string
+    ): Observable<string | null> {
         const loadedSid = this.findPhoneSid(phoneNumber);
         if (loadedSid) return of(loadedSid);
-        // The form requires the auth token, so a saved row always has one; without it there is nothing to ask.
-        if (twilio.auth_token_secret_id == null) return of(null);
 
-        return this.channelService.getPhoneNumbersForChannel(twilio.account_sid, twilio.auth_token_secret_id).pipe(
+        return this.channelService.getPhoneNumbersForChannel(accountSid, authTokenSecretId).pipe(
             tap((phones) => {
                 this.phoneNumbers.set(phones);
                 this.phonesFetched.set(true);

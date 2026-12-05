@@ -219,7 +219,7 @@ export class SecretsSectionComponent implements OnInit {
         ...(this.canDeleteSecrets() ||
         this.valueChangeableSecretIds().size > 0 ||
         this.accessViewableSecretIds().size > 0
-            ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
+            ? [{ key: 'actions', label: 'ACTIONS', width: 'max-content', align: 'end' as const }]
             : []),
     ]);
 
