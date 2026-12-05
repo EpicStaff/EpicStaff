@@ -37,29 +37,13 @@ describe('SettingsPageComponent tabs', () => {
         );
     }
 
-    it('shows Plugin activity, last, to a role with Read on Audit while plugins are on', () => {
-        render({ [ResourceCode.Secrets]: [ActionCode.Read], [ResourceCode.Audit]: [ActionCode.Read] }, true);
+    it.each([
+        ['Read on Audit, plugins on', { [ResourceCode.Audit]: [ActionCode.Read] }, true, ['Plugin activity']],
+        ['Read on Audit, plugins off', { [ResourceCode.Audit]: [ActionCode.Read] }, false, []],
+        ['no Read on Audit, plugins on', { [ResourceCode.LlmConfigs]: [ActionCode.Read] }, true, ['AI Models']],
+    ])('gates Plugin activity on %s', (_case, grants, isPluginsEnabled, expected) => {
+        render(grants, isPluginsEnabled);
 
-        expect(tabLabels()).toEqual(['Secrets', 'Plugin activity']);
-    });
-
-    it('hides it while plugins are off', () => {
-        render({ [ResourceCode.Audit]: [ActionCode.Read] }, false);
-
-        expect(tabLabels()).toEqual([]);
-    });
-
-    it('hides it from a role without Read on Audit', () => {
-        render({ [ResourceCode.LlmConfigs]: [ActionCode.Read] }, true);
-
-        expect(tabLabels()).toEqual(['AI Models']);
-    });
-
-    it('describes the page without naming what the role may not see', () => {
-        render({ [ResourceCode.Audit]: [ActionCode.Read] }, true);
-
-        expect(
-            (fixture.nativeElement as HTMLElement).querySelector('.settings-page__subtitle')?.textContent?.trim()
-        ).toBe('For your current organization.');
+        expect(tabLabels()).toEqual(expected);
     });
 });

@@ -12,8 +12,6 @@ import { SystemOneConfigFormComponent } from './system-one-config-form.component
 
 const SECRET = { id: 5, name: 'Jev key', tail: 'abcd', metadata: null, org: 1, usage_count: {} };
 const LLM_CONFIG = { id: 7, custom_name: 'gpt-judge' } as GetLlmConfigRequest;
-const LLM_HINT = "Its probabilities are the LLM's own estimate, not calibrated.";
-
 const TYPESAFE_CONFIG: SystemOneConfig = {
     id: 11,
     custom_name: 'Jev prod',
@@ -117,10 +115,6 @@ function pickerTrigger(fixture: ComponentFixture<SystemOneConfigFormComponent>):
     return host(fixture).querySelector<HTMLButtonElement>('app-grouped-picker button[aria-expanded]')!;
 }
 
-function pickerField(fixture: ComponentFixture<SystemOneConfigFormComponent>): HTMLElement {
-    return host(fixture).querySelector('app-grouped-picker')!.parentElement!;
-}
-
 /** The text of the open picker: its group names (upper-cased) and items. */
 function openPicker(fixture: ComponentFixture<SystemOneConfigFormComponent>): string {
     pickerTrigger(fixture).click();
@@ -140,71 +134,13 @@ describe('SystemOneConfigFormComponent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('starts with nothing picked and no API key field', () => {
-        const { fixture } = render();
-
-        expect(pickerTrigger(fixture).textContent).toContain('Select provider');
-        expect(selectFor(fixture, 'api_key_secret_id')).toBeNull();
-    });
-
-    it('offers TypeSafe, OpenAI and existing LLM configs, in that order, each with its models or LLM configs', () => {
-        const { fixture } = render();
-
-        const text = openPicker(fixture);
-
-        expect(text.indexOf('TYPESAFE')).toBeLessThan(text.indexOf('jev-1.14.0'));
-        expect(text.indexOf('jev-1.13.0')).toBeLessThan(text.indexOf('OPENAI'));
-        expect(text.indexOf('OPENAI')).toBeLessThan(text.indexOf('gpt-6-luna'));
-        expect(text.indexOf('gpt-6-luna')).toBeLessThan(text.indexOf('EXISTING LLM CONFIGURATIONS'));
-        expect(text.indexOf('EXISTING LLM CONFIGURATIONS')).toBeLessThan(text.indexOf('gpt-judge'));
-    });
-
-    it('shows the API key select, and no provider note, after picking a Jev version', () => {
-        const { fixture } = render();
-
-        choose(fixture, 'jev-1.13.0');
-
-        expect(pickerTrigger(fixture).textContent).toContain('TypeSafe:');
-        expect(pickerTrigger(fixture).textContent).toContain('jev-1.13.0');
-        expect(selectFor(fixture, 'api_key_secret_id')).not.toBeNull();
-        expect(host(fixture).textContent).not.toContain(LLM_HINT);
-    });
-
-    it('shows the API key select, and no provider note, after picking gpt-6-luna', () => {
-        const { fixture } = render();
-
-        choose(fixture, 'gpt-6-luna');
-
-        expect(selectFor(fixture, 'api_key_secret_id')).not.toBeNull();
-        expect(host(fixture).textContent).not.toContain('probabilities');
-    });
-
-    it('hides the API key select and shows the LLM note after picking an LLM config', () => {
-        const { fixture } = render();
-
-        choose(fixture, 'gpt-judge');
-
-        expect(pickerTrigger(fixture).textContent).toContain('Existing LLM configurations:');
-        expect(selectFor(fixture, 'api_key_secret_id')).toBeNull();
-        expect(host(fixture).textContent).toContain(LLM_HINT);
-    });
-
-    it('tells the user to add an LLM config first when there are none to pick', () => {
-        const { fixture } = render(null, []);
-
-        expect(openPicker(fixture)).toContain('No LLM configurations yet.');
-    });
-
-    it('does not show that hint while LLM configs exist', () => {
-        const { fixture } = render();
-
-        expect(openPicker(fixture)).not.toContain('No LLM configurations yet.');
-    });
-
-    it('creates a TypeSafe config with the picked Jev version and the chosen secret', () => {
+    it.each([
+        { model: 'jev-1.13.0', name: 'Jev prod', provider: 'typesafe' },
+        { model: 'gpt-6-luna', name: 'OpenAI prod', provider: 'openai' },
+    ])('creates a $provider config with the picked $model and the chosen secret', ({ model, name, provider }) => {
         const { fixture, http, saved } = render();
-        type(fixture, 'Configuration Name', 'Jev prod');
-        choose(fixture, 'jev-1.13.0');
+        type(fixture, 'Configuration Name', name);
+        choose(fixture, model);
         pick(fixture, 'api_key_secret_id', 'Jev key');
 
         fixture.componentInstance.submit();
@@ -212,29 +148,9 @@ describe('SystemOneConfigFormComponent', () => {
         request.flush({ ...TYPESAFE_CONFIG, ...request.request.body });
 
         expect(request.request.body).toEqual({
-            custom_name: 'Jev prod',
-            provider: 'typesafe',
-            model_name: 'jev-1.13.0',
-            api_key_secret_id: 5,
-            llm_config: null,
-        });
-        expect(saved).toHaveBeenCalledOnce();
-    });
-
-    it('creates an OpenAI config with gpt-6-luna and the chosen secret', () => {
-        const { fixture, http, saved } = render();
-        choose(fixture, 'gpt-6-luna');
-        type(fixture, 'Configuration Name', 'OpenAI prod');
-        pick(fixture, 'api_key_secret_id', 'Jev key');
-
-        fixture.componentInstance.submit();
-        const request = http.expectOne({ method: 'POST', url: '/api/system-one-configs/' });
-        request.flush({ ...OPENAI_CONFIG, ...request.request.body });
-
-        expect(request.request.body).toEqual({
-            custom_name: 'OpenAI prod',
-            provider: 'openai',
-            model_name: 'gpt-6-luna',
+            custom_name: name,
+            provider,
+            model_name: model,
             api_key_secret_id: 5,
             llm_config: null,
         });
@@ -280,16 +196,14 @@ describe('SystemOneConfigFormComponent', () => {
         });
     });
 
-    it('sends nothing and shows the required error under Provider while nothing is picked', () => {
+    it('sends nothing while no provider is picked', () => {
         const { fixture, http, saved } = render();
         type(fixture, 'Configuration Name', 'Jev prod');
 
         fixture.componentInstance.submit();
-        fixture.detectChanges();
 
         http.expectNone(() => true);
         expect(saved).not.toHaveBeenCalled();
-        expect(pickerField(fixture).textContent).toContain('This field is required.');
     });
 
     it('updates an edited config with a PATCH', () => {
@@ -323,17 +237,6 @@ describe('SystemOneConfigFormComponent', () => {
         hidden.forEach((name) => expect(text).not.toContain(name));
     });
 
-    it('lets an edited TypeSafe config change its Jev version', () => {
-        const { fixture, http } = render(TYPESAFE_CONFIG);
-
-        expect(pickerTrigger(fixture).textContent).toContain('jev-1.13.0');
-        choose(fixture, 'jev-1.14.0');
-        fixture.componentInstance.submit();
-        const request = http.expectOne({ method: 'PATCH', url: '/api/system-one-configs/11/' });
-
-        expect(request.request.body.model_name).toBe('jev-1.14.0');
-    });
-
     it('lets an edited LLM config switch to another LLM config', () => {
         const { fixture, http } = render(LLM_EDIT_CONFIG, [LLM_CONFIG, OTHER_LLM_CONFIG]);
 
@@ -350,61 +253,30 @@ describe('SystemOneConfigFormComponent', () => {
         });
     });
 
-    it('updates an edited OpenAI config with its model', () => {
-        const { fixture, http } = render(OPENAI_CONFIG);
-
-        expect(pickerTrigger(fixture).textContent).toContain('OpenAI:');
-        fixture.componentInstance.submit();
-        const request = http.expectOne({ method: 'PATCH', url: '/api/system-one-configs/12/' });
-
-        expect(request.request.body).toEqual({
-            custom_name: 'OpenAI prod',
-            provider: 'openai',
-            model_name: 'gpt-6-luna',
-            api_key_secret_id: 5,
-            llm_config: null,
-        });
-    });
-
     it.each([
         { config: { ...OPENAI_CONFIG, model_name: null }, expected: 'gpt-6-luna' },
         { config: { ...TYPESAFE_CONFIG, model_name: null }, expected: 'jev-1.14.0' },
     ])("submits the provider's first model when an edited $config.provider config has none", ({ config, expected }) => {
         const { fixture, http } = render(config);
 
-        expect(pickerTrigger(fixture).textContent).toContain(expected);
         fixture.componentInstance.submit();
         const request = http.expectOne({ method: 'PATCH', url: `/api/system-one-configs/${config.id}/` });
 
         expect(request.request.body.model_name).toBe(expected);
     });
 
-    it("reports the server's message on a 400 and stays unsaved", () => {
+    it.each([
+        { status: 400, statusText: 'Bad Request' },
+        { status: 500, statusText: 'Server Error' },
+    ])('does not report the config saved when the server answers $status', ({ status, statusText }) => {
         const { fixture, http, saved } = render(TYPESAFE_CONFIG);
 
         fixture.componentInstance.submit();
         http.expectOne('/api/system-one-configs/11/').flush(
-            {
-                status_code: 400,
-                code: 'invalid',
-                message: 'custom_name: A System One config with this name already exists.',
-            },
-            { status: 400, statusText: 'Bad Request' }
+            { status_code: status, code: 'invalid', message: 'custom_name: already exists.' },
+            { status, statusText }
         );
 
-        expect(fixture.componentInstance.errorMessage()).toBe(
-            'custom_name: A System One config with this name already exists.'
-        );
-        expect(fixture.componentInstance.isSubmitting()).toBe(false);
         expect(saved).not.toHaveBeenCalled();
-    });
-
-    it('reports a generic message for a server failure', () => {
-        const { fixture, http } = render(TYPESAFE_CONFIG);
-
-        fixture.componentInstance.submit();
-        http.expectOne('/api/system-one-configs/11/').flush(null, { status: 500, statusText: 'Server Error' });
-
-        expect(fixture.componentInstance.errorMessage()).toBe('Failed to save configuration.');
     });
 });

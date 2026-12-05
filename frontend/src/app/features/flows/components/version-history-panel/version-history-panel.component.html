@@ -1,4 +1,7 @@
-<div class="dialog-wrapper">
+<div
+    class="dialog-wrapper"
+    data-test="version-history-panel"
+>
     <div class="panel-header">
         <p class="panel-header__title">Version History</p>
         <div class="panel-header__actions">
@@ -45,6 +48,7 @@
         @for (version of versionsList; track version.id) {
             <div
                 class="version-card"
+                data-test="version-history-card"
                 [attr.tabindex]="selectMode() ? null : 0"
                 [attr.role]="selectMode() ? null : 'button'"
                 [attr.aria-pressed]="selectMode() ? null : isCardSelected(version.id)"

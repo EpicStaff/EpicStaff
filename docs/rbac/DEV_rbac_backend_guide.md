@@ -401,7 +401,7 @@ derives everything else from them:
   Updating a `WebhookTrigger` goes through `assert_may_edit_shared_webhook` in
   `WebhookTriggerViewSet.update`: Run on every flow holding a live trigger node on it
   (`TriggerNodeInspector.graphs_attached_to_webhook_trigger`), all or nothing, since
-  re-keying, re-pathing or re-tunnelling it can bring those nodes live; flows the caller
+  re-keying, re-pathing or switching it Online can bring those nodes live; flows the caller
   cannot view are counted in `hidden_denied_count`, never named.
   `GET /api/webhook-triggers/{id}/flows/` (`flows_using_trigger`, webhooks READ) names
   those flows in advance, every one by name, with a null `id` for a flow the caller

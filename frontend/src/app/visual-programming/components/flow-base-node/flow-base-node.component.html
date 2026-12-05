@@ -39,6 +39,7 @@
         <button
             type="button"
             class="action-button delete-button"
+            data-test="flow-editor-node-delete-button"
             aria-label="Delete node"
             matTooltip="Delete node"
             matTooltipPosition="above"
@@ -211,6 +212,7 @@
                             <button
                                 type="button"
                                 class="action-button unpack-button"
+                                data-test="flow-editor-node-unpack-button"
                                 [class.disabled]="isBlockedSubgraph"
                                 aria-label="Unpack subflow"
                                 [attr.aria-disabled]="isBlockedSubgraph || null"
@@ -238,6 +240,7 @@
                             <button
                                 type="button"
                                 class="action-button delete-button"
+                                data-test="flow-editor-node-delete-button"
                                 aria-label="Delete node"
                                 matTooltip="Delete node"
                                 matTooltipPosition="above"
@@ -292,6 +295,7 @@
             <button
                 type="button"
                 class="action-button delete-button"
+                data-test="flow-editor-node-delete-button"
                 aria-label="Delete node"
                 matTooltip="Delete node"
                 matTooltipPosition="above"

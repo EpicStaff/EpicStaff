@@ -1,7 +1,5 @@
 """Coverage for `webhook_signals._cleanup_orphaned_webhook_node_auth` /
-`telegram_signals._cleanup_orphaned_telegram_node_auth` -- generalizing the
-existing `kind=twilio` orphan-cleanup pattern (see
-`test_twilio_channel_auth_sync.py`) to the webhook/telegram kinds.
+`telegram_signals._cleanup_orphaned_telegram_node_auth`.
 
 Detaching (or deleting) the LAST `WebhookTriggerNode`/`TelegramTriggerNode`
 of a given kind from a trigger must clear that trigger's `WebhookTriggerAuth`
@@ -30,7 +28,7 @@ def org(db):
 
 
 def _make_trigger(org, path):
-    return WebhookTrigger.objects.create(path=path, provider_type=None, org=org)
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _make_graph(org, name):

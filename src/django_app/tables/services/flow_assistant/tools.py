@@ -629,6 +629,8 @@ _PRIMARY_CONTENT_FIELD_BY_MESSAGE_TYPE: dict[str, str] = {
     "error": "details",
     "subgraph_start": "input",
     "subgraph_finish": "output",
+    # Like subgraph_start; the outcome (started, child_session_id, error) stays in extras.
+    "subgraph_dispatch": "input",
     "classification_prompt": "raw_response",
     "python": "python_code_execution_data",
     "python_stream": "text",

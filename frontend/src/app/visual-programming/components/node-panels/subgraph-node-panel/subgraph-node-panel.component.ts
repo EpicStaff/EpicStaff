@@ -6,6 +6,7 @@ import {
     HelpTooltipComponent,
     SelectComponent,
     SelectItem,
+    ToggleSwitchComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
@@ -27,6 +28,9 @@ import { MissingReferenceNoteComponent } from '../../missing-reference-note/miss
 
 const MISSING_FLOW_MESSAGE = "This node's flow was deleted.";
 const CANNOT_RUN_FLOW_REASON = "You can't run this flow";
+const SEPARATE_SESSION_HELP =
+    "Checked: the subflow starts in the background as its own session, and this flow continues right away. It never gets the subflow's result, only a short status: {started, session_id, error}.\n" +
+    'Unchecked: this flow waits until the subflow finishes, then continues with its result.';
 
 @Component({
     selector: 'app-subgraph-node-panel',
@@ -37,6 +41,7 @@ const CANNOT_RUN_FLOW_REASON = "You can't run this flow";
         GoToButtonComponent,
         HelpTooltipComponent,
         SelectComponent,
+        ToggleSwitchComponent,
         ValidationErrorsComponent,
         MissingReferenceNoteComponent,
         DiffFieldMarkComponent,
@@ -94,6 +99,8 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
         }
     );
 
+    protected readonly separateSessionHelp = SEPARATE_SESSION_HELP;
+
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
 
     /**
@@ -146,6 +153,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
             node_name: [this.node().node_name || '', this.createNodeNameValidators()],
             input_map: this.fb.array([]),
             output_variable_path: [this.node().output_variable_path || ''],
+            separate_session: [this.node().separate_session],
             selectedFlowId: [initialSelectedId, Validators.required],
         });
 
@@ -182,6 +190,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
             node_name: this.form.get('node_name')?.value || this.node().node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
+            separate_session: this.form.get('separate_session')?.value ?? false,
             data: updatedData,
             isBlocked,
         };

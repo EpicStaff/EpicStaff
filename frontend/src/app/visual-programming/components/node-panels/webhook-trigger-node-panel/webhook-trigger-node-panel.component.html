@@ -100,7 +100,7 @@
                     <app-webhook-trigger-card
                         #triggerCard
                         [(trigger)]="selectedTrigger"
-                        [disallowedAuthKinds]="['telegram', 'twilio']"
+                        [disallowedAuthKinds]="['telegram']"
                         [readonly]="isReadOnly()"
                         disallowedTriggerMessage="This trigger is not supported for Webhook nodes. Use a trigger with webhook auth."
                     />

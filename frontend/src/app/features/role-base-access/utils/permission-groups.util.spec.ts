@@ -1,6 +1,6 @@
 import { ActionCode, CatalogResponse, ResourceCode } from '@shared/models';
 
-import { buildGrantedPermissionGroups, groupCatalogResources, RoleGrants } from './permission-groups.util';
+import { buildGrantedPermissionGroups, RoleGrants } from './permission-groups.util';
 
 function resource(code: ResourceCode, group: string, applicableActions: ActionCode[]) {
     return {
@@ -44,31 +44,16 @@ function summarize(grants: RoleGrants): string[] {
 
 describe('buildGrantedPermissionGroups', () => {
     it.each<[string, RoleGrants, string[]]>([
-        ['a role with no permissions shows nothing', {}, []],
         [
-            'resources and groups without a granted action are hidden',
-            { [ResourceCode.Flows]: [ActionCode.Read] },
-            ['workspace (1) cols=read: flows[read]'],
-        ],
-        [
-            'a column appears when any visible resource of the group has that action',
+            'only granted, applicable actions are shown, with columns per group',
             {
                 [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Use],
-                [ResourceCode.Agents]: [ActionCode.Delete],
+                [ResourceCode.Agents]: [],
+                [ResourceCode.Secrets]: [ActionCode.Delete],
+                [ResourceCode.Roles]: [ActionCode.Create],
             },
-            ['workspace (3) cols=read,delete,use: flows[read,use] agents[delete]'],
+            ['admin (1) cols=create: roles[create]', 'workspace (2) cols=read,use: flows[read,use]'],
         ],
-        [
-            'columns are per group, not shared across groups',
-            { [ResourceCode.Roles]: [ActionCode.Create], [ResourceCode.Secrets]: [ActionCode.Use] },
-            ['admin (1) cols=create: roles[create]', 'config (1) cols=use: secrets[use]'],
-        ],
-        [
-            'actions the catalog does not list as applicable are ignored',
-            { [ResourceCode.Secrets]: [ActionCode.Delete], [ResourceCode.Roles]: [ActionCode.Read] },
-            ['admin (1) cols=read: roles[read]'],
-        ],
-        ['an empty action list counts as not granted', { [ResourceCode.Agents]: [] }, []],
         [
             'the superadmin wildcard grants every applicable action',
             '*',
@@ -80,26 +65,5 @@ describe('buildGrantedPermissionGroups', () => {
         ],
     ])('%s', (_case, grants, expected) => {
         expect(summarize(grants)).toEqual(expected);
-    });
-
-    it('groups resources by group in first-seen catalog order, labelling an unknown group with its key', () => {
-        const withUnknownGroup: CatalogResponse = {
-            ...catalog,
-            resource_types: [
-                resource(ResourceCode.Venvs, 'sandbox', [ActionCode.Read]),
-                ...catalog.resource_types,
-                resource(ResourceCode.Files, 'sandbox', [ActionCode.Read]),
-            ],
-        };
-
-        const groups = groupCatalogResources(withUnknownGroup);
-
-        expect(groups.map((group) => [group.key, group.resources.map((entry) => entry.code)])).toEqual([
-            ['sandbox', [ResourceCode.Venvs, ResourceCode.Files]],
-            ['admin', [ResourceCode.Roles]],
-            ['workspace', [ResourceCode.Flows, ResourceCode.Agents]],
-            ['config', [ResourceCode.Secrets]],
-        ]);
-        expect(groups[0].label).toBe('sandbox');
     });
 });

@@ -193,6 +193,7 @@ export interface SnapshotKnowledgeNode extends SnapshotNodeBase<'KnowledgeNode'>
     rag_id: number | null;
     query: string;
     search_method: GraphSearchMethod | null;
+    continue_on_search_error?: boolean;
     naive_search_config?: SnapshotNaiveSearchConfig | null;
     graph_basic_search_config?: GraphBasicSearchConfig | null;
     graph_local_search_config?: GraphLocalSearchConfig | null;

@@ -1,6 +1,6 @@
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, IPvAnyNetwork
+from pydantic import BaseModel, ConfigDict, Field
 
 # Every level litellm knows, weakest first; the order is the one the UI lists them in.
 # Which levels a given model accepts is decided per model in django_app
@@ -148,74 +148,3 @@ class EmbedderData(BaseModel):
     config: EmbedderConfigData
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class WebhookTriggerAuthData(BaseModel):
-    kind: Literal["webhook", "telegram"]
-    header_name: str
-    secret: str | None = None
-
-
-class BaseTunnelConfigData(BaseModel):
-    """One webhook trigger as Django sends it to the webhook service.
-
-    The trigger answers on /webhooks/<public_id>/<name>, and also on /webhooks/<name> while
-    `legacy_path_route` is set. Django keeps at most one live trigger per path with that
-    flag, so the one-segment URL never names more than one trigger.
-    """
-
-    name: str
-    """The trigger's path; never contains "/"."""
-    org_id: int | None = None
-    public_id: str
-    """The trigger's public id as 32 lowercase hex characters: public, fixed, unique."""
-    legacy_path_route: bool = False
-    source_mode: Literal["any", "list"] = "any"
-    """Which senders the webhook service accepts: anyone, or only the senders inside
-    `allowed_source_cidrs` as named by the trusted proxy. Checked before the secret."""
-    allowed_source_cidrs: list[IPvAnyNetwork] = Field(default_factory=list)
-    """The networks a `list` trigger accepts, presets already expanded; empty otherwise.
-    Strict: an entry with host bits set is refused, so Django sends canonical networks."""
-
-    auth: WebhookTriggerAuthData | None = None
-
-    @classmethod
-    def _tunnel_prefix(cls) -> str:
-        return "base"
-
-    @property
-    def unique_id(self) -> str:
-        """`"<provider>:<org_id>:<path-name>"`.
-
-        The `org_id` segment is load-bearing, not cosmetic: it is the only
-        thing that keeps two different orgs' tunnel configs from colliding
-        on the same registry/Redis key when they happen to choose an
-        identical `path`. `org_id=None`
-        renders as the literal string `"none"` -- kept distinguishable from
-        a real id rather than silently collapsing to the pre-org-aware
-        2-part format.
-        """
-        org_segment = "none" if self.org_id is None else str(self.org_id)
-        return f"{self.__class__._tunnel_prefix()}:{org_segment}:{self.name}"
-
-
-class NgrokConfigData(BaseTunnelConfigData):
-    auth_token: str
-    domain: str | None = None
-    region: Literal["us", "eu", "ap"] | None = None
-
-    @classmethod
-    def _tunnel_prefix(cls) -> str:
-        return "ngrok"
-
-
-class DirectConfigData(BaseTunnelConfigData):
-    @classmethod
-    def _tunnel_prefix(cls) -> str:
-        return "direct"
-
-
-class WebhookConfigData(BaseModel):
-    ngrok_configs: list[NgrokConfigData] = []
-    direct_configs: list[DirectConfigData] = []
-    # other configs

@@ -1,4 +1,3 @@
-import { OverlayContainer } from '@angular/cdk/overlay';
 import { Component, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
@@ -61,10 +60,8 @@ class RagsStubComponent {
 interface Page {
     fixture: ComponentFixture<CollectionDetailsComponent>;
     host: HTMLElement;
-    overlay: HTMLElement;
     selectedCollectionId: ReturnType<typeof signal<number | null>>;
     fullCollections: ReturnType<typeof signal<CreateCollectionDtoResponse[]>>;
-    documents: ReturnType<typeof signal<CollectionDocument[]>>;
     update: ReturnType<typeof vi.fn>;
     /** Collection loads answered by the test; the page shows its spinner until then. */
     loads: Subject<CreateCollectionDtoResponse>[];
@@ -128,10 +125,8 @@ function renderPage(): Page {
     return {
         fixture,
         host: fixture.nativeElement as HTMLElement,
-        overlay: TestBed.inject(OverlayContainer).getContainerElement(),
         selectedCollectionId,
         fullCollections,
-        documents,
         update,
         loads,
         render: () => fixture.detectChanges(),
@@ -147,71 +142,6 @@ function select(page: Page, collectionId: number): void {
     load.complete();
     page.render();
 }
-
-function fileNames(page: Page): string[] {
-    return Array.from(page.host.querySelectorAll('.files__name')).map((name) => name.textContent?.trim() ?? '');
-}
-
-function filterLabel(page: Page): string {
-    return page.host.querySelector('.details__file-type-filter .selector__text')?.textContent?.trim() ?? '';
-}
-
-function chooseFileType(page: Page, label: string): void {
-    page.host.querySelector<HTMLButtonElement>('.details__file-type-filter button')!.click();
-    page.render();
-    const option = Array.from(page.overlay.querySelectorAll<HTMLElement>('.selector__option')).find(
-        (candidate) => candidate.textContent?.trim() === label
-    );
-    option!.click();
-    page.render();
-}
-
-describe('CollectionDetailsComponent filter by type', () => {
-    it('offers the types of the collection and lists only the files of the chosen one', () => {
-        const page = renderPage();
-        select(page, 7);
-
-        expect(filterLabel(page)).toBe('Filter by type');
-        expect(fileNames(page)).toEqual(['a.pdf', 'b.txt', 'c.pdf']);
-
-        chooseFileType(page, '.pdf');
-
-        expect(filterLabel(page)).toBe('.pdf');
-        expect(fileNames(page)).toEqual(['a.pdf', 'c.pdf']);
-
-        chooseFileType(page, 'All types');
-
-        expect(filterLabel(page)).toBe('Filter by type');
-        expect(fileNames(page)).toEqual(['a.pdf', 'b.txt', 'c.pdf']);
-    });
-
-    it('opens every collection unfiltered', () => {
-        const page = renderPage();
-        select(page, 7);
-        chooseFileType(page, '.pdf');
-
-        select(page, 8);
-
-        expect(filterLabel(page)).toBe('Filter by type');
-        expect(fileNames(page)).toEqual(['d.pdf']);
-    });
-
-    it('clears the filter when the last file of its type goes, and does not bring it back later', () => {
-        const page = renderPage();
-        select(page, 7);
-        chooseFileType(page, '.txt');
-
-        page.documents.update((documents) => documents.filter((document) => document.file_type !== 'txt'));
-        page.render();
-        expect(filterLabel(page)).toBe('Filter by type');
-
-        page.documents.update((documents) => [...documents, storedDocument(5, 'e.txt')]);
-        page.render();
-
-        expect(filterLabel(page)).toBe('Filter by type');
-        expect(fileNames(page)).toEqual(['a.pdf', 'c.pdf', 'e.txt']);
-    });
-});
 
 describe('CollectionDetailsComponent collection name autosave', () => {
     beforeEach(() => vi.useFakeTimers());

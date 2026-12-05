@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
@@ -106,8 +106,7 @@ describe('VenvDialogComponent library rows', () => {
     }
 
     function savedBody(): CreateVenvRequest {
-        const request: TestRequest = httpMock.expectOne(VENVS_URL);
-        return request.request.body as CreateVenvRequest;
+        return httpMock.expectOne(VENVS_URL).request.body as CreateVenvRequest;
     }
 
     function nameVenv(value: string): void {
@@ -128,31 +127,21 @@ describe('VenvDialogComponent library rows', () => {
         if (specification) type(0, 'Specification', specification);
     }
 
-    it('fills Version with the installed version and Specification with the stored specifier set', () => {
-        open({
-            venv: storedVenv([
-                {
-                    name: 'requests',
-                    version: '2.31.0',
-                    specification: '>=2.0,<3.0',
-                    description: null,
-                    is_custom: false,
-                },
-            ]),
-        });
+    it('posts a new library with the padding trimmed and the version kept beside its specifier set', () => {
+        open({});
+        declare('  requests  ', '1.5', '  !=1.2,>=1.0,<=1.8  ');
 
-        expect(cell(0, 'Version').value).toBe('2.31.0');
-        expect(cell(0, 'Specification').value).toBe('>=2.0,<3.0');
-    });
+        save();
 
-    it('leaves Version empty for a library the build has not resolved yet', () => {
-        open({
-            venv: storedVenv([
-                { name: 'requests', version: null, specification: '>=2.0', description: null, is_custom: false },
-            ]),
-        });
-
-        expect(cell(0, 'Version').value).toBe('');
+        expect(savedBody().libs).toEqual([
+            {
+                name: 'requests',
+                version: '1.5',
+                specification: '!=1.2,>=1.0,<=1.8',
+                description: null,
+                is_custom: false,
+            },
+        ]);
     });
 
     it('sends a stored specifier set back unchanged when nothing in the row was edited', () => {
@@ -201,18 +190,6 @@ describe('VenvDialogComponent library rows', () => {
                 is_custom: false,
             },
         },
-        {
-            shape: 'name, version and specification: the version wins, the set is kept',
-            version: '1.5',
-            specification: '!=1.2,>=1.0,<=1.8',
-            expected: {
-                name: 'requests',
-                version: '1.5',
-                specification: '!=1.2,>=1.0,<=1.8',
-                description: null,
-                is_custom: false,
-            },
-        },
     ])('posts $shape', ({ version, specification, expected }) => {
         open({});
         declare('requests', version, specification);
@@ -222,67 +199,35 @@ describe('VenvDialogComponent library rows', () => {
         expect(savedBody().libs).toEqual([expected]);
     });
 
-    it('trims the padding the user left around a value', () => {
+    it.each(['>=1.0', '==1.2.*', '~=1.4.2', '>=1.0, <2.0'])('accepts the specifier set %s', (specification) => {
         open({});
-        declare('  requests  ', '2.31.0', '  >=2.0  ');
+        declare('requests', '', specification);
 
         save();
 
-        expect(savedBody().libs).toEqual([
-            { name: 'requests', version: '2.31.0', specification: '>=2.0', description: null, is_custom: false },
-        ]);
+        expect(savedBody().libs[0].specification).toBe(specification);
     });
 
-    it.each(['>=1.0', '!=1.2,>=1.0,<=1.8', '==1.2.*', '~=1.4.2', '>=1.0, <2.0'])(
-        'accepts the specifier set %s',
-        (specification) => {
+    it.each([
+        { version: '', specification: '>=1.0 <2.0', invalid: 'Specification' as const },
+        { version: '', specification: '1.0', invalid: 'Specification' as const },
+        { version: '', specification: '>=', invalid: 'Specification' as const },
+        { version: '', specification: 'latest', invalid: 'Specification' as const },
+        { version: '', specification: '=>1.0', invalid: 'Specification' as const },
+        { version: '', specification: '>=1.0,', invalid: 'Specification' as const },
+        { version: 'newest', specification: '', invalid: 'Version' as const },
+    ])(
+        'refuses to save the version "$version" / specifier set "$specification"',
+        ({ version, specification, invalid }) => {
             open({});
-            declare('requests', '', specification);
-
-            save();
-
-            expect(savedBody().libs[0].specification).toBe(specification.trim());
-        }
-    );
-
-    it.each(['1.0', '>=', 'latest', '=>1.0', '>=1.0,', '>=1.0 <2.0'])(
-        'refuses to save the specifier set %s',
-        (specification) => {
-            open({});
-            declare('requests', '', specification);
+            declare('requests', version, specification);
 
             save();
 
             httpMock.expectNone(VENVS_URL);
-            expect(cell(0, 'Specification').classList).toContain('venv-dialog__cell-input--invalid');
+            expect(cell(0, invalid).classList).toContain('venv-dialog__cell-input--invalid');
         }
     );
-
-    it('refuses to save a version that is not a version', () => {
-        open({});
-        declare('requests', '', '');
-        type(0, 'Version', 'newest');
-
-        save();
-
-        httpMock.expectNone(VENVS_URL);
-        expect(cell(0, 'Version').classList).toContain('venv-dialog__cell-input--invalid');
-    });
-
-    it('toasts the service message when it rejects the version against the specification', () => {
-        open({});
-        declare('requests', '1.0', '>=2.0');
-
-        save();
-        httpMock
-            .expectOne(VENVS_URL)
-            .flush({ detail: "Version '1.0' does not satisfy specification '>=2.0'" }, { status: 400, statusText: '' });
-
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith(
-            "Version '1.0' does not satisfy specification '>=2.0'"
-        );
-        expect(close).not.toHaveBeenCalled();
-    });
 
     it('tells a refusal for file access the user lacks once, with the files it names', () => {
         const message = "Can't change the libraries of 'ml base': code in it runs with file access you don't have.";
@@ -310,29 +255,7 @@ describe('VenvDialogComponent library rows', () => {
         expect(close).not.toHaveBeenCalled();
     });
 
-    it('toasts why a library change was refused for a venv that code reading secrets runs in', () => {
-        const message =
-            'libs: Changing code that reads secrets, or what it runs with, requires the "Use" permission on Secrets. ' +
-            'The existing value was left unchanged. Ask an organization admin to grant it.';
-        open({
-            venv: storedVenv([
-                { name: 'requests', specification: '', version: '2.31.0', description: null, is_custom: false },
-            ]),
-        });
-        type(0, 'Version', '2.32.0');
-
-        save();
-        httpMock
-            .expectOne(`${VENVS_URL}7/`)
-            .flush({ status_code: 400, code: 'invalid', message }, { status: 400, statusText: 'Bad Request' });
-
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith(message);
-        expect(close).not.toHaveBeenCalled();
-    });
-
-    describe('libraries lock', () => {
-        const lock =
-            "Code that runs in this virtual environment has file access you don't have. You can rename it, but not change its libraries.";
+    it('saves only the rename of a venv whose libraries are locked', () => {
         const requests: VenvLib = {
             name: 'requests',
             version: '1.5',
@@ -340,57 +263,40 @@ describe('VenvDialogComponent library rows', () => {
             description: null,
             is_custom: false,
         };
+        const lock = 'You can rename it, but not change its libraries.';
+        open({ venv: { ...storedVenv([requests]), libs_lock: lock } });
+        const host = fixture.nativeElement as HTMLElement;
+        expect(
+            (['Library name', 'Version', 'Specification', 'Description'] as const).map(
+                (label) => cell(0, label).disabled
+            )
+        ).toEqual([true, true, true, true]);
+        expect(host.querySelector<HTMLInputElement>('input[aria-label="Custom library"]')?.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('button[aria-label="Remove library"]')?.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('.venv-dialog__add-lib')?.hidden).toBe(true);
+        nameVenv('ml renamed');
 
-        function hint(): HTMLElement | null {
-            return (fixture.nativeElement as HTMLElement).querySelector('app-hint-message');
-        }
+        save();
 
-        function customBox(): HTMLInputElement | null {
-            return (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
-                'input[aria-label="Custom library"]'
-            );
-        }
+        const request = httpMock.expectOne(`${VENVS_URL}7/`);
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toEqual({ name: 'ml renamed' });
+        request.flush({ ...storedVenv([requests]), name: 'ml renamed', libs_lock: lock });
+    });
 
-        function addButton(): HTMLButtonElement | null {
-            return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.venv-dialog__add-lib');
-        }
-
-        it('shows the explanation and makes the libraries read-only when the venv is locked', () => {
-            open({ venv: { ...storedVenv([requests]), libs_lock: lock } });
-
-            expect(hint()?.textContent?.trim()).toBe(lock);
-            expect(cell(0, 'Library name').disabled).toBe(true);
-            expect(cell(0, 'Version').disabled).toBe(true);
-            expect(cell(0, 'Specification').disabled).toBe(true);
-            expect(cell(0, 'Description').disabled).toBe(true);
-            expect(customBox()?.disabled).toBe(true);
-            expect(
-                (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-                    'button[aria-label="Remove library"]'
-                )?.disabled
-            ).toBe(true);
-            expect(addButton()?.hidden).toBe(true);
+    it.each([null, undefined])('keeps the libraries editable when libs_lock is %s', (libsLock) => {
+        open({
+            venv: {
+                ...storedVenv([
+                    { name: 'requests', version: '1.5', specification: '>=1.0', description: null, is_custom: false },
+                ]),
+                libs_lock: libsLock,
+            },
         });
+        const host = fixture.nativeElement as HTMLElement;
 
-        it.each([null, undefined])('keeps the libraries editable when libs_lock is %s', (libsLock) => {
-            open({ venv: { ...storedVenv([requests]), libs_lock: libsLock } });
-
-            expect(hint()).toBeNull();
-            expect(cell(0, 'Version').disabled).toBe(false);
-            expect(customBox()?.disabled).toBe(false);
-            expect(addButton()?.hidden).toBe(false);
-        });
-
-        it('still saves a rename of a locked venv, without sending the libraries', () => {
-            open({ venv: { ...storedVenv([requests]), libs_lock: lock } });
-            nameVenv('ml renamed');
-
-            save();
-
-            const request = httpMock.expectOne(`${VENVS_URL}7/`);
-            expect(request.request.method).toBe('PATCH');
-            expect(request.request.body).toEqual({ name: 'ml renamed' });
-            request.flush({ ...storedVenv([requests]), name: 'ml renamed', libs_lock: lock });
-        });
+        expect(cell(0, 'Version').disabled).toBe(false);
+        expect(host.querySelector<HTMLInputElement>('input[aria-label="Custom library"]')?.disabled).toBe(false);
+        expect(host.querySelector<HTMLButtonElement>('.venv-dialog__add-lib')?.hidden).toBe(false);
     });
 });

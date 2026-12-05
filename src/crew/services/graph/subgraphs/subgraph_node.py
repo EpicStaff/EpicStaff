@@ -1,12 +1,14 @@
 from copy import deepcopy
 from uuid import uuid4
 
+from clients.subflow_dispatch import COULD_NOT_START_MESSAGE, DispatchOutcome
 from dotdict import DotDict
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StreamWriter
 from models.graph_models import (
     GraphMessage,
+    SubGraphDispatchMessageData,
     SubGraphFinishMessageData,
     SubGraphStartMessageData,
     dataclass_to_shallow_dict,
@@ -99,6 +101,7 @@ class SubGraphNode:
             knowledge_search_service=self.session_graph_builder.knowledge_search_service,
             agent_task_service=self.session_graph_builder.agent_task_service,
             key_value_client=self.session_graph_builder.key_value_client,
+            subflow_dispatch_client=self.session_graph_builder.subflow_dispatch_client,
             secrets_cryptographer=self.session_graph_builder.secrets_cryptographer,
             stop_event=self.stop_event,
         )
@@ -111,6 +114,9 @@ class SubGraphNode:
 
     async def run(self, state, writer: StreamWriter):
         """Execute the subgraph and handle input/output mapping."""
+        if self.subgraph_node_data.separate_session:
+            return await self._run_dispatch(state, writer)
+
         subgraph_execution_id = str(uuid4())
 
         subgraph_input = self._prepare_subgraph_input(state)
@@ -163,6 +169,94 @@ class SubGraphNode:
             "state_history": updated_state["state_history"],
             "system_variables": sysvars,
         }
+
+    async def _run_dispatch(self, state, writer: StreamWriter):
+        """Start the child flow as a separate session and carry on without waiting.
+
+        Never raises on a refused or failed dispatch: the outcome is written to the output
+        path so the flow can branch on it. The child flow is not built here.
+        """
+        subgraph_input = self._prepare_subgraph_input(state)
+        if self.output_variable_path:
+            split_state_path(self.output_variable_path)
+
+        outcome = await self._dispatch(subgraph_input)
+        output = {
+            "started": outcome.started,
+            "session_id": outcome.session_id,
+            "error": outcome.error,
+        }
+
+        sysvars = state.get("system_variables") or {}
+        state["system_variables"] = sysvars
+        order = sysvars.get("execution_order", 0)
+        sysvars["execution_order"] = order + 1
+
+        updated_state = self._process_dispatch_result(state, subgraph_input, output)
+        self._send_dispatch_message(updated_state, subgraph_input, outcome, writer, order)
+
+        return {
+            "variables": updated_state["variables"],
+            "state_history": updated_state["state_history"],
+            "system_variables": sysvars,
+            "execution_counts": updated_state["execution_counts"],
+        }
+
+    async def _dispatch(self, subgraph_input: dict) -> DispatchOutcome:
+        client = getattr(self.session_graph_builder, "subflow_dispatch_client", None)
+        if client is None:
+            return DispatchOutcome(False, None, COULD_NOT_START_MESSAGE)
+        # `self.session_id` is the root session, also for a node inside an inline subflow.
+        return await client.dispatch(self.session_id, self.subgraph_node_data.id, subgraph_input)
+
+    def _process_dispatch_result(self, state, subgraph_input, output: dict) -> dict:
+        """Write the dispatch outcome at the output path of a copy of the parent state."""
+        temp_state = {"variables": DotDict(state["variables"].deep_dump())}
+        if self.output_variable_path:
+            full_path = (
+                self.output_variable_path
+                if self.output_variable_path == "variables"
+                or self.output_variable_path.startswith("variables.")
+                else f"variables.{self.output_variable_path}"
+            )
+            set_output_variables(temp_state, full_path, output)
+
+        counts = dict(state.get("execution_counts", {}))
+        counts[self.node_name] = counts.get(self.node_name, 0) + 1
+
+        return {
+            "variables": temp_state["variables"],
+            "state_history": state["state_history"]
+            + [self._create_state_history_item(subgraph_input, output)],
+            "system_variables": state["system_variables"],
+            "execution_counts": counts,
+        }
+
+    def _send_dispatch_message(
+        self,
+        updated_state,
+        subgraph_input,
+        outcome: DispatchOutcome,
+        writer: StreamWriter,
+        execution_order: int,
+    ):
+        dispatch_message_data = SubGraphDispatchMessageData(
+            state=self.custom_session_message_writer._convert_state(state=updated_state),
+            input=subgraph_input,
+            subgraph_id=self.subgraph_node_data.subgraph_id,
+            started=outcome.started,
+            child_session_id=outcome.session_id,
+            error=outcome.error,
+        )
+        writer(
+            GraphMessage(
+                session_id=self.session_id,
+                name=self.node_name,
+                execution_order=execution_order,
+                message_data=dispatch_message_data,
+                node_type=self.TYPE,
+            )
+        )
 
     def _prepare_subgraph_input(self, state) -> dict:
         """Map variables from parent state to subgraph input."""

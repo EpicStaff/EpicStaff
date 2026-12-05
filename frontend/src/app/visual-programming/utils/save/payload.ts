@@ -459,6 +459,7 @@ export function buildBulkSavePayload(
             subgraph: n.data.id,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            separate_session: n.separate_session ?? false,
             metadata: toNodeMetadata(n),
         })),
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({
@@ -512,6 +513,7 @@ export function buildBulkSavePayload(
             query: n.data?.query ?? '',
             search_method: n.data?.search_method ?? null,
             search_configs: n.data?.search_configs ?? null,
+            continue_on_search_error: n.data?.continue_on_search_error ?? false,
             metadata: toNodeMetadata(n),
         })),
         key_value_node_list: nodeItems(nodeDiff.keyValueNodes, (n) => ({

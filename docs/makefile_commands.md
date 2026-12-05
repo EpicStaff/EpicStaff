@@ -324,10 +324,9 @@ API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP 
 (see [rbac/password_recovery.md](rbac/password_recovery.md)). Left blank, email falls back to
 the console backend and self-service password reset is disabled. The development defaults
 (`--dev`) set `DJANGO_EMAIL_HOST=mailpit`, a mail catcher with a web UI on port 8025 — never
-deploy publicly with it, or password-reset tokens go there instead of to users. ngrok webhook
-tunnels have no setting in `src/.env`: each webhook trigger carries its own ngrok domain and a
-link to the secret holding its ngrok token. Opening a tunnel needs permission to create webhook
-triggers and to use that secret; of the built-in roles, only Org Admin has both.
+deploy publicly with it, or password-reset tokens go there instead of to users. Every webhook
+trigger is reached on `WEBHOOK_PUBLIC_BASE_URL`; of EpicStaff's routes, only `/webhooks/` and
+`/voice/` need to be reachable from outside.
 
 ---
 

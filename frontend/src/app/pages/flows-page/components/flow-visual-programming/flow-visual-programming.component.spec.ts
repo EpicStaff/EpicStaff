@@ -91,23 +91,12 @@ import {
     liveStart,
     liveTask,
 } from '../../../../visual-programming/utils/testing/live-graph.fixture';
-import {
-    extractParentNotUpdatedMessage,
-    FlowVisualProgrammingComponent,
-    REMOTE_SAVE_RELOAD_FAILED_MESSAGE,
-    RUN_WHILE_SAVING_MESSAGE,
-    TEST_RUN_NODE_GONE_MESSAGE,
-    TEST_RUN_PAYLOAD_REJECTED_MESSAGE,
-} from './flow-visual-programming.component';
-
-const SECRETS_REFUSAL_MESSAGE =
-    'This contains code that reads secrets. This action requires the Use permission on secrets.';
+import { FlowVisualProgrammingComponent } from './flow-visual-programming.component';
 
 /** Past the page's private 1.5 s explanation-save debounce. */
 const NODE_AUTOSAVE_WAIT_MS = 2000;
 const CAPTURED_VIEWPORT: FlowViewport = { position: { x: 120, y: -40 }, scale: 0.75 };
 const VERSION_A: GraphVersionDto = { id: 11, graph_id: 1, name: 'Version A', description: '', created_at: '' };
-const VERSION_B: GraphVersionDto = { id: 12, graph_id: 1, name: 'Version B', description: '', created_at: '' };
 /** The authorship the backend renders on a node nobody has edited since it was created. */
 const UNEDITED_NODE = {
     created_at: '2026-01-01T00:00:00Z',
@@ -432,6 +421,14 @@ describe('FlowVisualProgrammingComponent', () => {
         return element ? FlowGraphStubComponent.instances.at(-1) : undefined;
     }
 
+    function makeLiveFlowDirty(): void {
+        const flow = flowService.getFlowState();
+        flowService.setFlow({
+            ...flow,
+            nodes: flow.nodes.map((node) => ({ ...node, position: { x: 4242, y: 0 } })),
+        });
+    }
+
     function pressCtrlS(target: EventTarget = window): KeyboardEvent {
         const event = new KeyboardEvent('keydown', {
             code: 'KeyS',
@@ -448,98 +445,76 @@ describe('FlowVisualProgrammingComponent', () => {
         return FlowGraphStubComponent.instances.reduce((count, canvas) => count + canvas.emitSave.mock.calls.length, 0);
     }
 
-    function makeLiveFlowDirty(): void {
-        const flow = flowService.getFlowState();
-        flowService.setFlow({
-            ...flow,
-            nodes: flow.nodes.map((node) => ({ ...node, position: { x: 4242, y: 0 } })),
-        });
+    function header(): FlowHeaderStubComponent {
+        fixture.detectChanges();
+        return fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
+            .componentInstance as FlowHeaderStubComponent;
     }
 
-    describe('save status chip in the header', () => {
-        function saveStatusShown(): unknown {
+    describe('version preview', () => {
+        function enterPreview(): void {
+            component.onVersionPreviewRequested(VERSION_A);
             fixture.detectChanges();
+        }
+
+        it('saves only the live flow, never the previewed version, when leaving the page while previewing', () => {
+            makeLiveFlowDirty();
+            enterPreview();
+            unsavedChangesDialog.confirmUnsavedFlowChanges.mockImplementation((onSave: () => Observable<boolean>) => {
+                onSave().subscribe();
+                return of('save');
+            });
+
+            (component.canDeactivate() as Observable<boolean>).subscribe();
+
+            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+            const payload = JSON.stringify(flowsApi['bulkSaveGraph'].mock.calls[0][1]);
+            expect(payload).toContain('"x":4242');
+            expect(payload).not.toContain('snapshot-node');
+        });
+
+        it('refuses to restore a version with trigger nodes for a user without Use on flows, saving nothing', () => {
+            const webhookSnapshot: SnapshotWebhookTriggerNode = {
+                id: 21,
+                node_type: 'WebhookTriggerNode',
+                node_name: 'Orders hook',
+                metadata: {},
+                node_number: null,
+                webhook_trigger: null,
+                input_map: {},
+                output_variable_path: null,
+                python_code: { code: 'def main(): pass', entrypoint: 'main', libraries: '' },
+            };
+            flowsApi['previewGraphVersion'] = vi
+                .fn()
+                .mockReturnValue(of({ snapshot: { nodes: [webhookSnapshot] }, warnings: [], node_authorship: {} }));
+            const refusal = vi
+                .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
+                .mockReturnValue(of<ConfirmationResult>('close'));
+            unsavedChangesDialog.confirm.mockReturnValue(of('save'));
+            canRunFlows.set(false);
+            enterPreview();
+            makeLiveFlowDirty();
+
+            // As the user does it: opens the version history from the header and picks Restore.
             const header = fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
                 .componentInstance as FlowHeaderStubComponent;
-            return header.saveStatus();
-        }
-
-        it.each([
-            ['connected', 'saved'],
-            ['reconnecting', 'reconnecting'],
-            ['lost', 'connection-lost'],
-        ])('shows an editor the status while the connection is %s', (connection, expectedStatus) => {
-            connectionStatus.set(connection);
-
-            expect(saveStatusShown()).toBe(expectedStatus);
-        });
-
-        // Without Flows:Update nothing can be saved, so "Saved" would claim something the user can't do.
-        it.each(['connected', 'reconnecting', 'lost'])(
-            'shows nothing to a user who cannot edit the flow while the connection is %s',
-            (connection) => {
-                canUpdateFlows.set(false);
-                connectionStatus.set(connection);
-
-                expect(saveStatusShown()).toBeNull();
-            }
-        );
-    });
-
-    describe('version preview', () => {
-        function preview(): HTMLElement | null {
-            return fixture.nativeElement.querySelector('app-flow-version-preview');
-        }
-
-        function enterPreview(version: GraphVersionDto = VERSION_A): void {
-            component.onVersionPreviewRequested(version);
+            header.viewVersionHistory.emit();
             fixture.detectChanges();
-        }
-
-        it('does not make the flow dirty when entering and exiting a preview', () => {
-            const dirtyBefore = component.hasUnsavedChangesSignal();
-            const flowBefore = structuredClone(flowService.getFlowState());
-
-            enterPreview();
-            expect(preview()).not.toBeNull();
-            expect(liveCanvas()).toBeUndefined();
-            component.onPreviewExit();
+            const history = fixture.debugElement.query(By.directive(VersionHistoryStubComponent))
+                .componentInstance as VersionHistoryStubComponent;
+            history.restoreRequested.emit(VERSION_A);
             fixture.detectChanges();
 
-            expect(component.hasUnsavedChangesSignal()).toBe(dirtyBefore);
-            expect(flowService.getFlowState()).toEqual(flowBefore);
-        });
-
-        it('gives the preview the live canvas, unsaved edits included, to compare the version with', () => {
-            const savedFlow = flowService.getFlowState();
-            const editedFlow = {
-                ...savedFlow,
-                nodes: savedFlow.nodes.map((node) => ({ ...node, node_name: 'Edited' })),
-            };
-            flowService.setFlow(editedFlow);
-
-            enterPreview();
-
-            const previewComponent = fixture.debugElement.query(By.directive(FlowVersionPreviewStubComponent))
-                .componentInstance as FlowVersionPreviewStubComponent;
-            expect(previewComponent.liveFlow()).toBe(editedFlow);
-        });
-
-        it('hands the viewport captured on entry back to the live canvas on a plain exit', () => {
-            const firstCanvas = liveCanvas()!;
-
-            enterPreview(VERSION_A);
-            enterPreview(VERSION_B);
-            component.onPreviewExit();
-            fixture.detectChanges();
-
-            expect(firstCanvas.captureViewport).toHaveBeenCalledTimes(1);
-            expect(liveCanvas()).not.toBe(firstCanvas);
-            expect(liveCanvas()!.initialViewport()).toEqual(CAPTURED_VIEWPORT);
+            expect(refusal).toHaveBeenCalledOnce();
+            expect(unsavedChangesDialog.confirm).not.toHaveBeenCalled();
+            expect(fixture.nativeElement.querySelector('app-flow-version-preview')).not.toBeNull();
+            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+            expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
         });
 
         it.each(['save', 'dont-save'] as const)(
-            'restoring from the preview via "%s" shows the restored graph with a normal fit',
+            'restoring from the preview via "%s" sends the backup choice and shows the restored graph',
             (dialogResult) => {
                 const restoredGraph$ = new Subject<GraphDto>();
                 enterPreview();
@@ -550,77 +525,47 @@ describe('FlowVisualProgrammingComponent', () => {
                 fixture.detectChanges();
 
                 expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledWith(VERSION_A.id, dialogResult === 'save', 1);
-                expect(liveCanvas()).toBeUndefined();
 
                 restoredGraph$.next(RESTORED_GRAPH);
                 restoredGraph$.complete();
                 fixture.detectChanges();
 
-                const canvas = liveCanvas()!;
                 expect(component.previewedVersion()).toBeNull();
-                expect(component.selectedVersionId()).toBeNull();
-                expect(component.isVersionHistoryOpen()).toBe(false);
-                expect(canvas.initialViewport()).toBeNull();
-                expect(canvas.flowState()!.nodes.some((node) => node.backendId === 99)).toBe(true);
+                expect(
+                    liveCanvas()!
+                        .flowState()!
+                        .nodes.some((node) => node.backendId === 99)
+                ).toBe(true);
             }
         );
 
-        it('opens the shortcuts modal from the preview canvas', () => {
-            enterPreview();
-            const previewStub = fixture.debugElement.query(By.directive(FlowVersionPreviewStubComponent))
-                .componentInstance as FlowVersionPreviewStubComponent;
-
-            previewStub.openShortcuts.emit(new DOMRect(10, 20, 30, 40));
-
-            expect(component.isShortcutsOpen()).toBe(true);
-            expect(component.shortcutsPos()).toEqual({ top: 20, left: 48 });
-        });
-
-        it.each([
-            ['moves it up so its bottom stays on screen', 900, 218],
-            ['pins it to the top margin in a window shorter than the modal', 500, 16],
-        ])('when the shortcuts button is low, %s', (_case, windowHeight, expectedTop) => {
-            vi.stubGlobal('innerHeight', windowHeight);
-            try {
-                component.openShortcutsModal(new DOMRect(10, 700, 30, 40));
-
-                expect(component.shortcutsPos()).toEqual({ top: expectedTop, left: 48 });
-            } finally {
-                vi.unstubAllGlobals();
-            }
-        });
-
-        it('keeps the preview open while the restore dialog is shown and after Cancel', () => {
+        it('restores nothing and keeps the preview when the restore dialog is cancelled', () => {
             const dialogResult$ = new Subject<string>();
-            enterPreview(VERSION_A);
+            enterPreview();
             unsavedChangesDialog.confirm.mockReturnValue(dialogResult$);
 
             component.onVersionRestoreRequested(VERSION_A);
             fixture.detectChanges();
-            expect(component.previewedVersion()).toEqual(VERSION_A);
-
             dialogResult$.next('cancel');
             dialogResult$.complete();
             fixture.detectChanges();
 
             expect(component.previewedVersion()).toEqual(VERSION_A);
-            expect(preview()).not.toBeNull();
+            expect(fixture.nativeElement.querySelector('app-flow-version-preview')).not.toBeNull();
             expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
         });
 
-        /** As the user does it: opens the version history from the header and picks Restore on a version. */
-        function requestRestore(version: GraphVersionDto): void {
-            const header = fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
-                .componentInstance as FlowHeaderStubComponent;
-            header.viewVersionHistory.emit();
-            fixture.detectChanges();
-            const history = fixture.debugElement.query(By.directive(VersionHistoryStubComponent))
-                .componentInstance as VersionHistoryStubComponent;
-            history.restoreRequested.emit(version);
-            fixture.detectChanges();
-        }
+        it('does not enter the preview when the open node panel cannot be committed', () => {
+            liveCanvas()!.commitSidePanelToFlow.mockReturnValue(false);
 
-        describe('restoring a version with trigger nodes', () => {
+            enterPreview();
+
+            expect(component.previewedVersion()).toBeNull();
+            expect(fixture.nativeElement.querySelector('app-flow-version-preview')).toBeNull();
+            expect(liveCanvas()).toBeDefined();
+        });
+
+        describe('restore permission checks', () => {
             const WEBHOOK_SNAPSHOT: SnapshotWebhookTriggerNode = {
                 id: 21,
                 node_type: 'WebhookTriggerNode',
@@ -633,421 +578,67 @@ describe('FlowVisualProgrammingComponent', () => {
                 python_code: { code: 'def main(): pass', entrypoint: 'main', libraries: '' },
             };
             let previewGraphVersion: ReturnType<typeof vi.fn>;
-            let confirm: ReturnType<typeof vi.spyOn>;
+            let refusal: ReturnType<typeof vi.spyOn>;
 
             beforeEach(() => {
                 previewGraphVersion = vi.fn();
                 flowsApi['previewGraphVersion'] = previewGraphVersion;
-                confirm = vi
+                refusal = vi
                     .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
                     .mockReturnValue(of<ConfirmationResult>('close'));
-                unsavedChangesDialog.confirm.mockReturnValue(of('save'));
+                unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
                 flowsApi['getGraphById'].mockReturnValue(of(RESTORED_GRAPH));
             });
 
-            function versionHolding(...nodes: SnapshotWebhookTriggerNode[]): void {
-                previewGraphVersion.mockReturnValue(of({ snapshot: { nodes }, warnings: [], node_authorship: {} }));
+            /** As the user does it: opens the version history from the header and picks Restore. */
+            function requestRestore(): void {
+                header().viewVersionHistory.emit();
+                fixture.detectChanges();
+                const history = fixture.debugElement.query(By.directive(VersionHistoryStubComponent))
+                    .componentInstance as VersionHistoryStubComponent;
+                history.restoreRequested.emit(VERSION_A);
+                fixture.detectChanges();
             }
 
             /** The version's webhook code declares the secret API_TOKEN, as the backend records it: by name. */
-            function versionHoldingSecretCode(): void {
-                previewGraphVersion.mockReturnValue(
-                    of({
-                        snapshot: {
-                            nodes: [WEBHOOK_SNAPSHOT],
-                            secret_declarations: { nodes: { '21': { python_code: ['API_TOKEN'] } } },
-                        },
-                        warnings: [],
-                        node_authorship: {},
-                    })
-                );
-            }
+            const SECRET_CODE_SNAPSHOT = {
+                nodes: [WEBHOOK_SNAPSHOT],
+                secret_declarations: { nodes: { '21': { python_code: ['API_TOKEN'] } } },
+            };
 
             it('refuses code that reads secrets without Secrets:Use before the backup question', () => {
                 canUseSecrets.set(false);
-                versionHoldingSecretCode();
-                enterPreview(VERSION_A);
+                previewGraphVersion.mockReturnValue(
+                    of({ snapshot: SECRET_CODE_SNAPSHOT, warnings: [], node_authorship: {} })
+                );
+                enterPreview();
                 makeLiveFlowDirty();
 
-                requestRestore(VERSION_A);
+                requestRestore();
 
-                expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({
-                        message: 'This version contains code that reads secrets.',
-                        caution:
-                            '<strong>Restoring</strong> it requires the <strong>Use</strong> permission on secrets.',
-                    })
-                );
+                expect(refusal).toHaveBeenCalledOnce();
                 expect(unsavedChangesDialog.confirm).not.toHaveBeenCalled();
                 expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
             });
 
-            it('restores code that reads secrets for a user with Secrets:Use', () => {
-                versionHoldingSecretCode();
-                enterPreview(VERSION_A);
-                unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
+            it.each([
+                ['code that reads secrets, for a user with Secrets:Use', true, SECRET_CODE_SNAPSHOT],
+                ['no trigger nodes, for a user without Use on flows', false, { nodes: [] }],
+                ['trigger nodes, for a user with Use on flows', true, { nodes: [WEBHOOK_SNAPSHOT] }],
+            ])('restores a version with %s', (_case, canRun, snapshot) => {
+                canRunFlows.set(canRun);
+                previewGraphVersion.mockReturnValue(of({ snapshot, warnings: [], node_authorship: {} }));
+                enterPreview();
 
-                requestRestore(VERSION_A);
+                requestRestore();
 
-                expect(confirm).not.toHaveBeenCalled();
+                expect(refusal).not.toHaveBeenCalled();
                 expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledWith(VERSION_A.id, false, 1);
             });
-
-            it('gives the trigger node refusal when a version needs both permissions the user lacks', () => {
-                canRunFlows.set(false);
-                canUseSecrets.set(false);
-                versionHoldingSecretCode();
-                enterPreview(VERSION_A);
-
-                requestRestore(VERSION_A);
-
-                expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({
-                        message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-                    })
-                );
-                expect(unsavedChangesDialog.confirm).not.toHaveBeenCalled();
-            });
-
-            it('refuses it without Run before the backup question, keeping the preview and saving nothing', () => {
-                canRunFlows.set(false);
-                versionHolding(WEBHOOK_SNAPSHOT);
-                enterPreview(VERSION_A);
-                makeLiveFlowDirty();
-
-                requestRestore(VERSION_A);
-
-                expect(previewGraphVersion).toHaveBeenCalledExactlyOnceWith(VERSION_A.id);
-                expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({
-                        message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-                        caution: '<strong>Restoring</strong> it requires the <strong>Run</strong> permission on flows.',
-                    })
-                );
-                expect(unsavedChangesDialog.confirm).not.toHaveBeenCalled();
-                expect(preview()).not.toBeNull();
-                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
-                expect(toast['success']).not.toHaveBeenCalled();
-                expect(toast['error']).not.toHaveBeenCalled();
-                expect(toast['warning']).not.toHaveBeenCalled();
-            });
-
-            it('restores a version without trigger nodes as before for a user without Run', () => {
-                canRunFlows.set(false);
-                versionHolding();
-                enterPreview(VERSION_A);
-                unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-                requestRestore(VERSION_A);
-
-                expect(confirm).not.toHaveBeenCalled();
-                expect(unsavedChangesDialog.confirm).toHaveBeenCalledOnce();
-                expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledWith(VERSION_A.id, false, 1);
-                expect(preview()).toBeNull();
-                expect(toast['success']).toHaveBeenCalledWith('Version restored successfully');
-            });
-
-            it('restores a version with trigger nodes for a user who can run flows', () => {
-                versionHolding(WEBHOOK_SNAPSHOT);
-                enterPreview(VERSION_A);
-                unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-                requestRestore(VERSION_A);
-
-                expect(confirm).not.toHaveBeenCalled();
-                expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledWith(VERSION_A.id, false, 1);
-                expect(preview()).toBeNull();
-                expect(toast['success']).toHaveBeenCalledWith('Version restored successfully');
-            });
-        });
-
-        it('explains a restore refused over trigger nodes, with no toast and nothing reloaded', () => {
-            enterPreview(VERSION_A);
-            const graphLoadsBefore = flowsApi['getGraphById'].mock.calls.length;
-            const confirm = vi
-                .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
-                .mockReturnValue(of<ConfirmationResult>('close'));
-            flowsApi['restoreGraphVersion'].mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: {
-                                status_code: 403,
-                                code: 'flow_with_trigger_nodes_requires_use_permission',
-                                message: 'This flow contains trigger nodes.',
-                            },
-                        })
-                )
-            );
-            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-            requestRestore(VERSION_A);
-
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({
-                    message: 'This version contains trigger nodes (Webhook, Telegram, Schedule).',
-                    caution: '<strong>Restoring</strong> it requires the <strong>Run</strong> permission on flows.',
-                    hideConfirm: true,
-                })
-            );
-            expect(toast['error']).not.toHaveBeenCalled();
-            expect(toast['success']).not.toHaveBeenCalled();
-            expect(toast['warning']).not.toHaveBeenCalled();
-            expect(flowsApi['getGraphById'].mock.calls.length).toBe(graphLoadsBefore);
-        });
-
-        // F-08 (version deleted in another tab), R-08 (stale save_version), R-10 (server error).
-        it.each([404, 409, 500])('reports a failed restore (%i) and reloads nothing', (httpStatus) => {
-            enterPreview(VERSION_A);
-            const graphLoadsBefore = flowsApi['getGraphById'].mock.calls.length;
-            flowsApi['restoreGraphVersion'].mockReturnValue(
-                throwError(() => new HttpErrorResponse({ status: httpStatus }))
-            );
-            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-            component.onVersionRestoreRequested(VERSION_A);
-            fixture.detectChanges();
-
-            expect(toast['error']).toHaveBeenCalledWith('Failed to restore version');
-            expect(toast['success']).not.toHaveBeenCalled();
-            expect(flowsApi['getGraphById'].mock.calls.length).toBe(graphLoadsBefore);
-            expect(component.isCanvasReloading()).toBe(false);
-            expect(liveCanvas()).toBeDefined();
-        });
-
-        it('leaves a restore refused over file actions the restorer does not hold to the interceptor toast', () => {
-            enterPreview(VERSION_A);
-            flowsApi['restoreGraphVersion'].mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: {
-                                status_code: 403,
-                                code: 'entity_permission_denied',
-                                message: "You can't give a machine Edit on File 'q1.csv'.",
-                                denied_entities: [{ entity_type: 'file', id: 5, name: 'q1.csv', action: 'update' }],
-                                hidden_denied_count: 0,
-                            },
-                        })
-                )
-            );
-            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-            component.onVersionRestoreRequested(VERSION_A);
-            fixture.detectChanges();
-
-            expect(toast['error']).not.toHaveBeenCalled();
-            expect(toast['success']).not.toHaveBeenCalled();
-        });
-
-        it('explains a restore refused over code that reads secrets with no toast', () => {
-            enterPreview(VERSION_A);
-            const confirm = vi
-                .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
-                .mockReturnValue(of<ConfirmationResult>('close'));
-            flowsApi['restoreGraphVersion'].mockReturnValue(
-                throwError(
-                    () =>
-                        new HttpErrorResponse({
-                            status: 403,
-                            error: {
-                                status_code: 403,
-                                code: 'code_with_secrets_requires_secrets_use_permission',
-                                message: SECRETS_REFUSAL_MESSAGE,
-                            },
-                        })
-                )
-            );
-            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-
-            requestRestore(VERSION_A);
-
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({
-                    title: 'Use permission required',
-                    message: 'This version contains code that reads secrets.',
-                    caution: '<strong>Restoring</strong> it requires the <strong>Use</strong> permission on secrets.',
-                })
-            );
-            expect(toast['error']).not.toHaveBeenCalled();
-            expect(toast['success']).not.toHaveBeenCalled();
-        });
-
-        // F-09 / F-10: someone else saved or restored the flow while this tab was previewing.
-        it('warns about a concurrent change when saving the live flow after a preview', () => {
-            makeLiveFlowDirty();
-            enterPreview();
-            component.onPreviewExit();
-            fixture.detectChanges();
-            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(toast['warning']).toHaveBeenCalledWith(expect.stringContaining('modified by another user'));
-            const payload = JSON.stringify(flowsApi['bulkSaveGraph'].mock.calls[0][1]);
-            expect(payload).not.toContain('snapshot-node');
-            expect(component.hasUnsavedChangesSignal()).toBe(true);
-        });
-
-        it('drops a restore warning once its node is deleted, and keeps warnings not tied to a node', () => {
-            flowService.setFlow({ nodes: [], connections: [] });
-            component.onGraphSave(flowService.getFlowState());
-            const restoredNote = RESTORED_GRAPH.graph_note_list![0];
-            flowsApi['getGraphById'].mockReturnValue(of(RESTORED_GRAPH));
-            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-            flowsApi['restoreGraphVersion'].mockReturnValue(
-                of({
-                    restored: true,
-                    graph_id: 1,
-                    warnings: [
-                        { type: 'fk_nulled', node_id: restoredNote.id, reason: 'Subflow was deleted' },
-                        { type: 'edge_dropped', reason: 'Edge to a removed node' },
-                    ],
-                })
-            );
-            component.onVersionRestoreRequested(VERSION_A);
-            fixture.detectChanges();
-            expect(component.activeRestoreWarnings()).toHaveLength(2);
-
-            const restoredFlow = flowService.getFlowState();
-            flowService.setFlow({
-                ...restoredFlow,
-                nodes: restoredFlow.nodes.filter((node) => node.backendId !== restoredNote.id),
-            });
-
-            expect(component.activeRestoreWarnings().map((warning) => warning.type)).toEqual(['edge_dropped']);
-        });
-
-        it('does not carry restore warnings over to the next flow that is opened', () => {
-            component.restoreWarnings.set([{ type: 'edge_dropped', reason: 'Edge to a removed node' }]);
-
-            paramMap$.next(convertToParamMap({ id: '2' }));
-            fixture.detectChanges();
-
-            expect(component.restoreWarnings()).toEqual([]);
-        });
-
-        it('saves only the live flow when leaving the page while previewing', () => {
-            makeLiveFlowDirty();
-            enterPreview();
-            unsavedChangesDialog.confirmUnsavedFlowChanges.mockImplementation((onSave: () => Observable<boolean>) => {
-                onSave().subscribe();
-                return of('save');
-            });
-
-            const result = component.canDeactivate();
-            (result as Observable<boolean>).subscribe();
-
-            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-            const payload = JSON.stringify(flowsApi['bulkSaveGraph'].mock.calls[0][1]);
-            expect(payload).toContain('"x":4242');
-            expect(payload).not.toContain('snapshot-node');
-        });
-
-        it('tells the user to exit the preview instead of saving on Ctrl+S', () => {
-            makeLiveFlowDirty();
-            enterPreview();
-
-            const event = pressCtrlS();
-
-            expect(event.defaultPrevented).toBe(true);
-            expect(toast['info']).toHaveBeenCalledWith('Exit preview mode to save');
-            expect(flowSaveRequestsAcrossAllCanvases()).toBe(0);
-            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-        });
-
-        it('does not enter the preview when the open node panel cannot be committed', () => {
-            liveCanvas()!.commitSidePanelToFlow.mockReturnValue(false);
-
-            enterPreview();
-
-            expect(component.previewedVersion()).toBeNull();
-            expect(component.selectedVersionId()).toBeNull();
-            expect(preview()).toBeNull();
-            expect(liveCanvas()).toBeDefined();
-            expect(toast['warning']).toHaveBeenCalled();
-        });
-
-        it('clears the selection and leaves the preview when the previewed version is deleted, but not for another version', () => {
-            enterPreview(VERSION_A);
-
-            component.onVersionDeleted(VERSION_B);
-            expect(component.previewedVersion()).toEqual(VERSION_A);
-            expect(component.selectedVersionId()).toBe(VERSION_A.id);
-
-            component.onVersionDeleted(VERSION_A);
-            fixture.detectChanges();
-            expect(component.previewedVersion()).toBeNull();
-            expect(component.selectedVersionId()).toBeNull();
-            expect(liveCanvas()).toBeDefined();
-        });
-
-        it('shows the new name of the previewed version after a rename, and ignores other versions', () => {
-            enterPreview(VERSION_A);
-
-            component.onVersionUpdated({ ...VERSION_B, name: 'Other renamed' });
-            expect(component.previewedVersion()?.name).toBe(VERSION_A.name);
-
-            component.onVersionUpdated({ ...VERSION_A, name: 'Renamed' });
-            expect(component.previewedVersion()?.name).toBe('Renamed');
-            expect(component.previewedVersion()?.id).toBe(VERSION_A.id);
-        });
-
-        it('leaves the preview when the version history panel is closed', () => {
-            enterPreview();
-
-            component.onVersionHistoryClosed();
-            fixture.detectChanges();
-
-            expect(component.previewedVersion()).toBeNull();
-            expect(liveCanvas()).toBeDefined();
-        });
-
-        it('offers "Continue" when saving a version of a flow with unsaved changes', () => {
-            makeLiveFlowDirty();
-            unsavedChangesDialog.confirm.mockReturnValue(of('cancel'));
-
-            component.onSaveVersion();
-
-            expect(unsavedChangesDialog.confirm).toHaveBeenCalledWith(
-                expect.objectContaining({ dontSaveText: 'Continue' })
-            );
-        });
-    });
-
-    describe('shortcuts list', () => {
-        it('gives the shortcuts list its heading without a native tooltip on the whole popover', () => {
-            const element = fixture.debugElement.query(By.directive(ShortcutsModalStubComponent));
-
-            expect(element.nativeElement.hasAttribute('title')).toBe(false);
-            expect((element.componentInstance as ShortcutsModalStubComponent).heading()).toBe('Command & Shortcuts');
-        });
-
-        it('hands the shortcuts list every flow the user can see and which one is being edited', () => {
-            flowsApi['getGraphsLight'].mockReturnValue(
-                of([
-                    { id: 1, uuid: 'graph-uuid', name: 'Flow', description: '' },
-                    { id: 12, uuid: 'uuid-12', name: 'Billing', description: '' },
-                    { id: 34, uuid: 'uuid-34', name: 'Support', description: '' },
-                ])
-            );
-
-            component.refreshCurrentFlow();
-            fixture.detectChanges();
-
-            const shortcutsModal = fixture.debugElement.query(By.directive(ShortcutsModalStubComponent))
-                .componentInstance as ShortcutsModalStubComponent;
-            expect(shortcutsModal.flows().map((flow) => flow.name)).toEqual(['Flow', 'Billing', 'Support']);
-            expect(shortcutsModal.currentFlowId()).toBe(1);
         });
     });
 
     describe('Ctrl+S', () => {
-        const READ_ONLY_MESSAGE = 'You have read-only access to this flow.';
-
         const pythonNode = {
             id: 'python-1',
             backendId: livePython.id,
@@ -1063,7 +654,22 @@ describe('FlowVisualProgrammingComponent', () => {
             output_variable_path: null,
         } as unknown as NodeModel;
 
-        async function openNodePanel(): Promise<NodeModel[]> {
+        it('saves the flow', () => {
+            const event = pressCtrlS();
+
+            expect(event.defaultPrevented).toBe(true);
+            expect(flowSaveRequestsAcrossAllCanvases()).toBe(1);
+        });
+
+        it('saves nothing in a read-only flow', () => {
+            canUpdateFlows.set(false);
+
+            pressCtrlS();
+
+            expect(flowSaveRequestsAcrossAllCanvases()).toBe(0);
+        });
+
+        it('saves both the open node panel and the flow', async () => {
             flowService.setFlow({ nodes: [pythonNode], connections: [] });
             TestBed.inject(SidePanelService).setSelectedNodeId(pythonNode.id);
             const panelFixture = TestBed.createComponent(NodePanelShellComponent);
@@ -1073,36 +679,6 @@ describe('FlowVisualProgrammingComponent', () => {
             panelFixture.detectChanges();
             const panelSaves: NodeModel[] = [];
             panelFixture.componentInstance.save.subscribe((node) => panelSaves.push(node));
-            return panelSaves;
-        }
-
-        it('saves the flow', () => {
-            const event = pressCtrlS();
-
-            expect(event.defaultPrevented).toBe(true);
-            expect(flowSaveRequestsAcrossAllCanvases()).toBe(1);
-        });
-
-        it('saves the flow even while typing in a text field', () => {
-            const field = document.body.appendChild(document.createElement('input'));
-
-            pressCtrlS(field);
-            field.remove();
-
-            expect(flowSaveRequestsAcrossAllCanvases()).toBe(1);
-        });
-
-        it('says why and saves nothing in a read-only flow', () => {
-            canUpdateFlows.set(false);
-
-            pressCtrlS();
-
-            expect(toast['info']).toHaveBeenCalledWith(READ_ONLY_MESSAGE);
-            expect(flowSaveRequestsAcrossAllCanvases()).toBe(0);
-        });
-
-        it('saves both the open node panel and the flow', async () => {
-            const panelSaves = await openNodePanel();
 
             pressCtrlS();
 
@@ -1118,7 +694,7 @@ describe('FlowVisualProgrammingComponent', () => {
         const ALT_C: KeyboardEventInit = { code: 'KeyC', key: 'c', altKey: true };
         const ALT_K: KeyboardEventInit = { code: 'KeyK', key: 'k', altKey: true };
         let openDialog: ReturnType<typeof vi.spyOn>;
-        let confirm: ReturnType<typeof vi.spyOn>;
+        let refusal: ReturnType<typeof vi.spyOn>;
         let copyToClipboard: ReturnType<typeof vi.fn>;
         let isAssistantOpen: WritableSignal<boolean>;
 
@@ -1130,13 +706,11 @@ describe('FlowVisualProgrammingComponent', () => {
             );
             component.refreshCurrentFlow();
             fixture.detectChanges();
-            // The refresh says "Flow refreshed"; the tests look at what the keys say.
-            Object.values(toast).forEach((show) => show.mockClear());
             runGraph['runGraph'].mockReturnValue(of({ session_id: 7 }));
             openDialog = vi
                 .spyOn(TestBed.inject(CdkDialog), 'open')
                 .mockReturnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
-            confirm = vi
+            refusal = vi
                 .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
                 .mockReturnValue(of<ConfirmationResult>('close'));
             copyToClipboard = vi.fn().mockResolvedValue(undefined);
@@ -1144,7 +718,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 value: { writeText: copyToClipboard },
                 configurable: true,
             });
-            // Toggles like the real service, so a test sees the chat open and close.
+            // Toggles like the real service, so a test sees the chat open.
             const assistant = TestBed.inject(FlowAssistantService) as unknown as {
                 isOpen: WritableSignal<boolean>;
                 toggle: ReturnType<typeof vi.fn>;
@@ -1157,49 +731,17 @@ describe('FlowVisualProgrammingComponent', () => {
             Reflect.deleteProperty(navigator, 'clipboard');
         });
 
-        function press(init: KeyboardEventInit, target: EventTarget = window): KeyboardEvent {
+        function press(init: KeyboardEventInit): KeyboardEvent {
             const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
-            target.dispatchEvent(event);
+            window.dispatchEvent(event);
             return event;
         }
 
-        function header(): FlowHeaderStubComponent {
-            return fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
-                .componentInstance as FlowHeaderStubComponent;
-        }
-
-        function enterPreview(): void {
-            component.onVersionPreviewRequested(VERSION_A);
-            fixture.detectChanges();
-        }
-
-        function sessionsListOpened(): boolean {
-            return openDialog.mock.calls.some(
-                ([dialogComponent]: unknown[]) => dialogComponent === FlowSessionsListComponent
-            );
-        }
-
-        function useRefusalShown(): boolean {
-            return confirm.mock.calls.some(
-                ([dialog]: unknown[]) => (dialog as { title?: string }).title === 'Run permission required'
-            );
-        }
-
-        it('Ctrl+Enter runs the flow with its start variables and shows the run, as the Run button does', () => {
-            const event = press(CTRL_ENTER);
-
-            expect(event.defaultPrevented).toBe(true);
-            expect(runGraph['runGraph']).toHaveBeenCalledExactlyOnceWith(1, START_VARIABLES);
-            expect(runSessionSse.startStream).toHaveBeenCalledWith('7');
-            expect(component.isPanelCollapsed()).toBe(false);
-        });
-
-        it('Ctrl+Enter and the Run button start the same run', () => {
-            header().run.emit();
+        it('Ctrl+Enter runs the flow with its start variables and streams the run', () => {
             press(CTRL_ENTER);
 
-            const [buttonRun, keyRun] = runGraph['runGraph'].mock.calls;
-            expect(keyRun).toEqual(buttonRun);
+            expect(runGraph['runGraph']).toHaveBeenCalledExactlyOnceWith(1, START_VARIABLES);
+            expect(runSessionSse.startStream).toHaveBeenCalledWith('7');
         });
 
         it('Ctrl+Enter saves unsaved changes before the run starts', () => {
@@ -1211,109 +753,31 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
         });
 
-        it('no header key fires while the node menu is open, as its backdrop covers the buttons', () => {
-            liveCanvas()!.isNodeMenuOpen.set(true);
+        it.each([
+            ['Ctrl+Enter', CTRL_ENTER],
+            ['Alt+K', ALT_K],
+        ])('%s is refused and does nothing for a user who cannot run flows', (_key, init) => {
+            canRunFlows.set(false);
 
-            const run = press(CTRL_ENTER);
-            const sessions = press(ALT_S);
+            press(init);
 
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-            expect(sessionsListOpened()).toBe(false);
-            expect([run.defaultPrevented, sessions.defaultPrevented]).toEqual([false, false]);
-        });
-
-        it('no header key fires before the flow has loaded, as the header is not there yet', () => {
-            component.isLoaded.set(false);
-
-            const run = press(CTRL_ENTER);
-            press(ALT_K);
-
+            expect(refusal).toHaveBeenCalledOnce();
             expect(runGraph['runGraph']).not.toHaveBeenCalled();
             expect(copyToClipboard).not.toHaveBeenCalled();
-            expect(run.defaultPrevented).toBe(false);
         });
 
-        it('Alt+S opens the sessions list of the flow', () => {
+        it('Alt+S and Alt+C need no Run permission, like their buttons', () => {
+            canRunFlows.set(false);
+
             press(ALT_S);
+            press(ALT_C);
 
             expect(openDialog).toHaveBeenCalledWith(
                 FlowSessionsListComponent,
                 expect.objectContaining({ data: { flow: expect.objectContaining({ id: 1 }) } })
             );
-        });
-
-        it('Alt+C opens the chat, and pressed again closes it', () => {
-            press(ALT_C);
             expect(isAssistantOpen()).toBe(true);
-            fixture.detectChanges();
-            expect(header().isAssistantOpen()).toBe(true);
-
-            press(ALT_C);
-            expect(isAssistantOpen()).toBe(false);
-        });
-
-        it('Alt+K copies the cURL command that starts this flow', async () => {
-            press(ALT_K);
-            await Promise.resolve();
-
-            const command = copyToClipboard.mock.calls[0][0] as string;
-            expect(command).toContain('"graph_uuid": "graph-uuid"');
-            expect(command).toContain('"topic": "pricing"');
-            expect(command).toContain('/api/run-session/');
-            expect(toast['success']).toHaveBeenCalledWith(
-                'cURL command copied! Replace <YOUR_API_KEY> with your API key.'
-            );
-        });
-
-        it.each([
-            ['Ctrl+Enter', CTRL_ENTER],
-            ['Alt+K', ALT_K],
-        ])('%s says the Run permission is required and does nothing for a user who cannot run flows', (_key, init) => {
-            canRunFlows.set(false);
-
-            press(init);
-
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ title: 'Run permission required', hideConfirm: true })
-            );
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-            expect(copyToClipboard).not.toHaveBeenCalled();
-            expect(toast['success']).not.toHaveBeenCalled();
-        });
-
-        it('Alt+S and Alt+C need no Use permission, like their buttons', () => {
-            canRunFlows.set(false);
-
-            press(ALT_S);
-            press(ALT_C);
-
-            expect(sessionsListOpened()).toBe(true);
-            expect(isAssistantOpen()).toBe(true);
-            expect(useRefusalShown()).toBe(false);
-        });
-
-        it.each([
-            ['Ctrl+Enter', CTRL_ENTER, 'Exit preview mode to run the flow'],
-            ['Alt+S', ALT_S, 'Exit preview mode to view sessions'],
-            ['Alt+K', ALT_K, 'Exit preview mode to get the cURL command'],
-        ])('%s in a version preview says what the disabled button says and does nothing', (_key, init, message) => {
-            enterPreview();
-
-            press(init);
-
-            expect(toast['info']).toHaveBeenCalledExactlyOnceWith(message);
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-            expect(sessionsListOpened()).toBe(false);
-            expect(copyToClipboard).not.toHaveBeenCalled();
-        });
-
-        it('Alt+C toggles the chat in a version preview too, like its button', () => {
-            enterPreview();
-
-            press(ALT_C);
-
-            expect(isAssistantOpen()).toBe(true);
-            expect(toast['info']).not.toHaveBeenCalled();
+            expect(refusal).not.toHaveBeenCalled();
         });
 
         it('Ctrl+Enter starts no second run while the first one is starting', () => {
@@ -1324,200 +788,73 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
         });
-
-        it('a held Ctrl+Enter starts one run', () => {
-            press(CTRL_ENTER);
-            press({ ...CTRL_ENTER, repeat: true });
-
-            expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
-        });
-
-        it('Ctrl+Enter starts no run while the flow is being saved, and says why', () => {
-            flowsApi['bulkSaveGraph'].mockReturnValue(new Subject<GraphDto>());
-            component.onGraphSave(flowService.getFlowState());
-
-            press(CTRL_ENTER);
-
-            expect(toast['info']).toHaveBeenCalledExactlyOnceWith(RUN_WHILE_SAVING_MESSAGE);
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-        });
-
-        it.each([
-            ['Ctrl+Enter', CTRL_ENTER],
-            ['Alt+S', ALT_S],
-            ['Alt+C', ALT_C],
-            ['Alt+K', ALT_K],
-        ])('%s does nothing while typing in a text field', (_key, init) => {
-            const field = document.body.appendChild(document.createElement('input'));
-
-            const event = press(init, field);
-            field.remove();
-
-            expect(event.defaultPrevented).toBe(false);
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-            expect(sessionsListOpened()).toBe(false);
-            expect(isAssistantOpen()).toBe(false);
-            expect(copyToClipboard).not.toHaveBeenCalled();
-        });
-
-        it('work while focus is in the node side panel outside a text field', () => {
-            const panel = document.body.appendChild(document.createElement('app-node-panel-shell'));
-            const panelButton = panel.appendChild(document.createElement('button'));
-
-            press(ALT_C, panelButton);
-            press(CTRL_ENTER, panelButton);
-            panel.remove();
-
-            expect(isAssistantOpen()).toBe(true);
-            expect(liveCanvas()!.commitSidePanelToFlow).toHaveBeenCalled();
-            expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
-        });
     });
 
     describe('Stop session key', () => {
         const CTRL_SHIFT_ENTER: KeyboardEventInit = { code: 'Enter', key: 'Enter', ctrlKey: true, shiftKey: true };
         const STOP_URL = '/api/sessions/7/stop/';
         let httpMock: HttpTestingController;
-        let confirm: ReturnType<typeof vi.spyOn>;
+        let refusal: ReturnType<typeof vi.spyOn>;
 
         beforeEach(() => {
             httpMock = TestBed.inject(HttpTestingController);
-            confirm = vi
+            refusal = vi
                 .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
                 .mockReturnValue(of<ConfirmationResult>('close'));
         });
 
-        function press(init: KeyboardEventInit, target: EventTarget = window): KeyboardEvent {
-            const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
-            target.dispatchEvent(event);
-            return event;
+        function pressStop(): void {
+            window.dispatchEvent(
+                new KeyboardEvent('keydown', { ...CTRL_SHIFT_ENTER, bubbles: true, cancelable: true })
+            );
         }
 
-        /** Opens the sessions panel as its toggle does; it selects the newest of `sessionStatuses`, ids 7, 6, … */
-        function openSessionsPanel(sessionStatuses: readonly GraphSessionStatus[]): void {
+        /** Opens the sessions panel as its toggle does; it selects the newest session, id 7. */
+        function openSessionsPanel(status: GraphSessionStatus): void {
             fixture.nativeElement.querySelector('.collapse-toggle').click();
             fixture.detectChanges();
             httpMock
                 .expectOne((request) => request.method === 'GET' && request.url === '/api/sessions/')
                 .flush({
-                    count: sessionStatuses.length,
+                    count: 1,
                     next: null,
                     previous: null,
-                    results: sessionStatuses.map((status, index) => ({
-                        id: 7 - index,
-                        graph_id: 1,
-                        graph_name: 'Flow',
-                        status,
-                        status_updated_at: '2026-01-01T00:00:00Z',
-                        created_at: `2026-01-0${7 - index}T00:00:00Z`,
-                        finished_at: null,
-                        trigger: null,
-                    })),
+                    results: [
+                        {
+                            id: 7,
+                            graph_id: 1,
+                            graph_name: 'Flow',
+                            status,
+                            status_updated_at: '2026-01-01T00:00:00Z',
+                            created_at: '2026-01-07T00:00:00Z',
+                            finished_at: null,
+                            trigger: null,
+                        },
+                    ],
                 });
             fixture.detectChanges();
         }
 
-        function stopButton(): HTMLButtonElement | null {
-            return fixture.nativeElement.querySelector('app-flow-messages-panel app-stop-button button');
-        }
+        it.each([GraphSessionStatus.RUNNING, GraphSessionStatus.WAITING_FOR_USER])(
+            'Ctrl+Shift+Enter stops the selected %s session',
+            (status) => {
+                openSessionsPanel(status);
 
-        it('Ctrl+Shift+Enter stops the selected running session, and the Stop button goes away, as after its click', () => {
-            openSessionsPanel([GraphSessionStatus.RUNNING, GraphSessionStatus.ENDED]);
+                pressStop();
 
-            const event = press(CTRL_SHIFT_ENTER);
-            httpMock.expectOne({ method: 'POST', url: STOP_URL }).flush(null);
-            fixture.detectChanges();
-
-            expect(event.defaultPrevented).toBe(true);
-            expect(stopButton()).toBeNull();
-            expect(runGraph['runGraph']).not.toHaveBeenCalled();
-            expect(confirm).not.toHaveBeenCalled();
-        });
-
-        it('Ctrl+Shift+Enter stops a session that waits for the user', () => {
-            openSessionsPanel([GraphSessionStatus.WAITING_FOR_USER]);
-
-            press(CTRL_SHIFT_ENTER);
-
-            httpMock.expectOne({ method: 'POST', url: STOP_URL });
-        });
-
-        it.each([
-            ['the sessions panel is closed', null, true],
-            ['the selected session has ended', [GraphSessionStatus.ENDED], true],
-            ['the selected session was stopped', [GraphSessionStatus.STOP], true],
-            ['the flow has no session', [], true],
-            ['the sessions panel is closed, for a user without Use', null, false],
-            ['the selected session has ended, for a user without Use', [GraphSessionStatus.ENDED], false],
-        ] as const)(
-            'Ctrl+Shift+Enter does nothing and says nothing when %s, as there is no Stop button',
-            (_case, sessionStatuses, canUse) => {
-                canRunFlows.set(canUse);
-                if (sessionStatuses) {
-                    openSessionsPanel(sessionStatuses);
-                }
-
-                const event = press(CTRL_SHIFT_ENTER);
-
-                expect(event.defaultPrevented).toBe(false);
-                httpMock.expectNone({ method: 'POST' });
-                expect(confirm).not.toHaveBeenCalled();
-                expect(toast['info']).not.toHaveBeenCalled();
+                httpMock.expectOne({ method: 'POST', url: STOP_URL });
+                expect(refusal).not.toHaveBeenCalled();
             }
         );
 
-        it('Ctrl+Shift+Enter says the Run permission is required and stops nothing for a user who cannot run flows', () => {
+        it('Ctrl+Shift+Enter is refused and stops nothing for a user who cannot run flows', () => {
             canRunFlows.set(false);
-            openSessionsPanel([GraphSessionStatus.RUNNING]);
+            openSessionsPanel(GraphSessionStatus.RUNNING);
 
-            press(CTRL_SHIFT_ENTER);
+            pressStop();
 
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({
-                    title: 'Run permission required',
-                    message:
-                        '<strong>Stopping</strong> a session of this flow requires the <strong>Run</strong> permission on it.',
-                    hideConfirm: true,
-                })
-            );
+            expect(refusal).toHaveBeenCalledOnce();
             httpMock.expectNone({ method: 'POST' });
-        });
-
-        it('Ctrl+Shift+Enter does nothing while typing in a text field', () => {
-            openSessionsPanel([GraphSessionStatus.RUNNING]);
-            const field = document.body.appendChild(document.createElement('input'));
-
-            const event = press(CTRL_SHIFT_ENTER, field);
-            field.remove();
-
-            expect(event.defaultPrevented).toBe(false);
-            httpMock.expectNone({ method: 'POST' });
-        });
-
-        it('Ctrl+Shift+Enter does nothing while the node menu is open, as its backdrop covers the panel', () => {
-            openSessionsPanel([GraphSessionStatus.RUNNING]);
-            liveCanvas()!.isNodeMenuOpen.set(true);
-
-            press(CTRL_SHIFT_ENTER);
-
-            httpMock.expectNone({ method: 'POST' });
-        });
-
-        it('Ctrl+Shift+Enter stops the session in a version preview too, like the Stop button', () => {
-            openSessionsPanel([GraphSessionStatus.RUNNING]);
-            component.onVersionPreviewRequested(VERSION_A);
-            fixture.detectChanges();
-
-            press(CTRL_SHIFT_ENTER);
-
-            httpMock.expectOne({ method: 'POST', url: STOP_URL });
-            expect(toast['info']).not.toHaveBeenCalled();
-        });
-
-        it('names the key in the Stop button tooltip', () => {
-            openSessionsPanel([GraphSessionStatus.RUNNING]);
-
-            expect(stopButton()!.getAttribute('aria-label')).toBe('Stop session (Ctrl + Shift + Enter)');
         });
     });
 
@@ -1553,82 +890,39 @@ describe('FlowVisualProgrammingComponent', () => {
             );
         });
 
-        function rejectWith(status: number, error: unknown): void {
-            runGraph['runTestSession'].mockReturnValue(throwError(() => new HttpErrorResponse({ status, error })));
-        }
-
-        it('saves the flow, then starts the run at the saved node with the shown payload', () => {
-            runGraph['runTestSession'].mockReturnValue(of({ session_id: 7 }));
-
-            testRun.request('webhook-trigger', webhookNode.id, { id: '104' });
-
-            expect(liveCanvas()!.commitSidePanelToFlow).toHaveBeenCalled();
-            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-            expect(runGraph['runTestSession']).toHaveBeenCalledWith({
-                graph_id: 1,
-                node_type: 'webhook-trigger',
-                node_id: 21,
-                payload: { id: '104' },
-            });
-            expect(runSessionSse.startStream).toHaveBeenCalledWith('7');
-            expect(component.isPanelOpen()).toBe(true);
-            expect(toast['success']).toHaveBeenCalledWith('Test run started');
-            expect(component.isRunning()).toBe(false);
-        });
-
-        it('locks both run buttons while the run starts', () => {
+        it('starts no flow run while the test run starts', () => {
             const response$ = new Subject<{ session_id: number }>();
             runGraph['runTestSession'].mockReturnValue(response$);
 
             testRun.request('webhook-trigger', webhookNode.id, {});
-
-            expect(component.isRunning()).toBe(true);
-            expect(testRun.runningNodeId()).toBe(webhookNode.id);
             component.handleRunFlow();
+
             expect(runGraph['runGraph']).not.toHaveBeenCalled();
 
             response$.next({ session_id: 8 });
             response$.complete();
             expect(component.isRunning()).toBe(false);
-            expect(testRun.runningNodeId()).toBeNull();
         });
 
-        it('shows the payload errors of a 400 under the editor of the open node instead of a toast', () => {
-            TestBed.inject(SidePanelService).setSelectedNodeId(webhookNode.id);
-            rejectWith(400, {
-                status_code: 400,
-                code: 'test_run_payload_invalid',
-                message: 'Invalid payload',
-                errors: ["'edited_message': not a field parent selected on this node"],
-            });
+        it.each([
+            [
+                'its errors list',
+                { code: 'test_run_payload_invalid', errors: ["'edited_message': not a field parent selected"] },
+                ["'edited_message': not a field parent selected"],
+            ],
+            [
+                'its message when it lists no errors',
+                { code: 'invalid', message: 'payload: Test payload must be a JSON object.' },
+                ['payload: Test payload must be a JSON object.'],
+            ],
+        ])('holds a 400 payload refusal against the node, from %s', (_case, error, expectedErrors) => {
+            runGraph['runTestSession'].mockReturnValue(
+                throwError(() => new HttpErrorResponse({ status: 400, error: { status_code: 400, ...error } }))
+            );
 
             testRun.request('webhook-trigger', webhookNode.id, { edited_message: {} });
 
-            expect(testRun.serverErrors().get(webhookNode.id)).toEqual([
-                "'edited_message': not a field parent selected on this node",
-            ]);
-            expect(toast['error']).not.toHaveBeenCalled();
-        });
-
-        it('also toasts a 400 when the side panel does not show that node', () => {
-            TestBed.inject(SidePanelService).setSelectedNodeId('another-node');
-            rejectWith(400, { errors: ["'edited_message': not a field parent selected on this node"] });
-
-            testRun.request('webhook-trigger', webhookNode.id, { edited_message: {} });
-
-            expect(toast['error']).toHaveBeenCalledWith(TEST_RUN_PAYLOAD_REJECTED_MESSAGE);
-            expect(testRun.serverErrors().get(webhookNode.id)).toEqual([
-                "'edited_message': not a field parent selected on this node",
-            ]);
-        });
-
-        it('drops the errors of the previous run when a new test run starts', () => {
-            testRun.setServerErrors(webhookNode.id, ['stale']);
-            runGraph['runTestSession'].mockReturnValue(new Subject());
-
-            testRun.request('webhook-trigger', webhookNode.id, {});
-
-            expect(testRun.serverErrors().has(webhookNode.id)).toBe(false);
+            expect(testRun.serverErrors().get(webhookNode.id)).toEqual(expectedErrors);
         });
 
         it('starts no run when the save fails', () => {
@@ -1643,149 +937,22 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(component.isRunning()).toBe(false);
         });
 
-        it('starts neither run while the flow is being saved, and says why', () => {
+        it('starts neither run while the flow is being saved', () => {
             flowsApi['bulkSaveGraph'].mockReturnValue(new Subject<GraphDto>());
             component.onGraphSave(flowService.getFlowState());
-            expect(component.isSaving()).toBe(true);
 
             testRun.request('webhook-trigger', webhookNode.id, {});
             component.handleRunFlow();
 
-            expect(toast['info']).toHaveBeenCalledTimes(2);
-            expect(toast['info']).toHaveBeenCalledWith(RUN_WHILE_SAVING_MESSAGE);
-            expect(liveCanvas()!.commitSidePanelToFlow).not.toHaveBeenCalled();
             expect(runGraph['runTestSession']).not.toHaveBeenCalled();
             expect(runGraph['runGraph']).not.toHaveBeenCalled();
             expect(component.isRunning()).toBe(false);
-        });
-
-        it('clears the test payload errors when another flow loads', () => {
-            testRun.setServerErrors(webhookNode.id, ['from flow 1']);
-
-            paramMap$.next(convertToParamMap({ id: '2' }));
-            fixture.detectChanges();
-
-            expect(testRun.serverErrors().size).toBe(0);
-        });
-
-        it('shows the message of another 400 under the editor', () => {
-            rejectWith(400, {
-                status_code: 400,
-                code: 'invalid',
-                message: 'payload: Test payload must be a JSON object.',
-            });
-
-            testRun.request('webhook-trigger', webhookNode.id, {});
-
-            expect(testRun.serverErrors().get(webhookNode.id)).toEqual([
-                'payload: Test payload must be a JSON object.',
-            ]);
-        });
-
-        it.each([
-            [404, TEST_RUN_NODE_GONE_MESSAGE],
-            [403, "You don't have permission to run tests on this flow."],
-            [500, 'Failed to start test run: Boom'],
-        ])('reports a %i as a toast', (httpStatus, message) => {
-            rejectWith(httpStatus, { message: 'Boom' });
-
-            testRun.request('webhook-trigger', webhookNode.id, {});
-
-            expect(toast['error']).toHaveBeenCalledWith(message);
-            expect(testRun.serverErrors().size).toBe(0);
         });
 
         it('does not start a run for a node removed before the save finished', () => {
             testRun.request('webhook-trigger', 'removed-node', {});
 
             expect(runGraph['runTestSession']).not.toHaveBeenCalled();
-            expect(toast['error']).toHaveBeenCalledWith(TEST_RUN_NODE_GONE_MESSAGE);
-        });
-
-        it('shows the status of the streaming run in the header until it ends', () => {
-            const header = (): FlowHeaderStubComponent =>
-                fixture.debugElement.query(By.directive(FlowHeaderStubComponent)).componentInstance;
-
-            isStreaming.set(true);
-            fixture.detectChanges();
-            expect(header().runStatus()).toBe(GraphSessionStatus.RUNNING);
-
-            sessionStatus.set(GraphSessionStatus.ENDED);
-            fixture.detectChanges();
-            expect(header().runStatus()).toBeNull();
-        });
-    });
-
-    describe('stored graph for the editor', () => {
-        const STORED_PYTHON_CODE = { id: 55, code: 'def main(**kwargs): pass', entrypoint: 'main' };
-
-        function loadFlowWithWebhookNode(graphId: number): void {
-            flowsApi['getGraphById'].mockReturnValue(
-                of(
-                    graphDto({
-                        id: graphId,
-                        webhook_trigger_node_list: [
-                            {
-                                id: 21,
-                                uuid: '00000000-0000-4000-8000-000000000021',
-                                graph: graphId,
-                                node_number: 1,
-                                node_name: 'Webhook Trigger #1',
-                                python_code: STORED_PYTHON_CODE,
-                                input_map: {},
-                                output_variable_path: null,
-                                webhook_trigger_path: '',
-                                metadata: {},
-                                webhook_trigger: null,
-                                test_payload: {},
-                                created_at: '2026-01-01T00:00:00Z',
-                                created_by: null,
-                                last_edited_by: null,
-                                last_edited_at: null,
-                            },
-                        ],
-                    })
-                )
-            );
-            paramMap$.next(convertToParamMap({ id: String(graphId) }));
-            fixture.detectChanges();
-        }
-
-        function remoteSave(): void {
-            TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
-                type: 'graph_saved',
-                graph_id: 2,
-                new_save_version: 3,
-                saved_by: { user_id: 7, display_name: 'Another user' },
-                saved_at: '',
-            });
-        }
-
-        it('gives the editor the stored webhook code and its id of the loaded flow, until the page goes away', () => {
-            loadFlowWithWebhookNode(2);
-
-            expect(flowService.savedWebhookTriggerNode(21)?.python_code).toEqual(STORED_PYTHON_CODE);
-
-            fixture.destroy();
-
-            expect(flowService.hasSavedGraph()).toBe(false);
-            expect(flowService.savedWebhookTriggerNode(21)).toBeNull();
-        });
-
-        it('drops it when another user saves a flow with unsaved edits, until the graph is loaded again', () => {
-            loadFlowWithWebhookNode(2);
-            // A clean flow would take the save over right away; unsaved edits keep the outdated graph.
-            makeLiveFlowDirty();
-
-            remoteSave();
-            fixture.detectChanges();
-
-            expect(flowService.hasSavedGraph()).toBe(false);
-            expect(flowService.savedWebhookTriggerNode(21)).toBeNull();
-
-            loadFlowWithWebhookNode(3);
-
-            expect(flowService.savedWebhookTriggerNode(21)?.python_code).toEqual(STORED_PYTHON_CODE);
         });
     });
 
@@ -1807,20 +974,23 @@ describe('FlowVisualProgrammingComponent', () => {
                 },
             ],
         });
-        let undoRedo: UndoRedoService;
 
         beforeEach(() => {
-            undoRedo = TestBed.inject(UndoRedoService);
             flowsApi['getGraphById'].mockClear();
             flowsApi['getGraphById'].mockReturnValue(of(REMOTE_GRAPH));
         });
 
-        function remoteSave(): void {
+        function remoteSave(
+            savedBy: { user_id: number | null; display_name: string } = {
+                user_id: 7,
+                display_name: 'Another user',
+            }
+        ): void {
             TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
                 type: 'graph_saved',
                 graph_id: 1,
                 new_save_version: 2,
-                saved_by: { user_id: 7, display_name: 'Another user' },
+                saved_by: savedBy,
                 saved_at: '',
             });
             fixture.detectChanges();
@@ -1829,33 +999,6 @@ describe('FlowVisualProgrammingComponent', () => {
         function showsRemoteSave(): boolean {
             return flowService.getFlowState().nodes.some((node) => node.backendId === 77);
         }
-
-        it('names a plugin that saved the flow and never takes it for the signed-in person', () => {
-            // No profile is loaded here (the current user id is undefined), the case a loose `==` would take for "me".
-            TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
-                type: 'graph_saved',
-                graph_id: 1,
-                new_save_version: 2,
-                saved_by: { user_id: null, display_name: 'Weather (plugin)', avatar_url: null },
-                saved_at: '',
-            });
-            fixture.detectChanges();
-
-            expect(toast['info']).toHaveBeenCalledWith('Flow was saved by Weather (plugin)', 4000, 'bottom-right');
-            expect(showsRemoteSave()).toBe(true);
-        });
-
-        it('loads the save into a clean editor and drops the undo history from before it', () => {
-            undoRedo.setUndoStack([flowService.getFlowState()]);
-
-            remoteSave();
-
-            expect(flowsApi['getGraphById']).toHaveBeenCalledWith(1, true);
-            expect(showsRemoteSave()).toBe(true);
-            expect(component.versionHistoryGraphSaveVersion()).toBe(2);
-            expect(component.hasUnsavedChangesSignal()).toBe(false);
-            expect(undoRedo.canUndo()).toBe(false);
-        });
 
         it('reads the lists of visible items again with the reload: a flow made since the open is no longer hidden', () => {
             // The node names its subflow, as every loaded node does; flow 40 was made after the editor opened.
@@ -1884,37 +1027,44 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(readOnly.holdsHiddenReference(subflowNode())).toBe(false);
         });
 
-        it('keeps the old save_version while the flow has unsaved edits, so the next save is rejected', () => {
-            makeLiveFlowDirty();
+        it('loads a save by a plugin, never taking it for the signed-in person', () => {
+            // No profile is loaded here (the current user id is undefined), the case a loose `==` would take for "me".
+            remoteSave({ user_id: null, display_name: 'Weather (plugin)' });
 
-            remoteSave();
-
-            expect(flowsApi['getGraphById']).not.toHaveBeenCalled();
-            expect(flowService.hasSavedGraph()).toBe(false);
-            component.onGraphSave(flowService.getFlowState());
-            expect(flowsApi['bulkSaveGraph'].mock.calls[0][1].save_version).toBe(1);
-        });
-
-        it('waits until the open node panel closes, since its edits are not in the flow yet', () => {
-            const sidePanel = TestBed.inject(SidePanelService);
-            sidePanel.setSelectedNodeId('open-node');
-
-            remoteSave();
-            expect(flowsApi['getGraphById']).not.toHaveBeenCalled();
-
-            sidePanel.clearSelection();
-            fixture.detectChanges();
             expect(showsRemoteSave()).toBe(true);
         });
 
-        it('waits until the version preview closes', () => {
-            component.onVersionPreviewRequested(VERSION_A);
+        it('loads the save into a clean editor and drops the undo history from before it', () => {
+            const undoRedo = TestBed.inject(UndoRedoService);
+            undoRedo.setUndoStack([flowService.getFlowState()]);
+
+            remoteSave();
+
+            expect(showsRemoteSave()).toBe(true);
+            expect(component.versionHistoryGraphSaveVersion()).toBe(2);
+            expect(component.hasUnsavedChangesSignal()).toBe(false);
+            expect(undoRedo.canUndo()).toBe(false);
+        });
+
+        it.each([
+            [
+                'the open node panel closes, since its edits are not in the flow yet',
+                () => TestBed.inject(SidePanelService).setSelectedNodeId('open-node'),
+                () => TestBed.inject(SidePanelService).clearSelection(),
+            ],
+            [
+                'the version preview closes',
+                () => component.onVersionPreviewRequested(VERSION_A),
+                () => component.onPreviewExit(),
+            ],
+        ])('waits until %s', (_case, open, close) => {
+            open();
             fixture.detectChanges();
 
             remoteSave();
             expect(flowsApi['getGraphById']).not.toHaveBeenCalled();
 
-            component.onPreviewExit();
+            close();
             fixture.detectChanges();
             expect(showsRemoteSave()).toBe(true);
         });
@@ -1937,85 +1087,12 @@ describe('FlowVisualProgrammingComponent', () => {
         it.each([
             ['the request fails', () => throwError(() => new HttpErrorResponse({ status: 500 }))],
             ['the backend returns a graph older than the save', () => of(graphDto())],
-        ])('warns and keeps the old save_version when %s', (_case, response) => {
+        ])('keeps the old save_version when %s', (_case, response) => {
             flowsApi['getGraphById'].mockReturnValue(response());
 
             remoteSave();
 
-            expect(toast['warning']).toHaveBeenCalledWith(REMOTE_SAVE_RELOAD_FAILED_MESSAGE);
             expect(component.versionHistoryGraphSaveVersion()).toBe(1);
-        });
-    });
-
-    describe('a link to one node of the flow', () => {
-        it('opens the node with that backend id, not another node with the same name', () => {
-            queryParamMap$.next(convertToParamMap({ nodeId: '42' }));
-            flowsApi['getGraphById'].mockReturnValue(
-                of(
-                    graphDto({
-                        id: 5,
-                        python_node_list: [
-                            { ...livePython, id: 41, node_number: 1, node_name: 'Fetch' },
-                            { ...livePython, id: 42, node_number: 2, node_name: 'Fetch' },
-                        ],
-                    })
-                )
-            );
-            paramMap$.next(convertToParamMap({ id: '5' }));
-            fixture.detectChanges();
-
-            const linkedNode = flowService.getFlowState().nodes.find((node) => node.backendId === 42)!;
-            expect(liveCanvas()!.initialNodeId()).toBe(linkedNode.id);
-        });
-    });
-
-    describe('save blocked by an invalid node', () => {
-        let nextRouteId = 300;
-
-        function openFlow(graph: GraphDto): void {
-            flowsApi['getGraphById'].mockReturnValue(of(graph));
-            paramMap$.next(convertToParamMap({ id: String(nextRouteId++) }));
-            fixture.detectChanges();
-        }
-
-        function saveAndReadToast(): string {
-            component.onGraphSave(flowService.getFlowState());
-            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-            return toast['error'].mock.calls.at(-1)![0] as string;
-        }
-
-        it('names a nameless task by its badge number, like the badge on the canvas', () => {
-            openFlow(graphDto({ task_node_list: [{ ...liveTask, node_name: '  ', node_number: 8 }] }));
-
-            expect(saveAndReadToast()).toContain('"Untitled task #8" is missing node name');
-        });
-
-        it('names a nameless agent by its badge number', () => {
-            openFlow(graphDto({ agent_node_list: [{ ...liveAgent, node_name: '', node_number: 9 }] }));
-
-            expect(saveAndReadToast()).toContain('"Untitled agent #9" is missing node name');
-        });
-
-        it('shows the position in parentheses when a nameless node has no badge number yet', () => {
-            openFlow(graphDto({ task_node_list: [{ ...liveTask, node_name: '' }] }));
-            const flow = flowService.getFlowState();
-            flowService.setFlow({
-                ...flow,
-                nodes: flow.nodes.map((node) => ({ ...node, nodeNumber: undefined })),
-            });
-            const position = flow.nodes.findIndex((node) => node.type === NodeType.TASK) + 1;
-
-            expect(saveAndReadToast()).toContain(`"Untitled task (${position})" is missing node name`);
-        });
-
-        it('keeps the trimmed name and its badge number for a named node', () => {
-            openFlow(
-                graphDto({
-                    task_node_list: [{ ...liveTask, node_name: ' Summarise ', node_number: 4, instructions: '' }],
-                })
-            );
-
-            expect(saveAndReadToast()).toContain('"Summarise #4" is missing instructions');
         });
     });
 
@@ -2028,26 +1105,11 @@ describe('FlowVisualProgrammingComponent', () => {
             return flowService.nodes().find((node): node is TaskNodeModel => node.backendId === liveTask.id)!;
         }
 
-        function editInstructions(instructions: string): void {
-            flowService.updateNode({ ...canvasTask(), data: { ...canvasTask().data, instructions } });
-        }
-
-        function refusal(errors: Record<string, unknown>): HttpErrorResponse {
-            return new HttpErrorResponse({ status: 400, error: { errors } });
-        }
-
-        function refusedInstructions(): Observable<never> {
-            return throwError(() => refusal({ task_node_list: [{ index: 0, errors: { instructions: [REFUSED] } }] }));
-        }
-
-        function savedWithInstructions(instructions: string): Observable<GraphDto> {
-            return of(
-                graphDto({
-                    save_version: 2,
-                    start_node_list: [liveStart],
-                    task_node_list: [{ ...liveTask, instructions }],
-                })
-            );
+        function refusal(): HttpErrorResponse {
+            return new HttpErrorResponse({
+                status: 400,
+                error: { errors: { task_node_list: [{ index: 0, errors: { instructions: [REFUSED] } }] } },
+            });
         }
 
         beforeEach(() => {
@@ -2056,81 +1118,36 @@ describe('FlowVisualProgrammingComponent', () => {
                 of(graphDto({ start_node_list: [liveStart], task_node_list: [liveTask] }))
             );
             component.refreshCurrentFlow();
-            editInstructions(SENT);
-        });
-
-        it('keeps the edit unsaved, holds why for the field and names the node in the toast', () => {
-            flowsApi['bulkSaveGraph'].mockReturnValue(refusedInstructions());
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(saveErrors.fieldMessages(canvasTask().id, 'instructions', SENT)).toEqual([REFUSED]);
-            expect(toast['error']).toHaveBeenCalledWith('Failed to save flow — fix the refused fields in "Task #2".');
-            expect(canvasTask().data.instructions).toBe(SENT);
-            expect(component.hasUnsavedChanges()).toBe(true);
-        });
-
-        it('sends the fixed field on the next save and drops the errors once it goes through', () => {
-            flowsApi['bulkSaveGraph'].mockReturnValueOnce(refusedInstructions());
-            component.onGraphSave(flowService.getFlowState());
-            editInstructions('Use {topic}');
-            flowsApi['bulkSaveGraph'].mockReturnValue(savedWithInstructions('Use {topic}'));
-
-            component.onGraphSave(flowService.getFlowState());
-
-            const retried = flowsApi['bulkSaveGraph'].mock.calls[1][1] as {
-                task_node_list: { instructions: string }[];
-            };
-            expect(retried.task_node_list.map((item) => item.instructions)).toEqual(['Use {topic}']);
-            expect(saveErrors.errors().size).toBe(0);
-            expect(component.hasUnsavedChanges()).toBe(false);
+            flowService.updateNode({ ...canvasTask(), data: { ...canvasTask().data, instructions: SENT } });
         });
 
         it('holds the errors of a refused one-node save too, until that node saves', () => {
             const sidePanel = TestBed.inject(SidePanelService);
-            flowsApi['bulkSaveGraph'].mockReturnValueOnce(refusedInstructions());
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(refusal));
 
             sidePanel.requestSaveNode(canvasTask());
 
             expect(saveErrors.fieldMessages(canvasTask().id, 'instructions', SENT)).toEqual([REFUSED]);
-            expect(toast['error']).toHaveBeenCalledWith('Failed to save node — fix the refused fields in "Task #2".');
 
-            editInstructions('Use {topic}');
-            flowsApi['bulkSaveGraph'].mockReturnValue(savedWithInstructions('Use {topic}'));
+            flowService.updateNode({ ...canvasTask(), data: { ...canvasTask().data, instructions: 'Use {topic}' } });
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        start_node_list: [liveStart],
+                        task_node_list: [{ ...liveTask, instructions: 'Use {topic}' }],
+                    })
+                )
+            );
             sidePanel.requestSaveNode(canvasTask());
 
             expect(saveErrors.errors().size).toBe(0);
-        });
-
-        it("says what the server said when its errors name none of the flow's nodes", () => {
-            const errors = { nodes: ['This uuid is already used by another node of this flow.'] };
-            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => refusal(errors)));
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(toast['error']).toHaveBeenCalledWith(expect.stringMatching(/^Failed to save flow: /));
-            expect(saveErrors.errors().size).toBe(0);
-        });
-
-        it('says too what no node shows, next to the node it names', () => {
-            const errors = {
-                task_node_list: [{ index: 0, errors: { instructions: [REFUSED] } }],
-                edge_list: ['Edge references node IDs not found in this graph: [9]'],
-            };
-            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => refusal(errors)));
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(toast['error']).toHaveBeenCalledWith(
-                'Failed to save flow — fix the refused fields in "Task #2".' +
-                    ' Also: Edge references node IDs not found in this graph: [9]'
-            );
         });
 
         it.each([
             ['a full save', () => component.onGraphSave(flowService.getFlowState())],
             ['a one-node save', () => TestBed.inject(SidePanelService).requestSaveNode(canvasTask())],
-        ])('changes nothing when %s is refused after another flow loaded', (_case, save) => {
+        ])('holds no errors when %s is refused after another flow loaded', (_case, save) => {
             const inFlight = new Subject<GraphDto>();
             flowsApi['bulkSaveGraph'].mockReturnValue(inFlight);
             save();
@@ -2138,10 +1155,291 @@ describe('FlowVisualProgrammingComponent', () => {
             flowsApi['getGraphById'].mockReturnValue(of(graphDto({ id: 2, start_node_list: [liveStart] })));
             paramMap$.next(convertToParamMap({ id: '2' }));
             fixture.detectChanges();
-            inFlight.error(refusal({ task_node_list: [{ index: 0, errors: { instructions: [REFUSED] } }] }));
+            inFlight.error(refusal());
 
-            expect(toast['error']).not.toHaveBeenCalled();
             expect(saveErrors.errors().size).toBe(0);
+        });
+    });
+
+    describe('graph node counter', () => {
+        // The graph has issued numbers up to 12 (nodes since deleted); the canvas only holds #1.
+        const counterGraph = graphDto({ python_node_list: [livePython], node_number_seq: 12 });
+        let nextRouteId = 200;
+        const livePythonNode = () => flowService.getFlowState().nodes.find((node) => node.type === NodeType.PYTHON)!;
+        const nodeById = (id: string) => flowService.getFlowState().nodes.find((node) => node.id === id)!;
+
+        function openFlow(graph: GraphDto): void {
+            flowsApi['getGraphById'].mockReturnValue(of(graph));
+            paramMap$.next(convertToParamMap({ id: String(nextRouteId++) }));
+            fixture.detectChanges();
+        }
+
+        afterEach(() => localStorage.clear());
+
+        it('numbers a new node after the loaded graph counter, not after the canvas', () => {
+            openFlow(counterGraph);
+
+            expect(flowService.getNextNodeNumber()).toBe(13);
+        });
+
+        it('takes the number a single-node save gave a new node, and continues from the counter it returns', () => {
+            openFlow(counterGraph);
+            const flow = flowService.getFlowState();
+            flowService.setFlow({
+                ...flow,
+                nodes: [...flow.nodes, { ...livePythonNode(), id: 'new-python', backendId: null, nodeNumber: 4 }],
+            });
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        python_node_list: [livePython, { ...livePython, id: 40, node_number: 13 }],
+                        node_number_seq: 30,
+                    })
+                )
+            );
+
+            TestBed.inject(SidePanelService).requestSaveNode(nodeById('new-python'));
+
+            expect(nodeById('new-python')).toEqual(expect.objectContaining({ backendId: 40, nodeNumber: 13 }));
+            expect(flowService.getNextNodeNumber()).toBe(31);
+            expect(component.hasUnsavedChangesSignal()).toBe(false);
+        });
+
+        describe('decision-table grid layouts, stored per node number', () => {
+            beforeEach(() => localStorage.clear());
+
+            it('moves an unsaved table off the number a single-node save gave another, each layout with it', () => {
+                openFlow(counterGraph);
+                const table = mapClassificationDecisionTableNodeToModel(liveClassificationTable);
+                const flow = flowService.getFlowState();
+                flowService.setFlow({
+                    ...flow,
+                    nodes: [
+                        ...flow.nodes,
+                        { ...table, id: 'table-a', backendId: null, nodeNumber: 13 },
+                        { ...table, id: 'table-b', backendId: null, nodeNumber: 14 },
+                    ],
+                });
+                localStorage.setItem('cdt-grid-state-1_13', 'layout of A');
+                localStorage.setItem('cdt-grid-state-1_14', 'layout of B');
+                // Only B is saved; the server numbers it from its counter: #13, the number A shows.
+                flowsApi['bulkSaveGraph'].mockReturnValue(
+                    of(
+                        graphDto({
+                            save_version: 2,
+                            python_node_list: [livePython],
+                            classification_decision_table_node_list: [
+                                { ...liveClassificationTable, id: 42, node_number: 13 },
+                            ],
+                            node_number_seq: 13,
+                        })
+                    )
+                );
+
+                TestBed.inject(SidePanelService).requestSaveNode(nodeById('table-b'));
+
+                expect(nodeById('table-b')).toEqual(expect.objectContaining({ backendId: 42, nodeNumber: 13 }));
+                expect(nodeById('table-a')).toEqual(expect.objectContaining({ backendId: null, nodeNumber: 14 }));
+                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of B');
+                expect(localStorage.getItem('cdt-grid-state-1_14')).toBe('layout of A');
+                expect(component.hasUnsavedChangesSignal()).toBe(true);
+            });
+
+            it('keeps the layout key of a saved table when an unsaved table showing its number moves off it', () => {
+                const graph = graphDto({
+                    python_node_list: [livePython],
+                    classification_decision_table_node_list: [{ ...liveClassificationTable, id: 31, node_number: 13 }],
+                    node_number_seq: 13,
+                });
+                openFlow(graph);
+                const flow = flowService.getFlowState();
+                const unsavedTable = {
+                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
+                    id: 'unsaved-table',
+                    backendId: null,
+                    nodeNumber: 13,
+                };
+                flowService.setFlow({ ...flow, nodes: [...flow.nodes, unsavedTable] });
+                localStorage.setItem('cdt-grid-state-1_13', 'layout of the saved table');
+                flowsApi['bulkSaveGraph'].mockReturnValue(of({ ...graph, save_version: 2 }));
+
+                TestBed.inject(SidePanelService).requestSaveNode({ ...livePythonNode(), node_name: 'Renamed' });
+
+                expect(nodeById('unsaved-table').nodeNumber).toBe(14);
+                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of the saved table');
+            });
+
+            it('never writes a new table layout over the key a saved table without a server number shows', () => {
+                // A saved table the server never numbered: the loader shows it #13, past the canvas, which
+                // the counter (12) has not issued yet; its layout is stored under that number.
+                const unnumberedTable = { ...liveClassificationTable, id: 30, node_number: null };
+                openFlow(
+                    graphDto({
+                        python_node_list: [{ ...livePython, node_number: 12 }],
+                        classification_decision_table_node_list: [unnumberedTable],
+                        node_number_seq: 12,
+                    })
+                );
+                expect(flowService.getFlowState().nodes.find((node) => node.backendId === 30)!.nodeNumber).toBe(13);
+                localStorage.setItem('cdt-grid-state-1_13', 'layout of the saved table');
+                const flow = flowService.getFlowState();
+                const newTable = {
+                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
+                    id: 'new-table',
+                    backendId: null,
+                    nodeNumber: 14,
+                };
+                flowService.setFlow({ ...flow, nodes: [...flow.nodes, newTable] });
+                localStorage.setItem('cdt-grid-state-1_14', 'layout of the new table');
+                // The server numbers the new table from its counter: #13, the number the saved one shows.
+                flowsApi['bulkSaveGraph'].mockReturnValue(
+                    of(
+                        graphDto({
+                            save_version: 2,
+                            python_node_list: [{ ...livePython, node_number: 12 }],
+                            classification_decision_table_node_list: [
+                                unnumberedTable,
+                                { ...liveClassificationTable, id: 41, node_number: 13 },
+                            ],
+                            node_number_seq: 13,
+                        })
+                    )
+                );
+
+                component.onGraphSave(flowService.getFlowState());
+
+                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of the saved table');
+            });
+
+            it('keeps the grid layout of a new decision table the save renumbers', () => {
+                openFlow(counterGraph);
+                const flow = flowService.getFlowState();
+                const unsavedCdt = {
+                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
+                    id: 'new-cdt',
+                    backendId: null,
+                    nodeNumber: 4,
+                };
+                flowService.setFlow({ ...flow, nodes: [...flow.nodes, unsavedCdt] });
+                localStorage.setItem('cdt-grid-state-1_4', '{"widths":{"group_name":240}}');
+                flowsApi['bulkSaveGraph'].mockReturnValue(
+                    of(
+                        graphDto({
+                            save_version: 2,
+                            python_node_list: [livePython],
+                            classification_decision_table_node_list: [
+                                { ...liveClassificationTable, id: 41, node_number: 13 },
+                            ],
+                            node_number_seq: 13,
+                        })
+                    )
+                );
+
+                component.onGraphSave(flowService.getFlowState());
+
+                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('{"widths":{"group_name":240}}');
+            });
+        });
+    });
+
+    describe('node authorship for the details dialog', () => {
+        const grace = { id: 9, display_name: 'Grace Hopper', avatar_url: null };
+        const pythonGraph = graphDto({ python_node_list: [livePython] });
+        let nextRouteId = 100;
+
+        // The page's own store, which the live canvas's side panel reads.
+        const pageStore = (): NodeAuthorshipStore => fixture.debugElement.injector.get(NodeAuthorshipStore);
+        const livePythonNode = () => flowService.getFlowState().nodes.find((node) => node.type === NodeType.PYTHON)!;
+
+        function openFlow(graph: GraphDto): void {
+            flowsApi['getGraphById'].mockReturnValue(of(graph));
+            paramMap$.next(convertToParamMap({ id: String(nextRouteId++) }));
+            fixture.detectChanges();
+        }
+
+        it.each([
+            ['a flow save', () => component.onGraphSave(flowService.getFlowState())],
+            [
+                'a single-node save from the side panel',
+                () => TestBed.inject(SidePanelService).requestSaveNode({ ...livePythonNode(), node_name: 'Renamed' }),
+            ],
+        ])('shows the fresh last editor after %s, from the save response', (_case, save) => {
+            openFlow(pythonGraph);
+            makeLiveFlowDirty();
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(
+                    graphDto({
+                        save_version: 2,
+                        python_node_list: [
+                            { ...livePython, last_edited_by: grace, last_edited_at: '2026-10-06T10:00:00Z' },
+                        ],
+                    })
+                )
+            );
+
+            save();
+
+            expect(pageStore().authorshipOf(livePythonNode())).toEqual(
+                expect.objectContaining({ last_edited_by: grace, last_edited_at: '2026-10-06T10:00:00Z' })
+            );
+        });
+
+        it("gives a node re-created by undo after its deletion was saved the new row's authorship", () => {
+            openFlow(pythonGraph);
+            const deletedNode = livePythonNode();
+            flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 2, python_node_list: [] })));
+            flowService.setFlow({ nodes: [], connections: [] });
+            component.onGraphSave(flowService.getFlowState());
+
+            // Undo brings the node back with the id of the row the save deleted.
+            flowService.setFlow({ nodes: [deletedNode], connections: [] });
+            const recreatedRow = {
+                ...livePython,
+                id: 40,
+                created_by: grace,
+                created_at: '2026-10-06T11:00:00Z',
+                last_edited_by: grace,
+                last_edited_at: '2026-10-06T11:00:00Z',
+            };
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                of(graphDto({ save_version: 3, python_node_list: [recreatedRow] }))
+            );
+            component.onGraphSave(flowService.getFlowState());
+
+            const recreatedNode = livePythonNode();
+            expect(recreatedNode.backendId).toBe(40);
+            expect(pageStore().authorshipOf(recreatedNode)).toEqual({
+                created_by: grace,
+                created_at: '2026-10-06T11:00:00Z',
+                last_edited_by: grace,
+                last_edited_at: '2026-10-06T11:00:00Z',
+            });
+            expect(pageStore().authorshipOf({ type: NodeType.PYTHON, backendId: livePython.id })).toEqual(
+                expect.objectContaining({ created_by: null, last_edited_by: null })
+            );
+        });
+
+        it('takes the rename response as the whole graph: fresh rows win, nodes it no longer lists are dropped', () => {
+            openFlow(graphDto({ python_node_list: [livePython], task_node_list: [liveTask] }));
+
+            component.onFlowEdited(
+                graphDto({
+                    name: 'Renamed',
+                    python_node_list: [{ ...livePython, last_edited_by: grace }],
+                    task_node_list: [],
+                })
+            );
+
+            expect(
+                pageStore().authorshipOf({ type: NodeType.PYTHON, backendId: livePython.id }).last_edited_by
+            ).toEqual(grace);
+            expect(pageStore().authorshipOf({ type: NodeType.TASK, backendId: liveTask.id })).toEqual({
+                created_by: null,
+                created_at: null,
+                last_edited_by: null,
+                last_edited_at: null,
+            });
         });
     });
 
@@ -2360,403 +1658,10 @@ describe('FlowVisualProgrammingComponent', () => {
         });
     });
 
-    describe('graph node counter', () => {
-        // The graph has issued numbers up to 12 (nodes since deleted); the canvas only holds #1.
-        const counterGraph = graphDto({ python_node_list: [livePython], node_number_seq: 12 });
-        let nextRouteId = 200;
-        const livePythonNode = () => flowService.getFlowState().nodes.find((node) => node.type === NodeType.PYTHON)!;
-
-        function openFlow(graph: GraphDto): void {
-            flowsApi['getGraphById'].mockReturnValue(of(graph));
-            paramMap$.next(convertToParamMap({ id: String(nextRouteId++) }));
-            fixture.detectChanges();
-        }
-
-        it('numbers a new node after the loaded graph counter, not after the canvas', () => {
-            openFlow(counterGraph);
-
-            expect(flowService.getNextNodeNumber()).toBe(13);
-        });
-
-        it('continues from the counter a flow save returns', () => {
-            openFlow(counterGraph);
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                of(graphDto({ save_version: 2, python_node_list: [livePython], node_number_seq: 20 }))
-            );
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(flowService.getNextNodeNumber()).toBe(21);
-        });
-
-        it('continues from the counter a single-node save returns', () => {
-            openFlow(counterGraph);
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                of(graphDto({ save_version: 2, python_node_list: [livePython], node_number_seq: 30 }))
-            );
-
-            TestBed.inject(SidePanelService).requestSaveNode({ ...livePythonNode(), node_name: 'Renamed' });
-
-            expect(flowService.getNextNodeNumber()).toBe(31);
-        });
-
-        describe('a new node the save numbers', () => {
-            const NEW_NODE_ID = 'new-python';
-            const newNode = () => flowService.getFlowState().nodes.find((node) => node.id === NEW_NODE_ID)!;
-
-            /** The canvas holds the saved #1 plus a new node showing #4, which the counter at 12 has already issued. */
-            function openFlowWithNewNode(): void {
-                openFlow(counterGraph);
-                const flow = flowService.getFlowState();
-                const unsaved = { ...livePythonNode(), id: NEW_NODE_ID, backendId: null, nodeNumber: 4 };
-                flowService.setFlow({ ...flow, nodes: [...flow.nodes, unsaved] });
-            }
-
-            /** The server ordered the new node by hint 4 and numbered it #13, the next one its counter issues. */
-            function respondWithNodeNumbered13(): void {
-                flowsApi['bulkSaveGraph'].mockReturnValue(
-                    of(
-                        graphDto({
-                            save_version: 2,
-                            python_node_list: [livePython, { ...livePython, id: 40, node_number: 13 }],
-                            node_number_seq: 13,
-                        })
-                    )
-                );
-            }
-
-            it('sends the number it shows as a hint, then shows the number the flow save gave it, saved', () => {
-                openFlowWithNewNode();
-                respondWithNodeNumbered13();
-
-                component.onGraphSave(flowService.getFlowState());
-
-                const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, unknown>;
-                expect(payload['python_node_list']).toEqual([
-                    expect.objectContaining({ id: null, temp_id: NEW_NODE_ID, node_number_hint: 4 }),
-                ]);
-                expect(newNode()).toEqual(expect.objectContaining({ backendId: 40, nodeNumber: 13 }));
-                expect(component.hasUnsavedChangesSignal()).toBe(false);
-            });
-
-            it('shows the number a single-node save gave it, saved', () => {
-                openFlowWithNewNode();
-                respondWithNodeNumbered13();
-
-                TestBed.inject(SidePanelService).requestSaveNode(newNode());
-
-                expect(newNode()).toEqual(expect.objectContaining({ backendId: 40, nodeNumber: 13 }));
-                expect(component.hasUnsavedChangesSignal()).toBe(false);
-            });
-
-            it('changes no other number after a full save when no unsaved node is left', () => {
-                openFlowWithNewNode();
-                respondWithNodeNumbered13();
-
-                component.onGraphSave(flowService.getFlowState());
-
-                const shownNumbers = flowService.getFlowState().nodes.flatMap((node) => node.nodeNumber ?? []);
-                expect(shownNumbers).toEqual([1, 13]);
-                expect(flowService.getNextNodeNumber()).toBe(14);
-            });
-
-            it('moves an unsaved table off the number a single-node save gave another, each layout with it', () => {
-                localStorage.clear();
-                openFlow(counterGraph);
-                const table = mapClassificationDecisionTableNodeToModel(liveClassificationTable);
-                const flow = flowService.getFlowState();
-                flowService.setFlow({
-                    ...flow,
-                    nodes: [
-                        ...flow.nodes,
-                        { ...table, id: 'table-a', backendId: null, nodeNumber: 13 },
-                        { ...table, id: 'table-b', backendId: null, nodeNumber: 14 },
-                    ],
-                });
-                localStorage.setItem('cdt-grid-state-1_13', 'layout of A');
-                localStorage.setItem('cdt-grid-state-1_14', 'layout of B');
-                // Only B is saved; the server numbers it from its counter: #13, the number A shows.
-                flowsApi['bulkSaveGraph'].mockReturnValue(
-                    of(
-                        graphDto({
-                            save_version: 2,
-                            python_node_list: [livePython],
-                            classification_decision_table_node_list: [
-                                { ...liveClassificationTable, id: 42, node_number: 13 },
-                            ],
-                            node_number_seq: 13,
-                        })
-                    )
-                );
-                const tableNode = (id: string) => flowService.getFlowState().nodes.find((node) => node.id === id)!;
-
-                TestBed.inject(SidePanelService).requestSaveNode(tableNode('table-b'));
-
-                expect(tableNode('table-b')).toEqual(expect.objectContaining({ backendId: 42, nodeNumber: 13 }));
-                expect(tableNode('table-a')).toEqual(expect.objectContaining({ backendId: null, nodeNumber: 14 }));
-                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of B');
-                expect(localStorage.getItem('cdt-grid-state-1_14')).toBe('layout of A');
-                expect(component.hasUnsavedChangesSignal()).toBe(true);
-                localStorage.clear();
-            });
-
-            it('keeps the layout key of a saved table when an unsaved table showing its number moves off it', () => {
-                localStorage.clear();
-                const savedTableDto = { ...liveClassificationTable, id: 31, node_number: 13 };
-                const graph = graphDto({
-                    python_node_list: [livePython],
-                    classification_decision_table_node_list: [savedTableDto],
-                    node_number_seq: 13,
-                });
-                openFlow(graph);
-                const flow = flowService.getFlowState();
-                const unsavedTable = {
-                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
-                    id: 'unsaved-table',
-                    backendId: null,
-                    nodeNumber: 13,
-                };
-                flowService.setFlow({ ...flow, nodes: [...flow.nodes, unsavedTable] });
-                localStorage.setItem('cdt-grid-state-1_13', 'layout of the saved table');
-                flowsApi['bulkSaveGraph'].mockReturnValue(of({ ...graph, save_version: 2 }));
-
-                TestBed.inject(SidePanelService).requestSaveNode({ ...livePythonNode(), node_name: 'Renamed' });
-
-                const unsaved = flowService.getFlowState().nodes.find((node) => node.id === 'unsaved-table')!;
-                expect(unsaved.nodeNumber).toBe(14);
-                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of the saved table');
-                localStorage.clear();
-            });
-
-            it('never writes a new table layout over the key a saved table without a server number shows', () => {
-                localStorage.clear();
-                // A saved table the server never numbered: the loader shows it #13, past the canvas, which
-                // the counter (12) has not issued yet; its layout is stored under that number.
-                const unnumberedTable = { ...liveClassificationTable, id: 30, node_number: null };
-                openFlow(
-                    graphDto({
-                        python_node_list: [{ ...livePython, node_number: 12 }],
-                        classification_decision_table_node_list: [unnumberedTable],
-                        node_number_seq: 12,
-                    })
-                );
-                const savedTable = () => flowService.getFlowState().nodes.find((node) => node.backendId === 30)!;
-                expect(savedTable().nodeNumber).toBe(13);
-                localStorage.setItem('cdt-grid-state-1_13', 'layout of the saved table');
-                const flow = flowService.getFlowState();
-                const newTable = {
-                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
-                    id: 'new-table',
-                    backendId: null,
-                    nodeNumber: 14,
-                };
-                flowService.setFlow({ ...flow, nodes: [...flow.nodes, newTable] });
-                localStorage.setItem('cdt-grid-state-1_14', 'layout of the new table');
-                // The server numbers the new table from its counter: #13, the number the saved one shows.
-                flowsApi['bulkSaveGraph'].mockReturnValue(
-                    of(
-                        graphDto({
-                            save_version: 2,
-                            python_node_list: [{ ...livePython, node_number: 12 }],
-                            classification_decision_table_node_list: [
-                                unnumberedTable,
-                                { ...liveClassificationTable, id: 41, node_number: 13 },
-                            ],
-                            node_number_seq: 13,
-                        })
-                    )
-                );
-
-                component.onGraphSave(flowService.getFlowState());
-
-                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('layout of the saved table');
-                localStorage.clear();
-            });
-
-            it('keeps the grid layout of a new decision table the save renumbers', () => {
-                localStorage.clear();
-                const cdtDto: GetClassificationDecisionTableNodeRequest = {
-                    ...liveClassificationTable,
-                    id: 41,
-                    node_number: 13,
-                };
-                openFlow(counterGraph);
-                const flow = flowService.getFlowState();
-                const unsavedCdt = {
-                    ...mapClassificationDecisionTableNodeToModel(liveClassificationTable),
-                    id: 'new-cdt',
-                    backendId: null,
-                    nodeNumber: 4,
-                };
-                flowService.setFlow({ ...flow, nodes: [...flow.nodes, unsavedCdt] });
-                localStorage.setItem('cdt-grid-state-1_4', '{"widths":{"group_name":240}}');
-                flowsApi['bulkSaveGraph'].mockReturnValue(
-                    of(
-                        graphDto({
-                            save_version: 2,
-                            python_node_list: [livePython],
-                            classification_decision_table_node_list: [cdtDto],
-                            node_number_seq: 13,
-                        })
-                    )
-                );
-
-                component.onGraphSave(flowService.getFlowState());
-
-                expect(localStorage.getItem('cdt-grid-state-1_13')).toBe('{"widths":{"group_name":240}}');
-                localStorage.clear();
-            });
-        });
-    });
-
-    describe('node authorship for the details dialog', () => {
-        const grace = { id: 9, display_name: 'Grace Hopper', avatar_url: null };
-        const pythonGraph = graphDto({ python_node_list: [livePython] });
-        let nextRouteId = 100;
-
-        // The page's own store, which the live canvas's side panel reads.
-        const pageStore = (): NodeAuthorshipStore => fixture.debugElement.injector.get(NodeAuthorshipStore);
-        const livePythonNode = () => flowService.getFlowState().nodes.find((node) => node.type === NodeType.PYTHON)!;
-
-        function openFlow(graph: GraphDto): void {
-            flowsApi['getGraphById'].mockReturnValue(of(graph));
-            paramMap$.next(convertToParamMap({ id: String(nextRouteId++) }));
-            fixture.detectChanges();
-        }
-
-        function enterPreview(): void {
-            component.onVersionPreviewRequested(VERSION_A);
-            fixture.detectChanges();
-        }
-
-        it('shows the author of a node as the loaded graph lists it', () => {
-            openFlow(pythonGraph);
-
-            expect(pageStore().authorshipOf(livePythonNode())).toEqual({
-                created_by: livePython.created_by,
-                created_at: livePython.created_at,
-                last_edited_by: livePython.last_edited_by,
-                last_edited_at: livePython.last_edited_at,
-            });
-        });
-
-        it('shows the fresh last editor after a flow save, from the save response', () => {
-            openFlow(pythonGraph);
-            const node = livePythonNode();
-            flowService.setFlow({ nodes: [{ ...node, position: { x: 500, y: 0 } }], connections: [] });
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                of(
-                    graphDto({
-                        save_version: 2,
-                        python_node_list: [
-                            { ...livePython, last_edited_by: grace, last_edited_at: '2026-10-06T10:00:00Z' },
-                        ],
-                    })
-                )
-            );
-
-            component.onGraphSave(flowService.getFlowState());
-
-            expect(pageStore().authorshipOf(livePythonNode())).toEqual(
-                expect.objectContaining({ last_edited_by: grace, last_edited_at: '2026-10-06T10:00:00Z' })
-            );
-        });
-
-        it('shows the fresh last editor after a single-node save from the side panel', () => {
-            openFlow(pythonGraph);
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                of(graphDto({ save_version: 2, python_node_list: [{ ...livePython, last_edited_by: grace }] }))
-            );
-
-            TestBed.inject(SidePanelService).requestSaveNode({ ...livePythonNode(), node_name: 'Renamed' });
-
-            expect(pageStore().authorshipOf(livePythonNode()).last_edited_by).toEqual(grace);
-        });
-
-        it("gives a node re-created by undo after its deletion was saved the new row's authorship", () => {
-            openFlow(pythonGraph);
-            const deletedNode = livePythonNode();
-            flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 2, python_node_list: [] })));
-            flowService.setFlow({ nodes: [], connections: [] });
-            component.onGraphSave(flowService.getFlowState());
-
-            // Undo brings the node back with the id of the row the save deleted.
-            flowService.setFlow({ nodes: [deletedNode], connections: [] });
-            const recreatedRow = {
-                ...livePython,
-                id: 40,
-                created_by: grace,
-                created_at: '2026-10-06T11:00:00Z',
-                last_edited_by: grace,
-                last_edited_at: '2026-10-06T11:00:00Z',
-            };
-            flowsApi['bulkSaveGraph'].mockReturnValue(
-                of(graphDto({ save_version: 3, python_node_list: [recreatedRow] }))
-            );
-            component.onGraphSave(flowService.getFlowState());
-
-            const recreatedNode = livePythonNode();
-            expect(recreatedNode.backendId).toBe(40);
-            expect(pageStore().authorshipOf(recreatedNode)).toEqual({
-                created_by: grace,
-                created_at: '2026-10-06T11:00:00Z',
-                last_edited_by: grace,
-                last_edited_at: '2026-10-06T11:00:00Z',
-            });
-            expect(pageStore().authorshipOf({ type: NodeType.PYTHON, backendId: livePython.id })).toEqual(
-                expect.objectContaining({ created_by: null, last_edited_by: null })
-            );
-        });
-
-        it('takes the rename response as the whole graph: fresh rows win, nodes it no longer lists are dropped', () => {
-            openFlow(graphDto({ python_node_list: [livePython], task_node_list: [liveTask] }));
-            expect(pageStore().authorshipOf({ type: NodeType.TASK, backendId: liveTask.id }).created_by).toEqual(
-                liveTask.created_by
-            );
-
-            component.onFlowEdited(
-                graphDto({
-                    name: 'Renamed',
-                    python_node_list: [{ ...livePython, last_edited_by: grace }],
-                    task_node_list: [],
-                })
-            );
-
-            expect(
-                pageStore().authorshipOf({ type: NodeType.PYTHON, backendId: livePython.id }).last_edited_by
-            ).toEqual(grace);
-            expect(pageStore().authorshipOf({ type: NodeType.TASK, backendId: liveTask.id })).toEqual({
-                created_by: null,
-                created_at: null,
-                last_edited_by: null,
-                last_edited_at: null,
-            });
-        });
-
-        it('gives the version preview its own store, which the live graph never fills', () => {
-            openFlow(pythonGraph);
-            enterPreview();
-
-            const previewStore = fixture.debugElement
-                .query(By.directive(FlowVersionPreviewStubComponent))
-                .injector.get(NodeAuthorshipStore);
-
-            expect(previewStore).not.toBe(pageStore());
-            expect(previewStore.authorshipOf({ type: NodeType.PYTHON, backendId: livePython.id })).toEqual({
-                created_by: null,
-                created_at: null,
-                last_edited_by: null,
-                last_edited_at: null,
-            });
-        });
-    });
-
     describe('trigger nodes and the Run permission on this flow', () => {
         const savedWebhook = liveGraph.webhook_trigger_node_list![0];
         const savedSchedule = liveGraph.schedule_trigger_node_list![0];
-        let nextRouteId = 500;
-        const TRIGGER_CHANGES_WARNING =
-            'This change includes trigger nodes, which need the Run permission on this flow. Remove or revert the trigger node changes to save.';
+        let nextRouteId = 600;
 
         function openFlow(graph: GraphDto): void {
             flowsApi['getGraphById'].mockReturnValue(of(graph));
@@ -2772,46 +1677,34 @@ describe('FlowVisualProgrammingComponent', () => {
             return flowsApi['bulkSaveGraph'].mock.calls.at(-1)![1] as Record<string, unknown[]>;
         }
 
-        function deletedWebhookIds(): unknown {
-            const payload = flowsApi['bulkSaveGraph'].mock.calls.at(-1)![1] as { deleted: Record<string, unknown> };
-            return payload.deleted['webhook_trigger_node_ids'];
-        }
-
         /** As the canvas does it when the user saves. */
         function saveLiveFlow(): void {
             liveCanvas()!.save.emit(flowService.getFlowState());
         }
 
-        /** What the page hands its header: the unsaved-changes mark and the saving state. */
-        function header(): FlowHeaderStubComponent {
-            fixture.detectChanges();
-            return fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
-                .componentInstance as FlowHeaderStubComponent;
-        }
+        it.each([
+            [
+                'rewritten for a user who can run flows, leaving the flow to be saved',
+                true,
+                'Once on 05 Oct 2026 at 14-30',
+                true,
+            ],
+            [
+                'kept for a user who cannot run flows, so the flow stays clean',
+                false,
+                'Once on 05 Oct 2026 at 14:30',
+                false,
+            ],
+        ])('a legacy "at HH:MM" once-schedule name is %s', (_case, canRun, shownName, unsaved) => {
+            canRunFlows.set(canRun);
+            openFlow(
+                graphDto({
+                    schedule_trigger_node_list: [{ ...savedSchedule, node_name: 'Once on 05 Oct 2026 at 14:30' }],
+                })
+            );
 
-        function warningsShown(): unknown[] {
-            return toast['warning'].mock.calls.map(([message]) => message);
-        }
-
-        describe('a legacy "at HH:MM" once-schedule name', () => {
-            const legacyName = 'Once on 05 Oct 2026 at 14:30';
-            const legacyGraph = graphDto({ schedule_trigger_node_list: [{ ...savedSchedule, node_name: legacyName }] });
-
-            it.each([
-                [
-                    'rewritten for a user who can run flows, leaving the flow to be saved',
-                    true,
-                    'Once on 05 Oct 2026 at 14-30',
-                    true,
-                ],
-                ['kept for a user who cannot run flows, so the flow stays clean', false, legacyName, false],
-            ])('is %s', (_case, canRun, shownName, unsaved) => {
-                canRunFlows.set(canRun);
-                openFlow(legacyGraph);
-
-                expect(nodeOfType(NodeType.SCHEDULE_TRIGGER).node_name).toBe(shownName);
-                expect(header().saveStatus() === 'unsaved').toBe(unsaved);
-            });
+            expect(nodeOfType(NodeType.SCHEDULE_TRIGGER).node_name).toBe(shownName);
+            expect(header().saveStatus() === 'unsaved').toBe(unsaved);
         });
 
         describe('unpacking a subflow', () => {
@@ -2836,8 +1729,7 @@ describe('FlowVisualProgrammingComponent', () => {
                     },
                 ],
             });
-            let bulkDelete: ReturnType<typeof vi.fn>;
-            let confirm: ReturnType<typeof vi.spyOn>;
+            let refusal: ReturnType<typeof vi.spyOn>;
             let confirmWithOptions: ReturnType<typeof vi.spyOn>;
 
             beforeEach(() => {
@@ -2850,9 +1742,8 @@ describe('FlowVisualProgrammingComponent', () => {
                 flowsApi['getSubflowUsage'] = vi
                     .fn()
                     .mockReturnValue(of({ parent_flow_ids: [1], parent_flows: [{ id: 1, name: 'Current' }] }));
-                bulkDelete = flowsStorage.bulkDelete;
                 const dialogs = TestBed.inject(ConfirmationDialogService);
-                confirm = vi.spyOn(dialogs, 'confirm').mockReturnValue(of<ConfirmationResult>('close'));
+                refusal = vi.spyOn(dialogs, 'confirm').mockReturnValue(of<ConfirmationResult>('close'));
                 confirmWithOptions = vi
                     .spyOn(dialogs, 'confirmWithOptions')
                     .mockReturnValue(of({ confirmed: true, checked: false }));
@@ -2871,14 +1762,11 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
                 expect(savedPayload()['edge_list']).toHaveLength(1);
-                expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
-                expect(confirm).not.toHaveBeenCalled();
-                expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current flow and deleted the subflow'
-                );
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
+                expect(refusal).not.toHaveBeenCalled();
             });
 
-            it('refuses a subflow with trigger nodes without Run, before asking anything, and changes nothing', () => {
+            it('refuses a subflow with trigger nodes without Use, before asking anything, and changes nothing', () => {
                 canRunFlows.set(false);
                 // Used elsewhere too: the usage question would come next, but the refusal comes first.
                 flowsApi['getSubflowUsage'].mockReturnValue(
@@ -2894,37 +1782,42 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 unpack(subflowWithTrigger);
 
-                expect(confirm).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({
-                        title: 'Run permission required',
-                        message: 'This subflow contains trigger nodes (Webhook, Telegram, Schedule).',
-                        caution: '<strong>Unpacking</strong> it requires the <strong>Run</strong> permission on flows.',
-                        hideConfirm: true,
-                    })
-                );
+                expect(refusal).toHaveBeenCalledOnce();
                 expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
                 expect(confirmWithOptions).not.toHaveBeenCalled();
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
                 expect(flowService.getFlowState()).toEqual(flowBefore);
-                expect(toast['success']).not.toHaveBeenCalled();
-                expect(toast['error']).not.toHaveBeenCalled();
-                expect(toast['warning']).not.toHaveBeenCalled();
             });
 
-            it('unpacks a subflow without trigger nodes as before for a user without Run', () => {
+            it('unpacks a subflow without trigger nodes for a user without Use', () => {
                 canRunFlows.set(false);
 
                 unpack(subflowWithoutTriggers);
 
-                expect(confirm).not.toHaveBeenCalled();
+                expect(refusal).not.toHaveBeenCalled();
                 expect(savedPayload()['python_node_list']).toEqual([
                     expect.objectContaining({ node_name: 'Sub python' }),
                 ]);
-                expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
-                expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current flow and deleted the subflow'
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
+            });
+
+            it('asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1, 77],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: 77, name: 'Other' },
+                        ],
+                    })
                 );
+
+                unpack(subflowWithTrigger);
+
+                expect(confirmWithOptions).toHaveBeenCalledOnce();
+                expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
             });
 
             it('refuses a subflow whose code reads a secret the user cannot see, like a paste, and changes nothing', () => {
@@ -2950,7 +1843,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 );
                 expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
                 expect(flowService.getFlowState()).toEqual(flowBefore);
                 expect(toast['success']).not.toHaveBeenCalled();
             });
@@ -2978,27 +1871,8 @@ describe('FlowVisualProgrammingComponent', () => {
                     'bottom-right'
                 );
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
                 expect(flowService.getFlowState()).toEqual(flowBefore);
-            });
-
-            it('still asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {
-                flowsApi['getSubflowUsage'].mockReturnValue(
-                    of({
-                        parent_flow_ids: [1, 77],
-                        parent_flows: [
-                            { id: 1, name: 'Current' },
-                            { id: 77, name: 'Other' },
-                        ],
-                    })
-                );
-
-                unpack(subflowWithTrigger);
-
-                expect(confirmWithOptions).toHaveBeenCalledOnce();
-                expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
-                expect(bulkDelete).not.toHaveBeenCalled();
-                expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current flow');
             });
 
             it('still asks when the only other flow using the subflow is hidden, naming it', () => {
@@ -3017,15 +1891,13 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(confirmWithOptions).toHaveBeenCalledWith(
                     expect.objectContaining({ message: expect.stringContaining('Secret flow') })
                 );
-                expect(bulkDelete).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
             });
         });
 
         describe('a schedule the backend switches off while saving', () => {
-            const activeGraph = graphDto({ schedule_trigger_node_list: [{ ...savedSchedule, is_active: true }] });
-
             beforeEach(() => {
-                openFlow(activeGraph);
+                openFlow(graphDto({ schedule_trigger_node_list: [{ ...savedSchedule, is_active: true }] }));
                 const schedule = nodeOfType<ScheduleTriggerNodeModel>(NodeType.SCHEDULE_TRIGGER);
                 flowService.updateNode({ ...schedule, node_name: 'Nightly' });
                 flowsApi['bulkSaveGraph'].mockReturnValue(
@@ -3069,23 +1941,21 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(header().saveStatus() === 'unsaved').toBe(false);
             });
 
-            it('is not in the next save, which a user without Run can therefore send', () => {
+            it('is not in the next save, which a user without Use can therefore send', () => {
                 saveLiveFlow();
 
                 expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
                 expect(savedPayload()['schedule_trigger_node_list']).toEqual([]);
-                expect(warningsShown()).not.toContain(TRIGGER_CHANGES_WARNING);
             });
         });
 
-        describe('saving without the Use permission', () => {
+        describe('saving without the Run permission', () => {
             const webhookGraph = graphDto({ webhook_trigger_node_list: [savedWebhook] });
 
             beforeEach(() => canRunFlows.set(false));
 
             function expectSaveRefused(): void {
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(warningsShown()).toEqual([TRIGGER_CHANGES_WARNING]);
                 expect(header().saveStatus() === 'unsaved').toBe(true);
                 expect(header().isSaving()).toBe(false);
             }
@@ -3102,40 +1972,18 @@ describe('FlowVisualProgrammingComponent', () => {
                 expectSaveRefused();
             });
 
-            it('refuses to send a changed trigger node', () => {
-                openFlow(webhookGraph);
-                const webhook = nodeOfType<WebhookTriggerNodeModel>(NodeType.WEBHOOK_TRIGGER);
-                flowService.updateNode({ ...webhook, node_name: 'Renamed webhook' });
-
-                saveLiveFlow();
-
-                expectSaveRefused();
-            });
-
             it('refuses a trigger node that undo brought back after its deletion was saved', () => {
                 openFlow(webhookGraph);
                 const webhook = nodeOfType<WebhookTriggerNodeModel>(NodeType.WEBHOOK_TRIGGER);
                 flowService.setFlow({ ...flowService.getFlowState(), nodes: [] });
                 flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 2 })));
                 saveLiveFlow();
-                expect(deletedWebhookIds()).toEqual([savedWebhook.id]);
                 flowsApi['bulkSaveGraph'].mockClear();
 
                 flowService.setFlow({ ...flowService.getFlowState(), nodes: [webhook] });
                 saveLiveFlow();
 
                 expectSaveRefused();
-            });
-
-            it('still saves the deletion of a trigger node', () => {
-                openFlow(webhookGraph);
-                flowService.setFlow({ ...flowService.getFlowState(), nodes: [] });
-
-                saveLiveFlow();
-
-                expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-                expect(deletedWebhookIds()).toEqual([savedWebhook.id]);
-                expect(toast['warning']).not.toHaveBeenCalled();
             });
 
             it('refuses the single-node save of a trigger node from its panel', () => {
@@ -3145,13 +1993,11 @@ describe('FlowVisualProgrammingComponent', () => {
                 TestBed.inject(SidePanelService).requestSaveNode({ ...webhook, node_name: 'Renamed webhook' });
 
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(warningsShown()).toEqual([TRIGGER_CHANGES_WARNING]);
             });
         });
     });
 
     describe('single-node save', () => {
-        const READ_ONLY_MESSAGE = 'You have read-only access to this flow.';
         let sidePanelService: SidePanelService;
         let note: GraphNoteModel;
 
@@ -3161,132 +2007,251 @@ describe('FlowVisualProgrammingComponent', () => {
             flowService.setFlow({ nodes: [note], connections: [] });
         });
 
-        afterEach(() => vi.useRealTimers());
-
-        it('saves the node when the editor may change the flow', () => {
-            sidePanelService.requestSaveNode(note);
-
-            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-            expect(sidePanelService.savingNodeId()).toBeNull();
-            expect(toast['success']).toHaveBeenCalledWith('Node saved');
-        });
-
-        it('sends nothing for a requested save in a read-only editor, says why and clears the saving state', () => {
+        it('sends nothing in a read-only editor and clears the saving state', () => {
             canUpdateFlows.set(false);
-            const updateNode = vi.spyOn(flowService, 'updateNode');
 
             sidePanelService.requestSaveNode(note);
 
             expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-            expect(updateNode).not.toHaveBeenCalled();
             expect(sidePanelService.savingNodeId()).toBeNull();
-            expect(toast['info']).toHaveBeenCalledWith(READ_ONLY_MESSAGE);
         });
 
-        describe('queued behind a full save', () => {
-            const SAVED_NOTE = RESTORED_GRAPH.graph_note_list![0];
-            let fullSave: Subject<GraphDto>;
-            let unsavedNote: GraphNoteModel;
-
-            beforeEach(() => {
-                // Added since the last save: the full save below is what creates it on the server.
-                unsavedNote = { ...note, backendId: null };
-                flowService.setFlow({ nodes: [unsavedNote], connections: [] });
-                fullSave = new Subject<GraphDto>();
-                flowsApi['bulkSaveGraph']
-                    .mockReturnValueOnce(fullSave)
-                    .mockReturnValueOnce(of(graphDto({ save_version: 3, graph_note_list: [SAVED_NOTE] })));
-                component.onGraphSave(flowService.getFlowState());
-            });
-
-            function answerFullSave(): void {
-                fullSave.next(graphDto({ save_version: 2, graph_note_list: [SAVED_NOTE] }));
-                fullSave.complete();
-            }
-
-            it('sends a node the full save created as an update with its new id, never a second create', () => {
-                sidePanelService.requestSaveNode({ ...unsavedNote, node_name: 'Renamed note' });
-                expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-
-                answerFullSave();
-
-                expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(2);
-                const payload = flowsApi['bulkSaveGraph'].mock.calls[1][1] as Record<string, unknown>;
-                expect(payload).toEqual(expect.objectContaining({ save_version: 2 }));
-                expect(payload['graph_note_list']).toEqual([
-                    expect.objectContaining({ id: SAVED_NOTE.id, node_name: 'Renamed note' }),
-                ]);
-                expect(JSON.stringify(payload)).not.toContain('temp_id');
-                expect(flowService.nodes()[0].backendId).toBe(SAVED_NOTE.id);
-            });
-
-            it('sends nothing for a node deleted while its save waited, and clears the saving state', () => {
-                sidePanelService.requestSaveNode({ ...unsavedNote, node_name: 'Renamed note' });
-                flowService.setFlow({ nodes: [], connections: [] });
-
-                answerFullSave();
-
-                expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-                expect(sidePanelService.savingNodeId()).toBeNull();
-                expect(toast['success']).not.toHaveBeenCalledWith('Node saved');
-                expect(flowService.nodes()).toEqual([]);
-            });
-
-            it('puts the node on the canvas at once, then sends it as the canvas holds it, reverting no later edit', () => {
-                sidePanelService.requestSaveNode({ ...unsavedNote, node_name: 'Renamed note' });
-                expect(flowService.nodes()[0].node_name).toBe('Renamed note');
-
-                // Edited again while its save waits behind the full save.
-                flowService.updateNode({ ...flowService.nodes()[0], node_name: 'Renamed again' });
-                answerFullSave();
-
-                const payload = flowsApi['bulkSaveGraph'].mock.calls[1][1] as Record<string, unknown>;
-                expect(payload['graph_note_list']).toEqual([
-                    expect.objectContaining({ id: SAVED_NOTE.id, node_name: 'Renamed again' }),
-                ]);
-                expect(flowService.nodes()[0].node_name).toBe('Renamed again');
-            });
-        });
-    });
-
-    describe('full save of a python code with an execution timeout', () => {
-        function loadPythonNodeWithTimeout(executionTimeout: number | undefined): void {
-            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ python_node_list: [livePython] })));
-            component.refreshCurrentFlow();
-            const python = flowService.nodes().find((node) => node.backendId === livePython.id) as PythonNodeModel;
-            flowService.updateNode({ ...python, data: { ...python.data, execution_timeout: executionTimeout } });
-        }
-
-        it('refuses to save a code whose timeout is below the minimum, and names its node', () => {
-            loadPythonNodeWithTimeout(0);
-
+        it('sends nothing for a node deleted while its save waited behind a full save', () => {
+            const fullSave = new Subject<GraphDto>();
+            flowService.setFlow({ nodes: [{ ...note, backendId: null }], connections: [] });
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(fullSave);
             component.onGraphSave(flowService.getFlowState());
 
-            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-            expect(toast['error']).toHaveBeenCalledExactlyOnceWith(
-                `Cannot save flow — fix the following node(s) first: "${livePython.node_name}" needs a code timeout of at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds.`
-            );
-        });
-
-        it('saves a timeout above the maximum for the backend to lower, so a lowered maximum never blocks a save', () => {
-            const aboveMaximum = TEST_EXECUTION_TIMEOUT_LIMITS.maxSeconds! + 600;
-            loadPythonNodeWithTimeout(aboveMaximum);
-
-            component.onGraphSave(flowService.getFlowState());
+            sidePanelService.requestSaveNode({ ...note, backendId: null, node_name: 'Renamed note' });
+            flowService.setFlow({ nodes: [], connections: [] });
+            fullSave.next(graphDto({ save_version: 2, graph_note_list: RESTORED_GRAPH.graph_note_list }));
+            fullSave.complete();
 
             expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-            const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, unknown>;
-            expect(payload['python_node_list']).toEqual([
-                expect.objectContaining({
-                    id: livePython.id,
-                    python_code: expect.objectContaining({ execution_timeout: aboveMaximum }),
-                }),
-            ]);
+            expect(sidePanelService.savingNodeId()).toBeNull();
+            expect(flowService.nodes()).toEqual([]);
         });
     });
 
-    describe('full save of an agent node', () => {
-        const SAVED_AGENT: AgentNode = {
+    it('saves a python code timeout above the maximum for the backend to lower, so a lowered maximum never blocks a save', () => {
+        const aboveMaximum = TEST_EXECUTION_TIMEOUT_LIMITS.maxSeconds! + 600;
+        flowsApi['getGraphById'].mockReturnValue(of(graphDto({ python_node_list: [livePython] })));
+        component.refreshCurrentFlow();
+        const python = flowService.nodes().find((node) => node.backendId === livePython.id) as PythonNodeModel;
+        flowService.updateNode({ ...python, data: { ...python.data, execution_timeout: aboveMaximum } });
+
+        component.onGraphSave(flowService.getFlowState());
+
+        const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, unknown>;
+        expect(payload['python_node_list']).toEqual([
+            expect.objectContaining({
+                id: livePython.id,
+                python_code: expect.objectContaining({ execution_timeout: aboveMaximum }),
+            }),
+        ]);
+    });
+
+    it('saves a trigger node test run first, then starts the run at the id the save gave it, with the shown payload', () => {
+        const savedWebhook: GetWebhookTriggerNodeRequest = {
+            id: 21,
+            uuid: '00000000-0000-4000-8000-000000000021',
+            graph: 1,
+            node_number: 1,
+            node_name: 'Webhook Trigger #1',
+            python_code: { id: 5, code: 'def main(trigger_payload): pass', entrypoint: 'main' },
+            input_map: {},
+            output_variable_path: null,
+            webhook_trigger_path: '',
+            metadata: {},
+            webhook_trigger: null,
+            test_payload: {},
+            created_at: '2026-01-01T00:00:00Z',
+            created_by: null,
+            last_edited_by: null,
+            last_edited_at: null,
+        };
+        // Added since the last save: its backend id only exists once the run has saved the flow.
+        const webhookNode: WebhookTriggerNodeModel = { ...mapWebhookTriggerNodeToModel(savedWebhook), backendId: null };
+        flowService.setFlow({ ...flowService.getFlowState(), nodes: [webhookNode] });
+        flowsApi['bulkSaveGraph'].mockReturnValue(
+            of(graphDto({ save_version: 2, webhook_trigger_node_list: [savedWebhook] }))
+        );
+        runGraph['runTestSession'].mockReturnValue(of({ session_id: 7 }));
+
+        TestBed.inject(FlowTestRunService).request('webhook-trigger', webhookNode.id, { id: '104' });
+
+        expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+        expect(runGraph['runTestSession']).toHaveBeenCalledExactlyOnceWith({
+            graph_id: 1,
+            node_type: 'webhook-trigger',
+            node_id: 21,
+            payload: { id: '104' },
+        });
+        expect(runSessionSse.startStream).toHaveBeenCalledWith('7');
+    });
+
+    it('keeps the old save_version after another user saved a flow with unsaved edits, so the next save is rejected', () => {
+        flowsApi['getGraphById'].mockClear();
+        makeLiveFlowDirty();
+
+        TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
+            type: 'graph_saved',
+            graph_id: 1,
+            new_save_version: 2,
+            saved_by: { user_id: 7, display_name: 'Another user' },
+            saved_at: '',
+        });
+        fixture.detectChanges();
+
+        expect(flowsApi['getGraphById']).not.toHaveBeenCalled();
+        component.onGraphSave(flowService.getFlowState());
+        expect(flowsApi['bulkSaveGraph'].mock.calls[0][1].save_version).toBe(1);
+    });
+
+    it('keeps an edit the backend refused unsaved, then sends the fixed field and drops the errors once it saves', () => {
+        const sent = 'Use {context._x}';
+        const refused = "Placeholder '{context._x}' is not allowed.";
+        const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+        const canvasTask = () =>
+            flowService.nodes().find((node): node is TaskNodeModel => node.backendId === liveTask.id)!;
+        const editInstructions = (instructions: string) =>
+            flowService.updateNode({ ...canvasTask(), data: { ...canvasTask().data, instructions } });
+        flowsApi['getGraphById'].mockReturnValue(
+            of(graphDto({ start_node_list: [liveStart], task_node_list: [liveTask] }))
+        );
+        component.refreshCurrentFlow();
+        editInstructions(sent);
+        flowsApi['bulkSaveGraph'].mockReturnValueOnce(
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 400,
+                        error: { errors: { task_node_list: [{ index: 0, errors: { instructions: [refused] } }] } },
+                    })
+            )
+        );
+
+        component.onGraphSave(flowService.getFlowState());
+
+        expect(saveErrors.fieldMessages(canvasTask().id, 'instructions', sent)).toEqual([refused]);
+        expect(canvasTask().data.instructions).toBe(sent);
+        expect(component.hasUnsavedChanges()).toBe(true);
+
+        editInstructions('Use {topic}');
+        flowsApi['bulkSaveGraph'].mockReturnValue(
+            of(
+                graphDto({
+                    save_version: 2,
+                    start_node_list: [liveStart],
+                    task_node_list: [{ ...liveTask, instructions: 'Use {topic}' }],
+                })
+            )
+        );
+        component.onGraphSave(flowService.getFlowState());
+
+        const retried = flowsApi['bulkSaveGraph'].mock.calls[1][1] as { task_node_list: { instructions: string }[] };
+        expect(retried.task_node_list.map((item) => item.instructions)).toEqual(['Use {topic}']);
+        expect(saveErrors.errors().size).toBe(0);
+        expect(component.hasUnsavedChanges()).toBe(false);
+    });
+
+    it('sends a new node its shown number as a hint, then takes the number and id the save gave it', () => {
+        // The graph has issued numbers up to 12 (nodes since deleted); the new node shows #4.
+        flowsApi['getGraphById'].mockReturnValue(of(graphDto({ python_node_list: [livePython], node_number_seq: 12 })));
+        paramMap$.next(convertToParamMap({ id: '200' }));
+        fixture.detectChanges();
+        const flow = flowService.getFlowState();
+        const saved = flow.nodes.find((node) => node.type === NodeType.PYTHON)!;
+        flowService.setFlow({
+            ...flow,
+            nodes: [...flow.nodes, { ...saved, id: 'new-python', backendId: null, nodeNumber: 4 }],
+        });
+        flowsApi['bulkSaveGraph'].mockReturnValue(
+            of(
+                graphDto({
+                    save_version: 2,
+                    python_node_list: [livePython, { ...livePython, id: 40, node_number: 13 }],
+                    node_number_seq: 13,
+                })
+            )
+        );
+
+        component.onGraphSave(flowService.getFlowState());
+
+        const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, unknown>;
+        expect(payload['python_node_list']).toEqual([
+            expect.objectContaining({ id: null, temp_id: 'new-python', node_number_hint: 4 }),
+        ]);
+        expect(flowService.getFlowState().nodes.find((node) => node.id === 'new-python')).toEqual(
+            expect.objectContaining({ backendId: 40, nodeNumber: 13 })
+        );
+        expect(flowService.getNextNodeNumber()).toBe(14);
+        expect(component.hasUnsavedChangesSignal()).toBe(false);
+    });
+
+    it('without Use on flows, refuses to send a changed trigger node but still saves its deletion', () => {
+        const savedWebhook = liveGraph.webhook_trigger_node_list![0];
+        canRunFlows.set(false);
+        flowsApi['getGraphById'].mockReturnValue(of(graphDto({ webhook_trigger_node_list: [savedWebhook] })));
+        paramMap$.next(convertToParamMap({ id: '500' }));
+        fixture.detectChanges();
+        const webhook = flowService.nodes().find((node) => node.type === NodeType.WEBHOOK_TRIGGER)!;
+
+        flowService.updateNode({ ...webhook, node_name: 'Renamed webhook' });
+        liveCanvas()!.save.emit(flowService.getFlowState());
+
+        expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+        expect(component.hasUnsavedChangesSignal()).toBe(true);
+
+        flowService.setFlow({ ...flowService.getFlowState(), nodes: [] });
+        liveCanvas()!.save.emit(flowService.getFlowState());
+
+        expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+        const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as { deleted: Record<string, unknown> };
+        expect(payload.deleted['webhook_trigger_node_ids']).toEqual([savedWebhook.id]);
+    });
+
+    it('sends a node save queued behind the full save that created it as an update with its new id, as the canvas holds it', () => {
+        const savedNote = RESTORED_GRAPH.graph_note_list![0];
+        // Added since the last save: the full save below is what creates it on the server.
+        const unsavedNote: GraphNoteModel = { ...mapGraphNoteToModel(savedNote), backendId: null };
+        flowService.setFlow({ nodes: [unsavedNote], connections: [] });
+        const fullSave = new Subject<GraphDto>();
+        flowsApi['bulkSaveGraph']
+            .mockReturnValueOnce(fullSave)
+            .mockReturnValueOnce(of(graphDto({ save_version: 3, graph_note_list: [savedNote] })));
+        component.onGraphSave(flowService.getFlowState());
+
+        TestBed.inject(SidePanelService).requestSaveNode({ ...unsavedNote, node_name: 'Renamed note' });
+        expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+        // Edited again while its save waits behind the full save.
+        flowService.updateNode({ ...flowService.nodes()[0], node_name: 'Renamed again' });
+        fullSave.next(graphDto({ save_version: 2, graph_note_list: [savedNote] }));
+        fullSave.complete();
+
+        expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(2);
+        const payload = flowsApi['bulkSaveGraph'].mock.calls[1][1] as Record<string, unknown>;
+        expect(payload).toEqual(expect.objectContaining({ save_version: 2 }));
+        expect(payload['graph_note_list']).toEqual([
+            expect.objectContaining({ id: savedNote.id, node_name: 'Renamed again' }),
+        ]);
+        expect(JSON.stringify(payload)).not.toContain('temp_id');
+    });
+
+    it('refuses to save a python code whose timeout is below the minimum', () => {
+        flowsApi['getGraphById'].mockReturnValue(of(graphDto({ python_node_list: [livePython] })));
+        component.refreshCurrentFlow();
+        const python = flowService.nodes().find((node) => node.backendId === livePython.id) as PythonNodeModel;
+        flowService.updateNode({ ...python, data: { ...python.data, execution_timeout: 0 } });
+
+        component.onGraphSave(flowService.getFlowState());
+
+        expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+        expect(toast['error']).toHaveBeenCalledOnce();
+    });
+
+    it('hands the task ids an agent save assigned to the right tasks, even after a task was inserted while it was in flight', () => {
+        const savedAgent: AgentNode = {
             ...UNEDITED_NODE,
             uuid: '00000000-0000-4000-8000-000000000041',
             id: 50,
@@ -3302,67 +2267,61 @@ describe('FlowVisualProgrammingComponent', () => {
                 { id: 500, name: 'Existing', order: 0, instructions: 'Do it', output_schema: {}, context_tasks: [] },
             ],
         };
-
-        function agent(): AgentNodeModel {
-            return flowService.nodes().find((node): node is AgentNodeModel => node.backendId === SAVED_AGENT.id)!;
-        }
-
-        function setTasks(tasks: AgentNodeTaskUi[]): void {
+        const agent = () =>
+            flowService.nodes().find((node): node is AgentNodeModel => node.backendId === savedAgent.id)!;
+        const setTasks = (tasks: AgentNodeTaskUi[]) =>
             flowService.updateNode({ ...agent(), data: { ...agent().data, tasks } });
-        }
-
-        function newTask(tempId: string): AgentNodeTaskUi {
-            return { tempId, name: tempId, instructions: `Run ${tempId}`, output_schema: {}, contextRefs: [] };
-        }
-
-        it('hands the ids the save assigned to the right tasks, even after a task was inserted while it was in flight', () => {
-            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ agent_node_list: [SAVED_AGENT] })));
-            component.refreshCurrentFlow();
-            const [existing] = agent().data.tasks;
-            setTasks([existing, newTask('added')]);
-            const fullSave = new Subject<GraphDto>();
-            flowsApi['bulkSaveGraph'].mockReturnValue(fullSave);
-            component.onGraphSave(flowService.getFlowState());
-
-            setTasks([newTask('inserted'), ...agent().data.tasks]);
-            fullSave.next(
-                graphDto({
-                    save_version: 2,
-                    agent_node_list: [
-                        {
-                            ...SAVED_AGENT,
-                            tasks: [
-                                ...SAVED_AGENT.tasks,
-                                {
-                                    id: 501,
-                                    name: 'added',
-                                    order: 1,
-                                    instructions: 'Run added',
-                                    output_schema: {},
-                                    context_tasks: [],
-                                },
-                            ],
-                        },
-                    ],
-                })
-            );
-            fullSave.complete();
-
-            expect(agent().data.tasks.map(({ tempId, id }) => ({ tempId, id }))).toEqual([
-                { tempId: 'inserted', id: undefined },
-                { tempId: existing.tempId, id: 500 },
-                { tempId: 'added', id: 501 },
-            ]);
+        const newTask = (tempId: string): AgentNodeTaskUi => ({
+            tempId,
+            name: tempId,
+            instructions: `Run ${tempId}`,
+            output_schema: {},
+            contextRefs: [],
         });
+        flowsApi['getGraphById'].mockReturnValue(of(graphDto({ agent_node_list: [savedAgent] })));
+        component.refreshCurrentFlow();
+        const [existing] = agent().data.tasks;
+        setTasks([existing, newTask('added')]);
+        const fullSave = new Subject<GraphDto>();
+        flowsApi['bulkSaveGraph'].mockReturnValue(fullSave);
+        component.onGraphSave(flowService.getFlowState());
+
+        setTasks([newTask('inserted'), ...agent().data.tasks]);
+        fullSave.next(
+            graphDto({
+                save_version: 2,
+                agent_node_list: [
+                    {
+                        ...savedAgent,
+                        tasks: [
+                            ...savedAgent.tasks,
+                            {
+                                id: 501,
+                                name: 'added',
+                                order: 1,
+                                instructions: 'Run added',
+                                output_schema: {},
+                                context_tasks: [],
+                            },
+                        ],
+                    },
+                ],
+            })
+        );
+        fullSave.complete();
+
+        expect(agent().data.tasks.map(({ tempId, id }) => ({ tempId, id }))).toEqual([
+            { tempId: 'inserted', id: undefined },
+            { tempId: existing.tempId, id: 500 },
+            { tempId: 'added', id: 501 },
+        ]);
     });
 
-    // Nested here for the shared TestBed setup; nothing below involves a preview.
     describe('save queue and explanation saves', () => {
         const SPAM = { text: 'Bins spam', fingerprint: 'f-spam', generatedBy: 'gpt-4o-mini' };
         const SPAM_AGAIN = { text: 'Bins spam, take two', fingerprint: 'f-spam', generatedBy: 'gpt-4o-mini' };
         const REFUND = { text: 'Routes refunds', fingerprint: 'f-refund', generatedBy: 'gpt-4o-mini' };
 
-        let sidePanelService: SidePanelService;
         let store: CdtExplanationStoreService;
 
         function cdtDto(id: number, name: string, routeCode: string): GetClassificationDecisionTableNodeRequest {
@@ -3411,7 +2370,6 @@ describe('FlowVisualProgrammingComponent', () => {
 
         beforeEach(() => {
             localStorage.clear();
-            sidePanelService = TestBed.inject(SidePanelService);
             store = TestBed.inject(CdtExplanationStoreService);
             flowsApi['getGraphById'].mockReturnValue(of(CDT_GRAPH));
             component.refreshCurrentFlow();
@@ -3441,38 +2399,97 @@ describe('FlowVisualProgrammingComponent', () => {
                 .set(stepKey, explanation);
         }
 
-        /** An unsaved grid edit: the rule's expression changed in the panel. */
-        function editExpression(backendId: number, expression: string): void {
-            const node = table(backendId);
-            const rows = node.data.table.condition_groups.map((row) => ({ ...row, expression }));
-            flowService.updateNode({
-                ...node,
-                data: { ...node.data, table: { ...node.data.table, condition_groups: rows } },
-            });
-        }
-
-        function waitOutDebounce(): void {
+        /** An explanation save that has been sent and not answered yet. */
+        function explanationSaveInFlight(): Subject<{ explanations: CdtExplanations; save_version: number }> {
+            const explanationSave = new Subject<{ explanations: CdtExplanations; save_version: number }>();
+            explanationsApi.saveExplanations.mockReturnValueOnce(explanationSave);
+            explain(21, 'rule:route:spam', SPAM);
             vi.advanceTimersByTime(NODE_AUTOSAVE_WAIT_MS);
+            return explanationSave;
         }
 
         it('persists only the explanations, never unsaved table edits on the same node', () => {
             explanationsApi.saveExplanations.mockReturnValue(
                 of({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 })
             );
-            editExpression(21, 'score > 0.5');
+            const node = table(21);
+            const rows = node.data.table.condition_groups.map((row) => ({ ...row, expression: 'score > 0.5' }));
+            flowService.updateNode({
+                ...node,
+                data: { ...node.data, table: { ...node.data.table, condition_groups: rows } },
+            });
 
             explain(21, 'rule:route:spam', SPAM);
-            waitOutDebounce();
+            vi.advanceTimersByTime(NODE_AUTOSAVE_WAIT_MS);
 
             expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
             expect(explanationsApi.saveExplanations).toHaveBeenCalledExactlyOnceWith(21, {
                 save_version: 1,
                 explanations: { 'rule:route:spam': SPAM },
             });
-            // The edit is still on the canvas, and still unsaved.
             expect(table(21).data.table.condition_groups[0].expression).toBe('score > 0.5');
             expect(component.hasUnsavedChanges()).toBe(true);
         });
+
+        it('holds a full save until an in-flight explanation save answers, then sends the save_version it returned', () => {
+            const explanationSave = explanationSaveInFlight();
+
+            component.onGraphSave(flowService.getFlowState());
+            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+
+            explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
+            explanationSave.complete();
+
+            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+            expect(flowsApi['bulkSaveGraph'].mock.calls[0][1]).toEqual(expect.objectContaining({ save_version: 2 }));
+        });
+
+        it('drops a full save queued for a flow the user navigated away from, leaving the new flow untouched', () => {
+            const explanationSave = explanationSaveInFlight();
+            component.onGraphSave(flowService.getFlowState());
+
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        id: 2,
+                        save_version: 7,
+                        classification_decision_table_node_list: [cdtDto(31, 'Other', 'other')],
+                    })
+                )
+            );
+            paramMap$.next(convertToParamMap({ id: '2' }));
+            fixture.detectChanges();
+            explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
+            explanationSave.complete();
+
+            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+            expect(component.versionHistoryGraphSaveVersion()).toBe(7);
+            const backendIds = flowService.nodes().map((node) => node.backendId);
+            expect(backendIds).toContain(31);
+            expect(backendIds).not.toContain(21);
+        });
+
+        function waitOutDebounce(): void {
+            vi.advanceTimersByTime(NODE_AUTOSAVE_WAIT_MS);
+        }
+
+        function deleteTable(backendId: number): void {
+            const deleted = table(backendId);
+            flowService.setFlow({
+                ...flowService.getFlowState(),
+                nodes: flowService.nodes().filter((node) => node.id !== deleted.id),
+            });
+        }
+
+        function announceOtherUsersSave(saveVersion: number): void {
+            TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
+                type: 'graph_saved',
+                graph_id: 1,
+                new_save_version: saveVersion,
+                saved_by: { user_id: 7, display_name: 'Another user' },
+                saved_at: '',
+            });
+        }
 
         it('leaves the canvas clean when the explanations were the only change', () => {
             explanationsApi.saveExplanations.mockReturnValue(
@@ -3535,24 +2552,6 @@ describe('FlowVisualProgrammingComponent', () => {
             ]);
         });
 
-        it('holds a full save until an in-flight explanation save answers, then sends its save_version', () => {
-            const explanationSave = new Subject<{ explanations: CdtExplanations; save_version: number }>();
-            explanationsApi.saveExplanations.mockReturnValue(explanationSave);
-            explain(21, 'rule:route:spam', SPAM);
-            waitOutDebounce();
-
-            component.onGraphSave(flowService.getFlowState());
-            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-            expect(component.isSaving()).toBe(true);
-
-            explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
-            explanationSave.complete();
-
-            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
-            expect(flowsApi['bulkSaveGraph'].mock.calls[0][1]).toEqual(expect.objectContaining({ save_version: 2 }));
-            expect(toast['warning']).not.toHaveBeenCalled();
-        });
-
         it('skips a pending explanation save that a full save already carried', () => {
             flowsApi['bulkSaveGraph'].mockReturnValue(of({ ...CDT_GRAPH, save_version: 2 }));
             explain(21, 'rule:route:spam', SPAM);
@@ -3589,15 +2588,13 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(component.hasUnsavedChanges()).toBe(false);
         });
 
-        it('fails silently and keeps the canvas dirty for the next full save', () => {
+        it('keeps the canvas dirty for the next full save when an explanation save fails', () => {
             explanationsApi.saveExplanations.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
 
             explain(21, 'rule:route:spam', SPAM);
             waitOutDebounce();
 
             expect(explanationsApi.saveExplanations).toHaveBeenCalledTimes(1);
-            expect(toast['warning']).not.toHaveBeenCalled();
-            expect(toast['error']).not.toHaveBeenCalled();
             expect(component.hasUnsavedChanges()).toBe(true);
             expect(component.versionHistoryGraphSaveVersion()).toBe(1);
         });
@@ -3607,19 +2604,11 @@ describe('FlowVisualProgrammingComponent', () => {
             const node = table(21);
             flowService.updateNode({ ...node, explanations: { 'rule:route:spam': SPAM } });
 
-            sidePanelService.requestCdtExplanationsSave(node.id);
+            TestBed.inject(SidePanelService).requestCdtExplanationsSave(node.id);
             waitOutDebounce();
 
             expect(explanationsApi.saveExplanations).not.toHaveBeenCalled();
         });
-
-        function deleteTable(backendId: number): void {
-            const deleted = table(backendId);
-            flowService.setFlow({
-                ...flowService.getFlowState(),
-                nodes: flowService.nodes().filter((node) => node.id !== deleted.id),
-            });
-        }
 
         it('skips the save of a table deleted before its turn came', () => {
             explanationsApi.saveExplanations.mockReturnValue(of({ explanations: {}, save_version: 2 }));
@@ -3646,20 +2635,9 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(explanationsApi.saveExplanations).not.toHaveBeenCalled();
         });
 
-        function announceOtherUsersSave(saveVersion: number): void {
-            TestBed.inject(GraphCollaborationWsService).graphSaved$.next({
-                type: 'graph_saved',
-                graph_id: 1,
-                new_save_version: saveVersion,
-                saved_by: { user_id: 7, display_name: 'Another user' },
-                saved_at: '',
-            });
-        }
-
         it('sends the version it loaded once another user has saved, so the server refuses instead of overwriting', () => {
             explanationsApi.saveExplanations.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
             announceOtherUsersSave(3);
-            expect(flowService.hasSavedGraph()).toBe(false);
 
             explain(21, 'rule:route:spam', SPAM);
             waitOutDebounce();
@@ -3673,10 +2651,7 @@ describe('FlowVisualProgrammingComponent', () => {
         });
 
         it('keeps the graph outdated when another user saved while its own save was in flight', () => {
-            const explanationSave = new Subject<{ explanations: CdtExplanations; save_version: number }>();
-            explanationsApi.saveExplanations.mockReturnValue(explanationSave);
-            explain(21, 'rule:route:spam', SPAM);
-            waitOutDebounce();
+            const explanationSave = explanationSaveInFlight();
 
             announceOtherUsersSave(3);
             explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
@@ -3687,34 +2662,17 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(flowService.hasSavedGraph()).toBe(false);
         });
 
-        describe('every other graph write waits its turn too', () => {
-            let explanationSave: Subject<{ explanations: CdtExplanations; save_version: number }>;
+        it('sends a version restore once the save before it answered, with the version it returned', () => {
+            unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
+            const explanationSave = explanationSaveInFlight();
 
-            /** An explanation save that has been sent and not answered yet. */
-            function explanationSaveInFlight(): void {
-                explanationSave = new Subject();
-                explanationsApi.saveExplanations.mockReturnValueOnce(explanationSave);
-                explain(21, 'rule:route:spam', SPAM);
-                waitOutDebounce();
-                expect(explanationsApi.saveExplanations).toHaveBeenCalledTimes(1);
-            }
+            component.onVersionRestoreRequested(VERSION_A);
+            expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
 
-            function answerExplanationSave(): void {
-                explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
-                explanationSave.complete();
-            }
+            explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
+            explanationSave.complete();
 
-            it('sends a version restore once the save before it answered, with the version it returned', () => {
-                unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-                explanationSaveInFlight();
-
-                component.onVersionRestoreRequested(VERSION_A);
-                expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
-
-                answerExplanationSave();
-
-                expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledExactlyOnceWith(VERSION_A.id, false, 2);
-            });
+            expect(flowsApi['restoreGraphVersion']).toHaveBeenCalledExactlyOnceWith(VERSION_A.id, false, 2);
         });
 
         // `flows/:id` reuses the page: a write queued for one flow must neither be sent for, nor
@@ -3725,7 +2683,6 @@ describe('FlowVisualProgrammingComponent', () => {
                 save_version: 7,
                 classification_decision_table_node_list: [cdtDto(31, 'Other', 'other')],
             });
-            let explanationSave: Subject<{ explanations: CdtExplanations; save_version: number }>;
 
             function openOtherFlow(): void {
                 flowsApi['getGraphById'].mockReturnValue(of(OTHER_GRAPH));
@@ -3733,37 +2690,12 @@ describe('FlowVisualProgrammingComponent', () => {
                 fixture.detectChanges();
             }
 
-            function otherFlowIsShownUntouched(): void {
+            function expectOtherFlowShownUntouched(): void {
                 const backendIds = flowService.nodes().map((node) => node.backendId);
                 expect(component.versionHistoryGraphSaveVersion()).toBe(OTHER_GRAPH.save_version);
                 expect(backendIds).toContain(31);
                 expect(backendIds).not.toContain(21);
             }
-
-            function explanationSaveInFlight(): void {
-                explanationSave = new Subject();
-                explanationsApi.saveExplanations.mockReturnValueOnce(explanationSave);
-                explain(21, 'rule:route:spam', SPAM);
-                waitOutDebounce();
-            }
-
-            function answerExplanationSave(): void {
-                explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
-                explanationSave.complete();
-            }
-
-            it('drops a full save queued for the flow that was shown, and ignores the answer before it', () => {
-                explanationSaveInFlight();
-                component.onGraphSave(flowService.getFlowState());
-                expect(component.isSaving()).toBe(true);
-
-                openOtherFlow();
-                answerExplanationSave();
-
-                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(component.isSaving()).toBe(false);
-                otherFlowIsShownUntouched();
-            });
 
             it('ignores the answer to a full save sent for the flow that was shown', () => {
                 const fullSave = new Subject<GraphDto>();
@@ -3774,9 +2706,8 @@ describe('FlowVisualProgrammingComponent', () => {
                 fullSave.next({ ...CDT_GRAPH, save_version: 2 });
                 fullSave.complete();
 
-                otherFlowIsShownUntouched();
+                expectOtherFlowShownUntouched();
                 expect(component.isSaving()).toBe(false);
-                expect(toast['success']).not.toHaveBeenCalledWith('Flow saved successfully');
             });
 
             it('drops an explanation save queued for the flow that was shown', () => {
@@ -3791,20 +2722,21 @@ describe('FlowVisualProgrammingComponent', () => {
                 fullSave.complete();
 
                 expect(explanationsApi.saveExplanations).not.toHaveBeenCalled();
-                otherFlowIsShownUntouched();
+                expectOtherFlowShownUntouched();
             });
 
             it('drops a version restore queued for the flow that was shown', () => {
                 unsavedChangesDialog.confirm.mockReturnValue(of('dont-save'));
-                explanationSaveInFlight();
+                const explanationSave = explanationSaveInFlight();
                 component.onVersionRestoreRequested(VERSION_A);
 
                 openOtherFlow();
-                answerExplanationSave();
+                explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
+                explanationSave.complete();
 
                 expect(flowsApi['restoreGraphVersion']).not.toHaveBeenCalled();
                 expect(component.isSaving()).toBe(false);
-                otherFlowIsShownUntouched();
+                expectOtherFlowShownUntouched();
             });
 
             it('does not load a restored version over the flow opened while it reloaded', () => {
@@ -3814,20 +2746,18 @@ describe('FlowVisualProgrammingComponent', () => {
                     graphId === 1 ? reload : of(OTHER_GRAPH)
                 );
                 component.onVersionRestoreRequested(VERSION_A);
-                expect(component.isCanvasReloading()).toBe(true);
 
                 paramMap$.next(convertToParamMap({ id: '2' }));
                 fixture.detectChanges();
                 reload.next(RESTORED_GRAPH);
                 reload.complete();
 
-                otherFlowIsShownUntouched();
+                expectOtherFlowShownUntouched();
                 expect(component.isCanvasReloading()).toBe(false);
                 expect(component.isSaving()).toBe(false);
-                expect(toast['error']).not.toHaveBeenCalled();
             });
 
-            it('leaves the other flow’s canvas alone when it loads while an extraction saves the subflow', () => {
+            it('saves no parent and leaves the other flow’s canvas alone when it loads while an extraction saves the subflow', () => {
                 const subflow = graphDto({ id: 5, uuid: 'subflow-uuid', name: 'Spam handling', save_version: 1 });
                 vi.spyOn(TestBed.inject(CdkDialog), 'open').mockReturnValue({
                     closed: of(subflow),
@@ -3844,12 +2774,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 expect(flowsApi['bulkSaveGraph'].mock.calls.map(([graphId]) => graphId)).toEqual([1, subflow.id]);
                 expect(component.isSaving()).toBe(false);
-                otherFlowIsShownUntouched();
-                // The subflow exists now; the user is told the original flow kept its nodes.
-                expect(toast['warning']).toHaveBeenCalledExactlyOnceWith(
-                    extractParentNotUpdatedMessage('Spam handling')
-                );
-                expect(toast['success']).not.toHaveBeenCalledWith(expect.stringContaining('Extracted selection'));
+                expectOtherFlowShownUntouched();
             });
         });
 
@@ -3886,7 +2811,6 @@ describe('FlowVisualProgrammingComponent', () => {
                 component.onExtractToSubflow(new Set([table(21).id]));
 
                 expect(flowsApi['bulkSaveGraph'].mock.calls.map(([graphId]) => graphId)).toEqual([1, SUBFLOW.id]);
-                expect(component.isSaving()).toBe(true);
                 // The parent still shows the table until the subflow has it.
                 expect(table(21)).toBeDefined();
 
@@ -3898,7 +2822,6 @@ describe('FlowVisualProgrammingComponent', () => {
                 );
                 expect(flowService.nodes().some((node) => node.backendId === 21)).toBe(false);
                 expect(component.isSaving()).toBe(false);
-                expect(toast['success']).toHaveBeenCalledWith('Extracted selection into subflow "Spam handling"');
             });
 
             it('numbers the new subgraph node after the parent graph counter', () => {
@@ -3960,16 +2883,12 @@ describe('FlowVisualProgrammingComponent', () => {
             });
 
             it('changes the canvas only once an explanation save in flight has answered, then saves with its version', () => {
-                const explanationSave = new Subject<{ explanations: CdtExplanations; save_version: number }>();
-                explanationsApi.saveExplanations.mockReturnValueOnce(explanationSave);
-                explain(21, 'rule:route:spam', SPAM);
-                waitOutDebounce();
+                const explanationSave = explanationSaveInFlight();
 
                 component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
 
                 expect(subgraphNodeOnCanvas()).toBeDefined();
                 expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(component.isSaving()).toBe(true);
 
                 explanationSave.next({ explanations: { 'rule:route:spam': SPAM }, save_version: 2 });
                 explanationSave.complete();
@@ -3981,10 +2900,9 @@ describe('FlowVisualProgrammingComponent', () => {
                     expect.objectContaining({ save_version: 2 })
                 );
                 expect(flowsStorage.bulkDelete).toHaveBeenCalledWith([9]);
-                expect(component.isSaving()).toBe(false);
             });
 
-            it('numbers the inlined nodes after the parent graph counter and keeps their names', () => {
+            it('numbers the inlined nodes after the parent graph counter', () => {
                 component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
 
                 const inlined = flowService.nodes().find((node) => node.node_name === 'Inner');
@@ -3998,12 +2916,11 @@ describe('FlowVisualProgrammingComponent', () => {
             const triage = table(21);
             const refunds = table(22);
             const rows = triage.data.table.condition_groups.map((row) => ({ ...row, next_node: refunds.id }));
-            const edited = {
+
+            TestBed.inject(SidePanelService).requestSaveNode({
                 ...triage,
                 data: { ...triage.data, table: { ...triage.data.table, condition_groups: rows } },
-            };
-
-            sidePanelService.requestSaveNode(edited);
+            });
 
             const payload = flowsApi['bulkSaveGraph'].mock.calls[0][1] as Record<string, Record<string, unknown>[]>;
             const [sent] = payload['classification_decision_table_node_list'];

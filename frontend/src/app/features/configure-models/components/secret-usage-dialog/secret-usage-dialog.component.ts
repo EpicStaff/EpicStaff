@@ -32,6 +32,7 @@ import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
+    RealtimeChannelService,
     RealtimeConfigStorageService,
     SecretsApiService,
     SystemOneConfigStorageService,
@@ -55,6 +56,10 @@ import {
     toSecretUsageSummary,
 } from '../../models/secret-usage.model';
 import { SystemOneConfigDialogComponent } from '../system-one-config-dialog/system-one-config-dialog.component';
+import {
+    AddEditChannelDialogComponent,
+    AddEditChannelDialogData,
+} from '../voice-settings-section/add-edit-channel-dialog/add-edit-channel-dialog.component';
 
 export interface SecretUsageDialogData {
     secretId: number;
@@ -74,6 +79,8 @@ const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['realtime_config', 'Voice'],
     ['realtime_transcription_config', 'Transcription'],
     ['system_one_config', 'System One'],
+    ['twilio_channel', 'Twilio Channel'],
+    ['webhook_trigger_auth', 'Webhook Auth'],
 ]);
 
 @Component({
@@ -110,6 +117,7 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
+    private readonly realtimeChannelService = inject(RealtimeChannelService);
 
     public readonly secretName = this.data.secretName;
     public readonly nodeTypeLabels = NODE_TYPE_LABELS;
@@ -182,9 +190,37 @@ export class SecretUsageDialogComponent implements OnInit {
     public navigateToNamedItem(category: SecretUsageSimpleCategory, item: SecretUsageResourceItem): void {
         if (category.key === 'llm_configs') {
             this.navigateToLlmConfig(item);
+        } else if (category.key === 'channels') {
+            this.navigateToChannel(item);
         } else {
             this.navigateToTool(item);
         }
+    }
+
+    /**
+     * Twilio channels open the same Edit dialog the Voice Channels section uses, found by name.
+     * Webhook-trigger auth is edited inside the Webhooks section rather than from a
+     * channel of its own, so point the user there with a toast instead of failing silently.
+     */
+    private navigateToChannel(item: SecretUsageResourceItem): void {
+        if (item.type !== 'twilio_channel') {
+            this.toastService.info('Open from the Webhooks section.');
+            return;
+        }
+        this.realtimeChannelService
+            .getChannels()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((channels) => {
+                const match = channels.find((channel) => channel.name === item.name);
+                if (!match) {
+                    this.notFound(item.name);
+                    return;
+                }
+                this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
+                    disableClose: true,
+                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
+                });
+            });
     }
 
     private notFound(name: string): void {

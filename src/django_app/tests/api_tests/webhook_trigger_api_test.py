@@ -5,13 +5,11 @@ from unittest import mock
 import pytest
 from django.urls import reverse
 
+from src.shared.models import trigger_config_id
 from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTriggerNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -21,12 +19,6 @@ from tables.services.secrets import secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from rest_framework.test import APIClient
 
-# `NgrokWebhookConfig.auth_token` is now a Secret reference
-# (`auth_token_secret`) rather than a plaintext CharField — every place this
-# module used to pass `auth_token="..."` directly now creates a Secret first
-# via `secret_service.create(...)` and references it by id, mirroring the
-# fixture pattern already established for Telegram in
-# `telegram_trigger_node_api_test.py`.
 _secret_name_counter = itertools.count(1)
 
 
@@ -34,6 +26,13 @@ def _make_secret(org, text):
     return secret_service.create(
         text=text, org=org, name=f"webhook-test-secret-{next(_secret_name_counter)}"
     )
+
+
+@pytest.fixture(autouse=True)
+def _reachable_server(server_with_public_https):
+    """Telegram can call this server unless a test asks for
+    `server_without_public_https`, which runs after this autouse fixture and so
+    overrides it."""
 
 
 @pytest.fixture
@@ -61,14 +60,12 @@ def other_org_client(other_org, django_user_model):
 class TestWebhookTriggerAndNodeAPI:
     def test_create_webhook_trigger(self, auth_client, default_org):
         """
-        Basic smoke test for /api/webhook-triggers/ create endpoint.
-        Creates a trigger with no provider (provider_type=None), lands in the
-        caller's active org.
+        Basic smoke test for /api/webhook-triggers/ create endpoint: the trigger
+        lands in the caller's active org.
         """
         url = reverse("webhooktrigger-list")
         payload = {
             "path": "myWebhook123",
-            "provider_type": None,
         }
 
         response = auth_client.post(url, payload, format="json")
@@ -77,7 +74,6 @@ class TestWebhookTriggerAndNodeAPI:
         assert WebhookTrigger.objects.count() == 1
         trigger = WebhookTrigger.objects.first()
         assert trigger.path == "myWebhook123"
-        assert trigger.provider_type is None
         assert trigger.org_id == default_org.id
 
     def test_create_webhook_trigger_node_with_nested_trigger(
@@ -91,7 +87,7 @@ class TestWebhookTriggerAndNodeAPI:
         """
         trigger_response = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "myWebhookNested", "provider_type": None},
+            {"path": "myWebhookNested"},
             format="json",
         )
         assert trigger_response.status_code == 201, trigger_response.json()
@@ -118,9 +114,7 @@ class TestWebhookTriggerAndNodeAPI:
         assert data["node_name"] == "My Webhook Trigger"
         assert data["webhook_trigger"] == trigger_id
 
-        # WebhookTrigger should be created with no provider type, org-stamped
         trigger = WebhookTrigger.objects.get(path="myWebhookNested")
-        assert trigger.provider_type is None
         assert trigger.org_id == default_org.id
 
     def test_create_webhook_trigger_node_without_trigger(
@@ -149,119 +143,18 @@ class TestWebhookTriggerAndNodeAPI:
         data = response.json()
         assert data["webhook_trigger"] is None
 
-    def test_create_webhook_trigger_node_with_ngrok_trigger(
-        self, auth_client, graph: Graph, default_org
-    ):
-        """
-        Create a WebhookTrigger with a nested ngrok config via
-        /api/webhook-triggers/, then attach it to a node by id.
-        """
-        secret = _make_secret(default_org, "test-token-abc")
-        trigger_response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "myNgrokWebhook",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "test-ngrok",
-                    "auth_token_secret_id": secret.id,
-                    "domain": None,
-                },
-            },
-            format="json",
-        )
-        assert trigger_response.status_code == 201, trigger_response.json()
-        trigger_id = trigger_response.json()["id"]
-
-        url = reverse("webhooktriggernode-list")
-        payload = {
-            "node_name": "My Ngrok Webhook Trigger",
-            "graph": graph.id,
-            "python_code": {
-                "libraries": [],
-                "code": "def handler(event, context):\n    return event",
-                "entrypoint": "handler",
-                "global_kwargs": {},
-            },
-            "webhook_trigger": trigger_id,
-            "metadata": {},
-        }
-
-        response = auth_client.post(url, payload, format="json")
-
-        assert response.status_code == 201, response.json()
-        data = response.json()
-        assert data["node_name"] == "My Ngrok Webhook Trigger"
-        assert data["webhook_trigger"] == trigger_id
-
-        trigger = WebhookTrigger.objects.get(path="myNgrokWebhook")
-        assert trigger.provider_type == ProviderType.NGROK
-        assert NgrokWebhookConfig.objects.filter(trigger=trigger).exists()
-
-    def test_create_webhook_trigger_node_with_direct_trigger(
-        self, auth_client, graph: Graph
-    ):
-        """
-        Create a direct WebhookTrigger via /api/webhook-triggers/, then
-        attach it to a node by id.
-        """
-        trigger_response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "myDirectWebhook",
-                "provider_type": "direct",
-            },
-            format="json",
-        )
-        assert trigger_response.status_code == 201, trigger_response.json()
-        trigger_id = trigger_response.json()["id"]
-
-        url = reverse("webhooktriggernode-list")
-        payload = {
-            "node_name": "My Direct Webhook Trigger",
-            "graph": graph.id,
-            "python_code": {
-                "libraries": [],
-                "code": "def handler(event, context):\n    return event",
-                "entrypoint": "handler",
-                "global_kwargs": {},
-            },
-            "webhook_trigger": trigger_id,
-            "metadata": {},
-        }
-
-        response = auth_client.post(url, payload, format="json")
-
-        assert response.status_code == 201, response.json()
-        data = response.json()
-        assert data["node_name"] == "My Direct Webhook Trigger"
-        assert data["webhook_trigger"] == trigger_id
-
-        trigger = WebhookTrigger.objects.get(path="myDirectWebhook")
-        assert trigger.provider_type == ProviderType.DIRECT
-        assert DirectWebhookConfig.objects.filter(trigger=trigger).exists()
-
     def test_get_webhook_trigger_node_expands_nested_trigger_info(
         self, auth_client, graph: Graph, default_org
     ):
         """
         GET on /api/webhook-trigger-nodes/{id}/ (and the list endpoint) must
         expand `webhook_trigger` to its full nested representation (path,
-        provider_type, ngrok_config) instead of the bare id — the write side
-        (POST/PATCH) still takes/returns a plain id.
+        live_url) instead of the bare id — the write side (POST/PATCH) still
+        takes/returns a plain id.
         """
-        secret = _make_secret(default_org, "super-secret-value")
         trigger_response = auth_client.post(
             reverse("webhooktrigger-list"),
-            {
-                "path": "myNgrokWebhookForGet",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "get-test-ngrok",
-                    "auth_token_secret_id": secret.id,
-                    "domain": None,
-                },
-            },
+            {"path": "myWebhookForGet"},
             format="json",
         )
         assert trigger_response.status_code == 201, trigger_response.json()
@@ -295,18 +188,18 @@ class TestWebhookTriggerAndNodeAPI:
         wt = detail.json()["webhook_trigger"]
         assert wt is not None
         assert wt["id"] == trigger_id
-        assert wt["path"] == "myNgrokWebhookForGet"
-        assert wt["provider_type"] == "ngrok"
-        assert wt["ngrok_config"]["name"] == "get-test-ngrok"
-        # auth_token must stay write-only/masked on the nested read
-        assert "auth_token" not in wt["ngrok_config"]
+        assert wt["path"] == "myWebhookForGet"
+        trigger = WebhookTrigger.objects.get(pk=trigger_id)
+        assert wt["live_url"] == (
+            f"https://staff.example.com/webhooks/{trigger.public_id.hex}/myWebhookForGet"
+        )
 
         listing = auth_client.get(reverse("webhooktriggernode-list"))
         assert listing.status_code == 200
         listed = next(
             row for row in listing.json()["results"] if row["id"] == node_id
         )
-        assert listed["webhook_trigger"]["path"] == "myNgrokWebhookForGet"
+        assert listed["webhook_trigger"]["path"] == "myWebhookForGet"
 
     def test_get_webhook_trigger_node_with_no_trigger_returns_null(
         self, auth_client, graph: Graph
@@ -345,7 +238,7 @@ class TestWebhookTriggerOrgIsolation:
     ):
         create = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "org-crud-path", "provider_type": None},
+            {"path": "org-crud-path"},
             format="json",
         )
         assert create.status_code == 201
@@ -390,7 +283,7 @@ class TestWebhookTriggerOrgIsolation:
         self, auth_client, other_org_client, other_org
     ):
         other_trigger = WebhookTrigger.objects.create(
-            path="other-org-only-path", provider_type=None, org=other_org
+            path="other-org-only-path", org=other_org
         )
         # /api/webhook-triggers/ only surfaces triggers
         # attached to a flow trigger node — attach one in other_org so the
@@ -436,12 +329,12 @@ class TestWebhookTriggerOrgIsolation:
         """A path is unique per organization: every URL carries its trigger's own id."""
         own = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "same-path-two-orgs", "provider_type": None},
+            {"path": "same-path-two-orgs"},
             format="json",
         )
         other = other_org_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "same-path-two-orgs", "provider_type": None},
+            {"path": "same-path-two-orgs"},
             format="json",
         )
 
@@ -455,7 +348,7 @@ class TestWebhookTriggerOrgIsolation:
         self, auth_client, graph: Graph, other_org
     ):
         other_trigger = WebhookTrigger.objects.create(
-            path="cross-org-int-ref", provider_type=None, org=other_org
+            path="cross-org-int-ref", org=other_org
         )
 
         response = auth_client.post(
@@ -476,250 +369,28 @@ class TestWebhookTriggerOrgIsolation:
         )
         assert response.status_code == 400
 
-    def test_non_superadmin_can_set_ngrok_config_on_own_org_trigger(
-        self, auth_client, default_org
-    ):
-        secret = _make_secret(default_org, "secret-token-value")
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "own-org-ngrok",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "own-org-ngrok-config",
-                    "auth_token_secret_id": secret.id,
-                    "domain": None,
-                },
-            },
-            format="json",
-        )
-        assert response.status_code == 201, response.json()
-        trigger = WebhookTrigger.objects.get(path="own-org-ngrok")
-        assert NgrokWebhookConfig.objects.filter(trigger=trigger).exists()
-
-    def test_auth_token_absent_from_get_response(
-        self, auth_client, graph: Graph, default_org
-    ):
-        secret = _make_secret(default_org, "super-secret-value")
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "hide-auth-token",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "hide-token-config",
-                    "auth_token_secret_id": secret.id,
-                    "domain": None,
-                },
-            },
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-
-        # WebhookTriggerViewSet.get_queryset only surfaces triggers attached
-        # to a flow trigger node — attach one so the detail lookup below
-        # resolves for a real flow-owned trigger.
-        node_response = auth_client.post(
-            reverse("webhooktriggernode-list"),
-            {
-                "node_name": "Ngrok auth token hidden",
-                "graph": graph.id,
-                "python_code": {
-                    "libraries": [],
-                    "code": "def handler(event, context):\n    return event",
-                    "entrypoint": "handler",
-                    "global_kwargs": {},
-                },
-                "webhook_trigger": trigger_id,
-                "metadata": {},
-            },
-            format="json",
-        )
-        assert node_response.status_code == 201, node_response.json()
-
-        detail = auth_client.get(reverse("webhooktrigger-detail", args=[trigger_id]))
-        assert detail.status_code == 200
-        ngrok_config = detail.json()["ngrok_config"]
-        assert "auth_token" not in ngrok_config
-
-
 def _trigger_detail(trigger):
     return reverse("webhooktrigger-detail", args=[trigger.id])
 
 
-def _ngrok_trigger(org, path):
-    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.NGROK, org=org)
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="ng", auth_token_secret=_make_secret(org, "old"))
-    return trigger
-
-
-def _direct_trigger(org, path):
-    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.DIRECT, org=org)
-    DirectWebhookConfig.objects.create(trigger=trigger)
-    return trigger
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("make_trigger", "payload", "expected_provider", "kept_config"),
-    [
-        (
-            _ngrok_trigger,
-            lambda org: {"provider_type": "direct"},
-            ProviderType.DIRECT,
-            DirectWebhookConfig,
-        ),
-        (
-            _direct_trigger,
-            lambda org: {
-                "provider_type": "ngrok",
-                "ngrok_config": {"name": "ng", "auth_token_secret_id": _make_secret(org, "new").id, "domain": None},
-            },
-            ProviderType.NGROK,
-            NgrokWebhookConfig,
-        ),
-        (_direct_trigger, lambda org: {"provider_type": None}, None, None),
-    ],
-    ids=["ngrok-to-direct", "direct-to-ngrok", "provider-cleared"],
-)
-def test_switching_provider_deletes_the_previous_providers_config(
-    auth_client, default_org, make_trigger, payload, expected_provider, kept_config
-):
-    trigger = make_trigger(default_org, "switch-path")
-
-    response = auth_client.patch(_trigger_detail(trigger), payload(default_org), format="json")
-
-    assert response.status_code == 200, response.json()
-    trigger.refresh_from_db()
-    assert trigger.provider_type == expected_provider
-    remaining = {
-        config_model
-        for config_model in (NgrokWebhookConfig, DirectWebhookConfig)
-        if config_model.objects.filter(trigger=trigger).exists()
-    }
-    assert remaining == ({kept_config} if kept_config else set())
-
-
-@pytest.mark.django_db
-def test_same_provider_updates_its_config_in_place(auth_client, default_org):
-    trigger = _ngrok_trigger(default_org, "same-provider")
-    new_secret = _make_secret(default_org, "new")
-
-    response = auth_client.patch(
-        _trigger_detail(trigger),
-        {"provider_type": "ngrok", "ngrok_config": {"name": "ng", "auth_token_secret_id": new_secret.id, "domain": None}},
-        format="json",
-    )
-
-    assert response.status_code == 200, response.json()
-    assert NgrokWebhookConfig.objects.get(trigger=trigger).auth_token_secret_id == new_secret.id
-
-
-@pytest.mark.django_db
-class TestWebhookTriggerTwilioOnlyVisibility:
-    """Corrected: /api/webhook-triggers/ exposes every
-    WebhookTrigger in the org regardless of what else references it.
-    WebhookTrigger is a standalone resource — a row also reused by
-    TwilioChannelSerializer (an AGENTS-domain concern) has no bearing on its
-    visibility through this Flows endpoint."""
-
-    def test_twilio_only_trigger_remains_visible(self, auth_client, default_org):
-        from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-
-        twilio_only_trigger = WebhookTrigger.objects.create(
-            path="twilio-only-path", provider_type=None, org=default_org
-        )
-        realtime_channel = RealtimeChannel.objects.create(
-            name="twilio-only-channel", org=default_org
-        )
-        TwilioChannel.objects.create(
-            channel=realtime_channel,
-            account_sid="AC_test",
-            auth_token_secret=_make_secret(default_org, "auth_test"),
-            webhook_trigger=twilio_only_trigger,
-        )
-
-        listing = auth_client.get(reverse("webhooktrigger-list"))
-        assert listing.status_code == 200
-        ids = [row["id"] for row in listing.json()["results"]]
-        assert twilio_only_trigger.id in ids
-
-        detail = auth_client.get(
-            reverse("webhooktrigger-detail", args=[twilio_only_trigger.id])
-        )
-        assert detail.status_code == 200
-
-    def test_trigger_with_flow_node_and_twilio_only_trigger_both_remain_visible(
-        self, auth_client, graph: Graph, default_org
-    ):
-        from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-
-        # A Twilio-only trigger in the same org, to prove it stays visible too.
-        twilio_only_trigger = WebhookTrigger.objects.create(
-            path="twilio-only-sibling", provider_type=None, org=default_org
-        )
-        realtime_channel = RealtimeChannel.objects.create(
-            name="twilio-only-sibling-channel", org=default_org
-        )
-        TwilioChannel.objects.create(
-            channel=realtime_channel,
-            account_sid="AC_test",
-            auth_token_secret=_make_secret(default_org, "auth_test"),
-            webhook_trigger=twilio_only_trigger,
-        )
-
-        # A real flow-owned trigger: created via /api/webhook-triggers/, then
-        # attached to a node by id (inline node creation was removed).
-        trigger_response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {"path": "flow-owned-path", "provider_type": None},
-            format="json",
-        )
-        assert trigger_response.status_code == 201, trigger_response.json()
-        flow_owned_trigger_id = trigger_response.json()["id"]
-
-        node_response = auth_client.post(
-            reverse("webhooktriggernode-list"),
-            {
-                "node_name": "Flow owned trigger",
-                "graph": graph.id,
-                "python_code": {
-                    "libraries": [],
-                    "code": "def handler(event, context):\n    return event",
-                    "entrypoint": "handler",
-                    "global_kwargs": {},
-                },
-                "webhook_trigger": flow_owned_trigger_id,
-                "metadata": {},
-            },
-            format="json",
-        )
-        assert node_response.status_code == 201, node_response.json()
-        flow_owned_trigger = WebhookTrigger.objects.get(path="flow-owned-path")
-
-        listing = auth_client.get(reverse("webhooktrigger-list"))
-        assert listing.status_code == 200
-        ids = [row["id"] for row in listing.json()["results"]]
-        assert flow_owned_trigger.id in ids
-        assert twilio_only_trigger.id in ids
+def _trigger(org, path):
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("method", "payload"),
     [
-        ("put", {"path": "taken-path", "provider_type": "ngrok", "ngrok_config": {"name": "ng", "domain": None}}),
-        # A PATCH that omits provider_type must still compare against the trigger's own provider.
+        ("put", {"path": "taken-path"}),
         ("patch", {"path": "taken-path"}),
     ],
-    ids=["full-update", "partial-update-without-provider"],
+    ids=["full-update", "partial-update"],
 )
 def test_renaming_a_trigger_onto_a_taken_path_is_a_400_not_an_integrity_error(
     auth_client, default_org, method, payload
 ):
-    WebhookTrigger.objects.create(path="taken-path", provider_type=ProviderType.NGROK, org=default_org)
-    trigger = _ngrok_trigger(default_org, "my-own-path")
+    WebhookTrigger.objects.create(path="taken-path", org=default_org)
+    trigger = _trigger(default_org, "my-own-path")
 
     response = getattr(auth_client, method)(_trigger_detail(trigger), payload, format="json")
 
@@ -731,7 +402,7 @@ def test_renaming_a_trigger_onto_a_taken_path_is_a_400_not_an_integrity_error(
 
 @pytest.mark.django_db
 def test_renaming_a_trigger_onto_a_free_path_succeeds(auth_client, default_org):
-    trigger = _ngrok_trigger(default_org, "original-path")
+    trigger = _trigger(default_org, "original-path")
 
     response = auth_client.patch(_trigger_detail(trigger), {"path": "brand-new-unique-path"}, format="json")
 
@@ -751,11 +422,11 @@ _MALFORMED_PATHS = ["foo/", "/foo", "foo/bar", "-foo", "foo bar"]
 def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
     other_org_client, default_org
 ):
-    _direct_trigger(default_org, "foo")
+    _trigger(default_org, "foo")
 
     response = other_org_client.post(
         reverse("webhooktrigger-list"),
-        {"path": "foo/", "provider_type": "direct"},
+        {"path": "foo/"},
         format="json",
     )
 
@@ -769,7 +440,7 @@ def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
 def test_creating_a_trigger_with_a_malformed_path_is_a_400(auth_client, path):
     response = auth_client.post(
         reverse("webhooktrigger-list"),
-        {"path": path, "provider_type": "direct"},
+        {"path": path},
         format="json",
     )
 
@@ -781,7 +452,7 @@ def test_creating_a_trigger_with_a_malformed_path_is_a_400(auth_client, path):
 @pytest.mark.django_db
 @pytest.mark.parametrize("path", _MALFORMED_PATHS)
 def test_renaming_a_trigger_to_a_malformed_path_is_a_400(auth_client, default_org, path):
-    trigger = _direct_trigger(default_org, "my-own-path")
+    trigger = _trigger(default_org, "my-own-path")
 
     response = auth_client.patch(_trigger_detail(trigger), {"path": path}, format="json")
 
@@ -798,105 +469,40 @@ class TestWebhookTriggerCreateDoesNotMerge:
     insert; `validate()` (already covered by the tests above) is the
     only thing allowed to reject a request before it reaches `create()`."""
 
-    def test_duplicate_path_and_provider_type_is_rejected_not_merged(
-        self, auth_client, default_org
-    ):
-        """An exact (path, provider_type) duplicate must be rejected with a
-        clean validation error, and must not mutate the existing row."""
-        existing = WebhookTrigger.objects.create(
-            path="dup-path-same-provider",
-            provider_type=ProviderType.NGROK,
-            org=default_org,
+    def test_duplicate_path_is_rejected_not_merged(self, auth_client, default_org):
+        """A duplicate path must be rejected with a clean validation error, and must
+        not mutate the existing row or its auth."""
+        existing = WebhookTrigger.objects.create(path="dup-path", org=default_org)
+        original_secret = _make_secret(default_org, "original-webhook-secret-value-0123456789")
+        WebhookTriggerService().set_trigger_auth_secret(
+            existing, secret=original_secret, kind=WebhookTriggerAuthKind.WEBHOOK
         )
-        original_secret = _make_secret(default_org, "original-token")
-        NgrokWebhookConfig.objects.create(
-            trigger=existing,
-            name="original-ngrok",
-            auth_token_secret=original_secret,
-        )
-        hijack_secret = _make_secret(default_org, "hijack-token")
+        hijack_secret = _make_secret(default_org, "hijack-webhook-secret-value-0123456789ab")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
-            {
-                "path": "dup-path-same-provider",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "hijack-attempt",
-                    "auth_token_secret_id": hijack_secret.id,
-                    "domain": None,
-                },
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400
-        # exactly one row for this (path, provider_type) — no merge, no new row
-        assert (
-            WebhookTrigger.objects.filter(
-                path="dup-path-same-provider", provider_type=ProviderType.NGROK
-            ).count()
-            == 1
-        )
-        existing.refresh_from_db()
-        assert existing.provider_type == ProviderType.NGROK
-        ngrok_config = NgrokWebhookConfig.objects.get(trigger=existing)
-        assert ngrok_config.name == "original-ngrok"
-        assert ngrok_config.auth_token_secret_id == original_secret.id
-
-    def test_same_path_different_provider_type_is_rejected(
-        self, auth_client, default_org
-    ):
-        """Within an organization a path is unique whatever the provider.
-        POSTing a new provider_type for an existing path must be rejected, not
-        create a sibling row or hijack/mutate the existing one."""
-        existing = WebhookTrigger.objects.create(
-            path="shared-path-diff-provider",
-            provider_type=ProviderType.DIRECT,
-            org=default_org,
-        )
-        DirectWebhookConfig.objects.create(trigger=existing)
-
-        secret = _make_secret(default_org, "new-token")
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "shared-path-diff-provider",
-                "provider_type": "ngrok",
-                "ngrok_config": {
-                    "name": "new-ngrok-cfg",
-                    "auth_token_secret_id": secret.id,
-                    "domain": None,
-                },
-            },
+            {"path": "dup-path", "auth_secret_id": hijack_secret.id, "is_enabled": False},
             format="json",
         )
 
         assert response.status_code == 400, response.json()
-
-        # the original row must be untouched — same provider, config intact
+        # exactly one row for this path — no merge, no new row
+        assert WebhookTrigger.objects.filter(path="dup-path").count() == 1
         existing.refresh_from_db()
-        assert existing.provider_type == ProviderType.DIRECT
-        assert DirectWebhookConfig.objects.filter(trigger=existing).exists()
-
-        # no sibling row was created
-        assert (
-            WebhookTrigger.objects.filter(path="shared-path-diff-provider").count()
-            == 1
-        )
+        assert existing.is_enabled is True
+        assert WebhookTriggerAuth.objects.get(trigger=existing).secret_id == original_secret.id
 
     def test_fresh_unique_path_creates_normally(self, auth_client, default_org):
         """No-regression sanity check: a normal POST with a fresh, unique
         path still creates a single new WebhookTrigger as before."""
         response = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "brand-new-fresh-path", "provider_type": None},
+            {"path": "brand-new-fresh-path"},
             format="json",
         )
 
         assert response.status_code == 201, response.json()
         trigger = WebhookTrigger.objects.get(path="brand-new-fresh-path")
-        assert trigger.provider_type is None
         assert trigger.org_id == default_org.id
         assert WebhookTrigger.objects.filter(path="brand-new-fresh-path").count() == 1
 
@@ -940,7 +546,7 @@ class TestWebhookTriggerPathPerOrganization:
 
     @pytest.mark.parametrize(
         "payload",
-        [{"path": "kept-old-url-path"}, {"provider_type": "direct"}],
+        [{"path": "kept-old-url-path"}, {"is_enabled": False}],
         ids=["same-path", "other-field"],
     )
     def test_an_update_that_keeps_the_path_keeps_the_old_url(
@@ -1005,16 +611,16 @@ class TestWebhookTriggerPublicId:
         assert response.json()["public_id"] == trigger.public_id.hex
 
     @pytest.mark.parametrize(
-        ("make_trigger", "payload"),
+        "payload",
         [
-            (_direct_trigger, {"path": "renamed-keeps-id"}),
-            (_ngrok_trigger, {"provider_type": "direct"}),
-            (_direct_trigger, {"public_id": "0123456789abcdef0123456789abcdef"}),
+            {"path": "renamed-keeps-id"},
+            {"is_enabled": False},
+            {"public_id": "0123456789abcdef0123456789abcdef"},
         ],
-        ids=["rename", "provider-switch", "requested-id"],
+        ids=["rename", "offline-switch", "requested-id"],
     )
-    def test_an_update_keeps_the_public_id(self, auth_client, default_org, make_trigger, payload):
-        trigger = make_trigger(default_org, "keeps-its-id")
+    def test_an_update_keeps_the_public_id(self, auth_client, default_org, payload):
+        trigger = _trigger(default_org, "keeps-its-id")
         original_id = trigger.public_id
 
         response = auth_client.patch(_trigger_detail(trigger), payload, format="json")
@@ -1027,41 +633,47 @@ class TestWebhookTriggerPublicId:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("tunnel_url", "telegram_linked", "legacy_path_route", "expected_urls"),
+    ("public_base_url", "telegram_linked", "legacy_path_route", "expected_urls"),
     [
         (
-            "https://abcd1234.ngrok-free.app",
+            "https://staff.example.com",
             False,
             False,
-            ("https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path", None),
+            ("https://staff.example.com/webhooks/{public_id}/my-trigger-path", None),
         ),
         # Telegram-linked triggers are routed the same way.
         (
-            "https://abcd1234.ngrok-free.app",
+            "https://staff.example.com",
             True,
             False,
-            ("https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path", None),
+            ("https://staff.example.com/webhooks/{public_id}/my-trigger-path", None),
         ),
         # A trigger from before the upgrade also shows the old URL it still answers on.
         (
-            "https://abcd1234.ngrok-free.app/",
+            "https://staff.example.com/",
             False,
             True,
             (
-                "https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path",
-                "https://abcd1234.ngrok-free.app/webhooks/my-trigger-path",
+                "https://staff.example.com/webhooks/{public_id}/my-trigger-path",
+                "https://staff.example.com/webhooks/my-trigger-path",
             ),
         ),
-        # No tunnel yet: no URL rather than "None/<path>".
-        (None, False, True, (None, None)),
+        # A server without public https still shows its address: a plain webhook works.
+        (
+            "http://localhost",
+            False,
+            False,
+            ("http://localhost/webhooks/{public_id}/my-trigger-path", None),
+        ),
     ],
-    ids=["tunnel-up", "telegram-linked", "legacy", "no-tunnel"],
+    ids=["public-https", "telegram-linked", "legacy", "local-server"],
 )
-def test_live_url_is_the_tunnel_base_plus_the_trigger_id_and_path(
-    auth_client, default_org, tunnel_url, telegram_linked, legacy_path_route, expected_urls
+def test_live_url_is_the_server_base_plus_the_trigger_id_and_path(
+    auth_client, default_org, settings, public_base_url, telegram_linked, legacy_path_route, expected_urls
 ):
     """The webhook service routes POST /webhooks/<public id>/<path>, so that is the URL to show."""
-    trigger = _ngrok_trigger(default_org, "my-trigger-path")
+    settings.WEBHOOK_PUBLIC_BASE_URL = public_base_url
+    trigger = _trigger(default_org, "my-trigger-path")
     WebhookTrigger.objects.filter(pk=trigger.pk).update(legacy_path_route=legacy_path_route)
     if telegram_linked:
         TelegramTriggerNode.objects.create(
@@ -1070,11 +682,7 @@ def test_live_url_is_the_tunnel_base_plus_the_trigger_id_and_path(
             webhook_trigger=trigger,
         )
 
-    with mock.patch(
-        "tables.services.webhook_trigger_service.WebhookTriggerService.get_tunnel_url_for_trigger",
-        return_value=tunnel_url,
-    ):
-        response = auth_client.get(_trigger_detail(trigger))
+    response = auth_client.get(_trigger_detail(trigger))
 
     assert response.status_code == 200, response.json()
     expected_live_url, expected_legacy_url = (
@@ -1085,6 +693,22 @@ def test_live_url_is_the_tunnel_base_plus_the_trigger_id_and_path(
         expected_live_url,
         expected_legacy_url,
     )
+
+
+@pytest.mark.django_db
+def test_a_binned_trigger_shows_no_url(default_org):
+    """The recycle bin lists the trigger with the same serializer; it has no address there."""
+    from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
+
+    trigger = WebhookTrigger.objects.create(
+        path="binned-path", org=default_org, legacy_path_route=True
+    )
+    trigger.delete()
+    binned = WebhookTrigger.all_objects.get(pk=trigger.pk)
+
+    data = WebhookTriggerNestedSerializer(binned).data
+
+    assert (data["live_url"], data["legacy_url"]) == (None, None)
 
 
 @pytest.mark.django_db
@@ -1131,7 +755,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
         self, auth_client, graph: Graph, default_org, mock_telegram_service
     ):
         trigger = WebhookTrigger.objects.create(
-            path="claimed-by-webhook-node", provider_type=None, org=default_org
+            path="claimed-by-webhook-node", org=default_org
         )
         webhook_create = auth_client.post(
             reverse("webhooktriggernode-list"),
@@ -1158,7 +782,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
         self, auth_client, graph: Graph, default_org, mock_telegram_service
     ):
         trigger = WebhookTrigger.objects.create(
-            path="claimed-by-telegram-node", provider_type=None, org=default_org
+            path="claimed-by-telegram-node", org=default_org
         )
         telegram_create = auth_client.post(
             reverse("telegramtriggernode-list"),
@@ -1196,7 +820,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
         from tables.models.session_models import Session
 
         trigger = WebhookTrigger.objects.create(
-            path="single-attach-api-path", provider_type=ProviderType.DIRECT, org=default_org
+            path="single-attach-api-path", org=default_org
         )
         webhook_create = auth_client.post(
             reverse("webhooktriggernode-list"),
@@ -1249,7 +873,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
                 {
                     "path": trigger.path,
                     "payload": {"m": 1},
-                    "config_id": f"direct:{default_org.id}:{trigger.path}",
+                    "config_id": trigger_config_id(default_org.id, trigger.path),
                 }
             )
         }
@@ -1267,10 +891,10 @@ class TestCrossTypeTriggerNodeConflictValidation:
         detach, reattach to a different trigger) for `WebhookTriggerNode`
         must keep working unaffected by the new cross-type check."""
         trigger_a = WebhookTrigger.objects.create(
-            path="webhook-node-flow-a", provider_type=None, org=default_org
+            path="webhook-node-flow-a", org=default_org
         )
         trigger_b = WebhookTrigger.objects.create(
-            path="webhook-node-flow-b", provider_type=None, org=default_org
+            path="webhook-node-flow-b", org=default_org
         )
 
         create = auth_client.post(
@@ -1313,10 +937,10 @@ class TestCrossTypeTriggerNodeConflictValidation:
         """Regression guard: the ordinary single-type flow for
         `TelegramTriggerNode` must keep working unaffected."""
         trigger_a = WebhookTrigger.objects.create(
-            path="telegram-node-flow-a", provider_type=None, org=default_org
+            path="telegram-node-flow-a", org=default_org
         )
         trigger_b = WebhookTrigger.objects.create(
-            path="telegram-node-flow-b", provider_type=None, org=default_org
+            path="telegram-node-flow-b", org=default_org
         )
 
         create = auth_client.post(
@@ -1351,7 +975,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
         referencing that trigger IS this instance) must not be rejected as a
         conflict against itself."""
         trigger = WebhookTrigger.objects.create(
-            path="telegram-self-owned", provider_type=None, org=default_org
+            path="telegram-self-owned", org=default_org
         )
         create = auth_client.post(
             reverse("telegramtriggernode-list"),
@@ -1432,7 +1056,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-create-path",
-                "provider_type": None,
                 "auth_secret_id": secret.id,
             },
             format="json",
@@ -1455,7 +1078,7 @@ class TestWebhookTriggerAuthAPI:
     def test_create_without_auth_secret_id_has_no_auth(self, auth_client):
         response = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "auth-none-path", "provider_type": None},
+            {"path": "auth-none-path"},
             format="json",
         )
 
@@ -1469,7 +1092,7 @@ class TestWebhookTriggerAuthAPI:
         secret = _make_secret(default_org, secret_value)
         create = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "auth-detail-secret-id-path", "provider_type": None, "auth_secret_id": secret.id},
+            {"path": "auth-detail-secret-id-path", "auth_secret_id": secret.id},
             format="json",
         )
         assert create.status_code == 201, create.json()
@@ -1488,7 +1111,7 @@ class TestWebhookTriggerAuthAPI:
     ):
         secret = _make_secret(default_org, "TelegramNestedSecretIdLongEnoughValue")
         trigger = WebhookTrigger.objects.create(
-            path="auth-nested-secret-id-path", provider_type=None, org=default_org
+            path="auth-nested-secret-id-path", org=default_org
         )
         with mock.patch.object(WebhookTriggerService, "register_webhooks", return_value=True):
             WebhookTriggerService().set_trigger_auth_secret(
@@ -1510,7 +1133,7 @@ class TestWebhookTriggerAuthAPI:
     def test_update_sets_and_replaces_auth_secret(self, auth_client, default_org):
         create = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "auth-update-path", "provider_type": None},
+            {"path": "auth-update-path"},
             format="json",
         )
         assert create.status_code == 201, create.json()
@@ -1543,7 +1166,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-create-path",
-                "provider_type": None,
                 "auth_secret_id": secret.id,
                 "auth_kind": "telegram",
             },
@@ -1576,7 +1198,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-update-path",
-                "provider_type": None,
                 "auth_secret_id": first_secret.id,
                 "auth_kind": "telegram",
             },
@@ -1608,7 +1229,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-bad-charset-path",
-                "provider_type": None,
                 "auth_secret_id": bad_secret.id,
                 "auth_kind": "telegram",
             },
@@ -1620,7 +1240,7 @@ class TestWebhookTriggerAuthAPI:
     def test_webhook_kind_secret_shorter_than_minimum_length_is_rejected(
         self, auth_client, default_org
     ):
-        """`AUTH_SECRET_MIN_LENGTH = 32` (`WebhookTriggerService.set_trigger_auth_secret`)
+        """`AUTH_SECRET_MIN_LENGTH = 32` (`validate_trigger_auth_plaintext`)
         rejects any user-settable `kind=webhook` secret shorter than that,
         regardless of the Telegram charset validator."""
         short_secret = _make_secret(default_org, "short-webhook-secret-29-chars")
@@ -1629,7 +1249,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-webhook-too-short-path",
-                "provider_type": None,
                 "auth_secret_id": short_secret.id,
             },
             format="json",
@@ -1647,14 +1266,14 @@ class TestWebhookTriggerAuthAPI:
         self, auth_client, default_org
     ):
         """Same `AUTH_SECRET_MIN_LENGTH = 32` floor applies to `kind=telegram`
-        secrets, checked before the Telegram charset validator runs."""
+        secrets, checked by `validate_trigger_auth_plaintext` before the Telegram
+        charset validator runs."""
         short_secret = _make_secret(default_org, "TelegramShort1")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-too-short-path",
-                "provider_type": None,
                 "auth_secret_id": short_secret.id,
                 "auth_kind": "telegram",
             },
@@ -1677,7 +1296,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-kind-conflict-path",
-                "provider_type": None,
                 "auth_secret_id": first_secret.id,
                 "auth_kind": "telegram",
             },
@@ -1695,39 +1313,12 @@ class TestWebhookTriggerAuthAPI:
 
         assert response.status_code == 400, response.json()
 
-    def test_setting_auth_on_a_trigger_already_used_for_twilio_is_rejected(
-        self, auth_client, default_org
-    ):
-        from tables.models.webhook_models import WebhookTriggerAuth, WebhookTriggerAuthKind
-
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {"path": "auth-twilio-conflict-path", "provider_type": None},
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-        trigger = WebhookTrigger.objects.get(id=trigger_id)
-        WebhookTriggerAuth.objects.create(
-            trigger=trigger, kind=WebhookTriggerAuthKind.TWILIO
-        )
-
-        secret = _make_secret(default_org, "should-not-be-applied")
-        response = auth_client.patch(
-            reverse("webhooktrigger-detail", args=[trigger_id]),
-            {"auth_secret_id": secret.id},
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-
     def test_updating_telegram_auth_secret_with_registration_failure_still_saves_secret(
         self, auth_client, graph: Graph, default_org, mock_telegram_service
     ):
         """Regression: `register_telegram_trigger` runs
         AFTER `set_trigger_auth_secret` has already committed the new secret
-        to the DB. If it raises (tunnel unavailable, Telegram API error,
-        network failure), the new secret must NOT be rolled back -- the
+        to the DB. If it raises (Telegram API error, network failure), the new secret must NOT be rolled back -- the
         user's intent to set that secret was already correctly persisted --
         but the client must be told registration failed and will need a
         retry, via a 200 response carrying `telegram_registration_warning`,
@@ -1740,7 +1331,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-resync-failure-path",
-                "provider_type": None,
                 "auth_secret_id": first_secret.id,
                 "auth_kind": "telegram",
             },
@@ -1768,9 +1358,7 @@ class TestWebhookTriggerAuthAPI:
             "tables.services.telegram_trigger_service.TelegramTriggerService"
             ".register_telegram_trigger",
             side_effect=RegisterTelegramTriggerError(
-                "Tunnel URL is not yet available, try again once the tunnel "
-                "is established.",
-                status_code=503,
+                "Telegram did not answer.", status_code=502
             ),
         ):
             update = auth_client.patch(
@@ -1799,7 +1387,7 @@ class TestWebhookTriggerAuthAPI:
         that would silently leave it unauthenticated against real traffic."""
         create = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "kind-mismatch-webhook-on-telegram", "provider_type": None},
+            {"path": "kind-mismatch-webhook-on-telegram"},
             format="json",
         )
         assert create.status_code == 201, create.json()
@@ -1833,7 +1421,7 @@ class TestWebhookTriggerAuthAPI:
         can't be given `kind=telegram` auth."""
         create = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "kind-mismatch-telegram-on-webhook", "provider_type": None},
+            {"path": "kind-mismatch-telegram-on-webhook"},
             format="json",
         )
         assert create.status_code == 201, create.json()
@@ -1866,131 +1454,24 @@ class TestWebhookTriggerAuthAPI:
 
         assert response.status_code == 400, response.json()
 
-    def test_auth_kind_twilio_reservation_on_bare_trigger_succeeds(self, auth_client):
-        """`kind=twilio` may be reserved on a bare trigger (no node attached
-        yet, no secret) -- the real secret is filled in later once a
-        `TwilioChannel` claims the reservation."""
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reservation-bare-path",
-                "provider_type": None,
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-
-        assert response.status_code == 201, response.json()
-        assert response.json()["auth"] == {
-            "kind": "twilio",
-            "secret_id": None,
-            "secret_tail": None,
-        }
-
-    def test_auth_kind_twilio_with_secret_is_rejected(self, auth_client, default_org):
-        """`kind=twilio` is a bare reservation -- it must not accept a
-        secret directly through this endpoint."""
-        secret = _make_secret(default_org, "should-not-be-applied-twilio-kind")
-
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reservation-with-secret-path",
-                "provider_type": None,
-                "auth_kind": "twilio",
-                "auth_secret_id": secret.id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-
     def test_a_create_refused_on_its_auth_leaves_no_trigger_behind(
         self, auth_client, default_org
     ):
-        secret = _make_secret(default_org, "should-not-be-applied-twilio-kind")
+        secret = _make_secret(default_org, "too-short")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
                 "path": "refused-auth-create-path",
-                "provider_type": None,
-                "auth_kind": "twilio",
+                "auth_kind": "webhook",
                 "auth_secret_id": secret.id,
             },
             format="json",
         )
 
         assert response.status_code == 400, response.json()
-        assert "bare reservation" in response.json()["message"]
+        assert "at least 32 characters" in response.json()["message"]
         assert not WebhookTrigger.all_objects.filter(path="refused-auth-create-path").exists()
-
-    def test_reserved_twilio_trigger_rejects_telegram_node_attach(
-        self, auth_client, graph: Graph
-    ):
-        """A `kind=twilio`-reserved trigger never reaches `src/webhook`'s
-        generic ingress -- attaching a `TelegramTriggerNode` to it would
-        silently orphan that node."""
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reserved-rejects-telegram-node",
-                "provider_type": None,
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-
-        node_create = auth_client.post(
-            reverse("telegramtriggernode-list"),
-            {
-                "node_name": "Should Not Attach",
-                "graph": graph.id,
-                "fields": [],
-                "webhook_trigger": trigger_id,
-            },
-            format="json",
-        )
-
-        assert node_create.status_code == 400, node_create.json()
-
-    def test_reserved_twilio_trigger_rejects_webhook_node_attach(
-        self, auth_client, graph: Graph
-    ):
-        """Symmetric case: a `kind=twilio`-reserved trigger also rejects a
-        `WebhookTriggerNode` attach attempt."""
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reserved-rejects-webhook-node",
-                "provider_type": None,
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-
-        node_create = auth_client.post(
-            reverse("webhooktriggernode-list"),
-            {
-                "node_name": "Should Not Attach Webhook",
-                "graph": graph.id,
-                "python_code": {
-                    "libraries": [],
-                    "code": "def handler(event, context):\n    return event",
-                    "entrypoint": "handler",
-                    "global_kwargs": {},
-                },
-                "webhook_trigger": trigger_id,
-                "metadata": {},
-            },
-            format="json",
-        )
-
-        assert node_create.status_code == 400, node_create.json()
 
     def test_updating_webhook_kind_auth_secret_has_no_registration_warning_field(
         self, auth_client, default_org
@@ -2003,7 +1484,6 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-webhook-no-warning-path",
-                "provider_type": None,
                 "auth_secret_id": secret.id,
             },
             format="json",
@@ -2011,17 +1491,16 @@ class TestWebhookTriggerAuthAPI:
         assert create.status_code == 201, create.json()
         assert "telegram_registration_warning" not in create.json()
 
-    def test_auth_kind_telegram_rejected_on_direct_trigger_without_public_https(
+    def test_auth_kind_telegram_rejected_without_public_https(
         self, auth_client, default_org, server_without_public_https
     ):
         """Telegram's `setWebhook` would target an address it cannot call."""
-        secret = _make_secret(default_org, "TelegramSecretDirectReject1")
+        secret = _make_secret(default_org, "TelegramSecretNoHttpsReject1")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-telegram-direct-reject-path",
-                "provider_type": "direct",
+                "path": "auth-telegram-no-https-path",
                 "auth_secret_id": secret.id,
                 "auth_kind": "telegram",
             },
@@ -2031,7 +1510,7 @@ class TestWebhookTriggerAuthAPI:
         assert response.status_code == 400, response.json()
         assert "public https address" in response.json()["message"]
 
-    def test_auth_kind_telegram_accepted_on_direct_trigger_with_public_https(
+    def test_auth_kind_telegram_accepted_with_public_https(
         self, auth_client, default_org, server_with_public_https
     ):
         secret = _make_secret(default_org, "TelegramSecretPublicHttpsAccepted123")
@@ -2039,8 +1518,7 @@ class TestWebhookTriggerAuthAPI:
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-telegram-direct-accept-path",
-                "provider_type": "direct",
+                "path": "auth-telegram-https-path",
                 "auth_secret_id": secret.id,
                 "auth_kind": "telegram",
             },
@@ -2052,33 +1530,16 @@ class TestWebhookTriggerAuthAPI:
         auth = WebhookTriggerAuth.objects.get(trigger_id=response.json()["id"])
         assert (auth.kind, auth.secret_id) == (WebhookTriggerAuthKind.TELEGRAM, secret.id)
 
-    def test_auth_kind_twilio_rejected_on_direct_trigger_without_public_https(
-        self, auth_client, server_without_public_https
-    ):
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "auth-twilio-direct-reject-path",
-                "provider_type": "direct",
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-        assert "public https address" in response.json()["message"]
-
-    def test_auth_kind_webhook_allowed_on_direct_trigger_without_public_https(
+    def test_auth_kind_webhook_allowed_without_public_https(
         self, auth_client, default_org, server_without_public_https
     ):
         """A plain webhook needs no public address: that is local development."""
-        secret = _make_secret(default_org, "webhook-kind-direct-allowed-value1")
+        secret = _make_secret(default_org, "webhook-kind-no-https-allowed-value1")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-webhook-direct-allowed-path",
-                "provider_type": "direct",
+                "path": "auth-webhook-no-https-path",
                 "auth_secret_id": secret.id,
                 "auth_kind": "webhook",
             },
@@ -2144,7 +1605,7 @@ class TestWebhookTriggerRbacResourceType:
 
     def test_viewer_can_read_but_not_write(self, viewer_client, default_org):
         trigger = WebhookTrigger.objects.create(
-            org=default_org, path="viewer-read-only", provider_type=None
+            org=default_org, path="viewer-read-only"
         )
 
         list_resp = viewer_client.get(reverse("webhooktrigger-list"))
@@ -2157,7 +1618,7 @@ class TestWebhookTriggerRbacResourceType:
 
         create_resp = viewer_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "viewer-should-fail", "provider_type": None},
+            {"path": "viewer-should-fail"},
             format="json",
         )
         assert create_resp.status_code == 403
@@ -2165,7 +1626,7 @@ class TestWebhookTriggerRbacResourceType:
     def test_member_has_full_crud(self, member_client):
         create_resp = member_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "member-can-create", "provider_type": None},
+            {"path": "member-can-create"},
             format="json",
         )
         assert create_resp.status_code == 201, create_resp.json()
@@ -2190,7 +1651,7 @@ class TestWebhookTriggerRbacResourceType:
         denied -- the view is gated by webhooks, not flows."""
         response = flows_only_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "flows-only-should-fail", "provider_type": None},
+            {"path": "flows-only-should-fail"},
             format="json",
         )
         assert response.status_code == 403
@@ -2219,7 +1680,7 @@ class TestBinnedTriggerNodeStillClaimsItsTrigger:
     def test_telegram_node_cannot_take_a_trigger_held_by_a_binned_webhook_node(
         self, auth_client, graph: Graph, default_org, mock_telegram_service
     ):
-        trigger = WebhookTrigger.objects.create(path="held-by-binned-node", provider_type=None, org=default_org)
+        trigger = WebhookTrigger.objects.create(path="held-by-binned-node", org=default_org)
         self._bin_webhook_node_without_auth(default_org, trigger)
 
         response = auth_client.post(
@@ -2229,11 +1690,3 @@ class TestBinnedTriggerNodeStillClaimsItsTrigger:
         )
 
         assert response.status_code == 400, response.json()
-
-    def test_twilio_cannot_reserve_a_trigger_held_by_a_binned_webhook_node(self, default_org):
-        trigger = WebhookTrigger.objects.create(path="twilio-held-by-binned", provider_type=None, org=default_org)
-        self._bin_webhook_node_without_auth(default_org, trigger)
-
-        with pytest.raises(ValueError, match="already has a webhook or Telegram trigger node"):
-            # A Twilio reservation takes no secret; a TwilioChannel fills it in.
-            WebhookTriggerService().set_trigger_auth_secret(trigger, None, kind=WebhookTriggerAuthKind.TWILIO)

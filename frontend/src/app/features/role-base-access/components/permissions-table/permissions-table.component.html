@@ -235,6 +235,9 @@
                                                     <app-checkbox
                                                         #cellBox
                                                         [class.recommended]="isRecommended(resource.code, action.code)"
+                                                        [attr.data-test]="
+                                                            'role-permission-' + resource.code + '-' + action.code
+                                                        "
                                                         color="secondary"
                                                         [ariaLabel]="cellAriaLabel(resource, action.code)"
                                                         [checked]="isCellTicked(resource.code, action.code)"

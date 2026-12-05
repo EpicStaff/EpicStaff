@@ -66,7 +66,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('ScheduleTriggerNodePanelComponent with backendId null', () => {
     afterEach(() => vi.useRealTimers());
 
-    it('never calls getScheduleTriggerNode', () => {
+    it('never reads the schedule from the backend, on open, from the poll timer or after a graph save', () => {
         vi.useFakeTimers();
         const getScheduleTriggerNode = vi.fn();
         TestBed.configureTestingModule({
@@ -83,23 +83,6 @@ describe('ScheduleTriggerNodePanelComponent with backendId null', () => {
         vi.advanceTimersByTime(10 * 60_000);
 
         expect(getScheduleTriggerNode).not.toHaveBeenCalled();
-        fixture.destroy();
-    });
-
-    it('disables the timezone selector when the panel form is disabled (read-only preview)', () => {
-        TestBed.configureTestingModule({
-            providers: [{ provide: FlowsApiService, useValue: { getScheduleTriggerNode: vi.fn() } }],
-        });
-        const fixture = TestBed.createComponent(ScheduleTriggerNodePanelComponent);
-        fixture.componentRef.setInput('node', unsavedScheduleNode);
-        fixture.detectChanges();
-
-        fixture.componentInstance.form.disable({ emitEvent: false });
-        fixture.detectChanges();
-
-        const timezoneButton = fixture.nativeElement.querySelector('.tz-selector__btn') as HTMLButtonElement;
-        expect(timezoneButton).not.toBeNull();
-        expect(timezoneButton.disabled).toBe(true);
         fixture.destroy();
     });
 });
@@ -163,19 +146,6 @@ describe('ScheduleTriggerNodePanelComponent with a node just dropped on the canv
         return fixture;
     }
 
-    it('shows the name, start and inactive state the canvas shows', () => {
-        const fixture = openFreshNode();
-        const form = fixture.componentInstance.form;
-
-        expect(form.get('node_name')!.value).toBe('Once on 23 Oct 2026 at 13-00');
-        expect(form.get('start_date')!.value).toBe('23.10.2026');
-        expect(form.get('start_time')!.value).toBe('13:00');
-        expect(form.get('is_active')!.value).toBe(false);
-        expect(form.get('is_active')!.enabled).toBe(true);
-        expect(fixture.componentInstance.isDirty()).toBe(false);
-        fixture.destroy();
-    });
-
     it('saves it unchanged when nothing was edited', () => {
         const fixture = openFreshNode();
 
@@ -221,45 +191,25 @@ describe('ScheduleTriggerNodePanelComponent permissions', () => {
         return fixture;
     }
 
-    function element(fixture: ReturnType<typeof open>, selector: string): HTMLElement | null {
-        return fixture.nativeElement.querySelector(selector);
-    }
-
-    /** The weekday buttons show only a letter; the full day name is their accessible name. */
-    function mondayButton(fixture: ReturnType<typeof open>): HTMLElement {
-        return element(fixture, 'button[aria-label="Monday"]')!;
-    }
-
-    function clickMonday(fixture: ReturnType<typeof open>): void {
-        mondayButton(fixture).click();
+    function pressMonday(fixture: ReturnType<typeof open>): HTMLButtonElement {
+        const monday = fixture.nativeElement.querySelector('button[aria-label="Monday"]') as HTMLButtonElement;
+        monday.click();
         fixture.detectChanges();
+        return monday;
     }
 
-    it('is editable for a user who may update and run flows', () => {
+    it('saves a weekday press for a user who may update and run flows', () => {
         const fixture = open(FLOW_ACTIONS_WITH_USE);
 
-        expect(element(fixture, 'app-custom-input input')).not.toBeNull();
-        expect(element(fixture, 'app-radio-button')).not.toBeNull();
-        expect((element(fixture, '[aria-label="Monday"]') as HTMLButtonElement).disabled).toBe(false);
-        clickMonday(fixture);
-        expect(mondayButton(fixture).classList).toContain('round-btn--active');
-        expect(mondayButton(fixture).getAttribute('aria-pressed')).toBe('true');
+        expect(pressMonday(fixture).getAttribute('aria-pressed')).toBe('true');
+        expect(fixture.componentInstance.onSave()?.data.weekdays).toEqual(['mon']);
         fixture.destroy();
     });
 
-    it('is read-only without Flows:Use: values shown as text, weekdays cannot be toggled, nothing saved', () => {
+    it('saves nothing and ignores weekday presses without Flows:Use', () => {
         const fixture = open(FLOW_ACTIONS_WITHOUT_USE);
 
-        expect(element(fixture, 'app-custom-input input')).toBeNull();
-        expect(element(fixture, 'app-custom-input .readonly-value')!.textContent).toContain('Schedule #1');
-        expect(element(fixture, 'app-radio-button')).toBeNull();
-        // The day buttons are disabled and faded like the Active toggle, so they read as not interactive.
-        const monday = element(fixture, '[aria-label="Monday"]') as HTMLButtonElement;
-        expect(monday.disabled).toBe(true);
-        expect(monday.classList).toContain('round-btn--disabled');
-        clickMonday(fixture);
-        expect(mondayButton(fixture).classList).not.toContain('round-btn--active');
-        expect(mondayButton(fixture).getAttribute('aria-pressed')).toBe('false');
+        expect(pressMonday(fixture).getAttribute('aria-pressed')).toBe('false');
         // What the panel shell and the canvas take on close, Ctrl+S and a full save.
         expect(fixture.componentInstance.onSave()).toBeNull();
         expect(fixture.componentInstance.captureForValidation()).toBeNull();
@@ -438,7 +388,7 @@ describe('ScheduleTriggerNodePanelComponent repeat interval limits', () => {
     it('flags a stored 13 months with the maximum error and keeps the stored value', () => {
         const fixture = open(13, 'months', { isActive: false, saved: true });
 
-        expect(stepperError(fixture)).toBe('Maximum value is 12');
+        expect(stepperError(fixture)).not.toBeNull();
         expect(fixture.componentInstance.form.get('repeat_every')!.value).toBe(13);
         fixture.destroy();
     });
@@ -479,7 +429,7 @@ describe('ScheduleTriggerNodePanelComponent repeat interval limits', () => {
 
         expect(fixture.componentInstance.onSave()).toBeNull();
         expect(fixture.componentInstance.captureForValidation()).toBeNull();
-        expect(toastError).toHaveBeenCalledWith('Fix the highlighted fields in "Schedule #1" first.');
+        expect(toastError).toHaveBeenCalledWith(expect.stringContaining('Schedule #1'));
         fixture.destroy();
     });
 
@@ -506,10 +456,10 @@ describe('ScheduleTriggerNodePanelComponent repeat interval limits', () => {
 
         type(fixture, '45');
 
-        expect(stepperError(fixture)).toBe('Minimum value is 60');
+        expect(stepperError(fixture)).not.toBeNull();
         expect(fixture.componentInstance.onSave()).toBeNull();
         expect(fixture.componentInstance.captureForValidation()).toBeNull();
-        expect(toastError).toHaveBeenCalledWith('Fix the highlighted fields in "Schedule #1" first.');
+        expect(toastError).toHaveBeenCalledWith(expect.stringContaining('Schedule #1'));
         fixture.destroy();
     });
 

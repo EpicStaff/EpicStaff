@@ -69,6 +69,22 @@ def http_error_status(client: Client) -> str | None:
     return http_status_text(code)
 
 
+def split_userinfo(url: str) -> tuple[str, str, str]:
+    """Return ``url`` without its userinfo, and that userinfo's user and password, unquoted.
+
+    The user and password are empty when the URL carries none.
+    """
+    # Credentials left in the URL are quoted wherever the SDK or httpx2 renders it:
+    # status errors, and the SSE message endpoint, which is joined onto this URL and
+    # shows up in the SDK's own error log.
+    parts = urlsplit(url)
+    userinfo, separator, host = parts.netloc.rpartition("@")
+    if not separator:
+        return url, "", ""
+    user, _, password = userinfo.partition(":")
+    return urlunsplit(parts._replace(netloc=host)), unquote(user), unquote(password)
+
+
 def open_mcp_auth(data: McpToolData, cryptographer: AbstractCryptographer) -> str | None:
     """Decrypt ``data.auth``, which arrives sealed with the transport key.
 
@@ -121,7 +137,10 @@ class FastMCPClientFactory:
                 f"MCP tool '{data.tool_name}' has an invalid transport: "
                 "it must be an http:// or https:// URL with a host."
             )
-        url, userinfo_auth = self._split_userinfo(data.transport)
+        # httpx2 sends URL userinfo as Basic auth when no other auth is set, and ignores
+        # it otherwise; this keeps both.
+        url, user, password = split_userinfo(data.transport)
+        userinfo_auth = httpx2.BasicAuth(user, password) if user or password else None
 
         transport_class = (
             SSETransport
@@ -134,21 +153,6 @@ class FastMCPClientFactory:
             auth=open_mcp_auth(data, self._cryptographer) or userinfo_auth,
             init_timeout=data.init_timeout,
         )
-
-    @staticmethod
-    def _split_userinfo(url: str) -> tuple[str, httpx2.BasicAuth | None]:
-        # Credentials left in the URL are quoted wherever the SDK or httpx2 renders it:
-        # status errors, and the SSE message endpoint, which is joined onto this URL and
-        # shows up in the SDK's own error log. httpx2 sends URL userinfo as Basic auth
-        # when no other auth is set, and ignores it otherwise; this keeps both.
-        parts = urlsplit(url)
-        userinfo, separator, host = parts.netloc.rpartition("@")
-        if not separator:
-            return url, None
-        user, _, password = userinfo.partition(":")
-        user, password = unquote(user), unquote(password)
-        basic_auth = httpx2.BasicAuth(user, password) if user or password else None
-        return urlunsplit(parts._replace(netloc=host)), basic_auth
 
     @staticmethod
     def _is_http_url(url: str) -> bool:

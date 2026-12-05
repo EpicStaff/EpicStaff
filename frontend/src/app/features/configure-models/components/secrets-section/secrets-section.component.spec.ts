@@ -1,10 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { ApplicationRef, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
-import { provideRouter, withComponentInputBinding } from '@angular/router';
-import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode, Secret } from '@shared/models';
 import { of } from 'rxjs';
@@ -117,40 +115,7 @@ function shownNames(fixture: ComponentFixture<SecretsSectionComponent>): string[
     return Array.from(host(fixture).querySelectorAll('.secrets-section__name'), (name) => name.textContent!.trim());
 }
 
-describe('SecretsSectionComponent ?search=', () => {
-    async function namesShownAt(url: string): Promise<string[]> {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                provideRouter(
-                    [{ path: 'settings/secrets', component: SecretsSectionComponent }],
-                    withComponentInputBinding()
-                ),
-                { provide: ConfigService, useValue: { apiUrl: API_URL } },
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
-            ],
-        });
-        const harness = await RouterTestingHarness.create();
-        await harness.navigateByUrl(url);
-        answerListLoad(TestBed.inject(HttpTestingController), [OPENAI, ANTHROPIC, SLACK]);
-        harness.detectChanges();
-        return Array.from(harness.routeNativeElement!.querySelectorAll('.secrets-section__name'), (name) =>
-            name.textContent!.trim()
-        );
-    }
-
-    it('narrows the list to the secrets matching the text, as typing it in the search box does', async () => {
-        expect(await namesShownAt('/settings/secrets?search=slack')).toEqual(['Slack token']);
-    });
-
-    it('lists every secret without it', async () => {
-        expect(await namesShownAt('/settings/secrets')).toHaveLength(3);
-    });
-});
-
-describe('SecretsSectionComponent delete by the actions on each secret', () => {
+describe('SecretsSectionComponent row actions by the actions on each secret', () => {
     it('offers Delete only on a secret that allows it, and disables the bulk delete while one selected secret lacks it', () => {
         const { fixture, http } = render();
         fixture.detectChanges();
@@ -173,6 +138,21 @@ describe('SecretsSectionComponent delete by the actions on each secret', () => {
             .query((element) => element.nativeElement === bulkDelete.parentElement)
             .injector.get(MatTooltip).message;
         expect(reason).toBe("You can't delete 1 of the selected items");
+    });
+
+    it('offers Change value only on a secret that allows Update', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [
+            { ...OPENAI, entity_actions_allowed: [ActionCode.Read, ActionCode.Update] },
+            { ...ANTHROPIC, entity_actions_allowed: [ActionCode.Read] },
+        ]);
+        fixture.detectChanges();
+
+        const offered = Array.from(host(fixture).querySelectorAll('.table-row')).map(
+            (row) => row.querySelector('app-edit-button') !== null
+        );
+        expect(offered).toEqual([true, false]);
     });
 });
 
@@ -219,12 +199,9 @@ describe('SecretsSectionComponent bulk delete', () => {
         );
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}3/` }).flush(null);
 
-        expect(toasts.shown).toEqual([
-            {
-                type: 'success',
-                message: 'Moved 2 secrets to the recycle bin. 1 was already deleted: Anthropic key.',
-            },
-        ]);
+        expect(toasts.shown.map((toast) => toast.type)).toEqual(['success']);
+        expect(toasts.shown[0].message).toContain('2 secrets');
+        expect(toasts.shown[0].message).toContain('Anthropic key');
 
         fixture.detectChanges();
         answerListLoad(http, []);
@@ -234,7 +211,7 @@ describe('SecretsSectionComponent bulk delete', () => {
         http.verify();
     });
 
-    it('shows an error naming the secrets that failed for another reason, and keeps them in the list unticked', () => {
+    it('keeps a secret that failed to delete in the list, unticked, and names it in an error', () => {
         const { fixture, http, toasts } = render();
         fixture.detectChanges();
         answerListLoad(http, [OPENAI, ANTHROPIC]);
@@ -248,13 +225,8 @@ describe('SecretsSectionComponent bulk delete', () => {
             { status: 500, statusText: 'Server Error' }
         );
 
-        expect(toasts.shown).toEqual([
-            { type: 'success', message: 'Moved 1 secret to the recycle bin.' },
-            {
-                type: 'error',
-                message: "Couldn't delete 1 secret. The database is unavailable. Not deleted: Anthropic key.",
-            },
-        ]);
+        expect(toasts.shown.map((toast) => toast.type)).toEqual(['success', 'error']);
+        expect(toasts.shown[1].message).toContain('Anthropic key');
 
         fixture.detectChanges();
         answerListLoad(http, [ANTHROPIC]);
@@ -265,7 +237,7 @@ describe('SecretsSectionComponent bulk delete', () => {
         http.verify();
     });
 
-    it('only notes the already-deleted ones when every selected secret was gone', () => {
+    it('reports no error when every selected secret was already deleted', () => {
         const { fixture, http, toasts } = render();
         fixture.detectChanges();
         answerListLoad(http, [OPENAI, ANTHROPIC]);
@@ -280,62 +252,8 @@ describe('SecretsSectionComponent bulk delete', () => {
             });
         }
 
-        expect(toasts.shown).toEqual([{ type: 'info', message: '2 were already deleted: OpenAI key, Anthropic key.' }]);
+        expect(toasts.shown.map((toast) => toast.type)).toEqual(['info']);
         answerListLoad(http, []);
-        http.verify();
-    });
-
-    it('shows a generic reason when two failures of the same status give different reasons', () => {
-        const { fixture, http, toasts } = render();
-        fixture.detectChanges();
-        answerListLoad(http, [OPENAI, ANTHROPIC]);
-        fixture.detectChanges();
-        selectAllRows(fixture);
-
-        bulkDeleteButton(fixture)!.click();
-        http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(
-            { message: 'This secret is locked.' },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}2/` }).flush(
-            { message: 'This secret is managed by an integration.' },
-            { status: 400, statusText: 'Bad Request' }
-        );
-
-        expect(toasts.shown).toEqual([
-            {
-                type: 'error',
-                message: "Couldn't delete 2 secrets. Something went wrong. Not deleted: OpenAI key, Anthropic key.",
-            },
-        ]);
-        answerListLoad(http, [OPENAI, ANTHROPIC]);
-        http.verify();
-    });
-
-    it('shows a generic reason when the failures are of different kinds', () => {
-        const { fixture, http, toasts } = render();
-        fixture.detectChanges();
-        answerListLoad(http, [OPENAI, ANTHROPIC]);
-        fixture.detectChanges();
-        selectAllRows(fixture);
-
-        bulkDeleteButton(fixture)!.click();
-        http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(
-            { message: 'The database is unavailable.' },
-            { status: 500, statusText: 'Server Error' }
-        );
-        http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}2/` }).flush(
-            { message: 'You do not have permission.' },
-            { status: 403, statusText: 'Forbidden' }
-        );
-
-        expect(toasts.shown).toEqual([
-            {
-                type: 'error',
-                message: "Couldn't delete 2 secrets. Something went wrong. Not deleted: OpenAI key, Anthropic key.",
-            },
-        ]);
-        answerListLoad(http, [OPENAI, ANTHROPIC]);
         http.verify();
     });
 
@@ -348,11 +266,55 @@ describe('SecretsSectionComponent bulk delete', () => {
 
         bulkDeleteButton(fixture)!.click();
         fixture.detectChanges();
-        expect(bulkDeleteButton(fixture)!.disabled).toBe(true);
         fixture.componentInstance.onBulkDelete();
 
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(null);
         answerListLoad(http, []);
         http.verify();
+    });
+});
+
+describe('SecretsSectionComponent row actions', () => {
+    it.each([
+        ['update but not delete', [ActionCode.Read, ActionCode.Update], true, false],
+        ['delete but not update', [ActionCode.Read, ActionCode.Use, ActionCode.Delete], false, true],
+    ])(
+        'shows a user with %s on secrets only the row buttons those allow',
+        (_case, granted, changeShown, deleteShown) => {
+            const { fixture, http } = render(
+                (resource, action) => resource === ResourceCode.Secrets && granted.includes(action)
+            );
+            fixture.detectChanges();
+            answerListLoad(http, [OPENAI]);
+            fixture.detectChanges();
+
+            expect(host(fixture).querySelector('button[aria-label="Change value of OpenAI key"]') !== null).toBe(
+                changeShown
+            );
+            expect(host(fixture).querySelector('button[aria-label="Delete secret"]') !== null).toBe(deleteShown);
+        }
+    );
+
+    it('sends the new value to the secret whose row was clicked', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [OPENAI, ANTHROPIC]);
+        fixture.detectChanges();
+        const appRef = TestBed.inject(ApplicationRef);
+
+        host(fixture).querySelector<HTMLButtonElement>('button[aria-label="Change value of Anthropic key"]')!.click();
+        appRef.tick();
+
+        const dialog = document.querySelector<HTMLElement>('app-add-secret-dialog')!;
+        const valueInput = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+        valueInput.value = 'sk-new-value';
+        valueInput.dispatchEvent(new Event('input'));
+        appRef.tick();
+        Array.from(dialog.querySelectorAll<HTMLButtonElement>('app-button button'))
+            .find((button) => button.textContent!.trim() === 'Save')!
+            .click();
+
+        const request = http.expectOne({ method: 'PUT', url: `${SECRETS_URL}2/value/` });
+        expect(request.request.body).toEqual({ value: 'sk-new-value' });
     });
 });

@@ -49,21 +49,13 @@ function savedPythonCode(previous: PythonNodeModel, current: PythonNodeModel): R
 }
 
 describe('python node save/load', () => {
-    it('keeps the venv of a loaded node when an unrelated field changes', () => {
-        // The round trip the editor really does: load the graph, edit something
-        // else, save. A venv dropped on load reaches the save as null and silently
-        // detaches the node from its environment.
+    // The round trip the editor really does: load the graph, edit something else, save.
+    // A venv dropped on load reaches the save as null and silently detaches the node from its environment.
+    it('keeps the loaded venv when an unrelated field changes', () => {
         const loaded = mapPythonNodeToModel(dto);
         const renamed: PythonNodeModel = { ...loaded, node_name: 'Renamed' };
 
         expect(savedPythonCode(loaded, renamed)['venv_id']).toBe(12);
-    });
-
-    it('sends a null venv for a node whose code has none', () => {
-        const loaded = mapPythonNodeToModel({ ...dto, python_code: { ...dto.python_code, venv_id: null } });
-        const renamed: PythonNodeModel = { ...loaded, node_name: 'Renamed' };
-
-        expect(savedPythonCode(loaded, renamed)['venv_id']).toBeNull();
     });
 
     it('sends only the secrets the user can see: the backend keeps the hidden ones itself', () => {

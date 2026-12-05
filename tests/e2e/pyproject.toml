@@ -8,7 +8,9 @@ authors = [
 requires-python = "==3.12.10"
 dependencies = [
     "httpx==0.28.1",
+    "playwright==1.65.1",
     "pytest==8.4.2",
+    "pytest-playwright==0.10.0",
     "pytest-timeout==2.4.0",
 ]
 
@@ -17,7 +19,10 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["."]
-addopts = "--strict-markers"
+# Playwright keeps a trace and a screenshot of a failed UI test only (no video: recording costs
+# memory and CPU in every test, and the trace already has each step's page). Run from the
+# repository root; CI passes its own --output.
+addopts = "--strict-markers --tracing=retain-on-failure --screenshot=only-on-failure --output=tests/e2e/.playwright-results"
 # Per test function only; session fixtures (bootstrap, warm-up) are bounded by their own
 # poll budgets. Every test's polls + request timeouts must stay well below this.
 timeout = 600
@@ -26,4 +31,9 @@ timeout_func_only = true
 log_level = "INFO"
 markers = [
     "load: concurrency / load tests; run by default, deselect with -m 'not load'",
+    "ui: browser journeys (Playwright); run by default, deselect with -m 'not ui'",
+    "audit: audit trail tests; skipped unless the stack runs it (run_e2e.py --with-audit)",
+    "chat: chat service tests; skipped unless the stack runs it (run_e2e.py --with-chat)",
+    "mail: password-reset email tests; skipped unless the stack runs mailpit (run_e2e.py --with-mail)",
+    "audio: audio transcription tests (slow, CPU speech-to-text); skipped unless asked for (run_e2e.py --with-audio, or -m audio)",
 ]

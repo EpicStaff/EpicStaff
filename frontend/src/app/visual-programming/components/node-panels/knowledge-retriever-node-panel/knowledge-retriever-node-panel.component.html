@@ -56,6 +56,27 @@
                             ></app-custom-input>
                         </app-diff-field-mark>
 
+                        <app-diff-field-mark
+                            [diffField]="'continue_on_search_error'"
+                            [diffGroup]="true"
+                        >
+                            <div class="field field--row">
+                                <div class="field__label-row">
+                                    <label class="field__label">Continue if search fails</label>
+                                    <app-help-tooltip
+                                        [text]="continueOnSearchErrorHelp"
+                                        ariaLabel="Continue if search fails help"
+                                        position="right"
+                                        size="18px"
+                                    />
+                                </div>
+                                <app-toggle-switch
+                                    formControlName="continue_on_search_error"
+                                    ariaLabel="Continue if search fails"
+                                />
+                            </div>
+                        </app-diff-field-mark>
+
                         <div class="form-group">
                             <app-diff-field-mark
                                 [diffField]="'source_collection'"
@@ -250,6 +271,27 @@
                             [activeColor]="activeColor"
                             [readonly]="isReadOnly()"
                         ></app-custom-input>
+                    </app-diff-field-mark>
+
+                    <app-diff-field-mark
+                        [diffField]="'continue_on_search_error'"
+                        [diffGroup]="true"
+                    >
+                        <div class="field field--row">
+                            <div class="field__label-row">
+                                <label class="field__label">Continue if search fails</label>
+                                <app-help-tooltip
+                                    [text]="continueOnSearchErrorHelp"
+                                    ariaLabel="Continue if search fails help"
+                                    position="right"
+                                    size="18px"
+                                />
+                            </div>
+                            <app-toggle-switch
+                                formControlName="continue_on_search_error"
+                                ariaLabel="Continue if search fails"
+                            />
+                        </div>
                     </app-diff-field-mark>
 
                     <div class="form-group">

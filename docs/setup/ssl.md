@@ -47,14 +47,12 @@ doesn't start: its log (`docker logs epicstaff-nginx`) names the missing file. A
 certificate as above, or set `NGINX_SSL_MODE=off` only if a load balancer in front of nginx
 handles TLS (see below).
 
-`NGINX_SSL_MODE` does not affect webhook tunnels: an ngrok tunnel forwards to nginx's internal
-tunnel listener (port 8083, not published), which is always plain HTTP and serves only
-`/webhooks/` and `/voice/` (see `docs/webhook/Webhook_Developer_Guide.md`). ngrok ends TLS at its
-own edge. The listener is reachable only on `webhook-network`, which only nginx and the webhook
-service (where the ngrok agent runs) join, and it believes `X-Forwarded-For` from that network
-alone. When nginx cannot find that network at start-up, its log says so with a `WARNING`, and the
-listener believes no `X-Forwarded-For` from the ngrok agent: every tunnel request then has the
-webhook container's address as its sender, which a trigger limited to a list of senders refuses.
+Webhook triggers and Twilio calls reach nginx on `WEBHOOK_PUBLIC_BASE_URL` like every other
+request, so `NGINX_SSL_MODE` applies to them too; nginx has no separate listener for them. Of
+EpicStaff's routes, only `/webhooks/` and `/voice/` need to be reachable from outside (see
+`docs/webhook/Webhook_Developer_Guide.md`). A tunnel or reverse proxy of your own that serves
+them must forward only those two paths: forwarding the whole site to nginx makes the login,
+the API and the admin of every organization public.
 
 ## HSTS
 
@@ -149,8 +147,12 @@ address in the header.
   the switch on and the load balancer listed, that is the real sender. With the switch off,
   every webhook and voice call through the load balancer has the load balancer's address as its
   sender, so such a trigger refuses them all (or, if its list holds that address, accepts them
-  all). Webhooks that come in through an ngrok tunnel are not affected: nginx always takes their
-  sender from the ngrok agent, whatever the switch.
+  all).
+- **A tunnel or proxy of your own for webhooks** is such a load balancer: list it in
+  `NGINX_TRUSTED_PROXIES`, set `NGINX_REAL_IP_ENABLED=true`, and make it append the client's
+  address to `X-Forwarded-For`. Otherwise a trigger's allowed senders see only the tunnel's
+  address, and that address must never be added to them: it would let in every internet caller.
+  Only the tunnel may reach nginx's published ports.
 
 Recreate nginx after changing either variable (`restart` does not re-read `.env`):
 

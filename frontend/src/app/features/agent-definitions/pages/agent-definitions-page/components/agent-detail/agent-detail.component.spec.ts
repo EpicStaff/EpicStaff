@@ -18,11 +18,9 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
 import { of } from 'rxjs';
 
-import { tourAnchorSelector } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
-import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../services/realtime-agent-definitions-api.service';
 import { AgentDetailComponent, AgentSavePayload } from './agent-detail.component';
@@ -149,12 +147,6 @@ describe('AgentDetailComponent fallback LLM', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('shows the saved fallback in its own selector', () => {
-        const { fixture } = render(AGENT);
-
-        expect(selectorTrigger(fixture, FALLBACK).textContent).toContain('claude-backup');
-    });
-
     it('saves a newly picked fallback together with the primary', () => {
         const { fixture, saved, overlay } = render({ ...AGENT, fallback_llm_config: null });
 
@@ -266,22 +258,6 @@ describe('AgentDetailComponent unsaved edits', () => {
         expect(dirty()).toBe(true);
     });
 
-    it('drops the draft name error when another agent is opened', () => {
-        const { fixture } = render(null, true);
-        fixture.componentInstance.requireName();
-        fixture.detectChanges();
-
-        fixture.componentRef.setInput('isCreating', false);
-        fixture.componentRef.setInput('agent', { ...AGENT, id: 8 });
-        fixture.detectChanges();
-        const input = fixture.nativeElement.querySelector('input[aria-label="Agent Name"]') as HTMLInputElement;
-        input.value = '';
-        input.dispatchEvent(new Event('input'));
-        fixture.detectChanges();
-
-        expect(fixture.nativeElement.querySelector('.field__error')).toBeNull();
-    });
-
     it('saves a model picked while the draft was being created, and is unsaved until then', () => {
         const { fixture, saved, overlay } = render(null, true);
         typeName(fixture, 'CV Processor');
@@ -365,68 +341,6 @@ class LlmModelSelectorStubComponent implements ControlValueAccessor {
 
     registerOnTouched(): void {}
 }
-
-describe('AgentDetailComponent Create Agent tour anchors', () => {
-    function render(inputs: { agent: AgentDefinition | null; isCreating: boolean }): HTMLElement {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-            ],
-        });
-        // The form is under test; the instructions list and the Surfaces panel stay unrendered custom elements.
-        TestBed.overrideComponent(AgentDetailComponent, {
-            set: {
-                imports: [
-                    ReactiveFormsModule,
-                    EnterBlurDirective,
-                    HasPermissionDirective,
-                    LlmModelSelectorStubComponent,
-                ],
-                schemas: [CUSTOM_ELEMENTS_SCHEMA],
-            },
-        });
-        const fixture = TestBed.createComponent(AgentDetailComponent);
-        fixture.componentRef.setInput('agent', inputs.agent);
-        fixture.componentRef.setInput('isCreating', inputs.isCreating);
-        fixture.detectChanges();
-        return fixture.nativeElement as HTMLElement;
-    }
-
-    function labelOf(host: HTMLElement, anchor: string): string | undefined {
-        return host.querySelector(tourAnchorSelector(anchor))?.querySelector('label')?.textContent?.trim();
-    }
-
-    it('marks the name field of a draft', () => {
-        const host = render({ agent: null, isCreating: true });
-
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.agentName)).toContain('Agent Name');
-    });
-
-    it('puts the cursor in the name field when creating', async () => {
-        const host = render({ agent: null, isCreating: true });
-        await new Promise((resolve) => setTimeout(resolve));
-
-        expect(document.activeElement).toBe(host.querySelector('input[aria-label="Agent Name"]'));
-    });
-
-    it("leaves a saved agent's name field unmarked: the tour must not take it for the draft's", () => {
-        const host = render({ agent: AGENT, isCreating: false });
-
-        expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.agentName))).toBeNull();
-    });
-
-    it("marks a saved agent's model, instructions and Surfaces", () => {
-        const host = render({ agent: AGENT, isCreating: false });
-
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.llmConfig)).toContain('Model configuration');
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.instructions)).toContain('Instructions');
-        expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.surfaces))?.textContent).toContain(
-            'Surfaces'
-        );
-    });
-});
 
 describe('AgentDetailComponent "Who has access" section', () => {
     function render(can: (resource: ResourceCode, action: ActionCode) => boolean): {

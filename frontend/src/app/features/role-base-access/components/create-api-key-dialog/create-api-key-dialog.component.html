@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="api-key-dialog"
     (appEnterSubmit)="onEnterSubmit()"
     [appEnterSubmitDisabled]="isEnterSubmitDisabled()"
 >
@@ -29,6 +30,7 @@
                     <!-- The dialog opens with the focus here, its first field. -->
                     <app-custom-input
                         [autofocus]="true"
+                        data-test="api-key-dialog-name-input"
                         formControlName="name"
                         label="Name"
                         placeholder="e.g. Deploy Bot"
@@ -65,6 +67,7 @@
                 tabindex="-1"
             >
                 <app-copy-field
+                    data-test="api-key-dialog-key"
                     label="Your new API key"
                     [value]="apiKey"
                     infoType="warning"
@@ -83,6 +86,7 @@
             </app-button>
             <app-button
                 type="primary"
+                data-test="api-key-dialog-create-button"
                 [disabled]="form.invalid || orgId() === null"
                 [ariaDisabled]="loading()"
                 (click)="onCreate()"
@@ -91,6 +95,7 @@
         } @else {
             <app-button
                 type="primary"
+                data-test="api-key-dialog-done-button"
                 (click)="onClose()"
                 >Done
             </app-button>

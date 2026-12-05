@@ -24,6 +24,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    EditButtonComponent,
     EntityAccessDialogService,
     FetchErrorStateComponent,
     IconButtonComponent,
@@ -52,7 +53,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
-import { AddSecretDialogComponent } from '../add-secret-dialog/add-secret-dialog.component';
+import { AddSecretDialogComponent, AddSecretDialogData } from '../add-secret-dialog/add-secret-dialog.component';
 import { SecretUsageDialogComponent } from '../secret-usage-dialog/secret-usage-dialog.component';
 
 type UsedByFilter = 'unused' | null;
@@ -88,6 +89,7 @@ const KEPT_LINKS_NOTE =
         AppTableCellDirective,
         AppSvgIconComponent,
         DeleteButtonComponent,
+        EditButtonComponent,
         IconButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
@@ -129,6 +131,18 @@ export class SecretsSectionComponent implements OnInit {
             )
     );
     public readonly canDeleteSecrets = computed(() => this.deletableSecretIds().size > 0);
+    /** The secrets whose value the user may change, by id: each secret's own actions decide. */
+    private readonly valueChangeableSecretIds = computed(
+        () =>
+            new Set(
+                this.secretsStorageService
+                    .secrets()
+                    .filter((secret) =>
+                        canOnEntity(secret, ActionCode.Update, this.permissionsService, ResourceCode.Secrets)
+                    )
+                    .map((secret) => secret.id)
+            )
+    );
     /** The secrets whose "Who has access" the user may open: View on the secret and Read on roles. */
     private readonly accessViewableSecretIds = computed(() => {
         if (!this.permissionsService.can(ResourceCode.Roles, ActionCode.Read)) return new Set<number>();
@@ -202,7 +216,9 @@ export class SecretsSectionComponent implements OnInit {
             headerBadgeCount: this.usedByFilter() !== null ? this.secrets().length : 0,
         },
         { key: 'updated', label: 'UPDATED', width: '128px' },
-        ...(this.canDeleteSecrets() || this.accessViewableSecretIds().size > 0
+        ...(this.canDeleteSecrets() ||
+        this.valueChangeableSecretIds().size > 0 ||
+        this.accessViewableSecretIds().size > 0
             ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
             : []),
     ]);
@@ -241,6 +257,10 @@ export class SecretsSectionComponent implements OnInit {
         return this.deletableSecretIds().has(row['id'] as number);
     }
 
+    protected canChangeValueOfRow(row: TableRow): boolean {
+        return this.valueChangeableSecretIds().has(row['id'] as number);
+    }
+
     protected canViewAccessOfRow(row: TableRow): boolean {
         return this.accessViewableSecretIds().has(row['id'] as number);
     }
@@ -251,6 +271,11 @@ export class SecretsSectionComponent implements OnInit {
             entityId: row['id'] as number,
             itemName: row['name'] as string,
         });
+    }
+
+    public onChangeSecretValue(row: TableRow): void {
+        const data: AddSecretDialogData = { secret: { id: row['id'] as number, name: row['name'] as string } };
+        this.dialog.open(AddSecretDialogComponent, { width: '480px', data });
     }
 
     public onSelectionChange(rows: TableRow[]): void {

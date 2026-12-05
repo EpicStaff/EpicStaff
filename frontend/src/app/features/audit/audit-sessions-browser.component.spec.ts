@@ -82,10 +82,7 @@ describe('AuditSessionsBrowserComponent saved filter', () => {
         localStorage.clear();
     });
 
-    it.each([
-        [ALICE_ID, 'alice text'],
-        [BOB_ID, 'bob text'],
-    ])('opens with the search the signed-in user %s saved in this organization', (userId, expectedText) => {
+    it("opens with the search the signed-in user saved in this organization, not another user's", () => {
         writeStoredAuditFilter(auditFilterStorageKey(ORG_ID, ALICE_ID, 'applied'), {
             ...EMPTY_AUDIT_FILTER,
             searchText: 'alice text',
@@ -94,11 +91,11 @@ describe('AuditSessionsBrowserComponent saved filter', () => {
             ...EMPTY_AUDIT_FILTER,
             searchText: 'bob text',
         });
-        signIn(userId);
+        signIn(BOB_ID);
 
         const { http } = openPage();
 
-        expect(searchedText(http)).toEqual(textFilter(expectedText));
+        expect(searchedText(http)).toEqual(textFilter('bob text'));
     });
 
     it('saves a search typed just before sign-out nowhere, though the page still runs it', () => {

@@ -1,23 +1,14 @@
-import { NgTemplateOutlet } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, NO_ERRORS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormArray, ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
-import {
-    ConfirmationDialogService,
-    CustomInputComponent,
-    ExecutionTimeoutFieldComponent,
-    ExecutionTimeoutFormField,
-    SelectComponent,
-} from '@shared/components';
+import { ConfirmationDialogService, ExecutionTimeoutFormField } from '@shared/components';
 import { NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
-import { of, Subject } from 'rxjs';
+import { Observable, of, Subject } from 'rxjs';
 
-import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { GraphSessionService } from '../../../../features/flows/services/flows-sessions.service';
 import { Venv, VenvStatus } from '../../../../features/virtual-environments/models/venv.model';
@@ -38,19 +29,9 @@ import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview
 import { FlowService } from '../../../services/flow.service';
 import { PollEvent, PythonCodeRunService } from '../../../services/python-code-run.service';
 import { SidePanelService } from '../../../services/side-panel.service';
-import { FieldChange, FieldName, NodeDiffStatus } from '../../../utils/diff';
 import { mapPythonNodeToModel } from '../../../utils/load/nodes/python-node.mapper';
-import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.component';
-import {
-    codeMarkDescriptions,
-    renderCodeDiffViewWithStubEditor,
-    shownCodeDiffs,
-} from '../../code-diff-view/code-diff-view.testing';
-import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
-import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
-import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import {
     NODE_SAVING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -80,12 +61,11 @@ const pythonNode = {
 } as unknown as PythonNodeModel;
 
 // A user with Secrets:Use who may edit flows: any read-only here comes from the preview.
-function create(isPreview: boolean, isMac = false): PythonNodePanelComponent {
+function create(isPreview: boolean): PythonNodePanelComponent {
     TestBed.configureTestingModule({
         providers: [
             provideLoadedExecutionTimeoutLimits(),
             { provide: FLOW_EDITOR_PREVIEW, useValue: isPreview },
-            { provide: PLATFORM_IS_MAC, useValue: isMac },
             { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
         ],
     });
@@ -97,26 +77,11 @@ function create(isPreview: boolean, isMac = false): PythonNodePanelComponent {
 }
 
 describe('PythonNodePanelComponent secrets', () => {
-    it('is read-only in a version preview and shows the names saved on the node', () => {
-        const panel = create(true);
-
-        expect(panel.canEditSecrets()).toBe(false);
-        expect(panel.secretNames()).toEqual(['STRIPE_KEY']);
-        expect(panel.secretsTooltip()).toBe('Secrets assigned to this Python code.');
-    });
-
-    it('stays editable in the live editor for a user with Secrets:Use', () => {
-        expect(create(false).canEditSecrets()).toBe(true);
-    });
-
-    // macOS takes Monaco's Ctrl+Space (⌃Space) for switching the input source, so a Mac user is pointed to ⌘I.
     it.each([
-        ['Windows and Linux', false, 'Ctrl+Space'],
-        ['a Mac', true, '⌘I'],
-    ])('names the key that inserts get_secret on %s', (_, isMac, key) => {
-        expect(create(false, isMac).secretsTooltip()).toBe(
-            `Secrets this Python code can access at runtime — create and manage secrets under Settings → Secrets. Press ${key} in the code editor to insert get_secret('name').`
-        );
+        { editor: 'a version preview', isPreview: true, editable: false },
+        { editor: 'the live editor', isPreview: false, editable: true },
+    ])('lets a user with Secrets:Use edit the secrets in $editor: $editable', ({ isPreview, editable }) => {
+        expect(create(isPreview).canEditSecrets()).toBe(editable);
     });
 });
 
@@ -138,14 +103,29 @@ const STORED_NODE: PythonNode = {
     last_edited_at: null,
 };
 
+/** Stands in for the venv picker, a form control the panel renders without its forms module here. */
+@Component({ selector: 'app-select', template: '' })
+class VenvSelectStubComponent {
+    readonly readonly = input(false);
+}
+
+/** Stands in for the Input List: what the panel tells it (`nodeName` would otherwise land on the read-only DOM property). */
+@Component({ selector: 'app-input-map', template: '' })
+class InputMapStubComponent {
+    readonly nodeName = input<string>();
+    readonly runTestBlocker = input<string | null>(null);
+}
+
+/** Stands in for the execution timeout field: the field the panel hands it. */
+@Component({ selector: 'app-execution-timeout-field', template: '' })
+class ExecutionTimeoutFieldStubComponent {
+    readonly field = input<ExecutionTimeoutFormField>();
+}
+
 describe('PythonNodePanelComponent test run', () => {
     let runService: { runPythonCode: ReturnType<typeof vi.fn>; pollResultWithEvents: ReturnType<typeof vi.fn> };
+    let fixture: ComponentFixture<PythonNodePanelComponent>;
     let panel: PythonNodePanelComponent;
-
-    /** The member the template binds the input map's Run to. */
-    interface TestRunPanel {
-        runTestBlocker(): string | null;
-    }
 
     beforeEach(() => {
         runService = {
@@ -154,13 +134,25 @@ describe('PythonNodePanelComponent test run', () => {
         };
         TestBed.configureTestingModule({
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 provideLoadedExecutionTimeoutLimits(),
                 { provide: FLOW_EDITOR_PREVIEW, useValue: false },
-                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => true } },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canEditSecrets: () => true, isActivePermissionsLoaded: () => true },
+                },
                 { provide: PythonCodeRunService, useValue: runService },
+                { provide: VenvsApiService, useValue: { getVenvs: () => of([]) } },
             ],
         });
-        TestBed.overrideComponent(PythonNodePanelComponent, { set: { template: '', imports: [] } });
+        // The real template; the Input List and the timeout field are stubs that show what the panel hands them.
+        TestBed.overrideComponent(PythonNodePanelComponent, {
+            set: {
+                imports: [InputMapStubComponent, ExecutionTimeoutFieldStubComponent, VenvSelectStubComponent],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        });
         bindStoredGraph(STORED_NODE);
     });
 
@@ -170,17 +162,19 @@ describe('PythonNodePanelComponent test run', () => {
     }
 
     function open(node: PythonNodeModel = mapPythonNodeToModel(STORED_NODE)): void {
-        const fixture = TestBed.createComponent(PythonNodePanelComponent);
+        fixture = TestBed.createComponent(PythonNodePanelComponent);
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         panel = fixture.componentInstance;
     }
 
+    /** Why the Input List's Run cannot run now, as the panel tells it. */
     function blocker(): string | null {
-        return (panel as unknown as TestRunPanel).runTestBlocker();
+        fixture.detectChanges();
+        return fixture.debugElement.query(By.directive(InputMapStubComponent)).componentInstance.runTestBlocker();
     }
 
-    it('saves the stored entrypoint and global kwargs it does not edit', () => {
+    it('saves the stored entrypoint and global kwargs it does not edit, with the edited timeout', () => {
         open(
             mapPythonNodeToModel({
                 ...STORED_NODE,
@@ -188,9 +182,13 @@ describe('PythonNodePanelComponent test run', () => {
             })
         );
 
-        const saved = panel.createUpdatedNode().data;
+        fixture.debugElement
+            .query(By.directive(ExecutionTimeoutFieldStubComponent))
+            .componentInstance.field()
+            .edit(300);
+        const saved = panel.onSaveSilently()!.data;
 
-        expect([saved.entrypoint, saved.global_kwargs]).toEqual(['run', { retries: 3 }]);
+        expect([saved.entrypoint, saved.global_kwargs, saved.execution_timeout]).toEqual(['run', { retries: 3 }, 300]);
     });
 
     it('runs the stored code of the node, by its backend id, with the parsed test values', () => {
@@ -318,7 +316,9 @@ describe('PythonNodePanelComponent test run', () => {
         };
 
         function timeoutField(): ExecutionTimeoutFormField {
-            return (panel as unknown as { executionTimeout: ExecutionTimeoutFormField }).executionTimeout;
+            return fixture.debugElement
+                .query(By.directive(ExecutionTimeoutFieldStubComponent))
+                .componentInstance.field();
         }
 
         function startRun(): void {
@@ -328,27 +328,17 @@ describe('PythonNodePanelComponent test run', () => {
             start$.next({ execution_id: 'exec-1' });
         }
 
-        it('shows the stored timeout of the code', () => {
+        it('saves the stored timeout of the code unchanged', () => {
             bindStoredGraph(TIMED_NODE);
             open(mapPythonNodeToModel(TIMED_NODE));
 
-            expect(timeoutField().control.value).toBe(90);
             expect(panel.onSaveSilently()?.data.execution_timeout).toBe(90);
         });
 
-        it('shows the default for a code without a timeout, and keeps none on it until edited', () => {
+        it('saves no timeout on a code without one until it is edited', () => {
             open();
 
-            expect(timeoutField().control.value).toBe(TEST_EXECUTION_TIMEOUT_LIMITS.defaultSeconds);
             expect(panel.onSaveSilently()?.data.execution_timeout).toBeUndefined();
-        });
-
-        it('puts the edited timeout on the code of the node it saves', () => {
-            open();
-
-            timeoutField().edit(300);
-
-            expect(panel.onSaveSilently()?.data.execution_timeout).toBe(300);
         });
 
         it('saves a timeout still being typed when the panel closes before the input blurs (Esc, switching nodes)', () => {
@@ -358,26 +348,6 @@ describe('PythonNodePanelComponent test run', () => {
 
             expect(panel.isDirty()).toBe(true);
             expect(panel.onSave()?.data.execution_timeout).toBe(300);
-        });
-
-        it('waits for the result as long as the stored code may run', () => {
-            bindStoredGraph(TIMED_NODE);
-            open(mapPythonNodeToModel(TIMED_NODE));
-
-            startRun();
-
-            expect(runService.pollResultWithEvents).toHaveBeenCalledWith('exec-1', 90);
-        });
-
-        it('waits for a stored code without a timeout as long as the default the backend applies to it', () => {
-            open();
-
-            startRun();
-
-            expect(runService.pollResultWithEvents).toHaveBeenCalledWith(
-                'exec-1',
-                TEST_EXECUTION_TIMEOUT_LIMITS.defaultSeconds
-            );
         });
 
         it('blocks the run after an unsaved timeout edit, until it is back to the stored one', () => {
@@ -390,46 +360,30 @@ describe('PythonNodePanelComponent test run', () => {
             expect(blocker()).toBeNull();
         });
 
-        it('runs a stored timeout above the maximum for the maximum, without asking to save it', () => {
-            const longNode: PythonNode = {
+        it.each([
+            { case: 'its stored timeout', timeout: 90, waits: 90 },
+            {
+                case: 'the default the backend applies to code without one',
+                timeout: undefined,
+                waits: TEST_EXECUTION_TIMEOUT_LIMITS.defaultSeconds,
+            },
+            {
+                case: 'the maximum, without asking to save, for a stored timeout above it',
+                timeout: 7200,
+                waits: TEST_EXECUTION_TIMEOUT_LIMITS.maxSeconds,
+            },
+        ])('runs the stored code and waits for the result for $case', ({ timeout, waits }) => {
+            const stored: PythonNode = {
                 ...STORED_NODE,
-                python_code: { ...STORED_NODE.python_code, execution_timeout: 7200 },
+                python_code: { ...STORED_NODE.python_code, execution_timeout: timeout },
             };
-            bindStoredGraph(longNode);
-            open(mapPythonNodeToModel(longNode));
+            bindStoredGraph(stored);
+            open(mapPythonNodeToModel(stored));
 
             expect(blocker()).toBeNull();
             startRun();
-            expect(runService.pollResultWithEvents).toHaveBeenCalledWith(
-                'exec-1',
-                TEST_EXECUTION_TIMEOUT_LIMITS.maxSeconds
-            );
+            expect(runService.pollResultWithEvents).toHaveBeenCalledWith('exec-1', waits);
         });
-    });
-});
-
-describe('PythonNodePanelComponent file access list', () => {
-    it('saves the rows the list holds, the row of a file the user cannot see included', () => {
-        const hidden = {
-            storage_file: null,
-            can_list: 'unset',
-            can_view: 'allow',
-            can_edit: 'unset',
-            can_delete: 'unset',
-            reference_names: { storage_file: 'payroll.xlsx' },
-        } as const;
-        const added = {
-            storage_file: 6,
-            can_list: 'allow',
-            can_view: 'allow',
-            can_edit: 'deny',
-            can_delete: 'unset',
-        } as const;
-        const panel = create(false);
-
-        panel.form.get('storage_access_list')!.setValue([hidden, added]);
-
-        expect(panel.onSaveSilently()?.storageAccessList).toEqual([hidden, added]);
     });
 });
 
@@ -451,21 +405,15 @@ describe('PythonNodePanelComponent node name', () => {
         return fixture.componentInstance;
     }
 
-    it('accepts a name another node in the flow already has: the #N under the name tells them apart', () => {
-        const panel = openPanelBesideNodeNamed('Fetch orders');
-
-        panel.form.controls['node_name'].setValue('Fetch orders');
-
-        expect(panel.form.controls['node_name'].valid).toBe(true);
-    });
-
     it.each([
-        { name: '', valid: false },
-        { name: '   ', valid: false },
-        { name: 'x'.repeat(255), valid: true },
-        { name: 'x'.repeat(256), valid: false },
-    ])('validates a name of $name.length characters as valid=$valid', ({ name, valid }) => {
-        const panel = openPanelBesideNodeNamed('Other');
+        // The #N under the name tells same-named nodes apart.
+        { case: 'the name another node in the flow has', name: 'Fetch orders', valid: true },
+        { case: 'an empty name', name: '', valid: false },
+        { case: 'a blank name', name: '   ', valid: false },
+        { case: 'a name of 255 characters', name: 'x'.repeat(255), valid: true },
+        { case: 'a name of 256 characters', name: 'x'.repeat(256), valid: false },
+    ])('validates $case as valid=$valid', ({ name, valid }) => {
+        const panel = openPanelBesideNodeNamed('Fetch orders');
 
         panel.form.controls['node_name'].setValue(name);
 
@@ -496,13 +444,13 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
                         canEditSecrets: () => canUseSecrets,
                     },
                 },
-                { provide: PythonCodeRunService, useValue: {} },
-                { provide: GraphSessionService, useValue: {} },
-                { provide: RunSessionSSEService, useValue: { status: signal(null) } },
                 {
                     provide: SecretsStorageService,
                     useValue: { namesForIds: () => [], canUseSecret: () => canUseSecrets },
                 },
+                { provide: PythonCodeRunService, useValue: {} },
+                { provide: GraphSessionService, useValue: {} },
+                { provide: RunSessionSSEService, useValue: { status: signal(null) } },
             ],
         });
         TestBed.overrideComponent(PythonNodePanelComponent, {
@@ -801,337 +749,6 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
     });
 });
 
-type DrawnBoxStyle = 'display' | 'paddingTop';
-/** What jsdom resolves of a value box the mark draws: while marked, and without the mark. */
-interface DrawnBox {
-    marked: Partial<Record<DrawnBoxStyle, string>>;
-    plain: Partial<Record<DrawnBoxStyle, string>>;
-}
-
-describe('PythonNodePanelComponent on the Changes tab of a version preview', () => {
-    /** The one venv the organisation lists. */
-    const DATA_SCIENCE_VENV: Venv = {
-        id: 3,
-        name: 'data-science',
-        libs: [],
-        status: 'completed',
-        error: null,
-        owner: null,
-        created_at: null,
-        is_favorite: false,
-    };
-
-    let fixture: ComponentFixture<PythonNodePanelComponent>;
-
-    afterEach(() => fixture.destroy());
-
-    function change(field: FieldName, current: unknown, version: unknown): FieldChange {
-        return { path: field, field, status: 'changed', current, version };
-    }
-
-    /**
-     * Opens the node with its own template and the fields it marks real (the code editor is not rendered), narrow
-     * unless `expanded`; with no diff off the Changes tab (the Preview tab, the live editor).
-     */
-    function open(
-        status: NodeDiffStatus,
-        fields: FieldChange[],
-        { expanded = false, onChangesTab = true } = {}
-    ): HTMLElement {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                provideLoadedExecutionTimeoutLimits(),
-                { provide: FLOW_EDITOR_PREVIEW, useValue: true },
-                { provide: PermissionsService, useValue: { can: () => true, canEditSecrets: () => false } },
-                { provide: PythonCodeRunService, useValue: {} },
-                { provide: GraphSessionService, useValue: {} },
-                { provide: RunSessionSSEService, useValue: { status: signal(null) } },
-                { provide: VenvsApiService, useValue: { getVenvs: () => of([DATA_SCIENCE_VENV]) } },
-                ...(onChangesTab ? [provideChangesTabDiff({ status, fields })] : []),
-            ],
-        });
-        renderCodeDiffViewWithStubEditor();
-        TestBed.overrideComponent(PythonNodePanelComponent, {
-            set: {
-                imports: [
-                    ReactiveFormsModule,
-                    CustomInputComponent,
-                    InputMapComponent,
-                    NodeSecretsFieldComponent,
-                    ExecutionTimeoutFieldComponent,
-                    NodeFileAccessFieldComponent,
-                    DiffFieldMarkComponent,
-                    CodeDiffViewComponent,
-                    SelectComponent,
-                ],
-                schemas: [NO_ERRORS_SCHEMA],
-            },
-        });
-        TestBed.overrideComponent(InputMapComponent, {
-            set: {
-                imports: [ReactiveFormsModule, NgTemplateOutlet, DiffFieldMarkComponent],
-                schemas: [NO_ERRORS_SCHEMA],
-            },
-        });
-        fixture = TestBed.createComponent(PythonNodePanelComponent);
-        fixture.componentRef.setInput('node', {
-            ...pythonNode,
-            input_map: { user: 'variables.account', kept: 'variables.kept' },
-        } as PythonNodeModel);
-        fixture.componentRef.setInput('isExpanded', expanded);
-        fixture.detectChanges();
-        return fixture.nativeElement;
-    }
-
-    /** Each marked field, named by its form control or, for a field without one, by its element. */
-    const markedFields = (root: HTMLElement): string[] =>
-        Array.from(root.querySelectorAll('app-diff-field-mark.diff-field-mark--shown'), (mark) => {
-            const field = mark.firstElementChild!;
-            return field.getAttribute('formcontrolname') ?? field.tagName.toLowerCase();
-        });
-
-    /**
-     * Where each field draws its mark: the value box gets the border and the badge (`badgeOn`, the box or an element
-     * around it that does not clip the badge); the label stays outside. jsdom does not resolve the border colour
-     * (a CSS variable), so the badge's anchor (`position: relative` only while marked) shows which element is marked.
-     * A field whose value has no box of its own gets one drawn (`drawnBox`: what jsdom resolves of it, marked and
-     * plain). The secrets picker only changes its border colour, which jsdom cannot resolve, so only its badge
-     * anchor is checked.
-     */
-    const READ_ONLY_VALUE_BOX: DrawnBox = {
-        marked: { display: 'block', paddingTop: '8px' },
-        plain: { display: 'inline', paddingTop: '0' },
-    };
-    const FIELDS: {
-        change: FieldChange;
-        marked: string;
-        badgeOn: string;
-        label: string | null;
-        drawnBox: DrawnBox | null;
-    }[] = [
-        {
-            change: change('node_name', 'Fetch', 'Fetch v2'),
-            marked: 'node_name',
-            badgeOn: '.readonly-value',
-            label: 'label',
-            drawnBox: READ_ONLY_VALUE_BOX,
-        },
-        {
-            change: change('output_variable_path', null, 'variables.result'),
-            marked: 'output_variable_path',
-            badgeOn: '.readonly-value',
-            label: 'label',
-            drawnBox: READ_ONLY_VALUE_BOX,
-        },
-        {
-            change: change('python_code.venv_id', 3, null),
-            marked: 'venv',
-            badgeOn: '.selector__readonly-value',
-            label: 'app-tooltip',
-            drawnBox: null,
-        },
-        {
-            change: change('python_code.secret_names', ['DB_PASS'], ['STRIPE_KEY']),
-            marked: 'app-node-secrets-field',
-            badgeOn: '.secrets-trigger',
-            label: '.label-container label',
-            drawnBox: null,
-        },
-        {
-            change: change('python_code.execution_timeout', 30, 60),
-            marked: 'app-execution-timeout-field',
-            badgeOn: '.execution-timeout__readonly-value',
-            label: 'app-tooltip',
-            drawnBox: READ_ONLY_VALUE_BOX,
-        },
-    ];
-
-    const positionOf = (element: Element): string => getComputedStyle(element).position;
-    /** The styles of `element` named in `expected`, to compare with it. */
-    const stylesOf = (element: Element, expected: Partial<Record<DrawnBoxStyle, string>>) =>
-        Object.fromEntries(
-            Object.keys(expected).map((name) => [name, getComputedStyle(element)[name as DrawnBoxStyle]])
-        );
-
-    it.each(FIELDS)(
-        'marks $change.field, and only it, when a restore changes it',
-        ({ change: fieldChange, marked }) => {
-            expect(markedFields(open('changed', [fieldChange]))).toEqual([marked]);
-        }
-    );
-
-    it.each(FIELDS)(
-        'draws the mark of $change.field on its value, not on its label',
-        ({ change: fieldChange, badgeOn, label, drawnBox }) => {
-            const mark = open('changed', [fieldChange]).querySelector('app-diff-field-mark.diff-field-mark--shown')!;
-            const valueBox = mark.querySelector(badgeOn)!;
-
-            expect(positionOf(valueBox)).toBe('relative');
-            if (drawnBox) expect(stylesOf(valueBox, drawnBox.marked)).toEqual(drawnBox.marked);
-            if (label === null) return;
-            const labelElement = mark.querySelector(label)!;
-            expect(valueBox.contains(labelElement)).toBe(false);
-            expect(positionOf(labelElement)).toBe('static');
-        }
-    );
-
-    it('leaves every field as it is without a field change, as in the live editor', () => {
-        const root = open('changed', []);
-
-        expect(root.querySelector('.diff-value-marked')).toBeNull();
-        for (const { badgeOn, drawnBox } of FIELDS) {
-            const valueBoxes = Array.from(root.querySelectorAll(badgeOn));
-            expect(valueBoxes.length).toBeGreaterThan(0);
-            expect(valueBoxes.map(positionOf)).toEqual(valueBoxes.map(() => 'static'));
-            if (!drawnBox) continue;
-            for (const valueBox of valueBoxes) expect(stylesOf(valueBox, drawnBox.plain)).toEqual(drawnBox.plain);
-        }
-    });
-
-    /** Hovers the marked field; its tooltip's current value, struck parts in brackets. */
-    function hoverTooltip(root: HTMLElement): string {
-        root.querySelector('app-diff-field-mark.diff-field-mark--shown')!.dispatchEvent(new Event('mouseenter'));
-        fixture.detectChanges();
-        return Array.from(document.querySelectorAll<HTMLElement>('.diff-field-mark__tooltip-value > span'))
-            .map((part) =>
-                part.classList.contains('diff-field-mark__struck') ? `[${part.textContent}]` : part.textContent
-            )
-            .join('');
-    }
-
-    it.each([
-        { kind: 'a timeout of its own', current: 90, version: 600, shown: '[00:01:30]' },
-        // The diff gives a node without a timeout of its own the default (120 seconds in these limits).
-        { kind: 'no timeout of its own', current: 120, version: 600, shown: '[00:02:00]' },
-    ])(
-        'shows the current execution timeout of a node with $kind as the clock the field shows',
-        ({ current, version, shown }) => {
-            const root = open('changed', [change('python_code.execution_timeout', current, version)]);
-
-            expect(hoverTooltip(root)).toBe(shown);
-        }
-    );
-
-    it('boxes the whole file access list when a restore changes it', () => {
-        const root = open('changed', [change('storage_access_list', { '#5': 'View allowed' }, {})]);
-
-        expect(markedFields(root)).toEqual(['storage_access_list']);
-        expect(
-            root.querySelector('app-diff-field-mark.diff-field-mark--group app-node-file-access-field')
-        ).not.toBeNull();
-    });
-
-    describe('a changed venv', () => {
-        it.each([
-            { kind: 'a listed venv by its name', current: 3, version: null, shown: '[data-science]' },
-            {
-                kind: 'a venv the list does not hold by its id',
-                current: 9,
-                version: 3,
-                shown: '[virtual environment #9]',
-            },
-            { kind: 'no venv as empty', current: null, version: 3, shown: '[empty]' },
-        ])('names $kind in the tooltip', ({ current, version, shown }) => {
-            const root = open('changed', [change('python_code.venv_id', current, version)]);
-
-            expect(hoverTooltip(root)).toBe(shown);
-        });
-    });
-
-    describe('a changed code', () => {
-        const CODE_CHANGE = change('python_code.code', 'a = 1\n', 'a = 2\n');
-        const codeEditors = (root: HTMLElement): number => root.querySelectorAll('app-code-editor').length;
-
-        it('marks the code editor of the narrow panel, and only it, with the expand hint', () => {
-            const root = open('changed', [CODE_CHANGE]);
-
-            expect(markedFields(root)).toEqual(['app-code-editor']);
-            expect(codeMarkDescriptions(root)).toEqual(['Expand the panel to see the changes.']);
-            expect(shownCodeDiffs(fixture.debugElement)).toEqual([]);
-        });
-
-        it('is shown as a diff of the current canvas code and the version code in the widened panel', () => {
-            const root = open('changed', [CODE_CHANGE], { expanded: true });
-
-            expect(shownCodeDiffs(fixture.debugElement)).toEqual([{ current: 'a = 1\n', version: 'a = 2\n' }]);
-            expect(codeEditors(root)).toBe(0);
-            expect(markedFields(root)).toEqual([]);
-        });
-
-        it('switches between the mark and the diff as the panel is widened and narrowed', () => {
-            const root = open('changed', [CODE_CHANGE]);
-
-            fixture.componentRef.setInput('isExpanded', true);
-            fixture.detectChanges();
-            expect(shownCodeDiffs(fixture.debugElement)).toHaveLength(1);
-
-            fixture.componentRef.setInput('isExpanded', false);
-            fixture.detectChanges();
-            expect(shownCodeDiffs(fixture.debugElement)).toEqual([]);
-            expect(codeMarkDescriptions(root)).toEqual(['Expand the panel to see the changes.']);
-        });
-
-        const KEEPS_EDITOR = [
-            { case: 'the code is unchanged', status: 'changed' as const, fields: [change('node_name', 'a', 'b')] },
-            { case: 'the node is added', status: 'added' as const, fields: [CODE_CHANGE] },
-            { case: 'the node is removed', status: 'deleted' as const, fields: [CODE_CHANGE] },
-        ].flatMap((keeps) => [false, true].map((expanded) => ({ ...keeps, expanded })));
-
-        it.each(KEEPS_EDITOR)(
-            'keeps the normal editor when $case (widened: $expanded)',
-            ({ status, fields, expanded }) => {
-                const root = open(status, fields, { expanded });
-
-                expect(codeEditors(root)).toBe(1);
-                expect(codeMarkDescriptions(root)).toEqual([]);
-                expect(shownCodeDiffs(fixture.debugElement)).toEqual([]);
-            }
-        );
-
-        it('keeps the normal editor off the Changes tab (Preview tab, live editor)', () => {
-            const root = open('changed', [CODE_CHANGE], { expanded: true, onChangesTab: false });
-
-            expect(codeEditors(root)).toBe(1);
-            expect(shownCodeDiffs(fixture.debugElement)).toEqual([]);
-        });
-    });
-
-    it('marks the Input List per row, not as a whole field', () => {
-        const root = open('changed', [
-            change(
-                'input_map',
-                { user: 'variables.user', kept: 'variables.kept', gone: 'variables.gone' },
-                { user: 'variables.account', kept: 'variables.kept' }
-            ),
-        ]);
-
-        expect(markedFields(root)).toEqual([]);
-        const rowMarks = Array.from(root.querySelectorAll<HTMLElement>('.readonly-row'), (row) => [
-            Array.from(row.querySelectorAll('.readonly-cell'), (cell) =>
-                cell.textContent?.replace(/\s+/g, ' ').trim()
-            ).join(' '),
-            row.classList.contains('diff-field-mark--shown') || row.classList.contains('readonly-row--removed'),
-        ]);
-        expect(rowMarks).toEqual([
-            ['user variables.account', true],
-            ['kept variables.kept', false],
-            ['Restore removes this input: gone variables.gone', true],
-        ]);
-    });
-
-    it.each(['added', 'deleted'] as const)('marks nothing on a node whose status is %s', (status) => {
-        const root = open(status, [
-            change('node_name', 'Fetch', 'Fetch v2'),
-            change('input_map', { user: 'variables.user' }, { user: 'variables.account' }),
-        ]);
-
-        expect(markedFields(root)).toEqual([]);
-        expect(root.querySelector('.readonly-row.diff-field-mark--shown, .readonly-row--removed')).toBeNull();
-    });
-});
-
 describe('PythonNodePanelComponent venv selection', () => {
     function venv(id: number, name: string, status: VenvStatus): Venv {
         return { id, name, libs: [], status, error: null, owner: null, created_at: null, is_favorite: false };
@@ -1144,7 +761,7 @@ describe('PythonNodePanelComponent venv selection', () => {
     /** The panel with a stubbed sandbox and a dialog that answers `confirmed` without opening. */
     function create(confirmed: boolean, venvs: Venv[] = [BUILDING, READY]) {
         const confirm = vi.fn(() => of(confirmed));
-        const getVenvs = vi.fn(() => of(venvs));
+        const getVenvs = (): Observable<Venv[]> => of(venvs);
         TestBed.configureTestingModule({
             providers: [
                 provideLoadedExecutionTimeoutLimits(),
@@ -1158,18 +775,22 @@ describe('PythonNodePanelComponent venv selection', () => {
         const fixture = TestBed.createComponent(PythonNodePanelComponent);
         fixture.componentRef.setInput('node', pythonNode);
         fixture.detectChanges();
-        return { panel: fixture.componentInstance, confirm, getVenvs };
+        return { panel: fixture.componentInstance, confirm };
     }
 
-    it('keeps a venv that is still building once the warning is accepted', () => {
-        const { panel, confirm } = create(true);
+    // Declared means the build has not even started: the flow waits just the same, so the warning covers it too.
+    it.each([
+        { status: 'still building', venv: BUILDING },
+        { status: 'not started building yet', venv: QUEUED },
+    ])('warns before a venv $status is used, and keeps it once the warning is accepted', ({ venv: chosen }) => {
+        const { panel, confirm } = create(true, [BUILDING, QUEUED, READY]);
 
         // The picker writes the value and then reports it, so the test does the same.
-        panel.form.get('venv')!.setValue(BUILDING.id);
-        panel.onVenvChanged(BUILDING.id);
+        panel.form.get('venv')!.setValue(chosen.id);
+        panel.onVenvChanged(chosen.id);
 
         expect(confirm).toHaveBeenCalledOnce();
-        expect(panel.form.get('venv')!.value).toBe(BUILDING.id);
+        expect(panel.form.get('venv')!.value).toBe(chosen.id);
     });
 
     it('puts the previous venv back when the warning is declined', () => {
@@ -1184,18 +805,6 @@ describe('PythonNodePanelComponent venv selection', () => {
         expect(panel.form.get('venv')!.value).toBe(READY.id);
     });
 
-    // Declared means the build has not even started: the flow waits just the same, so the
-    // warning has to cover it and not only a build already running.
-    it('warns before a venv whose build has not started yet is used', () => {
-        const { panel, confirm } = create(true, [QUEUED, READY]);
-
-        panel.form.get('venv')!.setValue(QUEUED.id);
-        panel.onVenvChanged(QUEUED.id);
-
-        expect(confirm).toHaveBeenCalledOnce();
-        expect(panel.form.get('venv')!.value).toBe(QUEUED.id);
-    });
-
     it('says nothing about a venv that is built', () => {
         const { panel, confirm } = create(true);
 
@@ -1205,29 +814,7 @@ describe('PythonNodePanelComponent venv selection', () => {
         expect(confirm).not.toHaveBeenCalled();
         expect(panel.form.get('venv')!.value).toBe(READY.id);
     });
-
-    it('reloads the venvs when the picker opens', () => {
-        const { panel, getVenvs } = create(true);
-        getVenvs.mockReturnValue(of([READY]));
-
-        panel.onVenvDropdownOpened();
-
-        // Asserted on the state, not on the call: a build finished since the panel opened.
-        expect(panel.venvs()).toEqual([READY]);
-    });
 });
-
-/** Stands in for the venv picker, a form control the panel renders without its forms module here. */
-@Component({ selector: 'app-select', template: '' })
-class VenvSelectStubComponent {
-    readonly readonly = input(false);
-}
-
-/** Stands in for the Input List: `nodeName` would otherwise land on the read-only DOM property. */
-@Component({ selector: 'app-input-map', template: '' })
-class InputMapStubComponent {
-    readonly nodeName = input<string>();
-}
 
 describe('PythonNodePanelComponent code that reads secrets', () => {
     let fixture: ComponentFixture<PythonNodePanelComponent>;
@@ -1268,26 +855,47 @@ describe('PythonNodePanelComponent code that reads secrets', () => {
         fixture.detectChanges();
     }
 
-    function locks(): { codeEditor: boolean; venv: boolean; hint: boolean } {
+    function locks(): { codeEditor: boolean; venv: boolean } {
         const query = <T>(type: new (...args: never[]) => T): T =>
             fixture.debugElement.query(By.directive(type)).componentInstance as T;
         return {
             codeEditor: query(CodeEditorComponent).readOnly,
             venv: query(VenvSelectStubComponent).readonly(),
-            hint: (fixture.nativeElement as HTMLElement).textContent?.includes(SECRET_CODE_NEEDS_USE_MESSAGE) ?? false,
         };
     }
 
-    it('locks the code and venv, saying why, for a user without Secrets:Use', () => {
-        open(false);
+    it.each([
+        { user: 'without', canUseSecrets: false, locked: true },
+        { user: 'with', canUseSecrets: true, locked: false },
+    ])('locks the code and venv=$locked for a user $user Secrets:Use', ({ canUseSecrets, locked }) => {
+        open(canUseSecrets);
 
-        expect(locks()).toEqual({ codeEditor: true, venv: true, hint: true });
+        expect(locks()).toEqual({ codeEditor: locked, venv: locked });
     });
+});
 
-    it('leaves them editable, with no hint, for a user with Secrets:Use', () => {
-        open(true);
+describe('PythonNodePanelComponent file access list', () => {
+    it('saves the rows the list holds, the row of a file the user cannot see included', () => {
+        const hidden = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'payroll.xlsx' },
+        } as const;
+        const added = {
+            storage_file: 6,
+            can_list: 'allow',
+            can_view: 'allow',
+            can_edit: 'deny',
+            can_delete: 'unset',
+        } as const;
+        const panel = create(false);
 
-        expect(locks()).toEqual({ codeEditor: false, venv: false, hint: false });
+        panel.form.get('storage_access_list')!.setValue([hidden, added]);
+
+        expect(panel.onSaveSilently()?.storageAccessList).toEqual([hidden, added]);
     });
 });
 

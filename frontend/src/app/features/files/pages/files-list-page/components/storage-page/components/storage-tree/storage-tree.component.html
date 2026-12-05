@@ -75,6 +75,7 @@
         <div
             #treeRow
             class="storage-tree__item"
+            data-test="storage-tree-item"
             [attr.data-path]="node.path"
             [class.storage-tree__item--selected]="isItemSelected(node)"
             [class.storage-tree__item--non-empty]="node.type === 'folder' && !node.is_empty"
@@ -99,6 +100,7 @@
                 <button
                     type="button"
                     class="storage-tree__chevron-btn"
+                    data-test="storage-tree-chevron-button"
                     [class.storage-tree__chevron-btn--expanded]="node.isExpanded"
                     [attr.aria-expanded]="!!node.isExpanded"
                     [attr.aria-label]="(node.isExpanded ? 'Collapse ' : 'Expand ') + node.name"
@@ -228,6 +230,7 @@
         <input
             #renameInput
             class="storage-tree__rename-input"
+            data-test="storage-rename-input"
             type="text"
             aria-label="New name"
             matTooltip="New name"
@@ -348,6 +351,7 @@
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"
+                data-test="storage-context-menu-group-selected"
                 (click)="onContextMenuAction('group-selected')"
             >
                 Group
@@ -359,6 +363,7 @@
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"
+                data-test="storage-context-menu-add-to-collection"
                 (click)="onContextMenuAction('add-to-collection')"
             >
                 Add to collection…
@@ -369,6 +374,7 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
+            data-test="storage-context-menu-download"
             (click)="onContextMenuAction('download')"
         >
             Download
@@ -378,6 +384,7 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
+            data-test="storage-context-menu-copy"
             (click)="onContextMenuAction('copy')"
         >
             Copy to...
@@ -387,6 +394,7 @@
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"
+                data-test="storage-context-menu-duplicate-here"
                 (click)="onContextMenuAction('duplicate-here')"
             >
                 Duplicate here
@@ -397,6 +405,7 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
+            data-test="storage-context-menu-rename"
             (click)="onContextMenuAction('rename')"
         >
             Rename
@@ -405,6 +414,7 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
+            data-test="storage-context-menu-view-details"
             (click)="onContextMenuAction('view-details')"
         >
             View details
@@ -415,6 +425,7 @@
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"
+                data-test="storage-context-menu-delete"
                 (click)="onContextMenuAction('delete')"
             >
                 Delete

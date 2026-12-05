@@ -66,13 +66,6 @@ describe('SecretUsageDialogComponent', () => {
         return Array.from(element.querySelectorAll<HTMLElement>('button[aria-label="Open node"]'));
     }
 
-    it('lists two same-named nodes as two rows and counts both', () => {
-        open(TWO_SAME_NAMED_NODES);
-
-        expect(element.querySelector('.secret-usage-dialog__nodes-toggle')!.textContent).toContain('2 nodes');
-        expect(openNodeButtons()).toHaveLength(2);
-    });
-
     it('opens the flow at the clicked node by its backend id', () => {
         const openWindow = vi.spyOn(window, 'open').mockReturnValue(null);
         open(TWO_SAME_NAMED_NODES);

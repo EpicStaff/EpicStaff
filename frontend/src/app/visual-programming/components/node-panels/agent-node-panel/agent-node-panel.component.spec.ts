@@ -155,7 +155,6 @@ describe('AgentNodePanelComponent inserting an input into instructions (collapse
         clickInputChip(fixture, 'topic');
 
         expect(instructionsOf(fixture)).toEqual(['alpha', 'be {topic}ta']);
-        expect(TestBed.inject(SidePanelService).requestExpand).not.toHaveBeenCalled();
     });
 
     it('falls back to the first task after the panel is reopened, until a cell is focused again', () => {

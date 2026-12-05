@@ -7,6 +7,7 @@
         #menuTrigger
         type="button"
         class="menu-button"
+        data-test="flow-card-menu-button"
         [class.active]="isMenuOpen()"
         aria-label="Options"
         aria-haspopup="menu"
@@ -33,31 +34,37 @@
             (mouseleave)="onMenuLeave()"
         >
             <app-flow-menu-item
+                data-test="flow-card-menu-view-sessions"
                 label="View sessions"
                 (itemClick)="onActionClick($event, 'viewSessions')"
             ></app-flow-menu-item>
             <app-flow-menu-item
                 *appHasEntityAction="[flow(), ActionCode.Use, ResourceCode.Flows]"
+                data-test="flow-card-menu-run"
                 label="Run"
                 (itemClick)="onActionClick($event, 'run')"
             ></app-flow-menu-item>
             <app-flow-menu-item
                 *appHasEntityAction="[flow(), ActionCode.Update, ResourceCode.Flows]"
+                data-test="flow-card-menu-edit"
                 label="Edit"
                 (itemClick)="onActionClick($event, 'rename')"
             ></app-flow-menu-item>
             <app-flow-menu-item
                 *appHasPermission="[ResourceCode.Flows, ActionCode.Create]"
+                data-test="flow-card-menu-copy"
                 label="Copy"
                 (itemClick)="onActionClick($event, 'copy')"
             ></app-flow-menu-item>
             <app-flow-menu-item
                 *appHasEntityAction="[flow(), ActionCode.Export, ResourceCode.Flows]"
+                data-test="flow-card-menu-export"
                 label="Export"
                 (itemClick)="onActionClick($event, 'export')"
             ></app-flow-menu-item>
             <!-- Read-only: anyone who sees the flow may see who authored it. -->
             <app-flow-menu-item
+                data-test="flow-card-menu-view-details"
                 label="View details"
                 (itemClick)="onActionClick($event, 'viewDetails')"
             ></app-flow-menu-item>
@@ -71,6 +78,7 @@
             </ng-container>
             <app-flow-menu-item
                 *appHasEntityAction="[flow(), ActionCode.Delete, ResourceCode.Flows]"
+                data-test="flow-card-menu-delete"
                 label="Delete"
                 [isDelete]="true"
                 (itemClick)="onActionClick($event, 'delete')"

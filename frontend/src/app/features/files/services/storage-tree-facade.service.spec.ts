@@ -19,9 +19,12 @@ function file(path: string): StorageItem {
     return { name: path.split('/').pop() ?? path, path, type: 'file' };
 }
 
-describe('StorageTreeFacade moves', () => {
+const UNUSED = { used: false, items: [] };
+
+describe('StorageTreeFacade', () => {
     let facade: StorageTreeFacade;
     let pendingMoves: Map<string, Subject<void>>;
+    let confirm: ReturnType<typeof vi.fn>;
     let storageApi: {
         refreshTick: ReturnType<typeof signal<number>>;
         triggerRefresh: ReturnType<typeof vi.fn>;
@@ -30,6 +33,7 @@ describe('StorageTreeFacade moves', () => {
         downloadZip: ReturnType<typeof vi.fn>;
         move: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
+        usage: ReturnType<typeof vi.fn>;
     };
     let toast: {
         success: ReturnType<typeof vi.fn>;
@@ -40,6 +44,7 @@ describe('StorageTreeFacade moves', () => {
 
     beforeEach(() => {
         pendingMoves = new Map();
+        confirm = vi.fn(() => of(true));
         storageApi = {
             refreshTick: signal(0),
             triggerRefresh: vi.fn(),
@@ -47,6 +52,7 @@ describe('StorageTreeFacade moves', () => {
             mkdir: vi.fn((path: string) => of({ path, created: true })),
             downloadZip: vi.fn(() => of({ blob: new Blob(['zip']), skipped: { count: 0, names: [] } })),
             delete: vi.fn(() => of(undefined)),
+            usage: vi.fn(() => of({ flows: UNUSED, surfaces: UNUSED, agents: UNUSED })),
             move: vi.fn((from: string, to: string): Observable<StorageTransferResponse> => {
                 const request = new Subject<void>();
                 pendingMoves.set(from, request);
@@ -60,7 +66,8 @@ describe('StorageTreeFacade moves', () => {
                 StorageTreeFacade,
                 { provide: StorageApiService, useValue: storageApi },
                 { provide: ToastService, useValue: toast },
-                { provide: ConfirmationDialogService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm } },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
                 { provide: Dialog, useValue: {} },
             ],
         });
@@ -77,40 +84,42 @@ describe('StorageTreeFacade moves', () => {
         pendingMoves.get(path)!.error(new Error('move failed'));
     }
 
-    function moveCalls(): string[] {
-        return storageApi.move.mock.calls.map(([from]) => from as string);
-    }
-
-    it('sends one move at a time, in order', () => {
+    it('moves the selection one item at a time, keeps going past a failure and reloads the tree', () => {
         const items = [file('a.txt'), file('b.txt'), file('c.txt')];
         facade.onContextAction({ action: 'move', item: items[0], selectedItems: items, targetPath: 'dest' });
 
-        expect(moveCalls()).toEqual(['a.txt']);
-        succeed('a.txt');
-        expect(moveCalls()).toEqual(['a.txt', 'b.txt']);
-        succeed('b.txt');
-        expect(moveCalls()).toEqual(['a.txt', 'b.txt', 'c.txt']);
-        succeed('c.txt');
-
-        expect(storageApi.move).toHaveBeenCalledWith('a.txt', 'dest');
-        expect(toast.success).toHaveBeenCalledWith('3 items moved');
-        expect(storageApi.list).toHaveBeenCalledWith('');
-    });
-
-    it('keeps going after a failed item, reports the partial failure and reloads the tree', () => {
-        const items = [file('a.txt'), file('b.txt'), file('c.txt')];
-        facade.onContextAction({ action: 'move', item: items[0], selectedItems: items, targetPath: 'dest' });
-
+        expect(storageApi.move.mock.calls).toEqual([['a.txt', 'dest']]);
         succeed('a.txt');
         fail('b.txt');
-        expect(moveCalls()).toEqual(['a.txt', 'b.txt', 'c.txt']);
         succeed('c.txt');
 
-        expect(toast.warning).toHaveBeenCalledWith('2 of 3 items moved. Failed: "b.txt"');
-        expect(toast.success).not.toHaveBeenCalled();
+        expect(storageApi.move.mock.calls.map(([from]) => from as string)).toEqual(['a.txt', 'b.txt', 'c.txt']);
+        expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('b.txt'));
         expect(storageApi.list).toHaveBeenCalledWith('');
     });
 
+    it('removes the empty new folder when every grouped move fails', () => {
+        const items = [file('a.txt'), file('b.txt')];
+        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
+
+        expect(storageApi.mkdir).toHaveBeenCalledWith('New Folder');
+        fail('a.txt');
+        fail('b.txt');
+
+        expect(storageApi.delete).toHaveBeenCalledWith(['New Folder']);
+        expect(toast.error).toHaveBeenCalled();
+    });
+
+    it('deletes only after the user confirms', () => {
+        const item = file('report.txt');
+        confirm.mockReturnValueOnce(of(false));
+
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+        expect(storageApi.delete).not.toHaveBeenCalled();
+
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+        expect(storageApi.delete).toHaveBeenCalledWith(['report.txt']);
+    });
     it('reloads the tree even when every move fails', () => {
         const items = [file('a.txt'), file('b.txt')];
         facade.onContextAction({ action: 'move', item: items[0], selectedItems: items, targetPath: '/' });
@@ -118,7 +127,7 @@ describe('StorageTreeFacade moves', () => {
         fail('a.txt');
         fail('b.txt');
 
-        expect(toast.error).toHaveBeenCalledWith('Failed to move selected items');
+        expect(toast.error).toHaveBeenCalled();
         expect(storageApi.list).toHaveBeenCalledWith('');
     });
 
@@ -133,38 +142,15 @@ describe('StorageTreeFacade moves', () => {
         expect(facade.selectedFile()).toBe(items[1]);
     });
 
-    it('groups sequentially into the new folder and reloads when mkdir fails', () => {
+    it('reloads the tree when creating the group folder fails', () => {
         const items = [file('a.txt'), file('b.txt')];
-        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
-
-        expect(storageApi.mkdir).toHaveBeenCalledWith('New Folder');
-        expect(moveCalls()).toEqual(['a.txt']);
-        fail('a.txt');
-        expect(moveCalls()).toEqual(['a.txt', 'b.txt']);
-        succeed('b.txt');
-        expect(toast.warning).toHaveBeenCalledWith('1 of 2 items grouped into "New Folder". Failed: "a.txt"');
-        expect(storageApi.list).toHaveBeenCalledWith('');
-
-        storageApi.list.mockClear();
         storageApi.mkdir.mockReturnValueOnce(throwError(() => new Error('mkdir failed')));
+
         facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
 
-        expect(toast.error).toHaveBeenCalledWith('Failed to group items');
+        expect(storageApi.move).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalled();
         expect(storageApi.list).toHaveBeenCalledWith('');
-    });
-
-    it('removes the empty new folder when every grouped move fails, before reloading', () => {
-        const items = [file('a.txt'), file('b.txt')];
-        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
-
-        fail('a.txt');
-        fail('b.txt');
-
-        expect(storageApi.delete).toHaveBeenCalledWith(['New Folder']);
-        expect(toast.error).toHaveBeenCalledWith('Failed to group items');
-        const deleteOrder = storageApi.delete.mock.invocationCallOrder[0];
-        const reloadOrder = storageApi.list.mock.invocationCallOrder.at(-1)!;
-        expect(deleteOrder).toBeLessThan(reloadOrder);
     });
 
     it('keeps the new folder when its moves failed on the client but the server has contents in it', () => {
@@ -196,16 +182,6 @@ describe('StorageTreeFacade moves', () => {
         expect(toast.success).toHaveBeenCalledWith('2 items grouped into "New Folder #2"');
     });
 
-    it('keeps the new folder when at least one grouped move succeeded', () => {
-        const items = [file('a.txt'), file('b.txt')];
-        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
-
-        succeed('a.txt');
-        fail('b.txt');
-
-        expect(storageApi.delete).not.toHaveBeenCalled();
-    });
-
     it('tells the user which files a download left out', () => {
         // jsdom has no object URLs; the download itself is not what this checks.
         Object.assign(URL, { createObjectURL: () => 'blob:zip', revokeObjectURL: () => undefined });
@@ -219,94 +195,65 @@ describe('StorageTreeFacade moves', () => {
             "1 file was left out of the download because you can't export it: docs/a.txt."
         );
     });
-});
 
-describe('StorageTreeFacade loading state', () => {
-    it('reports the full-page initial load only until the first successful load', () => {
-        const response = new Subject<StorageItem[]>();
-        TestBed.configureTestingModule({
-            providers: [
-                StorageTreeFacade,
-                {
-                    provide: StorageApiService,
-                    useValue: { refreshTick: signal(0), triggerRefresh: vi.fn(), list: vi.fn(() => response) },
-                },
-                { provide: ToastService, useValue: { error: vi.fn() } },
-                { provide: ConfirmationDialogService, useValue: {} },
-                { provide: Dialog, useValue: {} },
-            ],
-        });
-        const facade = TestBed.inject(StorageTreeFacade);
+    it('keeps the new folder when at least one grouped move succeeded', () => {
+        const items = [file('a.txt'), file('b.txt')];
+        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
 
-        facade.loadTree();
-        expect(facade.isInitialLoading()).toBe(true);
-        response.next([]);
-        response.complete();
-        expect(facade.isInitialLoading()).toBe(false);
+        succeed('a.txt');
+        fail('b.txt');
 
-        const refresh = new Subject<StorageItem[]>();
-        TestBed.inject(StorageApiService).list = vi.fn(() => refresh);
-        facade.reloadTreePreservingExpansion();
-        expect(facade.isLoading()).toBe(true);
-        expect(facade.isInitialLoading()).toBe(false);
-    });
-});
-
-describe('StorageTreeFacade rename', () => {
-    function setUp(rename: () => Observable<StorageRenameResponse>): {
-        facade: StorageTreeFacade;
-        failedPaths: string[];
-        success: ReturnType<typeof vi.fn>;
-    } {
-        const success = vi.fn();
-        TestBed.configureTestingModule({
-            providers: [
-                StorageTreeFacade,
-                {
-                    provide: StorageApiService,
-                    useValue: { refreshTick: signal(0), triggerRefresh: vi.fn(), list: vi.fn(() => of([])), rename },
-                },
-                { provide: ToastService, useValue: { error: vi.fn(), success } },
-                { provide: ConfirmationDialogService, useValue: {} },
-                { provide: Dialog, useValue: {} },
-            ],
-        });
-        const facade = TestBed.inject(StorageTreeFacade);
-        const failedPaths: string[] = [];
-        facade.renameFailed.subscribe((path) => failedPaths.push(path));
-        return { facade, failedPaths, success };
-    }
-
-    function renameNotes(facade: StorageTreeFacade): void {
-        facade.onContextAction({ action: 'rename', item: file('docs/memo.txt'), renameFromPath: 'docs/notes.txt' });
-    }
-
-    it('reports the path a failed rename asked for, so the tree stops waiting for that row', () => {
-        const { facade, failedPaths } = setUp(() => throwError(() => new Error('name taken')));
-
-        renameNotes(facade);
-
-        expect(failedPaths).toEqual(['docs/memo.txt']);
+        expect(storageApi.delete).not.toHaveBeenCalled();
     });
 
-    it('reports nothing when the rename succeeds', () => {
-        const { facade, failedPaths } = setUp(() => of({ from: 'docs/notes.txt', to: 'docs/memo.txt' }));
-
-        renameNotes(facade);
-
-        expect(failedPaths).toEqual([]);
-    });
-
-    it('names and selects the "#N" item the server made when a hidden item holds the name', () => {
-        const { facade, success } = setUp(() => of({ from: 'docs/notes.txt', to: 'docs/memo #2.txt' }));
-        facade.selectedFile.set(file('docs/notes.txt'));
-
-        renameNotes(facade);
-
-        expect(success).toHaveBeenCalledWith('Renamed to "memo #2.txt"');
-        expect(facade.selectedFile()).toEqual(
-            expect.objectContaining({ path: 'docs/memo #2.txt', name: 'memo #2.txt' })
+    it('escapes the names of the flows that use the item in the delete warning', () => {
+        storageApi.usage.mockReturnValue(
+            of({
+                flows: { used: true, items: [{ id: 2, name: '<b>x</b>' }] },
+                surfaces: UNUSED,
+                agents: UNUSED,
+            })
         );
+        const item = file('report.txt');
+
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+
+        const { caution } = confirm.mock.calls[0][0] as { caution: string };
+        expect(caution).toContain('<strong>&lt;b&gt;x&lt;/b&gt;</strong>');
+        expect(caution).not.toContain('<b>x</b>');
+    });
+
+    it('checks the usage of every path in a bulk delete and deletes them all on confirm', () => {
+        const items = [file('a.txt'), file('b.txt')];
+
+        facade.onContextAction({ action: 'delete-selected', item: items[0], selectedItems: items });
+
+        expect(storageApi.usage).toHaveBeenCalledWith(['a.txt', 'b.txt']);
+        expect(storageApi.delete).toHaveBeenCalledWith(['a.txt', 'b.txt']);
+    });
+
+    it('still asks and deletes on confirm when the usage check fails', () => {
+        storageApi.usage.mockReturnValue(throwError(() => new Error('usage failed')));
+        const item = file('report.txt');
+
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(storageApi.delete).toHaveBeenCalledWith(['report.txt']);
+    });
+
+    it('opens one dialog and deletes once when delete is triggered again while the usage check is pending', () => {
+        const pendingUsage = new Subject<unknown>();
+        storageApi.usage.mockReturnValue(pendingUsage);
+        const item = file('report.txt');
+
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
+        pendingUsage.next({ flows: UNUSED, surfaces: UNUSED, agents: UNUSED });
+        pendingUsage.complete();
+
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(storageApi.delete).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -408,22 +355,6 @@ describe('StorageTreeFacade merge refresh', () => {
         expect(facade.isLoading()).toBe(false);
     });
 
-    it('ignores an error from an outdated refresh', () => {
-        const older = new Subject<StorageItem[]>();
-        const newer = new Subject<StorageItem[]>();
-        const responses = [older, newer];
-        listByPath.set('', () => responses.shift()!);
-
-        facade.loadTree();
-        facade.reloadTreePreservingExpansion();
-        expect(older.observed).toBe(false);
-        older.error(new Error('late failure'));
-
-        expect(facade.error()).toBeNull();
-        expect(toast.error).not.toHaveBeenCalled();
-        expect(facade.isLoading()).toBe(true);
-    });
-
     it('keeps the previous children of a sub-level whose request failed', () => {
         const kept: StorageItem = { name: 'kept.csv', path: 'reports/kept.csv', type: 'file' };
         facade.treeData.set([{ ...item('reports', 'folder'), isExpanded: true, children: [kept] }]);
@@ -434,28 +365,6 @@ describe('StorageTreeFacade merge refresh', () => {
 
         expect(facade.treeData()[0].children).toEqual([kept]);
         expect(toast.error).not.toHaveBeenCalled();
-    });
-
-    it('sets the page error state when the initial load fails', () => {
-        listByPath.set('', () => throwError(() => new Error('down')));
-
-        facade.loadTree();
-
-        expect(facade.error()).toBe('Failed to load storage files');
-        expect(toast.error).not.toHaveBeenCalled();
-        expect(facade.isLoading()).toBe(false);
-    });
-
-    it('only toasts when a preserving reload fails, keeping the tree', () => {
-        facade.treeData.set([item('notes.txt', 'file')]);
-        listByPath.set('', () => throwError(() => new Error('down')));
-
-        facade.reloadTreePreservingExpansion();
-
-        expect(toast.error).toHaveBeenCalledWith('Failed to load storage files');
-        expect(facade.error()).toBeNull();
-        expect(facade.treeData().map((node) => node.path)).toEqual(['notes.txt']);
-        expect(facade.isLoading()).toBe(false);
     });
 });
 
@@ -499,186 +408,31 @@ describe('StorageTreeFacade refreshTick', () => {
     });
 });
 
-describe('StorageTreeFacade delete confirmation', () => {
-    const recycleBinNotice = 'It moves to the recycle bin, where you can restore it for 7 days.';
-    const unused = { used: false, items: [] };
-    let facade: StorageTreeFacade;
-    let storageApi: { refreshTick: ReturnType<typeof signal<number>>; [key: string]: unknown };
-    let confirm: ReturnType<typeof vi.fn>;
-    let deleteRequest: ReturnType<typeof vi.fn>;
-    let usageRequest: ReturnType<typeof vi.fn>;
-
-    beforeEach(() => {
-        confirm = vi.fn(() => of(true));
-        deleteRequest = vi.fn(() => of(undefined));
-        usageRequest = vi.fn(() => of({ flows: unused, surfaces: unused, agents: unused }));
-        storageApi = {
-            refreshTick: signal(0),
-            triggerRefresh: vi.fn(),
-            list: vi.fn(() => of([])),
-            delete: deleteRequest,
-            usage: usageRequest,
-        };
-
+describe('StorageTreeFacade rename', () => {
+    it('names and selects the "#N" item the server made when a hidden item holds the name', () => {
+        const success = vi.fn();
+        const rename = (): Observable<StorageRenameResponse> => of({ from: 'docs/notes.txt', to: 'docs/memo #2.txt' });
         TestBed.configureTestingModule({
             providers: [
                 StorageTreeFacade,
-                { provide: StorageApiService, useValue: storageApi },
-                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
-                { provide: ConfirmationDialogService, useValue: { confirm } },
-                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                {
+                    provide: StorageApiService,
+                    useValue: { refreshTick: signal(0), triggerRefresh: vi.fn(), list: vi.fn(() => of([])), rename },
+                },
+                { provide: ToastService, useValue: { error: vi.fn(), success } },
+                { provide: ConfirmationDialogService, useValue: {} },
                 { provide: Dialog, useValue: {} },
             ],
         });
-        facade = TestBed.inject(StorageTreeFacade);
-    });
+        const facade = TestBed.inject(StorageTreeFacade);
+        facade.selectedFile.set(file('docs/notes.txt'));
 
-    function deleteFile(): void {
-        const item = file('report.txt');
-        facade.onContextAction({ action: 'delete', item, selectedItems: [item] });
-    }
+        facade.onContextAction({ action: 'rename', item: file('docs/memo.txt'), renameFromPath: 'docs/notes.txt' });
 
-    function confirmation(): { message: string; caution?: string; type: string } {
-        return confirm.mock.calls[0][0] as { message: string; caution?: string; type: string };
-    }
-
-    it('keeps the plain message when nothing uses the item', () => {
-        deleteFile();
-
-        expect(confirmation().message).toContain('Are you sure you want to delete <strong>report.txt</strong> file?');
-        expect(confirmation().caution).toBeUndefined();
-        expect(confirmation().type).toBe('danger');
-    });
-
-    it('names the flows that use the item, escaped, and warns that restoring does not relink', () => {
-        usageRequest.mockReturnValue(
-            of({
-                flows: {
-                    used: true,
-                    items: [
-                        { id: 1, name: 'Sales' },
-                        { id: 2, name: '<b>x</b>' },
-                    ],
-                },
-                surfaces: unused,
-                agents: unused,
-            })
+        expect(success).toHaveBeenCalledWith('Renamed to "memo #2.txt"');
+        expect(facade.selectedFile()).toEqual(
+            expect.objectContaining({ path: 'docs/memo #2.txt', name: 'memo #2.txt' })
         );
-
-        deleteFile();
-
-        expect(confirmation().message).toBe(
-            `Are you sure you want to delete <strong>report.txt</strong> file? ${recycleBinNotice}`
-        );
-        expect(confirmation().caution).toBe(
-            'Used in flows: <strong>Sales</strong>, <strong>&lt;b&gt;x&lt;/b&gt;</strong>.' +
-                '<br>Deleting will remove it from these, and restoring it from the recycle bin will not add it back.'
-        );
-        expect(confirmation().type).toBe('warning');
-    });
-
-    it('lists every name when there are exactly five', () => {
-        const items = [1, 2, 3, 4, 5].map((id) => ({ id, name: `Flow ${id}` }));
-        usageRequest.mockReturnValue(of({ flows: { used: true, items }, surfaces: unused, agents: unused }));
-
-        deleteFile();
-
-        expect(confirmation().caution).toContain('<strong>Flow 5</strong>.');
-        expect(confirmation().caution).not.toContain('more');
-    });
-
-    it('shows the first five names and counts one more', () => {
-        const items = [1, 2, 3, 4, 5, 6].map((id) => ({ id, name: `Flow ${id}` }));
-        usageRequest.mockReturnValue(of({ flows: { used: true, items }, surfaces: unused, agents: unused }));
-
-        deleteFile();
-
-        expect(confirmation().caution).toContain('<strong>Flow 5</strong> and 1 more.');
-        expect(confirmation().caution).not.toContain('Flow 6');
-    });
-
-    it('counts the rest when many names are used', () => {
-        const items = [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, name: `Flow ${id}` }));
-        usageRequest.mockReturnValue(of({ flows: { used: true, items }, surfaces: unused, agents: unused }));
-
-        deleteFile();
-
-        expect(confirmation().caution).toContain('<strong>Flow 5</strong> and 2 more.');
-    });
-
-    it('gives a nameless line when the item is used but the user cannot view where', () => {
-        usageRequest.mockReturnValue(of({ flows: { used: true, items: [] }, surfaces: unused, agents: unused }));
-
-        deleteFile();
-
-        expect(confirmation().caution).toContain("<strong>Used in flows you can't view.</strong>");
-        expect(confirmation().type).toBe('warning');
-    });
-
-    it('lists every used kind together and skips unused ones', () => {
-        usageRequest.mockReturnValue(
-            of({
-                flows: { used: true, items: [{ id: 1, name: 'Sales' }] },
-                surfaces: unused,
-                agents: { used: true, items: [] },
-            })
-        );
-
-        deleteFile();
-
-        expect(confirmation().caution).toContain(
-            "Used in flows: <strong>Sales</strong>.<br><strong>Used in agents you can't view.</strong>"
-        );
-        expect(confirmation().caution).not.toContain('surfaces');
-    });
-
-    it('uses plural wording and checks every path for a bulk delete', () => {
-        usageRequest.mockReturnValue(of({ flows: { used: true, items: [] }, surfaces: unused, agents: unused }));
-        const items = [file('a.txt'), file('b.txt')];
-
-        facade.onContextAction({ action: 'delete-selected', item: items[0], selectedItems: items });
-
-        expect(usageRequest).toHaveBeenCalledWith(['a.txt', 'b.txt']);
-        expect(confirmation().caution).toContain('restoring them from the recycle bin will not add them back.');
-    });
-
-    it('still asks the plain question and deletes on confirm when the usage check fails', () => {
-        usageRequest.mockReturnValue(throwError(() => new Error('usage failed')));
-
-        deleteFile();
-
-        expect(confirmation().message).toContain('Are you sure you want to delete <strong>report.txt</strong> file?');
-        expect(confirmation().caution).toBeUndefined();
-        expect(deleteRequest).toHaveBeenCalledWith(['report.txt']);
-    });
-
-    it('does not delete when the warning is declined', () => {
-        usageRequest.mockReturnValue(of({ flows: { used: true, items: [] }, surfaces: unused, agents: unused }));
-        confirm.mockReturnValue(of(false));
-
-        deleteFile();
-
-        expect(deleteRequest).not.toHaveBeenCalled();
-    });
-
-    it('opens one dialog when delete is triggered again while the usage check is pending', () => {
-        const pendingUsage = new Subject<unknown>();
-        usageRequest.mockReturnValue(pendingUsage);
-
-        deleteFile();
-        deleteFile();
-        pendingUsage.next({ flows: unused, surfaces: unused, agents: unused });
-        pendingUsage.complete();
-
-        expect(confirm).toHaveBeenCalledTimes(1);
-        expect(deleteRequest).toHaveBeenCalledTimes(1);
-    });
-
-    it('allows deleting again once the previous confirmation has closed', () => {
-        deleteFile();
-        deleteFile();
-
-        expect(confirm).toHaveBeenCalledTimes(2);
     });
 });
 

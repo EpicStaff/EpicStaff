@@ -1,21 +1,6 @@
 import { AuthorshipFields } from '../authorship.model';
 
 /**
- * `ngrok`: reached through an ngrok tunnel set up by `ngrok_config`.
- * `direct`: reached on this server's own public address (server configuration), with no tunnel and no settings.
- */
-export type WebhookProviderType = 'ngrok' | 'direct';
-
-export interface NgrokConfigInline {
-    name: string;
-    auth_token_secret_id: number | null;
-    domain: string | null;
-    region: 'us' | 'eu' | 'ap';
-    /** Read-only: the token's name, also when the reader can't see it (its id then reads as null). Never sent back. */
-    reference_names?: { auth_token_secret_id?: string | null };
-}
-
-/**
  * Who may send to a trigger. `any`: anyone (the secret is the only check). `list`: only the addresses in
  * `allowed_source_cidrs`; any other sender gets a 403 before the secret is checked, and the secret is still required.
  */
@@ -38,7 +23,7 @@ export const ALLOWED_SOURCE_ENTRIES_MAX = 50;
 /** The most entries one request may send in `allowed_source_cidrs`, repeats included. */
 export const ALLOWED_SOURCE_ROWS_MAX = 200;
 
-export type WebhookTriggerAuthKind = 'webhook' | 'telegram' | 'twilio';
+export type WebhookTriggerAuthKind = 'webhook' | 'telegram';
 
 export interface WebhookTriggerAuth {
     kind: WebhookTriggerAuthKind;
@@ -52,12 +37,9 @@ export interface WebhookTriggerAuth {
 export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
     id?: number;
     path: string;
-    provider_type: WebhookProviderType | null;
-    /** Set only for an ngrok trigger. */
-    ngrok_config: NgrokConfigInline | null;
     /**
-     * Where requests reach the trigger (`<base>/webhooks/<public id>/<path>`); a direct trigger has it at once, an
-     * ngrok one once its tunnel is up. Null while no base URL is known.
+     * Where requests reach the trigger (`<base>/webhooks/<public id>/<path>`), built from the server's public base
+     * URL. Null while no base URL is known and for a trigger in the recycle bin.
      */
     live_url?: string | null;
     /** Read-only id that makes the trigger's URL unique; shown only inside `live_url`, never on its own. */
@@ -82,9 +64,8 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
      */
     allowed_source_cidrs?: string[];
     /**
-     * Online (`true`) or offline. While offline its URLs answer 404, no flow starts, and the calls of a Twilio
-     * channel on it are refused. An ngrok trigger's tunnel is closed (`live_url` and `legacy_url` are then null). A
-     * direct trigger keeps its `live_url`, so only this field tells it is offline.
+     * Online (`true`) or offline. While offline its URLs answer 404, and no flow starts. The
+     * trigger keeps its `live_url`, so only this field tells it is offline.
      */
     is_enabled: boolean;
     /** Read-only ISO 8601 creation time; null for triggers created before it was recorded. */
@@ -97,10 +78,9 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
     telegram_registration_warning?: string;
 }
 
-/** How a trigger is named on screen: an ngrok trigger by its tunnel name, any other (or one without a name) by its path. */
-export function webhookTriggerName(trigger: WebhookTriggerModel): string {
-    const ngrokName = trigger.provider_type === 'ngrok' ? trigger.ngrok_config?.name : null;
-    return ngrokName || trigger.path || '';
+/** How a trigger is named on screen: by its path. */
+export function webhookTriggerName(trigger: Pick<WebhookTriggerModel, 'path'>): string {
+    return trigger.path || '';
 }
 
 /** Whether the trigger is switched off. */
@@ -111,15 +91,11 @@ export function isWebhookTriggerOffline(trigger: Pick<WebhookTriggerModel, 'is_e
 // Body of `POST`/`PATCH /webhook-triggers/`: only the writable fields. The read-only ones
 // (`id`, `live_url`, `public_id`, `legacy_url`, `legacy_path_route`, `auth`, the author, the creation time, the
 // last edit, `telegram_registration_warning`) are never sent back.
-// `ngrok_config` is sent only for an ngrok trigger: the backend refuses it on a direct one.
 // `source_mode` and `allowed_source_cidrs` go together: on an update the backend keeps omitted entries only while the
 // mode stays the same, and refuses entries with `any`, which sends an empty list.
 // `is_enabled` is sent only when the draft carries it (`WebhookTriggerDraft`); left out, the stored state is kept.
-export type WebhookTriggerPayload = Pick<
-    WebhookTriggerModel,
-    'path' | 'provider_type' | 'auth_kind' | 'auth_secret_id'
-> &
-    Partial<Pick<WebhookTriggerModel, 'ngrok_config' | 'is_enabled'>> &
+export type WebhookTriggerPayload = Pick<WebhookTriggerModel, 'path' | 'auth_kind' | 'auth_secret_id'> &
+    Partial<Pick<WebhookTriggerModel, 'is_enabled'>> &
     Partial<WebhookTriggerSourcePayload>;
 
 export interface WebhookTriggerSourcePayload {

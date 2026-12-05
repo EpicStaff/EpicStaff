@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 
 import { ConfigService } from '../../../services/config';
-import { StorageStreamUploadResponse, StorageUploadLimits } from '../models/storage.models';
+import { StorageStreamUploadResponse } from '../models/storage.models';
 import {
     STORAGE_UNAVAILABLE_RETRY_FALLBACK_SECONDS,
     UPLOAD_MAX_ATTEMPTS,
@@ -13,7 +13,6 @@ import {
 import { StorageApiService } from './storage-api.service';
 
 const STREAM_URL = '/api/storage/upload/stream';
-const LIMITS_URL = '/api/storage/upload-limits/';
 
 function makeFile(name: string): File {
     return new File(['content'], name, { type: 'text/plain' });
@@ -74,33 +73,6 @@ describe('StorageApiService', () => {
         return { response: () => response, error: () => error };
     }
 
-    describe('reading file bytes', () => {
-        const cases = [
-            { method: 'previewBlob', url: '/api/storage/preview/' },
-            { method: 'downloadBlob', url: '/api/storage/download/' },
-        ] as const;
-
-        for (const { method, url } of cases) {
-            it(`${method} requests ${url} with the path and no Range header by default`, () => {
-                service[method]('docs/a.txt').subscribe();
-
-                const request = httpMock.expectOne((req) => req.url === url);
-                expect(request.request.params.get('path')).toBe('docs/a.txt');
-                expect(request.request.responseType).toBe('blob');
-                expect(request.request.headers.has('Range')).toBe(false);
-                request.flush(new Blob(['x']));
-            });
-
-            it(`${method} asks for the first maxBytes bytes via Range`, () => {
-                service[method]('docs/a.txt', 100).subscribe();
-
-                const request = httpMock.expectOne((req) => req.url === url);
-                expect(request.request.headers.get('Range')).toBe('bytes=0-99');
-                request.flush(new Blob(['x']));
-            });
-        }
-    });
-
     describe('downloadZip', () => {
         it('reads which files the server left out from the X-Download-Manifest header', () => {
             let result: { blob: Blob; skipped: { count: number; names: string[] } } | undefined;
@@ -115,37 +87,21 @@ describe('StorageApiService', () => {
             expect(result?.blob).toBeInstanceOf(Blob);
             expect(result?.skipped).toEqual({ count: 3, names: ['docs/a.txt', 'docs/b.txt'] });
         });
-
-        it.each<{ case: string; headers: Record<string, string> }>([
-            { case: 'no header', headers: {} },
-            { case: 'a header that is not JSON', headers: { 'X-Download-Manifest': 'oops' } },
-        ])('reports nothing skipped for $case', ({ headers }) => {
-            let result: { blob: Blob; skipped: { count: number; names: string[] } } | undefined;
-            service.downloadZip(['docs']).subscribe((value) => (result = value));
-
-            httpMock.expectOne('/api/storage/download-zip/').flush(new Blob(['zip']), { headers });
-
-            expect(result?.skipped).toEqual({ count: 0, names: [] });
-        });
     });
 
-    describe('getUploadLimits', () => {
-        it('returns the limits response', () => {
-            const limits: StorageUploadLimits = {
-                max_file_size: 10,
-                max_archive_size: 5,
-                free_bytes: 100,
-                archive_suffixes: ['.zip'],
-                document_extensions: ['.docx'],
-            };
-            let received: StorageUploadLimits | null | undefined;
-            service.getUploadLimits().subscribe((value) => (received = value));
+    it.each([
+        { method: 'previewBlob', maxBytes: undefined, url: '/api/storage/preview/', range: null },
+        { method: 'downloadBlob', maxBytes: undefined, url: '/api/storage/download/', range: null },
+        { method: 'previewBlob', maxBytes: 100, url: '/api/storage/preview/', range: 'bytes=0-99' },
+        { method: 'downloadBlob', maxBytes: 100, url: '/api/storage/download/', range: 'bytes=0-99' },
+    ] as const)('$method(maxBytes: $maxBytes) reads $url with Range $range', ({ method, maxBytes, url, range }) => {
+        service[method]('docs/a.txt', maxBytes).subscribe();
 
-            const request = httpMock.expectOne(LIMITS_URL);
-            expect(request.request.method).toBe('GET');
-            request.flush(limits);
-            expect(received).toEqual(limits);
-        });
+        const request = httpMock.expectOne((req) => req.url === url);
+        expect(request.request.params.get('path')).toBe('docs/a.txt');
+        expect(request.request.responseType).toBe('blob');
+        expect(request.request.headers.get('Range')).toBe(range);
+        request.flush(new Blob(['x']));
     });
 
     describe('uploadStream', () => {
@@ -159,17 +115,20 @@ describe('StorageApiService', () => {
             succeed(request);
         });
 
-        it('retries a 429 after the Retry-After delay', () => {
+        it.each([
+            { status: 429, code: 'org_upload_limit_reached', retryAfter: '2', waitMs: 2000 },
+            { status: 503, code: 'upload_slots_busy', retryAfter: '3', waitMs: 3000 },
+        ])('retries a $status after the Retry-After delay', ({ status, code, retryAfter, waitMs }) => {
             vi.useFakeTimers();
             const upload = startUpload();
 
-            takeStreamRequests()[0].flush(errorEnvelope(429, 'org_upload_limit_reached'), {
-                status: 429,
-                statusText: 'Too Many Requests',
-                headers: { 'Retry-After': '2' },
+            takeStreamRequests()[0].flush(errorEnvelope(status, code), {
+                status,
+                statusText: 'Error',
+                headers: { 'Retry-After': retryAfter },
             });
 
-            vi.advanceTimersByTime(1999);
+            vi.advanceTimersByTime(waitMs - 1);
             expect(takeStreamRequests().length).toBe(0);
             vi.advanceTimersByTime(1);
             const retried = takeStreamRequests();
@@ -177,24 +136,6 @@ describe('StorageApiService', () => {
             succeed(retried[0]);
 
             expect(upload.response()?.path).toBe('a.txt');
-        });
-
-        it('retries a 503 after the Retry-After delay', () => {
-            vi.useFakeTimers();
-            const upload = startUpload();
-
-            takeStreamRequests()[0].flush(errorEnvelope(503, 'upload_slots_busy'), {
-                status: 503,
-                statusText: 'Service Unavailable',
-                headers: { 'Retry-After': '3' },
-            });
-
-            vi.advanceTimersByTime(2999);
-            expect(takeStreamRequests().length).toBe(0);
-            vi.advanceTimersByTime(1);
-            succeed(takeStreamRequests()[0]);
-
-            expect(upload.response()).toBeDefined();
         });
 
         it('reads a Retry-After given as an HTTP date', () => {

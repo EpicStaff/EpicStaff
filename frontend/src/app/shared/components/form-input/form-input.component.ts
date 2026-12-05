@@ -248,7 +248,8 @@ export class CustomInputComponent implements ControlValueAccessor, AfterViewInit
     @Input() label: string = '';
     @Input() placeholder: string = '';
     @Input() type: 'text' | 'secret' | 'password' = 'text';
-    @Input() id: string = '';
+    /** Unique by default, so the label is tied to the input (`for`) even when the caller sets no id. */
+    @Input() id: string = `app-custom-input-${nextInputId++}`;
     @Input() name: string = '';
     @Input() autocomplete: string | null = null;
     @Input() spellcheck: boolean = false;

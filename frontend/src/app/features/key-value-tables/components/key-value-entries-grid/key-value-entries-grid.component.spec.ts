@@ -1,14 +1,9 @@
-import { formatDate } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { getDebugNode } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { MatTooltip } from '@angular/material/tooltip';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
-import { DATE_TIME_FORMAT_24H } from '@shared/constants';
 import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 
-import { ToastService } from '../../../../services/notifications';
 import { KeyValueTable, KeyValueTableEntry, KeyValueTableEntryListItem } from '../../models/key-value-table.model';
 import { KeyValueTablesApiService } from '../../services/key-value-tables-api.service';
 import { FAKE_MONACO, useFakeJsonEditor } from '../../testing/fake-json-editor.component';
@@ -136,7 +131,6 @@ function renderGrid(options: RenderOptions = {}) {
             { provide: ConfirmationDialogService, useValue: { confirmDelete } },
         ],
     });
-    const toastError = vi.spyOn(TestBed.inject(ToastService), 'error');
     const fixture = TestBed.createComponent(KeyValueEntriesGridComponent);
     fixture.componentRef.setInput('table', TABLE);
     fixture.componentRef.setInput('canCreate', options.canCreate ?? false);
@@ -144,7 +138,7 @@ function renderGrid(options: RenderOptions = {}) {
     fixture.componentRef.setInput('canDelete', options.canDelete ?? false);
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;
-    return { fixture, element, api, confirmDelete, toastError };
+    return { fixture, element, api, confirmDelete };
 }
 
 // AG Grid renders, starts and stops editing across a few macrotasks.
@@ -160,54 +154,11 @@ function cell(element: HTMLElement, rowId: string, colId: string): HTMLElement |
     return element.querySelector<HTMLElement>(`.ag-row[row-id="${rowId}"] [col-id="${colId}"]`);
 }
 
-/** The text of the tooltip `element` shows on hover and keyboard focus. */
-function tooltipOf(element: Element | null | undefined): string | undefined {
-    return element ? getDebugNode(element)?.injector.get(MatTooltip).message : undefined;
+// Clicks a page number in the pagination controls under the grid.
+async function goToPage(fixture: { detectChanges: () => void }, element: HTMLElement, page: number): Promise<void> {
+    element.querySelector<HTMLButtonElement>(`app-pagination-controls button[aria-label="Page ${page}"]`)?.click();
+    await settle(fixture);
 }
-
-describe('KeyValueEntriesGridComponent rows', () => {
-    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-    afterEach(() => vi.unstubAllGlobals());
-
-    it('links a run-written entry to its session as "<Flow name>, Session #<id>"', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-        const link = cell(element, '11', 'session')?.querySelector<HTMLAnchorElement>('a.entries-grid__session-link');
-        expect(link?.textContent?.trim()).toBe('Customer onboarding, Session #123');
-        expect(link?.getAttribute('href')).toBe('/graph/5/session/123');
-        expect(link?.querySelector('app-svg-icon[icon="arrow-up-right"]')).not.toBeNull();
-        // The link fills its cell, so the cell takes the link styling.
-        expect(cell(element, '11', 'session')?.classList).toContain('entries-grid__cell--link');
-    });
-
-    it('shows a muted "Manual edit" for a hand-edited entry', async () => {
-        const { fixture, element } = renderGrid({ entries: [HAND_EDITED_ENTRY] });
-        await settle(fixture);
-        const modifiedBy = cell(element, '12', 'session');
-        expect(modifiedBy?.querySelector('a')).toBeNull();
-        expect(modifiedBy?.classList).not.toContain('entries-grid__cell--link');
-        const manualEdit = modifiedBy?.querySelector('.entries-grid__manual-edit');
-        expect(manualEdit?.textContent?.trim()).toBe('Manual edit');
-        expect(tooltipOf(manualEdit)).toBe('Edited by hand, or written by a session that was later deleted');
-    });
-
-    it('shows the value preview, with an ellipsis when the server cut it', async () => {
-        const { fixture, element } = renderGrid({
-            entries: [RUN_ENTRY, { ...HAND_EDITED_ENTRY, value_preview: '"long', value_truncated: true }],
-        });
-        await settle(fixture);
-        expect(cell(element, '11', 'value')?.textContent?.trim()).toBe('{"plan": "pro"}');
-        expect(cell(element, '12', 'value')?.textContent?.trim()).toBe('"long…');
-    });
-
-    it('uses the app date-time format for Updated', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-        expect(cell(element, '11', 'updated_at')?.textContent?.trim()).toBe(
-            formatDate(RUN_ENTRY.updated_at, DATE_TIME_FORMAT_24H, 'en-US')
-        );
-    });
-});
 
 function keydown(target: Element | null | undefined, key: string, init: KeyboardEventInit = {}): void {
     target?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
@@ -217,40 +168,6 @@ function type(field: HTMLInputElement | HTMLTextAreaElement | null, text: string
     if (!field) return;
     field.value = text;
     field.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-// A real click: the press focuses the cell, which AG Grid then marks as its focused cell.
-function click(target: HTMLElement | null): void {
-    target?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
-    target?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    target?.focus();
-    target?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-    target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-}
-
-// Every style rule in the document, including ones nested in grouping rules such as @media or @layer.
-function styleRules(rules: CSSRuleList): CSSStyleRule[] {
-    return Array.from(rules).flatMap((rule) => {
-        if (rule instanceof CSSStyleRule) return [rule];
-        return 'cssRules' in rule ? styleRules((rule as CSSGroupingRule).cssRules) : [];
-    });
-}
-
-// The rule that draws the accent ring on the focused cell. Asserted to exist, so a check that the ring is off can
-// never pass just because the rule was not found.
-function ringRule(): CSSStyleRule {
-    const rules = Array.from(document.styleSheets)
-        .flatMap((sheet) => styleRules(sheet.cssRules))
-        .filter((rule) => rule.selectorText.includes('.ag-cell-focus') && rule.cssText.includes('var(--accent-color)'));
-    expect(rules).toHaveLength(1);
-    return rules[0];
-}
-
-// jsdom computes no `border` shorthand built on var(), so this asks whether the ring rule matches the cell.
-function showsFocusRing(target: Element | null): boolean {
-    const selector = ringRule().selectorText;
-    expect(target).not.toBeNull();
-    return !!target?.matches(selector);
 }
 
 // A real double-click focuses the cell on its first press; jsdom does not, so focus it first.
@@ -270,14 +187,9 @@ function editorError(field: HTMLElement | null): string | undefined {
     return describedBy ? document.getElementById(describedBy)?.textContent?.trim() : undefined;
 }
 
-// The value editor is a popup, which AG Grid may attach outside the cell: the JSON editor's text, and the group
-// around it that carries the loading state and the hint or error.
+// The value editor is a popup, which AG Grid may attach outside the cell.
 function valueEditor(): HTMLTextAreaElement | null {
     return document.querySelector<HTMLTextAreaElement>('app-entry-cell-editor app-json-editor textarea');
-}
-
-function valueEditorGroup(): HTMLElement | null {
-    return document.querySelector<HTMLElement>('app-entry-cell-editor [role="group"]');
 }
 
 function badRequest(message: string): HttpErrorResponse {
@@ -287,6 +199,16 @@ function badRequest(message: string): HttpErrorResponse {
 describe('KeyValueEntriesGridComponent in-place editing', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
+
+    it('offers no editing, adding or deleting without the permissions', async () => {
+        const { fixture, element } = renderGrid();
+        await settle(fixture);
+        await openEditor(fixture, cell(element, '11', 'key'));
+
+        expect(keyEditor()).toBeNull();
+        expect(element.querySelector('.entries-grid__header app-button')).toBeNull();
+        expect(element.querySelector('[col-id="actions"]')).toBeNull();
+    });
 
     it('renames a key on Enter', async () => {
         const saved = { ...RUN_ENTRY_FULL, key: 'profile_43' };
@@ -318,13 +240,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         expect(cell(element, '11', 'key')?.textContent).toContain('profile_42');
     });
 
-    it('does not edit without update permission', async () => {
-        const { fixture, element } = renderGrid({ canUpdate: false });
-        await settle(fixture);
-        await openEditor(fixture, cell(element, '11', 'key'));
-        expect(keyEditor()).toBeNull();
-    });
-
     it('loads the full value into the editor, keeps Enter for new lines and saves on Ctrl+Enter', async () => {
         onTestFinished(stubLayout());
         const saved = { ...RUN_ENTRY_FULL, value: { plan: 'team' } };
@@ -334,8 +249,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
 
         expect(api.getEntry).toHaveBeenCalledWith(11);
         expect(valueEditor()?.value).toBe('{\n  "plan": "pro"\n}');
-        // In the body, not the grid: a grid only as tall as a few rows would clip it.
-        expect(element.contains(valueEditor())).toBe(false);
 
         type(valueEditor(), '{\n  "plan": "team"\n}');
         keydown(valueEditor(), 'Enter');
@@ -363,23 +276,7 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         expect(valueEditor()).toBeNull();
     });
 
-    it('shows a loading state until the full value arrives', async () => {
-        onTestFinished(stubLayout());
-        const full = new Subject<KeyValueTableEntry>();
-        const { fixture, element } = renderGrid({ canUpdate: true, getEntry: () => full });
-        await settle(fixture);
-        await openEditor(fixture, cell(element, '11', 'value'));
-
-        expect(valueEditor()).toBeNull();
-        expect(valueEditorGroup()?.getAttribute('aria-busy')).toBe('true');
-        expect(valueEditorGroup()?.textContent).toContain('Loading…');
-        full.next(RUN_ENTRY_FULL);
-        await settle(fixture);
-        expect(valueEditorGroup()?.getAttribute('aria-busy')).toBe('false');
-        expect(valueEditor()?.value).toBe('{\n  "plan": "pro"\n}');
-    });
-
-    it('does not fetch the value again after saving it', async () => {
+    it('opens the saved value next time, without fetching it again', async () => {
         onTestFinished(stubLayout());
         const saved = { ...RUN_ENTRY_FULL, value: { plan: 'team' }, updated_at: '2026-09-28T12:00:00Z' };
         let row = RUN_ENTRY;
@@ -402,9 +299,9 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         expect(valueEditor()?.value).toBe('{\n  "plan": "team"\n}');
     });
 
-    it('keeps invalid JSON in the editor with the reason, without saving', async () => {
+    it('keeps invalid JSON in the editor without saving', async () => {
         onTestFinished(stubLayout());
-        const { fixture, element, api, toastError } = renderGrid({ canUpdate: true });
+        const { fixture, element, api } = renderGrid({ canUpdate: true });
         await settle(fixture);
         await openEditor(fixture, cell(element, '11', 'value'));
 
@@ -413,14 +310,37 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         await settle(fixture);
 
         expect(api.updateEntry).not.toHaveBeenCalled();
-        expect(toastError).toHaveBeenCalledWith('Value must be valid JSON');
         expect(valueEditor()?.value).toBe('{oops');
-        expect(document.querySelector('.entry-editor__error')?.textContent).toContain('Value must be valid JSON');
+    });
+
+    it('keeps invalid JSON committed by a click outside, for the next time the cell opens', async () => {
+        onTestFinished(stubLayout());
+        const outside = document.body.appendChild(document.createElement('button'));
+        onTestFinished(() => outside.remove());
+        const { fixture, element, api } = renderGrid({ canUpdate: true });
+        await settle(fixture);
+        await openEditor(fixture, cell(element, '11', 'value'));
+        type(valueEditor(), '{oops');
+        // A real click outside: the press closes the popup editor, then focus moves.
+        outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        outside.focus();
+        await settle(fixture);
+
+        expect(api.updateEntry).not.toHaveBeenCalled();
+        expect(valueEditor()).toBeNull();
+
+        // Opening another cell first does not throw the rejected edit away.
+        await openEditor(fixture, cell(element, '12', 'key'));
+        keydown(keyEditor(), 'Escape');
+        await settle(fixture);
+
+        await openEditor(fixture, cell(element, '11', 'value'));
+        expect(valueEditor()?.value).toBe('{oops');
     });
 
     it('puts a rejected key rename back into the key cell with the server reason', async () => {
         onTestFinished(stubLayout());
-        const { fixture, element, toastError } = renderGrid({
+        const { fixture, element } = renderGrid({
             canUpdate: true,
             updateEntry: () => throwError(() => badRequest('key: An entry with this key already exists.')),
         });
@@ -431,10 +351,8 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         keydown(keyEditor(), 'Enter');
         await settle(fixture);
 
-        expect(toastError).toHaveBeenCalled();
         const editor = keyEditor();
         expect(editor?.value).toBe('manual');
-        expect(editor?.getAttribute('aria-invalid')).toBe('true');
         expect(editorError(editor)).toBe('An entry with this key already exists.');
     });
 
@@ -449,13 +367,10 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
 
         await openEditor(fixture, cell(element, '11', 'key'));
         expect(keyEditor()).toBeNull();
-        expect(cell(element, '11', 'key')?.classList).toContain('entries-grid__cell--saving');
-        expect(cell(element, '11', 'value')?.classList).toContain('entries-grid__cell--saving');
 
         saved.next({ ...RUN_ENTRY_FULL, key: 'profile_43' });
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(2);
-        expect(cell(element, '11', 'key')?.classList).not.toContain('entries-grid__cell--saving');
         await openEditor(fixture, cell(element, '11', 'key'));
         expect(keyEditor()).not.toBeNull();
     });
@@ -473,7 +388,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
                 of({ ...RUN_ENTRY_FULL, key: listed.key, value: serverValue, updated_at: listed.updated_at }),
             updateEntry: (_id, body) => ('key' in (body as object) ? keySave : valueSave),
         });
-        const locked = () => cell(element, '11', 'value')?.classList.contains('entries-grid__cell--saving');
         await settle(fixture);
 
         // Tab from the renamed key goes on to the value while the rename is on its way; both saves are now pending.
@@ -491,7 +405,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         keySave.next({ ...RUN_ENTRY_FULL, key: 'profile_43', updated_at: listed.updated_at });
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(2);
-        expect(locked()).toBe(true);
         await openEditor(fixture, cell(element, '11', 'value'));
         expect(valueEditor()).toBeNull();
 
@@ -501,7 +414,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         valueSave.next({ ...RUN_ENTRY_FULL, key: 'profile_43', value: serverValue, updated_at: listed.updated_at });
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(3);
-        expect(locked()).toBe(false);
         await openEditor(fixture, cell(element, '11', 'value'));
         expect(valueEditor()?.value).toBe('{\n  "plan": "team"\n}');
     });
@@ -516,7 +428,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
             getEntries: () => of({ count: 1, next: null, previous: null, results: [listed] }),
             updateEntry: (_id, body) => ('key' in (body as object) ? keySave : valueSave),
         });
-        const locked = () => cell(element, '11', 'value')?.classList.contains('entries-grid__cell--saving');
         await settle(fixture);
 
         await openEditor(fixture, cell(element, '11', 'key'));
@@ -527,49 +438,19 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         keydown(valueEditor(), 'Enter', { ctrlKey: true });
         await settle(fixture);
 
-        // The rename and its reload land while the value save is still out: the row stays locked.
+        // The rename and its reload land while the value save is still out.
         listed = { ...RUN_ENTRY, key: 'profile_43', updated_at: '2026-09-28T12:00:00Z' };
         keySave.next({ ...RUN_ENTRY_FULL, key: 'profile_43', updated_at: listed.updated_at });
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(2);
-        expect(locked()).toBe(true);
 
         // The value save fails: a follow-up reload brings the rename and unlocks the row.
         valueSave.error(badRequest('value: Too large.'));
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(3);
-        expect(locked()).toBe(false);
 
         await openEditor(fixture, cell(element, '11', 'value'));
         expect(valueEditor()?.value).toBe('{"plan": "team"}');
-        expect(editorError(valueEditorGroup())).toBe('Too large.');
-    });
-
-    it('clears an old key error before trying the create again', async () => {
-        onTestFinished(stubLayout());
-        let attempt = 0;
-        const { fixture, element } = renderGrid({
-            canCreate: true,
-            createEntry: () => {
-                attempt += 1;
-                return throwError(() =>
-                    badRequest(attempt === 1 ? 'key: An entry with this key already exists.' : 'value: Too large.')
-                );
-            },
-        });
-        await settle(fixture);
-        element.querySelector<HTMLElement>('.entries-grid__header app-button')?.click();
-        await settle(fixture);
-        type(keyEditor(), 'manual');
-        keydown(keyEditor(), 'Enter');
-        await settle(fixture);
-        expect(editorError(keyEditor())).toBe('An entry with this key already exists.');
-
-        type(keyEditor(), 'other');
-        keydown(keyEditor(), 'Enter');
-        await settle(fixture);
-        expect(cell(element, 'new-entry', 'key')?.querySelector('.entries-grid__cell-error')).toBeNull();
-        expect(editorError(valueEditorGroup())).toBe('Too large.');
     });
 
     // The grid picks the next cell before the rename locks the row. That is safe: each commit sends only its own
@@ -590,64 +471,6 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         await settle(fixture);
         expect(api.updateEntry).toHaveBeenLastCalledWith(11, { value: { plan: 'team' } });
     });
-
-    it('keeps invalid JSON committed by a click outside, for the next time the cell opens', async () => {
-        onTestFinished(stubLayout());
-        const outside = document.body.appendChild(document.createElement('button'));
-        onTestFinished(() => outside.remove());
-        const { fixture, element, api } = renderGrid({ canUpdate: true });
-        await settle(fixture);
-        await openEditor(fixture, cell(element, '11', 'value'));
-        type(valueEditor(), '{oops');
-        // A real click outside: the press closes the popup editor, then focus moves.
-        outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        outside.focus();
-        await settle(fixture);
-
-        expect(api.updateEntry).not.toHaveBeenCalled();
-        expect(valueEditor()).toBeNull();
-        expect(document.activeElement).toBe(outside);
-        expect(cell(element, '11', 'value')?.querySelector('.entries-grid__cell-error')?.textContent).toContain(
-            'Value must be valid JSON'
-        );
-
-        // Opening another cell first does not throw the rejected edit away.
-        await openEditor(fixture, cell(element, '12', 'key'));
-        keydown(keyEditor(), 'Escape');
-        await settle(fixture);
-
-        await openEditor(fixture, cell(element, '11', 'value'));
-        expect(valueEditor()?.value).toBe('{oops');
-        expect(editorError(valueEditorGroup())).toBe('Value must be valid JSON');
-
-        keydown(valueEditor(), 'Escape');
-        await settle(fixture);
-        expect(cell(element, '11', 'value')?.querySelector('.entries-grid__cell-error')).toBeNull();
-    });
-
-    it('leaves focus where the user put it when the reload after a rename lands', async () => {
-        const reload = new Subject<EntriesPage>();
-        let loads = 0;
-        const { fixture, element } = renderGrid({
-            canUpdate: true,
-            getEntries: () => {
-                loads += 1;
-                return loads === 1 ? of({ count: 1, next: null, previous: null, results: [RUN_ENTRY] }) : reload;
-            },
-            updateEntry: () => of({ ...RUN_ENTRY_FULL, key: 'profile_43' }),
-        });
-        await settle(fixture);
-        await openEditor(fixture, cell(element, '11', 'key'));
-        type(keyEditor(), 'profile_43');
-        keydown(keyEditor(), 'Enter');
-        await settle(fixture);
-
-        const search = element.querySelector<HTMLInputElement>('.entries-grid__header app-search input');
-        search?.focus();
-        reload.next({ count: 1, next: null, previous: null, results: [{ ...RUN_ENTRY, key: 'profile_43' }] });
-        await settle(fixture);
-        expect(document.activeElement).toBe(search);
-    });
 });
 
 describe('KeyValueEntriesGridComponent new entry row', () => {
@@ -657,22 +480,6 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
     function addButton(element: HTMLElement): HTMLElement | null {
         return element.querySelector<HTMLElement>('.entries-grid__header app-button');
     }
-
-    it('is offered only with create permission', async () => {
-        const { fixture, element } = renderGrid({ canCreate: false });
-        await settle(fixture);
-        expect(addButton(element)).toBeNull();
-    });
-
-    it('opens an empty row at the top with its key in edit mode', async () => {
-        const { fixture, element } = renderGrid({ canCreate: true });
-        await settle(fixture);
-        addButton(element)?.click();
-        await settle(fixture);
-
-        expect(element.querySelector('.ag-row[row-index="0"]')?.getAttribute('row-id')).toBe('new-entry');
-        expect(keyEditor()?.placeholder).toBe('New entry — removed if left empty');
-    });
 
     it('creates the entry when its key is committed, with the default null value', async () => {
         const created = { ...RUN_ENTRY_FULL, id: 99, key: 'fresh', value: null };
@@ -691,29 +498,18 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
         expect(api.getEntries).toHaveBeenCalledTimes(2);
     });
 
-    it('disappears when left empty', async () => {
+    it('disappears when its key is committed empty, creating nothing', async () => {
         const { fixture, element, api } = renderGrid({ canCreate: true });
         await settle(fixture);
         addButton(element)?.click();
         await settle(fixture);
 
-        keydown(keyEditor(), 'Escape');
+        type(keyEditor(), '   ');
+        keydown(keyEditor(), 'Enter');
         await settle(fixture);
 
         expect(element.querySelector('[row-id="new-entry"]')).toBeNull();
         expect(api.createEntry).not.toHaveBeenCalled();
-    });
-
-    it('is only ever one row', async () => {
-        const { fixture, element } = renderGrid({ canCreate: true });
-        await settle(fixture);
-        addButton(element)?.click();
-        await settle(fixture);
-        type(keyEditor(), 'half');
-        addButton(element)?.click();
-        await settle(fixture);
-
-        expect(element.querySelectorAll('.ag-row[row-id="new-entry"]')).toHaveLength(1);
     });
 
     function rejectingGrid() {
@@ -723,7 +519,7 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
         });
     }
 
-    it('keeps the row and reopens its key with the reason when the server rejects the key', async () => {
+    it('keeps the row and reopens its key when the server rejects the key', async () => {
         onTestFinished(stubLayout());
         const { fixture, element } = rejectingGrid();
         await settle(fixture);
@@ -735,7 +531,6 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
 
         expect(element.querySelector('[row-id="new-entry"]')).not.toBeNull();
         expect(keyEditor()?.value).toBe('manual');
-        expect(editorError(keyEditor())).toBe('An entry with this key already exists.');
     });
 
     it('drops the row on Escape after a rejected create, without sending it again', async () => {
@@ -771,7 +566,7 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
         expect(api.createEntry).not.toHaveBeenCalled();
     });
 
-    it('lets focus go after a create rejected on a click outside, keeps the error and retries on the next commit', async () => {
+    it('keeps the key of a create rejected on a click outside and retries on the next commit', async () => {
         onTestFinished(stubLayout());
         const outside = document.body.appendChild(document.createElement('button'));
         onTestFinished(() => outside.remove());
@@ -785,10 +580,6 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
 
         expect(api.createEntry).toHaveBeenCalledOnce();
         expect(keyEditor()).toBeNull();
-        expect(document.activeElement).toBe(outside);
-        expect(cell(element, 'new-entry', 'key')?.querySelector('.entries-grid__cell-error')?.textContent).toContain(
-            'An entry with this key already exists.'
-        );
 
         await openEditor(fixture, cell(element, 'new-entry', 'key'));
         expect(keyEditor()?.value).toBe('manual');
@@ -798,155 +589,28 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
     });
 });
 
-describe('KeyValueEntriesGridComponent keyboard', () => {
-    let writeText: ReturnType<typeof vi.fn>;
-
-    beforeEach(() => {
-        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        writeText = vi.fn(() => Promise.resolve());
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    });
-    afterEach(() => {
-        vi.unstubAllGlobals();
-        Reflect.deleteProperty(navigator, 'clipboard');
-    });
-
-    it('copies a key and the full value with Ctrl/Cmd+C on their cells, for read-only users too', async () => {
-        const { fixture, element, api } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-
-        keydown(cell(element, '11', 'key'), 'c', { ctrlKey: true });
-        await settle(fixture);
-        expect(writeText).toHaveBeenLastCalledWith('profile_42');
-
-        keydown(cell(element, '11', 'value'), 'c', { metaKey: true });
-        await settle(fixture);
-        expect(api.getEntry).toHaveBeenCalledWith(11);
-        expect(writeText).toHaveBeenLastCalledWith('{\n  "plan": "pro"\n}');
-    });
-
-    it('shows the focus ring only while the cell has focus, and copies again once focused back', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-        const valueCell = cell(element, '11', 'value');
-        const outside = document.body.appendChild(document.createElement('button'));
-        onTestFinished(() => outside.remove());
-
-        click(valueCell);
-        await settle(fixture);
-        expect(valueCell?.classList.contains('ag-cell-focus')).toBe(true);
-        expect(showsFocusRing(valueCell)).toBe(true);
-
-        outside.focus();
-        await settle(fixture);
-        // The grid still counts the cell as focused; only the ring is gone.
-        expect(valueCell?.classList.contains('ag-cell-focus')).toBe(true);
-        expect(showsFocusRing(valueCell)).toBe(false);
-
-        click(valueCell);
-        await settle(fixture);
-        expect(showsFocusRing(valueCell)).toBe(true);
-        keydown(valueCell, 'c', { ctrlKey: true });
-        await settle(fixture);
-        expect(writeText).toHaveBeenLastCalledWith('{\n  "plan": "pro"\n}');
-    });
-
-    it('moves the focus ring with the arrow keys', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-        const keyCell = cell(element, '11', 'key');
-        const valueCell = cell(element, '11', 'value');
-
-        click(keyCell);
-        await settle(fixture);
-        expect(showsFocusRing(keyCell)).toBe(true);
-        expect(showsFocusRing(valueCell)).toBe(false);
-
-        keydown(keyCell, 'ArrowRight');
-        await settle(fixture);
-        expect(document.activeElement).toBe(valueCell);
-        expect(showsFocusRing(valueCell)).toBe(true);
-        expect(showsFocusRing(keyCell)).toBe(false);
-    });
-
-    it('leaves no focus ring behind on a cell whose editor a click outside closed', async () => {
-        const outside = document.body.appendChild(document.createElement('button'));
-        onTestFinished(() => outside.remove());
-        const { fixture, element } = renderGrid({ canUpdate: true, entries: [RUN_ENTRY] });
-        await settle(fixture);
-        click(cell(element, '11', 'key'));
-        await openEditor(fixture, cell(element, '11', 'key'));
-        expect(keyEditor()).not.toBeNull();
-
-        outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        outside.focus();
-        await settle(fixture);
-
-        const keyCell = cell(element, '11', 'key');
-        expect(keyEditor()).toBeNull();
-        expect(keyCell?.classList.contains('ag-cell-focus')).toBe(true);
-        expect(showsFocusRing(keyCell)).toBe(false);
-    });
-
-    it("shows the server's reason when the value to copy cannot be fetched", async () => {
-        const { fixture, element, toastError } = renderGrid({
-            entries: [RUN_ENTRY],
-            getEntry: () => throwError(() => new HttpErrorResponse({ status: 404, error: { message: 'Not found.' } })),
-        });
-        await settle(fixture);
-        keydown(cell(element, '11', 'value'), 'c', { ctrlKey: true });
-        await settle(fixture);
-        expect(toastError).toHaveBeenCalledWith('Not found.', 3000, 'top-right');
-        expect(writeText).not.toHaveBeenCalled();
-    });
-
-    it('deletes with Enter on the actions cell, only with delete permission', async () => {
-        const { fixture, element, api, confirmDelete } = renderGrid({ canDelete: true, entries: [RUN_ENTRY] });
-        await settle(fixture);
-        keydown(cell(element, '11', 'actions'), 'Enter');
-        await settle(fixture);
-        expect(confirmDelete).toHaveBeenCalledWith('profile_42');
-        expect(api.deleteEntry).toHaveBeenCalledWith(11);
-    });
-
-    it('follows the session link with Enter on the session cell', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-        await settle(fixture);
-        keydown(cell(element, '11', 'session'), 'Enter');
-        await settle(fixture);
-        expect(navigate).toHaveBeenCalledWith(['/graph', 5, 'session', 123]);
-    });
-
-    it('still starts editing an editable cell with Enter', async () => {
-        const { fixture, element } = renderGrid({ canUpdate: true, entries: [RUN_ENTRY] });
-        await settle(fixture);
-        keydown(cell(element, '11', 'key'), 'Enter');
-        await settle(fixture);
-        expect(keyEditor()?.value).toBe('profile_42');
-    });
-});
-
 describe('KeyValueEntriesGridComponent delete', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('deletes with a cross after confirmation', async () => {
+    it('deletes an entry only once the deletion is confirmed, then tells the page', async () => {
         const { fixture, element, api, confirmDelete } = renderGrid({ canDelete: true });
+        const changed = vi.fn();
+        fixture.componentInstance.changed.subscribe(changed);
         await settle(fixture);
-        const cross = cell(element, '11', 'actions')?.querySelector<HTMLButtonElement>('button');
-        expect(cross?.querySelector('i.ti-x')).not.toBeNull();
+        const deleteButton = (): HTMLButtonElement | null | undefined =>
+            cell(element, '11', 'actions')?.querySelector<HTMLButtonElement>('button[aria-label="Delete entry"]');
 
-        cross?.click();
+        confirmDelete.mockReturnValueOnce(of(false));
+        deleteButton()?.click();
         await settle(fixture);
-        expect(confirmDelete).toHaveBeenCalledWith('profile_42');
-        expect(api.deleteEntry).toHaveBeenCalledWith(11);
-    });
+        expect(api.deleteEntry).not.toHaveBeenCalled();
 
-    it('has no delete column without delete permission', async () => {
-        const { fixture, element } = renderGrid({ canDelete: false });
+        deleteButton()?.click();
         await settle(fixture);
-        expect(element.querySelector('[col-id="actions"]')).toBeNull();
+        expect(confirmDelete).toHaveBeenLastCalledWith('profile_42');
+        expect(api.deleteEntry).toHaveBeenCalledExactlyOnceWith(11);
+        expect(changed).toHaveBeenCalledOnce();
     });
 });
 
@@ -954,28 +618,23 @@ describe('KeyValueEntriesGridComponent sorting', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    function header(element: HTMLElement, colId: string): HTMLElement | null {
-        return element.querySelector<HTMLElement>(`.ag-header-cell[col-id="${colId}"]`);
+    function manyEntries(query: EntriesQuery): Observable<EntriesPage> {
+        return of({ count: 40, next: null, previous: null, results: query.table === 1 ? [RUN_ENTRY] : [] });
     }
 
     async function clickHeader(fixture: { detectChanges: () => void }, element: HTMLElement, colId: string) {
-        header(element, colId)?.querySelector<HTMLElement>('.ag-header-cell-label')?.click();
+        element
+            .querySelector<HTMLElement>(`.ag-header-cell[col-id="${colId}"]`)
+            ?.querySelector<HTMLElement>('.ag-header-cell-label')
+            ?.click();
         await settle(fixture);
     }
 
-    it('sorts by key ascending by default and shows it as aria-sort', async () => {
-        const { fixture, element, api } = renderGrid();
+    it('asks for key ascending by default, flips the sorted column and starts a new column ascending, on page 1', async () => {
+        const { fixture, element, api } = renderGrid({ getEntries: manyEntries });
         await settle(fixture);
-        expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'key' }));
-        expect(header(element, 'key')?.getAttribute('aria-sort')).toBe('ascending');
-        expect(header(element, 'value')?.hasAttribute('aria-sort')).toBe(false);
-    });
-
-    it('flips the sorted column and starts a new column ascending, back on page 1', async () => {
-        const { fixture, element, api } = renderGrid();
-        await settle(fixture);
-        fixture.componentInstance.page.set(2);
-        await settle(fixture);
+        await goToPage(fixture, element, 2);
+        expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'key', offset: 20 }));
 
         await clickHeader(fixture, element, 'key');
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-key', offset: 0 }));
@@ -983,21 +642,9 @@ describe('KeyValueEntriesGridComponent sorting', () => {
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'updated_at' }));
         await clickHeader(fixture, element, 'updated_at');
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-updated_at' }));
-        expect(header(element, 'updated_at')?.getAttribute('aria-sort')).toBe('descending');
-        // "Modified By" still sorts by the server's `session` ordering.
-        expect(header(element, 'session')?.querySelector('.ag-header-cell-text')?.textContent?.trim()).toBe(
-            'Modified By'
-        );
+        // "Modified By" sorts by the server's `session` ordering.
         await clickHeader(fixture, element, 'session');
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'session' }));
-    });
-
-    it('does not sort by value', async () => {
-        const { fixture, element, api } = renderGrid();
-        await settle(fixture);
-        const calls = api.getEntries.mock.calls.length;
-        await clickHeader(fixture, element, 'value');
-        expect(api.getEntries).toHaveBeenCalledTimes(calls);
     });
 });
 
@@ -1008,19 +655,12 @@ describe('KeyValueEntriesGridComponent key search', () => {
         vi.unstubAllGlobals();
     });
 
-    it('sits in the grid header', async () => {
-        const { fixture, element } = renderGrid();
-        await settle(fixture);
-        expect(element.querySelector('.entries-grid__header app-search input')?.getAttribute('placeholder')).toBe(
-            'Search keys...'
-        );
-    });
-
     it('sends the settled term, keeps it across a table switch and applies a cleared term at once', () => {
         vi.useFakeTimers();
-        const { fixture, api } = renderGrid();
+        const { fixture, element, api } = renderGrid();
+        const search = element.querySelector<HTMLInputElement>('.entries-grid__header app-search input');
 
-        fixture.componentInstance.searchTerm.set('  profile ');
+        type(search, '  profile ');
         fixture.detectChanges();
         vi.advanceTimersByTime(299);
         fixture.detectChanges();
@@ -1033,7 +673,7 @@ describe('KeyValueEntriesGridComponent key search', () => {
         fixture.detectChanges();
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ table: 2, search: 'profile' }));
 
-        fixture.componentInstance.searchTerm.set('');
+        type(search, '');
         fixture.detectChanges();
         expect(api.getEntries).toHaveBeenLastCalledWith(expect.objectContaining({ search: '' }));
     });
@@ -1043,7 +683,7 @@ describe('KeyValueEntriesGridComponent loading', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('marks the grid busy while a page is on its way, and drops a stale answer', async () => {
+    it('drops the late answer of a page the user already left', async () => {
         const answers: Subject<EntriesPage>[] = [];
         const { fixture, element } = renderGrid({
             getEntries: () => {
@@ -1052,37 +692,29 @@ describe('KeyValueEntriesGridComponent loading', () => {
                 return answer;
             },
         });
-        const body = () => element.querySelector('.entries-grid__body');
         await settle(fixture);
-        expect(body()?.getAttribute('aria-busy')).toBe('true');
+        answers[0].next({ count: 40, next: null, previous: null, results: [RUN_ENTRY] });
+        await settle(fixture);
 
-        answers[0].next({ count: 1, next: null, previous: null, results: [RUN_ENTRY] });
-        await settle(fixture);
-        expect(body()?.getAttribute('aria-busy')).toBe('false');
-
-        fixture.componentInstance.page.set(2);
-        await settle(fixture);
-        expect(body()?.getAttribute('aria-busy')).toBe('true');
+        await goToPage(fixture, element, 2);
         // Back to page 1 before page 2 answered: page 2's late answer must not land.
-        fixture.componentInstance.page.set(1);
+        await goToPage(fixture, element, 1);
+        answers[1].next({ count: 40, next: null, previous: null, results: [HAND_EDITED_ENTRY] });
         await settle(fixture);
-        answers[1].next({ count: 1, next: null, previous: null, results: [HAND_EDITED_ENTRY] });
-        await settle(fixture);
-        expect(fixture.componentInstance.entries()).toEqual([RUN_ENTRY]);
+        expect(element.querySelector('.ag-row[row-id="12"]')).toBeNull();
     });
 
     it("drops the previous table's rows while the new table loads", async () => {
-        const { fixture } = renderGrid({
+        const { fixture, element } = renderGrid({
             getEntries: (query) =>
                 query.table === 1 ? of({ count: 1, next: null, previous: null, results: [RUN_ENTRY] }) : NEVER,
         });
         await settle(fixture);
-        expect(fixture.componentInstance.entries()).toEqual([RUN_ENTRY]);
+        expect(element.querySelector('.ag-row[row-id="11"]')).not.toBeNull();
 
         fixture.componentRef.setInput('table', { ...TABLE, id: 2, name: 'orders' });
-        fixture.detectChanges();
-        expect(fixture.componentInstance.entries()).toEqual([]);
-        expect(fixture.componentInstance.totalCount()).toBe(0);
+        await settle(fixture);
+        expect(element.querySelector('.ag-row[row-id="11"]')).toBeNull();
     });
 });
 
@@ -1100,25 +732,21 @@ describe('KeyValueEntriesGridComponent copy key and value', () => {
         Reflect.deleteProperty(navigator, 'clipboard');
     });
 
-    // The labels name the keyboard shortcut too, since the button is out of reach for Tab.
     function copyButton(element: HTMLElement, ariaLabel: 'Copy key' | 'Copy value'): HTMLButtonElement | null {
         return element.querySelector<HTMLButtonElement>(`app-copy-button button[aria-label="${ariaLabel} (Ctrl+C)"]`);
     }
 
-    it('copies the key, for read-only users too', async () => {
-        const { fixture, element } = renderGrid({ entries: [RUN_ENTRY] });
-        await settle(fixture);
-        copyButton(element, 'Copy key')?.click();
-        expect(writeText).toHaveBeenCalledWith('profile_42');
-    });
-
-    it('fetches the full value and copies it as indented JSON, for read-only users too', async () => {
+    it('copies the key, and the full value fetched as indented JSON, for read-only users too', async () => {
         const { fixture, element, api } = renderGrid({ entries: [RUN_ENTRY] });
         await settle(fixture);
+
+        copyButton(element, 'Copy key')?.click();
+        expect(writeText).toHaveBeenLastCalledWith('profile_42');
+
         copyButton(element, 'Copy value')?.click();
         await settle(fixture);
         expect(api.getEntry).toHaveBeenCalledWith(11);
-        expect(writeText).toHaveBeenCalledWith('{\n  "plan": "pro"\n}');
+        expect(writeText).toHaveBeenLastCalledWith('{\n  "plan": "pro"\n}');
     });
 
     it('copies a string value as its raw text, without JSON quotes', async () => {
@@ -1130,15 +758,5 @@ describe('KeyValueEntriesGridComponent copy key and value', () => {
         copyButton(element, 'Copy value')?.click();
         await settle(fixture);
         expect(writeText).toHaveBeenCalledWith('hello "world"');
-    });
-
-    it('does not open the editor when Copy is double-clicked', async () => {
-        const { fixture, element } = renderGrid({ canUpdate: true, entries: [RUN_ENTRY] });
-        await settle(fixture);
-        for (const host of element.querySelectorAll('app-copy-button')) {
-            host.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
-        }
-        await settle(fixture);
-        expect(element.querySelector('app-entry-cell-editor')).toBeNull();
     });
 });

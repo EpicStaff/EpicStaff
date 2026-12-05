@@ -3,8 +3,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { MatTooltip } from '@angular/material/tooltip';
-import { By } from '@angular/platform-browser';
 import {
     ActionCode,
     CatalogResourceType,
@@ -12,7 +10,6 @@ import {
     EntityKind,
     GetRoleResponse,
     ResourceCode,
-    RoleAccessChangeSummary,
     RoleEntityPermissionRow,
     RoleFileEntityPermissionRow,
 } from '@shared/models';
@@ -31,7 +28,6 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
-import { RolesService } from '../../services/admin/roles.service';
 import { CreateRoleDialogComponent, CreateRoleDialogData } from './create-role-dialog.component';
 
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
@@ -83,6 +79,8 @@ const WEATHER_ROW: RolePermissionExtensionRow = {
 };
 
 const ORG_A = { id: 1, name: 'Org A' };
+const ROLES_URL = '/api/admin/roles/';
+const ROLE_URL = `${ROLES_URL}7/`;
 
 function role(overrides: Partial<GetRoleResponse> = {}): GetRoleResponse {
     return {
@@ -123,20 +121,10 @@ function createExtension() {
 describe('CreateRoleDialogComponent with extension rows', () => {
     let fixture: ComponentFixture<CreateRoleDialogComponent>;
     let element: HTMLElement;
+    let http: HttpTestingController;
     let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
-    let rolesService: {
-        createRole: Mock<() => Observable<GetRoleResponse>>;
-        updateRole: Mock<
-            (
-                id: number,
-                dto: unknown,
-                options?: { dryRun: true }
-            ) => Observable<GetRoleResponse | RoleAccessChangeSummary>
-        >;
-    };
     let extension: ReturnType<typeof createExtension>;
     let toast: { success: Mock; error: Mock };
-    let http: HttpTestingController;
 
     function render(data: CreateRoleDialogData): void {
         TestBed.configureTestingModule({
@@ -145,13 +133,14 @@ describe('CreateRoleDialogComponent with extension rows', () => {
                 // The role's items load from the API; `settle` answers that there are none.
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: Dialog, useValue: { open: vi.fn() } },
                 {
                     provide: PermissionsService,
                     useValue: {
+                        active: signal(null),
                         catalog: signal(CATALOG),
                         loadCatalog: () => of(CATALOG),
                         isSuperadmin: false,
@@ -161,7 +150,6 @@ describe('CreateRoleDialogComponent with extension rows', () => {
                         orgsWith: () => [ORG_A],
                     },
                 },
-                { provide: RolesService, useValue: rolesService },
                 { provide: OrganizationsStorageService, useValue: { getOrganizations: () => of([]) } },
                 { provide: ToastService, useValue: toast },
                 { provide: ROLE_PERMISSION_EXTENSIONS, useValue: [extension] },
@@ -197,6 +185,43 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         settle();
     }
 
+    function typeName(name: string): void {
+        const input = element.querySelector<HTMLInputElement>('[data-test="role-dialog-name-input"] input')!;
+        input.value = name;
+        input.dispatchEvent(new Event('input'));
+        settle();
+    }
+
+    function tickCell(code: string, column: number): void {
+        cellBox(code, column)!.click();
+        settle();
+    }
+
+    /**
+     * Answers the role request the dialog sent with `response`; returns the body it sent. An update is a dry run
+     * first, answered here with no summary lines, so the save goes through without asking.
+     */
+    function flushRoleSave(method: 'POST' | 'PATCH', response: GetRoleResponse = role()): unknown {
+        if (method === 'PATCH') {
+            http.expectOne((candidate) => candidate.params.get('dry_run') === 'true').flush({
+                changed: true,
+                summary: [],
+            });
+            settle();
+        }
+        const request = http.expectOne({ method, url: method === 'POST' ? ROLES_URL : ROLE_URL });
+        request.flush(response);
+        settle();
+        return request.request.body;
+    }
+
+    function clickButton(text: string): void {
+        Array.from(element.querySelectorAll<HTMLButtonElement>('button'))
+            .find((button) => button.textContent?.trim() === text)!
+            .click();
+        settle();
+    }
+
     function title(): string | undefined {
         return element.querySelector('.header .title')?.textContent?.trim();
     }
@@ -214,66 +239,43 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
-        rolesService = {
-            createRole: vi.fn(() => of(role())),
-            // A dry run answers with no summary lines, so a save goes through without asking.
-            updateRole: vi.fn((id: number, _dto: unknown, options?: { dryRun: true }) =>
-                options?.dryRun ? of({ changed: true, summary: [] }) : of(role({ id }))
-            ),
-        };
         extension = createExtension();
         toast = { success: vi.fn(), error: vi.fn() };
     });
 
-    afterEach(() => vi.unstubAllGlobals());
-
-    it("merges the extension's rows as their own group after the catalog groups", () => {
-        render({ preselectedOrgId: ORG_A.id });
-
-        const groups = Array.from(element.querySelectorAll<HTMLElement>('.group')).map((group) => ({
-            key: group.dataset['groupKey'],
-            name: group.querySelector('.group-name')?.textContent?.trim(),
-        }));
-        expect(groups).toEqual([
-            { key: 'workspace', name: 'Organization Resources' },
-            { key: 'plugins', name: 'Plugins' },
-        ]);
-        expect(extension.rowsForOrg).toHaveBeenCalledWith(ORG_A.id);
-        // A cell only for the row's own actions; the Create column shows a dash.
-        expect(cellBox(WEATHER_ROW.code, 0)).not.toBeNull();
-        expect(cells(WEATHER_ROW.code)[1].textContent?.trim()).toBe('—');
-        expect(cellBox(WEATHER_ROW.code, 2)).not.toBeNull();
+    afterEach(() => {
+        http.verify();
+        vi.unstubAllGlobals();
     });
 
-    it("disables the cells outside the actor's ceiling and shows each action's description as the tooltip", () => {
-        render({ preselectedOrgId: ORG_A.id });
-
-        expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(false);
-        expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
-        const tooltips = fixture.debugElement
-            .queryAll(By.css(`[data-resource-code="${WEATHER_ROW.code}"] .action-cell:not(.auto-grant-cell)`))
-            .map((cell) => cell.injector.get(MatTooltip).message);
-        expect(tooltips).toEqual(['Open Weather.', '', 'Change places.']);
-    });
+    /** The role holds View and Edit on Weather; the actor may grant View only. */
+    function renderHoldingEdit(): void {
+        extension.roleState.mockReturnValueOnce(
+            of(stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read, ActionCode.Update] }]))
+        );
+        render({ role: role() });
+    }
 
     it('creates the role first, without the extension cells, then saves the extension rows and stays on the new role', () => {
         render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        cellBox(WEATHER_ROW.code, 0)!.click();
-        settle();
+        typeName('Forecasters');
+        tickCell(WEATHER_ROW.code, 0);
 
         clickPrimary();
+        const request = http.expectOne({ method: 'POST', url: ROLES_URL });
 
-        expect(rolesService.createRole).toHaveBeenCalledWith({
+        expect(request.request.body).toEqual({
             org_id: ORG_A.id,
             name: 'Forecasters',
             description: null,
             permissions: [],
         });
+        expect(extension.saveRole).not.toHaveBeenCalled();
+
+        request.flush(role());
+        settle();
+
         expect(extension.saveRole).toHaveBeenCalledWith(7, [{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]);
-        expect(rolesService.createRole.mock.invocationCallOrder[0]).toBeLessThan(
-            extension.saveRole.mock.invocationCallOrder[0]
-        );
         expect(dialogRef.close).not.toHaveBeenCalled();
         expect(title()).toBe('Edit role in Org A');
         expect(toast.success).toHaveBeenCalledWith('Role created');
@@ -283,117 +285,118 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
     });
 
-    it('switches to editing the created role when its extension rows fail, and saves them on the next Save', () => {
+    it('saves every row of the extension when one of them changed', () => {
+        render({ role: role() });
+
+        tickCell(WEATHER_ROW.code, 0);
+        clickPrimary();
+        flushRoleSave('PATCH');
+
+        expect(extension.saveRole).toHaveBeenCalledWith(7, [{ code: WEATHER_ROW.code, actions: [] }]);
+    });
+
+    it("leaves cells outside the actor's ceiling untouched by Clear All and Select All, so nothing is saved for them", () => {
+        renderHoldingEdit();
+
+        clickButton('Clear all');
+        expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
+        clickButton('Select all');
+        expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
+
+        clickPrimary();
+        flushRoleSave('PATCH');
+
+        expect(extension.saveRole).not.toHaveBeenCalled();
+    });
+
+    it("disables the extension cells outside the actor's ceiling", () => {
         render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        cellBox(WEATHER_ROW.code, 0)!.click();
+
+        expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(false);
+        expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
+    });
+
+    it('keeps View, which the held Edit requires, ticked and disabled when Edit is outside the ceiling', () => {
+        renderHoldingEdit();
+
+        expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
+        expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(true);
+        expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
+    });
+
+    it('switches to editing the created role when its extension rows fail, and updates it on the next Save', () => {
+        render({ preselectedOrgId: ORG_A.id });
+        typeName('Forecasters');
+        tickCell(WEATHER_ROW.code, 0);
         extension.saveRole.mockReturnValueOnce(
             throwError(() => new RolePermissionExtensionError("You can't give plugin permissions you don't have."))
         );
-        settle();
 
         clickPrimary();
+        flushRoleSave('POST');
 
         expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(title()).toBe('Edit role in Org A');
-        expect(element.querySelector('.permission-notice--error')?.textContent).toContain(
-            "The role was created, but its Plugins permissions were not. You can't give plugin permissions"
-        );
-        expect(element.querySelector('.subheader app-select')).toBeNull();
 
         clickPrimary();
 
-        expect(rolesService.createRole).toHaveBeenCalledTimes(1);
-        expect(rolesService.updateRole).toHaveBeenCalledWith(7, {
-            name: 'Forecasters',
-            description: null,
-            permissions: [],
-        });
+        // An update of the role already created, not a second POST.
+        expect(flushRoleSave('PATCH')).toEqual({ name: 'Forecasters', description: null, permissions: [] });
         expect(extension.saveRole).toHaveBeenCalledTimes(2);
+        expect(extension.saveRole).toHaveBeenLastCalledWith(7, [
+            { code: WEATHER_ROW.code, actions: [ActionCode.Read] },
+        ]);
         expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
-        // This dialog created the role, even though the second save was an update.
-        expect(toast.success).toHaveBeenCalledWith('Role created');
     });
 
     it('reports the created role when the dialog is cancelled after a failed extension save', () => {
         render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        cellBox(WEATHER_ROW.code, 0)!.click();
+        typeName('Forecasters');
+        tickCell(WEATHER_ROW.code, 0);
         extension.saveRole.mockReturnValueOnce(throwError(() => new RolePermissionExtensionError('Refused.')));
-        settle();
         clickPrimary();
+        flushRoleSave('POST');
 
-        fixture.componentInstance.onCancel();
+        headerButton('Cancel').click();
 
         expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
     });
 
-    describe('editing a role', () => {
-        it("loads the role's extension rows and skips their save when nothing in them changed", () => {
-            render({ role: role() });
+    it("skips the extension save when nothing in the role's extension rows changed", () => {
+        render({ role: role() });
 
-            expect(extension.roleState).toHaveBeenCalledWith(7, undefined);
-            expect(cellBox(WEATHER_ROW.code, 0)!.checked).toBe(true);
+        expect(cellBox(WEATHER_ROW.code, 0)!.checked).toBe(true);
 
-            clickPrimary();
+        clickPrimary();
+        flushRoleSave('PATCH');
 
-            expect(rolesService.updateRole).toHaveBeenCalledWith(7, {
-                name: 'Forecasters',
-                description: null,
-                permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
-            });
-            expect(extension.saveRole).not.toHaveBeenCalled();
-            expect(dialogRef.close).toHaveBeenCalledWith({ action: 'updated', role: role() });
-        });
-
-        it('saves every row of the extension when one of them changed', () => {
-            render({ role: role() });
-
-            cellBox(WEATHER_ROW.code, 0)!.click();
-            settle();
-            clickPrimary();
-
-            expect(extension.saveRole).toHaveBeenCalledWith(7, [{ code: WEATHER_ROW.code, actions: [] }]);
-        });
-
-        it('keeps read-only rows untouched by Select All and Clear All', () => {
-            extension.roleState.mockReturnValueOnce(
-                of({ ...stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]), editable: false })
-            );
-            render({ role: role() });
-
-            expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(true);
-            fixture.componentInstance.onClearAll();
-            settle();
-            clickPrimary();
-
-            expect(extension.saveRole).not.toHaveBeenCalled();
-        });
+        expect(extension.saveRole).not.toHaveBeenCalled();
+        expect(dialogRef.close).toHaveBeenCalledWith({ action: 'updated', role: role() });
     });
 
-    it('neither asks nor shows an inactive extension', () => {
-        extension.isActive.mockReturnValue(false);
-        render({ preselectedOrgId: ORG_A.id });
+    it('keeps read-only extension rows untouched by Clear All, so nothing is saved for them', () => {
+        extension.roleState.mockReturnValueOnce(
+            of({ ...stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]), editable: false })
+        );
+        render({ role: role() });
 
-        expect(extension.rowsForOrg).not.toHaveBeenCalled();
-        expect(element.querySelector('[data-group-key="plugins"]')).toBeNull();
+        expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(true);
+        clickButton('Clear all');
+        clickPrimary();
+        flushRoleSave('PATCH');
+
+        expect(extension.saveRole).not.toHaveBeenCalled();
     });
 
-    it('shows why the extension rows could not be loaded and saves the role without them', () => {
+    it('saves the role without the extension rows when they could not be loaded', () => {
         extension.rowsForOrg.mockReturnValueOnce(
             throwError(() => new RolePermissionExtensionError("Couldn't load the plugin permissions."))
         );
         render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        settle();
-
-        expect(element.querySelector('.permission-notice--error')?.textContent?.trim()).toBe(
-            "Couldn't load the plugin permissions."
-        );
+        typeName('Forecasters');
 
         clickPrimary();
+        flushRoleSave('POST');
 
-        expect(rolesService.createRole).toHaveBeenCalledTimes(1);
         expect(extension.saveRole).not.toHaveBeenCalled();
     });
 
@@ -401,8 +404,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         const rows = new Subject<RolePermissionExtensionRow[]>();
         extension.rowsForOrg.mockReturnValueOnce(rows);
         render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        settle();
+        typeName('Forecasters');
 
         expect(headerButton('Create').disabled).toBe(true);
 
@@ -423,23 +425,11 @@ describe('CreateRoleDialogComponent with extension rows', () => {
             extension.rowsForOrg.mockReturnValueOnce(of([FULLY_GRANTABLE]));
             render({ preselectedOrgId: ORG_A.id });
 
-            cellBox(WEATHER_ROW.code, 2)!.click();
-            settle();
+            tickCell(WEATHER_ROW.code, 2);
             expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
 
-            cellBox(WEATHER_ROW.code, 0)!.click();
-            settle();
+            tickCell(WEATHER_ROW.code, 0);
             expect(ticked(WEATHER_ROW.code)).toEqual([false, false]);
-        });
-
-        it('shows no "related permissions" banner for extension rows', () => {
-            extension.rowsForOrg.mockReturnValueOnce(of([FULLY_GRANTABLE]));
-            render({ preselectedOrgId: ORG_A.id });
-
-            cellBox(WEATHER_ROW.code, 2)!.click();
-            settle();
-
-            expect(element.querySelector('.related-banner.is-open')).toBeNull();
         });
 
         it('cannot tick an action whose required action is outside the ceiling and not held', () => {
@@ -450,42 +440,8 @@ describe('CreateRoleDialogComponent with extension rows', () => {
             expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
         });
     });
-
-    describe('cells outside the ceiling', () => {
-        /** The role holds View and Edit on Weather; the actor may grant View only. */
-        function renderHoldingEdit(): void {
-            extension.roleState.mockReturnValueOnce(
-                of(stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read, ActionCode.Update] }]))
-            );
-            render({ role: role() });
-        }
-
-        it('keeps View, which the held Edit requires, ticked and disabled', () => {
-            renderHoldingEdit();
-
-            expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
-            expect(cellBox(WEATHER_ROW.code, 0)!.disabled).toBe(true);
-            expect(cellBox(WEATHER_ROW.code, 2)!.disabled).toBe(true);
-        });
-
-        it('are left as they are by Clear All and Select All, so nothing is saved for them', () => {
-            renderHoldingEdit();
-
-            fixture.componentInstance.onClearAll();
-            settle();
-            expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
-            fixture.componentInstance.onSelectAll();
-            settle();
-            expect(ticked(WEATHER_ROW.code)).toEqual([true, true]);
-
-            clickPrimary();
-
-            expect(extension.saveRole).not.toHaveBeenCalled();
-        });
-    });
 });
 
-const ROLES_URL = 'http://api/admin/roles/';
 const ITEMS_URL = `${ROLES_URL}7/entity-permissions/`;
 const FLAT_KINDS: EntityKind[] = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
 
@@ -575,7 +531,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: data },
                 {

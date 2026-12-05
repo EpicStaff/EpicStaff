@@ -1,5 +1,6 @@
 <div
     class="venv-dialog"
+    data-test="venv-dialog"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSubmitting()"
 >
@@ -8,6 +9,7 @@
         <div class="venv-dialog__header-actions">
             <app-button
                 type="outline-primary"
+                data-test="venv-dialog-cancel-button"
                 (click)="cancel()"
             >
                 Cancel
@@ -40,6 +42,7 @@
                 <div class="venv-dialog__name-field">
                     <!-- The dialog opens with the focus here, its first field. -->
                     <app-custom-input
+                        data-test="venv-dialog-name-input"
                         [autofocus]="true"
                         [id]="'venv-dialog-name'"
                         ariaLabel="Name"

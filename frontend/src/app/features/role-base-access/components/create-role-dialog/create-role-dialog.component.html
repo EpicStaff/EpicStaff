@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="role-dialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="!canSubmit()"
 >
@@ -24,6 +25,7 @@
             </app-button>
             <app-button
                 type="primary"
+                data-test="role-dialog-save-button"
                 [disabled]="!canSubmit()"
                 (click)="onSubmit()"
             >
@@ -42,6 +44,7 @@
                 <!-- A new role's dialog opens with the focus here, its first field. -->
                 <app-select
                     [autofocus]="true"
+                    data-test="role-dialog-organization-select"
                     placeholder="Select organization..."
                     [items]="orgOptions()"
                     [selectedValue]="targetOrgId()"
@@ -55,6 +58,7 @@
             <!-- The edit dialog opens with the focus here: the organization is fixed, so this is its first field. -->
             <app-custom-input
                 [autofocus]="isEditMode()"
+                data-test="role-dialog-name-input"
                 placeholder="Enter the name..."
                 ariaLabel="Role Name"
                 formControlName="name"

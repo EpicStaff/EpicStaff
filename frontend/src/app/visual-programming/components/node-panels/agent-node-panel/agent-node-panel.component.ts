@@ -159,7 +159,12 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     /** The agents the user can see, plus the node's saved agent when it is not one of them (locked, kept on save). */
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
         withSavedReference(
-            this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id })),
+            this.agentDefinitions().map((agent) => ({
+                name: agent.name,
+                value: agent.id,
+                trailingActionIcon: 'arrow-up-right',
+                trailingActionLabel: 'Open agent in new tab',
+            })),
             {
                 value: this.node().data.agent_definition,
                 name: this.node().referenceNames?.['agent_definition'],
@@ -418,6 +423,10 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
 
         this.sidePanelService.triggerAutosave();
         this.notifyExternalChange();
+    }
+
+    onOpenAgent(item: SelectDropdownListItem): void {
+        window.open(`/agents?agentId=${encodeURIComponent(String(item.value))}`, '_blank', 'noopener');
     }
 
     onSurfacesChange(values: unknown[]): void {

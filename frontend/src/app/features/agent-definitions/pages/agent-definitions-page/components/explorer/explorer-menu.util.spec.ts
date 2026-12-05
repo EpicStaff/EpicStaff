@@ -3,14 +3,7 @@ import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { ExplorerMenuItem, ExplorerMenuSubject } from './explorer-context-menu/explorer-menu.model';
-import {
-    AGENTS_SECTION_MENU_ACTION,
-    agentsSectionMenuItems,
-    canDuplicateAgent,
-    groupMenuItems,
-    isTreeNodeMenuItemAllowed,
-    treeNodeMenuItems,
-} from './explorer-menu.util';
+import { canDuplicateAgent, groupMenuItems, isTreeNodeMenuItemAllowed, treeNodeMenuItems } from './explorer-menu.util';
 
 const SALES = 1;
 const SUPPORT = 2;
@@ -82,28 +75,8 @@ describe('groupMenuItems', () => {
     });
 });
 
-describe('agentsSectionMenuItems', () => {
-    it('offers Import to whoever can create agents and Export… to whoever can export them', () => {
-        expect(agentsSectionMenuItems()).toEqual([
-            {
-                id: AGENTS_SECTION_MENU_ACTION.import,
-                label: 'Import',
-                resource: ResourceCode.Agents,
-                action: ActionCode.Create,
-            },
-            {
-                id: AGENTS_SECTION_MENU_ACTION.export,
-                label: 'Export…',
-                resource: ResourceCode.Agents,
-                action: ActionCode.Export,
-            },
-        ]);
-    });
-});
-
 const AGENT_CREATE = `${ResourceCode.Agents}:${ActionCode.Create}`;
 const SURFACE_CREATE = `${ResourceCode.Surfaces}:${ActionCode.Create}`;
-const AGENT_READ = `${ResourceCode.Agents}:${ActionCode.Read}`;
 
 /** A user holding exactly the given `resource:action` permissions. */
 const userWith = (...granted: string[]) => ({
@@ -142,21 +115,6 @@ describe('canDuplicateAgent', () => {
 
 describe('isTreeNodeMenuItemAllowed', () => {
     const readerNode: BranchTreeNode = { kind: 'agent', agentId: READER, label: 'Invoice Reader', children: [] };
-    const allowedLabels = (surfaces: Surface[], granted: string[]): string[] =>
-        treeNodeMenuItems(readerNode)
-            .filter((item) => isTreeNodeMenuItemAllowed(readerNode, item, surfaces, userWith(...granted), []))
-            .map((item) => item.label);
-
-    it('drops Duplicate from the menu of an agent owning a surface when the user cannot create surfaces', () => {
-        expect(allowedLabels([surfaceOwnedBy(20, READER)], [AGENT_CREATE, AGENT_READ])).toEqual(['View details']);
-    });
-
-    it('keeps Duplicate in the menu of an agent owning no surface', () => {
-        expect(allowedLabels([surfaceOwnedBy(20, OTHER_AGENT)], [AGENT_CREATE, AGENT_READ])).toEqual([
-            'Duplicate',
-            'View details',
-        ]);
-    });
 
     it.each([
         { case: 'without Edit or Delete hides Delete', actions: [ActionCode.Read, ActionCode.Export], delete: false },

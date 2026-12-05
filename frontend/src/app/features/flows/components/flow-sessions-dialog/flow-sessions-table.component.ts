@@ -4,6 +4,7 @@ import {
     ChangeDetectorRef,
     Component,
     EventEmitter,
+    inject,
     Input,
     input,
     OnChanges,
@@ -12,7 +13,7 @@ import {
     SimpleChanges,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import {
     AppSvgIconComponent,
     ButtonComponent,
@@ -22,7 +23,7 @@ import {
     StopButtonComponent,
 } from '@shared/components';
 import { DATE_FORMAT, TIME_FORMAT_24H } from '@shared/constants';
-import { HasEntityActionDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { canOnEntity } from '@shared/utils';
 import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
@@ -44,8 +45,11 @@ import { FlowSessionStatusFilterDropdownComponent } from './flow-session-status-
 import { FlowSessionTypeFilterDropdownComponent } from './flow-session-type-filter-dropdown.component';
 import {
     getSessionRunType,
+    getStartedByFlowLink,
     getTriggerDisplay,
     SESSION_RUN_TYPE_LABELS,
+    SessionRef,
+    StartedByFlowLink,
     TriggerDisplay,
 } from './trigger-display.constants';
 import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.component';
@@ -65,6 +69,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         DurationFilterDropdownComponent,
         HasEntityActionDirective,
         MatTooltipModule,
+        TooltipOnOverflowDirective,
         DatePickerDropdownComponent,
         TriggerFilterDropdownComponent,
         FlowSessionTypeFilterDropdownComponent,
@@ -174,7 +179,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                         </tr>
                     } @else {
                         @for (session of sessions; track trackById($index, session)) {
-                            <tr [class.row-expanded]="!externalPreview && expandedSessionId() === session.id">
+                            <tr
+                                [attr.data-test]="'session-row-' + session.id"
+                                [class.row-expanded]="!externalPreview && expandedSessionId() === session.id"
+                            >
                                 @if (canSelectSessions()) {
                                     <td class="col-select">
                                         <app-checkbox
@@ -192,7 +200,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                 >
                                     {{ runTypeLabels[getRunType(session.trigger)] }}
                                 </td>
-                                <td class="col-status">
+                                <td
+                                    class="col-status"
+                                    data-test="session-status"
+                                >
                                     <app-flow-session-status-badge
                                         [status]="session.status"
                                     ></app-flow-session-status-badge>
@@ -221,7 +232,20 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         @if (getTriggerChip(session.trigger).icon) {
                                             <i [class]="getTriggerChip(session.trigger).icon"></i>
                                         }
-                                        <span>{{ getTriggerChip(session.trigger).label }}</span>
+                                        @if (getStartedByLink(session.trigger); as startedBy) {
+                                            <a
+                                                class="trigger-link trigger-label"
+                                                [href]="getStartedByHref(startedBy)"
+                                                [matTooltip]="startedBy.text"
+                                                appTooltipOnOverflow
+                                                (click)="onStartedByClick($event, startedBy)"
+                                                >{{ startedBy.text }}</a
+                                            >
+                                        } @else {
+                                            <span class="trigger-label">{{
+                                                getTriggerChip(session.trigger).label
+                                            }}</span>
+                                        }
                                     </span>
                                 </td>
                                 <td class="col-created cell-date">
@@ -256,6 +280,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         <button
                                             type="button"
                                             class="icon-img-btn"
+                                            data-test="session-view-button"
                                             aria-label="View session"
                                             matTooltip="View session"
                                             matTooltipPosition="above"
@@ -281,6 +306,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         >
                                             @if (!canStop(session.status)) {
                                                 <app-icon-button
+                                                    data-test="session-delete-button"
                                                     icon="x"
                                                     size="1.5rem"
                                                     ariaLabel="Delete session"
@@ -342,6 +368,8 @@ export class FlowSessionsTableComponent implements OnChanges {
 
     @Output() deleteSelected = new EventEmitter<number[]>();
     @Output() viewSession = new EventEmitter<number>();
+    /** A plain click on a "Started by flow" link; the host navigates (a dialog must close first). */
+    @Output() viewStartingSession = new EventEmitter<SessionRef>();
     @Output() stopSession = new EventEmitter<number>();
     @Output() sortChange = new EventEmitter<'asc' | 'desc'>();
     @Output() statusFilterChange = new EventEmitter<string[]>();
@@ -356,6 +384,8 @@ export class FlowSessionsTableComponent implements OnChanges {
     public expandedSessionId = signal<number | null>(null);
 
     public readonly GraphSessionStatus = GraphSessionStatus;
+
+    private readonly router = inject(Router);
 
     constructor(
         private readonly cdr: ChangeDetectorRef,
@@ -450,6 +480,21 @@ export class FlowSessionsTableComponent implements OnChanges {
     public getTriggerChip(trigger: SessionTrigger | null): TriggerDisplay {
         if (!trigger) return { label: 'Unknown', icon: null, color: null };
         return getTriggerDisplay(trigger.trigger_type);
+    }
+
+    public getStartedByLink(trigger: SessionTrigger | null): StartedByFlowLink | null {
+        return getStartedByFlowLink(trigger);
+    }
+
+    /** The real address, so middle-click and "open in new tab" work; a plain click goes through the output. */
+    public getStartedByHref(link: StartedByFlowLink): string {
+        return this.router.serializeUrl(this.router.createUrlTree(link.route));
+    }
+
+    public onStartedByClick(event: MouseEvent, link: StartedByFlowLink): void {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        this.viewStartingSession.emit({ graphId: link.graphId, sessionId: link.sessionId });
     }
 
     public getRunType(trigger: SessionTrigger | null): SessionRunType {

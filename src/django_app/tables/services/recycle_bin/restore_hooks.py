@@ -105,9 +105,8 @@ def register_telegram_bots(trigger: WebhookTrigger) -> None:
     """Register the Telegram bots of the trigger's live flows again.
 
     Their nodes kept the link while the trigger was binned, so the restore
-    doesn't save them, and their post_save registration never runs. Its tunnel
-    may also have come back on a new URL (an ngrok config without a domain).
-    Runs after commit, after the tunnel configs' own re-registration.
+    doesn't save them, and their post_save registration never runs.
+    Runs after commit, after the trigger's own re-registration.
     """
     from tables.services.telegram_trigger_service import TelegramTriggerService
 

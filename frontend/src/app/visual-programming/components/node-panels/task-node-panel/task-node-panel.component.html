@@ -54,6 +54,7 @@
                                     [selected]="selectedAgentValue()"
                                     [readonly]="isReadOnly()"
                                     (selectionChange)="onAgentSelectionChange($event)"
+                                    (itemAction)="onOpenAgent($event)"
                                 >
                                     <button
                                         type="button"
@@ -437,6 +438,7 @@
                                 [readonly]="isReadOnly()"
                                 [selected]="selectedAgentValue()"
                                 (selectionChange)="onAgentSelectionChange($event)"
+                                (itemAction)="onOpenAgent($event)"
                             >
                                 <button
                                     type="button"

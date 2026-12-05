@@ -255,7 +255,21 @@ class SessionViewSet(
         return SessionSerializer
 
     def get_queryset(self):
-        qs = super().get_queryset().select_related("graph", "trigger", "principal", "callback")
+        qs = (
+            super()
+            .get_queryset()
+            .select_related(
+                "graph", "trigger__triggered_by_session__graph", "principal", "callback"
+            )
+            # The trigger only names the starting session's flow.
+            .defer(
+                "trigger__triggered_by_session__variables",
+                "trigger__triggered_by_session__status_data",
+                "trigger__triggered_by_session__token_usage",
+                "trigger__triggered_by_session__graph__description",
+                "trigger__triggered_by_session__graph__metadata",
+            )
+        )
         detailed = self.request.query_params.get("detailed", "true").lower()
 
         if detailed == "false":

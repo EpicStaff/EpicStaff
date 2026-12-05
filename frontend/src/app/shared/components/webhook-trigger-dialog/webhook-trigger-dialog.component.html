@@ -1,15 +1,19 @@
 <div class="dialog-wrapper">
     <div
         class="dialog"
+        data-test="webhook-trigger-dialog"
         (appEnterSubmit)="onSubmit()"
         [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
     >
         <div class="dialog__header">
-            <span class="dialog__header-title">
+            <h2
+                class="dialog__title"
+                [id]="titleId"
+            >
                 {{ isEdit ? 'Edit Webhook Trigger' : 'Add Webhook Trigger' }}
-            </span>
-            @if (issues().length > 0) {
-                <div class="dialog__header-actions">
+            </h2>
+            <div class="dialog__header-actions">
+                @if (issues().length > 0) {
                     <app-button
                         iconSize="0.75rem"
                         type="secondary"
@@ -23,16 +27,26 @@
                     >
                         Show Issues
                     </app-button>
-                </div>
-            }
+                }
+                <app-icon-button
+                    icon="x"
+                    ariaLabel="Close dialog"
+                    size="2rem"
+                    tooltip="Close"
+                    (onClick)="onCancel()"
+                />
+            </div>
         </div>
+
+        <app-error-banner
+            class="dialog__banner"
+            [message]="errorMessage()"
+        />
 
         <form
             class="dialog__form"
             [formGroup]="form"
         >
-            <app-error-banner [message]="errorMessage()" />
-
             <app-webhook-trigger-field
                 formControlName="webhook_trigger"
                 [allowPickExisting]="false"
@@ -40,7 +54,7 @@
             ></app-webhook-trigger-field>
         </form>
 
-        <div class="dialog__actions">
+        <div class="dialog__footer">
             <app-button
                 type="outline-primary"
                 (click)="onCancel()"
@@ -48,6 +62,7 @@
             >
             <app-button
                 type="primary"
+                data-test="webhook-trigger-dialog-submit-button"
                 (click)="onSubmit()"
                 [disabled]="form.invalid || isSubmitting()"
             >

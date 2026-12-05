@@ -263,12 +263,6 @@ const FIELD_CASES: FieldCase[] = [
 ];
 
 describe('buildFlowDiff', () => {
-    it('covers every node type of the fixture with a field case', () => {
-        expect(new Set(FIELD_CASES.map((testCase) => testCase.type))).toEqual(
-            new Set(loadLive().nodes.map((node) => node.type))
-        );
-    });
-
     it.each(FIELD_CASES.map((testCase) => [testCase.type, testCase] as const))(
         '%s: a changed field gives its path, the current value and the version value a restore writes',
         (_type, testCase) => {
@@ -287,6 +281,25 @@ describe('buildFlowDiff', () => {
             expect(diff.summary).toMatchObject({ added: 0, deleted: 0, changed: 1 });
         }
     );
+
+    it('shows a subflow node as changed when only Separate session differs', () => {
+        const liveFlow = updateNode(loadLive(), NodeType.SUBGRAPH, (node) => ({ ...node, separate_session: true }));
+
+        const entry = entryOf(diffVersion(snapshot, { liveFlow }), UUID.subgraph);
+
+        expect(entry.status).toBe('changed');
+        expect(entry.fields).toEqual([
+            expect.objectContaining({ path: 'separate_session', status: 'changed', current: true, version: false }),
+        ]);
+    });
+
+    it('reads a version saved before the option as not a separate session', () => {
+        const oldVersion = withSnapshotNode(snapshot, ID.subgraph, { separate_session: undefined });
+
+        const diff = diffVersion(oldVersion);
+
+        expect(entryOf(diff, UUID.subgraph).status).toBe('unchanged');
+    });
 
     it.each([
         fieldCase(

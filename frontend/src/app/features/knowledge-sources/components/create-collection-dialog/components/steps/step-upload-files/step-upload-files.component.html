@@ -4,7 +4,7 @@
         class="dialog__form-field"
     >
         <div class="dialog__form-label">
-            <label for="collection-name">Collection Name</label>
+            <label for="create-collection-name">Collection Name</label>
             <app-help-tooltip
                 class="dialog__form-label-icon"
                 text="Enter a unique name for your knowledge collection. This name will be used to identify and access this collection."
@@ -16,7 +16,8 @@
             <!-- The dialog opens with the focus here: the first field it asks for. -->
             <input
                 type="text"
-                id="collection-name"
+                id="create-collection-name"
+                data-test="create-collection-name-input"
                 cdkFocusInitial
                 class="dialog__form-input"
                 [formControl]="collectionName"
@@ -32,7 +33,7 @@
         class="dialog__form-field"
     >
         <div class="dialog__form-label">
-            <label for="collection-description">Guidance for Agents</label>
+            <label for="create-collection-description">Guidance for Agents</label>
             <app-help-tooltip
                 class="dialog__form-label-icon"
                 text="Describe what's inside this collection and which questions it can answer. Agents use this to decide when to search it."
@@ -43,7 +44,7 @@
         <div class="dialog__form-input-wrap">
             <textarea
                 #descriptionTa
-                id="collection-description"
+                id="create-collection-description"
                 class="dialog__form-input dialog__form-textarea"
                 [formControl]="description"
                 placeholder="Describe what's inside and which questions this collection can answer..."
@@ -72,12 +73,14 @@
                     [(documents)]="documents"
                     [canEdit]="canEditCollection()"
                     (filesUploaded)="onFilesUpload($event)"
-                    (documentSelected)="selectedDocument.set($event)"
+                    (documentSelected)="selectDocument($event)"
                     class="dialog__files-list"
                 />
-                <app-blob-preview
+                <app-document-content-editor
+                    [document]="selectedDocument()"
                     [blob]="previewState().blob"
                     [fileName]="previewState().fileName"
+                    (contentChanged)="reloadSelectedDocument()"
                     class="dialog__file-preview"
                 />
             </div>

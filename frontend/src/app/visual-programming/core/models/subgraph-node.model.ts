@@ -19,5 +19,7 @@ export interface SubGraphNode extends AuthorshipFields, NodeIdentityDto, Numbere
     reference_names?: { subgraph: string | null };
     input_map: Record<string, unknown>;
     output_variable_path: string | null;
+    /** Absent in versions and exports saved before the option existed; those run inside the parent session. */
+    separate_session?: boolean;
     metadata: Record<string, unknown>;
 }

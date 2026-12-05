@@ -42,6 +42,8 @@ TAG_MAP = [
     ("api/graph-session-messages", "Sessions"),
     ("api/sessions", "Sessions"),
     ("api/run-session", "Sessions"),
+    # Internal session endpoint, whose key is `sessions`
+    ("/subflow-dispatch/", "Sessions"),
     ("api/providers", "Models & Configs"),
     ("api/ai-models", "Models & Configs"),
     ("api/llm-models", "Models & Configs"),

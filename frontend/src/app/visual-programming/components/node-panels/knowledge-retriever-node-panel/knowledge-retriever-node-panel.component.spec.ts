@@ -10,6 +10,8 @@ import {
 import { CollectionsApiService } from '../../../../features/knowledge-sources/services/collections-api.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { KnowledgeRetrieverNodeModel } from '../../../core/models/node.model';
+import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
+import { liveNodeOfType, openPanelOnChangesTab } from '../node-panel-diff.testing';
 import { KnowledgeRetrieverNodePanelComponent } from './knowledge-retriever-node-panel.component';
 
 const VISIBLE_COLLECTION = { collection_id: 3, collection_name: 'Handbook' } as GetCollectionRequest;
@@ -99,5 +101,26 @@ describe('KnowledgeRetrieverNodePanelComponent with a collection the user cannot
         panel.form.get('knowledge_collection')!.setValue(3);
 
         expect(panel.onSave()!.data.source_collection).toBe(3);
+    });
+});
+
+describe('KnowledgeRetrieverNodePanelComponent', () => {
+    it('saves "Continue if search fails" with the node once turned on', () => {
+        const node = liveNodeOfType(NodeType.KNOWLEDGE_RETRIEVER) as KnowledgeRetrieverNodeModel;
+        const fixture = openPanelOnChangesTab(
+            KnowledgeRetrieverNodePanelComponent,
+            { ...node, data: { ...node.data, continue_on_search_error: false } },
+            [],
+            { onChangesTab: false },
+            [{ provide: FLOW_EDITOR_PREVIEW, useValue: false }]
+        );
+        const toggle = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            'input[aria-label="Continue if search fails"]'
+        )!;
+
+        toggle.click();
+        fixture.detectChanges();
+
+        expect(fixture.componentInstance.onSaveSilently()?.data.continue_on_search_error).toBe(true);
     });
 });

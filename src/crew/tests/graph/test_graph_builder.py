@@ -437,6 +437,7 @@ def _storage_python_node_data(
 
 def _subgraph_node_data(node_name: str, subgraph_id: int, output_variable_path: str):
     return SubGraphNodeData(
+        id=1,
         node_name=node_name,
         subgraph_id=subgraph_id,
         input_map={},
@@ -730,6 +731,7 @@ def test_compile_passes_knowledge_node_extra_headers_and_connections(
             embedder_parameters={"dimensions": 256},
             llm_connection={"aws_region_name": "eu-west-1"},
             llm_parameters={"temperature": 0.1},
+            continue_on_search_error=True,
         )
     ]
 
@@ -742,6 +744,7 @@ def test_compile_passes_knowledge_node_extra_headers_and_connections(
     assert created_nodes[0].embedder_parameters == {"dimensions": 256}
     assert created_nodes[0].llm_connection == {"aws_region_name": "eu-west-1"}
     assert created_nodes[0].llm_parameters == {"temperature": 0.1}
+    assert created_nodes[0].continue_on_search_error is True
 
 
 CREDENTIALS_FOR_READ = StorageCredentials(access_key="read-key", secret_key="s1")

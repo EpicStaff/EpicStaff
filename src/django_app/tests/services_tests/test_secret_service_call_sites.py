@@ -124,13 +124,11 @@ class TestTelegramRegistrationReadsSecret:
         assert service.register_telegram_trigger(telegram_trigger_instance=node) is None
 
     def test_registration_sends_the_decrypted_key_to_telegram(
-        self, org, monkeypatch, fresh_telegram_service
+        self, org, monkeypatch, fresh_telegram_service, server_with_public_https
     ):
         from types import SimpleNamespace
 
         from tables.models.webhook_models import (
-            NgrokWebhookConfig,
-            ProviderType,
             WebhookTrigger,
             WebhookTriggerAuthKind,
         )
@@ -140,15 +138,7 @@ class TestTelegramRegistrationReadsSecret:
         graph = Graph.objects.create(name="telegram-with-secret", org=org)
         webhook_trigger = WebhookTrigger.objects.create(
             path="telegram-secret-path",
-            provider_type=ProviderType.NGROK,
             org=org,
-        )
-        NgrokWebhookConfig.objects.create(
-            name="ngrok-telegram-test",
-            trigger=webhook_trigger,
-            auth_token_secret=secret_service.create(
-                text="ngrok-token-test", org=org, name="ngrok-telegram-test-secret"
-            ),
         )
         # register_telegram_trigger requires a user-configured
         # WebhookTriggerAuth (kind=telegram) -- the secret behind the
@@ -175,7 +165,6 @@ class TestTelegramRegistrationReadsSecret:
         service = fresh_telegram_service(
             session_manager_service=SimpleNamespace(),
             webhook_trigger_service=SimpleNamespace(
-                wait_for_tunnel_url_for_trigger=lambda trigger: "https://tunnel.test",
                 # register_telegram_trigger's WebhookTriggerAuth post_save
                 # signal pushes the credential before calling Telegram --
                 # needs this on the stub too.

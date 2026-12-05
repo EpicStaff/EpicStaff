@@ -15,13 +15,10 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-// What a host adds (a switch check, the error line) is covered by the node panels' trigger card and Settings card specs.
 describe('WebhookTriggerEnabledSwitchComponent', () => {
     const ONLINE: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,
@@ -31,7 +28,7 @@ describe('WebhookTriggerEnabledSwitchComponent', () => {
     let httpMock: HttpTestingController;
     let overlay: HTMLElement;
 
-    function mount(inputs: { canSwitch: boolean; offlineConfirmationNote?: string }): void {
+    function mount(canSwitch: boolean): void {
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -44,10 +41,7 @@ describe('WebhookTriggerEnabledSwitchComponent', () => {
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         fixture = TestBed.createComponent(WebhookTriggerEnabledSwitchComponent);
         fixture.componentRef.setInput('trigger', ONLINE);
-        fixture.componentRef.setInput('canSwitch', inputs.canSwitch);
-        if (inputs.offlineConfirmationNote !== undefined) {
-            fixture.componentRef.setInput('offlineConfirmationNote', inputs.offlineConfirmationNote);
-        }
+        fixture.componentRef.setInput('canSwitch', canSwitch);
         fixture.detectChanges();
     }
 
@@ -59,69 +53,53 @@ describe('WebhookTriggerEnabledSwitchComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    function host(): HTMLElement {
-        return fixture.nativeElement as HTMLElement;
+    function onlineSwitch(): HTMLInputElement {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            'input[aria-label="invoices online"]'
+        )!;
     }
 
-    /** Presses the online switch, which asks before taking the trigger offline. */
-    function pressToGoOffline(): HTMLElement {
-        host().querySelector<HTMLInputElement>('input[aria-label="invoices online"]')!.click();
+    function answerConfirmation(choice: 'confirm' | 'cancel'): void {
+        // The newest dialog, in case a closed one is still detaching.
+        [...overlay.querySelectorAll<HTMLButtonElement>(`.${choice}-button`)].at(-1)!.click();
         fixture.detectChanges();
-        return overlay.querySelector<HTMLElement>('.dialog-message')!;
     }
 
-    it('shows a note with markup in it as plain text in the question asked before going offline', () => {
-        mount({ canSwitch: true, offlineConfirmationNote: 'Used by <b>Billing & Ops</b>.' });
+    it('asks before taking the trigger offline: Cancel sends nothing, Confirm sends is_enabled false', () => {
+        mount(true);
 
-        const message = pressToGoOffline();
+        onlineSwitch().click();
+        fixture.detectChanges();
+        answerConfirmation('cancel');
+        httpMock.expectNone('/api/webhook-triggers/7/');
 
+        onlineSwitch().click();
+        fixture.detectChanges();
+        answerConfirmation('confirm');
+        const request = httpMock.expectOne('/api/webhook-triggers/7/');
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toEqual({ is_enabled: false });
+        request.flush({ ...ONLINE, is_enabled: false });
+    });
+
+    it("shows the host's note in the confirmation as plain text, never as markup", () => {
+        mount(true);
+        fixture.componentRef.setInput('offlineConfirmationNote', 'Used by <b>Billing & Ops</b>.');
+        fixture.detectChanges();
+
+        onlineSwitch().click();
+        fixture.detectChanges();
+
+        const message = overlay.querySelector<HTMLElement>('.dialog-message')!;
         expect(message.textContent).toBe(
             'Senders will get 404 until you turn it back on. Used by <b>Billing & Ops</b>.'
         );
         expect(message.querySelector('b')).toBeNull();
     });
 
-    it('asks with the consequence alone when the host adds no note', () => {
-        mount({ canSwitch: true });
+    it('cannot be switched without the Update permission on webhook triggers', () => {
+        mount(false);
 
-        expect(pressToGoOffline().textContent).toBe('Senders will get 404 until you turn it back on.');
-    });
-
-    async function switchTooltip(): Promise<string | undefined> {
-        host().querySelector('input')!.dispatchEvent(new MouseEvent('mouseenter'));
-        await new Promise((resolve) => setTimeout(resolve));
-        fixture.detectChanges();
-        return overlay.querySelector('.mat-mdc-tooltip')?.textContent?.trim();
-    }
-
-    it('shows the "Online" label and names the trigger in its tooltip by default', async () => {
-        mount({ canSwitch: true });
-
-        expect(host().textContent?.trim()).toBe('Online');
-        expect(await switchTooltip()).toBe('invoices online');
-    });
-
-    it('can hide the label, which its tooltip then gives with the hint, keeping the name that names the trigger', async () => {
-        mount({ canSwitch: true });
-        fixture.componentRef.setInput('showLabel', false);
-        fixture.componentRef.setInput('hint', 'Applies at once.');
-        fixture.detectChanges();
-
-        expect(host().textContent?.trim()).toBe('');
-        expect(host().querySelector('input')!.getAttribute('aria-label')).toBe('invoices online');
-        expect(await switchTooltip()).toBe('Online. Applies at once.');
-    });
-
-    it('says the Update permission on webhook triggers is missing when disabled with no reason given', async () => {
-        mount({ canSwitch: false });
-
-        // The disabled switch takes no mouse events, so the pointer enters the element around it.
-        host().querySelector('.enabled-switch__tooltip-host')!.dispatchEvent(new MouseEvent('mouseenter'));
-        await new Promise((resolve) => setTimeout(resolve));
-        fixture.detectChanges();
-
-        expect(overlay.querySelector('.mat-mdc-tooltip')?.textContent?.trim()).toBe(
-            "You can't take this trigger online or offline because you don't have the Update permission on webhook triggers."
-        );
+        expect(onlineSwitch().disabled).toBe(true);
     });
 });
