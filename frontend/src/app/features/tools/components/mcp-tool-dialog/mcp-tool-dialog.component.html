@@ -89,18 +89,14 @@
                     [hiddenValue]="hiddenAuthSecret()"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
-                    [readonly]="!canUseSecrets()"
+                    [readonly]="!!hiddenAuthSecret()"
                     readonlyEmptyPlaceholder="No secret"
                 />
                 <app-binned-secret-note
                     [selected]="form.get('auth_secret_id')?.value"
-                    [readonly]="!canUseSecrets()"
+                    [readonly]="!!hiddenAuthSecret()"
                 />
-                @if (!canUseSecrets()) {
-                    <app-hint-message>
-                        Changing the auth secret requires the <strong>Use</strong> permission on Secrets.
-                    </app-hint-message>
-                } @else if (!form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
+                @if (!form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
                     <app-hint-message>
                         Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                     </app-hint-message>
@@ -128,9 +124,9 @@
             (click)="onCancel()"
             >Cancel</app-button
         >
-        @if (isEditMode) {
+        @if (isEditMode && selectedTool) {
             <app-button
-                *appHasPermission="[ResourceCode.Tools, ActionCode.Update]"
+                *appHasEntityAction="[selectedTool, ActionCode.Update, ResourceCode.Tools]"
                 type="primary"
                 [disabled]="form.invalid || form.pending"
                 (click)="onSave()"

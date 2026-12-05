@@ -22,7 +22,7 @@ import {
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { canOnEntity, extractHttpErrorMessage } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
@@ -94,6 +94,15 @@ export class CreateCollectionDialogComponent {
     collection = computed(
         () => this.collectionsStorageService.fullCollections().find((c) => c.collection_id === this.data.collection_id)!
     );
+    /** Creating, replacing and indexing a RAG all edit the collection. */
+    private readonly canEditCollection = computed(() =>
+        canOnEntity(
+            this.collectionsStorageService.findCollection(this.data.collection_id) ?? {},
+            ActionCode.Update,
+            this.permissionService,
+            ResourceCode.KnowledgeSources
+        )
+    );
 
     isIndexing = computed(() => this.strategy()?.isIndexing() ?? false);
 
@@ -129,7 +138,7 @@ export class CreateCollectionDialogComponent {
             proceedLabel: 'Save & run indexing',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
-            hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
+            hideProceed: () => !this.canEditCollection(),
         },
     ]);
 
@@ -207,17 +216,14 @@ export class CreateCollectionDialogComponent {
         // delete old rag before creating new
         if (existingRag) {
             const ragName = RAG_TYPE_CONFIG[type].name;
-            const canDeleteRag = this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Delete);
-
-            if (!canDeleteRag) {
+            if (!this.canEditCollection()) {
                 return this.confirmation
                     .confirm({
                         title: `Cannot replace ${ragName}`,
                         message:
                             `Creating a new <strong>${ragName}</strong> requires permanently ` +
-                            `deleting the existing one first, but you do not have permission to ` +
-                            `delete RAGs. Ask an organization admin to grant ` +
-                            `<strong>Delete</strong> permission on Knowledge.`,
+                            `deleting the existing one first, which needs the <strong>Edit</strong> ` +
+                            `permission on this collection. Ask an organization admin to grant it.`,
                         type: 'warning',
                         cancelText: 'Close',
                         hideConfirm: true,

@@ -8,6 +8,7 @@ import {
     ElementRef,
     inject,
     Injector,
+    input,
     model,
     output,
     ViewChild,
@@ -24,8 +25,7 @@ import {
     ListComponent,
     ListRowComponent,
 } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { isFocusLost } from '@shared/utils';
 import { filter, switchMap } from 'rxjs';
 
@@ -46,7 +46,6 @@ import { DocumentsStorageService } from '../../../../../../services/documents-st
         ListActionsComponent,
         ListComponent,
         ListRowComponent,
-        HasPermissionDirective,
         MatTooltip,
         TooltipOnOverflowDirective,
     ],
@@ -60,6 +59,8 @@ export class FilesListComponent {
 
     @ViewChild('fileInput') fileInput!: ElementRef<HTMLInputElement>;
     documents = model<DisplayedListDocument[]>([]);
+    /** Adding and removing files edits the collection: shown only with Edit on it. */
+    readonly canEdit = input.required<boolean>();
     filesUploaded = output<FileList>();
     documentSelected = output<DisplayedListDocument>();
 
@@ -116,7 +117,4 @@ export class FilesListComponent {
             { injector: this.injector }
         );
     }
-
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
 }

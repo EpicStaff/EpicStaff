@@ -2,6 +2,7 @@ import { OverlayContainer } from '@angular/cdk/overlay';
 import { Component, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
+import { ActionCode } from '@shared/models';
 import { Observable, of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -62,6 +63,7 @@ interface Page {
     host: HTMLElement;
     overlay: HTMLElement;
     selectedCollectionId: ReturnType<typeof signal<number | null>>;
+    fullCollections: ReturnType<typeof signal<CreateCollectionDtoResponse[]>>;
     documents: ReturnType<typeof signal<CollectionDocument[]>>;
     update: ReturnType<typeof vi.fn>;
     /** Collection loads answered by the test; the page shows its spinner until then. */
@@ -71,7 +73,10 @@ interface Page {
 
 function renderPage(): Page {
     const selectedCollectionId = signal<number | null>(null);
-    const fullCollections = signal([collection(7, 'CoreStack'), collection(8, 'Echo Library')]);
+    const fullCollections = signal<CreateCollectionDtoResponse[]>([
+        collection(7, 'CoreStack'),
+        collection(8, 'Echo Library'),
+    ]);
     const documents = signal<CollectionDocument[]>([
         storedDocument(1, 'a.pdf'),
         storedDocument(2, 'b.txt'),
@@ -125,6 +130,7 @@ function renderPage(): Page {
         host: fixture.nativeElement as HTMLElement,
         overlay: TestBed.inject(OverlayContainer).getContainerElement(),
         selectedCollectionId,
+        fullCollections,
         documents,
         update,
         loads,
@@ -224,5 +230,36 @@ describe('CollectionDetailsComponent collection name autosave', () => {
 
         expect(page.host.querySelector('app-collection-basics')).toBeNull();
         expect(page.update).toHaveBeenCalledExactlyOnceWith(7, { collection_name: 'CoreStack v2' });
+    });
+});
+
+describe('CollectionDetailsComponent actions follow the collection', () => {
+    /** Selects collection 7, cached and loaded with the user's actions on it; the role allows everything. */
+    function selectWithActions(page: Page, actions: ActionCode[]): void {
+        page.fullCollections.set([{ ...collection(7, 'CoreStack'), entity_actions_allowed: actions }]);
+        page.selectedCollectionId.set(7);
+        page.render();
+        const load = page.loads.at(-1)!;
+        load.next({ ...collection(7, 'CoreStack'), entity_actions_allowed: actions });
+        load.complete();
+        page.render();
+    }
+
+    function shown(page: Page, label: string): number {
+        return page.host.querySelectorAll(`[aria-label="${label}"]`).length;
+    }
+
+    // Adding or removing files and RAGs edits the collection (backend: Edit on it), so the role's Create or Delete
+    // decides nothing.
+    it.each<[string, ActionCode[], number]>([
+        ['with Edit on the collection', [ActionCode.Read, ActionCode.Update], 1],
+        ['with only View on the collection', [ActionCode.Read], 0],
+    ])('offers creating a RAG, adding a file and removing one only %s', (_case, actions, count) => {
+        const page = renderPage();
+        selectWithActions(page, actions);
+
+        expect(shown(page, 'Create or update RAG')).toBe(count);
+        expect(shown(page, 'Add file')).toBe(count);
+        expect(shown(page, 'Remove a.pdf')).toBe(count);
     });
 });

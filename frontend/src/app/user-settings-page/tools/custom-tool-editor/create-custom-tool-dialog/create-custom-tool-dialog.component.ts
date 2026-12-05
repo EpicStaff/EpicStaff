@@ -50,6 +50,7 @@ import {
 } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService, SecretsStorageService } from '@shared/services';
 import {
+    canOnEntity,
     codeSuggestionKeyLabel,
     extractHttpErrorMessage,
     isClientError,
@@ -258,9 +259,18 @@ export class CreateCustomToolDialogComponent {
 
     public readonly tableVariables = signal<ToolVariable[]>([]);
     public readonly tableDrillStack = signal<DrillStep[]>([]);
-    public readonly canEditSecrets = computed(() => this.permissionsService.canEditSecrets(ResourceCode.Tools));
+    /**
+     * Saving changes the tool: a new one needs Create on tools, an edited one Edit on it. The secrets picker follows:
+     * it offers only the secrets the user may use, and the backend keeps the hidden ones whatever is sent.
+     */
+    public readonly canSaveTool = computed(() => {
+        const tool = this.selectedTool();
+        return tool
+            ? canOnEntity(tool, ActionCode.Update, this.permissionsService, ResourceCode.Tools)
+            : this.permissionsService.can(ResourceCode.Tools, ActionCode.Create);
+    });
     public readonly secretsTooltip = computed(() =>
-        this.canEditSecrets()
+        this.canSaveTool()
             ? `Secrets this tool's code can access at runtime — create and manage secrets under Settings → Secrets. Press ${codeSuggestionKeyLabel(this.isMac)} in the code editor to insert get_secret('name').`
             : "Secrets already assigned to this tool's code. You don't have permission to change which secrets are selected."
     );
@@ -290,7 +300,7 @@ export class CreateCustomToolDialogComponent {
     public readonly selectedSecretIds = signal<number[]>(toSecretIds(this.selectedTool()?.python_code?.secrets));
     private readonly selectedSecretNames = signal<string[]>(toSecretNames(this.selectedTool()?.python_code?.secrets));
     public readonly secretNames = computed(() =>
-        this.canEditSecrets()
+        this.canSaveTool()
             ? [
                   ...this.secretsStorageService.namesForIds(this.selectedSecretIds()),
                   ...hiddenSecretNamesOf(this.selectedTool()),
@@ -682,8 +692,9 @@ export class CreateCustomToolDialogComponent {
     }
 
     public submit(): void {
-        // A built-in tool's save is a copy: Enter must not start one the copy button refuses.
-        if (this.isSaving() || (this.isBuiltIn() && this.copyBlockedReason())) {
+        // A built-in tool's save is a copy: Enter must not start one the copy button refuses, nor a save the hidden
+        // Save button would.
+        if (this.isSaving() || (this.isBuiltIn() ? this.copyBlockedReason() : !this.canSaveTool())) {
             return;
         }
 

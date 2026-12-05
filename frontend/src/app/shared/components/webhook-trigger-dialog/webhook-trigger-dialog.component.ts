@@ -16,6 +16,7 @@ import { EnterSubmitDirective } from '@shared/directives';
 import { WebhookTriggerModel } from '@shared/models';
 import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning } from '@shared/utils';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { ButtonComponent } from '../buttons';
@@ -98,9 +99,11 @@ export class WebhookTriggerDialogComponent implements OnInit {
                 this.dialogRef.close(saved);
             },
             error: (err: HttpErrorResponse) => {
+                this.isSubmitting.set(false);
+                // Already told in a toast, e.g. the flows lacking Run that the save would affect.
+                if (wasHandledByForbiddenInterceptor(err)) return;
                 const fallback = 'Failed to save webhook trigger.';
                 this.errorMessage.set(isClientError(err) ? extractHttpErrorMessage(err, fallback) : fallback);
-                this.isSubmitting.set(false);
             },
         });
     }

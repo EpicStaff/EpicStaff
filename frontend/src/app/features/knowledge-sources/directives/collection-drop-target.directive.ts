@@ -1,8 +1,10 @@
 import { computed, Directive, effect, inject, input, signal } from '@angular/core';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { StorageDragService } from '../../files/services/storage-drag.service';
-import { canImportStorageToKnowledge } from '../helpers/storage-import.util';
+import { CollectionsStorageService } from '../services/collections-storage.service';
 import { DocumentsStorageService } from '../services/documents-storage.service';
 
 /** Matches every element carrying `appCollectionDropTarget`, i.e. every existing collection on the page. */
@@ -41,7 +43,17 @@ export class CollectionDropTargetDirective {
     readonly collectionId = input.required<number | null | undefined>({ alias: 'appCollectionDropTarget' });
 
     private readonly hovered = signal<boolean>(false);
-    private readonly canImport = computed(() => canImportStorageToKnowledge(this.permissionsService));
+    /** Importing files into a collection edits it; reading them needs Files:Read. */
+    private readonly canImport = computed(
+        () =>
+            this.permissionsService.can(ResourceCode.Files, ActionCode.Read) &&
+            canOnEntity(
+                this.collectionsStorage.findCollection(this.collectionId()) ?? {},
+                ActionCode.Update,
+                this.permissionsService,
+                ResourceCode.KnowledgeSources
+            )
+    );
 
     protected readonly isArmed = computed(
         () => this.collectionId() != null && this.storageDrag.isDragging() && this.canImport()
@@ -60,6 +72,7 @@ export class CollectionDropTargetDirective {
     private readonly storageDrag = inject(StorageDragService);
     private readonly documentsStorage = inject(DocumentsStorageService);
     private readonly permissionsService = inject(PermissionsService);
+    private readonly collectionsStorage = inject(CollectionsStorageService);
 
     onDragOver(event: DragEvent): void {
         if (!this.isArmed()) return;

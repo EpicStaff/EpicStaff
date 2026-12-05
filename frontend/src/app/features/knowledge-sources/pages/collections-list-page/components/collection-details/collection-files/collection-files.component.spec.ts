@@ -34,6 +34,8 @@ function render(): ComponentFixture<CollectionFilesComponent> {
     });
     const fixture = TestBed.createComponent(CollectionFilesComponent);
     fixture.componentRef.setInput('documents', DOCUMENTS);
+    // Loaded without its own actions: the role decides.
+    fixture.componentRef.setInput('collection', {});
     fixture.detectChanges();
     return fixture;
 }

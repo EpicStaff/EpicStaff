@@ -84,9 +84,10 @@
                 placeholder="Select a secret"
                 [required]="true"
                 [items]="secretItems()"
+                [hiddenValue]="hiddenNgrokToken()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
-                [readonly]="readonly()"
+                [readonly]="readonly() || !!hiddenNgrokToken()"
             />
             <app-binned-secret-note
                 [selected]="form.get('ngrok_auth_token_secret_id')?.value"
@@ -129,15 +130,16 @@
                     tooltipText="The stored secret used to authenticate inbound requests to this trigger."
                     [placeholder]="authSecretPlaceholder()"
                     [items]="authSecretItems()"
+                    [hiddenValue]="hiddenAuthSecret()"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
-                    [readonly]="readonly()"
+                    [readonly]="readonly() || !!hiddenAuthSecret()"
                 />
                 <app-binned-secret-note
                     [selected]="form.get('auth_secret_id')?.value"
                     [readonly]="readonly()"
                 />
-                @if (existingAuth()) {
+                @if (existingAuth() && !hiddenAuthSecret()) {
                     <p class="wt-hint">
                         @if (existingSecretMask(); as mask) {
                             Current secret: {{ mask }} (its value is never shown).

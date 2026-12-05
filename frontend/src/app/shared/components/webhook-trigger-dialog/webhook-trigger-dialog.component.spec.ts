@@ -1,11 +1,13 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../services/config';
 import { ToastComponent } from '../../../services/notifications';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
@@ -50,14 +52,16 @@ interface Setup {
 }
 
 /** Renders the dialog for a user without Secrets read: both secret lists answer 403. */
-function render(data: WebhookTriggerDialogData): Setup {
+function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[] = []): Setup {
     const close = vi.fn();
     const keydown = new Subject<KeyboardEvent>();
     TestBed.configureTestingModule({
         imports: [WebhookTriggerDialogComponent],
         providers: [
-            provideHttpClient(),
+            provideHttpClient(withInterceptors(interceptors)),
             provideHttpClientTesting(),
+            // Reached only for a 403 that may mean the role changed; the refusals tested here never get there.
+            { provide: CurrentUserRefreshService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
             { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
             { provide: DIALOG_DATA, useValue: data },
@@ -557,6 +561,37 @@ describe('WebhookTriggerDialogComponent', () => {
             answer(setup, TRIGGER, 200, 'OK');
         });
 
+        it('names the flows the backend refused in one toast, and adds no banner, when Run is missing on them', () => {
+            const setup = render({ trigger: TRIGGER }, [forbiddenInterceptor]);
+            const toasts = TestBed.createComponent(ToastComponent);
+
+            save(setup);
+            answer(
+                setup,
+                {
+                    status_code: 403,
+                    code: 'trigger_nodes_require_use_permission',
+                    message: 'Editing this trigger needs the Run permission on every flow that uses it.',
+                    denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
+                    hidden_denied_count: 1,
+                },
+                403,
+                'Forbidden'
+            );
+            toasts.detectChanges();
+
+            expect(
+                Array.from(
+                    (toasts.nativeElement as HTMLElement).querySelectorAll('.toast-item.error .toast-message'),
+                    (m) => (m.textContent ?? '').trim()
+                )
+            ).toEqual([
+                'Editing this trigger needs the Run permission on every flow that uses it. Not allowed: Flow "Billing" … and 1 you can\'t see.',
+            ]);
+            expect(bannerText(setup.host)).toBe('');
+            expect(setup.close).not.toHaveBeenCalled();
+        });
+
         it('keeps the generic message for a server error', () => {
             const setup = render({ trigger: TRIGGER });
 
@@ -564,6 +599,67 @@ describe('WebhookTriggerDialogComponent', () => {
             answer(setup, { status_code: 500, code: 'Exception', message: 'Unpredictable error' }, 500, 'Server Error');
 
             expect(bannerText(setup.host)).toBe('Failed to save webhook trigger.');
+        });
+    });
+
+    describe('secrets the user cannot see', () => {
+        /** A trigger whose ngrok token and auth secret are hidden: both ids read as null, their names come along. */
+        const HIDDEN_SECRETS_TRIGGER: WebhookTriggerModel = {
+            ...TRIGGER,
+            ngrok_config: {
+                name: 'orders-tunnel',
+                auth_token_secret_id: null,
+                domain: null,
+                region: 'eu',
+                reference_names: { auth_token_secret_id: 'Ngrok token' },
+            },
+            auth: { kind: 'telegram', secret_tail: null, secret_id: null },
+            reference_names: { auth_secret_id: 'Telegram bot secret' },
+        };
+
+        function shownSecret(
+            host: HTMLElement,
+            controlName: string
+        ): { text: string; locked: boolean; canPick: boolean } {
+            const select = host.querySelector<HTMLElement>(`app-select[formcontrolname="${controlName}"]`)!;
+            return {
+                text: (select.querySelector('.selector__readonly-value, .selector__text')?.textContent ?? '').trim(),
+                locked: select.querySelector('app-hidden-item-lock') !== null,
+                canPick: select.querySelector('.selector__btn') !== null,
+            };
+        }
+
+        it.each<[string, string]>([
+            ['ngrok_auth_token_secret_id', 'Ngrok token'],
+            ['auth_secret_id', 'Telegram bot secret'],
+        ])('shows the hidden %s by name, locked: the backend refuses to replace it', (controlName, name) => {
+            const setup = render({ trigger: HIDDEN_SECRETS_TRIGGER });
+
+            expect(shownSecret(setup.host, controlName)).toEqual({ text: name, locked: true, canPick: false });
+        });
+
+        it('saves the trigger with both hidden secrets kept: the token goes back null, the auth secret is not sent', () => {
+            const setup = render({ trigger: HIDDEN_SECRETS_TRIGGER });
+
+            typeInto(setup, 'path', 'orders-v2');
+            clickButton(setup.host, 'Save');
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            request.flush({ ...HIDDEN_SECRETS_TRIGGER, path: 'orders-v2' });
+
+            expect(request.request.body.ngrok_config.auth_token_secret_id).toBeNull();
+            expect('auth_secret_id' in request.request.body).toBe(false);
+            expect(setup.close).toHaveBeenCalledOnce();
+        });
+
+        it('still asks for a token on a trigger without one', () => {
+            const setup = render({
+                trigger: { ...TRIGGER, ngrok_config: { ...TRIGGER.ngrok_config!, auth_token_secret_id: null } },
+            });
+
+            clickButton(setup.host, 'Save');
+
+            setup.httpMock.expectNone(TRIGGER_URL);
+            expect(setup.close).not.toHaveBeenCalled();
         });
     });
 });

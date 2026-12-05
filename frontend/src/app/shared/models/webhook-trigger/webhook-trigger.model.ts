@@ -11,6 +11,8 @@ export interface NgrokConfigInline {
     auth_token_secret_id: number | null;
     domain: string | null;
     region: 'us' | 'eu' | 'ap';
+    /** Read-only: the token's name, also when the reader can't see it (its id then reads as null). Never sent back. */
+    reference_names?: { auth_token_secret_id?: string | null };
 }
 
 /**
@@ -70,6 +72,8 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
     auth_kind?: WebhookTriggerAuthKind;
     auth_secret_id?: number | null;
     auth?: WebhookTriggerAuth | null;
+    /** Read-only: the auth secret's name, also when the reader can't see it (`auth.secret_id` then reads as null). */
+    reference_names?: { auth_secret_id?: string | null };
     /** Who may send to the trigger. Left out of a write, the stored setting is kept. */
     source_mode?: WebhookSourceMode;
     /**
@@ -102,18 +106,6 @@ export function webhookTriggerName(trigger: WebhookTriggerModel): string {
 /** Whether the trigger is switched off. */
 export function isWebhookTriggerOffline(trigger: Pick<WebhookTriggerModel, 'is_enabled'>): boolean {
     return !trigger.is_enabled;
-}
-
-export interface WebhookTriggerFlowReference {
-    id: number;
-    name: string;
-}
-
-// `GET /webhook-triggers/{id}/flows/`: the flows whose trigger nodes use the trigger. `flow_count` is the
-// true number of them; `flows` lists up to 50 by name and is empty when the caller cannot read flows.
-export interface WebhookTriggerFlowsResponse {
-    flow_count: number;
-    flows: WebhookTriggerFlowReference[];
 }
 
 // Body of `POST`/`PATCH /webhook-triggers/`: only the writable fields. The read-only ones

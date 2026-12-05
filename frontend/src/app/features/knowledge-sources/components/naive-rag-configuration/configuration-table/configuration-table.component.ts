@@ -22,9 +22,10 @@ import {
     SelectItem,
 } from '@shared/components';
 import { DEFAULT_STEP_SIZE } from '@shared/constants';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { MATERIAL_FORMS } from '@shared/material-forms';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { CHUNK_STRATEGIES_SELECT_ITEMS, FILE_TYPES } from '../../../constants/constants';
@@ -47,7 +48,7 @@ import { DocumentStatusFilter, TableDocument } from './configuration-table.inter
         MultiSelectComponent,
         KeyValuePipe,
         MATERIAL_FORMS,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         NgClass,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -67,6 +68,8 @@ export class ConfigurationTableComponent {
     showBulkRow = input<boolean>(false);
     statusFilter = input<DocumentStatusFilter>('all');
     ragId = input.required<number>();
+    /** The collection of the RAG: changing its files' settings edits it. */
+    collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
     documents = this.documentsStorageService.documents;
     processingConfigIds = this.collectionsStorage.processingConfigIds;
     selectedRagDocId = model<number | null>(null);
@@ -83,7 +86,7 @@ export class ConfigurationTableComponent {
     );
 
     canUpdateKnowledges = computed<boolean>(() =>
-        this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update)
+        canOnEntity(this.collection(), ActionCode.Update, this.permissionService, ResourceCode.KnowledgeSources)
     );
 
     docsCheckChange = output<number[]>();

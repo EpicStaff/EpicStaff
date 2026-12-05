@@ -13,7 +13,7 @@ import {
     ConfirmationDialogService,
     WebhookTriggerDialogComponent,
 } from '@shared/components';
-import { ActionCode, ResourceCode, WebhookTriggerFlowsResponse, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
 import { WebhookTriggerService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
@@ -260,20 +260,15 @@ describe('WebhookTriggersSectionComponent "View details"', () => {
 
 describe('WebhookTriggersSectionComponent "Edit"', () => {
     const LIST_URL = '/api/webhook-triggers/';
-    const FLOWS_URL = `/api/webhook-triggers/${TRIGGER.id}/flows/`;
-    const NOT_IN_USE: WebhookTriggerFlowsResponse = { flow_count: 0, flows: [] };
-    const IN_USE: WebhookTriggerFlowsResponse = { flow_count: 1, flows: [{ id: 9, name: 'Orders' }] };
 
     interface EditSetup {
         fixture: ComponentFixture<WebhookTriggersSectionComponent>;
         httpMock: HttpTestingController;
-        /** Read by the fake `can()` on every call, so a test can grant Flows:Use between presses. */
-        access: { canRunFlows: boolean };
         open: ReturnType<typeof vi.spyOn>;
     }
 
+    /** A user who may update webhook triggers; `canRunFlows` is the role's Flows:Use, which no longer decides. */
     function renderForEdit(canRunFlows: boolean, triggers: WebhookTriggerModel[] = [TRIGGER]): EditSetup {
-        const access = { canRunFlows };
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -287,7 +282,7 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
                     provide: PermissionsService,
                     useValue: {
                         can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Flows && action === ActionCode.Use ? access.canRunFlows : true,
+                            resource === ResourceCode.Flows && action === ActionCode.Use ? canRunFlows : true,
                     },
                 },
             ],
@@ -300,7 +295,7 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
         fixture.detectChanges();
         httpMock.expectOne(LIST_URL).flush({ results: triggers });
         fixture.detectChanges();
-        return { fixture, httpMock, access, open };
+        return { fixture, httpMock, open };
     }
 
     afterEach(() => TestBed.inject(HttpTestingController).verify());
@@ -316,152 +311,29 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
         fixture.detectChanges();
     }
 
-    function answerUsageCheck({ fixture, httpMock }: EditSetup, usage: WebhookTriggerFlowsResponse = NOT_IN_USE): void {
-        httpMock.expectOne(FLOWS_URL).flush(usage);
-        fixture.detectChanges();
-    }
-
-    function failUsageCheck({ fixture, httpMock }: EditSetup, status: number): void {
-        const request = httpMock.expectOne(FLOWS_URL);
-        if (status === 0) {
-            request.error(new ProgressEvent('error'));
-        } else {
-            request.flush({ detail: 'failed' }, { status, statusText: 'Failed' });
-        }
-        fixture.detectChanges();
-    }
-
-    function expectDialogOpened(
-        open: ReturnType<typeof vi.spyOn>,
-        readonly: boolean,
-        trigger: WebhookTriggerModel = TRIGGER
-    ): void {
+    function expectEditDialogOpened(open: ReturnType<typeof vi.spyOn>, trigger: WebhookTriggerModel = TRIGGER): void {
         expect(open).toHaveBeenCalledExactlyOnceWith(
             WebhookTriggerDialogComponent,
             expect.objectContaining({
-                data: { trigger: expect.objectContaining({ path: trigger.path, id: trigger.id }), readonly },
+                data: { trigger: expect.objectContaining({ path: trigger.path, id: trigger.id }) },
             })
         );
     }
 
-    function expectEditDialogOpened(open: ReturnType<typeof vi.spyOn>, trigger: WebhookTriggerModel = TRIGGER): void {
-        expectDialogOpened(open, false, trigger);
-    }
-
-    it('keeps Edit visible to a user who can update webhook triggers but not run flows', () => {
-        const { fixture } = renderForEdit(false);
-
-        expect(editButton(fixture)).not.toBeNull();
-    });
-
-    it('opens the edit dialog straight away for a user who can run flows, without asking which flows use it', () => {
-        const { fixture, httpMock, open } = renderForEdit(true);
+    // Run is judged per flow by the backend on save, which then names the flows it refused (403).
+    it.each<[string, boolean]>([
+        ['a user whose role can run flows', true],
+        ['a user whose role cannot run flows', false],
+    ])('opens the edit dialog at once for %s, without asking which flows use the trigger', (_case, canRunFlows) => {
+        const { fixture, httpMock, open } = renderForEdit(canRunFlows);
 
         pressEdit(fixture);
 
         expectEditDialogOpened(open);
-        httpMock.expectNone(FLOWS_URL);
+        httpMock.expectNone(() => true);
     });
 
-    it('opens the edit dialog for a user who cannot run flows when no flow uses the trigger', () => {
-        const setup = renderForEdit(false);
-
-        pressEdit(setup.fixture);
-        expect(setup.open).not.toHaveBeenCalled();
-        answerUsageCheck(setup, NOT_IN_USE);
-
-        expectEditDialogOpened(setup.open);
-    });
-
-    it('opens the dialog read-only for a user who cannot run flows when a flow uses the trigger', () => {
-        const setup = renderForEdit(false);
-
-        pressEdit(setup.fixture);
-        answerUsageCheck(setup, IN_USE);
-
-        expectDialogOpened(setup.open, true);
-        expect(editButton(setup.fixture).getAttribute('aria-disabled')).toBeNull();
-    });
-
-    it('opens no dialog on a 403, which the forbidden interceptor already explained', () => {
-        const setup = renderForEdit(false);
-
-        pressEdit(setup.fixture);
-        failUsageCheck(setup, 403);
-
-        expect(setup.open).not.toHaveBeenCalled();
-        setup.httpMock.expectNone(LIST_URL);
-        expect(editButton(setup.fixture).getAttribute('aria-disabled')).toBeNull();
-    });
-
-    it('reloads the list instead of opening the edit dialog when the trigger is gone (404)', () => {
-        const setup = renderForEdit(false);
-
-        pressEdit(setup.fixture);
-        failUsageCheck(setup, 404);
-        setup.httpMock.expectOne(LIST_URL).flush({ results: [] });
-        setup.fixture.detectChanges();
-
-        expect(setup.open).not.toHaveBeenCalled();
-        expect(editButton(setup.fixture)).toBeNull();
-    });
-
-    it.each([0, 500, 503])(
-        'opens the edit dialog when the check fails with status %i; the backend still guards the save',
-        (status) => {
-            const setup = renderForEdit(false);
-
-            pressEdit(setup.fixture);
-            failUsageCheck(setup, status);
-
-            expectEditDialogOpened(setup.open);
-            expect(editButton(setup.fixture).getAttribute('aria-disabled')).toBeNull();
-        }
-    );
-
-    it('asks only once when Edit is pressed again while the check is running', () => {
-        const setup = renderForEdit(false);
-        const button = editButton(setup.fixture);
-
-        button.click();
-        button.click();
-        setup.fixture.detectChanges();
-
-        expect(button.getAttribute('aria-disabled')).toBe('true');
-        // expectOne fails if the second press sent a second request.
-        answerUsageCheck(setup, NOT_IN_USE);
-
-        expectEditDialogOpened(setup.open);
-        expect(button.getAttribute('aria-disabled')).toBeNull();
-    });
-
-    it('checks again on the next press, reading the permission at that moment', () => {
-        const setup = renderForEdit(false);
-
-        pressEdit(setup.fixture);
-        answerUsageCheck(setup, IN_USE);
-        expectDialogOpened(setup.open, true);
-        setup.open.mockClear();
-
-        setup.access.canRunFlows = true;
-        pressEdit(setup.fixture);
-
-        expectEditDialogOpened(setup.open);
-        setup.httpMock.expectNone(FLOWS_URL);
-    });
-
-    it('drops the check and opens nothing once the section is destroyed while the check is running', () => {
-        const { fixture, httpMock, open } = renderForEdit(false);
-
-        pressEdit(fixture);
-        const request = httpMock.expectOne(FLOWS_URL);
-        fixture.destroy();
-
-        expect(request.cancelled).toBe(true);
-        expect(open).not.toHaveBeenCalled();
-    });
-
-    it('opens the edit dialog without a check for a trigger that has no id', () => {
+    it('opens the edit dialog for a trigger that has no id', () => {
         const triggerWithoutId: WebhookTriggerModel = { ...TRIGGER, id: undefined };
         const { fixture, httpMock, open } = renderForEdit(false, [triggerWithoutId]);
 
@@ -682,40 +554,18 @@ describe('WebhookTriggersSectionComponent old URL', () => {
         (fixture.nativeElement as HTMLElement).remove();
     });
 
-    describe('for a user who may update webhook triggers but not use flows', () => {
-        const FLOWS_URL = '/api/webhook-triggers/7/flows/';
+    it('asks and stops a user whose role cannot run flows, without asking which flows use the trigger', () => {
+        open([UPGRADED_TRIGGER], true, false);
 
-        it('explains instead of asking, and sends no stop, when flows use the trigger', () => {
-            open([UPGRADED_TRIGGER], true, false);
+        pressStop();
+        expect(overlay.textContent).toContain('Stop old URL?');
+        answerConfirmation('confirm');
 
-            pressStop();
-            httpMock.expectOne(FLOWS_URL).flush({ flow_count: 1, flows: [{ id: 3, name: 'Billing' }] });
-            fixture.detectChanges();
-
-            expect(overlay.textContent).not.toContain('Stop old URL?');
-            httpMock.expectNone(STOP_URL);
-            expect(oldUrlLine()?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
-                "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows."
-            );
-            expect(oldUrlLine()?.textContent).toContain(OLD_URL);
-        });
-
-        it('asks and stops as usual when no flow uses the trigger', () => {
-            open([UPGRADED_TRIGGER], true, false);
-
-            pressStop();
-            httpMock.expectOne(FLOWS_URL).flush({ flow_count: 0, flows: [] });
-            // The answer arrives outside the zone; the confirmation renders on the app's render pass.
-            TestBed.inject(ApplicationRef).tick();
-            expect(overlay.textContent).toContain('Stop old URL?');
-            answerConfirmation('confirm');
-
-            httpMock.expectOne(STOP_URL).flush(STOPPED_TRIGGER);
-            fixture.detectChanges();
-            httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
-            fixture.detectChanges();
-            expect(oldUrlLine()).toBeNull();
-        });
+        httpMock.expectOne(STOP_URL).flush(STOPPED_TRIGGER);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
+        fixture.detectChanges();
+        expect(oldUrlLine()).toBeNull();
     });
 
     it('sends nothing when the confirmation is cancelled', () => {
@@ -812,7 +662,6 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         is_enabled: true,
     };
     const DIRECT_URL = `/api/webhook-triggers/${DIRECT_TRIGGER.id}/`;
-    const DIRECT_FLOWS_URL = `/api/webhook-triggers/${DIRECT_TRIGGER.id}/flows/`;
     const OFFLINE_CONSEQUENCE = 'Senders will get 404 until you turn it back on.';
     const NGROK_CONSEQUENCE = 'Its ngrok tunnel closes and may get a new address when reopened.';
 
@@ -1172,35 +1021,15 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         expect(shown).toBe(reason);
     });
 
-    describe('for a user who may update webhook triggers but not use flows', () => {
-        it('explains instead of asking, and sends nothing, when flows use the trigger', () => {
-            open([DIRECT_TRIGGER], true, false);
+    it('asks and switches a user whose role cannot run flows, without asking which flows use the trigger', () => {
+        open([DIRECT_TRIGGER], true, false);
 
-            press('invoices');
-            httpMock.expectOne(DIRECT_FLOWS_URL).flush({ flow_count: 1, flows: [{ id: 3, name: 'Billing' }] });
-            fixture.detectChanges();
+        press('invoices');
+        expect(confirmationText()).toContain('Take this trigger offline?');
+        answerConfirmation('confirm');
 
-            expect(confirmationText()).not.toContain('Take this trigger offline?');
-            httpMock.expectNone(DIRECT_URL);
-            expect(alertText('invoices')).toBe(
-                "You can't take this trigger online or offline because flows use it and you don't have the Use permission on flows."
-            );
-            expect(onlineSwitch('invoices').checked).toBe(true);
-        });
-
-        it('asks and switches as usual when no flow uses the trigger', () => {
-            open([DIRECT_TRIGGER], true, false);
-
-            press('invoices');
-            httpMock.expectOne(DIRECT_FLOWS_URL).flush({ flow_count: 0, flows: [] });
-            // The answer arrives outside the zone; the confirmation renders on the app's render pass.
-            TestBed.inject(ApplicationRef).tick();
-            expect(confirmationText()).toContain('Take this trigger offline?');
-            answerConfirmation('confirm');
-
-            answerSwitch({ ...DIRECT_TRIGGER, is_enabled: false }, [{ ...DIRECT_TRIGGER, is_enabled: false }]);
-            expect(statusDot('invoices')).toBe('Offline');
-        });
+        answerSwitch({ ...DIRECT_TRIGGER, is_enabled: false }, [{ ...DIRECT_TRIGGER, is_enabled: false }]);
+        expect(statusDot('invoices')).toBe('Offline');
     });
 });
 
@@ -1362,7 +1191,7 @@ describe('WebhookTriggersSectionComponent ?triggerId= deep link', () => {
 
         expect(open).toHaveBeenCalledExactlyOnceWith(
             WebhookTriggerDialogComponent,
-            expect.objectContaining({ data: { trigger: TRIGGER, readonly: false } })
+            expect.objectContaining({ data: { trigger: TRIGGER } })
         );
         expect(router.url).toBe('/');
     });

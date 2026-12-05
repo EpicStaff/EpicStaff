@@ -28,7 +28,7 @@
         <app-drag-drop-area
             (filesDropped)="onFilesDropped($event)"
             [allowedTypes]="FILE_TYPES"
-            [permissionResource]="ResourceCode.KnowledgeSources"
+            [enabled]="canEditCollection()"
             class="details__main-wrapper"
         >
             <div
@@ -41,10 +41,8 @@
                         <span class="details__section-title">RAG Types</span>
 
                         <div class="details__section-actions">
-                            <!--Creating RAG requires both Create and Update permissions-->
-                            <ng-container *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]">
+                            @if (canEditCollection()) {
                                 <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
                                     type="button"
                                     class="details__action details__action--medium"
                                     #createRagButton
@@ -57,7 +55,7 @@
                                         size="1rem"
                                     />
                                 </button>
-                            </ng-container>
+                            }
                         </div>
                     </div>
 
@@ -122,7 +120,11 @@
                                 </button>
 
                                 <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
+                                    *appHasEntityAction="[
+                                        fullCollection() ?? {},
+                                        ActionCode.Update,
+                                        ResourceCode.KnowledgeSources,
+                                    ]"
                                     type="button"
                                     class="details__action details__action--medium"
                                     aria-label="Add file"
@@ -146,6 +148,7 @@
                         <div class="details__files-wrap">
                             <app-collection-details-files
                                 [(documents)]="documents"
+                                [collection]="fullCollection() ?? {}"
                                 [fileTypeFilter]="activeFileType()"
                                 (downloadRequested)="onFileDownload($event)"
                                 (previewRequested)="onFilePreview($event)"

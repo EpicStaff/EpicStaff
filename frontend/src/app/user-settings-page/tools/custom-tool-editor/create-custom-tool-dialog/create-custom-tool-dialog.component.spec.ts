@@ -5,6 +5,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, EnvironmentProviders, Provider } from '@angular
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, JsonEditorComponent } from '@shared/components';
 import {
+    ActionCode,
     CreatePythonCodeToolPayload,
     ExecutionTimeoutLimits,
     GetExecutionTimeoutLimitsResponse,
@@ -140,7 +141,6 @@ function openDialog(
             {
                 provide: PermissionsService,
                 useValue: {
-                    canEditSecrets: () => canUseSecrets,
                     can: (resource: ResourceCode) => resource !== ResourceCode.Secrets || canUseSecrets,
                     canAny: () => true,
                 },
@@ -773,5 +773,32 @@ describe('CreateCustomToolDialogComponent code locked by file access', () => {
         expect(confirm).toHaveBeenCalledOnce();
         expect(confirm.mock.calls[0][0].message).toContain("2 places you can't see");
         expect(customTools.updatePythonCodeToolV2.mock.calls[1][2]).toEqual({ confirmBrokenConnections: true });
+    });
+});
+
+describe('CreateCustomToolDialogComponent secrets and Save follow the tool', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function secretsFieldIsReadOnly(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        const field = (fixture.nativeElement as HTMLElement).querySelector('app-node-secrets-field');
+        // Angular sets the `readonly` binding as the `readOnly` property.
+        return (field as HTMLElement & { readOnly: boolean }).readOnly;
+    }
+
+    function hasSaveButton(fixture: ComponentFixture<CreateCustomToolDialogComponent>): boolean {
+        return (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Save changes"]') !== null;
+    }
+
+    // The secrets offered are the ones the user may use, each judged on its own; the role's Secrets:Use decides nothing.
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['a tool that allows Edit, to a role without Secrets:Use', [ActionCode.Read, ActionCode.Update], false, true],
+        ['a tool that allows only View, to a role with every permission', [ActionCode.Read], true, false],
+        ['a tool loaded without its actions: the role decides', undefined, true, true],
+    ])('lets the user pick secrets and save on %s', (_case, entityActions, roleCan, editable) => {
+        const { fixture } = openDialog({ ...STORED_TOOL, entity_actions_allowed: entityActions }, undefined, roleCan);
+
+        expect(secretsFieldIsReadOnly(fixture)).toBe(!editable);
+        expect(hasSaveButton(fixture)).toBe(editable);
     });
 });

@@ -38,6 +38,7 @@ describe('CreateCollectionDialogComponent in-flight guard', () => {
                     useValue: {
                         fullCollections: signal([{ collection_id: 1, rag_configurations: [] }]),
                         getFullCollection: () => of(null),
+                        findCollection: () => undefined,
                     },
                 },
                 { provide: ToastService, useValue: { error: vi.fn() } },
@@ -337,6 +338,7 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
                     useValue: {
                         fullCollections: signal([{ collection_id: 1, rag_configurations: [] }]),
                         getFullCollection: () => of(null),
+                        findCollection: () => undefined,
                         // Never indexed: the tabbed view shows the configuration content, not the graph tabs' content.
                         getRagIndexingUsage: () => null,
                     },

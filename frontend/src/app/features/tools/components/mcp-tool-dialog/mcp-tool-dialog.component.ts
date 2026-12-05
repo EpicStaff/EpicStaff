@@ -33,7 +33,7 @@ import {
     SelectItem,
     ValidationErrorsComponent,
 } from '@shared/components';
-import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives';
+import { EnterSubmitDirective, HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
@@ -41,7 +41,6 @@ import { extractHttpErrorMessage, hiddenSecretOf, trackPickedSecrets } from '@sh
 import { Observable, of, timer } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
-import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 
@@ -59,6 +58,7 @@ interface DialogData {
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
+        HasEntityActionDirective,
         HasPermissionDirective,
         HintMessageComponent,
         IconButtonComponent,
@@ -71,8 +71,6 @@ interface DialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class McpToolDialogComponent implements OnInit {
-    public readonly canUseSecrets = computed(() => this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use));
-
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     public readonly secretItems = computed<SelectItem[]>(() => [
@@ -91,7 +89,6 @@ export class McpToolDialogComponent implements OnInit {
     public backendErrorMessage: string | null = null;
     private readonly destroyRef = inject(DestroyRef);
     private readonly secretsStorageService = inject(SecretsStorageService);
-    private readonly permissionsService = inject(PermissionsService);
 
     constructor(
         private dialogRef: DialogRef<GetMcpToolRequest>,
@@ -203,9 +200,8 @@ export class McpToolDialogComponent implements OnInit {
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
             timeout: formValue.timeout ?? 30,
-            auth_secret_id: this.canUseSecrets()
-                ? (formValue.auth_secret_id ?? null)
-                : (this.selectedTool?.auth_secret_id ?? null),
+            // Only secrets the user may use are offered; a hidden one stays null, which keeps it.
+            auth_secret_id: formValue.auth_secret_id ?? null,
             init_timeout: formValue.init_timeout ?? 10,
         };
 

@@ -487,3 +487,47 @@ describe('AgentDetailComponent "Who has access" section', () => {
         http.expectOne('/api/agent-definitions/3/role-access/');
     });
 });
+
+describe('AgentDetailComponent Additional Settings', () => {
+    /** The role reads the LLM and voice configs the dialog lists; `roleCanEditAgents` is its Agents:Update. */
+    function render(entityActions: ActionCode[] | undefined, roleCanEditAgents: boolean): HTMLElement {
+        const can = (resource: ResourceCode, action: ActionCode) =>
+            resource === ResourceCode.Agents && action === ActionCode.Update ? roleCanEditAgents : true;
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: PermissionsService, useValue: { can, canAny: () => true } },
+            ],
+        });
+        TestBed.overrideComponent(AgentDetailComponent, {
+            set: {
+                imports: [
+                    ReactiveFormsModule,
+                    EnterBlurDirective,
+                    HasPermissionDirective,
+                    LlmModelSelectorStubComponent,
+                    AppSvgIconComponent,
+                ],
+                schemas: [CUSTOM_ELEMENTS_SCHEMA],
+            },
+        });
+        const fixture = TestBed.createComponent(AgentDetailComponent);
+        fixture.componentRef.setInput('agent', { ...AGENT, entity_actions_allowed: entityActions });
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    // The dialog saves the agent and its realtime (voice) settings, which follow the agent: Edit on it.
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['the agent allows Edit, the role does not', [ActionCode.Read, ActionCode.Update], false, true],
+        ['the agent allows only View, the role allows everything', [ActionCode.Read], true, false],
+        ['the agent came without its actions: the role decides', undefined, true, true],
+    ])('is offered when %s', (_case, entityActions, roleCanEditAgents, offered) => {
+        const host = render(entityActions, roleCanEditAgents);
+
+        expect(host.querySelector('[aria-label="Additional Settings"]') !== null).toBe(offered);
+    });
+});

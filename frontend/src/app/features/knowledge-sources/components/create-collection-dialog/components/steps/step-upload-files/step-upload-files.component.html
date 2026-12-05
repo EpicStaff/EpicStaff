@@ -1,6 +1,6 @@
 <div class="dialog__form">
     <div
-        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
         class="dialog__form-field"
     >
         <div class="dialog__form-label">
@@ -28,7 +28,7 @@
     </div>
 
     <div
-        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
         class="dialog__form-field"
     >
         <div class="dialog__form-label">
@@ -62,7 +62,7 @@
                     Selected Files: <span class="dialog__content-title--count">(0)</span>
                 </h6>
                 <app-file-uploader
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
+                    *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                     (filesUploaded)="onFilesUpload($event)"
                 />
             </div>
@@ -70,6 +70,7 @@
             <div class="dialog__files">
                 <app-files-list
                     [(documents)]="documents"
+                    [canEdit]="canEditCollection()"
                     (filesUploaded)="onFilesUpload($event)"
                     (documentSelected)="selectedDocument.set($event)"
                     class="dialog__files-list"

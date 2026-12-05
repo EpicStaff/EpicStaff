@@ -1,7 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { signal, WritableSignal } from '@angular/core';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, GetMcpToolRequest, ResourceCode } from '@shared/models';
+import { ActionCode, GetMcpToolRequest } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
@@ -20,7 +20,25 @@ const existingTool = {
     init_timeout: 10,
 } as GetMcpToolRequest;
 
-function create(canUseSecrets: WritableSignal<boolean>, selectedTool?: GetMcpToolRequest) {
+/** The tool's auth secret is one the user can't see: its id reads as null, its name comes along. */
+const toolWithHiddenSecret = {
+    ...existingTool,
+    auth_secret_id: null,
+    reference_names: { auth_secret_id: 'Vendor key' },
+} as GetMcpToolRequest;
+
+// jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+afterEach(() => vi.unstubAllGlobals());
+
+/** `roleCan` answers every type-level question: the role's Secrets:Use and Tools:Update among them. */
+function create(selectedTool: GetMcpToolRequest | undefined, roleCan: boolean) {
     const mcpToolsService = {
         createMcpTool: vi.fn(() => of(existingTool)),
         updateMcpTool: vi.fn(() => of(existingTool)),
@@ -37,53 +55,37 @@ function create(canUseSecrets: WritableSignal<boolean>, selectedTool?: GetMcpToo
                 useValue: {
                     secrets: signal([]),
                     getSecrets: () => of([]),
-                    selectItems: () => [],
+                    selectItems: () => [{ name: 'Search key', value: 9 }],
                     isBinned: () => false,
                     maskTail: (tail: string) => tail,
                 },
             },
-            {
-                provide: PermissionsService,
-                useValue: {
-                    can: (resource: ResourceCode, action: ActionCode) =>
-                        resource === ResourceCode.Secrets && action === ActionCode.Use ? canUseSecrets() : true,
-                },
-            },
+            { provide: PermissionsService, useValue: { can: () => roleCan } },
         ],
     });
-    TestBed.overrideComponent(McpToolDialogComponent, { set: { template: '', imports: [] } });
     const fixture = TestBed.createComponent(McpToolDialogComponent);
     fixture.detectChanges();
-    return { component: fixture.componentInstance, mcpToolsService };
+    const host = fixture.nativeElement as HTMLElement;
+    return { fixture, host, component: fixture.componentInstance, mcpToolsService };
 }
 
-describe('McpToolDialogComponent secrets gating', () => {
-    it('keeps the stored auth secret on update when the user lacks secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(false), existingTool);
-        component.form.controls['auth_secret_id'].setValue(9);
+function authSelect(host: HTMLElement): HTMLElement {
+    return host.querySelector<HTMLElement>('app-select[formcontrolname="auth_secret_id"]')!;
+}
 
-        component.onSave();
+function footerButtons(host: HTMLElement): string[] {
+    return Array.from(host.querySelectorAll('.mcp-tool-dialog__footer app-button'), (button) =>
+        (button.textContent ?? '').trim()
+    );
+}
 
-        expect(component.canUseSecrets()).toBe(false);
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 7 }));
-    });
-
-    it('sends no auth secret on create when the user lacks secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(false));
-        component.form.patchValue({
-            name: 'Search',
-            transport: 'https://mcp.example.com/sse',
-            tool_name: 'search',
-            auth_secret_id: 9,
-        });
-
-        component.onSave();
-
-        expect(mcpToolsService.createMcpTool).toHaveBeenCalledWith(expect.objectContaining({ auth_secret_id: null }));
-    });
-
-    it('sends the selected auth secret when the user has secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(true), existingTool);
+describe('McpToolDialogComponent auth secret', () => {
+    // Use is asked per secret, and only the secrets with Use are offered: the role's Secrets:Use decides nothing.
+    it.each<[string, boolean]>([
+        ['with', true],
+        ['without', false],
+    ])('sends the secret the user picked, %s Secrets:Use in the role', (_case, roleCan) => {
+        const { component, mcpToolsService } = create(existingTool, roleCan);
         component.form.controls['auth_secret_id'].setValue(9);
 
         component.onSave();
@@ -91,30 +93,46 @@ describe('McpToolDialogComponent secrets gating', () => {
         expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 9 }));
     });
 
-    it('lets a permitted user clear the auth secret with the "No secret" option', () => {
-        const { component, mcpToolsService } = create(signal(true), existingTool);
-        const noSecret = component.secretItems()[0];
-        component.form.controls['auth_secret_id'].setValue(noSecret.value);
+    it('lets the user clear the auth secret with the "No secret" option', () => {
+        const { component, mcpToolsService } = create(existingTool, false);
+        component.form.controls['auth_secret_id'].setValue(null);
 
         component.onSave();
 
-        expect(noSecret).toEqual({ name: 'No secret', value: null });
         expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(
             5,
             expect.objectContaining({ auth_secret_id: null })
         );
     });
 
-    it('follows the secrets Use permission when it is granted after opening', () => {
-        const canUseSecrets = signal(false);
-        const { component, mcpToolsService } = create(canUseSecrets, existingTool);
-        component.form.controls['auth_secret_id'].setValue(9);
-        expect(component.canUseSecrets()).toBe(false);
+    it('shows a hidden auth secret by name, locked, with no picker: the backend refuses to replace it', () => {
+        const { host } = create(toolWithHiddenSecret, true);
 
-        canUseSecrets.set(true);
+        expect(authSelect(host).querySelector('.selector__readonly-value')?.textContent?.trim()).toBe('Vendor key');
+        expect(authSelect(host).querySelector('app-hidden-item-lock')).not.toBeNull();
+        expect(authSelect(host).querySelector('.selector__btn')).toBeNull();
+    });
+
+    it('keeps a hidden auth secret on save by sending null back', () => {
+        const { component, mcpToolsService } = create(toolWithHiddenSecret, true);
+
         component.onSave();
 
-        expect(component.canUseSecrets()).toBe(true);
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 9 }));
+        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(
+            5,
+            expect.objectContaining({ auth_secret_id: null })
+        );
+    });
+});
+
+describe('McpToolDialogComponent Update button', () => {
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['the tool allows Edit, the role does not', [ActionCode.Read, ActionCode.Update], false, true],
+        ['the tool allows only View, the role allows everything', [ActionCode.Read], true, false],
+        ['the tool came without its actions: the role decides', undefined, true, true],
+    ])('follows the tool when %s', (_case, entityActions, roleCan, shown) => {
+        const { host } = create({ ...existingTool, entity_actions_allowed: entityActions }, roleCan);
+
+        expect(footerButtons(host).includes('Update')).toBe(shown);
     });
 });

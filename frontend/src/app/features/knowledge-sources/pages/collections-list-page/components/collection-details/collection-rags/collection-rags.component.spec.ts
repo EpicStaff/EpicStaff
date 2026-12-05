@@ -1,6 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
+import { ActionCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
@@ -75,7 +76,11 @@ function collectionWith(
     };
 }
 
-function render(configurations: (CollectionDetailsNaiveRag | CollectionDetailsGraphRag)[]) {
+/** The role allows nothing; `entityActions` are the user's own actions on the collection. */
+function render(
+    configurations: (CollectionDetailsNaiveRag | CollectionDetailsGraphRag)[],
+    entityActions?: ActionCode[]
+) {
     const openDialog = vi.fn(() => ({ closed: of(undefined) }));
     TestBed.configureTestingModule({
         providers: [
@@ -90,7 +95,10 @@ function render(configurations: (CollectionDetailsNaiveRag | CollectionDetailsGr
         ],
     });
     const fixture = TestBed.createComponent(CollectionRagsComponent);
-    fixture.componentRef.setInput('collection', collectionWith(configurations));
+    fixture.componentRef.setInput('collection', {
+        ...collectionWith(configurations),
+        entity_actions_allowed: entityActions,
+    });
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     const rows = Array.from(host.querySelectorAll<HTMLElement>('li.item'));
@@ -163,5 +171,17 @@ describe('CollectionRagsComponent usage details', () => {
 
         click(rows[0]);
         expect(openDialog).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('CollectionRagsComponent Delete', () => {
+    // Deleting a RAG edits its collection (backend: Edit on it); the role's Delete decides nothing.
+    it.each<[string, ActionCode[], boolean]>([
+        ['with Edit on the collection', [ActionCode.Read, ActionCode.Update], true],
+        ['with only View and Delete on the collection', [ActionCode.Read, ActionCode.Delete], false],
+    ])('offers deleting a RAG only %s', (_case, entityActions, offered) => {
+        const { host } = render([naiveRag({})], entityActions);
+
+        expect(host.querySelector('[aria-label="Delete Naive RAG"]') !== null).toBe(offered);
     });
 });

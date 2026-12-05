@@ -57,9 +57,8 @@
                         size="1.1rem"
                     ></app-svg-icon>
                 </button>
-                @if (!isBuiltIn()) {
+                @if (!isBuiltIn() && canSaveTool()) {
                     <button
-                        *appHasPermission="[ResourceCode.Tools, isEditMode() ? ActionCode.Update : ActionCode.Create]"
                         class="header-icon-btn header-icon-btn--confirm"
                         type="button"
                         [disabled]="isSaving()"
@@ -149,7 +148,7 @@
                     <div class="form-section">
                         <app-node-secrets-field
                             [value]="selectedSecretIds()"
-                            [readonly]="!canEditSecrets()"
+                            [readonly]="!canSaveTool()"
                             [names]="secretNames()"
                             [tooltipText]="secretsTooltip()"
                             (valueChange)="onSecretsChange($event)"

@@ -44,12 +44,13 @@ import {
 
 import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
+import { hiddenSecretOf } from '../../utils/hidden-secret.util';
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
 import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
 import { RadioButtonComponent } from '../radio-button/radio-button.component';
-import { SelectComponent, SelectItem } from '../select/select.component';
+import { HiddenSelectValue, SelectComponent, SelectItem } from '../select/select.component';
 import { StringListComponent } from '../string-list/string-list.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
@@ -197,6 +198,12 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private readonly ngrokTokenSecretIdValue = signal<number | null>(null);
     /** The ngrok token of the written-in trigger, as loaded (`null` when it has none). */
     private readonly existingNgrokTokenSecretId = signal<number | null>(null);
+    /**
+     * The saved ngrok token and auth secret the user can't see, by name. Each is shown locked: the backend keeps it
+     * while null is sent back and refuses to replace it.
+     */
+    protected readonly hiddenNgrokToken = signal<HiddenSelectValue | null>(null);
+    protected readonly hiddenAuthSecret = signal<HiddenSelectValue | null>(null);
     triggers = signal<WebhookTriggerModel[]>([]);
     private triggersLoaded = signal(false);
     selectedExistingId = signal<number | null>(null);
@@ -475,7 +482,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         // A direct trigger has no settings of its own: only ngrok has required fields.
         if (pt === 'ngrok') {
             ngrokName.setValidators([Validators.required]);
-            ngrokToken.setValidators([Validators.required]);
+            ngrokToken.setValidators(this.hiddenNgrokToken() ? [] : [Validators.required]);
         } else {
             ngrokName.clearValidators();
             ngrokToken.clearValidators();
@@ -700,6 +707,17 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             this.authSecretIdValue.set(existingSecretId);
             this.ngrokTokenSecretIdValue.set(value.ngrok_config?.auth_token_secret_id ?? null);
             this.existingNgrokTokenSecretId.set(value.ngrok_config?.auth_token_secret_id ?? null);
+            this.hiddenNgrokToken.set(
+                hiddenSecretOf(
+                    value.ngrok_config?.auth_token_secret_id,
+                    value.ngrok_config?.reference_names?.auth_token_secret_id
+                )
+            );
+            this.hiddenAuthSecret.set(
+                existingKind === 'webhook' || existingKind === 'telegram'
+                    ? hiddenSecretOf(existingAuth?.secret_id, value.reference_names?.auth_secret_id)
+                    : null
+            );
             this.applyProviderValidators(value.provider_type ?? null);
             return;
         }
@@ -727,6 +745,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.authSecretIdValue.set(null);
         this.ngrokTokenSecretIdValue.set(null);
         this.existingNgrokTokenSecretId.set(null);
+        this.hiddenNgrokToken.set(null);
+        this.hiddenAuthSecret.set(null);
         this.applyProviderValidators(null);
     }
 
@@ -777,7 +797,9 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             if (!provider) return { providerRequired: true };
             if (provider === 'ngrok') {
                 if (!(this.form.value.ngrok_name ?? '').trim()) return { ngrokNameRequired: true };
-                if (this.form.value.ngrok_auth_token_secret_id == null) return { ngrokAuthTokenRequired: true };
+                if (this.form.value.ngrok_auth_token_secret_id == null && !this.hiddenNgrokToken()) {
+                    return { ngrokAuthTokenRequired: true };
+                }
             }
             // An existing kind is pre-filled and locked, so an empty auth_kind means the trigger has no auth yet.
             if (this.showAuth() && !this.form.value.auth_kind) {
