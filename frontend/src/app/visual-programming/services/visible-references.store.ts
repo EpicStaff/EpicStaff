@@ -12,11 +12,12 @@ type VisibleReferenceKind = 'agent' | 'flow' | 'collection';
 /**
  * The agents, flows and knowledge collections the user can see, by id. A node referencing an item outside them
  * references one the user can't see: a new node (a paste, a move into another flow) can't be given it.
- * The canvas loads them, as it loads the secrets. A kind not loaded (yet, or after a failed load) judges nothing
- * hidden: the backend still refuses such a reference on save. Cleared on logout (`APP_STORAGE`).
+ * The flow page loads them with every load of the flow (open, refresh, reload after another user's save), so they
+ * are as fresh as the names the nodes carry. A kind not loaded (yet, or after a failed load) judges nothing hidden:
+ * the backend still refuses such a reference on save. Cleared on logout (`APP_STORAGE`).
  */
-// ponytail: loaded once per canvas; an item made visible meanwhile in another tab counts as hidden until the next
-// canvas opens. Reload at the gesture if that matters.
+// ponytail: an item made visible since the last load of the flow (shared in another tab) counts as hidden until the
+// next load. Reload at the gesture if that matters.
 @Injectable({ providedIn: 'root' })
 export class VisibleReferencesStore implements StorageService {
     // Resolved on load only: everything that asks `isHidden` (the read-only service, so every node panel) would

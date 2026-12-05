@@ -120,7 +120,6 @@ import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
-import { VisibleReferencesStore } from '../services/visible-references.store';
 import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
@@ -426,7 +425,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
     private readonly secretsStorage = inject(SecretsStorageService);
-    private readonly visibleReferences = inject(VisibleReferencesStore);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
     private readonly dialog = inject(Dialog);
@@ -789,8 +787,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             .getSecrets()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({ error: () => undefined });
-        // Pasting or moving a node needs to know which of the items it references the user can't see.
-        if (!this.flowReadOnly.isPreview) this.visibleReferences.load();
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);

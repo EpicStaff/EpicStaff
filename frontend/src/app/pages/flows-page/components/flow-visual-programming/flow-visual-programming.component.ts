@@ -144,6 +144,7 @@ import { SavedFlowStateService } from '../../../../visual-programming/services/s
 import { ScheduleTriggerRuntimeService } from '../../../../visual-programming/services/schedule-trigger-runtime.service';
 import { SidePanelService } from '../../../../visual-programming/services/side-panel.service';
 import { UndoRedoService } from '../../../../visual-programming/services/undo-redo.service';
+import { VisibleReferencesStore } from '../../../../visual-programming/services/visible-references.store';
 import { toStoredCdtExplanations } from '../../../../visual-programming/utils/cdt-explanations';
 import { extractToSubflow } from '../../../../visual-programming/utils/extract/extract-to-subflow';
 import {
@@ -312,6 +313,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         () => new Map(this.flowService.nodes().map((node) => [node.id, NODE_COLORS[node.type]]))
     );
     private readonly flowReadOnly = inject(FlowReadOnlyService);
+    private readonly visibleReferences = inject(VisibleReferencesStore);
     private readonly keymap = inject(KeymapService);
     private readonly nodeAuthorshipStore = inject(NodeAuthorshipStore);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
@@ -1937,6 +1939,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         this.setGraphState(graph);
         this.availableFlowLights.set(flows);
         this.flowService.setNodeNumberFloor(graph.node_number_seq);
+        // The graph names the items its nodes reference; the lists of those the user can see must be as fresh, or an
+        // item made since the last load (a subflow, an agent) reads as hidden. Every load of the flow comes here.
+        this.visibleReferences.load();
         const normalizedFlow = this.loadedFlowState();
         this.flowService.setFlow(normalizedFlow);
         // The saved baseline captures the as-persisted snapshot used for dirty-tracking.

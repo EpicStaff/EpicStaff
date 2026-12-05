@@ -1999,10 +1999,11 @@ describe('FlowGraphComponent', () => {
                     // Made in this session (an agent created after the canvas opened): no name, never hidden.
                     agentNode('agent-new', 10, { x: 800, y: 0 }),
                 ]);
-                // The agents the canvas loaded: agents 9 and 10 are not among them.
-                vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(
-                    (kind, id) => kind === 'agent' && (id === 9 || id === 10)
-                );
+                // The agents the flow page loaded: agents 9 and 10 are not among them.
+                TestBed.inject(VisibleReferencesStore).load();
+                TestBed.inject(HttpTestingController)
+                    .expectOne((request) => request.url.endsWith('/agent-definitions/'))
+                    .flush({ count: 1, next: null, previous: null, results: [{ id: 2, name: 'Researcher' }] });
 
                 const pasted = await copyAndPaste(['agent-visible', 'agent-hidden', 'agent-new']);
 
@@ -2268,12 +2269,6 @@ describe('FlowGraphComponent', () => {
                 });
                 // The import selects the new nodes and fits the canvas once they are on it.
                 await new Promise((resolve) => setTimeout(resolve, 0));
-                // The lists of referenceable items the canvas loads on open are not under test here.
-                http.match((request) =>
-                    ['/agent-definitions/', '/graph-light/', '/source-collections/'].some((path) =>
-                        request.url.includes(path)
-                    )
-                );
                 http.verify();
                 return before;
             }

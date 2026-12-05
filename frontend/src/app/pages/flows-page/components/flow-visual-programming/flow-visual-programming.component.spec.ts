@@ -80,7 +80,6 @@ import { NodeSaveErrorsStore } from '../../../../visual-programming/services/nod
 import { ScheduleTriggerRuntimeService } from '../../../../visual-programming/services/schedule-trigger-runtime.service';
 import { SidePanelService } from '../../../../visual-programming/services/side-panel.service';
 import { UndoRedoService } from '../../../../visual-programming/services/undo-redo.service';
-import { VisibleReferencesStore } from '../../../../visual-programming/services/visible-references.store';
 import { mapClassificationDecisionTableNodeToModel } from '../../../../visual-programming/utils/load/nodes/classification-decision-table-node.mapper';
 import { mapGraphNoteToModel } from '../../../../visual-programming/utils/load/nodes/graph-note.mapper';
 import { mapWebhookTriggerNodeToModel } from '../../../../visual-programming/utils/load/nodes/webhook-trigger-node.mapper';
@@ -372,7 +371,10 @@ describe('FlowVisualProgrammingComponent', () => {
                     },
                 },
                 { provide: LlmConfigStorageService, useValue: { getAllConfigs: () => of([]) } },
-                { provide: AgentDefinitionsApiService, useValue: { refreshDefinitions: () => of([]) } },
+                {
+                    provide: AgentDefinitionsApiService,
+                    useValue: { refreshDefinitions: () => of([]), getAgentDefinitions: () => of([]) },
+                },
                 { provide: UnsavedChangesRegistry, useValue: { register: vi.fn(), unregister: vi.fn() } },
                 {
                     provide: GraphCollaborationWsService,
@@ -1855,6 +1857,33 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(undoRedo.canUndo()).toBe(false);
         });
 
+        it('reads the lists of visible items again with the reload: a flow made since the open is no longer hidden', () => {
+            // The node names its subflow, as every loaded node does; flow 40 was made after the editor opened.
+            const withNewSubflow = (saveVersion: number): GraphDto =>
+                graphDto({
+                    save_version: saveVersion,
+                    subgraph_node_list: [
+                        {
+                            ...liveGraph.subgraph_node_list![0],
+                            subgraph: 40,
+                            reference_names: { subgraph: 'New flow' },
+                        },
+                    ],
+                });
+            const subflowNode = (): NodeModel => flowService.nodes().find((node) => node.type === NodeType.SUBGRAPH)!;
+            const readOnly = TestBed.inject(FlowReadOnlyService);
+            flowsApi['getGraphById'].mockReturnValue(of(withNewSubflow(1)));
+            component.refreshCurrentFlow();
+            fixture.detectChanges();
+            expect(readOnly.holdsHiddenReference(subflowNode())).toBe(true);
+
+            flowsApi['getGraphsLight'].mockReturnValue(of([{ id: 40, name: 'New flow' }]));
+            flowsApi['getGraphById'].mockReturnValue(of(withNewSubflow(2)));
+            remoteSave();
+
+            expect(readOnly.holdsHiddenReference(subflowNode())).toBe(false);
+        });
+
         it('keeps the old save_version while the flow has unsaved edits, so the next save is rejected', () => {
             makeLiveFlowDirty();
 
@@ -2928,10 +2957,7 @@ describe('FlowVisualProgrammingComponent', () => {
                         },
                     ],
                 });
-                // The agents the canvas loaded: agent 9 is not among them.
-                vi.spyOn(TestBed.inject(VisibleReferencesStore), 'isHidden').mockImplementation(
-                    (kind, id) => kind === 'agent' && id === 9
-                );
+                // The page loaded the agents the user can see with the parent flow: none, so not agent 9.
                 const flowBefore = flowService.getFlowState();
 
                 unpack(subflowWithHiddenAgent);
