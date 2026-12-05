@@ -194,21 +194,52 @@ describe('FlowHeaderComponent Run and Get cURL buttons', () => {
         expect(host.querySelector('.save-split-btn')).not.toBeNull();
     });
 
+    // The role's Export and Update reach only a flow without its own actions; the Export / Import menu needs either.
     it.each([
-        ['the flow allows Run though the role does not', [ActionCode.Read], [ActionCode.Read, ActionCode.Use], true],
-        ['the flow refuses Run though the role allows it', [ActionCode.Read, ActionCode.Use], [ActionCode.Read], false],
-        ['a flow without its own actions, the role allowing Run', [ActionCode.Read, ActionCode.Use], undefined, true],
-        ['a flow without its own actions, the role refusing Run', [ActionCode.Read], undefined, false],
-    ])('with %s, Run, Get cURL and their keys follow that one flow', (_case, roleActions, flowActions, canRun) => {
-        const graph = { id: 7, name: 'Flow X', entity_actions_allowed: flowActions } as GraphDto;
-        const host = render(roleActions, graph);
-        TestBed.inject(FlowReadOnlyService).bindOpenFlow(signal(graph));
+        [
+            'the flow allows Run though the role does not',
+            [ActionCode.Read],
+            [ActionCode.Read, ActionCode.Use],
+            true,
+            false,
+        ],
+        [
+            'the flow refuses Run, Export and Edit though the role allows them',
+            [ActionCode.Read, ActionCode.Use, ActionCode.Export, ActionCode.Update],
+            [ActionCode.Read],
+            false,
+            false,
+        ],
+        [
+            'the flow allows Export though the role does not',
+            [ActionCode.Read, ActionCode.Use],
+            [ActionCode.Read, ActionCode.Use, ActionCode.Export],
+            true,
+            true,
+        ],
+        [
+            'a flow without its own actions, the role allowing Run',
+            [ActionCode.Read, ActionCode.Use],
+            undefined,
+            true,
+            false,
+        ],
+        ['a flow without its own actions, the role refusing Run', [ActionCode.Read], undefined, false, false],
+    ])(
+        'with %s, Run, Get cURL, Export / Import and their keys follow that one flow',
+        (_case, roleActions, flowActions, canRun, canExportImport) => {
+            const graph = { id: 7, name: 'Flow X', entity_actions_allowed: flowActions } as GraphDto;
+            const host = render(roleActions, graph);
+            TestBed.inject(FlowReadOnlyService).bindOpenFlow(signal(graph));
 
-        expect(host.querySelector('.run-button') !== null).toBe(canRun);
-        expect(host.querySelector('.get-curl-button') !== null).toBe(canRun);
-        const unavailable = TestBed.inject(KeymapService).unavailableActionIds();
-        expect(
-            ['flow.run', 'flow.curl', 'flow.stop-session'].map((id) => unavailable.has(id as EditorActionId))
-        ).toEqual([!canRun, !canRun, !canRun]);
-    });
+            expect(host.querySelector('.run-button') !== null).toBe(canRun);
+            expect(host.querySelector('.get-curl-button') !== null).toBe(canRun);
+            const unavailable = TestBed.inject(KeymapService).unavailableActionIds();
+            expect(
+                ['flow.run', 'flow.curl', 'flow.stop-session', 'flow.export-import'].map((id) =>
+                    unavailable.has(id as EditorActionId)
+                )
+            ).toEqual([!canRun, !canRun, !canRun, !canExportImport]);
+        }
+    );
 });

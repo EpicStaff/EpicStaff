@@ -5,7 +5,6 @@ import { CustomShortcutEntry, ShortcutParams, ShortcutSettings } from '@shared/m
 import { catchError, concatMap, EMPTY, finalize, fromEvent, Subject } from 'rxjs';
 
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
-import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
 import { EDITOR_ACTIONS, EditorAction, EditorActionId } from '../core/keymap/editor-actions';
@@ -90,7 +89,6 @@ export class KeymapService {
     private readonly ngZone = inject(NgZone);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dialog = inject(Dialog);
-    private readonly permissions = inject(PermissionsService);
     private readonly flowReadOnly = inject(FlowReadOnlyService);
 
     private readonly pendingSaves = signal(0);
@@ -147,9 +145,8 @@ export class KeymapService {
             new Set(
                 EDITOR_ACTIONS.filter(
                     (action: EditorAction) =>
-                        (action.requires !== undefined && !this.permissions.meets(action.requires)) ||
-                        (action.requiresOnOpenFlow !== undefined &&
-                            !this.flowReadOnly.canOnOpenFlow(action.requiresOnOpenFlow))
+                        action.requiresOnOpenFlow !== undefined &&
+                        !action.requiresOnOpenFlow.some((flowAction) => this.flowReadOnly.canOnOpenFlow(flowAction))
                 ).map((action) => action.id)
             )
     );

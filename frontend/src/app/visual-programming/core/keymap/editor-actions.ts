@@ -1,7 +1,5 @@
 import { ActionCode, NodeType } from '@shared/models';
 
-import { PermissionRequirement } from '../../../services/auth/permissions.service';
-import { FLOW_ACTION_PERMISSIONS } from '../constants/flow-action-permissions';
 import { MenuNodeType, NODE_MENU_LABELS } from '../constants/node-menu-groups';
 import { KeyChord } from './key-chord.util';
 
@@ -33,10 +31,11 @@ export interface EditorAction<Id extends string = EditorActionId> {
     /** Moves the selected nodes; `fast` is the long step. */
     readonly moveSelection?: CanvasPan;
     readonly listed?: false;
-    /** The permission its button needs; without it the action is left out of the shortcuts list and picker. */
-    readonly requires?: PermissionRequirement;
-    /** The action its button needs on the open flow (`FlowReadOnlyService.canOnOpenFlow`); left out the same way. */
-    readonly requiresOnOpenFlow?: ActionCode;
+    /**
+     * The actions on the open flow its button needs, any one of them (`FlowReadOnlyService.canOnOpenFlow`); without
+     * them the action is left out of the shortcuts list and picker, and the page refuses its key.
+     */
+    readonly requiresOnOpenFlow?: readonly ActionCode[];
 }
 
 function panAction<const Id extends `navigating.pan-${string}`>(id: Id, chord: KeyChord, pan: CanvasPan) {
@@ -67,7 +66,7 @@ function flowAction<const Id extends `flow.${string}`>(
     id: Id,
     label: string,
     chord: KeyChord,
-    access?: { readonly requires?: PermissionRequirement; readonly requiresOnOpenFlow?: ActionCode }
+    requiresOnOpenFlow?: readonly ActionCode[]
 ) {
     return {
         id,
@@ -75,7 +74,7 @@ function flowAction<const Id extends `flow.${string}`>(
         section: 'Flow actions',
         defaultChords: [chord],
         customizable: true,
-        ...access,
+        ...(requiresOnOpenFlow ? { requiresOnOpenFlow } : {}),
     } as const satisfies EditorAction<Id>;
 }
 
@@ -91,15 +90,14 @@ function nodeAction<const Id extends `node.${string}`>(id: Id, nodeType: MenuNod
 }
 
 export const EDITOR_ACTIONS = [
-    flowAction('flow.run', 'Run', 'Mod+Enter', { requiresOnOpenFlow: ActionCode.Use }),
-    flowAction('flow.stop-session', 'Stop session', 'Mod+Shift+Enter', { requiresOnOpenFlow: ActionCode.Use }),
+    flowAction('flow.run', 'Run', 'Mod+Enter', [ActionCode.Use]),
+    flowAction('flow.stop-session', 'Stop session', 'Mod+Shift+Enter', [ActionCode.Use]),
     flowAction('flow.sessions', 'Sessions', 'Alt+KeyS'),
     flowAction('flow.chat', 'Open / close chat', 'Alt+KeyC'),
-    flowAction('flow.curl', 'Get cURL', 'Alt+KeyK', { requiresOnOpenFlow: ActionCode.Use }),
+    flowAction('flow.curl', 'Get cURL', 'Alt+KeyK', [ActionCode.Use]),
     flowAction('flow.auto-arrange', 'Auto arrange', 'Alt+KeyL'),
-    flowAction('flow.export-import', 'Export / Import menu', 'Alt+KeyX', {
-        requires: FLOW_ACTION_PERMISSIONS.exportImport,
-    }),
+    // Export reads this flow (Export on it); Import brings nodes into it (Edit on it).
+    flowAction('flow.export-import', 'Export / Import menu', 'Alt+KeyX', [ActionCode.Export, ActionCode.Update]),
     flowAction('flow.extract-subflow', 'Extract to Subflow', 'Alt+KeyG'),
     flowAction('flow.settings', 'Flow settings', 'Alt+Comma'),
     flowAction('flow.domain', 'Domain', 'Alt+KeyM'),
