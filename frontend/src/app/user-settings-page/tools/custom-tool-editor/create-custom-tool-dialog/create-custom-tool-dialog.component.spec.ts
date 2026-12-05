@@ -1,5 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA, EnvironmentProviders, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, JsonEditorComponent } from '@shared/components';
@@ -13,9 +14,12 @@ import {
 import { ExecutionTimeoutLimitsApiService, SecretsStorageService } from '@shared/services';
 import { of, Subject, throwError } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { ToolsEventsService } from '../../../../features/tools/services/tools-events.service';
+import { CurrentUserRefreshService } from '../../../../services/auth/current-user-refresh.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import {
     executionTimeoutLimitsResponse,
@@ -91,14 +95,21 @@ function openDialog(
     selectedTool: GetPythonCodeToolRequest | null,
     limitsProviders: (Provider | EnvironmentProviders)[] = [provideLoadedExecutionTimeoutLimits()],
     canUseSecrets = true,
-    codeEditLockedReason: string | null = null
+    // a Subject stands for a detail that has not answered yet
+    codeEditLockedReason: string | null | Subject<GetPythonCodeToolRequest> = null,
+    // added last, so they replace the fakes above (e.g. the real CustomToolsService)
+    extraProviders: (Provider | EnvironmentProviders)[] = []
 ): OpenedDialog {
     const customTools: CustomToolsFake = {
         getPythonCodeTools: vi.fn().mockReturnValue(of([])),
         // The detail is the only response that says why the code is locked.
         getPythonCodeToolById: vi
             .fn()
-            .mockReturnValue(of({ ...STORED_TOOL, ...selectedTool, code_edit_locked_reason: codeEditLockedReason })),
+            .mockReturnValue(
+                codeEditLockedReason instanceof Subject
+                    ? codeEditLockedReason
+                    : of({ ...STORED_TOOL, ...selectedTool, code_edit_locked_reason: codeEditLockedReason })
+            ),
         createPythonCodeToolV2: vi.fn().mockReturnValue(of(STORED_TOOL)),
         updatePythonCodeToolV2: vi.fn().mockReturnValue(of(STORED_TOOL)),
         copyPythonCodeTool: vi.fn().mockReturnValue(of({ ...STORED_TOOL, id: 8, name: 'Fetch orders (copy)' })),
@@ -134,6 +145,7 @@ function openDialog(
                     canAny: () => true,
                 },
             },
+            ...extraProviders,
         ],
     });
     // The editors run Monaco, which does not run in jsdom; none of them plays a part here.
@@ -451,6 +463,38 @@ describe('CreateCustomToolDialogComponent save errors', () => {
         expect(bannerText(fixture)).toBe('');
     });
 
+    it('tells a refusal for file access the user lacks once, through the app 403 handling', () => {
+        const message = "Can't edit 'Fetch orders': it runs with file access you don't have";
+        const { fixture, toast } = openDialog(STORED_TOOL, undefined, true, null, [
+            // the real service and the app's 403 handling, so a refusal is told once, whoever tells it
+            { provide: CustomToolsService, useClass: CustomToolsService },
+            provideHttpClient(withInterceptors([forbiddenInterceptor])),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            { provide: CurrentUserRefreshService, useValue: { handleForbidden: vi.fn() } },
+        ]);
+        fixture.componentInstance.form.controls.useStorage.setValue(true);
+
+        save(fixture);
+        TestBed.inject(HttpTestingController)
+            .expectOne({ method: 'PUT', url: '/api/python-code-tool/7/' })
+            .flush(
+                {
+                    status_code: 403,
+                    code: 'entity_permission_denied',
+                    message,
+                    denied_entities: [{ entity_type: 'file', id: 3, name: 'report.csv', action: 'delete' }],
+                    hidden_denied_count: 0,
+                },
+                { status: 403, statusText: '' }
+            );
+        fixture.detectChanges();
+
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(`${message} Not allowed: File "report.csv".`);
+        expect(bannerText(fixture)).toBe('');
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+
     it('reports a server error in a toast, not in the banner', () => {
         const { fixture, customTools, toast } = openDialog(STORED_TOOL);
         customTools.updatePythonCodeToolV2.mockReturnValueOnce(
@@ -684,24 +728,30 @@ describe('CreateCustomToolDialogComponent code locked by file access', () => {
         expect(venvIsReadOnly(fixture)).toBe(false);
     });
 
-    it('sends the stored code, entrypoint, venv and arguments when a locked tool is saved', () => {
-        const { fixture, customTools } = openDialog(STORAGE_TOOL, undefined, true, REASON);
-        const form = fixture.componentInstance.form;
-        // A value written before the lock arrived must not reach the backend as a change.
-        form.controls.pythonCode.setValue('def main():\n    return 2\n');
-        form.controls.venvId.setValue(null);
-        form.controls.name.setValue('Fetch all orders');
+    it('keeps the code and venv read-only while the detail is loading, and unlocks if it fails', () => {
+        const detail = new Subject<GetPythonCodeToolRequest>();
+        const { fixture } = openDialog(STORAGE_TOOL, undefined, true, detail);
+        fixture.componentInstance.togglePythonSection();
+        fixture.detectChanges();
 
-        fixture.componentInstance.submit();
+        expect(codeEditorIsReadOnly(fixture)).toBe(true);
+        expect(venvIsReadOnly(fixture)).toBe(true);
+        expect(hints(fixture)).toEqual([]);
 
-        const payload = customTools.updatePythonCodeToolV2.mock.calls.at(-1)![1] as CreatePythonCodeToolPayload;
-        expect(payload.name).toBe('Fetch all orders');
-        expect(payload.python_code).toMatchObject({
-            code: 'def main():\n    return 1\n',
-            entrypoint: 'run',
-            venv_id: 3,
-            global_kwargs: { region: 'eu' },
-        });
+        detail.error(new HttpErrorResponse({ status: 500 }));
+        fixture.detectChanges();
+
+        expect(codeEditorIsReadOnly(fixture)).toBe(false);
+        expect(venvIsReadOnly(fixture)).toBe(false);
+    });
+
+    it('asks for no detail and locks nothing for a tool that does not use storage', () => {
+        const { fixture, customTools } = openDialog({ ...STORAGE_TOOL, use_storage: false }, undefined, true, REASON);
+        fixture.componentInstance.togglePythonSection();
+        fixture.detectChanges();
+
+        expect(customTools.getPythonCodeToolById).not.toHaveBeenCalled();
+        expect(codeEditorIsReadOnly(fixture)).toBe(false);
     });
 
     it('asks once for a 409 whose broken connections are all in places the user cannot see', () => {

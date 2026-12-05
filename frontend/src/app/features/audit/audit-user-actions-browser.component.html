@@ -136,9 +136,8 @@
                                                     type="button"
                                                     class="audit-details-toggle"
                                                     [attr.aria-expanded]="isExpanded"
-                                                    [attr.aria-controls]="row.detailsId"
+                                                    [attr.aria-controls]="isExpanded ? row.detailsId : null"
                                                     [attr.aria-label]="isExpanded ? 'Hide details' : 'Show details'"
-                                                    [matTooltip]="isExpanded ? 'Hide details' : 'Show details'"
                                                     (click)="toggleDetails(row.event.id)"
                                                 >
                                                     <app-svg-icon

@@ -62,6 +62,7 @@ import type { editor as MonacoEditor } from 'monaco-editor';
 import { EMPTY, Observable, of, timer } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { ToolsEventsService } from '../../../../features/tools/services/tools-events.service';
@@ -277,9 +278,11 @@ export class CreateCustomToolDialogComponent {
      * venv and global kwargs), or null when they may. Only the tool's detail says it, so it is loaded on edit.
      */
     protected readonly codeEditLockedReason = signal<string | null>(null);
+    /** Only a tool that uses storage can be locked; until its detail answers, it is treated as locked. */
+    private readonly isCodeEditLockLoading = signal(this.mayBeCodeEditLocked());
     /** The file access lock covers the code and its venv, not the variables: those change nothing the code runs. */
     protected readonly isCodeAndVenvReadOnly = computed(
-        () => this.isCodeReadOnly() || this.codeEditLockedReason() !== null
+        () => this.isCodeReadOnly() || this.isCodeEditLockLoading() || this.codeEditLockedReason() !== null
     );
     protected readonly copyBlockedReason = computed(() =>
         this.isSecretCodeLocked() ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null
@@ -778,14 +781,25 @@ export class CreateCustomToolDialogComponent {
             });
     }
 
-    /** A built-in tool is read-only as a whole, and a new one runs nothing yet: only an edited tool can be locked. */
+    /**
+     * A built-in tool is read-only as a whole, a new one runs nothing yet, and the backend never locks a tool that
+     * does not use storage: only an edited tool that uses storage can be locked.
+     */
+    private mayBeCodeEditLocked(): boolean {
+        const tool = this.selectedTool();
+        return tool !== null && !tool.built_in && tool.use_storage === true;
+    }
+
     private loadCodeEditLock(): void {
         const tool = this.selectedTool();
-        if (!tool || tool.built_in) return;
+        if (!tool || !this.mayBeCodeEditLocked()) return;
         this.customToolsService
             .getPythonCodeToolById(tool.id)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            // Unknown when the detail cannot be loaded: the backend still refuses a change it does not allow.
+            .pipe(
+                finalize(() => this.isCodeEditLockLoading.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            // Unlocked when the detail cannot be loaded: the backend still refuses a change it does not allow.
             .subscribe({
                 next: (detail) => this.codeEditLockedReason.set(detail.code_edit_locked_reason ?? null),
                 error: () => {},
@@ -839,6 +853,8 @@ export class CreateCustomToolDialogComponent {
      * the server's words; anything else keeps the generic toast.
      */
     private showSaveError(err: HttpErrorResponse, fallback: string): void {
+        // A refusal the app's 403 handling has told already (e.g. file access the user lacks) is not told twice.
+        if (wasHandledByForbiddenInterceptor(err)) return;
         if (isClientError(err)) {
             this.errorMessage.set(extractHttpErrorMessage(err, fallback));
             return;
@@ -907,14 +923,8 @@ export class CreateCustomToolDialogComponent {
 
     private buildPayload(): CreatePythonCodeToolPayload {
         const source = this.selectedTool();
-        const stored = source?.python_code;
-        // A locked tool sends its code and venv back as stored, also an edit made before the lock was known.
-        const lockedFields =
-            this.codeEditLockedReason() !== null && stored
-                ? { pythonCode: stored.code, venvId: stored.venv_id ?? null }
-                : {};
         return toCreatePayload(
-            { ...this.form.getRawValue(), ...lockedFields, executionTimeout: this.executionTimeoutSeconds() },
+            { ...this.form.getRawValue(), executionTimeout: this.executionTimeoutSeconds() },
             this.selectedSecretIds(),
             { entrypoint: source?.python_code?.entrypoint, globalKwargs: source?.python_code?.global_kwargs }
         );

@@ -606,6 +606,7 @@ describe('AuditUserActionsBrowserComponent', () => {
             await render(fixture);
             const [toggle] = detailsToggles(root);
             expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(toggle.hasAttribute('aria-controls')).toBe(false);
             expect(root.querySelectorAll('.audit-details li')).toHaveLength(0);
 
             toggle.click();
