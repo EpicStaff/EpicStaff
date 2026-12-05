@@ -106,6 +106,8 @@ export interface DeniedEntitiesErrorBody {
     denied_entities: DeniedEntity[];
     /** Refused items the caller cannot see: counted, never named. */
     hidden_denied_count: number;
+    /** Refused items the caller can see but `denied_entities` does not name (it names at most 20). Absent = 0. */
+    more_denied_count?: number;
 }
 
 /** An action a machine (a surface, a flow node) may take on a file or folder, as the file access lists name it. */

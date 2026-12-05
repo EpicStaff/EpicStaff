@@ -650,13 +650,13 @@ export class CreateRoleDialogComponent implements OnInit {
                 Array.from(byResource, ([resourceCode, entities]) => [
                     resourceCode,
                     formatDeniedEntitiesMessage(
-                        { ...body, denied_entities: entities, hidden_denied_count: 0 },
+                        { ...body, denied_entities: entities, hidden_denied_count: 0, more_denied_count: 0 },
                         ESCALATION_FALLBACK
                     ),
                 ])
             )
         );
-        if (denied.length === 0 || (body?.hidden_denied_count ?? 0) > 0) {
+        if (denied.length === 0 || (body?.hidden_denied_count ?? 0) > 0 || (body?.more_denied_count ?? 0) > 0) {
             this.saveRefusal.set(formatDeniedEntitiesMessage({ ...body, denied_entities: [] }, ESCALATION_FALLBACK));
         }
     }

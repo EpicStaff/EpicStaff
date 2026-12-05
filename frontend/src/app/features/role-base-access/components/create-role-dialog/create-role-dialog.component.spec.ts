@@ -793,6 +793,24 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             expect(toast.error).not.toHaveBeenCalled();
         });
 
+        it('shows the refusal above the table when visible items were left unnamed', () => {
+            changeAndSave();
+            expectDryRun().flush(
+                {
+                    status_code: 403,
+                    code: 'permission_escalation_denied',
+                    message: 'You cannot grant permissions you do not have. Not allowed: Flow "Billing" … and 5 more.',
+                    denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export }],
+                    hidden_denied_count: 0,
+                    more_denied_count: 5,
+                },
+                { status: 403, statusText: 'Forbidden' }
+            );
+            settle();
+
+            expect(element.querySelector('.permission-notice--error')?.textContent).toContain('and 5 more');
+        });
+
         it('shows a refused rule on an item under its row, by the item name', () => {
             changeAndSave();
             expectDryRun().flush(

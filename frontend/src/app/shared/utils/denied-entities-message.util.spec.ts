@@ -28,6 +28,31 @@ describe('formatDeniedEntitiesMessage', () => {
                 'You can\'t edit the flow "Billing": your role does not have Edit on it. It also affects 1 item you can\'t see.',
         },
         {
+            case: 'visible items past the list limit are counted, before the hidden ones',
+            body: {
+                message: 'Refused.',
+                denied_entities: Array.from({ length: 20 }, (_, index) => ({
+                    entity_type: 'flow',
+                    id: index + 1,
+                    name: `Flow ${index + 1}`,
+                    action: 'update',
+                })),
+                hidden_denied_count: 2,
+                more_denied_count: 5,
+            },
+            expected: `Refused. Not allowed: ${Array.from({ length: 20 }, (_, index) => `Flow "Flow ${index + 1}"`).join(', ')} … and 5 more, and 2 you can't see.`,
+        },
+        {
+            case: 'a zero more count leaves the text unchanged',
+            body: {
+                message: 'Refused.',
+                denied_entities: [{ entity_type: 'flow', id: 1, name: 'Billing', action: 'update' }],
+                hidden_denied_count: 0,
+                more_denied_count: 0,
+            },
+            expected: 'Refused. Not allowed: Flow "Billing".',
+        },
+        {
             case: 'only hidden items',
             body: { message: 'Refused.', denied_entities: [], hidden_denied_count: 1 },
             expected: "Refused. Not allowed: 1 item you can't see.",
