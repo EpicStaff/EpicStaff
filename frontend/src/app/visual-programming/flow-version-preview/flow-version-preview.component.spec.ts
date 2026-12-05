@@ -429,12 +429,13 @@ describe('FlowVersionPreviewComponent', () => {
     });
 
     it('is read-only inside and never touches the live (root) editor services or node authorship store', async () => {
+        // Read the live service's state before spying on it: reading it afterwards would count as a call.
+        expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(false);
         const rootSpies = [...EDITOR_SERVICES, NodeAuthorshipStore].flatMap((service) =>
             spyOnAllMethods(TestBed.inject(service) as object)
         );
         fixture = TestBed.createComponent(FlowVersionPreviewComponent);
         expect(fixture.debugElement.injector.get(FlowReadOnlyService).isReadOnly()).toBe(true);
-        expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(false);
 
         await render(1);
         await respondWith(1, snapshotFor('Preview python'), [], { '2': { ...NOTHING_RECORDED, created_by: CREATOR } });

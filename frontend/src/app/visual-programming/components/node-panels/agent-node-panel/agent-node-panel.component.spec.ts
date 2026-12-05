@@ -184,6 +184,12 @@ describe('AgentNodePanelComponent with an agent the user cannot see', () => {
         referenceNames: { agent_definition: 'Payroll agent' },
     };
     const VISIBLE_AGENTS: Partial<AgentDefinition>[] = [{ id: 2, name: 'Researcher', default_surfaces: [] }];
+    const RESEARCHER_ITEM = {
+        name: 'Researcher',
+        value: 2,
+        trailingActionIcon: 'arrow-up-right',
+        trailingActionLabel: 'Open agent in new tab',
+    };
 
     beforeEach(() =>
         vi.stubGlobal(
@@ -212,7 +218,7 @@ describe('AgentNodePanelComponent with an agent the user cannot see', () => {
             lock: "You don't have access to this agent",
         });
         expect(fixture.componentInstance.agentItems()).toEqual([
-            { name: 'Researcher', value: 2 },
+            RESEARCHER_ITEM,
             {
                 name: 'Payroll agent',
                 value: 9,
@@ -260,6 +266,6 @@ describe('AgentNodePanelComponent with an agent the user cannot see', () => {
 
         expect(saved.data.agent_definition).toBe(2);
         expect(agentTrigger(fixture)).toEqual({ name: 'Researcher', lock: null });
-        expect(panel.agentItems()).toEqual([{ name: 'Researcher', value: 2 }]);
+        expect(panel.agentItems()).toEqual([RESEARCHER_ITEM]);
     });
 });
