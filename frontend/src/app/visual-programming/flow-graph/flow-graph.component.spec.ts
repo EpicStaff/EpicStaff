@@ -1527,7 +1527,7 @@ describe('FlowGraphComponent', () => {
         });
     });
 
-    describe('trigger nodes and the Use permission on flows', () => {
+    describe('trigger nodes and the Run permission on this flow', () => {
         /** Stands in for the node body, which is not under test; Foblex's fNode sits on the same element. */
         @Component({ selector: 'app-flow-base-node', template: '' })
         class FlowBaseNodeStubComponent {

@@ -515,7 +515,7 @@ describe('WebhookTriggerCardComponent', () => {
             [
                 'a user who may not use flows, for whom the trigger node is read-only',
                 { flowActions: FLOW_ACTIONS_WITHOUT_USE },
-                "You can't take this trigger online or offline because flows use it and you don't have the Use permission on flows.",
+                "You can't take this trigger online or offline because you don't have the Run permission on this flow.",
             ],
             [
                 'a version preview',
