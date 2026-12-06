@@ -5,6 +5,7 @@ from rbac.authorship import record_last_edits, resolve_author
 from tables.models import Graph, Label
 from tables.models.base_models import NumberedNode
 from tables.models.graph_models import Edge, StartNode
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.copy_services.node_copy_handlers import NODE_COPY_HANDLERS
@@ -38,6 +39,8 @@ class GraphCopyService(BaseCopyService):
         user=None,
     ) -> _CopyResult:
         target_org_id = org_id if org_id is not None else graph.org_id
+        # Its nodes attach existing surfaces, checked against their rows.
+        lock_org_checked_saves(target_org_id)
         base_name = name if name else graph.name
         # A copy without an acting user is internal and checks nothing.
         if user is not None:

@@ -1,5 +1,6 @@
 """Recycle-bin actions for every viewset whose items can be restored."""
 
+from django.db import transaction
 from django.db.models import QuerySet
 from drf_spectacular.utils import extend_schema
 from rbac.access.effective import EffectivePermissions
@@ -22,6 +23,7 @@ from tables.serializers.recycle_bin_serializers import (
     RecycleBinEntrySerializer,
     RestoreResultSerializer,
 )
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin.bin_contents_service import BinContentsService
 from tables.services.recycle_bin.bin_service import DEFAULT_ENTRY_ORDERING, RecycleBinService
 from tables.services.recycle_bin.bulk_service import (
@@ -173,10 +175,14 @@ class RecycleBinActionsMixin:
     @extend_schema(request=None, responses=RestoreResultSerializer)
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
-        root = self._get_binned_or_404(pk)
-        self._assert_may_restore([root])
-        _assert_user_may_restore(self._bin_resource(), request.user, self.get_active_org_id(), root)
-        result = RestoreService.restore(root)
+        org_id = self.get_active_org_id()
+        with transaction.atomic():
+            # The checks judge the item under the lock its restore takes.
+            lock_org_checked_saves(org_id)
+            root = self._get_binned_or_404(pk)
+            self._assert_may_restore([root])
+            _assert_user_may_restore(self._bin_resource(), request.user, org_id, root)
+            result = RestoreService.restore(root)
         resource = self._bin_resource()
         restored = result.object
         return Response(

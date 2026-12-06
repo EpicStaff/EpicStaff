@@ -50,8 +50,8 @@ def _retire_webhook_after_commit(instance: TelegramTriggerNode) -> None:
     )
 
 
-def _register_restored_node(id_: int) -> None:
-    """Register a restored node's bot once the restore has committed, if it's still live."""
+def _register_live_node(id_: int) -> None:
+    """Register the node's bot once its save or restore has committed, if it's still live."""
     node = TelegramTriggerNode.objects.filter(pk=id_).first()
     if node is None:
         return
@@ -66,7 +66,7 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
     if is_restoring(instance):
         # A restore only flips the soft-delete fields, so there's no old trigger to
         # clean up: registering is all that's left, and it waits for the commit.
-        transaction.on_commit(lambda: _register_restored_node(id_))
+        transaction.on_commit(lambda: _register_live_node(id_))
         return
 
     if not instance.active:
@@ -90,7 +90,9 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
     if old_trigger_id is not None and old_trigger_id != new_trigger_id:
         _cleanup_orphaned_telegram_node_auth(old_trigger_id)
 
-    TelegramTriggerService().register_and_log(instance)
+    # After the commit: the save may hold its organization's checked-save lock, and the
+    # Telegram call must not keep every other save of the organization waiting.
+    transaction.on_commit(lambda: _register_live_node(id_))
 
 
 @receiver(post_delete, sender=TelegramTriggerNode)

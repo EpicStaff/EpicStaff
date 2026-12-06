@@ -9,6 +9,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
 from tables.models.realtime_models import RealtimeAgentDefinition
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 from tables.services.machine_file_access.copying import _FileAccessCopy
@@ -73,6 +74,8 @@ class AgentDefinitionCopyService(BaseCopyService):
         if org_id is not None and org_id != agent.org_id:
             raise ValueError(f"An agent of org {agent.org_id} cannot be copied into org {org_id}.")
         org_id = agent.org_id
+        # Its default surfaces are attached anew, checked against their rows.
+        lock_org_checked_saves(org_id)
         owned_surfaces = list(Surface.objects.filter(owner_agent=agent).order_by("pk"))
         if owned_surfaces:
             self._assert_may_clone_surfaces(user, org_id)

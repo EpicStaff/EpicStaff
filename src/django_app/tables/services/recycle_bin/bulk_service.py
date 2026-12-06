@@ -3,9 +3,11 @@
 import time
 from collections.abc import Callable
 
+from django.db import transaction
 from django.db.models import QuerySet
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
 from tables.services.recycle_bin.purge_service import PurgeService
@@ -56,10 +58,14 @@ class RecycleBinBulkService:
         result = BulkRestoreResult()
         for root in cls._roots(binned, ids):
             try:
-                if _assert_may_restore is not None:
-                    _assert_may_restore([root])
-                _assert_user_may_restore(resource, user, org_id, root)
-                result.restored.append(RestoreService.restore(root))
+                with transaction.atomic():
+                    # The checks judge the item under the lock its restore takes.
+                    lock_org_checked_saves(org_id)
+                    if _assert_may_restore is not None:
+                        _assert_may_restore([root])
+                    _assert_user_may_restore(resource, user, org_id, root)
+                    restored = RestoreService.restore(root)
+                result.restored.append(restored)
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))
         return result

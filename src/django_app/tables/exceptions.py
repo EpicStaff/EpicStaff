@@ -202,6 +202,17 @@ class GraphSaveVersionConflictError(CustomAPIExeption):
         super().__init__(detail=detail, code=self.default_code)
 
 
+class OrgSaveInProgressError(CustomAPIExeption):
+    """Another permission-checked save of the organization held its lock past the wait limit.
+
+    Nothing was written; the same request can be sent again.
+    """
+
+    status_code = 409
+    default_detail = "Another save in this organization is in progress. Try again in a moment."
+    default_code = "org_save_in_progress"
+
+
 class SubGraphValidationError(CustomAPIExeption):
     status_code = 400
     default_detail = "ValidationError occured in SubGraphValidator during subgraph validation"
