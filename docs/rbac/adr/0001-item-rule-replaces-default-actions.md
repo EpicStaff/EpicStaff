@@ -1,0 +1,146 @@
+---
+status: accepted
+date: 2026-12-07
+decision-makers: Artur Drohomeretskyi
+consulted: backend code review, database review, security review, frontend code review
+---
+
+# An item rule replaces the Default Actions for that one item
+
+## Context and Problem Statement
+
+Before this change a role held one set of actions per resource type (`RolePermission.permissions`). "Support may View and Edit flows" meant every flow of the organization. Organizations need to say "Support may edit the flow Refund bot but must not see the flow Payroll", and the same for agents, tools, knowledge sources, secrets and files.
+
+How does a role hold actions on a single item, and how does that combine with its per-type actions?
+
+## Decision Drivers
+
+- A role without any item rule must behave exactly as before.
+- One mechanism for every kind; files differ only in inheritance (ADR-0003).
+- An admin must be able to give one item more than the default and another item less.
+- Access must come from the role and its rules only, never from who created the item.
+- The answer must be computable inside the database for whole lists (ADR-0013).
+
+## Considered Options
+
+1. **Replace**: an item rule is the whole action set for that item; without one, the Default Actions apply.
+2. **Merge**: an item rule adds to (or subtracts from) the Default Actions.
+3. **Clip**: an item rule may only narrow the Default Actions.
+4. Per-user rules instead of per-role rules.
+
+For storage:
+
+- A. One table with seven nullable foreign keys.
+- B. One table with a generic `(entity_type, entity_id)` pair and no foreign keys.
+- C. One table per kind on a shared abstract base, each with a real foreign key.
+
+## Decision Outcome
+
+Chosen: **option 1, replace**, stored as **option C**.
+
+### Resolution
+
+```
+flat kinds:  final actions = item rule ?? Default Actions
+files:       final actions = item rule ?? nearest folder rule above ?? Default Actions   (ADR-0003)
+```
+
+- An item rule replaces the Default Actions for that item. It is never merged. It may hold more ("Selected") or fewer actions than the default.
+- A rule with no actions (`[]`) hides the item from the role.
+- A rule stays a rule even when its actions equal the default. The role editor marks it "Own". Only a reset (`actions: null`) deletes it and returns the item to the Default Actions.
+- Changing the Default Actions writes one row and reaches every item without a rule, old and new.
+
+### Who rules attach to
+
+- **Custom roles only.** Built-in roles never get item rules. A need for one person is solved with a dedicated custom role ("Duplicate role", ADR-0007).
+- There are no per-user rules, so removing a member needs no clean-up.
+- Superadmin bypasses every check.
+- Principals without a role (plugin service accounts, the system key) keep type-level behaviour and see every item of the organization. A user API key resolves through its user's role and is covered.
+
+### Kinds and their actions
+
+| Kind (wire code) | Model | Actions an item rule may hold | Create |
+|---|---|---|---|
+| `flow` | `Graph` | View, Edit, Delete, Export, Run (`use`) | type level only |
+| `agent` | `AgentDefinition` | View, Edit, Delete, Export | type level only |
+| `python_tool` | `PythonCodeTool` | View, Edit, Delete, Export | type level only |
+| `mcp_tool` | `McpTool` | View, Edit, Delete, Export | type level only |
+| `knowledge_source` | `SourceCollection` | View, Edit, Delete, Export | type level only |
+| `secret` | `Secret` | View, Edit (change the value), Use, Delete | type level only |
+| `file` | `StorageFile` | View, Edit, Delete, Export; Create on folder rules only | per folder |
+
+- The kinds are declared once, in `ENTITY_PERMISSION_KINDS` (`rbac/access/entity_permissions/registry.py`). Adding a kind is one registry entry, one rule model and one migration.
+- The catalog (`GET /api/permissions/catalog/`) exposes each resource type's `entity_actions`, so the frontend draws per-item columns from data.
+- The catalog label of `use` is "Use". On flows it means Run. Refusal sentences built from the catalog say "Use"; the trigger messages (ADR-0010) say "Run".
+- On a flat kind, Create comes only from the Default Actions; a rule never adds it.
+- `system=True` secrets are never reachable. Shared built-in items (built-in python tools, `org = NULL`) cannot have a rule ("A built-in item is shared by every organization and cannot have its own rule."). Delete is withheld on them for every role; the other actions follow the Default Actions.
+- The `LIST` permission bit stays unused.
+
+### Every action requires View
+
+Backend validation refuses (400) any action without View on every write of role access: Default Actions rows, built-in role rows and item rules. Message: `"<actions> cannot be given without View."`
+
+- One exception: a **folder** rule may hold Create without View (drop box, ADR-0003). The files Default Actions row follows the strict rule.
+- Dependencies are a per-type value object (`ActionDependencies`). Only "requires View" is strict. Cross-type hints in `RECOMMENDED_WITH` stay advisory. The hint "files Create → flows View" is removed.
+
+### The computed mask
+
+`RolePermission.allowed_permissions` = Default Actions ∪ every item rule of that role and type, binned items included. It is recomputed whenever the role is saved. It serves the type gate on every request (a role with View by default and Edit on one flow is not refused early), the effective-permissions endpoint and the ☑/⊟/☐ state of the role editor's top row. It may stay wider than reality after a purge until the next role save. That is harmless, because the per-item check still decides. For resource types outside the six kinds it equals `permissions`.
+
+### Editing rules
+
+- Rules travel as a delta in `entity_permission_changes` on `POST` / `PATCH /api/admin/roles/{id}/`: `{entity_kind, entity_id, actions}` where `actions: []` hides, `actions: null` resets. A folder reset may carry `include_inside: true` to reset every rule inside it, hidden ones included.
+- `remove_actions_everywhere` (`[{entity_kind, actions}]`, each kind at most once) removes actions from every item rule of a kind, hidden and unloaded ones included. Removing View on files keeps Create on folder rules (drop boxes stay).
+- At most 5000 changes in one save (`ENTITY_PERMISSION_CHANGES_MAX`); more is a 400: "List at most 5000 changes in one save." There is no limit on the number of rules a role holds.
+- An item that does not exist, is in the recycle bin, belongs to another organization or is hidden from the saver is refused as `"Not found."`. An item listed twice: "Listed more than once; list each item at most once."
+- `?dry_run=true` runs the whole save and rolls it back. It answers the impact summary ("Export will be removed from 12 flows and 4 items you can't see.").
+- The User Actions Audit records each change as plain lines (Default Actions ±, setting on/off, rule added / changed / removed). A bulk action writes one line.
+
+### Lifecycle
+
+| Event | Item rules |
+|---|---|
+| Item moved to the recycle bin | rows stay; ignored by every access check; hidden in the role editor |
+| Item restored | the same rows apply again; no rule → current Default Actions |
+| Item purged | rows deleted (CASCADE) |
+| Role deleted | its rows deleted (CASCADE) |
+| Copy, import, quickstart | a new item: the original's rules are not copied (ADR-0002 applies) |
+| Export | rules are never exported |
+
+### Data model
+
+`RoleEntityPermissionBase` (abstract: `role` FK CASCADE, `permissions` mask, 0 = no actions), with one model and table per kind: `RoleFlowEntityPermission` (`rbac_role_flow_entity_permission`), `RoleAgentEntityPermission`, `RolePythonToolEntityPermission`, `RoleMcpToolEntityPermission`, `RoleKnowledgeSourceEntityPermission`, `RoleSecretEntityPermission`, `RoleFileEntityPermission`. Each has `UNIQUE (role, item)`, the item FK CASCADE and no nullable columns. `RolePermission` gains `allowed_permissions` and `auto_grant_new_entities`.
+
+`RolePermissionEditor` is the only writer of Default Actions, the new-items setting and item rules (validate dependencies → ceiling → save → recompute `allowed_permissions` → audit). `NewEntityPermissionWriter` (ADR-0002) and `BuiltInRoleSeeder` are the only other writers. `EntityPermissionResolver` is the read side.
+
+### Consequences
+
+- Good, because a role with no rules is unchanged: the migration creates no rules.
+- Good, because a rule can both widen and narrow, so one mechanism covers "only this flow" and "everything but this flow".
+- Good, because real foreign keys give CASCADE on purge and role delete, and indexed lookups per kind.
+- Bad, because seven rule tables must be kept in step; the registry and one abstract base keep the code in one place.
+- Bad, because rules with no actions accumulate in the role editor for roles that switch new items off (ADR-0002).
+- Neutral: a rule equal to the default is kept. Deleting it automatically could widen access later, when the default grows.
+
+## Pros and Cons of the Options
+
+### 1. Replace
+
+- Good, because the rule on screen is the whole truth for that item.
+- Good, because the resolution is one `COALESCE` per row.
+
+### 2. Merge
+
+- Bad, because "remove Export from flow 5 only" needs a negative rule, and the result is harder to read.
+
+### 3. Clip to the default
+
+- Bad, because "View by default, Edit on one flow" is impossible, which is the most common request.
+
+### 4. Per-user rules
+
+- Bad, because member removal would need clean-up, and the ticket's need is met by a dedicated custom role.
+
+### A. One table, nullable FKs / B. Generic type + id
+
+- Bad, because A needs a check constraint per kind and B loses CASCADE and referential integrity.

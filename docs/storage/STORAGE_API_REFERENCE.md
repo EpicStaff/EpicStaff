@@ -16,14 +16,18 @@ identifying the **active organization** (see `rbac/roles_and_permissions.md` and
 every operation acts only on the active org's files (internally keyed by
 `org_{id}/…`; the path never contains a user identifier).
 
-Access is gated by the caller's **FILES** permission in the active org:
+Access is gated by the caller's **FILES** permission in the active org, then checked on
+each file or folder the request touches. A role's own rule on a file or folder replaces
+its Default Actions for files there, and a folder's rule reaches everything inside it
+(see `rbac/per_entity_permissions.md`). An item the caller cannot view is answered like a
+missing one.
 
 | Permission | Endpoints |
 |---|---|
-| `READ` | list, tree, search, info, download, usage, upload-limits |
-| `EXPORT` | download-zip |
-| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir |
-| `UPDATE` | rename, move, copy |
+| `READ` | list, tree, search, info, preview, usage, upload-limits; copy (on what is copied) |
+| `EXPORT` | download, download-zip |
+| `CREATE` | upload (replacing an existing file also needs `UPDATE` on it), mkdir — on the destination folder; also on the destination folder of move and copy |
+| `UPDATE` | rename, move (on the item) |
 | `DELETE` | delete |
 
 Files are not attached to flows. Each machine of a flow node (a code node slot, a File
@@ -462,7 +466,7 @@ An aborted upload leaves no object and no row behind.
 
 **POST** `/api/storage/download-zip/`
 
-Packages one or more files and/or folders into a ZIP archive and streams it. Folders are recursively included.
+Packages one or more files and/or folders into a ZIP archive and streams it. Folders are recursively included, with only the files the caller may export. Files the caller can view but not export are left out and reported in the `X-Download-Manifest` header (`{"skipped": {"count": <int>, "names": [<paths>]}}`, names cut at about 2 KB); files the caller cannot view are left out silently.
 
 **Request:**
 ```json
@@ -512,7 +516,7 @@ Creates a new folder at the specified path, including any intermediate directori
 
 **DELETE** `/api/storage/delete/`
 
-Deletes one or more files or folders. Folders are deleted recursively.
+Deletes one or more files or folders. Folders are deleted recursively, all or nothing: a folder holding an item the caller may not delete is refused (`403 entity_permission_denied`; at most 20 viewable items named, the rest counted, hidden items only counted).
 
 **Request:**
 ```json
@@ -560,8 +564,9 @@ contributes nothing.
 
 Flows are those with a live node whose file access list, inline surface or listed surface
 names the files; agents are those running a node whose inline surface names them. `used` is true whenever a link exists,
-whatever the caller may read. `items` lists the entries (by name, then id) only when the caller
-holds `READ` on that resource type (flows, surfaces, agents); otherwise it is empty.
+whatever the caller may read. For flows and agents, `items` lists every entry by name; the
+`id` of one the caller cannot view is null. For surfaces, `items` lists the entries only when
+the caller holds `READ` on surfaces; otherwise it is empty.
 
 ---
 

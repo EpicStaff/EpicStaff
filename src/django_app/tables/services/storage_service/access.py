@@ -50,7 +50,7 @@ class StorageAccess:
 
     The endpoints' one table of actions is `StorageAPIView.rbac_action_map`: the action the
     resource-type gate asks of the caller is the action each operation asks here of the
-    item it works on (View to read, Export to download or copy out, Edit to rename or
+    item it works on (View to read or copy, Export to download, Edit to rename or
     move, Delete). An operation that puts something into a folder (a new folder, an
     upload, the destination of a move or a copy) asks Create of that folder; replacing a
     file by an upload asks Edit of the file.

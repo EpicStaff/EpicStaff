@@ -9,6 +9,12 @@ and the `X-Organization-Id` header contract. Built-in roles are
 immutable; custom roles are organization-scoped and fully manageable
 by anyone holding the relevant ROLES permission in that org.
 
+A custom role's actions per resource type are its **Default Actions**. On flows, agents,
+tools, knowledge sources, secrets, and files and folders, a custom role can also hold a
+rule for one item that replaces them; see
+[per_entity_permissions.md](per_entity_permissions.md) for admins and
+[adr/README.md](adr/README.md) for the design decisions.
+
 Base URL in examples: `http://localhost:8000`.
 
 ---
@@ -134,7 +140,9 @@ listing above for brevity — see the next section.
 
 Permissions worth granting alongside another. **Advisory only** — nothing
 here is enforced, and a role that ignores every recommendation saves
-normally. It exists so the matrix UI can nudge the author toward a
+normally. One rule is enforced apart from these hints: every action needs
+`read` on the same resource type next to it (`400` otherwise), except
+`create` alone in a rule on a folder. It exists so the matrix UI can nudge the author toward a
 coherent role instead of one that grants edit rights without the read
 access needed to use them.
 
@@ -731,16 +739,12 @@ caller can already see.** A write endpoint therefore never confirms an
 id that `GET` reports as missing, which is what the first two rows
 guarantee.
 
-The fourth row is the one place `GET` and the write endpoints differ,
-and it is deliberate. A role granting `delete` without `read` is a
-valid grant, and it must be able to delete — being told the target
-does not exist would make the permission unusable. So visibility is
-"read **or** the action" rather than "read", and a caller in that
-position can change a role they cannot fetch. Nothing is disclosed:
-they already hold the permission to change it. If you want such a role
-to be able to read back what it wrote, grant `read` alongside — which
-is exactly what the catalog's `recommended_with` suggests for every
-write action.
+The fourth row is the one place `GET` and the write endpoints differ.
+Visibility is "read **or** the action" rather than "read". Since every
+action now needs `read` next to it, a role holding `roles` `update` or
+`delete` without `read` can no longer be saved, and migration
+`rbac/0017` added `read` to every stored role that had one; the row
+stays only as a description of the rule.
 
 Built-in roles are visible to every caller who clears the door gate,
 so `PATCH`/`DELETE` on one always answers `403
@@ -769,6 +773,14 @@ A grant is allowed when **every action it carries, on every resource type, is
 within the caller's own permissions in that organization**. Equality is allowed
 — an Org Admin can assign Org Admin. Exceeding it on any single resource is
 `403 permission_escalation_denied`. **Superadmin bypasses.**
+
+On the six resource types with item rules the comparison is **per item**. A role
+save checks only what it adds: every action the role gains on an item must be
+held by the caller on that item, and widening Default Actions needs the action in
+the caller's own Default Actions and on every item it reaches (items hidden from
+the caller counted). Removing is always allowed. An assignment compares the whole
+role per item, the "Apply Default Actions to new …" setting included. See
+[adr/0007-escalation-ceiling-per-item.md](adr/0007-escalation-ceiling-per-item.md).
 
 The rule **never looks at whether the role is built-in**. Promoting someone to
 the built-in Org Admin and assigning a custom role that exceeds you are refused
@@ -1072,9 +1084,9 @@ nodes. It is separate from `read`: a role can see a flow without being able to s
 
 | What | Needs |
 |---|---|
-| `POST /api/run-session/` | `flows:use` in the flow's organization |
-| `POST /api/run-session/test/` (test-run from a trigger node) | `flows:update` **and** `flows:use` in the active organization |
-| `POST /api/sessions/{id}/stop/` | `flows:use` in the organization that owns the session's flow |
+| `POST /api/run-session/` | `flows:use` on the flow |
+| `POST /api/run-session/test/` (test-run from a trigger node) | `flows:update` **and** `flows:use` on the node's flow |
+| `POST /api/sessions/{id}/stop/` | `flows:use` on the session's flow |
 | `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | `flows:update` **and** `flows:use`; any other code needs `flows:update` only |
 | Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | Run (`use`) on the node's flow, in addition to Edit on it; moving a node to another flow needs both on that flow too |
 | Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or Online switch decides whether those nodes receive deliveries | Run on every flow holding such a node, all or nothing, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no Run |
@@ -1089,15 +1101,21 @@ with the per-item refusal body, under their own code:
 {
   "status_code": 403,
   "code": "trigger_nodes_require_use_permission",
-  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't run the flow \"Support bot\": your role does not have Run on it.",
+  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow \"Support bot\": your role does not have Use on it.",
   "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
-  "hidden_denied_count": 0
+  "hidden_denied_count": 0,
+  "more_denied_count": 0
 }
 ```
 
 and write nothing. Flows the caller cannot view are not named, only counted in
-`hidden_denied_count` (a webhook trigger used by such a flow). Run-session, test-run,
-stop and run-python-code refusals use the standard `permission_denied` 403.
+`hidden_denied_count` (a webhook trigger used by such a flow); at most 20 viewable
+flows are named and the rest counted in `more_denied_count`. Run-session, test-run,
+stop and run-python-code refusals answer `403 permission_denied` when the role holds
+the action on no flow; a flow the caller cannot view is answered like a missing one
+(`404`; run-python-code: `400` on the id field); and they answer
+`403 entity_permission_denied`, naming the flow, when the caller can view the flow
+but lacks the action on it.
 
 Copying, importing or restoring a flow that holds a trigger node also needs Run,
 because the recreated trigger nodes are live at once. Trigger nodes that land in a
