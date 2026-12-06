@@ -12,6 +12,7 @@
         @if (b.groupId !== null) {
             <div
                 class="group-header"
+                data-test="agents-group-header"
                 [class.group-header--drop-target]="dropActive()"
             >
                 @if (renaming()) {
@@ -63,6 +64,7 @@
                             type="button"
                             class="group-header__action"
                             aria-haspopup="menu"
+                            data-test="agents-group-menu-button"
                             [attr.aria-label]="b.label + ' menu'"
                             (click)="onMenuClick($event)"
                         >

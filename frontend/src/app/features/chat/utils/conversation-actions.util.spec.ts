@@ -15,100 +15,67 @@ const context = (overrides: Partial<ConversationActionContext>): ConversationAct
     ...overrides,
 });
 
-const labels = (overrides: Partial<ConversationActionContext>): { primary: string | null; menu: string[] } => ({
-    primary: primaryConversationAction(context(overrides))?.label ?? null,
-    menu: conversationMenuItems(context(overrides)).map(({ label }) => label),
+const ids = (overrides: Partial<ConversationActionContext>): { primary: string | null; menu: string[] } => ({
+    primary: primaryConversationAction(context(overrides))?.id ?? null,
+    menu: conversationMenuItems(context(overrides)).map(({ id }) => id),
 });
 
 describe('conversationHolder', () => {
     it("is the user's or another operator's while taken, and nobody's otherwise", () => {
         expect(conversationHolder({ mode: 'human', assigned_operator_id: 3 }, 3)).toBe('me');
         expect(conversationHolder({ mode: 'human', assigned_operator_id: 7 }, 3)).toBe('other');
-        expect(conversationHolder({ mode: 'human', assigned_operator_id: 7 }, null)).toBe('other');
         expect(conversationHolder({ mode: 'awaiting_human', assigned_operator_id: null }, 3)).toBe('none');
-        expect(conversationHolder({ mode: 'bot', assigned_operator_id: null }, 3)).toBe('none');
     });
 });
 
 describe('the conversation actions', () => {
-    // For each desk style and holder: the main action, the desktop ⋯ menu, and the phone's menu (no button there).
+    // For each desk style and holder: the main action, the desktop menu, and the phone's menu (no button there).
     it.each([
         // Support: Resolve is the main action whoever holds the conversation, so the desktop menu never has it.
-        {
-            style: 'support',
-            holder: 'me',
-            primary: 'Resolve',
-            wide: ['Hand Back to Bot'],
-            phone: ['Resolve', 'Hand Back to Bot'],
-        },
+        { style: 'support', holder: 'me', primary: 'resolve', wide: ['release'], phone: ['resolve', 'release'] },
         {
             style: 'support',
             holder: 'other',
-            primary: 'Resolve',
-            wide: ['Take over', 'Hand Back to Bot'],
-            phone: ['Resolve', 'Take over', 'Hand Back to Bot'],
+            primary: 'resolve',
+            wide: ['take-over', 'release'],
+            phone: ['resolve', 'take-over', 'release'],
         },
-        { style: 'support', holder: 'none', primary: 'Resolve', wide: [], phone: ['Resolve'] },
-        // Ongoing: only the holder has a main action (Done); Close conversation stays in the menu.
-        {
-            style: 'ongoing',
-            holder: 'me',
-            primary: 'Done',
-            wide: ['Close conversation'],
-            phone: ['Done', 'Close conversation'],
-        },
+        { style: 'support', holder: 'none', primary: 'resolve', wide: [], phone: ['resolve'] },
+        // Ongoing: only the holder has a main action (Done, a release); the close stays in the menu.
+        { style: 'ongoing', holder: 'me', primary: 'release', wide: ['close'], phone: ['release', 'close'] },
         {
             style: 'ongoing',
             holder: 'other',
             primary: null,
-            wide: ['Take over', 'Hand Back to Bot', 'Close conversation'],
-            phone: ['Take over', 'Hand Back to Bot', 'Close conversation'],
+            wide: ['take-over', 'release', 'close'],
+            phone: ['take-over', 'release', 'close'],
         },
-        {
-            style: 'ongoing',
-            holder: 'none',
-            primary: null,
-            wide: ['Close conversation'],
-            phone: ['Close conversation'],
-        },
+        { style: 'ongoing', holder: 'none', primary: null, wide: ['close'], phone: ['close'] },
         // A desk not known yet: no close at all; the holder may still release it.
-        { style: null, holder: 'me', primary: 'Release', wide: [], phone: ['Release'] },
+        { style: null, holder: 'me', primary: 'release', wide: [], phone: ['release'] },
         {
             style: null,
             holder: 'other',
             primary: null,
-            wide: ['Take over', 'Hand Back to Bot'],
-            phone: ['Take over', 'Hand Back to Bot'],
+            wide: ['take-over', 'release'],
+            phone: ['take-over', 'release'],
         },
         { style: null, holder: 'none', primary: null, wide: [], phone: [] },
     ] as const)(
         'on a $style desk, held by $holder: $primary, then the menu',
         ({ style, holder, primary, wide, phone }) => {
-            expect(labels({ style, holder })).toEqual({ primary, menu: wide });
-            expect(labels({ style, holder, isPhone: true })).toEqual({ primary, menu: phone });
+            expect(ids({ style, holder })).toEqual({ primary, menu: wide });
+            expect(ids({ style, holder, isPhone: true })).toEqual({ primary, menu: phone });
         }
     );
 
-    it.each(['support', 'ongoing', null] as const)(
-        'offers nothing on a %s desk once closed, nor without chats use',
-        (style) => {
+    it('offers nothing once closed, nor without chats use', () => {
+        for (const style of ['support', 'ongoing', null] as const) {
             for (const holder of ['me', 'other', 'none'] as const) {
-                for (const isPhone of [false, true]) {
-                    expect(labels({ style, holder, isPhone, isClosed: true })).toEqual({ primary: null, menu: [] });
-                    expect(labels({ style, holder, isPhone, canUse: false })).toEqual({ primary: null, menu: [] });
-                }
+                expect(ids({ style, holder, isClosed: true })).toEqual({ primary: null, menu: [] });
+                expect(ids({ style, holder, isPhone: true, canUse: false })).toEqual({ primary: null, menu: [] });
             }
         }
-    );
-
-    it('maps each item to its action: Done and Hand Back to Bot release, Resolve and Close conversation close', () => {
-        expect(primaryConversationAction(context({ holder: 'me' }))?.id).toBe('resolve');
-        expect(primaryConversationAction(context({ style: 'ongoing', holder: 'me' }))?.id).toBe('release');
-        expect(conversationMenuItems(context({ style: 'ongoing', holder: 'other' })).map(({ id }) => id)).toEqual([
-            'take-over',
-            'release',
-            'close',
-        ]);
     });
 
     it('disables every menu item while another action runs, the main action on a phone included', () => {

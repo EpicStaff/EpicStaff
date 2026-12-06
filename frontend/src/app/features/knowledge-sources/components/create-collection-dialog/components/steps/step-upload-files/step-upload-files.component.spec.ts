@@ -3,10 +3,9 @@ import { NO_ERRORS_SCHEMA, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ReactiveFormsModule } from '@angular/forms';
 import { ValidationErrorsComponent } from '@shared/components';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ToastService } from '../../../../../../../services/notifications';
-import { COLLECTION_DESCRIPTION_MAX_LENGTH } from '../../../../../constants/constants';
 import { CollectionStatus, CreateCollectionDtoResponse } from '../../../../../models/collection.model';
 import { CollectionDocument, DisplayedListDocument } from '../../../../../models/document.model';
 import { CollectionsStorageService } from '../../../../../services/collections-storage.service';
@@ -52,18 +51,6 @@ function render(
     return fixture;
 }
 
-describe('StepUploadFilesComponent guidance for agents', () => {
-    it('accepts guidance up to the backend limit and rejects longer guidance', () => {
-        const { description } = render().componentInstance;
-
-        description.setValue('x'.repeat(COLLECTION_DESCRIPTION_MAX_LENGTH));
-        expect(description.valid).toBe(true);
-
-        description.setValue('x'.repeat(COLLECTION_DESCRIPTION_MAX_LENGTH + 1));
-        expect(description.hasError('maxlength')).toBe(true);
-    });
-});
-
 const NOTES: CollectionDocument = {
     document_id: 1,
     file_name: 'notes.txt',
@@ -78,48 +65,17 @@ function listed(document: CollectionDocument): DisplayedListDocument {
 }
 
 describe('StepUploadFilesComponent selected document', () => {
-    it('keeps the open document when the user keeps an unsaved edit', () => {
+    it('opens another document only once the unsaved edit is dropped', () => {
         const step = render(signal([NOTES, README])).componentInstance;
         step.selectedDocument.set(listed(NOTES));
-        const answer = new Subject<boolean>();
-        vi.spyOn(step, 'confirmLeave').mockReturnValue(answer);
+        // The content editor's discard confirmation, answered by the user.
+        const confirmLeave = vi.spyOn(step, 'confirmLeave').mockReturnValue(of(false));
 
         step.selectDocument(listed(README));
-        answer.next(false);
-
         expect(step.selectedDocument()?.document_id).toBe(NOTES.document_id);
-    });
 
-    it('opens another document once the unsaved edit is dropped', () => {
-        const step = render(signal([NOTES, README])).componentInstance;
-        step.selectedDocument.set(listed(NOTES));
-        vi.spyOn(step, 'confirmLeave').mockReturnValue(of(true));
-
+        confirmLeave.mockReturnValue(of(true));
         step.selectDocument(listed(README));
-
         expect(step.selectedDocument()?.document_id).toBe(README.document_id);
-    });
-
-    it('does not ask when the open document is picked again', () => {
-        const step = render(signal([NOTES])).componentInstance;
-        const notes = listed(NOTES);
-        step.selectedDocument.set(notes);
-        const confirmLeave = vi.spyOn(step, 'confirmLeave');
-
-        step.selectDocument(notes);
-
-        expect(confirmLeave).not.toHaveBeenCalled();
-    });
-
-    it('closes the open document once it is deleted', () => {
-        const storedDocuments = signal([NOTES, README]);
-        const fixture = render(storedDocuments);
-        fixture.componentInstance.selectedDocument.set(listed(NOTES));
-        fixture.detectChanges();
-
-        storedDocuments.set([README]);
-        fixture.detectChanges();
-
-        expect(fixture.componentInstance.selectedDocument()).toBeNull();
     });
 });

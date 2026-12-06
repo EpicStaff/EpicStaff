@@ -87,8 +87,9 @@
  END-TO-END TESTS
 ----------------------------------------------------------------
  Need Docker (8 GB+ memory) and uv; stop the dev stack first.
- Each run starts a fresh isolated stack (~10-15 min), runs the
- suite and removes the stack.
+ Each run starts a fresh isolated stack (~6 min), runs the
+ suite (~9 min API only, ~23 min with the browser journeys)
+ and removes the stack.
 
  make e2e ARGS="<options> [-- <pytest-args>]"
    Whole suite: API tests and browser (Playwright) journeys.
@@ -108,4 +109,12 @@
    memory) and the auditor; the first start can take minutes.
  make e2e ARGS="--with-chat -- -m chat"
    Chat tests: also starts the chat service and its database.
+ make e2e ARGS="--with-mail -- -m mail"
+   Password-reset email tests: also starts mailpit and points
+   Django's mail at it.
+ make e2e ARGS="--with-audio -- -m audio"
+   Speech-to-text tests (no extra service; about a minute).
+ make e2e ARGS="--full"
+   Everything at once (audit + chat + mail + audio): needs a lot of
+   memory; on a 16 GB machine prefer separate runs.
 ================================================================

@@ -32,6 +32,7 @@
             <!-- The last two (Bot or Tests, and Closed) are pinned: their headers stay at the bottom, stacked, while the sections are below. -->
             <section
                 class="conversation-list__section"
+                data-test="conversation-list-section"
                 [class.conversation-list__section--pinned]="section.pinnedBelow !== undefined"
                 [style.--pinned-below]="section.pinnedBelow ?? null"
                 [attr.data-section]="section.id"

@@ -106,7 +106,7 @@ describe('agent task ids from a save response', () => {
         expect(tasksOf(patched).map((task) => task.id)).toEqual([500, 501, 502, 503]);
     });
 
-    it('gives the live canvas the same ids by tempId when a task was inserted before them meanwhile', () => {
+    it('gives the live canvas the ids by tempId when tasks were inserted, reordered or removed meanwhile', () => {
         const live = withTasks(sent, [newTask('inserted'), existing, newTask('a'), newTask('b', [{ tempId: 'a' }])]);
 
         const patched = patchLiveFlowWithBackendIds(flow(live), sentPatched, previous, nodeDiff, response);
@@ -117,15 +117,19 @@ describe('agent task ids from a save response', () => {
             { tempId: 'a', id: 501, contextRefs: [] },
             { tempId: 'b', id: 502, contextRefs: [{ id: 501 }] },
         ]);
-    });
 
-    it('follows tasks that were reordered or removed meanwhile, never handing one another’s id', () => {
-        const live = withTasks(sent, [newTask('b', [{ tempId: 'a' }]), existing]);
+        const reordered = withTasks(sent, [newTask('b', [{ tempId: 'a' }]), existing]);
 
-        const patched = patchLiveFlowWithBackendIds(flow(live), sentPatched, previous, nodeDiff, response);
+        const patchedReordered = patchLiveFlowWithBackendIds(
+            flow(reordered),
+            sentPatched,
+            previous,
+            nodeDiff,
+            response
+        );
 
         // `a` was removed: `b` gets its own id, and its ref to `a` stays unresolved rather than taking a wrong id.
-        expect(tasksOf(patched)).toEqual([
+        expect(tasksOf(patchedReordered)).toEqual([
             { tempId: 'b', id: 502, contextRefs: [{ tempId: 'a' }] },
             { tempId: existing.tempId, id: 500, contextRefs: [] },
         ]);

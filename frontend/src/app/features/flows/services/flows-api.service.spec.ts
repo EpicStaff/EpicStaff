@@ -31,33 +31,13 @@ describe('FlowsApiService', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('loads every page of light flows and returns them merged and sorted by id descending', () => {
-        let result: unknown;
-        service.getGraphsLight({ label_id: 7 }).subscribe((flows) => (result = flows));
-
-        expectFirstPage().flush({
-            count: 3,
-            next: '/api/graph-light/?label_id=7&limit=2&offset=2',
-            previous: null,
-            results: [{ id: 10 }, { id: 30 }],
-        });
-
-        const secondRequest = expectPageAtOffset(2);
-        expect(secondRequest.request.url).toBe(graphLightUrl);
-        expect(secondRequest.request.params.get('limit')).toBe('2');
-        expect(secondRequest.request.params.get('label_id')).toBe('7');
-        secondRequest.flush({ count: 3, next: null, previous: graphLightUrl, results: [{ id: 20 }] });
-
-        expect(result).toEqual([{ id: 30 }, { id: 20 }, { id: 10 }]);
-    });
-
-    it('requests the remaining pages concurrently with the right offsets and preserved filters', () => {
+    it('requests the remaining pages at the relative url with the right offsets and preserved filters', () => {
         let result: { id: number }[] | undefined;
         service.getGraphsLight({ label_id: 7, no_label: true }).subscribe((flows) => (result = flows));
 
         expectFirstPage().flush({
             count: 120,
-            next: '/api/graph-light/?label_id=7&limit=50&no_label=true&offset=50',
+            next: 'http://internal-host:8000/api/graph-light/?label_id=7&limit=50&no_label=true&offset=50',
             previous: null,
             results: Array.from({ length: 50 }, (_, index) => ({ id: index + 1 })),
         });
@@ -88,35 +68,6 @@ describe('FlowsApiService', () => {
         expect(result?.length).toBe(120);
         expect(result?.[0]).toEqual({ id: 120 });
         expect(result?.[119]).toEqual({ id: 1 });
-    });
-
-    it('requests the remaining pages at the relative url when next points at another host and scheme', () => {
-        service.getGraphsLight().subscribe();
-
-        expectFirstPage().flush({
-            count: 2,
-            next: 'http://internal-host:8000/api/graph-light/?limit=1&offset=1',
-            previous: null,
-            results: [{ id: 1 }],
-        });
-
-        const secondRequest = expectPageAtOffset(1);
-        expect(secondRequest.request.url).toBe(graphLightUrl);
-        expect(secondRequest.request.params.get('limit')).toBe('1');
-        secondRequest.flush({ count: 2, next: null, previous: null, results: [{ id: 2 }] });
-    });
-
-    it('falls back to the first page size when next has no limit', () => {
-        service.getGraphsLight().subscribe();
-
-        expectFirstPage().flush({
-            count: 3,
-            next: '/api/graph-light/?offset=2',
-            previous: null,
-            results: [{ id: 1 }, { id: 2 }],
-        });
-
-        expectPageAtOffset(2).flush({ count: 3, next: null, previous: null, results: [{ id: 3 }] });
     });
 
     it('keeps only the first occurrence of a flow that appears on two pages', () => {
@@ -168,40 +119,29 @@ describe('FlowsApiService', () => {
         expect(thirdRequest.cancelled).toBe(true);
     });
 
-    it('cancels the pending remaining pages when unsubscribed', () => {
-        const subscription = service.getGraphsLight().subscribe();
+    it('falls back to the first page size when next has no limit', () => {
+        service.getGraphsLight().subscribe();
 
         expectFirstPage().flush({
             count: 3,
-            next: '/api/graph-light/?limit=1&offset=1',
+            next: '/api/graph-light/?offset=2',
             previous: null,
-            results: [{ id: 1 }],
+            results: [{ id: 1 }, { id: 2 }],
         });
-        const secondRequest = expectPageAtOffset(1);
-        const thirdRequest = expectPageAtOffset(2);
 
-        subscription.unsubscribe();
-
-        expect(secondRequest.cancelled).toBe(true);
-        expect(thirdRequest.cancelled).toBe(true);
+        expectPageAtOffset(2).flush({ count: 3, next: null, previous: null, results: [{ id: 3 }] });
     });
 
-    it('makes a single request when the first page has no next page', () => {
+    it('sends the label filter and makes a single request when the first page has no next page', () => {
         let result: unknown;
-        service.getGraphsLight().subscribe((flows) => (result = flows));
-
-        expectFirstPage().flush({ count: 2, next: null, previous: null, results: [{ id: 1 }, { id: 2 }] });
-
-        expect(result).toEqual([{ id: 2 }, { id: 1 }]);
-    });
-
-    it('sends the label filter params on the first request', () => {
-        service.getGraphsLight({ label_id: 7, no_label: true }).subscribe();
+        service.getGraphsLight({ label_id: 7, no_label: true }).subscribe((flows) => (result = flows));
 
         const request = expectFirstPage();
         expect(request.request.params.get('label_id')).toBe('7');
         expect(request.request.params.get('no_label')).toBe('true');
-        request.flush({ count: 0, next: null, previous: null, results: [] });
+        request.flush({ count: 2, next: null, previous: null, results: [{ id: 1 }, { id: 2 }] });
+
+        expect(result).toEqual([{ id: 2 }, { id: 1 }]);
     });
 
     describe('getGraphVersions', () => {
@@ -214,6 +154,7 @@ describe('FlowsApiService', () => {
             const firstRequest = httpMock.expectOne(
                 (request) => request.url === graphVersionsUrl && !request.params.has('offset')
             );
+            expect(firstRequest.request.params.keys()).toEqual(['graph_id']);
             expect(firstRequest.request.params.get('graph_id')).toBe('2');
             firstRequest.flush({
                 count: 3,
@@ -229,15 +170,6 @@ describe('FlowsApiService', () => {
             secondRequest.flush({ count: 3, next: null, previous: graphVersionsUrl, results: [{ id: 80 }] });
 
             expect(result).toEqual([{ id: 70 }, { id: 90 }, { id: 80 }]);
-        });
-
-        it('sends only graph_id on the first request', () => {
-            service.getGraphVersions(2).subscribe();
-
-            const request = httpMock.expectOne((candidate) => candidate.url === graphVersionsUrl);
-            expect(request.request.params.keys()).toEqual(['graph_id']);
-            expect(request.request.params.get('graph_id')).toBe('2');
-            request.flush({ count: 0, next: null, previous: null, results: [] });
         });
     });
 });

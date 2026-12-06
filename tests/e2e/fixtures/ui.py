@@ -1,7 +1,9 @@
 """Browser (Playwright) resources for the UI journeys.
 
 superadmin_client + other_org + viewer_role_id -> ui_user
-superadmin_client -> ui_editor_role_id -> editor_page;  + viewer_role_id -> viewer_page
+superadmin_client -> ui_editor_role_id -> editor_account -> editor_page -> editor_client
+superadmin_client -> ui_no_use_role_id -> no_use_page (flows without the Use action)
+  + viewer_role_id -> viewer_page
 superadmin_client + bootstrap -> superadmin_page
 user_client -> runnable_python_flow
 browser_context_args: pytest-playwright settings for this stack
@@ -12,10 +14,11 @@ user's logins. A browser session cannot be saved and reused either: refresh toke
 single-use (rotated and blacklisted), so every journey logs in a fresh user of its own.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
-from playwright.sync_api import Page, Playwright
+from playwright.sync_api import Page, Playwright, expect
 
 from helpers.api import BASE_URL, ApiClient
 from helpers.bootstrap import (
@@ -35,6 +38,9 @@ from helpers.ui import log_in, switch_organization
 TEST_ID_ATTRIBUTE = "data-test"
 # A desktop window; journeys must not depend on the sidebar being expanded or collapsed.
 VIEWPORT = {"width": 1440, "height": 900}
+# How long `expect(...)` waits (Playwright's default is 5 s). Late in a full run the organization
+# holds hundreds of test flows and sessions, and the lists take longer than 5 s to load.
+UI_EXPECT_TIMEOUT_MS = 15_000
 # Auto-starts for a new user who may apply the quickstart; it would cover the page.
 QUICK_START_TOUR_KEY = "quick-start"
 # The editor's Run starts a session with the Start node's saved variables.
@@ -64,6 +70,12 @@ UI_EDITOR_PERMISSIONS = [
         {"resource_type": resource_type, "actions": actions}
         for resource_type, actions in UI_EDITOR_WIDER_PERMISSIONS.items()
     ),
+]
+# The editor role's flows permissions without Use: such a user edits flows but may not add or change
+# the trigger nodes (webhook, schedule, Telegram) that start runs on their own.
+UI_NO_USE_PERMISSIONS = [
+    {"resource_type": "flows", "actions": FULL_CRUD} if permission["resource_type"] == "flows" else permission
+    for permission in UI_EDITOR_PERMISSIONS
 ]
 
 
@@ -120,6 +132,7 @@ def create_ui_user(
 def browser_context_args(browser_context_args: dict, playwright: Playwright) -> dict:
     """`page.goto("/...")` goes to nginx, the same entry point a user reaches."""
     playwright.selectors.set_test_id_attribute(TEST_ID_ATTRIBUTE)
+    expect.set_options(timeout=UI_EXPECT_TIMEOUT_MS)
     return {**browser_context_args, "base_url": BASE_URL, "viewport": VIEWPORT}
 
 
@@ -157,14 +170,67 @@ def ui_editor_role_id(superadmin_client: ApiClient, org_id: int) -> int:
     ).json()["id"]
 
 
+@pytest.fixture(scope="session")
+def ui_no_use_role_id(superadmin_client: ApiClient, org_id: int) -> int:
+    """A custom role like the UI editor's, but with flows: create, read, update, delete (no use)."""
+    return superadmin_client.post(
+        "/api/admin/roles/",
+        json={"org_id": org_id, "name": f"E2E UI No Use {unique_suffix()}", "permissions": UI_NO_USE_PERMISSIONS},
+        expect=201,
+    ).json()["id"]
+
+
 @pytest.fixture
-def editor_page(
-    page: Page, superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_editor_role_id: int
+def no_use_page(
+    page: Page,
+    superadmin_client: ApiClient,
+    anonymous_client: ApiClient,
+    org_id: int,
+    ui_no_use_role_id: int,
 ) -> Page:
-    """The page, logged in as a fresh user with the UI editor role (flows, agents, tools, knowledge)."""
-    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, ui_editor_role_id)
+    """The page, logged in as a fresh user who may edit flows but not use them."""
+    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, ui_no_use_role_id)
     log_in(page, credentials.email, credentials.password)
     return page
+
+
+@pytest.fixture
+def editor_account(
+    superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_editor_role_id: int
+) -> tuple[UiCredentials, int]:
+    """A fresh user with the UI editor role (not logged in on the page): its credentials and id."""
+    return create_ui_user(superadmin_client, anonymous_client, org_id, ui_editor_role_id)
+
+
+@pytest.fixture
+def editor_page(page: Page, editor_account: tuple[UiCredentials, int]) -> Page:
+    """The page, logged in as a fresh user with the UI editor role (flows, agents, tools, knowledge)."""
+    credentials, _ = editor_account
+    log_in(page, credentials.email, credentials.password)
+    return page
+
+
+@pytest.fixture
+def editor_client(
+    editor_page: Page, editor_account: tuple[UiCredentials, int], anonymous_client: ApiClient, org_id: int
+) -> Iterator[ApiClient]:
+    """An API client acting as the editor the page is logged in as.
+
+    For what only its author sees (saved filter presets). One more login of that user's email:
+    the throttle allows five a minute, and this journey has used two by now.
+    """
+    credentials, _ = editor_account
+    login = protect(
+        anonymous_client.post(
+            "/api/auth/login/", json={"email": credentials.email, "password": credentials.password}, expect=200
+        ).json()
+    )
+    client = ApiClient.with_jwt(BASE_URL, login["access"], org_id)
+    del login
+    try:
+        yield client
+    finally:
+        client.close()
 
 
 @pytest.fixture
@@ -185,11 +251,17 @@ def superadmin_page(page: Page, superadmin_client: ApiClient, bootstrap: Bootstr
 
 
 @pytest.fixture
-def viewer_page(
-    page: Page, superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, viewer_role_id: int
-) -> Page:
+def viewer_account(
+    superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, viewer_role_id: int
+) -> tuple[UiCredentials, int]:
+    """A fresh user with the built-in Viewer role (not logged in on the page): its credentials and id."""
+    return create_ui_user(superadmin_client, anonymous_client, org_id, viewer_role_id)
+
+
+@pytest.fixture
+def viewer_page(page: Page, viewer_account: tuple[UiCredentials, int]) -> Page:
     """The page, logged in as a fresh user with the built-in Viewer role."""
-    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, viewer_role_id)
+    credentials, _ = viewer_account
     log_in(page, credentials.email, credentials.password)
     return page
 

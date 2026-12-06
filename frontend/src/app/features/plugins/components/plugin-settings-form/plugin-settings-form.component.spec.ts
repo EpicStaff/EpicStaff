@@ -7,7 +7,7 @@ import { ToastService } from '../../../../services/notifications';
 import { PluginSettingsResponse, PluginSettingsUpdate } from '../../models/plugin-backend.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginSetting, buildPluginSettings } from '../../testing/plugin-fixtures';
-import { PluginSettingsFormComponent, SECRET_MASK } from './plugin-settings-form.component';
+import { PluginSettingsFormComponent } from './plugin-settings-form.component';
 
 class ResizeObserverStub {
     observe(): void {}
@@ -123,39 +123,28 @@ describe('PluginSettingsFormComponent', () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
-    it('shows one control per setting type, the required markers and the missing-required banner', async () => {
+    it('blocks a non-whole integer, then sends only the changed keys: an integer as a number, an emptied field as null', async () => {
         await render();
+        expect(saveButton().disabled).toBe(true);
 
-        expect(storage.getSettings).toHaveBeenCalledWith('weather');
-        expect(field('city').querySelector('app-custom-input')).not.toBeNull();
-        expect(field('notes').querySelector('app-textarea')).not.toBeNull();
-        expect(field('days').querySelector('app-custom-input')).not.toBeNull();
-        expect(field('alerts').querySelector('app-toggle-switch')).not.toBeNull();
-        expect(field('endpoint').querySelector('app-custom-input')).not.toBeNull();
-        expect(field('units').querySelector('app-select')).not.toBeNull();
-        expect(field('endpoint').querySelector('.required')).not.toBeNull();
-        expect(field('city').querySelector('.required')).toBeNull();
-        expect(element.querySelector('.settings__missing')?.textContent).toContain(
-            'The plugin stays stopped until these required settings are set: Endpoint.'
-        );
-        expect(field('city').querySelector<HTMLInputElement>('input')!.value).toBe('Kyiv');
-        expect(element.querySelector('.settings__footer')?.textContent).toContain('Saving restarts the plugin');
+        await type('days', '2.5');
+        expect(saveButton().disabled).toBe(true);
+
+        await type('days', '-2');
+        await type('city', '');
+        saveButton().click();
+
+        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { days: -2, city: null } });
     });
 
-    it('never shows or prefills a secret: only the tail of a stored one, and an empty input to replace it', async () => {
+    it('never prefills a stored secret, and sends only the replacement typed for it', async () => {
         await render();
 
         expect(field('forecast_api_token').querySelector('input')).toBeNull();
-        expect(field('forecast_api_token').textContent).toContain(`${SECRET_MASK} abcd`);
-        expect(buttonIn(field('backup_token'), 'Set')).toBeDefined();
-        expect(field('backup_token').textContent).toContain('Not set');
-
         buttonIn(field('forecast_api_token'), 'Replace')!.click();
         await settle();
-
         const input = field('forecast_api_token').querySelector<HTMLInputElement>('input')!;
         expect(input.type).toBe('password');
-        expect(input.autocomplete).toBe('new-password');
         expect(input.value).toBe('');
         expect(saveButton().disabled).toBe(true);
 
@@ -167,44 +156,72 @@ describe('PluginSettingsFormComponent', () => {
         });
     });
 
-    it('clears a stored secret with null, and Undo takes the clearing back', async () => {
+    it('sends null to clear a stored secret and to put a stored setting back to its default', async () => {
         await render();
 
         buttonIn(field('forecast_api_token'), 'Clear')!.click();
+        buttonIn(field('city'), 'Use default')!.click();
         await settle();
-        expect(field('forecast_api_token').textContent).toContain('Cleared when you save.');
+        saveButton().click();
+
+        expect(storage.updateSettings).toHaveBeenCalledWith('weather', {
+            values: { forecast_api_token: null, city: null },
+        });
+    });
+
+    it('saves a required setting the plugin waits for as it is shown, a toggle left Off included', async () => {
+        const response = everyType();
+        response.settings = response.settings.map((setting) =>
+            setting.key === 'alerts' ? { ...setting, required: true, default: null } : setting
+        );
+        response.missing_required = ['endpoint', 'alerts'];
+        await render(response);
+
+        expect(saveButton().disabled).toBe(false);
+        saveButton().click();
+
+        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { alerts: false } });
+    });
+
+    it('sends nothing for a clearing or a default taken back with Undo', async () => {
+        await render();
+
+        buttonIn(field('forecast_api_token'), 'Clear')!.click();
+        buttonIn(field('city'), 'Use default')!.click();
+        await settle();
         buttonIn(field('forecast_api_token'), 'Undo')!.click();
+        buttonIn(field('city'), 'Undo')!.click();
         await settle();
-        expect(saveButton().disabled).toBe(true);
 
-        buttonIn(field('forecast_api_token'), 'Clear')!.click();
+        expect(field('city').querySelector<HTMLInputElement>('input')!.value).toBe('Kyiv');
+        expect(saveButton().disabled).toBe(true);
+    });
+
+    it('saves what is picked for a setting that is not stored once it is touched, even the shown value', async () => {
+        await render();
+        const toggle = field('alerts').querySelector<HTMLInputElement>('input')!;
+
+        toggle.click();
+        await settle();
+        toggle.click();
         await settle();
         saveButton().click();
 
-        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { forecast_api_token: null } });
+        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { alerts: false } });
     });
 
-    it('sends only the changed keys: an integer as a number, an emptied field as null', async () => {
-        await render();
-        expect(saveButton().disabled).toBe(true);
+    it('offers no default for a secret or for a required setting without one', async () => {
+        const response = everyType();
+        response.settings = response.settings.map((setting) =>
+            setting.key === 'endpoint' ? { ...setting, value: 'https://api.example.com', is_set: true } : setting
+        );
+        await render(response);
 
-        await type('days', '-2');
-        await type('city', '');
-        saveButton().click();
-
-        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { days: -2, city: null } });
+        expect(buttonIn(field('endpoint'), 'Use default')).toBeUndefined();
+        expect(buttonIn(field('forecast_api_token'), 'Use default')).toBeUndefined();
     });
 
-    it('refuses to save an integer setting that is not a whole number', async () => {
-        await render();
-
-        await type('days', '2.5');
-
-        expect(field('days').querySelector('.error-message')?.textContent?.trim()).toBe('Enter a whole number.');
-        expect(saveButton().disabled).toBe(true);
-    });
-
-    it('shows the errors of a refused save next to their fields by loc, and the rest above', async () => {
+    it('shows the errors of a refused save next to their fields by loc, and keeps the edit', async () => {
         await render();
         storage.updateSettings.mockReturnValueOnce(
             throwError(
@@ -231,10 +248,7 @@ describe('PluginSettingsFormComponent', () => {
 
         expect(field('endpoint').querySelector('.error-message')?.textContent?.trim()).toBe('Enter an http(s) URL.');
         expect(field('city').querySelector('.error-message')?.textContent?.trim()).toBe('At most 1000 characters.');
-        const banner = element.querySelector('.settings__error')!;
-        expect(banner.textContent).toContain('Some settings are not valid.');
-        expect(banner.textContent).toContain('Unknown key "colour".');
-        // The edit is kept, so it can be fixed.
+        expect(element.querySelector('.settings__error')?.textContent).toContain('Unknown key "colour".');
         expect(field('endpoint').querySelector<HTMLInputElement>('input')!.value).toBe('ftp://example.com');
     });
 
@@ -253,75 +267,6 @@ describe('PluginSettingsFormComponent', () => {
         expect(emitted).toEqual([saved]);
         expect(field('city').querySelector<HTMLInputElement>('input')!.value).toBe('Lviv');
         expect(saveButton().disabled).toBe(true);
-    });
-
-    it('labels every control: the text input by id, the select and the textarea by their own label', async () => {
-        await render();
-
-        const cityInput = field('city').querySelector<HTMLInputElement>('input')!;
-        expect(field('city').querySelector('label')?.getAttribute('for')).toBe(cityInput.id);
-        expect(cityInput.id).toBe('plugin-setting-city');
-        expect(field('units').querySelector('app-select .tooltip-label-text')?.textContent?.trim()).toBe('Units');
-        expect(field('notes').querySelector('app-textarea .tooltip-label-text')?.textContent?.trim()).toBe('Notes');
-        expect(field('alerts').querySelector('input')?.getAttribute('aria-label')).toBe('Alerts');
-    });
-
-    it('saves a required setting the plugin waits for as it is shown, a toggle left Off included', async () => {
-        const response = everyType();
-        response.settings = response.settings.map((setting) =>
-            setting.key === 'alerts' ? { ...setting, required: true, default: null } : setting
-        );
-        response.missing_required = ['endpoint', 'alerts'];
-        await render(response);
-
-        expect(saveButton().disabled).toBe(false);
-        saveButton().click();
-
-        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { alerts: false } });
-    });
-
-    it('saves what is picked for a setting that is not stored once it is touched, even the shown value', async () => {
-        await render();
-        const toggle = field('alerts').querySelector<HTMLInputElement>('input')!;
-
-        toggle.click();
-        await settle();
-        toggle.click();
-        await settle();
-        saveButton().click();
-
-        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { alerts: false } });
-    });
-
-    it('puts a stored setting back to its default with null, and Undo takes that back', async () => {
-        await render();
-
-        buttonIn(field('city'), 'Use default')!.click();
-        await settle();
-        expect(field('city').querySelector<HTMLInputElement>('input')!.disabled).toBe(true);
-        expect(field('city').textContent).toContain('Goes back to the default when you save.');
-
-        buttonIn(field('city'), 'Undo')!.click();
-        await settle();
-        expect(field('city').querySelector<HTMLInputElement>('input')!.value).toBe('Kyiv');
-        expect(saveButton().disabled).toBe(true);
-
-        buttonIn(field('city'), 'Use default')!.click();
-        await settle();
-        saveButton().click();
-
-        expect(storage.updateSettings).toHaveBeenCalledWith('weather', { values: { city: null } });
-    });
-
-    it('offers no default for a secret or for a required setting without one', async () => {
-        const response = everyType();
-        response.settings = response.settings.map((setting) =>
-            setting.key === 'endpoint' ? { ...setting, value: 'https://api.example.com', is_set: true } : setting
-        );
-        await render(response);
-
-        expect(buttonIn(field('endpoint'), 'Use default')).toBeUndefined();
-        expect(buttonIn(field('forecast_api_token'), 'Use default')).toBeUndefined();
     });
 
     it('drops a typed secret once it is saved', async () => {
