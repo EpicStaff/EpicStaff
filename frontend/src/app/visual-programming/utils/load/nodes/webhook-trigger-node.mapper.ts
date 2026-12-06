@@ -1,7 +1,7 @@
-import { NodeType, toSecretIds, toSecretNames } from '@shared/models';
+import { NodeType, toSecretNames } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
-import { storageGrantsFromDto } from '../../../core/helpers/storage-grants.util';
+import { toCodeSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
 import { mapNodeDtoMetadataToFlowNodeMetadata } from '../node-dto-metadata-to-flow-metadata.mapper';
@@ -23,7 +23,7 @@ export function mapWebhookTriggerNodeToModel(wn: GetWebhookTriggerNodeRequest): 
                 entrypoint: wn.python_code.entrypoint,
                 global_kwargs: wn.python_code.global_kwargs,
                 execution_timeout: wn.python_code.execution_timeout,
-                secret_ids: toSecretIds(wn.python_code.secrets),
+                secret_ids: toCodeSecretIds(wn.python_code.secrets),
                 secret_names: toSecretNames(wn.python_code.secrets),
             },
             test_payload: wn.test_payload ?? {},
@@ -33,6 +33,6 @@ export function mapWebhookTriggerNodeToModel(wn: GetWebhookTriggerNodeRequest): 
         input_map: wn.input_map ?? {},
         output_variable_path: wn.output_variable_path,
         size: ui.size,
-        storageGrants: storageGrantsFromDto(wn),
+        storageAccessList: wn.storage_access_list,
     };
 }

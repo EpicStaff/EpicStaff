@@ -103,6 +103,28 @@ SCOPED_CASES = [
     ("api/admin/^roles/$", lambda c, f: c.get("/api/admin/roles/", {"assignable_org_ids": f.beta.id}), OK),
     ("api/admin/^roles/(?P<pk>[0-9]+)/$", lambda c, f: c.get(f"/api/admin/roles/{f.beta_role.id}/"), NOT_FOUND),
     (
+        "api/admin/roles/<int:pk>/entity-permissions/",
+        lambda c, f: c.get(f"/api/admin/roles/{f.beta_role.id}/entity-permissions/", {"entity_kind": "flow"}),
+        NOT_FOUND,
+    ),
+    (
+        "api/admin/roles/<int:pk>/entity-permissions/",
+        lambda c, f: c.get(
+            f"/api/admin/roles/{f.role_member.id}/entity-permissions/", {"entity_kind": "flow", "org_id": f.beta.id}
+        ),
+        OK,
+    ),
+    (
+        "api/admin/roles/<int:pk>/entity-permissions/files/",
+        lambda c, f: c.get(f"/api/admin/roles/{f.beta_role.id}/entity-permissions/files/"),
+        NOT_FOUND,
+    ),
+    (
+        "api/admin/roles/<int:pk>/entity-permissions/files/",
+        lambda c, f: c.get(f"/api/admin/roles/{f.role_member.id}/entity-permissions/files/", {"org_id": f.beta.id}),
+        OK,
+    ),
+    (
         "api/admin/plugin-role-permissions/rows/",
         lambda c, f: c.get("/api/admin/plugin-role-permissions/rows/", {"org_id": f.beta.id}),
         OK,
@@ -134,6 +156,7 @@ KEY_REFUSED = {
     "api/admin/organizations/settings/",
     "api/admin/^organizations/(?P<pk>[0-9]+)/deactivate/$",
     "api/admin/^organizations/(?P<pk>[0-9]+)/reactivate/$",
+    "api/admin/^roles/(?P<pk>[0-9]+)/duplicate/$",
     "api/admin/^users/(?P<pk>[0-9]+)/$",
     "api/admin/^users/(?P<pk>[0-9]+)/deactivate/$",
     "api/admin/^users/(?P<pk>[0-9]+)/grant-superadmin/$",

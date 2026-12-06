@@ -3,6 +3,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
 import { DragHoverDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { StorageDragService } from '../../../../../../files/services/storage-drag.service';
@@ -148,8 +149,9 @@ export class TreeNodeComponent implements OnInit {
     private readonly hoverMenuItems = computed(() => {
         const node = this.node();
         const surfaces = this.store.surfaces();
+        const agents = this.store.agents();
         return treeNodeMenuItems(node).filter((item) =>
-            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissionService)
+            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissionService, agents)
         );
     });
 
@@ -232,12 +234,12 @@ export class TreeNodeComponent implements OnInit {
     }
 
     // ---- agent drag & drop (onto a group block, see ExplorerGroupBlockComponent) ----
-    readonly isDraggableAgent = computed(
-        () =>
-            this.node().kind === 'agent' &&
-            !this.store.agentExportMode() &&
-            this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
-    );
+    readonly isDraggableAgent = computed(() => {
+        const node = this.node();
+        if (node.kind !== 'agent' || this.store.agentExportMode()) return false;
+        const agent = this.store.agents().find((candidate) => candidate.id === node.agentId);
+        return canOnEntity(agent ?? {}, ActionCode.Update, this.permissionService, ResourceCode.Agents);
+    });
 
     onAgentDragStart(event: DragEvent): void {
         const n = this.node();

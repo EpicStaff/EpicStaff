@@ -156,9 +156,8 @@ def test_moving_a_node_into_another_orgs_graph_is_400(client_a, org_a, org_b, mo
 
     resp = client_a.patch(f"{url}{node.id}/", {"graph": Graph.objects.create(name="B", org=org_b).id}, format="json")
 
-    # `graph` is an OrgScopedPrimaryKeyRelatedField: a cross-org pk fails field validation.
     assert resp.status_code == 400
-    assert "does not exist" in str(resp.data)
+    assert resp.data["message"] == "graph: graph cannot be changed"
     node.refresh_from_db()
     assert node.graph.org_id == org_a.id
 

@@ -1,9 +1,13 @@
 import itertools
+from collections import defaultdict
 
+from django.db import DatabaseError
 from django.db.models import Count, Exists, F, OuterRef
 from drf_spectacular.utils import extend_schema_field
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.constants.knowledge_constants import DocumentContentScope
 from tables.models.knowledge_models import (
@@ -15,6 +19,7 @@ from tables.models.knowledge_models import (
 )
 from tables.models.knowledge_models.collection_models import clean_collection_description
 from tables.serializers.utils.bulk_ids import BulkIdListField, BulkIdListSerializer
+from tables.serializers.utils.reference_names import _shown_id
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
@@ -270,7 +275,8 @@ class ImportFromStorageResponseSerializer(serializers.Serializer):
 
 
 class SharedCollectionSerializer(serializers.Serializer):
-    collection_id = serializers.IntegerField()
+    # Null for a collection the reader cannot View; its name stays.
+    collection_id = serializers.IntegerField(allow_null=True)
     collection_name = serializers.CharField()
 
 
@@ -280,7 +286,9 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
 
     `content_hash` is the version an edit sends back, as nodes do;
     `shared_with_collections` lists the other collections whose documents use the same
-    file, so the editor can ask whether an edit reaches them.
+    file, so the editor can ask whether an edit reaches them; a collection the reader
+    cannot View is listed by name with a null id. Rendered for a person only with the
+    request in the context; without it every id is shown.
     """
 
     collection_name = serializers.CharField(
@@ -315,7 +323,7 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
             source_collection=OuterRef("pk"),
             document_content_id=document.document_content_id,
         )
-        collections = (
+        collections = list(
             SourceCollection.objects.filter(
                 Exists(live_copies), org_id=document.source_collection.org_id
             )
@@ -324,7 +332,12 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
         )
         return [
             {
-                "collection_id": collection.collection_id,
+                "collection_id": _shown_id(
+                    self,
+                    kind_for("knowledge_source"),
+                    collection.collection_id,
+                    lambda: (shared.collection_id for shared in collections),
+                ),
                 "collection_name": collection.collection_name,
             }
             for collection in collections
@@ -352,7 +365,9 @@ class DocumentContentUpdateSerializer(serializers.Serializer):
     content_hash = serializers.RegexField(r"^[0-9a-f]{64}$")
 
 
-class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SourceCollectionListSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for listing collections.
     Shows basic collection info plus a compact view of available RAG
@@ -385,39 +400,56 @@ class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.
     def get_rag_configurations(self, obj):
         """Compact RAG configs (rag_id/rag_type/status) for the collection list.
 
-        Queries NaiveRag/GraphRag directly (one query each) and merges them; the
-        rag_type comes from the BaseRagType discriminator column. Returns ``[]``
-        on error so one bad collection never breaks the list.
+        Read for every collection the serializer renders at once (a list's child
+        serves every row): NaiveRag and GraphRag one query each, naive ones first;
+        the rag_type comes from the BaseRagType discriminator column. Returns ``[]``
+        on error so a failed read never breaks the list.
         """
-        try:
-            naive_rags = (
-                NaiveRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("naive_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
+        if self._rag_configurations_by_collection is None:
+            rendered = (
+                self.parent.instance
+                if isinstance(self.parent, serializers.ListSerializer)
+                else [obj]
             )
-            graph_rags = (
-                GraphRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("graph_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
+            self._rag_configurations_by_collection = _rag_briefs_by_collection(
+                [collection.pk for collection in rendered]
             )
-            rag_configs = list(itertools.chain(naive_rags, graph_rags))
-            return RagConfigurationBriefSerializer(rag_configs, many=True).data
-        except Exception as e:
-            logger.error(
-                f"Error fetching RAG configurations for collection {obj.collection_id}: {e}"
-            )
-            return []
+        return self._rag_configurations_by_collection.get(obj.pk, [])
+
+    _rag_configurations_by_collection: dict[int, list] | None = None
 
 
-class SourceCollectionDetailSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+def _rag_briefs_by_collection(collection_ids: list[int]) -> dict[int, list]:
+    """Return the compact RAG configs of each collection; {} when they cannot be read."""
+
+    def briefs(model, id_field: str):
+        return model.objects.filter(base_rag_type__source_collection__in=collection_ids).values(
+            collection=F("base_rag_type__source_collection_id"),
+            rag_id=F(id_field),
+            rag_type=F("base_rag_type__rag_type"),
+            status=F("rag_status"),
+        )
+
+    try:
+        by_collection = defaultdict(list)
+        for brief in itertools.chain(
+            briefs(NaiveRag, "naive_rag_id"), briefs(GraphRag, "graph_rag_id")
+        ):
+            by_collection[brief.pop("collection")].append(brief)
+    except DatabaseError as error:
+        logger.error(
+            "Error fetching RAG configurations for collections {}: {}", collection_ids, error
+        )
+        return {}
+    return {
+        collection_id: RagConfigurationBriefSerializer(rag_configs, many=True).data
+        for collection_id, rag_configs in by_collection.items()
+    }
+
+
+class SourceCollectionDetailSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for retrieving a single collection with all details.
     Includes RAG configurations to show what RAG types are available.

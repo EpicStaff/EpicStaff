@@ -1,6 +1,12 @@
-import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { ActionCode, BulkDeleteOptions, BulkDeleteResponse, ResourceCode } from '@shared/models';
+import {
+    ActionCode,
+    BulkDeleteOptions,
+    BulkDeleteResponse,
+    FileAccessDroppedWarning,
+    ResourceCode,
+} from '@shared/models';
 import { bulkDeleteParams } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
@@ -20,6 +26,7 @@ import {
     GraphVersionDto,
     GraphVersionUpdateRequest,
     PatchGraphDtoRequest,
+    SubflowUsage,
     UpdateGraphDtoRequest,
 } from '../models/graph.model';
 import { PreviewGraphVersionResponse } from '../models/graph-version-preview.model';
@@ -65,10 +72,6 @@ export class FlowsApiService {
         );
     }
 
-    getGraphLightById(id: number): Observable<GetGraphLightRequest> {
-        return this.http.get<GetGraphLightRequest>(`${this.configService.apiUrl}graph-light/${id}/`);
-    }
-
     getGraphById(id: number, forceRefresh = false): Observable<GraphDto> {
         const params = forceRefresh ? new HttpParams().set('_ts', Date.now().toString()) : undefined;
         return this.http.get<GraphDto>(`${this.apiUrl}${id}/`, { params });
@@ -92,9 +95,10 @@ export class FlowsApiService {
         });
     }
 
-    bulkSaveGraph(graphId: number, payload: Record<string, unknown>): Observable<GraphDto> {
+    bulkSaveGraph(graphId: number, payload: Record<string, unknown>, context?: HttpContext): Observable<GraphDto> {
         return this.http.post<GraphDto>(`${this.apiUrl}${graphId}/save/`, payload, {
             headers: this.httpHeaders,
+            context,
         });
     }
 
@@ -106,8 +110,9 @@ export class FlowsApiService {
         );
     }
 
-    copyGraph(id: number, name: string): Observable<GraphDto> {
-        return this.http.post<GraphDto>(
+    /** The copy, with the file access it did not keep (`warnings`). */
+    copyGraph(id: number, name: string): Observable<GraphDto & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<GraphDto & { warnings?: FileAccessDroppedWarning[] }>(
             `${this.apiUrl}${id}/copy/`,
             { name },
             {
@@ -188,8 +193,12 @@ export class FlowsApiService {
         );
     }
 
-    getSubflowUsage(graphId: number): Observable<{ parent_flow_ids: number[] }> {
-        return this.http.get<{ parent_flow_ids: number[] }>(`${this.apiUrl}${graphId}/subflow-usage/`);
+    /**
+     * The flows using this flow as a subflow: `parent_flows` names every one (a null `id` for a flow the user
+     * cannot view); `parent_flow_ids` lists only the ones the user can view.
+     */
+    getSubflowUsage(graphId: number): Observable<SubflowUsage> {
+        return this.http.get<SubflowUsage>(`${this.apiUrl}${graphId}/subflow-usage/`);
     }
 
     /** Loads every page of a paginated flows list: the first page, then all remaining pages in parallel.

@@ -75,7 +75,6 @@ class PythonCodeTool(
     OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin, models.Model
 ):
     objects = ActiveManager()
-    all_objects = models.Manager()
 
     name = models.TextField()
     description = models.TextField()

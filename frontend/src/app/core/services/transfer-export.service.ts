@@ -67,7 +67,7 @@ export class TransferExportService {
             ),
             tap((job) => {
                 const excluded = job.kind === 'export' ? (job.result?.excluded ?? []) : [];
-                showExportExclusionWarning(this.toastService, groupExcludedExportItems(excluded));
+                showExportExclusionWarning(this.toastService, groupExcludedExportItems(excluded), job.main_entity);
             }),
             catchError((error: unknown) => {
                 this.toastService.error(describeTransferError(error, 'Failed to export. Please try again.'));

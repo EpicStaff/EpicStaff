@@ -36,8 +36,8 @@ interface Rendered {
     copyGraph: ReturnType<typeof vi.fn>;
 }
 
-function render(): Rendered {
-    const getGraphsLight = vi.fn(() => of([FLOW]));
+function render(flows: GetGraphLightRequest[] = [FLOW]): Rendered {
+    const getGraphsLight = vi.fn(() => of(flows));
     const copyGraph = vi.fn();
     TestBed.configureTestingModule({
         providers: [
@@ -144,5 +144,23 @@ describe('MyFlowsComponent export action', () => {
         clickDialogButton(rendered.fixture, 'Cancel');
 
         TestBed.inject(HttpTestingController).expectNone('/api/graphs/export-jobs/');
+    });
+});
+
+describe('MyFlowsComponent subflow the user cannot see', () => {
+    // A subflow missing from the caller's flow list is one they cannot see: its row is listed by name only.
+    it('lists it by name and offers no menu on it', () => {
+        const { fixture, host } = render([
+            {
+                ...FLOW,
+                subflows: [{ id: 366, name: 'Subflow 1', description: '', updated_at: '2026-09-01T10:00:00Z' }],
+            },
+        ]);
+        const flowCard = host.querySelector<HTMLElement>('.flow-card')!;
+        flowCard.querySelector<HTMLElement>('.card-actions app-button')!.click();
+        fixture.detectChanges();
+
+        expect(flowCard.querySelector('.subflow-item')?.textContent).toContain('Subflow 1');
+        expect(flowCard.querySelector('.subflow-item .menu-button')).toBeNull();
     });
 });

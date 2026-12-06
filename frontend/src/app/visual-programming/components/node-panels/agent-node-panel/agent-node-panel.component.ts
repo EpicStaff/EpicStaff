@@ -21,6 +21,7 @@ import {
     createColumnWidthState,
     CustomInputComponent,
     HelpTooltipComponent,
+    HiddenItemLockComponent,
     JsonEditorComponent,
     MultiSelectComponent,
     SelectDropdownComponent,
@@ -31,7 +32,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { generateUuid } from '@shared/utils';
+import { generateUuid, hiddenReferenceReason } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
 
@@ -49,6 +50,7 @@ import { SurfacesApiService } from '../../../../features/agent-definitions/servi
 import { ToastService } from '../../../../services/notifications';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { AgentNodeTaskUi } from '../../../core/models/agent-node.model';
 import { AgentNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -93,6 +95,7 @@ const LOCAL_SURFACE_VALUE = '__local_surface__';
     selector: 'app-agent-node-panel',
     imports: [
         ReactiveFormsModule,
+        HiddenItemLockComponent,
         CustomInputComponent,
         InputMapComponent,
         SelectDropdownComponent,
@@ -123,6 +126,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly graphId = input<number | null>(null);
 
     public readonly agentDefinitions = signal<AgentDefinition[]>([]);
+    private readonly agentDefinitionsLoaded = signal(false);
     public readonly surfaces = signal<Surface[]>([]);
     private readonly surfacesById = computed(() => new Map(this.surfaces().map((s) => [s.id, s])));
     public readonly agentDefinitionId = signal<number | null>(null);
@@ -152,13 +156,22 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     private readonly rightSchemaErrors = signal<Record<string, string>>({});
     public readonly outputSchemaExampleHint = OUTPUT_SCHEMA_EXAMPLE_HINT;
 
+    /** The agents the user can see, plus the node's saved agent when it is not one of them (locked, kept on save). */
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({
-            name: agent.name,
-            value: agent.id,
-            trailingActionIcon: 'arrow-up-right',
-            trailingActionLabel: 'Open agent in new tab',
-        }))
+        withSavedReference(
+            this.agentDefinitions().map((agent) => ({
+                name: agent.name,
+                value: agent.id,
+                trailingActionIcon: 'arrow-up-right',
+                trailingActionLabel: 'Open agent in new tab',
+            })),
+            {
+                value: this.node().data.agent_definition,
+                name: this.node().referenceNames?.['agent_definition'],
+                reason: hiddenReferenceReason('agent'),
+            },
+            this.agentDefinitionsLoaded()
+        )
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -169,8 +182,13 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly selectedAgentName = computed<string | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
+        return this.agentItems().find((agent) => agent.value === id)?.name ?? null;
     });
+
+    /** The node's saved agent is one the user can't see (the locked item `withSavedReference` adds). */
+    protected readonly isSelectedAgentHidden = computed<boolean>(
+        () => !!this.agentItems().find((agent) => agent.value === this.agentDefinitionId())?.disabled
+    );
 
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
         const id = this.agentDefinitionId();
@@ -312,7 +330,13 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     /** The loaded agents name a changed agent in the mark's tooltip; one not loaded (or gone): `agent #id`. */
     protected readonly agentNameFormat = linkedEntityFormat(
         'agent',
-        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name
+        (id) => this.agentDefinitions().find((agent) => agent.id === id)?.name,
+        () => {
+            const canvasNode = this.panelDiff()?.currentNode;
+            return canvasNode?.type === NodeType.AGENT && this.agentDefinitionsLoaded()
+                ? { id: canvasNode.data.agent_definition, name: canvasNode.referenceNames?.['agent_definition'] }
+                : null;
+        }
     );
 
     private readonly surfaceNameFormat = linkedEntityFormat(
@@ -335,10 +359,15 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         this.agentDefinitionsApi
             .getAgentDefinitions()
             .pipe(
-                catchError(() => of([])),
+                // A failed load leaves the list unloaded: the saved agent is kept but not judged hidden.
+                catchError(() => of(null)),
                 takeUntilDestroyed()
             )
-            .subscribe((defs) => this.agentDefinitions.set(defs));
+            .subscribe((defs) => {
+                if (!defs) return;
+                this.agentDefinitions.set(defs);
+                this.agentDefinitionsLoaded.set(true);
+            });
 
         this.surfacesApi
             .getSurfaces()

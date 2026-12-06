@@ -19,7 +19,8 @@ from src.shared.models import CodeResultData
 from storage_credentials.models import TemporaryStorageAccount
 from tables.models import (
     Graph,
-    GraphStorageFile,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
     PythonCode,
     PythonCodeResult,
     PythonCodeTool,
@@ -218,8 +219,9 @@ def test_a_refused_storage_scope_tells_the_user_why_in_stderr(
 ):
     graph = Graph.objects.create(name="wildcard-folder-flow", org=org)
     folder = StorageFile.objects.create(org=org, name="*", path="*/", item_type="folder")
-    GraphStorageFile.objects.create(graph=graph, storage_file=folder)
-    node = PythonNode.objects.create(graph=graph, python_code=python_code, storage_grant_read=True)
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(access_list=access_list, storage_file=folder, can_view="allow")
+    node = PythonNode.objects.create(graph=graph, python_code=python_code, storage_access_list=access_list)
 
     execution_id = RunPythonCodeService().run_target(
         target_type="python_node", target_id=node.pk, variables={}, organization_id=org.id, user=user

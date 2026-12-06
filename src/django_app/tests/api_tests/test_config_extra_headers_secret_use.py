@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from rbac.models.enums import Permission, ResourceType
 from ai_models.models import EmbeddingConfig, LLMConfig
+from tables.services.secrets import secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 MARKER_HEADERS = {"Authorization": "Bearer epicstaff_secret(GATEWAY_TOKEN)"}
@@ -180,7 +181,10 @@ class TestHeaderMarkersNeedSecretsUse:
 
         assert response.status_code == 201, response.json()
 
-    def test_use_holder_can_add_markers(self, use_client, endpoint, model):
+    def test_use_holder_can_add_markers(self, use_client, default_org, endpoint, model):
+        # The marker names a secret the role may use; a name no secret has is refused.
+        secret_service.create(text="token", org=default_org, name="GATEWAY_TOKEN")
+
         response = use_client.post(
             endpoint,
             {"custom_name": "marker-use", "extra_headers": MARKER_HEADERS},

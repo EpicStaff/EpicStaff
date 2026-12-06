@@ -1,5 +1,5 @@
 <app-drag-drop-area
-    [permissionResource]="ResourceCode.KnowledgeSources"
+    [enabled]="canEdit()"
     (filesDropped)="filesUploaded.emit($event)"
 >
     <div class="list">
@@ -10,14 +10,15 @@
             @if (hasInvalidFiles()) {
                 <div class="list__file-error list__file-error--medium">File validation errors</div>
             }
-            <app-button
-                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
-                type="outline-primary"
-                [leftIcon]="'plus'"
-                (click)="fileInput.click()"
-            >
-                Add more files
-            </app-button>
+            @if (canEdit()) {
+                <app-button
+                    type="outline-primary"
+                    [leftIcon]="'plus'"
+                    (click)="fileInput.click()"
+                >
+                    Add more files
+                </app-button>
+            }
 
             <input
                 #fileInput
@@ -76,20 +77,21 @@
                                 <div class="list__upload-spinner"></div>
                             } @else {
                                 <app-list-actions>
-                                    <button
-                                        #removeButton
-                                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
-                                        type="button"
-                                        class="files__file-action"
-                                        [attr.aria-label]="'Remove ' + item.file_name"
-                                        matTooltip="Remove file"
-                                        (click)="$event.stopPropagation(); onDelete(item)"
-                                    >
-                                        <app-svg-icon
-                                            icon="x"
-                                            size="1rem"
-                                        />
-                                    </button>
+                                    @if (canEdit()) {
+                                        <button
+                                            #removeButton
+                                            type="button"
+                                            class="files__file-action"
+                                            [attr.aria-label]="'Remove ' + item.file_name"
+                                            matTooltip="Remove file"
+                                            (click)="$event.stopPropagation(); onDelete(item)"
+                                        >
+                                            <app-svg-icon
+                                                icon="x"
+                                                size="1rem"
+                                            />
+                                        </button>
+                                    }
                                 </app-list-actions>
                             }
                         </div>

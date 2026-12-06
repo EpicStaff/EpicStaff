@@ -10,10 +10,8 @@ import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
-import { SelectStorageFilesDialogComponent } from '../../features/files/components/select-storage-files-dialog/select-storage-files-dialog.component';
 import { ToastService } from '../../services/notifications';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
-import { FlowFilesButtonComponent } from '../components/flow-files-button/flow-files-button.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
 import { generatePortsForNode } from '../core/helpers/helpers';
 import { NodeModel } from '../core/models/node.model';
@@ -26,15 +24,14 @@ import { FLOW_ACTIONS_WITH_USE, grantPermissions } from '../utils/testing/permis
 import { FlowGraphComponent } from './flow-graph.component';
 
 /**
- * The toolbar keys that change the flow, export it or open its files, pressed the way a user presses them, against
- * the real toolbar template, Foblex canvas and export/import and files buttons. Each must be refused to a user the
- * button is hidden from. Dialogs are a stub: what a key opens is read from what was asked of the dialog service.
+ * The toolbar keys that change or export the flow, pressed the way a user presses them, against the real toolbar
+ * template, Foblex canvas and export/import button. Each must be refused to a user the button is hidden from.
+ * Dialogs are a stub: what a key opens is read from what was asked of the dialog service.
  */
 
 const FLOW_ID = 3;
 
 const AUTO_ARRANGE = { code: 'KeyL', key: 'l', altKey: true };
-const ADD_FILES = { code: 'KeyU', key: 'u', altKey: true };
 const EXPORT_IMPORT = { code: 'KeyX', key: 'x', altKey: true };
 const EXTRACT_SUBFLOW = { code: 'KeyG', key: 'g', altKey: true };
 
@@ -56,7 +53,6 @@ function pythonNode(id: string, position: { x: number; y: number }): NodeModel {
 interface MountOptions {
     readonly isPreview?: boolean;
     readonly flowActions?: ActionCode[];
-    readonly fileActions?: ActionCode[];
 }
 
 describe('FlowGraphComponent canvas toolbar keys', () => {
@@ -102,7 +98,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
                     MatTooltipModule,
                     HasPermissionDirective,
                     FlowExportImportButtonComponent,
-                    FlowFilesButtonComponent,
                     FlowShortcutsButtonComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
@@ -110,7 +105,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
         });
         grantPermissions({
             [ResourceCode.Flows]: options.flowActions ?? [...FLOW_ACTIONS_WITH_USE, ActionCode.Export],
-            [ResourceCode.Files]: options.fileActions ?? [ActionCode.Read],
         });
         vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
         flowService = TestBed.inject(FlowService);
@@ -124,7 +118,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             connections: [],
         });
         fixture.componentRef.setInput('currentFlowId', FLOW_ID);
-        fixture.componentRef.setInput('flowName', 'Support flow');
         fixture.detectChanges();
         return fixture.componentInstance;
     }
@@ -205,21 +198,5 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
         TestBed.tick();
 
         expect(exportMenuItems()).toEqual(expected);
-    });
-
-    it.each([
-        ['a user who may read files', {}, [{ flowId: FLOW_ID, flowName: 'Support flow' }]],
-        ['a user without access to files', { fileActions: [] }, []],
-        ['a version preview', { isPreview: true }, []],
-    ])('Alt+U opens the files of this flow only for a user who may (%s)', (_who, options: MountOptions, expected) => {
-        mount(options);
-
-        press(ADD_FILES);
-
-        expect(
-            dialog.open.mock.calls
-                .filter(([component]) => component === SelectStorageFilesDialogComponent)
-                .map(([, config]) => (config as { data: unknown }).data)
-        ).toEqual(expected);
     });
 });

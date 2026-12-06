@@ -21,7 +21,7 @@ from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
 pytestmark = pytest.mark.django_db
 
-GRANT = BinPurgeGrant(actor="user 1")
+GRANT = BinPurgeGrant(actor="user 1", purgeable=lambda entries: entries)
 
 
 @pytest.fixture

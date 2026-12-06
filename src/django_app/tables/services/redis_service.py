@@ -82,23 +82,20 @@ class RedisService(metaclass=SingletonMeta):
         *,
         session_data: SessionData,
         org_id: int,
-        storage_credentials: StorageCredentials | None = None,
-        storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
+        storage_credentials_by_access_key: dict[str, StorageCredentials] | None = None,
     ) -> int:
         """Publish session data to crew, with every secret sealed for transport on a copy.
 
-        The caller's `session_data` stays unresolved: neither sealed values nor
-        `storage_credentials` may touch it. `resolve_payload` returns a deep copy and
-        both exist only on that copy, which is the payload published to Redis.
+        The caller's `session_data` stays unresolved: neither sealed values nor storage
+        credentials may touch it. `resolve_payload` returns a deep copy and both exist
+        only on that copy, which is the payload published to Redis.
 
-        `storage_credentials` and `storage_credentials_by_grant` are authoritative and
-        unconditionally overwrite whatever the copy carries -- the same fields of
-        `session_data` are never read here, by design (they must never reach the
-        original object at all).
+        `storage_credentials_by_access_key` is authoritative and unconditionally
+        overwrites whatever the copy carries -- the same field of `session_data` is never
+        read here, by design (it must never reach the original object at all).
         """
         resolved = secret_resolver.resolve_payload(payload=session_data, org_id=org_id)
-        resolved.storage_credentials = storage_credentials
-        resolved.storage_credentials_by_grant = dict(storage_credentials_by_grant or {})
+        resolved.storage_credentials_by_access_key = dict(storage_credentials_by_access_key or {})
 
         return self.redis_client.publish(
             settings.SESSION_SCHEMA_CHANNEL,

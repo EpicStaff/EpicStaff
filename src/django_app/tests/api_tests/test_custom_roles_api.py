@@ -2,8 +2,15 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from rbac.models import Organization, OrganizationUser, Role, RolePermission
+from rbac.models import (
+    Organization,
+    OrganizationUser,
+    Role,
+    RoleFlowEntityPermission,
+    RolePermission,
+)
 from rbac.models.enums import BuiltInRole, Permission
+from tables.models import Graph
 
 
 @pytest.fixture
@@ -701,3 +708,219 @@ def test_search_combines_with_org_ids(auth_client, superadmin_roles_api, acme, b
     custom_names = {r["name"] for r in body["results"]}
     assert "Billing Acme" in custom_names
     assert "Billing Beta" not in custom_names
+
+
+# ---- Default Actions, the new-items checkbox and own rules on items ----
+
+
+def _stored_flow_rules(role):
+    return dict(
+        RoleFlowEntityPermission.objects.filter(role=role).values_list("graph_id", "permissions")
+    )
+
+
+def _permissions_of(body):
+    return {entry["resource_type"]: entry for entry in body["permissions"]}
+
+
+@pytest.mark.django_db
+def test_patch_role_with_entity_permission_changes(auth_client, admin_acme, acme):
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    hidden_bot = Graph.objects.create(name="Hidden bot", org=acme)
+    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
+    client = auth_client(admin_acme)
+
+    resp = client.patch(
+        f"{ROLES_URL}{role.id}/",
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+                {"resource_type": "agents", "actions": ["read", "update"]},
+            ],
+            "entity_permission_changes": [
+                {"entity_kind": "flow", "entity_id": refund_bot.id, "actions": ["read", "update"]},
+                {"entity_kind": "flow", "entity_id": hidden_bot.id, "actions": []},
+            ],
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _stored_flow_rules(role) == {refund_bot.id: 6, hidden_bot.id: 0}
+    flows_row = RolePermission.objects.get(role=role, resource_type="flows")
+    assert (flows_row.permissions, flows_row.allowed_permissions) == (2, 6)
+    for body in (resp.json(), client.get(f"{ROLES_URL}{role.id}/").json()):
+        assert _permissions_of(body) == {
+            "flows": {
+                "resource_type": "flows",
+                "actions": ["read"],
+                "auto_grant_new_entities": False,
+            },
+            "agents": {
+                "resource_type": "agents",
+                "actions": ["read", "update"],
+                "auto_grant_new_entities": True,
+            },
+        }
+
+    resp = client.patch(
+        f"{ROLES_URL}{role.id}/",
+        {
+            "entity_permission_changes": [
+                {"entity_kind": "flow", "entity_id": refund_bot.id, "actions": None}
+            ]
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _stored_flow_rules(role) == {hidden_bot.id: 0}
+    assert RolePermission.objects.get(role=role, resource_type="flows").allowed_permissions == 2
+
+
+@pytest.mark.django_db
+def test_create_role_with_the_new_items_checkbox_off(auth_client, admin_acme, acme):
+    resp = auth_client(admin_acme).post(
+        ROLES_URL,
+        {
+            "org_id": acme.id,
+            "name": "Support-api",
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False}
+            ],
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    assert _permissions_of(resp.json())["flows"]["auto_grant_new_entities"] is False
+    row = RolePermission.objects.get(role_id=resp.json()["id"], resource_type="flows")
+    assert (row.permissions, row.allowed_permissions, row.auto_grant_new_entities) == (2, 2, False)
+
+
+@pytest.mark.django_db
+def test_type_with_no_actions_is_still_listed_while_its_checkbox_is_off(
+    auth_client, admin_acme, acme
+):
+    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
+    client = auth_client(admin_acme)
+    client.patch(
+        f"{ROLES_URL}{role.id}/",
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+                {"resource_type": "agents", "actions": ["read"]},
+            ]
+        },
+        format="json",
+    )
+
+    resp = client.patch(f"{ROLES_URL}{role.id}/", {"permissions": []}, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["permissions"] == [
+        {"resource_type": "flows", "actions": [], "auto_grant_new_entities": False}
+    ]
+
+
+@pytest.fixture
+def role_with_flows_files_and_roles(acme):
+    """A custom role holding a type with the new-items setting, files (per-item rules, no
+    setting) and an admin type (neither)."""
+    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
+    RolePermission.objects.create(
+        role=role, resource_type="flows", permissions=2, allowed_permissions=2,
+        auto_grant_new_entities=False,
+    )
+    RolePermission.objects.create(
+        role=role, resource_type="files", permissions=3, allowed_permissions=3
+    )
+    RolePermission.objects.create(
+        role=role, resource_type="roles", permissions=2, allowed_permissions=2
+    )
+    return role
+
+
+@pytest.mark.django_db
+def test_only_a_type_that_has_the_new_items_setting_carries_it(
+    auth_client, admin_acme, role_with_flows_files_and_roles
+):
+    role = role_with_flows_files_and_roles
+
+    body = auth_client(admin_acme).get(f"{ROLES_URL}{role.id}/").json()
+
+    assert _permissions_of(body) == {
+        "flows": {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+        "files": {"resource_type": "files", "actions": ["create", "read"]},
+        "roles": {"resource_type": "roles", "actions": ["read"]},
+    }
+
+
+@pytest.mark.django_db
+def test_role_read_and_saved_back_unchanged_is_accepted_and_changes_nothing(
+    auth_client, admin_acme, role_with_flows_files_and_roles
+):
+    role = role_with_flows_files_and_roles
+    client = auth_client(admin_acme)
+    stored = lambda: list(
+        RolePermission.objects.filter(role=role)
+        .order_by("id")
+        .values("id", "resource_type", "permissions", "allowed_permissions", "auto_grant_new_entities")
+    )
+    stored_before = stored()
+    received = client.get(f"{ROLES_URL}{role.id}/").json()
+
+    resp = client.patch(
+        f"{ROLES_URL}{role.id}/", {"permissions": received["permissions"]}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.json()
+    assert resp.json()["permissions"] == received["permissions"]
+    assert stored() == stored_before
+
+
+@pytest.mark.django_db
+def test_rule_on_another_organizations_flow_is_refused_as_not_found(
+    auth_client, admin_acme, acme, beta
+):
+    foreign_flow = Graph.objects.create(name="Foreign bot", org=beta)
+    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
+
+    resp = auth_client(admin_acme).patch(
+        f"{ROLES_URL}{role.id}/",
+        {
+            "name": "Renamed-api",
+            "entity_permission_changes": [
+                {"entity_kind": "flow", "entity_id": foreign_flow.id, "actions": ["read"]}
+            ],
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.json()["errors"] == [
+        {
+            "field": "entity_permission_changes",
+            "value": {"entity_kind": "flow", "entity_id": foreign_flow.id},
+            "reason": "Not found.",
+        }
+    ]
+    assert _stored_flow_rules(role) == {}
+    assert Role.objects.get(pk=role.id).name == "Support-api"
+
+
+@pytest.mark.django_db
+def test_default_actions_without_view_are_refused(auth_client, admin_acme, acme):
+    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
+
+    resp = auth_client(admin_acme).patch(
+        f"{ROLES_URL}{role.id}/",
+        {"permissions": [{"resource_type": "flows", "actions": ["update"]}]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert [(error["field"], error["reason"]) for error in resp.json()["errors"]] == [
+        ("permissions", "Edit cannot be given without View.")
+    ]
+    assert not RolePermission.objects.filter(role=role).exists()

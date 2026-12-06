@@ -16,10 +16,13 @@ from drf_spectacular.utils import (
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 from rbac.schemas.admin_surface import admin_read_forbidden_403, admin_write_forbidden_403
+from rbac.serializers.entity_permissions import RoleAccessChangeSummarySerializer
 from rbac.serializers.permissions import RoleResponseSerializer
 from rbac.serializers.roles import (
     RoleDeletePreviewSerializer,
     RoleDeleteResultSerializer,
+    RoleDuplicateResponseSerializer,
+    RoleDuplicateSerializer,
     RoleListResponseSerializer,
     RoleWriteSerializer,
 )
@@ -175,17 +178,85 @@ ROLES_CREATE_POST = {
     ],
 }
 
+ROLES_DUPLICATE_POST = {
+    "summary": "Duplicate a role, with its own rules on items",
+    "description": (
+        "Creates a custom role holding the source role's Default Actions and new-items "
+        "settings. In the source's organization the copy also gets every own rule of the "
+        "source, rules on items the caller cannot see or in the recycle bin included. "
+        "Into another organization (`org_id`) only the Default Actions and new-items "
+        "settings are copied, and `entity_permissions_copied` is false. A built-in "
+        "source needs `org_id`. Requires ROLES read on the source and ROLES create in "
+        "the target organization; the whole copy is held to the ceiling rule, and a "
+        "refused copy creates nothing."
+    ),
+    "request": RoleDuplicateSerializer,
+    "responses": {
+        201: RoleDuplicateResponseSerializer,
+        400: _NAME_CONFLICT_400,
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: admin_write_forbidden_403(
+            "permission_denied (no ROLES create in the target organization), "
+            "org_membership_required (the caller is not a member of the target "
+            "organization) or "
+            "permission_escalation_denied (the copy holds an action the caller does not; "
+            "items the caller cannot see are only counted in `hidden_denied_count`)."
+        ),
+        404: _NOT_FOUND_404,
+    },
+    "examples": [
+        OpenApiExample(
+            "Copy in the same organization",
+            value={"name": "Support (copy)", "description": "Support with Refund bot editing"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Copy into another organization",
+            value={"name": "Support", "org_id": 20},
+            request_only=True,
+        ),
+    ],
+}
+
 ROLES_UPDATE_PATCH = {
-    "summary": "Edit a custom role (name / description / permissions)",
+    "summary": "Edit a custom role (name / description / permissions / own rules on items)",
     "description": (
         "Partial update. If `permissions` is sent it fully replaces the "
-        "role's matrix. Built-in roles are immutable; the ceiling rule "
-        "applies to added bits. Changes take effect for assignees on their "
-        "next request."
+        "role's Default Actions; every action needs `read` next to it. "
+        "`entity_permission_changes` sets or removes the role's own rules on "
+        "single items and touches only the items it lists; a folder's removal "
+        "with `include_inside` also removes the role's rules on every item "
+        "inside it, those the caller cannot view included. "
+        "`remove_actions_everywhere` takes actions out of every own rule of the "
+        "role on a kind of item, hidden ones included; an item "
+        "`entity_permission_changes` lists keeps its own change. An item that is "
+        "missing, in the recycle bin, in another organization or hidden from "
+        "the caller is refused as 'Not found.' (400). Built-in roles are "
+        "immutable; the ceiling rule applies to added bits. Changes take "
+        "effect for assignees on their next request. With ?dry_run=true the "
+        "save runs and is rolled back: nothing is stored, and the response says "
+        "what would change; a refused dry run answers exactly like the save."
     ),
+    "parameters": [
+        OpenApiParameter(
+            name="dry_run",
+            location=OpenApiParameter.QUERY,
+            type=OpenApiTypes.BOOL,
+            required=False,
+            description=(
+                "If true, store nothing and return `changed` and `summary`: one line "
+                "per change, then how many items gain or lose each action (items the "
+                "caller cannot view only counted)."
+            ),
+        ),
+    ],
     "request": RoleWriteSerializer,
     "responses": {
-        200: RoleResponseSerializer,
+        200: PolymorphicProxySerializer(
+            component_name="RoleUpdateOrPreview",
+            serializers=[RoleResponseSerializer, RoleAccessChangeSummarySerializer],
+            resource_type_field_name=None,
+        ),
         400: _NAME_CONFLICT_400,
         401: UNAUTHORIZED_401_RESPONSE,
         403: _WRITE_FORBIDDEN_403,
@@ -197,6 +268,47 @@ ROLES_UPDATE_PATCH = {
             value={
                 "name": "Billing L2",
                 "permissions": [{"resource_type": "secrets", "actions": ["read"]}],
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Dry-run preview",
+            value={
+                "changed": True,
+                "summary": [
+                    "Default Actions for flows: \N{MINUS SIGN} Export",
+                    "Export will be removed from 12 flows and 4 items you can't see.",
+                ],
+            },
+            response_only=True,
+            status_codes=["200"],
+        ),
+        OpenApiExample(
+            "Own rules on two flows: set one, remove the other",
+            value={
+                "entity_permission_changes": [
+                    {"entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"]},
+                    {"entity_kind": "flow", "entity_id": 15, "actions": None},
+                ],
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Take Edit out of every own rule on files",
+            value={"remove_actions_everywhere": [{"entity_kind": "file", "actions": ["update"]}]},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Reset a folder and every rule inside it",
+            value={
+                "entity_permission_changes": [
+                    {
+                        "entity_kind": "file",
+                        "entity_id": 31,
+                        "actions": None,
+                        "include_inside": True,
+                    },
+                ],
             },
             request_only=True,
         ),

@@ -1,3 +1,5 @@
+@use '../../../../../../../../../styles/header-action-buttons';
+
 // Row indent grows with the nesting level the template sets in --tree-level.
 $row-indent: calc(0.75rem + var(--tree-level, 0) * 1.25rem);
 // Row parts besides the name: chevron 24px + icon 12px + hover actions 64px (two 20px buttons, 8px gap, 8px padding each side).
@@ -332,6 +334,15 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         flex-shrink: 0;
     }
 
+    &__lock {
+        display: inline-flex;
+        align-items: center;
+        margin-left: auto;
+        padding: 0 0.5rem;
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
+    }
+
     &__hover-actions {
         display: flex;
         align-items: center;
@@ -433,6 +444,10 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
                 background-color: transparent;
             }
         }
+    }
+
+    &__tooltip-host {
+        @include header-action-buttons.tooltip-host;
     }
 
     &__context-menu-divider {

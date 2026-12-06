@@ -22,7 +22,7 @@ import {
     ListComponent,
     ListRowComponent,
 } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
 import { filter, switchMap } from 'rxjs';
@@ -44,12 +44,14 @@ import { DocumentsStorageService } from '../../../../../services/documents-stora
         ListRowComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CollectionFilesComponent {
     documents = model<DisplayedListDocument[]>([]);
+    /** The collection the files are in: downloading a file needs Export on it, removing one Edit. */
+    readonly collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
     /** "Filter by type" choice; `null` shows every type. Only narrows what is listed — `documents` stay whole. */
     readonly fileTypeFilter = input<string | null>(null);
     downloadRequested = output<number>();

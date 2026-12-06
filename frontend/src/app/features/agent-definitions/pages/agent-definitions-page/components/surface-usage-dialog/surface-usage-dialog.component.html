@@ -61,30 +61,26 @@
                     @for (agent of loaded.agents; track $index) {
                         <li class="usage-row">
                             <span class="usage-row__name">{{ agent.agentName }}</span>
-                            <span class="usage-row__place">{{ agent.placeLabel }}</span>
-                            <button
-                                type="button"
-                                class="usage-row__open"
-                                [attr.aria-label]="'Open ' + agent.agentName"
-                                [matTooltip]="'Open ' + agent.agentName"
-                                (click)="openAgent(agent.agentId)"
-                            >
-                                <app-svg-icon
-                                    icon="external-link"
-                                    size="16px"
-                                />
-                            </button>
+                            @if (agent.agentId === null) {
+                                <app-hidden-item-lock kind="agent" />
+                            } @else {
+                                <span class="usage-row__place">{{ agent.placeLabel }}</span>
+                                <button
+                                    type="button"
+                                    class="usage-row__open"
+                                    [attr.aria-label]="'Open ' + agent.agentName"
+                                    [matTooltip]="'Open ' + agent.agentName"
+                                    (click)="openAgent(agent.agentId)"
+                                >
+                                    <app-svg-icon
+                                        icon="external-link"
+                                        size="16px"
+                                    />
+                                </button>
+                            }
                         </li>
                     } @empty {
-                        @if (loaded.hiddenAgentCount === 0) {
-                            <li class="usage-list__empty">Not used by any agent.</li>
-                        }
-                    }
-                    @if (loaded.hiddenAgentCount > 0) {
-                        <li class="usage-list__hidden">
-                            +{{ loaded.hiddenAgentCount }} {{ loaded.hiddenAgentCount === 1 ? 'agent' : 'agents' }} you
-                            don't have access to
-                        </li>
+                        <li class="usage-list__empty">Not used by any agent.</li>
                     }
                 </ul>
             </section>
@@ -98,86 +94,85 @@
                     Flow <span class="usage-section__count">{{ flowCount() }}</span>
                 </div>
                 <ul class="usage-list">
-                    @for (flow of loaded.flows; track flow.flowId) {
-                        <li class="usage-flow">
-                            <div class="usage-row usage-row--flow">
-                                <button
-                                    type="button"
-                                    class="usage-row__chevron-btn"
-                                    [attr.aria-label]="isFlowExpanded(flow.flowId) ? 'Collapse' : 'Expand'"
-                                    [attr.aria-expanded]="isFlowExpanded(flow.flowId)"
-                                    [matTooltip]="isFlowExpanded(flow.flowId) ? 'Collapse' : 'Expand'"
-                                    (click)="toggleFlow(flow.flowId)"
-                                >
-                                    <app-svg-icon
-                                        class="usage-row__chevron"
-                                        [class.usage-row__chevron--open]="isFlowExpanded(flow.flowId)"
-                                        icon="chevron-down-filled"
-                                        size="8px"
-                                    />
-                                </button>
-                                <button
-                                    type="button"
-                                    class="usage-row__toggle"
-                                    tabindex="-1"
-                                    (click)="toggleFlow(flow.flowId)"
-                                >
-                                    <span class="usage-row__name">{{ flow.flowName }}</span>
-                                    <span class="usage-row__place"
-                                        >· {{ flow.nodes.length }}
-                                        {{ flow.nodes.length === 1 ? 'node' : 'nodes' }}</span
+                    @for (flow of loaded.flows; track $index) {
+                        @if (flow.flowId === null) {
+                            <li class="usage-row">
+                                <span class="usage-row__name">{{ flow.flowName }}</span>
+                                <app-hidden-item-lock kind="flow" />
+                            </li>
+                        } @else {
+                            <li class="usage-flow">
+                                <div class="usage-row usage-row--flow">
+                                    <button
+                                        type="button"
+                                        class="usage-row__chevron-btn"
+                                        [attr.aria-label]="isFlowExpanded(flow.flowId) ? 'Collapse' : 'Expand'"
+                                        [attr.aria-expanded]="isFlowExpanded(flow.flowId)"
+                                        [matTooltip]="isFlowExpanded(flow.flowId) ? 'Collapse' : 'Expand'"
+                                        (click)="toggleFlow(flow.flowId)"
                                     >
-                                </button>
-                                <button
-                                    type="button"
-                                    class="usage-row__open"
-                                    [attr.aria-label]="'Open ' + flow.flowName"
-                                    [matTooltip]="'Open ' + flow.flowName"
-                                    (click)="openFlow(flow.flowId)"
-                                >
-                                    <app-svg-icon
-                                        icon="external-link"
-                                        size="16px"
-                                    />
-                                </button>
-                            </div>
-                            @if (isFlowExpanded(flow.flowId)) {
-                                <div class="usage-flow__nodes">
-                                    @for (node of flow.nodes; track node.nodeId) {
-                                        <div class="usage-row usage-row--node">
-                                            <span class="usage-row__name">
-                                                {{ node.nodeName }}
-                                                @if (node.agentName) {
-                                                    <span class="usage-row__place">· {{ node.agentName }}</span>
-                                                }
-                                            </span>
-                                            <button
-                                                type="button"
-                                                class="usage-row__open"
-                                                [attr.aria-label]="'Open ' + node.nodeName + ' in ' + flow.flowName"
-                                                [matTooltip]="'Open ' + node.nodeName"
-                                                (click)="openFlow(flow.flowId, node.nodeId)"
-                                            >
-                                                <app-svg-icon
-                                                    icon="external-link"
-                                                    size="16px"
-                                                />
-                                            </button>
-                                        </div>
-                                    }
+                                        <app-svg-icon
+                                            class="usage-row__chevron"
+                                            [class.usage-row__chevron--open]="isFlowExpanded(flow.flowId)"
+                                            icon="chevron-down-filled"
+                                            size="8px"
+                                        />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="usage-row__toggle"
+                                        tabindex="-1"
+                                        (click)="toggleFlow(flow.flowId)"
+                                    >
+                                        <span class="usage-row__name">{{ flow.flowName }}</span>
+                                        <span class="usage-row__place"
+                                            >· {{ flow.nodes.length }}
+                                            {{ flow.nodes.length === 1 ? 'node' : 'nodes' }}</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="usage-row__open"
+                                        [attr.aria-label]="'Open ' + flow.flowName"
+                                        [matTooltip]="'Open ' + flow.flowName"
+                                        (click)="openFlow(flow.flowId)"
+                                    >
+                                        <app-svg-icon
+                                            icon="external-link"
+                                            size="16px"
+                                        />
+                                    </button>
                                 </div>
-                            }
-                        </li>
-                    } @empty {
-                        @if (loaded.hiddenFlowCount === 0) {
-                            <li class="usage-list__empty">No direct flow usage yet.</li>
+                                @if (isFlowExpanded(flow.flowId)) {
+                                    <div class="usage-flow__nodes">
+                                        @for (node of flow.nodes; track node.nodeId) {
+                                            <div class="usage-row usage-row--node">
+                                                <span class="usage-row__name">
+                                                    {{ node.nodeName }}
+                                                    @if (node.agentName) {
+                                                        <span class="usage-row__place">· {{ node.agentName }}</span>
+                                                    }
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    class="usage-row__open"
+                                                    [attr.aria-label]="'Open ' + node.nodeName + ' in ' + flow.flowName"
+                                                    [matTooltip]="'Open ' + node.nodeName"
+                                                    (click)="openFlow(flow.flowId, node.nodeId)"
+                                                >
+                                                    <app-svg-icon
+                                                        icon="external-link"
+                                                        size="16px"
+                                                    />
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </li>
                         }
-                    }
-                    @if (loaded.hiddenFlowCount > 0) {
-                        <li class="usage-list__hidden">
-                            +{{ loaded.hiddenFlowCount }} {{ loaded.hiddenFlowCount === 1 ? 'flow' : 'flows' }} you
-                            don't have access to
-                        </li>
+                    } @empty {
+                        <li class="usage-list__empty">No direct flow usage yet.</li>
                     }
                 </ul>
             </section>

@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
@@ -16,7 +16,7 @@ import { RagConfigurationDialogComponent } from '../rag-configuration-dialog.com
     selector: 'app-naive-rag-configuration-dialog',
     templateUrl: './naive-rag-configuration-dialog.component.html',
     styleUrls: ['../rag-configuration-dialog.component.scss'],
-    imports: [NaiveRagConfigurationComponent, ButtonComponent, HasPermissionDirective],
+    imports: [NaiveRagConfigurationComponent, ButtonComponent, HasEntityActionDirective],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent {

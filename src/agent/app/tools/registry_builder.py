@@ -150,7 +150,11 @@ class ToolRegistryBuilder:
     def add_python_code_tool(
         self, data: PythonCodeToolData, storage_credentials: StorageCredentials | None = None
     ) -> Self:
-        """Register a python-code tool. Name, description, and schema come from ``data``."""
+        """Register a python-code tool. Name, description, and schema come from ``data``.
+
+        ``storage_credentials`` is the node's account: only a tool minted for it (one
+        with a ``storage_access_key``) runs with it; any other tool gets no storage.
+        """
         self._check_built()
         clean_name = sanitize_tool_name(data.name)
         self._add_name(clean_name)
@@ -160,7 +164,11 @@ class ToolRegistryBuilder:
             parameters_schema=data.args_schema.model_dump(),
         )
         executor = PythonCodeToolExecutor(
-            self._sandbox, data, storage_credentials=storage_credentials
+            self._sandbox,
+            data,
+            storage_credentials=(
+                storage_credentials if data.python_code.storage_access_key is not None else None
+            ),
         )
         self._registry.register(spec, executor)
         return self

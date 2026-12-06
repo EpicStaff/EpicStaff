@@ -14,7 +14,7 @@
             />
 
             <app-button
-                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                 mod="small"
                 type="outline-primary"
                 (click)="initDocuments()"
@@ -22,7 +22,7 @@
                 Re-include files
             </app-button>
             <app-button
-                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                 mod="small"
                 [type]="bulkBtnActive() ? 'primary' : 'outline-primary'"
                 [disabled]="!filteredAndCheckedDocIds().length"
@@ -31,7 +31,7 @@
                 Bulk configuration
             </app-button>
             <button
-                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                 type="button"
                 class="configure__bulk-delete"
                 [class.configure__bulk-delete--disabled]="!filteredAndCheckedDocIds().length"
@@ -52,6 +52,7 @@
             [showBulkRow]="showBulkRow()"
             [statusFilter]="statusFilter()"
             [ragId]="naiveRagId()"
+            [collection]="collection()"
             [(selectedRagDocId)]="selectedRagDocId"
             (docsCheckChange)="filteredAndCheckedDocIds.set($event)"
             (applyBulkUpdate)="applyPendingBulkEdit($event)"

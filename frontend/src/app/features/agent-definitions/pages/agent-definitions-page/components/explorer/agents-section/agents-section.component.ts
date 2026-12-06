@@ -3,6 +3,7 @@ import {
     afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
+    computed,
     ElementRef,
     inject,
     output,
@@ -10,8 +11,10 @@ import {
     viewChild,
 } from '@angular/core';
 import { ButtonComponent, FetchErrorStateComponent } from '@shared/components';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity, extractHttpErrorMessage } from '@shared/utils';
 
+import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
 import { ExplorerGroupBlockComponent } from '../group-block/group-block.component';
@@ -40,11 +43,21 @@ export class AgentsSectionComponent {
     protected readonly newGroupError = signal<string | null>(null);
     protected readonly creatingGroup = signal<boolean>(false);
 
+    /** Export is offered when the user may export every selected agent. */
+    protected readonly canExportSelection = computed(() => {
+        const selected = this.store.agents().filter((agent) => this.store.selectedAgentIds().has(agent.id));
+        return (
+            selected.length > 0 &&
+            selected.every((agent) => canOnEntity(agent, ActionCode.Export, this.permissions, ResourceCode.Agents))
+        );
+    });
+
     private readonly focusNewGroupInput = afterRenderEffect(() => this.newGroupInput()?.nativeElement.focus());
 
     readonly trackByKey = (_: number, n: BranchTreeNode) => nodeKey(n);
 
     protected readonly store: AgentsPageStore = inject(AgentsPageStore);
+    private readonly permissions = inject(PermissionsService);
 
     onSelect(node: BranchTreeNode): void {
         this.selectNode.emit(node);

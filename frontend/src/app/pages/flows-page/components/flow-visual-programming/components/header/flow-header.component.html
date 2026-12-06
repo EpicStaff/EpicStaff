@@ -28,7 +28,7 @@
                 </div>
                 <button
                     type="button"
-                    *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
+                    *appHasEntityAction="[graph ?? {}, ActionCode.Update, ResourceCode.Flows]"
                     class="edit-name-btn"
                     (click)="openRenameDialog()"
                     matTooltip="Edit flow name"
@@ -159,7 +159,7 @@
                 <span class="btn-label">Sessions</span>
             </button>
         </span>
-        @if (canUseFlow()) {
+        <ng-container *appHasEntityAction="[graph ?? {}, ActionCode.Use, ResourceCode.Flows]">
             <span
                 #curlTooltip="matTooltip"
                 class="tooltip-host"
@@ -183,7 +183,7 @@
                     <span class="btn-label">Get cURL</span>
                 </button>
             </span>
-        }
+        </ng-container>
         <button
             type="button"
             class="open-chat-button"
@@ -206,7 +206,7 @@
             <span class="btn-label">{{ isAssistantOpen ? 'Close chat' : 'Open chat' }}</span>
         </button>
 
-        <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Update]">
+        <ng-container *appHasEntityAction="[graph ?? {}, ActionCode.Update, ResourceCode.Flows]">
             <div
                 #saveSplitOrigin="cdkOverlayOrigin"
                 cdkOverlayOrigin
@@ -299,7 +299,7 @@
                 />
             </ng-template>
         </ng-container>
-        @if (canUseFlow()) {
+        <ng-container *appHasEntityAction="[graph ?? {}, ActionCode.Use, ResourceCode.Flows]">
             <span
                 #runTooltip="matTooltip"
                 class="tooltip-host"
@@ -333,6 +333,6 @@
                     <span class="btn-label">Run</span>
                 </button>
             </span>
-        }
+        </ng-container>
     </div>
 </div>

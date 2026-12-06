@@ -30,6 +30,12 @@ import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_EDITOR } from '../../../core/constants/code-diff-hints';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
@@ -42,6 +48,7 @@ import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.compo
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { PythonTerminalComponent } from '../python-node-panel/python-terminal/python-terminal.component';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -54,7 +61,6 @@ import {
     StoredCodeState,
 } from '../shared/python-code-test-run/stored-python-code';
 import { RunTestPayloadButtonComponent } from '../shared/run-test-payload-button/run-test-payload-button.component';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import { TestPayloadSectionComponent } from '../shared/test-payload-section/test-payload-section.component';
 import { TriggerTestPayloadState, withTestPayload } from '../shared/test-payload-section/trigger-test-payload.state';
 import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
@@ -81,7 +87,7 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        StorageGrantsFieldComponent,
+        NodeFileAccessFieldComponent,
         WebhookLegacyUrlComponent,
         WebhookTriggerCardComponent,
     ],
@@ -198,25 +204,30 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
               ? "Secrets assigned to this webhook's code."
               : "Secrets already assigned to this webhook's code. You don't have permission to change which secrets are selected."
     );
-    /** The code reads secrets and the user lacks Secrets:Use: the code and storage flag (which edits the code) are locked, the rest is not. */
+    /** The code reads secrets and the user lacks Secrets:Use: the code is locked, the rest is not. */
     protected readonly isSecretCodeLocked = computed(
         () => !this.isReadOnly() && this.flowReadOnly.isSecretCodeLocked(this.node().data.python_code.secret_ids ?? [])
     );
     protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
     public readonly selectedSecretIds = signal<number[]>([]);
-    public readonly secretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
-            : (this.node().data.python_code.secret_names ?? [])
+    /** The secrets the code reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly hiddenSecretNames = computed(() => hiddenSecretNames(this.node().data.python_code));
+    protected readonly visibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.selectedSecretIds(),
+            this.node().data.python_code,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
     );
+    /** Every secret the code reads, hidden ones last, in the order of the saved `secret_ids`. */
+    public readonly secretNames = computed(() => [...this.visibleSecretNames(), ...this.hiddenSecretNames()]);
 
     /** The picked trigger, as the trigger card resolves it and keeps it current. */
     selectedTrigger = signal<WebhookTriggerModel | null>(null);
     /**
      * Stopping the trigger's old URL changes the trigger: Webhooks:Update, and, as it decides whether this node gets
      * deliveries, a trigger node the user may change (Flows:Update and Flows:Use, outside a preview; the backend
-     * requires Flows:Use for a trigger with nodes attached). A storage grant lock does not count: it concerns the
-     * node's file access, not its trigger.
+     * requires Flows:Use for a trigger with nodes attached).
      */
     protected readonly canStopLegacyUrl = computed(
         () =>
@@ -309,11 +320,11 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             webhook_trigger: [this.node().data.webhook_trigger ?? null],
             execution_timeout: this.executionTimeout.control,
-            storage_grants: [this.node().storageGrants],
+            storage_access_list: [this.node().storageAccessList],
         });
         this.pythonCode = this.node().data.python_code.code || '';
         this.initialPythonCode = this.pythonCode;
-        this.selectedSecretIds.set(this.node().data.python_code.secret_ids ?? []);
+        this.selectedSecretIds.set(visibleSecretIds(this.node().data.python_code.secret_ids));
         this.testPayload.reset(formatTestPayload(this.node().data.test_payload ?? {}));
         // The panel is reused when another webhook node is selected: a run of the previous one stops, and
         // the terminal starts hidden and empty.
@@ -328,7 +339,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             node_name: this.form.value.node_name,
             input_map: {},
             output_variable_path: null,
-            storageGrants: this.form.get('storage_grants')?.value ?? undefined,
+            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 webhook_trigger: this.form.value.webhook_trigger ?? null,
@@ -338,7 +349,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
                     name: this.node().data.python_code.name || 'Python Code',
                     code: this.pythonCode,
                     entrypoint: this.node().data.python_code.entrypoint || 'main',
-                    secret_ids: this.selectedSecretIds(),
+                    secret_ids: withHiddenSecretIds(this.selectedSecretIds(), this.node().data.python_code.secret_ids),
                     secret_names: this.secretNames(),
                     execution_timeout: this.executionTimeout.value,
                 },

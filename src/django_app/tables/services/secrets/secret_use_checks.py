@@ -1,16 +1,21 @@
-"""One `check_<entity>_write(actor, instance, data)` per entity whose writes can need secrets:USE.
+"""One `check_<entity>_write(actor, instance, data)` per entity whose writes can need Use on secrets.
 
 `instance` is the persisted row, or None on create. `data` is the serializer's
 validated data, keyed by model attribute names; a key absent from it is unchanged,
-so the persisted value stands in for it. Each check raises SecretUseDeniedError
-when the write needs secrets:USE and `actor` lacks it, or when `actor` is a
-pinned-org principal and the row would reference a secret it may not reference.
+so the persisted value stands in for it. Use is asked per secret (`SecretUseService`):
+each check raises EntityPermissionDeniedError when the write uses a secret `actor` may
+view and lacks Use on, and SecretUseDeniedError when it uses one `actor` may not view,
+or when `actor` is a pinned-org principal and the row would reference a secret it may
+not reference. Each check is one write (`SecretUseService.one_write`): it looks at every
+field before it refuses for lacking Use, so that refusal names the secrets of all the
+fields and never comes before the answer for a secret `actor` may not view.
 
 The LLM and embedding config and model checks lock the model rows they read
 (`select_for_update`), so they must run inside the transaction that saves the write.
 """
 
 from collections.abc import Callable
+from functools import wraps
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from ai_models.repository import CatalogRepository
@@ -30,6 +35,18 @@ from tables.services.secrets.secret_use_service import (
 SecretUseCheck = Callable[[SecretActor | None, object, dict], None]
 
 
+def _one_write(check):
+    """Make a `check_<entity>_write` one write of its actor; see `SecretUseService.one_write`."""
+
+    @wraps(check)
+    def check_as_one_write(actor: SecretActor | None, *args, **kwargs):
+        with secret_use_service.one_write(actor):
+            return check(actor, *args, **kwargs)
+
+    return check_as_one_write
+
+
+@_one_write
 def check_llm_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an LLMConfig write: its secrets and the connection fields and model that decide where they go.
 
@@ -40,6 +57,7 @@ def check_llm_config_write(actor: SecretActor | None, instance, data: dict) -> N
     )
 
 
+@_one_write
 def check_embedding_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an EmbeddingConfig write: its secrets and the connection fields and model that decide where they go.
 
@@ -50,6 +68,7 @@ def check_embedding_config_write(actor: SecretActor | None, instance, data: dict
     )
 
 
+@_one_write
 def check_llm_model_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of an LLMModel's name or provider that moves where its configs send requests.
 
@@ -65,6 +84,7 @@ def check_llm_model_write(actor: SecretActor | None, instance, data: dict) -> No
     )
 
 
+@_one_write
 def check_embedding_model_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of an EmbeddingModel's name or provider that moves where its configs send requests.
 
@@ -80,11 +100,13 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
     )
 
 
+@_one_write
 def check_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a RealtimeConfig's API-key secret."""
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
+@_one_write
 def check_realtime_transcription_config_write(
     actor: SecretActor | None, instance, data: dict
 ) -> None:
@@ -92,6 +114,12 @@ def check_realtime_transcription_config_write(
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
+#: The secret fields of an OpenAIRealtimeConfig. Both keys are sent to the config's one
+#: `base_url`, so a key moved from one field to the other reaches nothing new.
+_OPENAI_REALTIME_SECRET_ATTRIBUTES = ("api_key_secret", "transcription_api_key_secret")
+
+
+@_one_write
 def check_openai_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an OpenAIRealtimeConfig write: its two API-key secrets and its `base_url`.
 
@@ -99,19 +127,27 @@ def check_openai_realtime_config_write(actor: SecretActor | None, instance, data
     config's `base_url` alike, so either one makes the `base_url` a destination
     of a secret.
     """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    _check_secret_reference(actor, instance, data, attribute="transcription_api_key_secret")
+    for attribute in _OPENAI_REALTIME_SECRET_ATTRIBUTES:
+        _check_secret_reference(
+            actor,
+            instance,
+            data,
+            attribute=attribute,
+            same_destination_attributes=_OPENAI_REALTIME_SECRET_ATTRIBUTES,
+        )
     current_base_url = _persisted_value(instance, "base_url")
     secret_use_service.check_destination(
         actor,
         field_path=("base_url",),
-        carries_secret=_references_secret_after_write(instance, data, "api_key_secret")
-        or _references_secret_after_write(instance, data, "transcription_api_key_secret"),
+        secret_ids=_referenced_secret_ids_after_write(
+            instance, data, *_OPENAI_REALTIME_SECRET_ATTRIBUTES
+        ),
         current=current_base_url,
         incoming=data.get("base_url", current_base_url),
     )
 
 
+@_one_write
 def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of an ElevenLabsRealtimeConfig's API-key secret.
 
@@ -120,6 +156,7 @@ def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, 
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
+@_one_write
 def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a GeminiRealtimeConfig's API-key secret.
 
@@ -128,6 +165,7 @@ def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
+@_one_write
 def check_system_one_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a SystemOneConfig's API-key secret.
 
@@ -137,6 +175,7 @@ def check_system_one_config_write(actor: SecretActor | None, instance, data: dic
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
+@_one_write
 def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a TwilioChannel's auth-token secret.
 
@@ -148,6 +187,7 @@ def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) 
     _check_secret_reference(actor, instance, data, attribute="auth_token_secret")
 
 
+@_one_write
 def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an McpTool write: its auth secret and its `transport`.
 
@@ -159,12 +199,13 @@ def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> Non
     secret_use_service.check_destination(
         actor,
         field_path=("transport",),
-        carries_secret=_references_secret_after_write(instance, data, "auth_secret"),
+        secret_ids=_referenced_secret_ids_after_write(instance, data, "auth_secret"),
         current=current_transport,
         incoming=data.get("transport", current_transport),
     )
 
 
+@_one_write
 def check_webhook_trigger_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a WebhookTrigger write: its auth secret.
 
@@ -181,6 +222,7 @@ def check_webhook_trigger_write(actor: SecretActor | None, instance, data: dict)
     )
 
 
+@_one_write
 def check_telegram_trigger_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a change of a TelegramTriggerNode's bot API-key secret.
 
@@ -190,17 +232,18 @@ def check_telegram_trigger_node_write(actor: SecretActor | None, instance, data:
     _check_secret_reference(actor, instance, data, attribute="telegram_bot_api_key_secret")
 
 
+@_one_write
 def check_python_code_write(
     actor: SecretActor | None, parent, parent_data: dict, *, attribute: str
 ) -> None:
     """Gate a write of the PythonCode a parent nests at `attribute`: its declared secrets and its code.
 
-    Changing the declared secrets needs secrets:USE (reported under `attribute` +
-    `secret_ids`). So does changing the code, entrypoint, venv or global kwargs of code
-    that declares a secret after the write (reported under that field): the secrets are
-    handed to the code at run time. Values are compared, so the bulk save's resend of
-    unchanged code is free. Binned secrets count as declared. A pinned-org principal
-    is also checked against the secrets it may reference.
+    Declaring another secret needs Use on it (reported under `attribute` +
+    `secret_ids`). Changing the code, entrypoint, venv or global kwargs of code that
+    declares secrets after the write needs Use on each of them (reported under that
+    field): the secrets are handed to the code at run time. Values are compared, so the
+    bulk save's resend of unchanged code is free. Binned secrets count as declared. A
+    pinned-org principal is also checked against the secrets it may reference.
 
     Args:
         parent: The persisted row nesting the PythonCode, or None when the write creates it.
@@ -212,12 +255,20 @@ def check_python_code_write(
 
 
 def _check_python_code_write(
-    actor: SecretActor | None, parent, parent_data: dict, *, attribute: str
+    actor: SecretActor | None,
+    parent,
+    parent_data: dict,
+    *,
+    attribute: str,
 ) -> frozenset | None:
     """Run `check_python_code_write`; return the secrets declared after the write if it had to read them, else None.
 
     The return value lets a caller that gates more fields of the same parent
     (`check_python_code_tool_write`) reuse the read instead of repeating it.
+
+    The declaration is compared with this code's own only. Another code of the same
+    parent (a decision table's pre and post code) is another program: a secret that one
+    declares is a new reference in the other.
     """
     python_code_data = parent_data.get(attribute)
     if python_code_data is None:
@@ -247,18 +298,20 @@ def _check_python_code_write(
     secret_use_service.check_code(
         actor,
         field_path=(attribute, field_name),
-        declares_secret=bool(secret_ids_after_write),
+        secret_ids=secret_ids_after_write,
         current=current_value,
         incoming=incoming_value,
     )
     return secret_ids_after_write
 
 
+@_one_write
 def check_python_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a PythonNode's code and declared secrets (`check_python_code_write`)."""
     check_python_code_write(actor, instance, data, attribute="python_code")
 
 
+@_one_write
 def check_webhook_trigger_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a WebhookTriggerNode's code and declared secrets (`check_python_code_write`).
 
@@ -268,6 +321,7 @@ def check_webhook_trigger_node_write(actor: SecretActor | None, instance, data: 
     check_python_code_write(actor, instance, data, attribute="python_code")
 
 
+@_one_write
 def check_python_code_tool_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a PythonCodeTool's code and `variables` while the code declares a secret.
 
@@ -283,13 +337,13 @@ def check_python_code_tool_write(actor: SecretActor | None, instance, data: dict
     secret_use_service.check_code(
         actor,
         field_path=("variables",),
-        declares_secret=bool(secret_ids),
+        secret_ids=secret_ids,
         current=instance.variables,
         incoming=data["variables"],
-        secret_ids=secret_ids,
     )
 
 
+@_one_write
 def check_python_code_tool_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a PythonCodeToolConfig's `configuration` while its tool's code declares a secret.
 
@@ -308,13 +362,13 @@ def check_python_code_tool_config_write(actor: SecretActor | None, instance, dat
     secret_use_service.check_code(
         actor,
         field_path=("configuration",),
-        declares_secret=bool(secret_ids),
+        secret_ids=secret_ids,
         current=current,
         incoming=incoming,
-        secret_ids=secret_ids,
     )
 
 
+@_one_write
 def check_surface_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a Surface write: the settings of its python tool connections.
 
@@ -326,11 +380,13 @@ def check_surface_write(actor: SecretActor | None, instance, data: dict) -> None
     _check_connection_settings(actor, current_rows, data["python_tools"], ("python_tools",))
 
 
+@_one_write
 def check_task_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a TaskNode write: the connection settings of its inline surface."""
     _check_inline_surface_write(actor, instance, data)
 
 
+@_one_write
 def check_agent_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an AgentNode write: the connection settings of its inline surface."""
     _check_inline_surface_write(actor, instance, data)
@@ -347,6 +403,7 @@ def _check_inline_surface_write(actor: SecretActor | None, node, data: dict) -> 
     )
 
 
+@_one_write
 def check_new_connection_settings(
     actor: SecretActor | None, connections: list[dict], field_path: tuple[str, ...]
 ) -> None:
@@ -393,13 +450,13 @@ def _check_connection_settings(
         secret_use_service.check_code(
             actor,
             field_path=item_path,
-            declares_secret=bool(secret_ids),
+            secret_ids=secret_ids,
             current=current,
             incoming=incoming,
-            secret_ids=secret_ids,
         )
 
 
+@_one_write
 def check_venv_write(
     actor: SecretActor | None, binding, data: dict, *, read_current_libs: Callable[[], list]
 ) -> None:
@@ -419,28 +476,29 @@ def check_venv_write(
     secret_use_service.check_code(
         actor,
         field_path=("libs",),
-        declares_secret=True,
-        current=_installed(read_current_libs()),
-        incoming=_installed(data["libs"]),
         secret_ids=secret_ids,
+        current=installed_libraries(read_current_libs()),
+        incoming=installed_libraries(data["libs"]),
     )
 
 
+@_one_write
 def check_cdt_node_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a ClassificationDecisionTableNode's pre and post code: their declared secrets, and their code while it declares any.
 
     See `check_python_code_write`. Detaching a PythonCode (sending it as null) drops its
-    declaration with it, which needs no secrets:USE.
+    declaration with it, which needs no Use.
     """
-    check_python_code_write(actor, instance, data, attribute="pre_python_code")
-    check_python_code_write(actor, instance, data, attribute="post_python_code")
+    _check_python_code_write(actor, instance, data, attribute="pre_python_code")
+    _check_python_code_write(actor, instance, data, attribute="post_python_code")
 
 
+@_one_write
 def check_quickstart(actor: SecretActor | None, data: dict) -> None:
     """Gate a quickstart that reuses an existing secret as the bundle's API key.
 
     A quickstart only creates rows, so any `api_key_secret_id` is a new reference.
-    A raw `api_key` needs no secrets:USE: it becomes a new secret the caller owns.
+    A raw `api_key` needs no Use: it becomes a new secret the caller owns.
     The request names no destination: quickstart picks each config's model itself,
     by the provider's fixed model name, and leaves each config's `connection` empty, so
     the key goes to the provider's own endpoint and there is nothing to gate here. An
@@ -473,11 +531,11 @@ def _check_model_config_write(
 
     A config carries a secret when it references its API-key secret or holds a marker
     in `extra_headers` or `connection`. Choosing the API-key secret, or adding a marker
-    to either field, needs secrets:USE; removing one is free. Two things decide where
-    the requests, and those secrets, go: the connection fields the catalog marks as
+    to either field, needs Use on that secret; removing one is free. Two things decide
+    where the requests, and those secrets, go: the connection fields the catalog marks as
     endpoints (`_endpoint_field_names`), and the model, whose name LiteLLM may route to
-    another provider or to a URL (`_routed_destination`). On a config that carries a
-    secret after the write, changing an endpoint field needs secrets:USE, reported under
+    another provider or to a URL (`_routed_destination`). On a config that carries
+    secrets after the write, changing an endpoint field needs Use on each, reported under
     `connection` and the field, and so does switching to a model with another routed
     destination, reported under `model`; a switch within one vendor's hosts
     (`gpt-4o` to `gpt-4o-mini`) stays free. A pinned-org principal never sets an
@@ -493,7 +551,8 @@ def _check_model_config_write(
     )
 
     _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    carries_secret = _references_secret_after_write(instance, data, "api_key_secret")
+    carried_secret_ids = _referenced_secret_ids_after_write(instance, data, "api_key_secret")
+    carried_marker_names: set[str] = set()
     for field_name in _MODEL_CONFIG_MARKER_FIELDS:
         current_value = _persisted_value(instance, field_name)
         incoming_value = data.get(field_name, current_value)
@@ -503,14 +562,15 @@ def _check_model_config_write(
             current_headers=current_value,
             incoming_headers=incoming_value,
         )
-        carries_secret = carries_secret or bool(extract_secret_marker_names(incoming_value))
+        carried_marker_names |= extract_secret_marker_names(incoming_value)
 
     # Checked one field at a time so the denial names the field the caller changed.
     for name in endpoint_names:
         secret_use_service.check_destination(
             actor,
             field_path=("connection", name),
-            carries_secret=carries_secret,
+            secret_ids=carried_secret_ids,
+            secret_marker_names=carried_marker_names,
             current=current_connection.get(name),
             incoming=incoming_connection.get(name),
         )
@@ -519,7 +579,8 @@ def _check_model_config_write(
         actor,
         instance,
         data,
-        carries_secret=carries_secret,
+        carried_secret_ids=carried_secret_ids,
+        carried_marker_names=carried_marker_names,
         model_class=model_class,
         provider_field=provider_field,
     )
@@ -530,7 +591,8 @@ def _check_model_switch(
     instance,
     data: dict,
     *,
-    carries_secret: bool,
+    carried_secret_ids: frozenset,
+    carried_marker_names: set[str],
     model_class: type[models.Model],
     provider_field: str,
 ) -> None:
@@ -573,6 +635,7 @@ def _check_model_switch(
     names_by_model_id = _lock_models_and_read_names(
         model_class, provider_field, (current_model_id, incoming_model.pk)
     )
+    carries_secret = bool(carried_secret_ids or carried_marker_names)
     if not carries_secret and principal_of(actor) is None:
         return
     if incoming_model.pk is None:
@@ -593,7 +656,8 @@ def _check_model_switch(
     secret_use_service.check_destination(
         actor,
         field_path=("model",),
-        carries_secret=carries_secret,
+        secret_ids=carried_secret_ids,
+        secret_marker_names=carried_marker_names,
         current=current,
         incoming=incoming,
     )
@@ -611,8 +675,8 @@ def _check_model_destination(
     """Gate a write of an LLM or embedding model row whose name or provider moves its routed destination.
 
     Every config of the model sends its requests where the model's name routes
-    (`_routed_destination`), so changing that while any config of it carries a secret
-    needs secrets:USE, reported under the field that moved it. A pinned-org principal
+    (`_routed_destination`), so changing that needs Use on each secret any config of it
+    carries, reported under the field that moved it. A pinned-org principal
     never sets, changes or clears a URL a model's name routes to, on create or update.
     """
     if instance is None:
@@ -641,10 +705,14 @@ def _check_model_destination(
         return
     field_name = "name" if incoming_name != current_name else provider_field
     _refuse_model_url_change_by_principal(actor, field_name, current, incoming)
+    carried_secret_ids, carried_marker_names = _secrets_carried_by_configs_of_model(
+        config_class, instance
+    )
     secret_use_service.check_destination(
         actor,
         field_path=(field_name,),
-        carries_secret=_any_config_of_model_carries_secret(config_class, instance),
+        secret_ids=carried_secret_ids,
+        secret_marker_names=carried_marker_names,
         current=current,
         incoming=incoming,
     )
@@ -711,8 +779,10 @@ def _lock_models_and_read_names(
     return names_by_model_id
 
 
-def _any_config_of_model_carries_secret(config_class: type[models.Model], model_row) -> bool:
-    """Whether any config of `model_row`, in any organization, carries an API-key secret or a marker.
+def _secrets_carried_by_configs_of_model(
+    config_class: type[models.Model], model_row
+) -> tuple[frozenset, set[str]]:
+    """The secrets the configs of `model_row` carry, in any organization: API-key secrets by id, markers by name.
 
     Not narrowed to the active org: a custom model belongs to one org only, and
     counting more configs can only deny more.
@@ -720,10 +790,12 @@ def _any_config_of_model_carries_secret(config_class: type[models.Model], model_
     rows = config_class.objects.filter(model=model_row).values_list(
         "api_key_secret_id", *_MODEL_CONFIG_MARKER_FIELDS
     )
-    return any(
-        secret_id is not None or any(extract_secret_marker_names(value) for value in marker_values)
-        for secret_id, *marker_values in rows
-    )
+    secret_ids, marker_names = set(), set()
+    for secret_id, *marker_values in rows:
+        secret_ids |= linked_ids(secret_id)
+        for value in marker_values:
+            marker_names |= extract_secret_marker_names(value)
+    return frozenset(secret_ids), marker_names
 
 
 def _endpoint_field_names(
@@ -770,23 +842,49 @@ def _refuse_endpoint_change_by_principal(
 
 
 def _check_secret_reference(
-    actor: SecretActor | None, instance, data: dict, *, attribute: str
+    actor: SecretActor | None,
+    instance,
+    data: dict,
+    *,
+    attribute: str,
+    same_destination_attributes: tuple[str, ...] = (),
 ) -> None:
-    """Gate a change of the secret FK `attribute`, reported under its API field `<attribute>_id`."""
+    """Gate a change of the secret FK `attribute`, reported under its API field `<attribute>_id`.
+
+    Args:
+        same_destination_attributes: The secret FKs of the row, `attribute` among them,
+            whose secrets are all sent to one and the same place. A secret one of them
+            already references is no new reference in another. Name fields here only
+            when that holds: a secret moved to a field with another destination is
+            used anew.
+    """
     field_name = f"{attribute}_id"
     current_secret_id = _persisted_value(instance, field_name)
     secret_use_service.check_references(
         actor,
         field_path=(field_name,),
-        current=current_secret_id,
+        current=frozenset().union(
+            *(
+                linked_ids(_persisted_value(instance, f"{held}_id"))
+                for held in same_destination_attributes or (attribute,)
+            )
+        ),
         incoming=data.get(attribute, current_secret_id),
     )
 
 
-def _references_secret_after_write(instance, data: dict, attribute: str) -> bool:
-    if attribute in data:
-        return data[attribute] is not None
-    return _persisted_value(instance, f"{attribute}_id") is not None
+def _referenced_secret_ids_after_write(instance, data: dict, *attributes: str) -> frozenset:
+    """The secrets the row references through the secret FKs `attributes` once `data` is written."""
+    return frozenset().union(
+        *(
+            linked_ids(
+                data[attribute]
+                if attribute in data
+                else _persisted_value(instance, f"{attribute}_id")
+            )
+            for attribute in attributes
+        )
+    )
 
 
 #: What a PythonCode runs, as (validated-data key, model attribute and API field).
@@ -835,8 +933,8 @@ def _secret_ids_declared_in_venv(binding) -> frozenset:
     return frozenset(rows.values_list("pk", flat=True))
 
 
-def _installed(libs):
-    """What a list of libraries installs, comparable whatever their order."""
+def installed_libraries(libs):
+    """Return what a list of libraries installs, comparable whatever their order."""
     if not isinstance(libs, list) or not all(isinstance(lib, dict) for lib in libs):
         # A fresh object equals nothing, so an unreadable value always counts as a change.
         return object()

@@ -20,6 +20,7 @@ from src.shared.models import (
     SubGraphNodeData,
     TaskNodeData,
 )
+from src.shared.models.storage_scope import StorageAccessEntry
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
 from tables.exceptions import (
@@ -53,6 +54,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
+from tables.models.node_storage_access_models import NodeStorageAccessItem
 from tables.models.session_models import (
     SessionPrincipal,
     SessionTrigger,
@@ -98,6 +100,14 @@ from utils.graph_utils import (
 )
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
+
+
+def _storage_access_items_prefetch(access_list_field: str) -> Prefetch:
+    """Prefetch the rows of a node's file access list, with their files, for the converter."""
+    return Prefetch(
+        f"{access_list_field}__storage_items",
+        queryset=NodeStorageAccessItem.objects.select_related("storage_file"),
+    )
 
 
 class SessionManagerService(metaclass=SingletonMeta):
@@ -258,8 +268,13 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.subgraph_validator.validate(session.graph)
 
         unique_subgraphs: dict[int, SubGraphData] = {}
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] = {}
         graph_data = self._build_graph_data(
-            session.graph, unique_subgraphs, session, start_node=start_node
+            session.graph,
+            unique_subgraphs,
+            session,
+            start_node=start_node,
+            storage_access_by_key=storage_access_by_key,
         )
 
         org_id = session.graph.org_id
@@ -268,6 +283,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             org_id=org_id,
             graph=graph_data,
             unique_subgraph_list=list(unique_subgraphs.values()),
+            storage_access_by_key=storage_access_by_key,
             initial_state=dict(session.variables),
             run_type=run_type,
             audit_retention_days=effective_retention_days_for_org(org_id, DataType.AUDIT),
@@ -400,7 +416,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_credential_service,
             )
 
-            storage_accounts = session_credential_service.issue_session_accounts(
+            storage_credentials_by_access_key = session_credential_service.issue_session_accounts(
                 session_data=session_data,
                 session_orm=session,
                 org=graph.org,
@@ -412,8 +428,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             received_n = self.redis_service.publish_session_data(
                 session_data=session_data,
                 org_id=graph.org_id,
-                storage_credentials=storage_accounts.default,
-                storage_credentials_by_grant=storage_accounts.by_grant,
+                storage_credentials_by_access_key=storage_credentials_by_access_key,
             )
         except RunAdmissionRefusedError as refusal:
             self._stop_refused_session(session=session, refusal=refusal)
@@ -559,6 +574,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         visiting_graph_ids: set[int] | None = None,
         parent_graph: Graph | None = None,
         subflow_node: SubGraphNode | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -573,6 +589,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 name the offending edge if the re-entry guard below fires.
             subflow_node: The Subflow node that uses this graph, named in the error when
                 nothing is connected to the graph's Start; None for the flow that was run.
+            storage_access_by_key: Collects the compiled file access of every machine of
+                the graph and its sub-flows, by `storage_access_key`.
         """
         if visiting_graph_ids is None:
             visiting_graph_ids = set()
@@ -589,8 +607,11 @@ class SessionManagerService(metaclass=SingletonMeta):
         python_node_list = (
             PythonNode.objects.filter(graph=graph.pk)
             .defer("test_input")
-            .select_related("python_code__venv")
-            .prefetch_related(secret_names_prefetch("python_code__secrets"))
+            .select_related("python_code__venv", "storage_access_list")
+            .prefetch_related(
+                secret_names_prefetch("python_code__secrets"),
+                _storage_access_items_prefetch("storage_access_list"),
+            )
         )
         knowledge_node_list = KnowledgeNode.objects.filter(graph=graph.pk).select_related(
             "source_collection",
@@ -600,9 +621,17 @@ class SessionManagerService(metaclass=SingletonMeta):
             "graph_global_search_config",
             "graph_drift_search_config",
         )
-        file_extractor_node_list = FileExtractorNode.objects.filter(graph=graph.pk)
+        file_extractor_node_list = (
+            FileExtractorNode.objects.filter(graph=graph.pk)
+            .select_related("storage_access_list")
+            .prefetch_related(_storage_access_items_prefetch("storage_access_list"))
+        )
         key_value_node_list = KeyValueNode.objects.filter(graph=graph.pk)
-        audio_transcription_node_list = AudioTranscriptionNode.objects.filter(graph=graph.pk)
+        audio_transcription_node_list = (
+            AudioTranscriptionNode.objects.filter(graph=graph.pk)
+            .select_related("storage_access_list")
+            .prefetch_related(_storage_access_items_prefetch("storage_access_list"))
+        )
         edge_list = Edge.objects.filter(graph=graph.pk)
         decision_table_node_list = DecisionTableNode.objects.filter(
             graph=graph.pk
@@ -615,8 +644,11 @@ class SessionManagerService(metaclass=SingletonMeta):
         webhook_trigger_node_list = (
             WebhookTriggerNode.objects.filter(graph=graph.pk)
             .defer("test_payload")
-            .select_related("python_code__venv")
-            .prefetch_related(secret_names_prefetch("python_code__secrets"))
+            .select_related("python_code__venv", "storage_access_list")
+            .prefetch_related(
+                secret_names_prefetch("python_code__secrets"),
+                _storage_access_items_prefetch("storage_access_list"),
+            )
         )
         telegram_trigger_node_list = TelegramTriggerNode.objects.filter(graph=graph.pk).defer(
             "test_payload"
@@ -627,6 +659,8 @@ class SessionManagerService(metaclass=SingletonMeta):
             .select_related(
                 "pre_python_code__venv",
                 "post_python_code__venv",
+                "pre_storage_access_list",
+                "post_storage_access_list",
                 "default_llm_config__model__llm_provider",
                 "fallback_llm_config__model__llm_provider",
             )
@@ -641,6 +675,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 ),
                 secret_names_prefetch("pre_python_code__secrets"),
                 secret_names_prefetch("post_python_code__secrets"),
+                _storage_access_items_prefetch("pre_storage_access_list"),
+                _storage_access_items_prefetch("post_storage_access_list"),
             )
         )
         task_node_list = (
@@ -780,14 +816,6 @@ class SessionManagerService(metaclass=SingletonMeta):
         # Read once per graph from the Graph row, never from node or tool config:
         # it becomes the X-Organization-Id header of sandbox callback tools.
         org_id = graph.org_id
-        # Read once per graph: every code node below gets the storage of its graph.
-        attached_storage_paths = (
-            cv.attached_storage_paths(graph.pk)
-            if python_node_list
-            or webhook_trigger_node_list
-            or classification_decision_table_node_list
-            else None
-        )
 
         python_node_data_list = [
             cv.convert_python_node_to_pydantic(
@@ -796,7 +824,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
-                attached_storage_paths=attached_storage_paths,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in python_node_list
         ]
@@ -811,7 +839,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
-                attached_storage_paths=attached_storage_paths,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in webhook_trigger_node_list
         ]
@@ -834,6 +862,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in file_extractor_node_list
         ]
@@ -848,6 +877,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in audio_transcription_node_list
         ]
@@ -860,6 +890,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in task_node_list
         ]
@@ -872,6 +903,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
             )
             for item in agent_node_list
         ]
@@ -917,6 +949,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     visiting_graph_ids=visiting_graph_ids_for_recursion,
                     parent_graph=graph,
                     subflow_node=item,
+                    storage_access_by_key=storage_access_by_key,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -941,7 +974,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     graph_id=graph.pk,
                     session_id=session.pk if session else None,
                     org_id=org_id,
-                    attached_storage_paths=attached_storage_paths,
+                    storage_access_by_key=storage_access_by_key,
                 )
             )
 

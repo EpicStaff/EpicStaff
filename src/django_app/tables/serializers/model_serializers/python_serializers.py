@@ -1,5 +1,7 @@
 from django.db import transaction
 from proxies.sandbox.models import SandboxVenvBinding
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
     AuthorSummarySerializerMixin,
@@ -10,9 +12,11 @@ from rbac.scoping.fields import (
     OrgScopedUniqueTogetherValidator,
     OrgScopedUniqueValidator,
     OrgVisiblePrimaryKeyRelatedField,
-    resolve_active_org_id,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
+from rest_framework.fields import SkipField
 from tables.exceptions import (
     BuiltInToolModificationError,
     PythonCodeToolConfigSerializerError,
@@ -156,23 +160,50 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
         )
 
     def _available_secret_names(self) -> list[str]:
-        """The active org's secret names, or empty when they cannot be determined."""
+        """The names of the secrets the caller may view, or empty when they cannot be determined."""
         request = self.context.get("request")
         if request is None:
             return []
         try:
-            org_id = resolve_active_org_id(request=request)
-        except Exception:
+            resolver = EntityPermissionResolver.for_request(request)
+        except APIException:
+            # No active organization or no membership in it: no secret to list.
             return []
-        return sorted(Secret.objects.filter(org_id=org_id).values_list("name", flat=True))
+        viewable = resolver.accessible(kind_for_model(Secret))
+        return sorted(viewable.values_list("name", flat=True))
+
+
+# Where a view puts the `PythonToolCodeLock` of its caller, for a response about one tool.
+_CODE_EDIT_LOCK_CONTEXT_KEY = "python_tool_code_lock"
+
+
+class _CodeEditLockedReasonField(serializers.CharField):
+    """Why the caller may not change what the tool runs (spec 8.2), or null when they may.
+
+    Rendered only when the view put a lock in the context; left out otherwise, never
+    computed per row of a list.
+    """
+
+    def __init__(self):
+        super().__init__(read_only=True, allow_null=True)
+
+    def get_attribute(self, instance) -> str | None:
+        lock = self.context.get(_CODE_EDIT_LOCK_CONTEXT_KEY)
+        if lock is None:
+            raise SkipField()
+        return lock.lock_reason(instance)
 
 
 class PythonCodeToolSerializer(
-    AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+    EntityActionsAllowedSerializerMixin,
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    serializers.ModelSerializer,
 ):
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()
     is_favorite = serializers.BooleanField(read_only=True, default=False)
+    code_edit_locked_reason = _CodeEditLockedReasonField()
     # Per-org unique name → clean 400 instead of a DB IntegrityError (500).
     name = serializers.CharField(
         validators=[
@@ -201,6 +232,7 @@ class PythonCodeToolSerializer(
             "is_favorite",
             "built_in",
             "use_storage",
+            "code_edit_locked_reason",
             "labels",
             "created_by",
             "created_at",
@@ -251,10 +283,12 @@ class PythonCodeToolSerializer(
                     python_code_data=python_code_data,
                 )
 
-            for attr, value in validated_data.items():
-                if attr != "built_in":
-                    setattr(instance, attr, value)
-            instance.save()
+            # Only the columns the request changes are written: the rest of `instance` may
+            # be older than the row, and writing it back would undo another save.
+            changed_fields = [attr for attr in validated_data if attr != "built_in"]
+            for attr in changed_fields:
+                setattr(instance, attr, validated_data[attr])
+            instance.save(update_fields=[*changed_fields, "updated_at"])
 
             if labels is not None:
                 set_org_scoped_labels(instance, labels, self.context.get("request"))

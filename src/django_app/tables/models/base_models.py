@@ -13,6 +13,7 @@ from django.db import connection, models, router, transaction
 from django.db.models import Func, Value
 from django.db.models.deletion import Collector
 from django.utils import timezone
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from rbac.models.author import AuthorModel
 from rbac.models.last_edit import LastEditTrackedModel
 
@@ -153,7 +154,73 @@ def without_internal_rows(queryset):
     return queryset if internal_rows is None else queryset.exclude(internal_rows)
 
 
-class ActiveManager(models.Manager):
+class _NewItemRulesQuerySet(models.QuerySet):
+    """Queryset of `_SoftDeleteManager`: gives rows made by `bulk_create` their rules.
+
+    `bulk_create` sends no `post_save`, so the roles that do not apply their Default
+    Actions to new items would see the rows it creates. The rows of a model whose kind
+    has that setting are handed to `NewEntityPermissionWriter` here; a first `save()`
+    reaches it through the signal `rbac.apps` connects.
+    """
+
+    def bulk_create(
+        self,
+        objs,
+        batch_size=None,
+        ignore_conflicts=False,
+        update_conflicts=False,
+        update_fields=None,
+        unique_fields=None,
+    ):
+        """Create the rows as `QuerySet.bulk_create` does, with the rules of new items.
+
+        Raises:
+            ValueError: `ignore_conflicts` or `update_conflicts` on a model whose kind has
+                the new-items setting. Neither says which rows were created: the rules
+                of the new ones could not be written, or an upsert would hide a stored
+                item from the roles that have the setting off. Nothing is inserted.
+        """
+        # NOTE: imported here because rbac.access reads the models this module defines.
+        from rbac.access.entity_permissions.new_entity_writer import NewEntityPermissionWriter
+        from rbac.access.entity_permissions.registry import kind_for_model
+
+        options = {
+            "batch_size": batch_size,
+            "ignore_conflicts": ignore_conflicts,
+            "update_conflicts": update_conflicts,
+            "update_fields": update_fields,
+            "unique_fields": unique_fields,
+        }
+        kind = kind_for_model(self.model)
+        if kind is None or not kind.supports_auto_grant:
+            return super().bulk_create(objs, **options)
+        if ignore_conflicts or update_conflicts:
+            raise ValueError(
+                f"{self.model.__name__} rows cannot be created with ignore_conflicts or "
+                "update_conflicts: the rows created could not be told from the rows "
+                "already stored, so the rules of new items could not be written."
+            )
+        # As QuerySet.bulk_create does, so that `self.db` is the database written to.
+        self._for_write = True
+        # One transaction: the rows never exist without the rules that hide them.
+        with transaction.atomic(using=self.db, savepoint=False):
+            created = super().bulk_create(objs, **options)
+            NewEntityPermissionWriter().write_for(kind, created)
+        return created
+
+
+class _SoftDeleteManager(models.Manager.from_queryset(_NewItemRulesQuerySet)):
+    """The manager `ActiveManager` and `DeletedManager` are built on, and the `all_objects`
+    a model inherits from `SoftDeleteFields`.
+
+    A model that declares a manager of its own does not get the `bulk_create` hook
+    there: `GraphVersion` and `RealtimeChannel` keep a plain `all_objects`. A model whose
+    kind has the new-items setting must not, or `bulk_create` through that manager
+    would create rows without their rules.
+    """
+
+
+class ActiveManager(_SoftDeleteManager):
     """
     `objects` on every SoftDeleteFields model: the rows not in the
     recycle bin, minus the model's `internal_rows`.
@@ -163,7 +230,7 @@ class ActiveManager(models.Manager):
         return without_internal_rows(super().get_queryset().filter(active=True))
 
 
-class DeletedManager(models.Manager):
+class DeletedManager(_SoftDeleteManager):
     """`deleted_objects` on every SoftDeleteFields model: the rows in the recycle bin, minus `internal_rows`."""
 
     def get_queryset(self):
@@ -354,7 +421,7 @@ class SoftDeleteFields(models.Model):
 
     objects = ActiveManager()
     deleted_objects = DeletedManager()
-    all_objects = models.Manager()
+    all_objects = _SoftDeleteManager()
 
     class Meta:
         abstract = True
@@ -451,6 +518,56 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
+def _storage_access_list_fields(model: type[models.Model]) -> list[str]:
+    """The model's fields holding a file access list (`NodeStorageAccessList`)."""
+    return [
+        field.name
+        for field in model._meta.fields
+        if field.related_model is not None
+        and field.related_model._meta.label == "tables.NodeStorageAccessList"
+    ]
+
+
+def _storage_access_list_prefetches(model: type[models.Model]) -> list[str]:
+    """The prefetches that load every row of the model's file access lists with its file."""
+    return [
+        f"{field_name}__storage_items__storage_file"
+        for field_name in _storage_access_list_fields(model)
+    ]
+
+
+def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
+    """The rows of each file access list `instance` owns, by field, as its content hash reads them.
+
+    A list is hashed by its rows (path and flags), not by its id: replacing a list with
+    an equal one keeps the hash, editing a row changes it. A prefetch of
+    `_storage_access_list_prefetches` answers it; otherwise each list costs one query,
+    never one per row.
+    """
+    item_model = apps.get_model("tables", "NodeStorageAccessItem")
+    rows_by_field = {}
+    for field_name in _storage_access_list_fields(type(instance)):
+        list_id = getattr(instance, f"{field_name}_id")
+        field = instance._meta.get_field(field_name)
+        access_list = getattr(instance, field_name) if field.is_cached(instance) else None
+        if list_id is None:
+            items = []
+        elif "storage_items" in getattr(access_list, "_prefetched_objects_cache", {}):
+            items = access_list.storage_items.all()
+        else:
+            items = item_model._default_manager.filter(access_list_id=list_id).select_related(
+                "storage_file"
+            )
+        rows_by_field[field_name] = sorted(
+            [
+                item.storage_file.path,
+                *(getattr(item, flag.field_name) for flag in FILE_ACCESS_FLAGS),
+            ]
+            for item in items
+        )
+    return rows_by_field
+
+
 class ContentHashMixin(models.Model):
     class Meta:
         abstract = True
@@ -491,6 +608,7 @@ class ContentHashMixin(models.Model):
             for f in self._meta.fields
             if f.name not in excluded_fields
         }
+        data.update(_storage_access_rows_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -499,7 +617,11 @@ class ContentHashMixin(models.Model):
         if not self._state.adding:
             expected_hash = getattr(self, "_expected_hash", None)
             if expected_hash is not None:
-                current = self.__class__.objects.get(pk=self.pk)
+                # The stored hash reads the rows of the node's file access lists: loaded
+                # together, not one query per row.
+                current = self.__class__.objects.prefetch_related(
+                    *_storage_access_list_prefetches(self.__class__)
+                ).get(pk=self.pk)
                 if current.content_hash != expected_hash:
                     from tables.exceptions import ContentHashConflictError
 

@@ -6,9 +6,12 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tables.models.session_models import Session, SessionTrigger
 from tables.services.trigger_spec import TriggerSpec
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -112,6 +115,26 @@ def test_starting_flow_of_another_organization_is_never_shown(
     assert trigger["triggered_by_session_graph_id"] is None
     assert trigger["triggered_by_session_graph_name"] is None
 
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("detailed", [True, False], ids=["detail", "light_list"])
+def test_starting_flow_the_reader_cannot_view_is_named_without_its_id(
+    django_user_model, acme, parent_flow, child_flow, detailed
+):
+    support = make_role(acme, "Support", **{ResourceType.FLOWS.value: int(Permission.READ)})
+    give_rule(support, parent_flow, 0)
+    user = django_user_model.objects.create_user(
+        email="support@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=support)
+    parent = _session(parent_flow, TriggerSpec.manual())
+    child = _session(child_flow, TriggerSpec.dispatched_by_flow(parent.pk, parent.pk))
+
+    trigger = _trigger_of(client_of(user, acme), child, detailed=detailed)
+
+    assert trigger["triggered_by_session_graph_id"] is None
+    assert trigger["triggered_by_session_graph_name"] == "Lead intake"
 
 def _list_queries(client, *, detailed: bool) -> int:
     with CaptureQueriesContext(connection) as queries:

@@ -442,7 +442,10 @@ def test_add_member_with_role_above_ceiling_is_403(
     )
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN
-    assert resp.json()["code"] == "permission_escalation_denied"
+    body = resp.json()
+    assert body["code"] == "permission_escalation_denied"
+    # A refusal about no single item carries the keys of one about items, empty.
+    assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 0)
     assert not OrganizationUser.objects.filter(user=newcomer, org=acme).exists()
 
 

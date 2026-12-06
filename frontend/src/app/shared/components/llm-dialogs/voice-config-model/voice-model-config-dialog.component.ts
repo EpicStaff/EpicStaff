@@ -6,7 +6,13 @@ import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import { EnterSubmitDirective } from '@shared/directives';
 import { ModelTypes } from '@shared/models';
 import { RealtimeConfigStorageService, SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    hiddenSecretOf,
+    isClientError,
+    lockHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 
 import { ToastService } from '../../../../services/notifications';
 import { ValidationErrorsComponent } from '../../app-validation-errors/validation-errors.component';
@@ -15,7 +21,7 @@ import { ButtonComponent, IconButtonComponent } from '../../buttons';
 import { ErrorBannerComponent } from '../../error-banner/error-banner.component';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { HintMessageComponent } from '../../hint-message/hint-message.component';
-import { SelectComponent, SelectItem } from '../../select/select.component';
+import { HiddenSelectValue, SelectComponent, SelectItem } from '../../select/select.component';
 import { LlmModelSelectorComponent } from '../llm-model-selector/llm-model-selector.component';
 
 @Component({
@@ -58,6 +64,8 @@ export class VoiceModelConfigDialogComponent {
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
+    /** The saved secret the user can't see, by name: the backend keeps it while the field is sent back null. */
+    readonly hiddenSecret = signal<HiddenSelectValue | null>(null);
 
     form!: FormGroup;
 
@@ -96,6 +104,10 @@ export class VoiceModelConfigDialogComponent {
             .subscribe({
                 next: (config) => {
                     this.form.patchValue(config);
+                    this.hiddenSecret.set(
+                        hiddenSecretOf(config.api_key_secret_id, config.reference_names?.api_key_secret_id)
+                    );
+                    lockHiddenSecret(this.form.get('api_key_secret_id')!, this.hiddenSecret());
                     this.isLoading.set(false);
                 },
                 error: () => {
@@ -117,7 +129,7 @@ export class VoiceModelConfigDialogComponent {
 
         this.isSaving.set(true);
         this.errorMessage.set(null);
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
 
         const request$ = this.isEditMode()
             ? this.realtimeModelConfigsService.updateConfig({ id: this.data!.configId!, ...formValue })

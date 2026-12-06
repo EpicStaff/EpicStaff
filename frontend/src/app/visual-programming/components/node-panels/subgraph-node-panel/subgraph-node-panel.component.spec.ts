@@ -1,9 +1,11 @@
 import { Component, input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActionCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { GetGraphLightRequest } from '../../../../features/flows/models/graph.model';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { FlowModel } from '../../../core/models/flow.model';
 import { SubGraphNodeModel } from '../../../core/models/node.model';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
@@ -60,9 +62,11 @@ describe('SubGraphNodePanelComponent', () => {
     let fixture: ComponentFixture<SubGraphNodePanelComponent>;
 
     const element = (selector: string): HTMLElement | null => fixture.nativeElement.querySelector(selector);
+    const missingFlowHint = (): string | undefined => element('.missing-flow-hint')?.textContent?.trim();
 
-    // The Selected Flow dropdown, driven as a user would. Only it knows `app-select`'s DOM.
+    // The Selected Flow dropdown, driven as a user would. Only these two helpers know `app-select`'s DOM.
     const flowSelect = {
+        text: (): string => element('.selected-flow-row .selector__text')!.textContent!.trim(),
         choose(name: string): void {
             element('.selected-flow-row .selector__btn')!.click();
             fixture.detectChanges();
@@ -74,10 +78,15 @@ describe('SubGraphNodePanelComponent', () => {
         },
     };
 
-    function open(node: SubGraphNodeModel): SubGraphNodePanelComponent {
+    function open(
+        node: SubGraphNodeModel,
+        { flows = FLOWS }: { flows?: GetGraphLightRequest[] } = {}
+    ): SubGraphNodePanelComponent {
         TestBed.configureTestingModule({
             providers: [
-                { provide: FlowsApiService, useValue: { getGraphsLight: () => of(FLOWS) } },
+                { provide: FlowsApiService, useValue: { getGraphsLight: () => of(flows) } },
+                // Run on flows by role; a flow's own actions, when it lists them, decide over it.
+                { provide: PermissionsService, useValue: { can: () => true } },
                 {
                     provide: FlowReadOnlyService,
                     useValue: { isNodeTypeReadOnly: () => false, notifyNodeTypeBlocked: () => undefined },
@@ -93,6 +102,11 @@ describe('SubGraphNodePanelComponent', () => {
         fixture.componentRef.setInput('currentFlowId', 1);
         fixture.detectChanges();
         return fixture.componentInstance;
+    }
+
+    function showNode(node: SubGraphNodeModel): void {
+        fixture.componentRef.setInput('node', node);
+        fixture.detectChanges();
     }
 
     // jsdom has no ResizeObserver; the tooltips that show only for cut-short text need one.
@@ -187,5 +201,111 @@ describe('SubGraphNodePanelComponent', () => {
         flowSelect.choose('Invoices');
 
         expect(panel.onSave()!.data).toEqual(FLOWS[0]);
+    });
+
+    describe('on a node whose flow the user cannot see', () => {
+        // The backend keeps the node's `subgraph` id, names the flow in `reference_names` and gives its detail
+        // without an id.
+        const HIDDEN_FLOW_NODE = mapSubGraphNodeToModel({
+            id: 23,
+            uuid: '00000000-0000-4000-8000-000000000023',
+            created_at: '2026-01-01T00:00:00Z',
+            node_number: 3,
+            node_name: 'Payroll',
+            graph: 1,
+            subgraph: 9,
+            subgraph_detail: { id: null, name: 'Payroll run' } as unknown as GetGraphLightRequest,
+            reference_names: { subgraph: 'Payroll run' },
+            input_map: {},
+            output_variable_path: null,
+            metadata: {},
+            created_by: null,
+            last_edited_by: null,
+            last_edited_at: null,
+        });
+
+        function payloadSubgraph(saved: SubGraphNodeModel): unknown {
+            const previous = { nodes: [HIDDEN_FLOW_NODE], connections: [] } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const payload = buildBulkSavePayload(
+                1,
+                getNodeDiff(previous, current),
+                { toCreate: [], toDelete: [], toUpdate: [] },
+                current,
+                new Map(),
+                1
+            );
+            return (payload['subgraph_node_list'] as { subgraph: unknown }[] | undefined)?.[0]?.subgraph;
+        }
+
+        it('shows the flow by name, locked, with no deleted-flow hint', () => {
+            open(HIDDEN_FLOW_NODE);
+
+            expect(flowSelect.text()).toBe('Payroll run');
+            expect(element('.selected-flow-row [role="img"]')?.getAttribute('aria-label')).toBe(
+                "You don't have access to this flow"
+            );
+            expect(missingFlowHint()).toBeUndefined();
+        });
+
+        it('keeps the flow when the node is saved', () => {
+            const panel = open(HIDDEN_FLOW_NODE);
+
+            const saved = panel.onSave()!;
+
+            expect(saved.data.id).toBe(9);
+            // Unchanged, so the save sends nothing for the node; a change elsewhere would send the id as it is.
+            expect(payloadSubgraph(saved)).toBeUndefined();
+            expect(payloadSubgraph({ ...saved, node_name: 'Payroll again' })).toBe(9);
+        });
+
+        it('replaces the flow with a chosen one, after which it is no longer offered', () => {
+            const panel = open(HIDDEN_FLOW_NODE);
+
+            flowSelect.choose('Invoices');
+            const saved = panel.onSave()!;
+            showNode(saved);
+
+            expect(payloadSubgraph(saved)).toBe(7);
+            expect(flowSelect.text()).toBe('Invoices');
+            element('.selected-flow-row .selector__btn')!.click();
+            fixture.detectChanges();
+            expect(
+                Array.from(document.querySelectorAll<HTMLElement>('.selector__option .selector__text')).map((option) =>
+                    option.textContent!.trim()
+                )
+            ).toEqual(['Invoices', 'Refunds']);
+        });
+    });
+
+    describe('flows the user may view but not run', () => {
+        const FLOWS_RUN_ON_INVOICES_ONLY: GetGraphLightRequest[] = [
+            { ...FLOWS[0], entity_actions_allowed: [ActionCode.Read, ActionCode.Use] },
+            { ...FLOWS[1], entity_actions_allowed: [ActionCode.Read] },
+        ];
+
+        function optionTexts(): string[] {
+            element('.selected-flow-row .selector__btn')!.click();
+            fixture.detectChanges();
+            return Array.from(document.querySelectorAll<HTMLElement>('.selector__option .selector__text')).map(
+                (option) => option.textContent!.trim()
+            );
+        }
+
+        it('are not offered', () => {
+            open({ ...ATTACHED_NODE, data: FLOWS[0] }, { flows: FLOWS_RUN_ON_INVOICES_ONLY });
+
+            expect(optionTexts()).toEqual(['Invoices']);
+        });
+
+        it('stay on a node that already runs one, locked, and are kept on save', () => {
+            const panel = open(ATTACHED_NODE, { flows: FLOWS_RUN_ON_INVOICES_ONLY });
+
+            expect(flowSelect.text()).toBe('Refunds');
+            expect(element('.selected-flow-row [role="img"]')?.getAttribute('aria-label')).toBe(
+                "You can't run this flow"
+            );
+            expect(panel.onSave()!.data.id).toBe(8);
+        });
     });
 });

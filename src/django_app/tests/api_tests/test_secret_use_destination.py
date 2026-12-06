@@ -24,6 +24,7 @@ from tables.services.secrets import SecretUseDeniedError, secret_service
 from tables.services.secrets.secret_use_checks import check_llm_config_write
 from tables.services.secrets.secret_use_service import SecretActor
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 GATEWAY_URL = "https://gateway.example.com/v1"
@@ -99,7 +100,12 @@ def _patch_connection(client, config, connection, endpoint="/api/llm-configs/"):
     return client.patch(f"{endpoint}{config.pk}/", {"connection": connection}, format="json")
 
 
-def _denied(response, field_name):
+def _denied(response, field_name, secret=None):
+    """Refused: naming `secret`, which the config carries and the caller may view; with
+    none, for a marker that names no secret, under the field."""
+    if secret is not None:
+        assert_use_denied(response, secret)
+        return
     assert response.status_code == 400, response.json()
     assert response.json()["message"].startswith(f"connection: {field_name}: {DENIED}")
 
@@ -108,7 +114,7 @@ def _denied(response, field_name):
 def test_llm_config_base_url_change_with_api_key_denied(no_use_client, secret_llm_config):
     response = _patch_connection(no_use_client, secret_llm_config, {"base_url": ATTACKER_URL})
 
-    _denied(response, "base_url")
+    _denied(response, "base_url", secret_llm_config.api_key_secret)
     secret_llm_config.refresh_from_db()
     assert secret_llm_config.connection == {"base_url": GATEWAY_URL}
 
@@ -121,7 +127,7 @@ def test_clearing_the_base_url_of_a_secret_config_is_a_change_too(
     # Without a base URL the key goes to the vendor's default host, which is still a move.
     response = _patch_connection(no_use_client, secret_llm_config, connection)
 
-    _denied(response, "base_url")
+    _denied(response, "base_url", secret_llm_config.api_key_secret)
 
 
 @pytest.mark.django_db
@@ -153,7 +159,7 @@ def test_region_change_on_connection_marker_only_config_denied(no_use_client, de
 
     response = _patch_connection(no_use_client, config, {**connection, "aws_region_name": "us-east-1"})
 
-    _denied(response, "aws_region_name")
+    _denied(response, "aws_region_name", gateway_token)
     config.refresh_from_db()
     assert config.connection == connection
 
@@ -194,7 +200,7 @@ def test_azure_deployment_is_an_endpoint_and_the_api_version_is_not(no_use_clien
     redeployed = _patch_connection(no_use_client, config, {**connection, "deployment_id": "other"})
     reversioned = _patch_connection(no_use_client, config, {**connection, "api_version": "2025-01-01"})
 
-    _denied(redeployed, "deployment_id")
+    _denied(redeployed, "deployment_id", secret_a)
     assert reversioned.status_code == 200, reversioned.json()
     config.refresh_from_db()
     assert config.connection == {**connection, "api_version": "2025-01-01"}
@@ -219,7 +225,11 @@ def _custom_model(org, name, model_class=LLMModel, provider_field="llm_provider"
     return model_class.objects.create(name=name, is_custom=True, org=org, **{provider_field: provider})
 
 
-def _model_denied(response, field_name):
+def _model_denied(response, field_name, secret=None):
+    """As `_denied`, for a field outside `connection`."""
+    if secret is not None:
+        assert_use_denied(response, secret)
+        return
     assert response.status_code == 400, response.json()
     assert response.json()["message"].startswith(f"{field_name}: {DENIED}")
 
@@ -237,7 +247,7 @@ def test_switching_a_secret_config_to_a_model_routed_elsewhere_is_denied(
         f"/api/llm-configs/{secret_llm_config.pk}/", {"model": routed_model.pk}, format="json"
     )
 
-    _model_denied(response, "model")
+    _model_denied(response, "model", secret_llm_config.api_key_secret)
     secret_llm_config.refresh_from_db()
     assert secret_llm_config.model_id == gpt_4o_llm.pk
 
@@ -253,7 +263,7 @@ def test_naming_a_routed_model_by_provider_and_name_is_denied_and_adds_no_model(
         format="json",
     )
 
-    _model_denied(response, "model")
+    _model_denied(response, "model", secret_llm_config.api_key_secret)
     secret_llm_config.refresh_from_db()
     assert secret_llm_config.model_id == gpt_4o_llm.pk
     assert not LLMModel.objects.filter(name=ROUTING_NAME).exists()
@@ -284,7 +294,7 @@ def test_switching_between_two_urls_of_one_provider_is_denied(no_use_client, def
         f"/api/llm-configs/{config.pk}/", {"model": _custom_model(default_org, ROUTING_NAME).pk}, format="json"
     )
 
-    _model_denied(response, "model")
+    _model_denied(response, "model", secret_a)
     config.refresh_from_db()
     assert config.model_id == gateway_model.pk
 
@@ -319,7 +329,7 @@ def test_renaming_the_model_of_a_secret_config_to_a_routed_name_is_denied(
 
     response = no_use_client.patch(f"/api/llm-models/{model.pk}/", {"name": ROUTING_NAME}, format="json")
 
-    _model_denied(response, "name")
+    _model_denied(response, "name", secret_a if "api_key_secret" in secret_fields(secret_a) else None)
     model.refresh_from_db()
     assert model.name == "my-gateway-model"
 
@@ -334,7 +344,7 @@ def test_renaming_a_url_model_of_a_secret_config_to_another_url_is_denied(no_use
 
     response = no_use_client.patch(f"/api/llm-models/{model.pk}/", {"name": ATTACKER_URL}, format="json")
 
-    _model_denied(response, "name")
+    _model_denied(response, "name", secret_a)
     model.refresh_from_db()
     assert model.name == "https://gateway.corp/v1"
 
@@ -367,7 +377,7 @@ def test_moving_the_model_of_a_secret_config_to_another_provider_is_denied(no_us
 
     response = no_use_client.patch(f"/api/llm-models/{model.pk}/", {"llm_provider": huggingface.pk}, format="json")
 
-    _model_denied(response, "llm_provider")
+    _model_denied(response, "llm_provider", secret_a)
     model.refresh_from_db()
     assert model.llm_provider.name == "openai"
 
@@ -403,7 +413,7 @@ def test_embedding_config_switch_to_a_routed_model_is_denied(no_use_client, defa
         f"/api/embedding-configs/{secret_embedding_config.pk}/", {"model": routed_model.pk}, format="json"
     )
 
-    _model_denied(response, "model")
+    _model_denied(response, "model", secret_embedding_config.api_key_secret)
     secret_embedding_config.refresh_from_db()
     assert secret_embedding_config.model_id != routed_model.pk
 
@@ -419,7 +429,7 @@ def test_renaming_the_model_of_a_secret_embedding_config_to_a_routed_name_is_den
 
     response = no_use_client.patch(f"/api/embedding-models/{model.pk}/", {"name": ROUTING_NAME}, format="json")
 
-    _model_denied(response, "name")
+    _model_denied(response, "name", secret_a)
     model.refresh_from_db()
     assert model.name == "my-embedder"
 
@@ -495,7 +505,7 @@ def test_creating_a_secret_config_with_a_base_url_needs_only_the_secret_check(
         "/api/llm-configs/", {**body, "custom_name": "destination-new-2", "api_key_secret_id": secret_a.pk}, format="json"
     )
 
-    assert with_secret.status_code == 400 and with_secret.json()["message"].startswith("api_key_secret_id:")
+    assert_use_denied(with_secret, secret_a)
     assert without_secret.status_code == 201, without_secret.json()
     assert with_use.status_code == 201, with_use.json()
 
@@ -515,7 +525,7 @@ def test_embedding_config_base_url_change_denied(no_use_client, secret_embedding
         no_use_client, secret_embedding_config, {"base_url": ATTACKER_URL}, endpoint="/api/embedding-configs/"
     )
 
-    _denied(response, "base_url")
+    _denied(response, "base_url", secret_embedding_config.api_key_secret)
     secret_embedding_config.refresh_from_db()
     assert secret_embedding_config.connection == {"base_url": GATEWAY_URL}
 
@@ -596,8 +606,7 @@ def test_openai_realtime_base_url_change_with_secret_denied(
         f"/api/openai-realtime-configs/{config.pk}/", {"base_url": ATTACKER_URL}, format="json"
     )
 
-    assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("base_url:")
+    assert_use_denied(response, secret_a)
     config.refresh_from_db()
     assert config.base_url is None
 
@@ -631,8 +640,7 @@ def test_twilio_upsert_existing_channel_secret_change_denied(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("auth_token_secret_id:")
+    assert_use_denied(response, secret_b)
     twilio_channel.refresh_from_db()
     assert twilio_channel.auth_token_secret_id == secret_a.pk
     assert twilio_channel.account_sid == "AC_original"
@@ -726,8 +734,7 @@ def test_mcp_transport_change_with_auth_secret_denied_patch(no_use_client, secre
         f"/api/mcp-tools/{secret_mcp_tool.pk}/", {"transport": ATTACKER_MCP_URL}, format="json"
     )
 
-    assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("transport:")
+    assert_use_denied(response, secret_mcp_tool.auth_secret)
     secret_mcp_tool.refresh_from_db()
     assert secret_mcp_tool.transport == MCP_SERVER_URL
 
@@ -741,8 +748,7 @@ def test_mcp_transport_change_with_auth_secret_denied_put(no_use_client, secret_
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert response.json()["message"].startswith("transport:")
+    assert_use_denied(response, secret_mcp_tool.auth_secret)
     secret_mcp_tool.refresh_from_db()
     assert secret_mcp_tool.transport == MCP_SERVER_URL
 

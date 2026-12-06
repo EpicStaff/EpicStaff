@@ -60,9 +60,14 @@ def _dry_run_example(bucket_types: tuple[ResourceType, ...]) -> OpenApiExample:
         "usage": {"1": {"blocked": False, "by_resource_type": buckets}},
     }
     if bucket_types:
-        # A caller who cannot see the reference learns only that id 2 is blocked.
+        # A caller who cannot view the referencing item learns its name only.
+        hidden_ref = {"resource_type": bucket_types[0].value, "id": None, "name": "Payroll"}
+        blocked_buckets = [
+            {**buckets[0], "visible_count": 1, "visible_sample": [hidden_ref]},
+            *buckets[1:],
+        ]
         value["skipped"] = [{"id": 2, "reason": "in_use_restricted"}]
-        value["usage"]["2"] = {"blocked": True, "by_resource_type": buckets}
+        value["usage"]["2"] = {"blocked": True, "by_resource_type": blocked_buckets}
     return OpenApiExample(
         "Dry run with a blocked id" if bucket_types else "Dry run with an unknown id",
         value=value,
@@ -107,8 +112,10 @@ def _bulk_delete_post_schema(
             "failing the request. An id is **not found** when it does not "
             "exist, belongs to another org, or is not deletable — the three are "
             "indistinguishable by design. An id is **skipped** with "
-            "`in_use_restricted` when something the caller cannot see "
-            "references it; usage the caller *can* see does not block. "
+            "`in_use_restricted` when something the caller cannot view "
+            "references it; usage the caller *can* view does not block. Every "
+            "referencing item is named in the usage sample; one the caller cannot "
+            "view has a null `id`. "
             "A real delete responds 200 when every id went as requested and 207 "
             "when any id was not found or skipped; a dry run always responds 200. "
             "`usage` is populated only on a dry run; "
@@ -171,17 +178,51 @@ def _bulk_delete_post_schema(
     }
 
 
-GRAPH_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="Graph",
-    gate=ResourceType.FLOWS,
-    bucket_types=(ResourceType.FLOWS,),
-    extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
+def _flow_action_403(model_name: str, action: str) -> OpenApiResponse:
+    """The 403 of a bulk delete checked per flow: one flow without the action refuses all."""
+    return OpenApiResponse(
+        response=OpenApiTypes.STR,
+        description=(
+            f"The caller lacks `{action}` on the `flows` resource type in the active org, "
+            f"or can view the flow of a requested `{model_name}` but lacks `{action}` on "
+            "it. In the second case nothing is deleted, the dry run included, and the "
+            "body names every such flow in `denied_entities`."
+        ),
+    )
+
+
+def _with_flow_not_found(schema: dict) -> dict:
+    """`schema` whose description adds that an id of a flow the caller cannot view is not found."""
+    return {
+        **schema,
+        "description": schema["description"]
+        + " An id is also **not found**, indistinguishably, when the caller cannot view "
+        "its flow; an id whose flow the caller can view but may not act on refuses the "
+        "whole request with 403.",
+    }
+
+
+GRAPH_BULK_DELETE_POST = _with_flow_not_found(
+    _bulk_delete_post_schema(
+        model_name="Graph",
+        gate=ResourceType.FLOWS,
+        bucket_types=(ResourceType.FLOWS,),
+        extra_responses={
+            403: _flow_action_403("Graph", "DELETE"),
+            409: CROSS_ORG_CASCADE_409_RESPONSE,
+        },
+    )
 )
-GRAPH_VERSION_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="GraphVersion",
-    gate=ResourceType.FLOWS,
-    bucket_types=(),
-    extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
+GRAPH_VERSION_BULK_DELETE_POST = _with_flow_not_found(
+    _bulk_delete_post_schema(
+        model_name="GraphVersion",
+        gate=ResourceType.FLOWS,
+        bucket_types=(),
+        extra_responses={
+            403: _flow_action_403("GraphVersion", "UPDATE"),
+            409: CROSS_ORG_CASCADE_409_RESPONSE,
+        },
+    )
 )
 LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
     model_name="LLMConfig",

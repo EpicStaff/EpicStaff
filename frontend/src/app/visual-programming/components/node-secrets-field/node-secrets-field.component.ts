@@ -16,6 +16,7 @@ import {
     AppSvgIconComponent,
     BinnedSecretNoteComponent,
     HelpTooltipComponent,
+    HiddenItemLockComponent,
     MultiSelectComponent,
     SelectItem,
 } from '@shared/components';
@@ -36,6 +37,7 @@ type SecretsDiffField = Extract<FieldName, `${string}.secret_names`>;
 @Component({
     selector: 'app-node-secrets-field',
     imports: [
+        HiddenItemLockComponent,
         AppSvgIconComponent,
         BinnedSecretNoteComponent,
         HelpTooltipComponent,
@@ -59,6 +61,11 @@ export class NodeSecretsFieldComponent {
     );
     public readonly readonly = input<boolean>(false);
     public readonly names = input<string[]>([]);
+    /**
+     * Names of the secrets the code reads that the user can't see. Shown locked under the field, never offered and
+     * never removable: the backend keeps them whatever the field sends.
+     */
+    public readonly hiddenNames = input<readonly string[]>([]);
     /** Dropdown width — narrow panels (e.g. CDT's 350px sidebar) need a smaller value than
      *  the 390px default so the panel doesn't overflow past the field's own column. */
     public readonly panelWidth = input<string>('390px');

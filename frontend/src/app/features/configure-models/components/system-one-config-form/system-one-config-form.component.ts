@@ -27,7 +27,14 @@ import {
 import { SYSTEM_ONE_MODELS } from '@shared/constants';
 import { SystemOneConfig, SystemOneConfigWrite, SystemOneProvider } from '@shared/models';
 import { LlmConfigStorageService, SecretsStorageService, SystemOneConfigStorageService } from '@shared/services';
-import { extractHttpErrorMessage, getProviderIconPath, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    getProviderIconPath,
+    hiddenSecretOf,
+    isClientError,
+    lockHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 
 type KeyProvider = Exclude<SystemOneProvider, 'llm'>;
 
@@ -124,6 +131,11 @@ export class SystemOneConfigFormComponent implements OnInit {
     protected readonly apiKeyItems = computed<SelectItem[]>(() =>
         this.secretsStorage.selectItems(this.pickedApiKeyIds())
     );
+    /** The edited config's saved secret the user can't see, by name: the backend keeps it while sent back null. */
+    protected readonly hiddenApiKey = computed(() => {
+        const config = this.config();
+        return hiddenSecretOf(config?.api_key_secret_id, config?.reference_names?.api_key_secret_id);
+    });
 
     protected readonly form = new FormGroup({
         custom_name: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -197,11 +209,15 @@ export class SystemOneConfigFormComponent implements OnInit {
         this.errorMessage.set(null);
     }
 
-    /** Only a key-based provider's secret is validated and sent; LLM sends none. */
+    /** Only a key-based provider's secret is validated and sent; LLM sends none. A hidden saved key stays locked. */
     private toggleApiKey(): void {
         const apiKey = this.form.controls.api_key_secret_id;
-        if (this.usesKey()) apiKey.enable();
-        else apiKey.disable();
+        if (this.usesKey()) {
+            apiKey.enable();
+            lockHiddenSecret(apiKey, this.hiddenApiKey());
+        } else {
+            apiKey.disable();
+        }
     }
 
     private buildBody(choice: ModelChoice): SystemOneConfigWrite {

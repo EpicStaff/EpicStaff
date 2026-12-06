@@ -33,15 +33,14 @@ import {
     SelectItem,
     ValidationErrorsComponent,
 } from '@shared/components';
-import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives';
+import { EnterSubmitDirective, HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, trackPickedSecrets } from '@shared/utils';
+import { extractHttpErrorMessage, hiddenSecretOf, lockHiddenSecret, trackPickedSecrets } from '@shared/utils';
 import { Observable, of, timer } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
-import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 
@@ -59,6 +58,7 @@ interface DialogData {
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
+        HasEntityActionDirective,
         HasPermissionDirective,
         HintMessageComponent,
         IconButtonComponent,
@@ -71,14 +71,17 @@ interface DialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class McpToolDialogComponent implements OnInit {
-    public readonly canUseSecrets = computed(() => this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use));
-
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     public readonly secretItems = computed<SelectItem[]>(() => [
         { name: 'No secret', value: null },
         ...this.secretsStorageService.selectItems(this.pickedSecretIds()),
     ]);
+    /** The saved auth secret the user can't see, by name: the backend keeps it while sent back null. */
+    public readonly hiddenAuthSecret = computed(() => {
+        const tool = this.data?.selectedTool;
+        return hiddenSecretOf(tool?.auth_secret_id, tool?.reference_names?.auth_secret_id);
+    });
 
     form!: FormGroup;
     public selectedTool?: GetMcpToolRequest;
@@ -86,7 +89,6 @@ export class McpToolDialogComponent implements OnInit {
     public backendErrorMessage: string | null = null;
     private readonly destroyRef = inject(DestroyRef);
     private readonly secretsStorageService = inject(SecretsStorageService);
-    private readonly permissionsService = inject(PermissionsService);
 
     constructor(
         private dialogRef: DialogRef<GetMcpToolRequest>,
@@ -173,6 +175,7 @@ export class McpToolDialogComponent implements OnInit {
                 Validators.max(120),
             ]),
         });
+        lockHiddenSecret(this.form.controls['auth_secret_id'], this.hiddenAuthSecret());
         trackPickedSecrets(this.form, ['auth_secret_id'], this.pickedSecretIds, this.destroyRef);
     }
 
@@ -191,16 +194,15 @@ export class McpToolDialogComponent implements OnInit {
         // Clear previous backend error message
         this.backendErrorMessage = null;
 
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
 
         const toolData: CreateMcpToolRequest = {
             name: formValue.name.trim(),
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
             timeout: formValue.timeout ?? 30,
-            auth_secret_id: this.canUseSecrets()
-                ? (formValue.auth_secret_id ?? null)
-                : (this.selectedTool?.auth_secret_id ?? null),
+            // Only secrets the user may use are offered; a locked hidden one reads as null from getRawValue: null keeps it.
+            auth_secret_id: formValue.auth_secret_id ?? null,
             init_timeout: formValue.init_timeout ?? 10,
         };
 

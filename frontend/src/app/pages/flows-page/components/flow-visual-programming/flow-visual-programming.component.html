@@ -32,8 +32,7 @@
                     icon="alert-triangle"
                     size="1rem"
                 />
-                {{ activeRestoreWarnings().length }} missing
-                {{ activeRestoreWarnings().length === 1 ? 'dependency' : 'dependencies' }}
+                {{ restoreWarningsLabel() }}
             </button>
         }
         <!-- The live canvas is removed while previewing, so the preview never touches its (root) state. -->
@@ -57,7 +56,6 @@
                 [flowState]="currentFlowState()"
                 [currentFlowId]="graph.id"
                 [availableFlows]="availableFlowLights()"
-                [flowName]="graph.name"
                 [initialNodeId]="initialNodeId"
                 [initialViewport]="savedViewport()"
                 [isSaving]="isSaving()"
@@ -109,6 +107,7 @@
             <app-flow-messages-panel
                 [style.width.px]="panelWidthPx"
                 [graphId]="graph.id"
+                [graph]="graph"
                 [sessionId]="currentSessionId"
                 (close)="closeMessagesPanel()"
                 (sessionSelected)="onSessionSelected($event)"
@@ -118,6 +117,7 @@
             <app-version-history-panel
                 [graphId]="graph.id"
                 [graphSaveVersion]="versionHistoryGraphSaveVersion()"
+                [entityActionsAllowed]="graph.entity_actions_allowed"
                 [hasUnsavedChanges]="hasUnsavedChanges()"
                 [selectedVersionId]="selectedVersionId()"
                 [previewedVersionId]="previewedVersion()?.id ?? null"

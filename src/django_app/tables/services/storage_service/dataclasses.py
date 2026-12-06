@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from typing import Literal
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +22,12 @@ class FileListItem:
     created_at: str | None = None
     last_edited_by: int | None = None
     last_edited_at: str | None = None
+    # A folder shown by name only, on the way to an item the caller can view.
+    limited: bool = False
+    # A folder the caller may upload into and sees nothing inside of.
+    upload_only: bool = False
+    # The codes of the caller's actions on the item (`StorageAccess._actions_allowed_at`).
+    entity_actions_allowed: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -73,10 +83,13 @@ class BinPurgeGrant:
 
     The view grants it from the request (see StorageBinPurgeAccess); a write without one
     fails with 413 and purges nothing. `actor` names who caused the purge in its log: the
-    user, and the API key if one was used.
+    user, and the API key if one was used. `purgeable` narrows the org's top-level bin
+    entries (a StorageFile queryset) to the ones the write may purge: an entry outside it
+    is neither purged nor counted as room.
     """
 
     actor: str
+    purgeable: Callable[[QuerySet], QuerySet]
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +113,10 @@ class TreeNode:
     created_at: str | None = None
     last_edited_by: int | None = None
     last_edited_at: str | None = None
+    # As in FileListItem.
+    limited: bool = False
+    upload_only: bool = False
+    entity_actions_allowed: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -113,6 +130,9 @@ class TreeNode:
             "created_at": self.created_at,
             "last_edited_by": self.last_edited_by,
             "last_edited_at": self.last_edited_at,
+            "limited": self.limited,
+            "upload_only": self.upload_only,
+            "entity_actions_allowed": self.entity_actions_allowed,
             "children": (
                 [child.to_dict() for child in self.children] if self.children is not None else None
             ),

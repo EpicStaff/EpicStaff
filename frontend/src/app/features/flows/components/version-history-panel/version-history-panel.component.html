@@ -6,7 +6,7 @@
         <p class="panel-header__title">Version History</p>
         <div class="panel-header__actions">
             <app-bulk-select-dropdown
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]"
+                *appHasEntityAction="[flowActions(), ActionCode.Update, ResourceCode.Flows]"
                 mod="small"
                 [selectMode]="selectMode()"
                 [selectedCount]="selectedCount()"
@@ -195,7 +195,10 @@
                                 >
                                     Change description
                                 </button>
-                                <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]">
+                                <!-- Deleting a version edits its flow. -->
+                                <ng-container
+                                    *appHasEntityAction="[flowActions(), ActionCode.Update, ResourceCode.Flows]"
+                                >
                                     <div
                                         class="action-dropdown-panel__separator"
                                         role="separator"

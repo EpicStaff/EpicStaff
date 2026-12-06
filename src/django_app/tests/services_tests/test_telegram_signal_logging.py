@@ -7,6 +7,7 @@ Anything unexpected must still log a full traceback.
 """
 
 import pytest
+from django.test import TestCase
 from loguru import logger as loguru_logger
 
 from tables.models.graph_models import Graph, TelegramTriggerNode
@@ -45,14 +46,16 @@ def _reachable_server(server_with_public_https):
 
 def _create_node_without_telegram_secret(org):
     trigger = WebhookTrigger.objects.create(path="signal-logging-path", org=org)
-    return TelegramTriggerNode.objects.create(
-        node_name="signal-logging-node",
-        graph=Graph.objects.create(name="signal-logging-graph", org=org),
-        webhook_trigger=trigger,
-        telegram_bot_api_key_secret=secret_service.create(
-            text=BOT_TOKEN, org=org, name="signal-logging-bot-key"
-        ),
-    )
+    # Committed, so its bot is registered (after the commit).
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return TelegramTriggerNode.objects.create(
+            node_name="signal-logging-node",
+            graph=Graph.objects.create(name="signal-logging-graph", org=org),
+            webhook_trigger=trigger,
+            telegram_bot_api_key_secret=secret_service.create(
+                text=BOT_TOKEN, org=org, name="signal-logging-bot-key"
+            ),
+        )
 
 
 @pytest.mark.django_db

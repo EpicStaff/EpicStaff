@@ -62,7 +62,8 @@ StorageAPIView (REST endpoints)
 | `tables/services/storage_service/db_sync.py` | `StorageFileSync` — keeps DB in sync with storage mutations |
 | `tables/services/storage_service/dataclasses.py` | Data classes: `FileListItem`, `FileInfo`, `FolderInfo`, `FileDownload`, etc. |
 | `tables/validators/file_upload_validator.py` | `FileValidator` — blocks executable uploads, scans archives |
-| `tables/models/graph_models.py` | `StorageFile`, `GraphStorageFile`, `SessionStorageFile` models |
+| `tables/models/graph_models.py` | `StorageFile`, `SessionStorageFile` models |
+| `tables/models/node_storage_access_models.py` | `NodeStorageAccessList`, `NodeStorageAccessItem` (a node machine's file access list) |
 | `tables/views/storage_views.py` | `StorageAPIView` REST endpoints |
 | `tables/swagger_schemas/storage_schema.py` | Swagger/OpenAPI schema definitions |
 | `tables/urls.py` | Router registration (`/api/storage/`) |
@@ -277,7 +278,7 @@ Live run logs progress per 1000-row batch: `[org=1] upserted 12000/142813`.
 
 Deletes `StorageFile` rows whose corresponding backend key no longer exists (orphans). Complements `backfill`: backfill fixes "DB missing rows"; prune fixes "DB has orphan rows".
 
-Cascading: deleting a `StorageFile` row also removes linked `GraphStorageFile` and `SessionStorageFile` entries via FK `CASCADE`. Always run with `--dry-run` first on production.
+Cascading: deleting a `StorageFile` row also removes the rows that link it (`NodeStorageAccessItem`, surface storage items, `SessionStorageFile`) via FK `CASCADE`. Always run with `--dry-run` first on production.
 
 Use when:
 - Files were deleted directly in S3 (bypassing the API)
@@ -299,13 +300,17 @@ Memory: the command loads all S3 keys per org into a `set` (~20 MB at 200k keys)
 
 ---
 
-## Graph and Session File Tracking
-
-Three models track file relationships:
+## Node and Session File Tracking
 
 - `StorageFile` — core record per org-scoped path
-- `GraphStorageFile` — links files to graphs (flows) for reuse
+- `NodeStorageAccessList` / `NodeStorageAccessItem` — the file access list of one machine of a
+  flow node (code node slot, File Extractor, Audio): files and folders with list / view /
+  edit / delete, each allow / deny / unset. Agents get files through their surfaces'
+  storage items instead. Storage credentials are compiled from these lists only.
 - `SessionStorageFile` — tracks files created during flow execution sessions
+
+`GET /api/graphs/{id}/storage-access-summary/` lists every file a flow's nodes may act on,
+with each node and its actions.
 
 ---
 
@@ -318,7 +323,7 @@ Base path: `/api/storage/`
 | GET | `/list/` | List files and folders | `path` (query) |
 | GET | `/tree/` | Recursive folder tree (one nested JSON response, up to 50 000 entries) | `path`, `max_depth` (query) |
 | GET | `/search/` | Substring search on filename (DB-backed) | `q`, `path`, `limit`, `offset` (query) |
-| GET | `/info/` | File/folder metadata + linked graphs | `path` (query) |
+| GET | `/info/` | File/folder metadata + the flows whose nodes use it | `path` (query) |
 | GET | `/download/` | Download a file | `path` (query) |
 | GET | `/upload-limits/` | Size limits, free quota and archive-name rules of the streaming upload | — |
 | POST | `/upload/stream` | Stream one file (raw body, no trailing slash) | `path`, `filename` (query) |
@@ -328,9 +333,6 @@ Base path: `/api/storage/`
 | POST | `/rename/` | Rename file/folder | `from`, `to` (body) |
 | POST | `/move/` | Move (same-org + cross-org) | `from`, `to`, `source_org_id`, `destination_org_id` (body) |
 | POST | `/copy/` | Copy (same-org + cross-org) | `from`, `to`, `source_org_id`, `destination_org_id` (body) |
-| POST | `/add-to-graph/` | Link storage files to graphs | `paths`, `graph_ids` (body) |
-| DELETE | `/remove-from-graph/` | Unlink storage files from graphs | `paths`, `graph_ids` (body) |
-| GET | `/graph-files/` | List files attached to a graph | `graph_id` (query) |
 
 `GET /api/sessions/{id}/output-files/` lives on the `SessionViewSet` and returns files tracked during session execution.
 
@@ -396,11 +398,13 @@ through the same `_mint_and_persist()`:
 
 Minting itself (`_mint_and_persist()`):
 
-- Builds an IAM policy scoped to `org_<id>/<allowed_paths>` — the allowed
-  paths are first validated and org-prefixed by `CredentialScopeValidator`
-  (`scope_validator.py`), which fails closed on an empty, malformed, or
-  org-escaping path list. This is what stops a session from ever being handed
-  a credential wider than the union of its own nodes' declared paths.
+- Builds an IAM policy (`build_temporary_policy`, `policies.py`) from the
+  run's compiled machine file access lists (`MachineFileAccessCompiler`): each
+  entry gets exactly the actions its rows allow, a denied action becomes an
+  explicit Deny, and the run's own folders get every action. Every path is
+  placed under `org_<id>/` there, and one that does not resolve to a key under
+  it, or lies in the org's recycle bin, is refused. This is what stops a run
+  from ever being handed a credential wider than its machines' lists.
   `build_temporary_policy` also refuses any path containing `*`, `?` or `${`:
   IAM reads them as wildcards or a policy variable, so a folder named `*`
   would grant the whole org prefix. A bare `$` is allowed.

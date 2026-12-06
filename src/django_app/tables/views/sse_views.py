@@ -273,8 +273,8 @@ class RunSessionSSEView(SSEMixin):
             logger.exception(f"Error processing live update: {e}")
 
     async def authorize(self, request, *args, **kwargs):
-        """The SSE ticket only proves identity; gate the stream by the org that
-        owns the session's graph (org membership + FLOWS READ), and by the key's
+        """The SSE ticket only proves identity; gate the stream by the session's flow
+        (membership of its org + View on that flow), and by the key's
         org for a USER API key ticket. Superadmin passes the membership check.
         Returns a JSON error response on denial, else None."""
         try:

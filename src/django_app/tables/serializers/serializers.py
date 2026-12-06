@@ -19,8 +19,29 @@ from tables.serializers.utils.bulk_ids import (
 from tables.serializers.utils.list_fields import BoundedListField
 from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
+from tables.services.machine_file_access.ceiling import _render_file_access_warning
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
+
+
+class _FileAccessWarningSerializer(serializers.Serializer):
+    """A file action a machine lost, as a copy's or a flow version's `warnings` tell it.
+
+    Rendered from a `DroppedFileAccess`: the creator does not hold the action, or (a
+    version's row) the file no longer exists. `actions` are the dropped flags' action
+    names (list, view, edit, delete) and `source` the node or surface the row belonged to.
+    """
+
+    type = serializers.CharField(read_only=True)
+    path = serializers.CharField(read_only=True, help_text="The file or folder, from the org root.")
+    source = serializers.CharField(
+        read_only=True, help_text="The node or surface whose row lost the actions."
+    )
+    actions = serializers.ListField(child=serializers.CharField(), read_only=True)
+    message = serializers.CharField(read_only=True)
+
+    def to_representation(self, dropped):
+        return _render_file_access_warning(dropped)
 
 
 class ToolUsageSerializer(serializers.Serializer):
@@ -42,9 +63,12 @@ class ToolUsageSurfaceEntrySerializer(serializers.Serializer):
     same graph can share. `node_id` disambiguates that case — the id of the
     `TaskNode`/`AgentNode` the inline attachment lives on — and is always
     `null` for `agent_surface`/`shared_surface` entries, which have no node.
+
+    An entry of an agent or flow the caller cannot view carries only that agent's or
+    flow's name: `id` and `node_id` are `null`.
     """
 
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(allow_null=True)
     name = serializers.CharField()
     node_id = serializers.IntegerField(required=False, allow_null=True, default=None)
 
@@ -269,13 +293,19 @@ class BulkIdsSerializer(BulkIdListSerializer):
 
 
 class UsageRefSerializer(serializers.Serializer):
+    """One referencing item. A hidden one is named, without an id, and blocks the delete."""
+
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(allow_null=True)
     name = serializers.CharField(allow_null=True)
 
 
 class UsageBucketSerializer(serializers.Serializer):
-    """One resource type's references. The hidden total never reaches the wire."""
+    """One resource type's references, every one named.
+
+    `visible_count` counts them all, those the caller cannot view included (each with
+    a null `id` in `visible_sample`); `visible_sample` holds the first few.
+    """
 
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
     visible_count = serializers.IntegerField()

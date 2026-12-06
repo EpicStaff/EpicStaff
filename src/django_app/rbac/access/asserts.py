@@ -1,5 +1,8 @@
 from rest_framework.exceptions import APIException, PermissionDenied
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError, PermissionEscalationError
 from rbac.models.enums import Permission
@@ -7,8 +10,13 @@ from rbac.models.enums import Permission
 _resolver = PermissionResolver()
 
 
-def assert_org_permission(user, org_id: int, resource_type, action: Permission) -> None:
+def assert_org_permission(
+    user, org_id: int, resource_type, action: Permission
+) -> EffectivePermissions:
     """Assert `user` has `action` on `resource_type` within `org_id`.
+
+    Returns the permissions it read, so the further checks of the same step read
+    them once.
 
     For non-ViewSet surfaces (plain APIViews) that have no DRF `action` and so
     cannot use HasOrgPermission. Resolve the active org first (e.g. via
@@ -25,6 +33,7 @@ def assert_org_permission(user, org_id: int, resource_type, action: Permission) 
     effective = _resolver.resolve(user=user, org_id=org_id)
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
+    return effective
 
 
 def assert_row_org_permission(
@@ -55,24 +64,65 @@ def assert_row_org_permission(
         not_found: caller is not a member of `owner_org_id` (or the org is inactive).
         PermissionDenied (403): the caller's role lacks `action` on `resource_type`.
     """
+    _assert_on_row_type(
+        _effective_in_row_org(user, owner_org_id, not_found, api_key_org_id), resource_type, action
+    )
+
+
+# NOTE: private until its public name is approved; the session, run and flow assistant
+# paths that load a flow by a raw id all ask it.
+def _assert_row_entity_action(
+    user,
+    kind: EntityPermissionKind,
+    entity_id: int | None,
+    owner_org_id: int | None,
+    action: Permission,
+    *,
+    not_found: APIException,
+    api_key_org_id: int | None,
+) -> None:
+    """Assert `user` holds `action` on one item of `kind`, owned by `owner_org_id`.
+
+    `assert_row_org_permission` for an item that takes per-item rules: the item itself
+    is asked, first, so an item the caller cannot view is `not_found`, like a missing
+    one or one of another org, whatever the caller holds on the resource type. No
+    resource-type gate is asked apart: the item's actions already say what the role
+    holds on it.
+
+    Raises:
+        not_found: The caller is not a member of `owner_org_id`, or cannot view the item.
+        EntityPermissionDeniedError (403): The caller can view the item and lacks `action` on it.
+    """
+    effective = _effective_in_row_org(user, owner_org_id, not_found, api_key_org_id)
+    EntityPermissionResolver(effective, owner_org_id).assert_can(
+        kind, [entity_id], action, not_found=not_found
+    )
+
+
+def _effective_in_row_org(
+    user, owner_org_id: int | None, not_found: APIException, api_key_org_id: int | None
+) -> EffectivePermissions:
     if api_key_org_id is not None and owner_org_id != api_key_org_id:
         raise not_found
     try:
-        effective = _resolver.resolve(user=user, org_id=owner_org_id)
+        return _resolver.resolve(user=user, org_id=owner_org_id)
     except OrgMembershipRequiredError:
         raise not_found from None
+
+
+def _assert_on_row_type(effective: EffectivePermissions, resource_type, action: Permission) -> None:
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
 
 
 def assert_within_ceiling(effective, by_resource) -> None:
-    """Assert every bit in `by_resource` is within `effective`'s own permissions.
+    """Assert every bit in `by_resource` is within `effective`'s own Default Actions.
 
-    The escalation ceiling: you cannot grant authority you do not hold. Shared
-    by the two places authority is handed out -- authoring a custom role (the
-    bits written into it) and assigning any role to a member (the bits it
-    grants) -- so the rule is stated once and the two cannot drift. Superadmin
-    bypasses inside `EffectivePermissions.covers`.
+    The escalation ceiling on what a role gives by default: you cannot grant
+    authority you do not hold. It is the first check wherever a role lands on
+    a member; `assert_role_assignment_allowed` follows it with the checks on
+    single items. Saving a role is held by `EntityPermissionCeiling` instead.
+    Superadmin bypasses inside `EffectivePermissions.covers`.
 
     Raises:
         PermissionEscalationError (403): a requested bit exceeds `effective`.

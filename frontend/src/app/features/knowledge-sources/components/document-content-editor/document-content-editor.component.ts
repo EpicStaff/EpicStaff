@@ -18,11 +18,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { BlobPreviewComponent, ButtonComponent, ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
+import { canOnEntity, escapeHtml } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { filter, finalize, map, Observable, of, switchMap } from 'rxjs';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { EDITABLE_FILE_TYPES, MAX_DOCUMENT_SIZE } from '../../constants/constants';
@@ -52,6 +53,8 @@ async function isUtf8Text(blob: Blob): Promise<boolean> {
 })
 export class DocumentContentEditorComponent {
     readonly document = input<DisplayedListDocument | null>(null);
+    /** The collection that holds the document; its own Edit right decides whether the text can be edited. */
+    readonly collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
     readonly blob = input<Blob | null>(null);
     readonly fileName = input<string>('');
     /** The stored content changed (saved here, or by someone else): the parent reloads the preview. */
@@ -69,7 +72,9 @@ export class DocumentContentEditorComponent {
     private readonly opened = signal<DocumentText | null>(null);
 
     private readonly isEditableType = computed(() => EDITABLE_FILE_TYPES.includes(this.document()?.file_type ?? ''));
-    private readonly canUpdate = computed(() => this.permissions.can(ResourceCode.KnowledgeSources, ActionCode.Update));
+    private readonly canUpdate = computed(() =>
+        canOnEntity(this.collection(), ActionCode.Update, this.permissions, ResourceCode.KnowledgeSources)
+    );
     protected readonly canEdit = computed(
         () => !!this.document()?.document_id && this.isUtf8() === true && this.canUpdate()
     );
@@ -209,7 +214,11 @@ export class DocumentContentEditorComponent {
         const sharedWith = opened.shared_with_collections;
         if (!sharedWith.length) return of('this_collection');
         const names = sharedWith
-            .map((collection) => `<strong>${escapeHtml(collection.collection_name)}</strong>`)
+            // A collection the user can't see is marked, so a save "in those collections too" is expected to be refused.
+            .map(
+                (collection) =>
+                    `<strong>${escapeHtml(collection.collection_name)}</strong>${collection.collection_id === null ? ' (No access)' : ''}`
+            )
             .join(', ');
         return this.confirmation
             .confirmWithOptions({
@@ -230,6 +239,7 @@ export class DocumentContentEditorComponent {
     }
 
     private onSaveError(error: HttpErrorResponse): void {
+        if (wasHandledByForbiddenInterceptor(error)) return;
         if (error.error?.code === 'content_hash_conflict') {
             this.conflict.set(true);
             return;

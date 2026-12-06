@@ -119,7 +119,7 @@ export class KeyValueListComponent implements OnInit, ControlValueAccessor, Vali
     };
 
     secretItems = computed<SelectItem[]>(() =>
-        this.secretsStorageService.secrets().map((secret) => ({ name: secret.name, value: secret.name }))
+        this.secretsStorageService.usableSecrets().map((secret) => ({ name: secret.name, value: secret.name }))
     );
 
     /** Secrets filtered by whatever text currently sits in the value field being edited. */

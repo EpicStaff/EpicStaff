@@ -15,3 +15,6 @@ CORS_ALLOW_HEADERS = (
     "x-twilio-auth-token",
     "x-organization-id",
 )
+
+# Response headers a cross-origin frontend may read (not CORS-safelisted).
+CORS_EXPOSE_HEADERS = ["X-Download-Manifest"]

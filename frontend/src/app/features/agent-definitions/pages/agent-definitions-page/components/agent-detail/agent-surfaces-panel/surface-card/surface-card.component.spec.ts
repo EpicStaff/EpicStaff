@@ -12,7 +12,12 @@ import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
-import { PartialUpdateSurfaceRequest, Surface, SurfacePythonTool } from '../../../../../../models/surface.model';
+import {
+    PartialUpdateSurfaceRequest,
+    Surface,
+    SurfacePythonTool,
+    SurfaceStorageItem,
+} from '../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { SurfaceCardComponent } from './surface-card.component';
@@ -55,6 +60,9 @@ const DATABASE_TOOL: SurfaceToolOption = {
 const CATALOGS: Partial<SurfaceCatalogsStore> = {
     pythonTools: signal([DATABASE_TOOL]).asReadonly(),
     mcpTools: signal<SurfaceToolOption[]>([]).asReadonly(),
+    pythonToolsLoaded: signal(false).asReadonly(),
+    mcpToolsLoaded: signal(false).asReadonly(),
+    collectionsLoaded: signal(false).asReadonly(),
     loadPythonTools: () => EMPTY,
     loadMcpTools: () => EMPTY,
     loadCollections: () => EMPTY,
@@ -219,6 +227,9 @@ function renderMenu(options: RenderMenuOptions): {
                 useValue: {
                     pythonTools: signal([]),
                     mcpTools: signal([]),
+                    pythonToolsLoaded: signal(false),
+                    mcpToolsLoaded: signal(false),
+                    collectionsLoaded: signal(false),
                     collections: signal([]),
                     storageTree: signal([]),
                     storageFileMeta: signal(new Map()),
@@ -269,6 +280,24 @@ describe('SurfaceCardComponent "View usage" action', () => {
     });
 });
 
+describe('SurfaceCardComponent "Delete surface"', () => {
+    const deleteButton = (host: HTMLElement) => host.querySelector('[aria-label="Delete surface"]');
+
+    it('is not offered on a shared surface shown under an agent the user cannot edit', () => {
+        const { fixture, host } = renderMenu({ canWrite: true, isShared: true, readOnly: true });
+        fixture.componentRef.setInput('agentReadOnly', true);
+        fixture.detectChanges();
+
+        expect(deleteButton(host)).toBeNull();
+    });
+
+    it('is offered on an agent-specific surface', () => {
+        const { host } = renderMenu({ canWrite: true });
+
+        expect(deleteButton(host)).not.toBeNull();
+    });
+});
+
 describe('SurfaceCardComponent more menu by permission', () => {
     it.each([
         {
@@ -302,6 +331,62 @@ describe('SurfaceCardComponent more menu by permission', () => {
 
         expect(menuItemLabels(overlay)).toEqual(items);
         expect(overlay.querySelector('.surface-card__places') !== null).toBe(places);
+    });
+});
+
+describe('SurfaceCardComponent "Remove all files"', () => {
+    it('keeps the rows of files the user cannot see', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
+                        collections: signal([]),
+                        storageTree: signal([
+                            { id: 7, name: 'report.pdf', path: 'report.pdf', type: 'file', children: null },
+                        ]),
+                        storageFileMeta: signal(new Map()),
+                    },
+                },
+                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+            ],
+        });
+        const hidden: SurfaceStorageItem = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'salaries.xlsx' },
+        };
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', {
+            ...DETAILS_SURFACE,
+            storage_items: [
+                { storage_file: 7, can_list: 'allow', can_view: 'allow', can_edit: 'unset', can_delete: 'unset' },
+                hidden,
+            ],
+        });
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Files);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label="Remove all files"]')
+            ?.click();
+
+        expect(sent).toEqual([{ storage_items: [hidden] }]);
     });
 });
 
@@ -406,5 +491,141 @@ describe('SurfaceCardComponent tool connections', () => {
         expect(card.buildCreateRequest('copy').python_tools).toEqual([
             { id: 7, python_tool: 4, mode: 'deny', name: '', description: '', settings: {} },
         ]);
+    });
+});
+
+describe('SurfaceCardComponent references the user cannot see', () => {
+    /** A python tool and a collection the reader can't see: missing from the lists, named by the surface. */
+    const WITH_HIDDEN: Surface = {
+        ...DETAILS_SURFACE,
+        python_tools: [
+            {
+                id: 11,
+                python_tool: 40,
+                mode: 'allow',
+                name: 'payroll',
+                description: '',
+                settings: {},
+                reference_names: { python_tool: 'Payroll export' },
+            },
+        ],
+        mcp_tools: [{ mcp_tool: 3, mode: 'allow', reference_names: { mcp_tool: 'Web search' } }],
+        knowledge: [
+            {
+                collection: 9,
+                naive_search_config: { search_limit: 3, similarity_threshold: 0.2 },
+                reference_names: { collection: 'HR handbook' },
+            },
+        ],
+    };
+
+    /** `listsLoaded: false` is a catalog reload: the lists still on screen, their loaded flags reset. */
+    function renderWithHidden(listsLoaded = true): {
+        fixture: ComponentFixture<SurfaceCardComponent>;
+        sent: PartialUpdateSurfaceRequest[];
+    } {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([{ id: 3, name: 'Web search', description: '', kind: 'mcp' }]),
+                        collections: signal([{ id: 1, name: 'Product docs' }]),
+                        pythonToolsLoaded: signal(listsLoaded),
+                        mcpToolsLoaded: signal(listsLoaded),
+                        collectionsLoaded: signal(listsLoaded),
+                        storageTree: signal([]),
+                        storageFileMeta: signal(new Map()),
+                        loadPythonTools: () => EMPTY,
+                        loadMcpTools: () => EMPTY,
+                        loadCollections: () => EMPTY,
+                        loadStorageTree: () => EMPTY,
+                    },
+                },
+                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
+                { provide: StorageApiService, useValue: {} },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+            ],
+        });
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', WITH_HIDDEN);
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Tools);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+        return { fixture, sent };
+    }
+
+    function rowOf(host: HTMLElement, name: string): HTMLElement | undefined {
+        return Array.from(host.querySelectorAll<HTMLElement>('.res-row')).find((row) =>
+            row.textContent?.includes(name)
+        );
+    }
+
+    it('shows a hidden tool by name with a lock and no way to remove it', () => {
+        const host = renderWithHidden().fixture.nativeElement as HTMLElement;
+
+        const row = rowOf(host, 'Payroll export')!;
+        expect(row.querySelector(`[aria-label="You don't have access to this tool"]`)).not.toBeNull();
+        expect(row.querySelector('[aria-label^="Remove"]')).toBeNull();
+    });
+
+    const SENT_PAYROLL = {
+        id: 11,
+        python_tool: 40,
+        mode: 'allow',
+        name: 'payroll',
+        description: '',
+        settings: {},
+    };
+
+    it('keeps a hidden tool in what a draft or inline surface saves', () => {
+        const card = renderWithHidden().fixture.componentInstance;
+
+        expect(card.buildCreateRequest('Research').python_tools).toEqual([SENT_PAYROLL]);
+    });
+
+    it.each([
+        ['the lists are loaded', true],
+        ['the lists are being reloaded', false],
+    ])('keeps a hidden tool on "Remove all tools" while %s', (_case, listsLoaded) => {
+        const { fixture, sent } = renderWithHidden(listsLoaded);
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label="Remove all tools"]')!
+            .click();
+
+        expect(sent).toEqual([{ python_tools: [SENT_PAYROLL], mcp_tools: [] }]);
+    });
+
+    it('keeps a hidden collection on a picker change while the lists are being reloaded', () => {
+        const { fixture, sent } = renderWithHidden(false);
+
+        fixture.componentInstance.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
+    });
+
+    it('keeps a hidden collection when the picked collections change, and never offers it', () => {
+        const { fixture, sent } = renderWithHidden();
+        const card = fixture.componentInstance;
+        card.selectTab(ResourceCode.KnowledgeSources);
+        fixture.detectChanges();
+
+        expect(card.collectionItems().map((item) => item.name)).toEqual(['Product docs']);
+        expect(
+            rowOf(fixture.nativeElement, 'HR handbook')?.querySelector(
+                `[aria-label="You don't have access to this knowledge collection"]`
+            )
+        ).not.toBeNull();
+
+        card.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
     });
 });

@@ -224,6 +224,8 @@ def _admit(scope, route: ImportJobRoute) -> _Admission:
     org_id = view.get_active_org_id()
     if import_settings is not None and import_settings.replace_existing:
         # Replacing overwrites existing items in place; the gate above only checks CREATE.
+        # Edit on some item of the type, refused early: Edit on the very flow it replaces
+        # is asked when the job writes over it (`GraphStrategy._assert_may_replace`).
         assert_org_permission(request.user, org_id, route.resource_type, Permission.UPDATE)
     return _Admission(
         user=user,

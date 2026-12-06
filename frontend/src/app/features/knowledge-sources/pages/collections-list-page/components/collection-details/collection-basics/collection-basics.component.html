@@ -39,8 +39,20 @@
                 >
                     View details
                 </button>
+                <!-- Read-only, on a collection the user can view; the report needs Read on roles. -->
+                <ng-container *appHasPermission="[ResourceCode.Roles, ActionCode.Read]">
+                    <button
+                        *appHasEntityAction="[collection(), ActionCode.Read, ResourceCode.KnowledgeSources]"
+                        cdkMenuItem
+                        type="button"
+                        class="basics-menu__item"
+                        (cdkMenuItemTriggered)="onWhoHasAccess()"
+                    >
+                        Who has access
+                    </button>
+                </ng-container>
                 <button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                    *appHasEntityAction="[collection(), ActionCode.Delete, ResourceCode.KnowledgeSources]"
                     cdkMenuItem
                     type="button"
                     class="basics-menu__item"

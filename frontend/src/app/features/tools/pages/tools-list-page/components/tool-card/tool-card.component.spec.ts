@@ -1,6 +1,7 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActionCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -87,5 +88,26 @@ describe('ToolCardComponent menu permissions', () => {
         fixture.detectChanges();
 
         expect(emitted.map((event) => event.action)).toEqual(expectedActions);
+    });
+});
+
+describe('ToolCardComponent menu by the actions on this tool', () => {
+    // "Manage labels" edits the tool, so Edit on it decides.
+    it.each([
+        {
+            case: 'without Edit hides Manage labels',
+            actions: [ActionCode.Read, ActionCode.Export, ActionCode.Delete],
+            menu: ['Duplicate', 'Export', 'Show used places', 'Who has access', 'View details', 'Delete'],
+        },
+        {
+            case: 'with only Edit shows Manage labels',
+            actions: [ActionCode.Read, ActionCode.Update],
+            menu: ['Duplicate', 'Manage labels', 'Show used places', 'Who has access', 'View details'],
+        },
+    ])('a tool $case, though the role grants every action on tools', ({ actions, menu }) => {
+        const { fixture, overlay } = render({ ...CUSTOM_TOOL, entity_actions_allowed: actions });
+        openMenu(fixture);
+
+        expect(menuItems(overlay).map((item) => item.textContent?.trim())).toEqual(menu);
     });
 });

@@ -24,7 +24,7 @@ import {
     SelectComponent,
     SelectItem,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { EMPTY, Observable, of } from 'rxjs';
 import { catchError, defaultIfEmpty, switchMap } from 'rxjs/operators';
@@ -37,6 +37,7 @@ import {
 } from '../../models/naive-rag-document.model';
 import { IndexingDocumentInfo, RagConfiguration } from '../../models/rag-configuration';
 import { ChunkDeepLinkService } from '../../services/chunk-deep-link.service';
+import { CollectionsStorageService } from '../../services/collections-storage.service';
 import { KnowledgeSourcesPollingService } from '../../services/knowledge-sources-polling.service';
 import { NaiveRagService } from '../../services/naive-rag.service';
 import { NaiveRagDocumentsStorageService } from '../../services/naive-rag-documents-storage.service';
@@ -57,7 +58,7 @@ import { DocumentStatusFilter } from './configuration-table/configuration-table.
         DocumentChunksSectionComponent,
         AppSvgIconComponent,
         SelectComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltip,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -71,11 +72,14 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     private deepLinkService = inject(ChunkDeepLinkService);
     private pollingService = inject(KnowledgeSourcesPollingService);
     private dialog = inject(Dialog);
+    private readonly collectionsStorage = inject(CollectionsStorageService);
 
     @ViewChild(ConfigurationTableComponent) private table?: ConfigurationTableComponent;
 
     naiveRagId = input.required<number>();
     collectionId = input.required<number>();
+    /** The loaded collection: changing its files' settings and indexing edit it, so they need Edit on it. */
+    protected readonly collection = computed(() => this.collectionsStorage.findCollection(this.collectionId()) ?? {});
     canIndexChange = input<WritableSignal<boolean>>();
 
     statusFilterItems: SelectItem<DocumentStatusFilter>[] = [

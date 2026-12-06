@@ -13,6 +13,7 @@ const SKIP_REASON_LABELS: Record<StorageImportSkipReason, string> = {
     unsupported_type: 'unsupported type',
     too_large: 'too large',
     duplicate: 'already in the collection',
+    export_not_allowed: "you can't export",
 };
 
 export interface StorageImportSummary {

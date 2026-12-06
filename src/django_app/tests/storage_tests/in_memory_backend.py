@@ -5,7 +5,6 @@ import zipfile
 from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
-from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import RangeNotSatisfiable
 from tables.services.storage_service.base import AbstractStorageBackend, StorageUnreachable
 from tables.services.storage_service.dataclasses import (
@@ -18,7 +17,7 @@ from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import storage_key
 from tables.services.storage_service.quota import record_files_within_quota
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
-from tables.services.storage_service.s3_backend import S3StorageBackend
+from tables.services.storage_service.s3_backend import S3StorageBackend, _safe_key
 
 MODIFIED = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -40,9 +39,8 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         self._objects: dict[str, tuple[bytes, datetime]] = {}
 
     def _full_path(self, path: str) -> str:
-        """Prepend the organization prefix to a caller-provided path."""
-        safe_path = sanitize_storage_path(path, allow_empty=True)
-        return self.organization_prefix + safe_path
+        """Prepend the organization prefix to a caller-provided path; a final "/" stays."""
+        return self.organization_prefix + _safe_key(path)
 
     def _strip_prefix(self, full_key: str) -> str:
         """Remove the organization prefix from a stored key."""
@@ -142,7 +140,8 @@ class InMemoryStorageBackend(AbstractStorageBackend):
 
     def delete(self, path: str) -> None:
         full_path = self._full_path(path)
-        if full_path in self._objects:
+        # A folder key names the folder alone; any other key is tried as a file first.
+        if not full_path.endswith("/") and full_path in self._objects:
             del self._objects[full_path]
             return
 
@@ -184,10 +183,7 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         return True
 
     def exists(self, path: str) -> bool:
-        full_path = self._full_path(path)
-        if path.endswith("/") and not full_path.endswith("/"):
-            full_path += "/"
-        return full_path in self._objects
+        return self._full_path(path) in self._objects
 
     # --- Listing ---
 
@@ -271,7 +267,7 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         full_path = self._full_path(clean_path)
         name = clean_path.split("/")[-1]
 
-        if full_path in self._objects:
+        if full_path in self._objects and not path.endswith("/"):
             content, modified = self._objects[full_path]
             content_type, _ = mimetypes.guess_type(name)
             return FileInfo(
@@ -446,7 +442,7 @@ class InMemoryStorageBackend(AbstractStorageBackend):
     # --- Move / rename / copy ---
 
     def _copy_into(
-        self, source_path: str, destination_path: str
+        self, source_path: str, destination_path: str, only: frozenset[str] | None = None
     ) -> tuple[str, list[tuple[str, int]]]:
         """
         Copy source into the destination folder, deduping the destination name
@@ -460,8 +456,8 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         full_source = self._full_path(source_path)
         full_destination = self._full_path(destination_path)
 
-        # Single file
-        if full_source in self._objects:
+        # Single file; a folder key names the folder alone.
+        if not full_source.endswith("/") and full_source in self._objects:
             source_name = full_source.rstrip("/").split("/")[-1]
             target_key = full_destination.rstrip("/") + "/" + source_name
             target_key = self.unique_key(target_key)
@@ -477,6 +473,8 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         created = []
         for key in [k for k in self._objects if k.startswith(source_prefix)]:
             relative = key[len(source_prefix) :]
+            if only is not None and relative not in only:
+                continue
             destination_key = (
                 dest_base + "/" + relative if relative else dest_base + "/"
             )
@@ -488,8 +486,10 @@ class InMemoryStorageBackend(AbstractStorageBackend):
 
         return dest_base + "/", created
 
-    def copy(self, source_path: str, destination_path: str) -> list[tuple[str, int]]:
-        return self._copy_into(source_path, destination_path)[1]
+    def copy(
+        self, source_path: str, destination_path: str, *, only: frozenset[str] | None = None
+    ) -> list[tuple[str, int]]:
+        return self._copy_into(source_path, destination_path, only)[1]
 
     def move(self, source_path: str, destination_path: str) -> str:
         actual_base, _ = self._copy_into(source_path, destination_path)
@@ -503,13 +503,14 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         if full_source.rstrip("/") == full_destination.rstrip("/"):
             raise ValueError("Source and destination are the same path.")
 
-        if self._key_exists(full_destination, is_folder=False) or self._key_exists(
-            full_destination, is_folder=True
+        bare_destination = full_destination.rstrip("/")
+        if self._key_exists(bare_destination, is_folder=False) or self._key_exists(
+            bare_destination, is_folder=True
         ):
             raise FileExistsError(f"Destination already exists: {destination_path}")
 
-        # Single file
-        if full_source in self._objects:
+        # Single file; a folder key names the folder alone.
+        if not full_source.endswith("/") and full_source in self._objects:
             self._store(full_destination, self._objects[full_source])
             del self._objects[full_source]
             return

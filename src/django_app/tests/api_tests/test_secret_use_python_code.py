@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from proxies.sandbox.models import SandboxVenvBinding
 from rest_framework.test import APIClient
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode, PythonCodeTool
@@ -28,10 +29,10 @@ from tables.models.graph_models import (
 from tables.services.copy_services import GraphCopyService
 from tables.services.copy_services.helpers import copy_python_code
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 from tables.services.secrets.secret_use_service import SecretActor
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
 
-REFUSAL_CODE = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY")\n'
 OTHER_CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY") + "!"\n'
 WRITE = int(Permission.CREATE | Permission.READ | Permission.UPDATE)
@@ -40,10 +41,11 @@ WRITE = int(Permission.CREATE | Permission.READ | Permission.UPDATE)
 def _client(*, org, django_user_model, email, secrets_bitmask, flows_bitmask=WRITE):
     """An APIClient for a new user of `org`; the user is on `client.user`."""
     role = Role.objects.create(name=f"role-{email}", org=org, is_built_in=False)
+    # Export on flows and tools: copying one needs it on the source.
     for resource_type, bitmask in (
         (ResourceType.SECRETS, secrets_bitmask),
-        (ResourceType.FLOWS, flows_bitmask),
-        (ResourceType.TOOLS, WRITE),
+        (ResourceType.FLOWS, flows_bitmask | Permission.EXPORT),
+        (ResourceType.TOOLS, WRITE | Permission.EXPORT),
     ):
         RolePermission.objects.create(
             role=role, resource_type=resource_type.value, permissions=bitmask
@@ -148,8 +150,8 @@ def _snapshot(python_code):
 @pytest.mark.django_db
 class TestEditingDeclaringCode:
     @pytest.mark.parametrize("change,field_name", CODE_CHANGES)
-    def test_a_node_edit_without_use_is_refused_under_the_changed_field(
-        self, no_use_client, declaring_node, venv, change, field_name
+    def test_a_node_edit_without_use_is_refused_naming_the_declared_secret(
+        self, no_use_client, declaring_node, secret, venv, change, field_name
     ):
         before = _snapshot(declaring_node.python_code)
 
@@ -159,9 +161,7 @@ class TestEditingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith(f"python_code: {field_name}: ")
-        assert "Changing code that reads secrets" in response.json()["message"]
+        assert_use_denied(response, secret)
         assert _snapshot(declaring_node.python_code) == before
 
     @pytest.mark.parametrize("change,field_name", CODE_CHANGES)
@@ -179,15 +179,14 @@ class TestEditingDeclaringCode:
         stored = response.json()["python_code"][field_name]
         assert stored == (sent.strip() if isinstance(sent, str) else sent)
 
-    def test_a_tool_code_edit_without_use_is_refused(self, no_use_client, declaring_tool):
+    def test_a_tool_code_edit_without_use_is_refused(self, no_use_client, declaring_tool, secret):
         response = no_use_client.patch(
             f"/api/python-code-tool/{declaring_tool.id}/",
             {"python_code": {"code": OTHER_CODE}},
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("python_code: code: ")
+        assert_use_denied(response, secret)
         declaring_tool.python_code.refresh_from_db()
         assert declaring_tool.python_code.code == CODE
 
@@ -253,18 +252,19 @@ class TestEditingDeclaringCode:
 
         assert response.status_code == 200, response.json()
 
-    def test_dropping_the_declaration_with_the_code_still_needs_use(
+    def test_dropping_the_declaration_with_the_code_needs_no_use(
         self, no_use_client, declaring_node
     ):
-        """Clearing the declared secrets is a change of the set, which needs USE on its own."""
+        """Code that declares nothing after the write reads no secret, so it changes freely."""
         response = no_use_client.patch(
             f"/api/pythonnodes/{declaring_node.id}/",
             {"python_code": {"code": "def main(**kwargs):\n    return 1\n", "secret_ids": []}},
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("python_code: secret_ids: ")
+        assert response.status_code == 200, response.json()
+        declaring_node.python_code.refresh_from_db()
+        assert list(declaring_node.python_code.secrets(manager="all_objects").all()) == []
 
     def test_creating_code_that_declares_a_secret_without_use_is_refused(
         self, no_use_client, graph, secret
@@ -279,7 +279,7 @@ class TestEditingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
+        assert_use_denied(response, secret)
         assert not PythonNode.objects.filter(node_name="new declarer").exists()
 
 
@@ -319,8 +319,8 @@ class TestBulkSavingDeclaringCode:
         declaring_node.refresh_from_db()
         assert declaring_node.node_name == "moved and renamed"
 
-    def test_a_code_change_without_use_is_refused_on_that_node(
-        self, no_use_client, graph, declaring_node
+    def test_a_code_change_without_use_refuses_the_whole_save(
+        self, no_use_client, graph, declaring_node, secret
     ):
         response = no_use_client.post(
             f"/api/graphs/{graph.id}/save/",
@@ -328,11 +328,7 @@ class TestBulkSavingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        [item] = response.json()["errors"]["python_node_list"]
-        assert item["index"] == 0
-        [message] = item["errors"]["python_code"]["code"]
-        assert '"Use" permission on Secrets' in message
+        assert_use_denied(response, secret)
         declaring_node.refresh_from_db()
         assert (declaring_node.node_name, _snapshot(declaring_node.python_code)[0]) == (
             "declarer",
@@ -354,15 +350,14 @@ class TestBulkSavingDeclaringCode:
 @pytest.mark.django_db
 class TestCopyingDeclaringCode:
     def test_a_tool_copy_without_use_is_refused_and_writes_nothing(
-        self, no_use_client, declaring_tool
+        self, no_use_client, declaring_tool, secret
     ):
         tools_before = PythonCodeTool.objects.count()
         codes_before = PythonCode.objects.count()
 
         response = no_use_client.post(f"/api/python-code-tool/{declaring_tool.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert PythonCodeTool.objects.count() == tools_before
         assert PythonCode.objects.count() == codes_before
 
@@ -376,7 +371,7 @@ class TestCopyingDeclaringCode:
         assert list(copied.python_code.secrets.values_list("pk", flat=True)) == [secret.pk]
 
     def test_a_flow_copy_without_use_is_refused_and_leaves_nothing_behind(
-        self, no_use_client, graph, declaring_node
+        self, no_use_client, graph, declaring_node, secret
     ):
         """One declaring node refuses the whole copy: no graph, node or code is left."""
         PythonNode.objects.create(
@@ -390,8 +385,7 @@ class TestCopyingDeclaringCode:
 
         response = no_use_client.post(f"/api/graphs/{graph.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonNode.objects.count() == nodes_before
         assert PythonCode.objects.count() == codes_before
@@ -431,12 +425,12 @@ class TestCopyingDeclaringCode:
         assert PythonCode.objects.count() == codes_before
 
     def test_the_graph_copy_service_rolls_itself_back(self, no_use_client, graph, declaring_node):
-        """Called without the endpoint's pre-check, the copy refuses at the node and owns its rollback."""
+        """Called without the endpoint's pre-check, the copy refuses the secret reference and owns its rollback."""
         graphs_before = set(Graph.all_objects.values_list("pk", flat=True))
         codes_before = PythonCode.objects.count()
 
-        with pytest.raises(CodeWithSecretsRequiresSecretsUsePermissionError):
-            GraphCopyService().copy(graph, user=no_use_client.user)
+        with pytest.raises(EntityPermissionDeniedError):
+            GraphCopyService().copy(graph, user=no_use_client.user).instance
 
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonCode.objects.count() == codes_before
@@ -470,8 +464,7 @@ class TestCopyingDeclaringCode:
 
         response = runner_no_use_client.post(f"/api/graphs/{graph.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonCode.objects.count() == codes_before
 

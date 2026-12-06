@@ -11,9 +11,11 @@ from django.db.models.functions import Lower
 from django.utils.dateparse import parse_datetime
 from rbac.authorship import org_member_ids, represent_authorship_time
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.models import StorageFile
+from tables.services.storage_service.access import _SEEN_IN_FULL, StorageAccess, _Appearance
 from tables.services.storage_service.base import AbstractStorageBackend, SourceCleanupError
 from tables.services.storage_service.dataclasses import (
     BinPurgeGrant,
@@ -40,6 +42,8 @@ from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from user_audit.recorder import record_user_action
 from utils.logger import logger
 
+# A search counts its matches up to here; past it the total says "more than this".
+_SEARCH_COUNT_CAP = 1000
 # Digits capped: int() refuses strings past 4300 digits, which would surface as a 500.
 _BYTE_RANGE = re.compile(r"bytes=(\d{1,18})-(\d{0,18})")
 
@@ -114,6 +118,16 @@ def _stored_source_path(source_path: str, entry_path: str | None) -> str:
     return source_path.rstrip("/") + ("/" if is_folder else "")
 
 
+def _key_in_form_of(path: str, key: str) -> str:
+    """`key`, ending with "/" when `path` names a folder.
+
+    A backend reads a key ending with "/" as the folder alone, so an operation on the
+    folder "x/" never touches the object of a file "x" stored next to it. A path
+    without the "/" names the file, else the folder, as before.
+    """
+    return key + "/" if path.endswith("/") and not key.endswith("/") else key
+
+
 def _with_last_edit(rows: QuerySet[StorageFile]) -> QuerySet[StorageFile]:
     """Annotate each row with its last editor id and edit time, read in the same query."""
     return rows.annotate(
@@ -144,6 +158,31 @@ _NO_AUTHORSHIP = {
 }
 
 
+def _marks(appearance: _Appearance) -> dict:
+    return {"limited": appearance.limited, "upload_only": appearance.upload_only}
+
+
+def _folder_seen_by_name(
+    name: str, appearance: _Appearance, entity_actions_allowed: list[str]
+) -> FileListItem:
+    """A folder the caller cannot view: its name and how it shows, none of its details.
+
+    One the caller passes through leads to something they can view; a drop box shows them
+    nothing inside.
+    """
+    return FileListItem(
+        id=None,
+        name=name,
+        type="folder",
+        size=0,
+        modified=None,
+        is_empty=not appearance.limited,
+        limited=appearance.limited,
+        upload_only=appearance.upload_only,
+        entity_actions_allowed=entity_actions_allowed,
+    )
+
+
 class StorageManager:
     """
     Org-aware wrapper around AbstractStorageBackend.
@@ -156,7 +195,8 @@ class StorageManager:
     Authorization is enforced at the API layer (StorageAPIView:
     IsAuthenticated + HasOrgPermission(FILES) + active-org membership, and
     superadmin-only for cross-org transfers). This manager only composes
-    org-scoped keys and delegates to the backend.
+    org-scoped keys and delegates to the backend; a method that takes a
+    `StorageAccess` shows, packs or copies only what that access allows.
 
     Mutating methods take the acting `user`, which authors the rows they create
     (see StorageFileSync); system callers omit it.
@@ -175,6 +215,14 @@ class StorageManager:
     def _build_storage_key(self, org_id: int, relative_path: str) -> str:
         """Return the full storage key for a relative path inside an org."""
         return storage_key(org_id, relative_path)
+
+    def _entry_key(self, org_id: int, path: str) -> str:
+        """Return the key of the file or folder an operation acts on; see `_key_in_form_of`."""
+        return _key_in_form_of(path, self._build_storage_key(org_id, path))
+
+    @staticmethod
+    def _trash_entry_key(org_id: int, batch: uuid.UUID, trashed_path: str) -> str:
+        return _key_in_form_of(trashed_path, trash_storage_key(org_id, batch, trashed_path))
 
     def _strip_org_prefix(self, org_id: int, full_key: str) -> str:
         """Convert a full storage key back to a relative path by removing the org prefix."""
@@ -225,7 +273,13 @@ class StorageManager:
 
     # --- Single-org operations ---
 
-    def list_(self, org_id: int, prefix: str = "") -> list[FileListItem]:
+    def list_(self, org_id: int, prefix: str = "", *, access: StorageAccess) -> list[FileListItem]:
+        """List the files and folders directly in `prefix`, folders first.
+
+        Only what the caller sees there (`StorageAccess.appearance`); a folder they see
+        by name only comes without its details, and `is_empty` counts only what a
+        listing of the folder would show them.
+        """
         norm = (prefix.rstrip("/") + "/") if prefix else ""
         rows = list(
             _with_last_edit(StorageFile.objects.filter(org_id=org_id, parent_path=norm)).order_by(
@@ -237,20 +291,26 @@ class StorageManager:
                 Lower("name"),
             )
         )
+        listed = [
+            (row, appearance) for row in rows if (appearance := access.appearance(row.path)).shown
+        ]
 
-        folder_paths = [row.path for row in rows if row.item_type == "folder"]
-        non_empty: set[str] = set()
-
-        if folder_paths:
-            non_empty = set(
-                StorageFile.objects.filter(org_id=org_id, parent_path__in=folder_paths).values_list(
-                    "parent_path", flat=True
-                )
-            )
+        non_empty = self._non_empty_folders(
+            org_id,
+            [
+                row.path
+                for row, appearance in listed
+                if row.item_type == "folder" and appearance.viewable
+            ],
+            access,
+        )
 
         items = []
-        for row in rows:
-            if row.item_type == "folder":
+        for row, appearance in listed:
+            entity_actions_allowed = access._actions_allowed_at(row.path)
+            if not appearance.viewable:
+                items.append(_folder_seen_by_name(row.name, appearance, entity_actions_allowed))
+            elif row.item_type == "folder":
                 items.append(
                     FileListItem(
                         id=row.id,
@@ -259,6 +319,7 @@ class StorageManager:
                         size=row.size or 0,
                         modified=row.s3_modified.isoformat() if row.s3_modified else None,
                         is_empty=row.path not in non_empty,
+                        entity_actions_allowed=entity_actions_allowed,
                         **_authorship_of(row),
                     )
                 )
@@ -271,17 +332,39 @@ class StorageManager:
                         size=row.size or 0,
                         modified=row.s3_modified.isoformat() if row.s3_modified else None,
                         is_empty=False,
+                        entity_actions_allowed=entity_actions_allowed,
                         **_authorship_of(row),
                     )
                 )
 
         return items
 
+    @staticmethod
+    def _non_empty_folders(org_id: int, folder_paths: list[str], access: StorageAccess) -> set[str]:
+        """Return the folders among `folder_paths` a listing would show something in.
+
+        `access` is asked of folders the caller can view only.
+        """
+        if not folder_paths:
+            return set()
+        children = StorageFile.objects.filter(org_id=org_id, parent_path__in=folder_paths)
+        return {
+            parent_path
+            for parent_path, path in children.values_list("parent_path", "path")
+            if access.appearance(path).shown
+        }
+
     def download(self, org_id: int, path: str, range_header: str | None = None) -> FileDownload:
-        clean_path = path.rstrip("/")
-        file_exists = StorageFile.objects.filter(
-            org_id=org_id, path=clean_path, item_type="file"
-        ).exists()
+        """Return the content of the file at `path`; a path ending with "/" names a folder, never a file.
+
+        Raises:
+            FileNotFoundError: No file is stored at `path`.
+        """
+        # As access checks read it: the file "reports" is not reached through "reports/".
+        file_exists = (
+            not path.endswith("/")
+            and StorageFile.objects.filter(org_id=org_id, path=path, item_type="file").exists()
+        )
         if not file_exists:
             raise FileNotFoundError(f"File does not exist: {path}")
         key = self._build_storage_key(org_id, path)
@@ -307,7 +390,7 @@ class StorageManager:
         Raises:
             ValueError: the path is unsafe or inside the reserved recycle-bin folder.
         """
-        live_key = self._build_storage_key(org_id, path)  # validates before any DB work
+        live_key = self._entry_key(org_id, path)  # validates before any DB work
         with transaction.atomic():
             # The org row lock restores and uploads take, first as they do: a delete
             # runs alone among them, so a restore can't move a folder back into a
@@ -316,7 +399,7 @@ class StorageManager:
             subtree = StorageFileSync.on_soft_delete(org_id, path, user=user)
             if subtree is None:
                 return None
-            trash_key = trash_storage_key(org_id, subtree.batch, subtree.root_path)
+            trash_key = self._trash_entry_key(org_id, subtree.batch, subtree.root_path)
             try:
                 self._backend.rename(live_key, trash_key)
             except FileNotFoundError:
@@ -353,16 +436,17 @@ class StorageManager:
         """Move a binned file or folder's objects from its trash batch back to a live path.
 
         A folder made only by an upload's ancestors has no objects; that's fine.
-        Known limitation: keys carry no trailing slash, so if one batch holds
-        both a file "a" and a folder "a/" (storage allows it), the folder's key
-        resolves to the file. Same for delete_trash_path.
+        Paths in folder form ("a/") act on the folder alone, so a batch holding both
+        a file "a" and a folder "a/" (storage allows it) moves each on its own.
 
         Raises:
             FileExistsError: an object already sits at the destination.
         """
-        destination_key = self._build_storage_key(org_id, destination_path)
+        destination_key = self._entry_key(org_id, destination_path)
         try:
-            self._backend.rename(trash_storage_key(org_id, batch, trashed_path), destination_key)
+            self._backend.rename(
+                self._trash_entry_key(org_id, batch, trashed_path), destination_key
+            )
         except FileExistsError:
             raise  # checked before anything was copied: the destination isn't ours
         except FileNotFoundError:
@@ -379,14 +463,15 @@ class StorageManager:
 
     def _discard_partial_copy(self, destination_key: str) -> None:
         try:
-            self._backend.delete(destination_key)  # the file key, else everything under the folder
+            # A folder key deletes everything under the folder, a file key the file.
+            self._backend.delete(destination_key)
         except Exception:
             logger.exception("Could not remove the partial restore copy at {}", destination_key)
 
     def delete_trash_path(self, org_id: int, batch: uuid.UUID, trashed_path: str) -> None:
         """Delete a binned file's objects, or a binned folder's, from its trash batch."""
-        # backend.delete: the exact file key, else everything under the folder.
-        self._backend.delete(trash_storage_key(org_id, batch, trashed_path))
+        # A folder key deletes everything under the folder, a file key the file.
+        self._backend.delete(self._trash_entry_key(org_id, batch, trashed_path))
 
     def delete_trash_batch(self, org_id: int, batch: uuid.UUID) -> None:
         """Delete every object of a trash batch."""
@@ -419,7 +504,7 @@ class StorageManager:
         self._refuse_destination_inside_source(source_path, destination_path)
         self._validate_transfer(org_id, source_path, org_id, destination_path)
         actual_key = self._backend.move(
-            self._build_storage_key(org_id, source_path),
+            self._entry_key(org_id, source_path),
             self._build_storage_key(org_id, destination_path),
         )
         actual_path = self._strip_org_prefix(org_id, actual_key)
@@ -448,7 +533,7 @@ class StorageManager:
 
         try:
             self._backend.rename(
-                self._build_storage_key(org_id, source_path),
+                self._entry_key(org_id, source_path),
                 self._build_storage_key(org_id, destination_path),
             )
         except SourceCleanupError as error:
@@ -467,13 +552,21 @@ class StorageManager:
         *,
         user: object | None = None,
         bin_purge: BinPurgeGrant | None = None,
+        access: StorageAccess,
     ) -> list[PurgedBinEntry]:
         """Copy within the org's quota; returns the bin entries purged to make room.
         Only a `bin_purge` grant lets the copy purge the org's storage bin to fit.
         The new copy is recorded as a user action, the source's path as its previous name
-        (see `StorageFileSync.record_transfer`)."""
+        (see `StorageFileSync.record_transfer`).
+        A folder is copied with only what `access` may View inside it."""
         purged, entry_path = self._copy_within_quota(
-            org_id, source_path, org_id, destination_path, user=user, bin_purge=bin_purge
+            org_id,
+            source_path,
+            org_id,
+            destination_path,
+            user=user,
+            bin_purge=bin_purge,
+            only=self._viewable_inside(org_id, source_path, access),
         )
         StorageFileSync.record_transfer(
             UserAction.COPIED,
@@ -494,6 +587,7 @@ class StorageManager:
         user: object | None = None,
         authors_by_path_within: Mapping[str, int | None] | None = None,
         bin_purge: BinPurgeGrant | None = None,
+        only: frozenset[str] | None = None,
     ) -> tuple[list[PurgedBinEntry], str | None]:
         """Copy source into the destination folder and record the copies within its org's quota.
         Over quota the copies are deleted again; the org lock is never held across the S3 copy.
@@ -506,6 +600,9 @@ class StorageManager:
         `_path_within`) to the author its copy gets, and a copy it does not name gets no
         author. Ancestor folders the copy creates are still authored by `user`.
 
+        `only` names, relative to a source folder, the paths to copy; None copies it whole
+        (see `AbstractStorageBackend.copy`).
+
         Known limitation: only the copied entry's own path is length-checked at the
         destination; a deep descendant's composed path can still overflow StorageFile.path.
         """
@@ -517,8 +614,9 @@ class StorageManager:
         )
 
         copied = self._backend.copy(
-            self._build_storage_key(src_org_id, source_path),
+            self._entry_key(src_org_id, source_path),
             self._build_storage_key(dst_org_id, destination_path),
+            only=only,
         )
 
         files, folders = [], []
@@ -581,6 +679,27 @@ class StorageManager:
         }
 
     @staticmethod
+    def _viewable_inside(
+        org_id: int, source_path: str, access: StorageAccess
+    ) -> frozenset[str] | None:
+        """Return, relative to the source folder, the paths of what the caller may View in it.
+
+        None when everything may be copied: a file, or a folder the caller may View
+        whole. Only stored items count, so an object without a row in a
+        partly viewable folder stays behind.
+        """
+        folder = source_path.rstrip("/") + "/"
+        paths = list(
+            StorageFile.objects.filter(org_id=org_id, path__startswith=folder).values_list(
+                "path", flat=True
+            )
+        )
+        viewable = [path for path in paths if access.holds(path, Permission.READ)]
+        if len(viewable) == len(paths):
+            return None
+        return frozenset(path[len(folder) :] for path in viewable)
+
+    @staticmethod
     def _recorded_size(org_id: int, source_path: str) -> int:
         """Sum of the source's file row sizes; a missing size counts as 0."""
         source = sanitize_storage_path(source_path, allow_empty=True, allow_leading_slash=True)
@@ -621,22 +740,21 @@ class StorageManager:
         return True
 
     def info(self, org_id: int, path: str) -> FileInfo | FolderInfo:
+        """Return the file at `path`, else the folder; a path ending with "/" names the folder only."""
         clean_path = path.rstrip("/")
         org_rows = _with_last_edit(StorageFile.objects.filter(org_id=org_id))
-        try:
-            row = org_rows.get(path=clean_path)
-            content_type, _ = mimetypes.guess_type(row.name)
+        file_row = None if path.endswith("/") else org_rows.filter(path=clean_path).first()
+        if file_row is not None:
+            content_type, _ = mimetypes.guess_type(file_row.name)
             return FileInfo(
-                id=row.id,
-                name=row.name,
-                path=row.path,
-                size=row.size or 0,
+                id=file_row.id,
+                name=file_row.name,
+                path=file_row.path,
+                size=file_row.size or 0,
                 content_type=content_type or "application/octet-stream",
-                modified=(row.s3_modified or row.created_at).isoformat(),
-                **_authorship_of(row),
+                modified=(file_row.s3_modified or file_row.created_at).isoformat(),
+                **_authorship_of(file_row),
             )
-        except StorageFile.DoesNotExist:
-            pass
 
         folder_path = clean_path + "/"
         try:
@@ -668,13 +786,15 @@ class StorageManager:
         return object_info.size
 
     def exists(self, org_id: int, path: str) -> bool:
-        return self._backend.exists(self._build_storage_key(org_id, path))
+        return self._backend.exists(self._entry_key(org_id, path))
 
-    def download_zip(self, org_id: int, paths: list[str]) -> tuple[str, Iterator[bytes]]:
+    def download_zip(
+        self, org_id: int, paths: list[str], *, access: StorageAccess
+    ) -> tuple[str, Iterator[bytes], list[StorageFile]]:
         """
         Resolve the zip filename and archive entries eagerly (DB-first), then
         return the resolved filename alongside a generator that streams the
-        archive bytes.
+        archive bytes, and the files left out.
 
         Naming rule:
           - Single folder: zip named "<folder name>.zip"; entries are
@@ -684,36 +804,52 @@ class StorageManager:
             name.
           - Multiple paths: zip named "download.zip"; entries keep their
             full org-relative path.
+
+        A path names the file there, else the folder (`StorageAccess.items`); one the
+        caller cannot view is missing. Only the files they may Export are packed. The
+        files left out are the ones they can view; what they cannot view is neither
+        packed nor named. A zip of one file needs Export on it, as its download does.
+
+        Raises:
+            FileNotFoundError: Nothing the caller can view is stored at a path.
+            EntityPermissionDeniedError: The one file asked for lacks Export.
         """
         single_path = len(paths) == 1
         entries: list[tuple[str, str]] = []  # (storage_path, arcname)
+        skipped: list[StorageFile] = []
         resolved_row = None
 
+        def pack(file_row: StorageFile, arcname: str) -> None:
+            if access.appearance(file_row.path).viewable:
+                if access.holds(file_row.path, Permission.EXPORT):
+                    entries.append((file_row.path, arcname))
+                else:
+                    skipped.append(file_row)
+
+        found = access.items(paths, Permission.READ)
         for path in paths:
-            clean_path = path.rstrip("/")
-            row = StorageFile.objects.filter(
-                org_id=org_id, path__in=[clean_path, clean_path + "/"]
-            ).first()
+            row = found.get(path)
             if row is None:
                 raise FileNotFoundError(f"Path does not exist: {path}")
+            if single_path and row.item_type != "folder":
+                access.items([path], Permission.EXPORT)
 
             resolved_row = row
 
             if row.item_type == "folder":
                 file_rows = StorageFile.objects.filter(
                     org_id=org_id, path__startswith=row.path, item_type="file"
-                )
+                ).order_by("path")
                 for file_row in file_rows:
                     arcname = (
                         file_row.path[len(row.path) :] if single_path else file_row.path.lstrip("/")
                     )
-                    entries.append((file_row.path, arcname))
+                    pack(file_row, arcname)
             else:
-                arcname = row.name if single_path else row.path.lstrip("/")
-                entries.append((row.path, arcname))
+                pack(row, row.name if single_path else row.path.lstrip("/"))
 
         zip_filename = f"{resolved_row.name}.zip" if single_path else "download.zip"
-        return zip_filename, self._stream_zip(org_id, entries)
+        return zip_filename, self._stream_zip(org_id, entries), skipped
 
     def _stream_zip(self, org_id: int, entries: list[tuple[str, str]]) -> Iterator[bytes]:
         """Build a zip archive in memory from resolved (storage_path, arcname) entries."""
@@ -731,7 +867,15 @@ class StorageManager:
         prefix: str = "",
         max_depth: int | None = None,
         max_entries: int = 50_000,
+        *,
+        access: StorageAccess,
     ) -> tuple[TreeNode, bool]:
+        """Return the tree of everything below `prefix`, and whether it was cut at `max_entries`.
+
+        The tree holds only what `access` sees, as `list_` does for each
+        folder: folders they only pass through on the way to a viewable item are marked
+        limited and drop boxes upload only, both without their details.
+        """
         norm = (prefix.rstrip("/") + "/") if prefix else ""
         root_name = prefix.rstrip("/").split("/")[-1] if prefix else ""
 
@@ -743,6 +887,8 @@ class StorageManager:
             "size": 0,
             "modified": None,
             **_NO_AUTHORSHIP,
+            **_marks(access.appearance(norm) if norm else _SEEN_IN_FULL),
+            "entity_actions_allowed": access._actions_allowed_at(norm),
             "children_map": {},
         }
         nodes_by_path: dict[str, dict] = {norm: root_dict}
@@ -755,6 +901,8 @@ class StorageManager:
 
         for row in rows:
             if row.path == norm:
+                continue
+            if not access.appearance(row.path).shown:
                 continue
 
             rel = row.path[len(norm) :]
@@ -787,6 +935,8 @@ class StorageManager:
                         "size": 0,
                         "modified": None,
                         **_NO_AUTHORSHIP,
+                        **_marks(access.appearance(cur_path)),
+                        "entity_actions_allowed": access._actions_allowed_at(cur_path),
                         "children_map": {},
                     }
                     nodes_by_path[cur_path] = node
@@ -809,7 +959,21 @@ class StorageManager:
                 truncated = True
                 break
 
-            if is_folder:
+            leaf_appearance = access.appearance(leaf_path)
+            if not leaf_appearance.viewable:
+                node = {
+                    "id": None,
+                    "name": leaf_name,
+                    "path": leaf_path,
+                    "type": "folder",
+                    "size": 0,
+                    "modified": None,
+                    **_NO_AUTHORSHIP,
+                    **_marks(leaf_appearance),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
+                    "children_map": {},
+                }
+            elif is_folder:
                 node = {
                     "id": row.id,
                     "name": leaf_name,
@@ -818,6 +982,8 @@ class StorageManager:
                     "size": 0,
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
+                    **_marks(_SEEN_IN_FULL),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
                     "children_map": {},
                 }
             else:
@@ -829,6 +995,8 @@ class StorageManager:
                     "size": row.size or 0,
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
+                    **_marks(_SEEN_IN_FULL),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
                     "children_map": None,
                 }
 
@@ -857,6 +1025,9 @@ class StorageManager:
                 created_at=node_dict["created_at"],
                 last_edited_by=node_dict["last_edited_by"],
                 last_edited_at=node_dict["last_edited_at"],
+                limited=node_dict["limited"],
+                upload_only=node_dict["upload_only"],
+                entity_actions_allowed=node_dict["entity_actions_allowed"],
             )
 
         return build(root_dict), truncated
@@ -868,14 +1039,22 @@ class StorageManager:
         path: str = "",
         limit: int = 50,
         offset: int = 0,
+        *,
+        access: StorageAccess,
     ) -> tuple[list[dict], int]:
-        """Substring search on filename within an org, with each result's author and last edit."""
+        """Substring search on filename within an org, with each result's author, last edit and
+        the caller's actions on it.
+
+        Only files `access` can view are found and counted. The count stops past
+        `_SEARCH_COUNT_CAP`: a total above it means "more than the cap"."""
         qs = StorageFile.objects.filter(org_id=org_id, name__icontains=q, item_type="file")
+        qs = access._viewable_stored(qs)
 
         if path:
             qs = qs.filter(path__startswith=path.rstrip("/") + "/")
 
-        total = qs.count()
+        # Each match is masked to be counted, so the count reads no further than it must.
+        total = qs.order_by()[: _SEARCH_COUNT_CAP + 1].count()
         rows = (
             _with_last_edit(qs)
             .order_by("path")
@@ -898,6 +1077,7 @@ class StorageManager:
                 "created_at": represent_authorship_time(row["created_at"]),
                 "last_edited_by": row["last_editor_id"],
                 "last_edited_at": represent_authorship_time(row["last_edit_time"]),
+                "entity_actions_allowed": access._actions_allowed_at(row["path"]),
             }
             for row in rows
         ]
@@ -971,7 +1151,7 @@ class StorageManager:
         departed = (
             StorageFileSync.describe_entry(src_org_id, source_path) if user is not None else None
         )
-        self._backend.delete(self._build_storage_key(src_org_id, src_path))
+        self._backend.delete(self._entry_key(src_org_id, src_path))
         StorageFileSync.on_delete(src_org_id, src_path.rstrip("/"))
         if departed is not None:
             record_user_action(

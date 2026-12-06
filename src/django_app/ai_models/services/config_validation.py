@@ -8,6 +8,7 @@ from jsonschema import Draft202012Validator
 from tables.exceptions import ConfigValidationError
 from tables.models import Secret
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
+from tables.services.secrets.secret_use_service import SecretActor, secret_use_service
 
 from ai_models.domain.schemas import ConfigSchemaFactory
 from ai_models.domain.specs import ModelKind
@@ -63,14 +64,19 @@ class ConfigValidationService:
         org_id: int,
         *,
         stored_connection: dict | None = None,
+        actor: SecretActor | None,
     ) -> None:
         """Reject unknown keys, values the catalog does not allow and unknown secret markers.
 
         An `epicstaff_secret(<name>)` marker is allowed only in a secret connection field
         and must name a secret of `org_id`; another organization's secret fails exactly
-        like a missing one.
+        like a missing one. So does a secret `actor` may not view, unless
+        `stored_connection` already names it: a marker that is kept is no new reference.
 
         Args:
+            actor: Who writes the config. Required, so no caller leaves it out by
+                mistake: None looks the names up among all the organization's secrets,
+                whoever asks, and is for a write that has no connection to check.
             stored_connection: The connection an update keeping the provider replaces;
                 None for a create or a provider change. A required connection field it
                 lacks and `connection` still lacks is not asked for, and a field the
@@ -88,7 +94,9 @@ class ConfigValidationService:
         parameter_errors = _errors(
             self._schemas.parameters_schema(kind, provider, model_name), parameters
         )
-        connection_errors = self._connection_errors(provider, connection, org_id)
+        connection_errors = self._connection_errors(
+            provider, connection, org_id, actor=actor, stored_connection=stored_connection
+        )
         if stored_connection is not None and isinstance(connection_errors, dict):
             declared = self._schemas.connection_schema(provider)["properties"]
             connection_errors = {
@@ -107,7 +115,13 @@ class ConfigValidationService:
         self._raise_errors(provider, parameters, parameter_errors, connection, connection_errors)
 
     def validate_import(
-        self, provider: str, parameters: object, connection: object, org_id: int
+        self,
+        provider: str,
+        parameters: object,
+        connection: object,
+        org_id: int,
+        *,
+        actor: SecretActor | None,
     ) -> None:
         """Refuse what no imported config may store, whatever export version it came from.
 
@@ -118,11 +132,18 @@ class ConfigValidationService:
         shows "needs review". Run it after `drop_unsupported` and
         `drop_undeclared_connection_fields`, or an undeclared field is refused.
 
+        Args:
+            actor: The importer, as in `validate`: a marker naming a secret it may not
+                view fails like one naming no secret. None (a trusted internal import)
+                looks the names up among all the organization's secrets.
+
         Raises:
             ConfigValidationError: Shaped as in `validate`.
         """
         parameter_errors = {} if isinstance(parameters, dict) else [_NOT_AN_OBJECT]
-        connection_errors = self._connection_errors(provider, connection, org_id)
+        connection_errors = self._connection_errors(
+            provider, connection, org_id, actor=actor, stored_connection=None
+        )
         if isinstance(connection_errors, dict):
             connection_errors = {
                 name: messages for name, messages in connection_errors.items() if name in connection
@@ -244,13 +265,23 @@ class ConfigValidationService:
         return {name: value for name, value in connection.items() if name in declared}
 
     def _connection_errors(
-        self, provider: str, connection: object, org_id: int
+        self,
+        provider: str,
+        connection: object,
+        org_id: int,
+        *,
+        actor: SecretActor | None,
+        stored_connection: dict | None,
     ) -> dict[str, list[str]] | list[str]:
         schema = self._schemas.connection_schema(provider)
         errors = _errors(schema, connection)
         if isinstance(errors, dict):
             for field, messages in _marker_errors(
-                connection, _secret_fields(schema), org_id
+                connection,
+                _secret_fields(schema),
+                org_id,
+                actor=actor,
+                kept_names=extract_secret_marker_names(stored_connection),
             ).items():
                 errors.setdefault(field, []).extend(messages)
         return errors
@@ -347,12 +378,21 @@ def _error_entry(field: str, value: object, reason: str, shows_value: bool) -> d
     return {"field": field, "reason": reason}
 
 
-def _marker_errors(connection: dict, secret_fields: set[str], org_id: int) -> dict[str, list[str]]:
+def _marker_errors(
+    connection: dict,
+    secret_fields: set[str],
+    org_id: int,
+    *,
+    actor: SecretActor | None,
+    kept_names: set[str],
+) -> dict[str, list[str]]:
     """Return the errors of the `epicstaff_secret(<name>)` markers in `connection`, per field.
 
     The run resolves a marker wherever it sits in `connection`, so one outside a secret
     field would put the secret's value into an endpoint or a plain argument. A marker in a
-    secret field must name a secret of `org_id`.
+    secret field must name a secret of `org_id`. For `actor` it must also be a secret the
+    actor may view, or one of `kept_names`, the names the stored connection already holds:
+    a name of a secret out of the actor's sight is answered like a name no secret has.
     """
     # Parsed per field, so each error names the field holding the marker.
     names_by_field = {
@@ -375,6 +415,8 @@ def _marker_errors(connection: dict, secret_fields: set[str], org_id: int) -> di
             org_id=org_id, name__in=set().union(*secret_names_by_field.values())
         ).values_list("name", flat=True)
     )
+    if actor is not None:
+        existing &= secret_use_service.viewable_marker_names(actor, existing) | kept_names
     for field, names in secret_names_by_field.items():
         if names - existing:
             errors[field] = [f"No secret named '{name}'." for name in sorted(names - existing)]

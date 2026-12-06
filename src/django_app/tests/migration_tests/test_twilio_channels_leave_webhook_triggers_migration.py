@@ -13,9 +13,15 @@ from django.utils import timezone
 
 BEFORE = [("tables", "0309_remove_webhook_provider")]
 AFTER = [("tables", "0310_twilio_channels_leave_webhook_triggers")]
+# Where the line of these migrations and the machine file access line split. Migrating
+# to a target unapplies only its descendants, so the other line, which drops the node
+# storage flags BEFORE's models still have, is stepped back first while it is applied.
+LINES_SPLIT = [("tables", "0307_merge_20261202_1129")]
 
 
 def _migrate(targets):
+    if targets == BEFORE and "storage_grant_read" not in _columns("tables_webhooktriggernode"):
+        MigrationExecutor(connection).migrate(LINES_SPLIT)
     executor = MigrationExecutor(connection)
     executor.migrate(targets)
     return MigrationExecutor(connection).loader.project_state(targets).apps

@@ -188,6 +188,17 @@ def _connection(entry: dict) -> dict:
     }
 
 
+# Marks a surface dict whose name the caller may not read; see `_with_name_withheld`.
+_NAME_WITHHELD = "_name_withheld"
+
+
+def _with_name_withheld(surface: dict) -> dict:
+    """The surface, still combined, but named in a refusal only as "another surface"."""
+    return {**surface, _NAME_WITHHELD: True}
+
+
 def _surface_label(surface: dict) -> str:
+    if surface.get(_NAME_WITHHELD):
+        return "another surface"
     name = surface.get("name")
     return f"surface '{name}'" if name else "the node's own surface"

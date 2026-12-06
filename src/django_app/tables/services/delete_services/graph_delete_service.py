@@ -26,8 +26,8 @@ class GraphDeleteService(BaseDeleteService):
     model = Graph
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
-        """Which flows embed each graph, limited to flows the caller may see."""
-        flows = BucketCollector.for_resource(ResourceType.FLOWS, self.effective)
+        """Which flows embed each graph; one the caller cannot view is named only, and blocks."""
+        flows = BucketCollector.for_resource(ResourceType.FLOWS, self._entity_permissions)
         flows.add_rows(self._embedding_flow_rows(ids, self.org_id))
         return build_reports(ids, [flows])
 

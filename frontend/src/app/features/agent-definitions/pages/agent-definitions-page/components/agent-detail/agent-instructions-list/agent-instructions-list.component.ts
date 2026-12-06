@@ -22,7 +22,6 @@ import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/dire
 import { ActionCode, ResourceCode } from '@shared/models';
 import { escapeHtml } from '@shared/utils';
 
-import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../services/notifications';
 import { StorageItem } from '../../../../../../files/models/storage.models';
 import { StorageApiService } from '../../../../../../files/services/storage-api.service';
@@ -84,9 +83,7 @@ export class AgentInstructionsListComponent {
     private openAfterRenameIndex: number | null = null;
     protected readonly renameError = signal<string | null>(null);
     protected readonly displayedError = computed<string | null>(() => this.renameError() ?? this.serverError());
-    protected readonly editable = computed<boolean>(
-        () => !this.readOnly() && this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
-    );
+    protected readonly editable = computed<boolean>(() => !this.readOnly());
 
     protected readonly acceptAttr = INSTRUCTIONS_ACCEPT_ATTR;
     protected readonly renameControl = new FormControl<string>('', { nonNullable: true });
@@ -98,7 +95,6 @@ export class AgentInstructionsListComponent {
     private readonly confirm = inject(ConfirmationDialogService);
     private readonly storageApiService = inject(StorageApiService);
     private readonly toast = inject(ToastService);
-    private readonly permissionService = inject(PermissionsService);
 
     constructor() {
         // The rename input appears with its whole text selected, ready to type over.

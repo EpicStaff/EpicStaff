@@ -16,6 +16,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
 from tables.models import Graph
 from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
@@ -208,13 +209,17 @@ def _table_format_section(prompt):
 
 
 @pytest.mark.django_db
-def test_system_prompt_uses_cells_instructions_only_for_anthropic(graph, org):
+def test_system_prompt_uses_cells_instructions_only_for_anthropic(graph, org, superadmin_user):
     assistant = FlowAssistant.objects.create(
         graph=graph, llm_config=_llm_config(org, "anthropic", "claude-opus-4-8")
     )
-    anthropic_prompt = FlowAssistantService().build_system_prompt(assistant)
+    anthropic_prompt = FlowAssistantService().build_system_prompt(
+        assistant, EntityPermissionResolver.for_user(superadmin_user, org.id)
+    )
     assistant.llm_config = _llm_config(org, "openai", "gpt-4o")
-    openai_prompt = FlowAssistantService().build_system_prompt(assistant)
+    openai_prompt = FlowAssistantService().build_system_prompt(
+        assistant, EntityPermissionResolver.for_user(superadmin_user, org.id)
+    )
 
     assert '"cells": [["Alice", 95], ["Bob", 72]]' in anthropic_prompt
     assert '"rows": [' not in _table_format_section(anthropic_prompt)
@@ -223,10 +228,12 @@ def test_system_prompt_uses_cells_instructions_only_for_anthropic(graph, org):
 
 
 @pytest.mark.django_db
-def test_system_prompt_for_assistant_without_llm_config_is_the_default_one(graph):
+def test_system_prompt_for_assistant_without_llm_config_is_the_default_one(graph, org, superadmin_user):
     assistant = FlowAssistant.objects.create(graph=graph, llm_config=None)
 
-    prompt = FlowAssistantService().build_system_prompt(assistant)
+    prompt = FlowAssistantService().build_system_prompt(
+        assistant, EntityPermissionResolver.for_user(superadmin_user, org.id)
+    )
 
     assert '"rows": [{"name": "Alice", "score": 95}' in prompt
 
@@ -241,7 +248,9 @@ def test_system_prompt_for_assistant_without_llm_config_is_the_default_one(graph
         (("openai", "gpt-4o"), '"rows": [{"name": "Alice", "score": 95}'),
     ],
 )
-def test_system_prompt_follows_the_llm_the_assistant_runs_on(org, graph, own_llm, expected_format):
+def test_system_prompt_follows_the_llm_the_assistant_runs_on(
+    org, graph, superadmin_user, own_llm, expected_format
+):
     DefaultModels.objects.create(
         org=org, agent_llm_config=_llm_config(org, "anthropic", "claude-opus-4-8")
     )
@@ -249,7 +258,9 @@ def test_system_prompt_follows_the_llm_the_assistant_runs_on(org, graph, own_llm
         graph=graph, llm_config=_llm_config(org, *own_llm) if own_llm else None
     )
 
-    prompt = FlowAssistantService().build_system_prompt(assistant)
+    prompt = FlowAssistantService().build_system_prompt(
+        assistant, EntityPermissionResolver.for_user(superadmin_user, org.id)
+    )
 
     assert expected_format in prompt
 

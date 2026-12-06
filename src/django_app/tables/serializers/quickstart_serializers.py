@@ -1,9 +1,9 @@
 from ai_models.models import Provider
 from ai_models.serializers.model_serializers.embedding_serializers import EmbeddingConfigSerializer
 from ai_models.serializers.model_serializers.llm_serializers import LLMConfigSerializer
-from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
 from rest_framework import serializers
-from tables.models.secret_models import Secret
 
 
 class QuickstartSerializer(serializers.Serializer):
@@ -11,8 +11,10 @@ class QuickstartSerializer(serializers.Serializer):
     # Exactly one credential form. `api_key` is the cold start (no secrets exist
     # yet); `api_key_secret_id` reuses one the caller already owns.
     api_key = serializers.CharField(required=False)
-    api_key_secret_id = OrgScopedPrimaryKeyRelatedField(
-        queryset=Secret.objects.all(), required=False
+    # View here, so a hidden secret is refused before any other check answers; whether
+    # the caller may use it is decided with every other secret reference (check_quickstart).
+    api_key_secret_id = EntityPermissionRelatedField(
+        kind="secret", action=Permission.READ, required=False
     )
 
     def validate_provider(self, value):

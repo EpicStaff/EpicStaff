@@ -203,7 +203,7 @@ class TestTelegramNodeAttachRegisters:
     `WebhookTrigger`'s own signals, not by the node."""
 
     def test_attaching_telegram_node_registers_with_telegram(
-        self, default_org, monkeypatch
+        self, default_org, monkeypatch, django_capture_on_commit_callbacks
     ):
         trigger = WebhookTrigger.objects.create(
             path="attach-resync-path",
@@ -220,9 +220,14 @@ class TestTelegramNodeAttachRegisters:
         )
 
         graph = Graph.objects.create(name="g-attach-resync", org=default_org)
-        TelegramTriggerNode.objects.create(
-            node_name="attach-resync-node", graph=graph, webhook_trigger=trigger
-        )
+        with django_capture_on_commit_callbacks() as callbacks:
+            TelegramTriggerNode.objects.create(
+                node_name="attach-resync-node", graph=graph, webhook_trigger=trigger
+            )
+            # Not while the save's transaction is open: it may hold the organization's lock.
+            assert calls == []
+        for callback in callbacks:
+            callback()
 
         assert calls == ["register_telegram_trigger"]
 

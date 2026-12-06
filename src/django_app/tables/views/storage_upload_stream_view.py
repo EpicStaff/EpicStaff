@@ -1,15 +1,12 @@
 from asgiref.sync import sync_to_async
-from rbac.access.asserts import assert_org_permission
-from rbac.models.enums import Permission
 from rest_framework.exceptions import (
     APIException,
     MethodNotAllowed,
-    PermissionDenied,
     ValidationError,
 )
 from rest_framework.request import Request
-from tables.exceptions import OverwriteNotPermitted
 from tables.services.storage_service import upload as upload_service
+from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.archive_unpacking.names import is_archive_name
 from tables.views.raw_asgi import (
     ClientDisconnectedError,
@@ -45,7 +42,7 @@ async def _serve_upload(scope, receive, send) -> None:
 
         reject_non_utf8_query(scope)
         # Check auth, permissions (FILES:CREATE) and throttling the same way StorageAPIView does.
-        request, org_id = await sync_to_async(_check_access)(scope)
+        request, org_id, access = await sync_to_async(_check_access)(scope)
         bin_access = await sync_to_async(StorageBinPurgeAccess.for_request)(request, org_id)
 
         path = request.query_params.get("path", "")
@@ -72,7 +69,7 @@ async def _serve_upload(scope, receive, send) -> None:
             filename,
             chunks,
             body_size,
-            authorize_overwrite=_overwrite_authorizer(user, org_id),
+            access=access,
             user=user,
             bin_purge=bin_access.grant,
         )
@@ -89,22 +86,12 @@ async def _serve_upload(scope, receive, send) -> None:
         await send_error(send, scope, exc)
 
 
-def _check_access(scope) -> tuple[Request, int]:
-    """Authenticate and authorize exactly as StorageAPIView would; return the request and org id."""
+def _check_access(scope) -> tuple[Request, int, StorageAccess]:
+    """Authenticate and authorize exactly as StorageAPIView would.
+
+    Return the request, the org id and what the caller may do at the storage paths,
+    which the upload asks of its target folder and of a file it would replace.
+    """
     view = StorageAPIView()
     request = authorize_request(view, scope, UPLOAD_STREAM_ACTION)
-    return request, view.get_active_org_id()
-
-
-def _overwrite_authorizer(user, org_id: int):
-    """Build the check run when a file is already at the target: replacing needs UPDATE."""
-
-    def authorize_overwrite() -> None:
-        try:
-            assert_org_permission(
-                user, org_id, StorageAPIView.rbac_resource_type, Permission.UPDATE
-            )
-        except PermissionDenied as exc:
-            raise OverwriteNotPermitted() from exc
-
-    return authorize_overwrite
+    return request, view.get_active_org_id(), view._access

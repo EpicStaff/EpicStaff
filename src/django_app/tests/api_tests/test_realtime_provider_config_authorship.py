@@ -54,13 +54,24 @@ PROVIDER_CONFIGS = [
                 "transcription_api_key_secret_id",
                 "voice_recognition_prompt",
                 "org",
+                "reference_names",
             }
         ),
     ),
     ProviderConfig(
         "elevenlabsrealtimeconfig",
         ElevenLabsRealtimeConfig,
-        frozenset({"id", "custom_name", "api_key_secret_id", "model_name", "language", "org"}),
+        frozenset(
+            {
+                "id",
+                "custom_name",
+                "api_key_secret_id",
+                "model_name",
+                "language",
+                "org",
+                "reference_names",
+            }
+        ),
     ),
     ProviderConfig(
         "geminirealtimeconfig",
@@ -73,6 +84,7 @@ PROVIDER_CONFIGS = [
                 "model_name",
                 "voice_recognition_prompt",
                 "org",
+                "reference_names",
             }
         ),
     ),

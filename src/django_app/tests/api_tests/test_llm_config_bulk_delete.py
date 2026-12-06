@@ -175,11 +175,11 @@ def test_bulk_delete_agents_bucket_hidden_blocked(django_user_model, org_a):
     assert LLMConfig.objects.filter(id=config.id).exists()
     usage = _preview_usage(client, config.id)
     assert usage["blocked"] is True
-    # Nothing about the hidden agent reaches the wire -- not its name, not a count.
+    # The hidden agent is named, and nothing else about it reaches the wire: no id.
     assert by_type(usage, "agents") == {
         "resource_type": "agents",
-        "visible_count": 0,
-        "visible_sample": [],
+        "visible_count": 1,
+        "visible_sample": [_ref("agents", None, "hidden")],
         "truncated": False,
     }
 
@@ -279,7 +279,9 @@ def test_bulk_delete_mixed_buckets_one_hidden_still_blocked(django_user_model, o
     agents_usage = by_type(usage, "agents")
     assert agents_usage["visible_count"] == 1
     assert agents_usage["visible_sample"] == [_ref("agents", agent.id, "r")]
-    assert by_type(usage, "knowledge_sources")["visible_count"] == 0
+    assert by_type(usage, "knowledge_sources")["visible_sample"] == [
+        _ref("knowledge_sources", None, "Docs")
+    ]
 
 
 @pytest.mark.django_db

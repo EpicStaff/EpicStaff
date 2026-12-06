@@ -279,6 +279,11 @@
         white-space: nowrap;
     }
 
+    &__hidden-lock {
+        flex-shrink: 0;
+        color: var(--color-ks-transparent-text-60);
+    }
+
     &__dot {
         width: 8px;
         height: 8px;

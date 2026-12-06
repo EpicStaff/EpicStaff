@@ -6,7 +6,6 @@ from tables.serializers.storage_serializers import (
     StorageFilesByIdsQuerySerializer,
     StorageMoveSerializer,
     StoragePathQuerySerializer,
-    StorageRemoveFromGraphSerializer,
     StorageRenameSerializer,
 )
 
@@ -82,23 +81,6 @@ class TestPathTraversalRejected:
         ser = StoragePathQuerySerializer(data={})
         assert ser.is_valid(), ser.errors
         assert ser.validated_data["path"] == ""
-
-
-class TestStorageRemoveFromGraphSerializer:
-    def test_rejects_traversal_path(self):
-        ser = StorageRemoveFromGraphSerializer(
-            data={"paths": ["../../../etc/passwd"], "graph_ids": [1]}
-        )
-        assert not ser.is_valid()
-        assert "paths" in ser.errors
-        assert "escapes the target folder" in str(ser.errors["paths"])
-
-    def test_accepts_valid_paths(self):
-        ser = StorageRemoveFromGraphSerializer(
-            data={"paths": ["docs/report.txt", "images/logo.png"], "graph_ids": [1, 2]}
-        )
-        assert ser.is_valid(), ser.errors
-        assert ser.validated_data["paths"] == ["docs/report.txt", "images/logo.png"]
 
 
 class TestStorageFilesByIdsQuerySerializer:

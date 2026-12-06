@@ -11,6 +11,8 @@ from django.db import DatabaseError, connection
 from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
 from tables.constants.knowledge_constants import DocumentContentScope
 from tables.exceptions import (
@@ -86,6 +88,11 @@ def _document(collection, content, name="notes.txt", file_type="txt"):
     )
 
 
+def _unrestricted(org_id):
+    """The resolver of a caller who may edit every collection of the organization."""
+    return EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), org_id)
+
+
 def _edit(document, data=NEW_TEXT, scope=DocumentContentScope.THIS_COLLECTION, expected_hash=None):
     return DocumentManagementService.update_document_content(
         document.document_id,
@@ -94,6 +101,7 @@ def _edit(document, data=NEW_TEXT, scope=DocumentContentScope.THIS_COLLECTION, e
         scope=scope,
         expected_hash=expected_hash or document.document_content.content_hash,
         user=None,
+        entity_permissions=_unrestricted(document.source_collection.org_id),
     )
 
 
@@ -300,6 +308,7 @@ class TestRefusals:
                 scope=DocumentContentScope.THIS_COLLECTION,
                 expected_hash=document.document_content.content_hash,
                 user=None,
+                entity_permissions=_unrestricted(other_org.id),
             )
 
 

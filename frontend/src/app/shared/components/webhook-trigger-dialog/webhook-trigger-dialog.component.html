@@ -3,7 +3,7 @@
         class="dialog"
         data-test="webhook-trigger-dialog"
         (appEnterSubmit)="onSubmit()"
-        [appEnterSubmitDisabled]="isReadonly || form.invalid || isSubmitting()"
+        [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
     >
         <div class="dialog__header">
             <h2
@@ -13,7 +13,7 @@
                 {{ isEdit ? 'Edit Webhook Trigger' : 'Add Webhook Trigger' }}
             </h2>
             <div class="dialog__header-actions">
-                @if (!isReadonly && issues().length > 0) {
+                @if (issues().length > 0) {
                     <app-button
                         iconSize="0.75rem"
                         type="secondary"
@@ -47,21 +47,10 @@
             class="dialog__form"
             [formGroup]="form"
         >
-            @if (isReadonly) {
-                <p
-                    class="dialog__readonly-banner"
-                    role="note"
-                >
-                    You can't <strong>edit</strong> it because you don't have the <strong>Use</strong> permission on
-                    flows.
-                </p>
-            }
-
             <app-webhook-trigger-field
                 formControlName="webhook_trigger"
                 [allowPickExisting]="false"
                 [showOnlineSwitch]="true"
-                [readonly]="isReadonly"
             ></app-webhook-trigger-field>
         </form>
 
@@ -71,20 +60,18 @@
                 (click)="onCancel()"
                 >Cancel</app-button
             >
-            @if (!isReadonly) {
-                <app-button
-                    type="primary"
-                    data-test="webhook-trigger-dialog-submit-button"
-                    (click)="onSubmit()"
-                    [disabled]="form.invalid || isSubmitting()"
-                >
-                    @if (isSubmitting()) {
-                        {{ isEdit ? 'Saving…' : 'Creating…' }}
-                    } @else {
-                        {{ isEdit ? 'Save' : 'Create' }}
-                    }
-                </app-button>
-            }
+            <app-button
+                type="primary"
+                data-test="webhook-trigger-dialog-submit-button"
+                (click)="onSubmit()"
+                [disabled]="form.invalid || isSubmitting()"
+            >
+                @if (isSubmitting()) {
+                    {{ isEdit ? 'Saving…' : 'Creating…' }}
+                } @else {
+                    {{ isEdit ? 'Save' : 'Create' }}
+                }
+            </app-button>
         </div>
     </div>
 

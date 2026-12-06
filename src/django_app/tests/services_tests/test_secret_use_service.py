@@ -1,16 +1,23 @@
-"""SecretUseService asks for secrets:USE only when a write changes what secrets reach where."""
+"""SecretUseService asks for Use on each secret a write starts to use, and on nothing else.
+
+The custom role "Support" may View secrets by default: "Stripe key" is view-only, an own
+rule adds Use on "OpenAI key", an own rule with no actions hides "Payroll key".
+"""
+
+from types import SimpleNamespace
 
 import pytest
-from rbac.access.effective import EffectivePermissions
-from rbac.access.resolver import PermissionResolver
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import PythonCode, Secret
+from tables.models import PythonCode
 from tables.services.secrets import (
     SecretActor,
     SecretUseDeniedError,
     SecretUseService,
     secret_service,
 )
+from tests.entity_permission_fixtures import give_rule, make_role
 
 _DENIED = (
     'Changing the secrets referenced here requires the "Use" permission on '
@@ -22,153 +29,163 @@ _DESTINATION_DENIED = (
     "Secrets. The existing value was left unchanged. Ask an organization admin "
     "to grant it."
 )
+_CODE_DENIED = (
+    'Changing code that reads secrets, or what it runs with, requires the "Use" '
+    "permission on Secrets. The existing value was left unchanged. Ask an organization "
+    "admin to grant it."
+)
+MISSING_ID = 999_999
 
-_ACTOR = SecretActor(user=object(), org_id=1)
-
-
-class _FakeResolver:
-    """Resolves every actor to a role that holds, or lacks, secrets:USE; counts lookups."""
-
-    def __init__(self, *, grants_use: bool):
-        self._grants_use = grants_use
-        self.calls = 0
-
-    def resolve(self, user, org_id):
-        self.calls += 1
-        bits = int(Permission.READ | Permission.USE) if self._grants_use else int(Permission.READ)
-        return EffectivePermissions(
-            is_superadmin=False, role=None, by_resource={ResourceType.SECRETS.value: bits}
-        )
+service = SecretUseService()
 
 
 @pytest.fixture
-def without_use():
-    resolver = _FakeResolver(grants_use=False)
-    return resolver, SecretUseService(resolver=resolver)
-
-
-@pytest.fixture
-def with_use():
-    resolver = _FakeResolver(grants_use=True)
-    return resolver, SecretUseService(resolver=resolver)
-
-
-def test_references_unchanged_needs_nothing(without_use):
-    resolver, service = without_use
-
-    service.check_references(
-        _ACTOR, field_path=("api_key_secret_id",), current=Secret(pk=7), incoming=[Secret(pk=7)]
+def secrets(default_org):
+    return SimpleNamespace(
+        view_only=secret_service.create(text="sk-1", org=default_org, name="Stripe key"),
+        usable=secret_service.create(text="sk-2", org=default_org, name="OpenAI key"),
+        hidden=secret_service.create(text="sk-3", org=default_org, name="Payroll key"),
     )
 
-    assert resolver.calls == 0
+
+@pytest.fixture
+def actor(django_user_model, default_org, secrets):
+    role = make_role(default_org, "Support", **{ResourceType.SECRETS.value: int(Permission.READ)})
+    give_rule(role, secrets.usable, Permission.READ | Permission.USE)
+    give_rule(role, secrets.hidden, 0)
+    user = django_user_model.objects.create_user(
+        email="secret_use_support@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=default_org, role=role)
+    return SecretActor.for_user(user, default_org.id)
 
 
-def test_references_changed_without_use_denied(without_use):
-    _, service = without_use
+def refused_secrets(refusal):
+    return [
+        (entity["name"], entity["action"])
+        for entity in refusal.value.extra_response_data["denied_entities"]
+    ]
 
-    with pytest.raises(SecretUseDeniedError) as denied:
+
+@pytest.mark.django_db
+def test_references_kept_or_removed_need_nothing(actor, secrets, django_assert_num_queries):
+    with django_assert_num_queries(0):
+        for incoming in ([secrets.hidden], secrets.hidden.pk, None, [], ()):
+            service.check_references(
+                actor, field_path=("api_key_secret_id",), current=secrets.hidden, incoming=incoming
+            )
+
+
+@pytest.mark.django_db
+def test_a_new_reference_needs_use_on_that_secret(actor, secrets):
+    field_path = ("api_key_secret_id",)
+    held = secrets.view_only
+    added = secrets.usable
+    service.check_references(actor, field_path=field_path, current=held, incoming=added)
+    with pytest.raises(EntityPermissionDeniedError) as refusal:
         service.check_references(
-            _ACTOR, field_path=("api_key_secret_id",), current=Secret(pk=7), incoming=8
+            actor,
+            field_path=("python_code", "secret_ids"),
+            current=[secrets.usable],
+            incoming=[secrets.usable, secrets.view_only],
         )
 
-    assert denied.value.field_path == ("api_key_secret_id",)
-    assert denied.value.message == _DENIED
+    assert refused_secrets(refusal) == [("Stripe key", "use")]
 
 
-@pytest.mark.parametrize("cleared", [None, [], ()])
-def test_references_cleared_without_use_denied(without_use, cleared):
-    _, service = without_use
+@pytest.mark.django_db
+@pytest.mark.parametrize("unreachable", ["hidden", "missing"])
+def test_a_new_reference_to_a_secret_out_of_sight_answers_like_a_missing_id(
+    actor, secrets, unreachable
+):
+    secret_id = secrets.hidden.pk if unreachable == "hidden" else MISSING_ID
 
-    with pytest.raises(SecretUseDeniedError):
+    with pytest.raises(SecretUseDeniedError) as refusal:
         service.check_references(
-            _ACTOR, field_path=("api_key_secret_id",), current=Secret(pk=7), incoming=cleared
+            actor,
+            field_path=("python_code", "secret_ids"),
+            current=None,
+            # The view-only one comes first: the one out of sight still answers.
+            incoming=[secrets.view_only.pk, secret_id],
+        )
+
+    assert refusal.value.field_errors() == {
+        "python_code": {"secret_ids": [f'Invalid pk "{secret_id}" - object does not exist.']}
+    }
+
+
+@pytest.mark.django_db
+def test_a_binned_secret_the_row_links_to_counts_as_current(actor, secrets):
+    python_code = PythonCode.objects.create(code="def main(): pass")
+    python_code.secrets.add(secrets.view_only)
+    secrets.view_only.delete()
+
+    service.check_references(
+        actor,
+        field_path=("python_code", "secret_ids"),
+        current=python_code.secrets,
+        incoming=[secrets.view_only.pk],
+    )
+
+
+@pytest.mark.django_db
+def test_a_new_marker_needs_use_on_the_secret_it_names(actor, secrets):
+    kept = {"X-Key": "epicstaff_secret(Stripe key)"}
+
+    service.check_markers(
+        actor,
+        field_path=("extra_headers",),
+        current_headers=kept,
+        incoming_headers={**kept, "X-Other": "Bearer epicstaff_secret(OpenAI key)"},
+    )
+    with pytest.raises(EntityPermissionDeniedError) as refusal:
+        service.check_markers(
+            actor, field_path=("extra_headers",), current_headers=None, incoming_headers=kept
+        )
+
+    assert refused_secrets(refusal) == [("Stripe key", "use")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["Payroll key", "Nobody's key"])
+def test_a_new_marker_naming_no_secret_in_sight_is_denied_alike(actor, secrets, name):
+    with pytest.raises(SecretUseDeniedError) as refusal:
+        service.check_markers(
+            actor,
+            field_path=("extra_headers",),
+            current_headers={},
+            incoming_headers={"X-Key": f"epicstaff_secret({name})"},
+        )
+
+    assert refusal.value.field_errors() == {"extra_headers": [_DENIED]}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "incoming_headers",
+    [
+        {"X-Key": "epicstaff_secret(Stripe key)", "X-Plain": "changed"},
+        {"X-Renamed": "epicstaff_secret( Stripe key )"},
+        {},
+        None,
+        ["epicstaff_secret(OpenAI key)"],
+    ],
+    ids=["kept-with-other-edit", "kept-under-new-header", "all-removed", "null", "not-a-dict"],
+)
+def test_markers_kept_or_removed_need_nothing(actor, django_assert_num_queries, incoming_headers):
+    with django_assert_num_queries(0):
+        service.check_markers(
+            actor,
+            field_path=("extra_headers",),
+            current_headers={
+                "X-Key": "epicstaff_secret(Stripe key)",
+                "X-B": "epicstaff_secret(Payroll key)",
+            },
+            incoming_headers=incoming_headers,
         )
 
 
 @pytest.mark.django_db
-def test_references_binned_secret_counts_as_current(without_use, default_org):
-    _, service = without_use
-    secret = secret_service.create(text="sk-binned", org=default_org, name="BINNED_KEY")
-    python_code = PythonCode.objects.create(code="def main(): pass")
-    python_code.secrets.add(secret)
-    secret.delete()
-
-    service.check_references(
-        _ACTOR,
-        field_path=("python_code", "secret_ids"),
-        current=python_code.secrets,
-        incoming=[secret.pk],
-    )
-
-
-def test_references_changed_with_use_allowed(with_use):
-    _, service = with_use
-
-    service.check_references(
-        _ACTOR, field_path=("api_key_secret_id",), current=None, incoming=Secret(pk=7)
-    )
-
-
-def test_markers_added_name_denied(without_use):
-    _, service = without_use
-
-    with pytest.raises(SecretUseDeniedError) as denied:
-        service.check_markers(
-            _ACTOR,
-            field_path=("extra_headers",),
-            current_headers={"X-Key": "epicstaff_secret(KEY_A)"},
-            incoming_headers={
-                "X-Key": "epicstaff_secret(KEY_A)",
-                "X-Other": "Bearer epicstaff_secret(KEY_B)",
-            },
-        )
-
-    assert denied.value.field_path == ("extra_headers",)
-    assert denied.value.message == _DENIED
-
-
-@pytest.mark.parametrize(
-    "incoming_headers",
-    [
-        {"X-Key": "epicstaff_secret(KEY_A)", "X-Plain": "changed"},
-        {"X-Renamed": "epicstaff_secret( KEY_A )"},
-        {"X-Key": "epicstaff_secret(KEY_A)"},
-        {},
-        None,
-    ],
-    ids=["kept-with-other-edit", "kept-under-new-header", "kept-one-of-two", "all-removed", "null"],
-)
-def test_markers_kept_or_removed_free(without_use, incoming_headers):
-    resolver, service = without_use
-
-    service.check_markers(
-        _ACTOR,
-        field_path=("extra_headers",),
-        current_headers={"X-Key": "epicstaff_secret(KEY_A)", "X-B": "epicstaff_secret(KEY_B)"},
-        incoming_headers=incoming_headers,
-    )
-
-    assert resolver.calls == 0
-
-
-def test_markers_non_dict_is_empty(without_use):
-    _, service = without_use
-
-    service.check_markers(
-        _ACTOR,
-        field_path=("extra_headers",),
-        current_headers={"X-Key": "epicstaff_secret(KEY_A)"},
-        incoming_headers=["epicstaff_secret(KEY_B)"],
-    )
-    with pytest.raises(SecretUseDeniedError):
-        service.check_markers(
-            _ACTOR,
-            field_path=("extra_headers",),
-            current_headers="epicstaff_secret(KEY_A)",
-            incoming_headers={"X-Key": "epicstaff_secret(KEY_A)"},
-        )
-
-
 @pytest.mark.parametrize(
     "current, incoming",
     [
@@ -179,76 +196,127 @@ def test_markers_non_dict_is_empty(without_use):
     ],
     ids=["replaced", "set-from-default", "reset-to-default", "one-part-of-tuple"],
 )
-def test_destination_change_with_secret_denied(without_use, current, incoming):
-    _, service = without_use
-
-    with pytest.raises(SecretUseDeniedError) as denied:
+def test_a_destination_change_needs_use_on_each_secret_the_row_carries(
+    actor, secrets, current, incoming
+):
+    def change(*, secret_ids=frozenset(), secret_marker_names=frozenset()):
         service.check_destination(
-            _ACTOR,
+            actor,
             field_path=("base_url",),
-            carries_secret=True,
+            secret_ids=frozenset(secret_ids),
+            secret_marker_names=secret_marker_names,
             current=current,
             incoming=incoming,
         )
 
-    assert denied.value.field_path == ("base_url",)
-    assert denied.value.message == _DESTINATION_DENIED
+    change()
+    change(secret_ids={secrets.usable.pk}, secret_marker_names={"OpenAI key"})
+    with pytest.raises(EntityPermissionDeniedError) as by_id:
+        change(secret_ids={secrets.usable.pk, secrets.view_only.pk})
+    with pytest.raises(EntityPermissionDeniedError) as by_name:
+        change(secret_marker_names={"Stripe key"})
+    # A secret out of sight is decided first, and names nothing.
+    with pytest.raises(SecretUseDeniedError) as hidden_id:
+        change(secret_ids={secrets.view_only.pk, secrets.hidden.pk})
+    with pytest.raises(SecretUseDeniedError) as hidden_name:
+        change(secret_ids={secrets.view_only.pk}, secret_marker_names={"Payroll key"})
+
+    assert refused_secrets(by_id) == refused_secrets(by_name) == [("Stripe key", "use")]
+    assert hidden_id.value.field_errors() == {"base_url": [_DESTINATION_DENIED]}
+    assert hidden_name.value.field_errors() == hidden_id.value.field_errors()
 
 
-def test_destination_change_without_secret_free(without_use):
-    resolver, service = without_use
-
-    service.check_destination(
-        _ACTOR,
-        field_path=("base_url",),
-        carries_secret=False,
-        current="https://api.openai.com/v1",
-        incoming="https://attacker.example",
-    )
-
-    assert resolver.calls == 0
-
-
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "current, incoming",
     [("", None), (None, ""), (("", "https://a.example"), (None, "https://a.example"))],
     ids=["empty-to-null", "null-to-empty", "tuple"],
 )
-def test_destination_empty_equals_none(without_use, current, incoming):
-    resolver, service = without_use
-
-    service.check_destination(
-        _ACTOR,
-        field_path=("base_url",),
-        carries_secret=True,
-        current=current,
-        incoming=incoming,
-    )
-
-    assert resolver.calls == 0
-
-
-def test_no_actor_denied_when_change_needs_use(with_use):
-    _, service = with_use
-
-    with pytest.raises(SecretUseDeniedError) as denied:
-        service.check_references(
-            None, field_path=("api_key_secret_id",), current=None, incoming=Secret(pk=7)
+def test_an_empty_destination_equals_none(
+    actor, secrets, django_assert_num_queries, current, incoming
+):
+    with django_assert_num_queries(0):
+        service.check_destination(
+            actor,
+            field_path=("base_url",),
+            secret_ids=frozenset({secrets.hidden.pk}),
+            current=current,
+            incoming=incoming,
         )
-
-    assert denied.value.field_path == ("api_key_secret_id",)
 
 
 @pytest.mark.django_db
-def test_non_member_actor_cannot_use(django_user_model, default_org):
+def test_a_code_change_needs_use_on_each_declared_secret(actor, secrets):
+    def change(*secret_ids, current="a", incoming="b"):
+        service.check_code(
+            actor,
+            field_path=("python_code", "code"),
+            secret_ids=frozenset(secret_ids),
+            current=current,
+            incoming=incoming,
+        )
+
+    change()
+    change(secrets.usable.pk)
+    change(secrets.hidden.pk, current="a", incoming="a")
+    with pytest.raises(EntityPermissionDeniedError) as view_only:
+        change(secrets.usable.pk, secrets.view_only.pk)
+    with pytest.raises(SecretUseDeniedError) as hidden:
+        change(secrets.view_only.pk, secrets.hidden.pk)
+
+    assert refused_secrets(view_only) == [("Stripe key", "use")]
+    assert hidden.value.field_errors() == {"python_code": {"code": [_CODE_DENIED]}}
+
+
+@pytest.mark.django_db
+def test_an_actor_reads_its_secrets_once_however_many_writes_it_checks(
+    actor, secrets, django_assert_num_queries
+):
+    service.check_references(
+        actor, field_path=("api_key_secret_id",), current=None, incoming=secrets.usable
+    )
+
+    with django_assert_num_queries(0):
+        for _ in range(3):
+            service.check_references(
+                actor, field_path=("api_key_secret_id",), current=None, incoming=secrets.usable
+            )
+            service.check_code(
+                actor,
+                field_path=("python_code", "code"),
+                secret_ids=frozenset({secrets.usable.pk}),
+                current="a",
+                incoming="b",
+            )
+        assert service.may_use(actor, [secrets.usable]) is True
+        assert service.may_use(actor, [secrets.usable, secrets.view_only]) is False
+        assert service.may_use(actor, [secrets.hidden]) is False
+
+
+@pytest.mark.django_db
+def test_no_actor_is_denied_when_a_write_uses_a_secret(secrets):
+    with pytest.raises(SecretUseDeniedError) as refusal:
+        service.check_references(
+            None, field_path=("api_key_secret_id",), current=None, incoming=secrets.usable
+        )
+
+    assert refusal.value.field_errors() == {"api_key_secret_id": [_DENIED]}
+    assert service.may_use(None, [secrets.usable]) is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("in_the_organization", [True, False], ids=["non-member", "no-org"])
+def test_an_actor_without_permissions_in_the_organization_cannot_use(
+    django_user_model, default_org, secrets, in_the_organization
+):
     user = django_user_model.objects.create_user(
         email="secret_use_outsider@example.com", password="StrongPass123!"
     )
-    service = SecretUseService(resolver=PermissionResolver())
-    actor = SecretActor(user=user, org_id=default_org.id)
+    outsider = SecretActor(user=user, org_id=default_org.id if in_the_organization else None)
 
-    assert service.may_use(actor) is False
-    with pytest.raises(SecretUseDeniedError):
+    assert service.may_use(outsider, [secrets.usable]) is False
+    with pytest.raises(SecretUseDeniedError) as refusal:
         service.check_references(
-            actor, field_path=("api_key_secret_id",), current=None, incoming=Secret(pk=7)
+            outsider, field_path=("api_key_secret_id",), current=None, incoming=secrets.usable
         )
+    assert refusal.value.field_errors() == {"api_key_secret_id": [_DENIED]}

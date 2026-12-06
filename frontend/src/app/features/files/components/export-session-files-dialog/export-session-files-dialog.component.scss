@@ -198,6 +198,12 @@
         &:is(:hover, :focus-within) .files-dialog__link-btn {
             visibility: visible;
         }
+
+        // A file the user can't see: listed by name only, nothing to pick.
+        &--hidden {
+            padding-left: 20px;
+            cursor: default;
+        }
     }
 
     &__chevron {

@@ -108,8 +108,8 @@ def filter_by_name_or_renamed_copy(queryset: QuerySet, name: str | None) -> Quer
     finds that copy again and every re-import mints the next number. Rows with
     the exact name sort first, then renamed copies newest first: the copy an
     earlier import of the same file created stays inside the bounded candidate
-    window however many older copies exist. The order is deterministic --
-    `ImportService` and `import_entity` each call `find_existing` and must agree.
+    window however many older copies exist. The order is deterministic, so
+    importing the same file again maps each entry onto the same row.
     """
     if name is None:
         return queryset.none()

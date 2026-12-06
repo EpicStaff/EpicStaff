@@ -1,9 +1,12 @@
-"""The recycle bin names what a binned item holds only to a user who may read that kind of item.
+"""What the recycle bin tells about the items a binned item holds or names.
 
-An agent's surfaces, a surface's tools and sources, a flow's webhook triggers: each is its
-own RBAC resource type. A user who can read the bin tab but not that type gets how many
-there are (`hidden_contents`, still counted in `contents_total`), never their names, in
-the list and in "Show all", and a detail line that would name one says NO_ACCESS.
+An item of a type that takes per-item rules (a tool, a knowledge source, a file, an
+agent) is always named, and only named: whoever sees the binned item sees the names of
+what it holds, even an item their role hides, and nothing else about it. An item of any
+other type (an agent's surfaces, a flow's webhook triggers, an LLM config) is named only
+to a user who may read that type; anyone else gets how many there are
+(`hidden_contents`, still counted in `contents_total`), in the list and in "Show all",
+and a detail line that would name one says NO_ACCESS.
 """
 
 from unittest.mock import patch
@@ -23,12 +26,12 @@ from agents.models import (
     ToolMode,
 )
 from rbac.access.effective import EffectivePermissions
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import (
     Graph,
     PythonCode,
-    RealtimeAgentDefinition,
-    RealtimeChannel,
+    PythonCodeTool,
     SourceCollection,
     StorageFile,
     WebhookTrigger,
@@ -36,11 +39,11 @@ from tables.models import (
 )
 from tables.services.recycle_bin.presentation import NO_ACCESS, DetailContext, DetailField, bin_presentations
 from tests.api_tests.recycle_bin_cases import AGENTS_URL, FLOWS_URL, SURFACES_URL, make_mcp_tool, make_python_tool
+from tests.entity_permission_fixtures import give_rule
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.usefixtures("retention_seven_days")
 
-CHANNELS_URL = "/api/realtime-channels/"
 WEBHOOK_REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhooks"
 READ = Permission.READ
 # Related paths that are the binned item's own data, not another item's name: a voice
@@ -180,53 +183,45 @@ class TestAgentTab:
 
 @pytest.mark.django_db
 class TestSurfaceTab:
-    def test_without_tools_read_the_tools_are_only_counted(self, client_reading, acme):
+    def test_bin_contents_show_names_but_no_details_of_hidden_related_items(
+        self, custom_role_user, client_as, acme
+    ):
+        """The role reads surfaces, tools, files and agents by default; its own rules hide
+        the tool "Search tool" and the file "docs/plan.txt". A binned surface follows its
+        owner agent like a live one, so the role needs View on "Owner" to see it at all."""
         surface = _binned_surface_with_tools(acme)
-        client = client_reading(ResourceType.SURFACES, ResourceType.KNOWLEDGE_SOURCES)
+        readable = (ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.FILES, ResourceType.AGENTS)
+        user = custom_role_user(acme, "bin-hidden-related@example.com", dict.fromkeys(readable, READ))
+        role = OrganizationUser.objects.get(user=user, org=acme).role
+        client = client_as(user)
+        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+        give_rule(role, PythonCodeTool.all_objects.get(name="Search tool"), 0)
+        give_rule(role, StorageFile.objects.get(org=acme, path="docs/plan.txt"), 0)
 
         entry = _bin(client, SURFACES_URL)[0]
         show_all = _show_all(client, SURFACES_URL, surface.pk)
 
-        expected_hidden = [
-            {"kind": "python_tool", "count": 1},
-            {"kind": "mcp_tool", "count": 1},
-            {"kind": "file", "count": 1},
+        expected = [
+            {"name": "Search tool", "kind": "python_tool"},
+            {"name": "Web MCP", "kind": "mcp_tool"},
+            {"name": "Docs", "kind": "knowledge_source"},
+            {"name": "docs/plan.txt", "kind": "file"},
         ]
         for contents in (entry, show_all):
-            assert contents["contents"] == [{"name": "Docs", "kind": "knowledge_source"}]
-            assert contents["hidden_contents"] == expected_hidden
+            assert contents["contents"] == expected
+            assert contents["hidden_contents"] == []
             assert contents["contents_total"] == 4
-        assert "Search tool" not in str(entry) + str(show_all)
-        assert "Web MCP" not in str(entry) + str(show_all)
-
-    def test_files_are_named_only_with_files_read(self, client_reading, acme):
-        surface = _binned_surface_with_tools(acme)
-        without = client_reading(ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.KNOWLEDGE_SOURCES)
-        with_read = client_reading(
-            ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.KNOWLEDGE_SOURCES, ResourceType.FILES
-        )
-
-        hidden_entry = _bin(without, SURFACES_URL)[0]
-        named_show_all = _show_all(with_read, SURFACES_URL, surface.pk)
-
-        assert hidden_entry["hidden_contents"] == [{"kind": "file", "count": 1}]
-        assert "plan.txt" not in str(hidden_entry)
-        assert {"name": "docs/plan.txt", "kind": "file"} in named_show_all["contents"]
-        assert named_show_all["hidden_contents"] == []
-
-    def test_without_agents_read_the_owner_agent_is_not_named(self, client_reading, acme):
-        _binned_surface_with_tools(acme)
-
-        without = _details(_bin(client_reading(ResourceType.SURFACES), SURFACES_URL)[0])
-        with_read = _details(_bin(client_reading(ResourceType.SURFACES, ResourceType.AGENTS), SURFACES_URL)[0])
-
-        assert without["Owner agent"] == NO_ACCESS
-        assert with_read["Owner agent"] == "Owner"
+        assert _details(entry)["Owner agent"] == "Owner"
 
     def test_with_every_read_everything_is_named(self, client_reading, acme):
         _binned_surface_with_tools(acme)
+        # A binned surface follows its owner agent, so the role reads agents too.
         client = client_reading(
-            ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.KNOWLEDGE_SOURCES, ResourceType.FILES
+            ResourceType.SURFACES,
+            ResourceType.TOOLS,
+            ResourceType.KNOWLEDGE_SOURCES,
+            ResourceType.FILES,
+            ResourceType.AGENTS,
         )
 
         entry = _bin(client, SURFACES_URL)[0]
@@ -284,23 +279,6 @@ class TestWebhookTriggerNotices:
         assert not any(path in without for path in paths)
         assert with_read.startswith(named)
 
-    def test_a_voice_channel_names_its_agent_only_with_read(self, client_reading, acme):
-        agent = AgentDefinition.objects.create(
-            org=acme, name="Phone agent", instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
-        )
-        channel = RealtimeChannel.objects.create(
-            org=acme,
-            name="Line",
-            realtime_agent_definition=RealtimeAgentDefinition.objects.create(agent_definition=agent),
-        )
-        channel.delete()
-
-        without = _details(_bin(client_reading(ResourceType.VOICE), CHANNELS_URL)[0])
-        with_read = _details(_bin(client_reading(ResourceType.VOICE, ResourceType.AGENTS), CHANNELS_URL)[0])
-
-        assert without["Agent"] == NO_ACCESS
-        assert with_read["Agent"] == "Phone agent"
-
 
 def _viewer(*readable: ResourceType) -> EffectivePermissions:
     return EffectivePermissions(
@@ -309,20 +287,22 @@ def _viewer(*readable: ResourceType) -> EffectivePermissions:
 
 
 @pytest.mark.parametrize(
-    "readable, value, expected",
+    "names, readable, value, expected",
     [
-        ((ResourceType.AGENTS,), "Owner", "Owner"),
-        ((), "Owner", NO_ACCESS),
+        (ResourceType.LLM_CONFIGS, (ResourceType.LLM_CONFIGS,), "MyGPT", "MyGPT"),
+        (ResourceType.LLM_CONFIGS, (), "MyGPT", NO_ACCESS),
         # Nothing to hide: an empty line stays empty.
-        ((), None, None),
-        ((), "", None),
+        (ResourceType.LLM_CONFIGS, (), None, None),
+        (ResourceType.LLM_CONFIGS, (), "", None),
+        # A type that takes per-item rules: its items are always named.
+        (ResourceType.AGENTS, (), "Owner", "Owner"),
     ],
-    ids=["readable", "unreadable", "unreadable-null", "unreadable-blank"],
+    ids=["readable", "unreadable", "unreadable-null", "unreadable-blank", "per-item-type"],
 )
-def test_a_detail_line_naming_another_resource(readable, value, expected):
-    line = DetailField("Owner agent", ("owner_agent__name",), names=ResourceType.AGENTS)
+def test_a_detail_line_naming_another_resource(names, readable, value, expected):
+    line = DetailField("Related", ("related__name",), names=names)
 
-    rendered = line.render({"owner_agent__name": value}, DetailContext(org_id=1, viewer=_viewer(*readable)))
+    rendered = line.render({"related__name": value}, DetailContext(org_id=1, viewer=_viewer(*readable)))
 
     assert rendered == expected
 

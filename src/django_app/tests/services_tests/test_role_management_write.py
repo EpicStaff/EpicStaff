@@ -1,4 +1,6 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.exceptions import PermissionDenied
 
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
@@ -116,7 +118,9 @@ def test_create_role_superadmin_bypasses_ceiling(service, superadmin, org):
         org_id=org.id,
         name="Anything",
         description=None,
-        permissions=[_perm("secrets", int(Permission.CREATE | Permission.DELETE))],
+        permissions=[
+            _perm("secrets", int(Permission.READ | Permission.CREATE | Permission.DELETE))
+        ],
     )
     assert role.pk is not None
 
@@ -349,3 +353,43 @@ def test_update_role_rename_to_existing_name_conflicts(service, org_admin, org):
     )
     with pytest.raises(RoleNameConflictError):
         service.update_role(actor=org_admin, role_id=beta.id, changes={"name": "alpha"})
+
+
+def _role_row_locks(run):
+    """The row-lock clause of every statement that locks a role while `run` runs."""
+    with CaptureQueriesContext(connection) as captured:
+        run()
+    return [
+        query["sql"][query["sql"].rindex(" FOR ") + 1 :]
+        for query in captured.captured_queries
+        if 'FROM "rbac_role"' in query["sql"] and " FOR " in query["sql"]
+    ]
+
+
+@pytest.mark.django_db
+def test_saving_or_duplicating_a_role_leaves_its_row_open_to_new_rows_that_point_at_it(
+    service, org_admin, org
+):
+    """An item created meanwhile writes its rules for the organization's roles, which
+    only needs each role's key to stay as it is. A delete still takes the whole row."""
+    role = service.create_role(
+        actor=org_admin, org_id=org.id, name="Support", description=None, permissions=[]
+    )
+
+    saved = _role_row_locks(
+        lambda: service.update_role(actor=org_admin, role_id=role.id, changes={"name": "Help desk"})
+    )
+    previewed = _role_row_locks(
+        lambda: service.preview_update(
+            actor=org_admin, role_id=role.id, changes={"description": "First line"}
+        )
+    )
+    duplicated = _role_row_locks(
+        lambda: service.duplicate_role(
+            actor=org_admin, role_id=role.id, org_id=None, name="Second line", description=None
+        )
+    )
+    deleted = _role_row_locks(lambda: service.delete_role(actor=org_admin, role_id=role.id))
+
+    assert saved == previewed == duplicated == ["FOR NO KEY UPDATE"]
+    assert deleted == ["FOR UPDATE"]

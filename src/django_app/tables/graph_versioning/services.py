@@ -1,21 +1,40 @@
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TypedDict
 
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit
 
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
+from tables.import_export.id_mapper import IDMapper
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.models import (
     Graph,
     GraphVersion,
     Label,
+    PythonCode,
 )
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.flow_checks import (
-    actions_granted_in_flows,
-    assert_actor_holds,
+from tables.models.python_models import linked_secrets_prefetch
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import (
+    _ceiling_for_user,
+    _render_file_access_warning,
 )
+from tables.services.machine_file_access.copying import _FileAccessCopy
+from tables.services.machine_file_access.versions import (
+    _drop_rows_of_missing_files,
+    _show_only_viewable_files_of,
+    _VersionFileAccess,
+)
+from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
+from tables.services.secrets.secret_code_inspector import SecretCodeInspector
+from tables.services.secrets.secret_use_checks import _CODE_FIELDS, _changed_code_field
+from tables.services.secrets.secret_use_service import SecretActor
 
 # Graph-level ``metadata`` in snapshots saved before the secret FKs landed can carry node data
 # with plaintext credentials (e.g. a Telegram trigger's bot key). The importer nulls them on the
@@ -68,6 +87,187 @@ class PreparedVersion:
     filter_warnings: tuple[dict, ...]
 
 
+# The dependencies of a version that are items a role holds actions on: kind code by
+# `EntityType` value. A source collection is not in the version's checked manifest (no
+# model there): it is relinked by id while the nodes are written, through `_id_mapper`.
+_DEPENDENCY_KINDS = {
+    entity_type.value: kind_code for entity_type, kind_code in _ENTITY_PERMISSION_KINDS.items()
+}
+
+
+class _VersionReferences:
+    """What a user may bring back of the items a version references.
+
+    Writing a version's nodes into a flow starts a reference to every dependency it
+    keeps, except those the flow references already. A new one the user cannot view is
+    restored as a missing one is: its node is dropped or its link cleared, with the
+    same warning. One in view still needs the kind's reference action (a subflow: Run).
+
+    The secrets the version's code declares, and the bot tokens of its Telegram
+    triggers, are linked again by name, each asked on its own as an edit of the flow
+    would ask it:
+
+    - a secret a node's code declares now needs nothing, unless the restore changes
+      that code: then it needs Use, as changing that code by an edit would. Held is
+      asked of that code alone, as an edit asks it: a secret another node declares is
+      a new reference here;
+    - a bot token is held when any trigger of the flow holds it now;
+    - a new reference needs Use when the user can view the secret, or the flow holds it
+      elsewhere; one out of sight that the flow does not hold is linked to nothing, with
+      a deleted one's warning.
+
+    Args:
+        already_referenced: The live flow's dependencies, by `EntityType` value; empty
+            for a new flow.
+        already_linked_secret_ids: The secrets the live flow's code declares and its
+            Telegram triggers hold; empty for a new flow.
+        held_bot_token_ids: The secrets the live flow's Telegram triggers hold.
+        live_code: The live flow's code, by the node's uuid and the code field holding
+            it, with its declared secrets prefetched; empty for a new flow.
+    """
+
+    def __init__(
+        self,
+        user,
+        org_id: int,
+        already_referenced: Mapping[str, Iterable[int]],
+        already_linked_secret_ids: Iterable[int] = (),
+        held_bot_token_ids: Iterable[int] = (),
+        live_code: Mapping[tuple[str, str], PythonCode] = MappingProxyType({}),
+    ):
+        self._resolver = EntityPermissionResolver.for_user(user, org_id)
+        self._org_id = org_id
+        self._already = {
+            type_value: set(already_referenced.get(type_value, ()))
+            for type_value in _DEPENDENCY_KINDS
+        }
+        self._already_linked_secret_ids = frozenset(already_linked_secret_ids)
+        self._held_bot_token_ids = frozenset(held_bot_token_ids)
+        self._live_code = live_code
+        # One read of the organization's secrets serves every secret check of the write.
+        self._secret_actor = SecretActor.for_user(user, org_id)
+
+    def move_hidden_to_missing(self, dependencies: dict) -> None:
+        """Move each new dependency the user cannot view from `available` to `missing`; one query per kind."""
+        available, missing = dependencies["available"], dependencies["missing"]
+        for type_value, kind_code in _DEPENDENCY_KINDS.items():
+            new_ids = set(available.get(type_value) or ()) - self._already[type_value]
+            if not new_ids:
+                continue
+            viewable = self._resolver._viewable_ids(kind_for(kind_code), new_ids)
+            hidden = new_ids - viewable
+            available[type_value] = [i for i in available[type_value] if i not in hidden]
+            missing[type_value] = [*(missing.get(type_value) or ()), *sorted(hidden)]
+
+    def _id_mapper(self) -> IDMapper:
+        """A mapper for writing the version's nodes: it relinks only what the user may reference.
+
+        A collection a node names by id comes back when the user may view it or the
+        flow holds it now; otherwise the link is dropped, as for a deleted collection.
+        The node strategies then require each kept reference's action, except on what
+        the flow holds now.
+        """
+        return IDMapper._for_importer(
+            self._resolver,
+            already_referenced={
+                kind: self._already[type_value] for type_value, kind in _DEPENDENCY_KINDS.items()
+            },
+        )
+
+    def _may_link_secret(self, secret) -> bool:
+        """Whether a secret that still exists may be linked again: held now, or in the user's sight."""
+        if secret.pk in self._already_linked_secret_ids:
+            return True
+        return not self._secret_actor.permissions.not_viewable([secret.pk])
+
+    def _assert_may_reference_secrets(
+        self, declarations: dict | None, restored_nodes: list[dict]
+    ) -> None:
+        """Require Use on each secret the restored nodes reference anew, or under new code.
+
+        Only declarations of nodes that are restored count. One query for the secrets
+        the names resolve to, one for the user's actions on those to check.
+
+        Args:
+            declarations: The version's `secret_declarations`.
+            restored_nodes: The snapshot's nodes the restore writes.
+
+        Raises:
+            EntityPermissionDeniedError: Names every secret refused; one out of the
+                user's sight (held by the flow, under code the restore changes)
+                without its id.
+        """
+        declarations = declarations or {}
+        nodes_by_id = {node["id"]: node for node in restored_nodes}
+        declared_by_code = [
+            (nodes_by_id[int(node_id)], code_field, names)
+            for node_id, names_by_code_field in (declarations.get("nodes") or {}).items()
+            if int(node_id) in nodes_by_id
+            for code_field, names in names_by_code_field.items()
+        ]
+        bot_token_names = [
+            name
+            for node_id, name in (declarations.get("telegram") or {}).items()
+            if int(node_id) in nodes_by_id
+        ]
+        names = {name for _, _, names in declared_by_code for name in names}
+        names |= set(bot_token_names)
+        if not names:
+            return
+        resolved, _ = GraphVersioningManager._resolve_names(
+            names=sorted(names), org_id=self._org_id
+        )
+        secrets_by_name = {secret.name: secret for secret in resolved}
+        checked = {
+            secrets_by_name[name].pk
+            for node, code_field, names in declared_by_code
+            for name in names
+            if name in secrets_by_name
+            and self._code_needs_use(secrets_by_name[name], node, code_field)
+        } | {
+            secrets_by_name[name].pk
+            for name in bot_token_names
+            if name in secrets_by_name
+            and secrets_by_name[name].pk not in self._held_bot_token_ids
+            and self._may_link_secret(secrets_by_name[name])
+        }
+        EntityReferenceGuard(self._resolver).assert_may_reference({"secret": checked})
+
+    def _code_needs_use(self, secret, node: dict, code_field: str) -> bool:
+        """Whether restoring `node`'s `code_field`, declaring `secret`, asks Use on it.
+
+        Held means declared by the live code of that very node and field.
+        """
+        live = self._live_code.get((str(node.get("uuid")), code_field))
+        if live is not None and secret in live.linked_secrets():
+            return self._code_changes(live, node.get(code_field))
+        return self._may_link_secret(secret)
+
+    @staticmethod
+    def _code_changes(live: PythonCode, restored) -> bool:
+        """Whether `restored`, a snapshot's code, runs other code than `live`.
+
+        Fails closed: a missing code, or one without every field an edit compares,
+        counts as changed.
+        """
+        if not isinstance(restored, dict) or any(key not in restored for key, _ in _CODE_FIELDS):
+            return True
+        return _changed_code_field(live, restored) is not None
+
+    def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
+        """Refuse the write when a new dependency in view lacks its kind's reference action.
+
+        Raises:
+            EntityPermissionDeniedError: Names every refused item.
+        """
+        EntityReferenceGuard(self._resolver).assert_may_reference(
+            {kind: available.get(type_value, ()) for type_value, kind in _DEPENDENCY_KINDS.items()},
+            already_referenced={
+                kind: self._already[type_value] for type_value, kind in _DEPENDENCY_KINDS.items()
+            },
+        )
+
+
 class VersionPreview(TypedDict):
     snapshot: dict
     warnings: list[dict]
@@ -108,26 +308,42 @@ class GraphVersioningService:
         The new graph is fully independent — own id/uuid, zero GraphVersion rows.
         ``user`` authors and last edits the new graph and every node in it; the
         version's recorded node authorship is not replayed.
+
+        Like a copy, the new flow's machines keep only the file actions ``user`` may hand
+        out, and each dropped action is a ``file_access_dropped`` warning; a surface its
+        nodes attach that gives more is refused.
         """
         source_graph = version.graph
-        prepared = self._prepare(version)
-        warnings = list(prepared.filter_warnings)
-        warnings.extend(
-            self._manager.storage_grant_capped_warnings(
+        lock_org_checked_saves(source_graph.org_id)
+        references = self._references_of(user, source_graph, into=None)
+        prepared = self._prepare(version, references)
+        if references is not None:
+            references.assert_may_reference(prepared.available_dependencies)
+            references._assert_may_reference_secrets(
+                prepared.converted_snapshot.get("secret_declarations"),
                 prepared.filtered_snapshot["nodes"],
-                GrantActor.for_user(user, source_graph.org_id),
             )
+        warnings = list(prepared.filter_warnings)
+        # A new flow is a copy: it keeps the file actions its creator may hand out.
+        file_access = _VersionFileAccess.of(
+            prepared.filtered_snapshot["nodes"], source_graph.org_id
         )
+        file_access_copy = _FileAccessCopy.for_user(user, source_graph.org_id)
+        file_access.keep_held(file_access_copy)
 
         graph_name = prepared.converted_snapshot.get("name", "Flow")
-        new_graph, node_mapper = self._manager.create_graph_from_snapshot(
-            prepared.filtered_snapshot,
-            prepared.available_dependencies,
-            graph_name=graph_name,
-            version_name=version.name,
-            org_id=source_graph.org_id,
-            user=user,
-        )
+        id_mapper = IDMapper() if references is None else references._id_mapper()
+        with id_mapper._writing():
+            new_graph, node_mapper = self._manager.create_graph_from_snapshot(
+                prepared.filtered_snapshot,
+                prepared.available_dependencies,
+                graph_name=graph_name,
+                version_name=version.name,
+                org_id=source_graph.org_id,
+                user=user,
+                _id_mapper=id_mapper,
+            )
+        file_access.write(node_mapper)
 
         # Copy labels from source graph
         new_graph.labels.set(source_graph.labels.filter(scope=Label.Scope.FLOW))
@@ -138,10 +354,12 @@ class GraphVersioningService:
                 declarations=prepared.converted_snapshot.get("secret_declarations"),
                 node_mapper=node_mapper,
                 user=user,
+                _may_link=None if references is None else references._may_link_secret,
             )
         )
 
         self._manager.change_old_warnings_ids(warnings, node_mapper)
+        warnings.extend(map(_render_file_access_warning, file_access_copy.dropped))
 
         return {
             "created": True,
@@ -185,7 +403,9 @@ class GraphVersioningService:
             would re-link, mapped to its secret id (see
             ``GraphVersioningManager.resolve_secret_declarations``).
         """
-        prepared = self._prepare(version)
+        prepared = self._prepare(
+            version, self._references_of(user, version.graph, into=version.graph)
+        )
         resolved_secrets, secret_warnings = self._manager.resolve_secret_declarations(
             declarations=prepared.converted_snapshot.get("secret_declarations"),
             snapshot_nodes=prepared.filtered_snapshot["nodes"],
@@ -199,6 +419,7 @@ class GraphVersioningService:
         }
         if "metadata" in snapshot:
             snapshot = {**snapshot, "metadata": _scrub_plaintext_secrets(snapshot["metadata"])}
+        _show_only_viewable_files_of(snapshot["nodes"], user, version.graph.org_id)
         recorded_authorship = snapshot.pop("node_authorship", None)
         recorded_last_edits = snapshot.pop("node_last_edit", None)
         return {
@@ -262,27 +483,24 @@ class GraphVersioningService:
           successfully and the ID is a valid database row.
         """
         graph = version.graph
+        lock_org_checked_saves(graph.org_id)
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
 
-        prepared = self._prepare(version)
-        # Restoring replaces every node, and the grants of the version are capped to what the
-        # user may hand out (`apply_snapshot_to_graph`), so a version from before grants, whose
-        # missing boxes read as ticked, restores for a user who lacks one of them, with that
-        # box off. What the restore still needs is stricter than the steering rule: every box
-        # ticked anywhere in the current flow. A restore replaces every node's code, so the
-        # restorer must hold every grant the flow's code currently runs with.
-        required = actions_granted_in_flows([graph.id])
+        references = self._references_of(user, graph, into=graph)
+        prepared = self._prepare(version, references)
+        if references is not None:
+            references.assert_may_reference(prepared.available_dependencies)
+            references._assert_may_reference_secrets(
+                prepared.converted_snapshot.get("secret_declarations"),
+                prepared.filtered_snapshot["nodes"],
+            )
+        # Read before applying: recreating the nodes consumes the snapshot's node dicts.
+        file_access = _VersionFileAccess.of(prepared.filtered_snapshot["nodes"], graph.org_id)
         # A call with no acting user is internal (the restore endpoint always has one) and
         # has no one whose permissions could be short.
         if user is not None:
-            assert_actor_holds(GrantActor.for_user(user, graph.org_id), required)
+            file_access.assert_restore_allowed(_ceiling_for_user(user, graph.org_id), graph)
         warnings = list(prepared.filter_warnings)
-        # Before applying: recreating the nodes consumes the snapshot's node dicts.
-        warnings.extend(
-            self._manager.storage_grant_capped_warnings(
-                prepared.filtered_snapshot["nodes"], GrantActor.for_user(user, graph.org_id)
-            )
-        )
 
         auto_backup_id = None
         if backup:
@@ -293,9 +511,16 @@ class GraphVersioningService:
             )
             auto_backup_id = backup_version.id
 
-        node_mapper = self._manager.apply_snapshot_to_graph(
-            graph, prepared.filtered_snapshot, prepared.available_dependencies, user=user
-        )
+        id_mapper = IDMapper() if references is None else references._id_mapper()
+        with id_mapper._writing():
+            node_mapper = self._manager.apply_snapshot_to_graph(
+                graph,
+                prepared.filtered_snapshot,
+                prepared.available_dependencies,
+                user=user,
+                _id_mapper=id_mapper,
+            )
+        file_access.write(node_mapper)
         self._manager.restore_node_authorship(
             graph=graph,
             recorded_authorship=prepared.converted_snapshot.get("node_authorship"),
@@ -314,6 +539,7 @@ class GraphVersioningService:
                 declarations=prepared.converted_snapshot.get("secret_declarations"),
                 node_mapper=node_mapper,
                 user=user,
+                _may_link=None if references is None else references._may_link_secret,
             )
         )
 
@@ -326,10 +552,45 @@ class GraphVersioningService:
             "auto_backup_version_id": auto_backup_id,
         }
 
-    def _prepare(self, version: GraphVersion) -> PreparedVersion:
+    def _references_of(self, user, source_graph: Graph, *, into: Graph | None):
+        """What `user` may bring back of a version of `source_graph` into the flow `into`.
+
+        None for a call without an acting user, which is internal: nothing is checked.
+        """
+        if user is None:
+            return None
+        if into is None:
+            return _VersionReferences(user, source_graph.org_id, {})
+        held_bot_tokens = set(
+            into.telegram_trigger_node_list.exclude(telegram_bot_api_key_secret=None).values_list(
+                "telegram_bot_api_key_secret_id", flat=True
+            )
+        )
+        live_code = {
+            (str(row.uuid), site.code_field): getattr(row, site.code_field)
+            for site in GRAPH_PYTHON_CODE_SITES
+            for row in site.model.objects.filter(graph=into)
+            .select_related(site.code_field)
+            .prefetch_related(linked_secrets_prefetch(site.code_field))
+            if getattr(row, site.code_field) is not None
+        }
+        return _VersionReferences(
+            user,
+            source_graph.org_id,
+            self._manager.collect_dependencies(into),
+            already_linked_secret_ids=SecretCodeInspector.declared_in_graph(into) | held_bot_tokens,
+            held_bot_token_ids=held_bot_tokens,
+            live_code=live_code,
+        )
+
+    def _prepare(
+        self, version: GraphVersion, references: _VersionReferences | None = None
+    ) -> PreparedVersion:
         dependencies_validation = self._manager.validate_dependencies(
             version.dependencies or {}, version.graph.org_id
         )
+        if references is not None:
+            references.move_hidden_to_missing(dependencies_validation)
         # Must run before conversion: it mutates version.snapshot in place, so a
         # v4-or-earlier snapshot's synthetic venv ids would otherwise look "recorded".
         self._manager.resolve_venv_availability(
@@ -340,6 +601,12 @@ class GraphVersioningService:
             converted_snapshot,
             dependencies_validation["missing"],
             dependencies_validation["available"],
+        )
+        filter_warnings.extend(
+            map(
+                _render_file_access_warning,
+                _drop_rows_of_missing_files(filtered_snapshot["nodes"], version.graph.org_id),
+            )
         )
         return PreparedVersion(
             converted_snapshot=converted_snapshot,

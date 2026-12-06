@@ -21,8 +21,9 @@ export interface SecretUsageFlowNode extends FlowNodeListItem {
     key: string;
 }
 
+/** `id` is null, and `nodes` empty, for a flow the user cannot view. */
 export interface SecretUsageFlowItem {
-    id: number;
+    id: number | null;
     name: string;
     nodes: SecretUsageFlowNode[];
 }

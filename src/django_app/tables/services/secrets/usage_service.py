@@ -1,6 +1,8 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Secret
 from tables.services.secrets.usage_sources import (
@@ -13,17 +15,28 @@ from tables.services.secrets.usage_sources import (
     UsageHit,
 )
 
+_FLOW = kind_for("flow")
+
 
 @dataclass(frozen=True)
 class UsageCounts:
-    """How many resources referencing one secret the caller may and may not see."""
+    """How many resources referencing one secret the caller is and is not shown.
+
+    A flow or a tool is always shown, at least by its name, so it counts as readable.
+    """
 
     readable: int
     hidden: int
 
 
 class SecretUsageService:
-    """Answers "what breaks if I delete this secret?" for one organization."""
+    """Answers "what breaks if I delete this secret?" for one organization.
+
+    A flow or a tool that uses the secret is always named. Of a flow the caller cannot
+    view, the name is all that is shown: no id and no nodes. Any other resource is
+    shown only to a caller that may read its resource type, and counted as hidden
+    otherwise.
+    """
 
     def counts(
         self, *, org_id: int, effective, secret_ids: set[int] | None = None
@@ -35,11 +48,16 @@ class SecretUsageService:
             return {}
 
         readable_types = self.readable_types(effective=effective)
+        entity_permissions = EntityPermissionResolver(effective, org_id)
         first, *rest = [
             source.count_pairs(
                 org_id=org_id,
                 secret_ids=secret_ids,
-                readability=source.readability(readable_types=readable_types, org_id=org_id),
+                readability=source.readability(
+                    readable_types=readable_types,
+                    org_id=org_id,
+                    entity_permissions=entity_permissions,
+                ),
             )
             for source in USAGE_SOURCES
         ]
@@ -89,17 +107,23 @@ class SecretUsageService:
         )
 
     def summary(self, *, secret: Secret, effective) -> dict:
-        """The usage payload for one secret, limited to resources the caller may read."""
+        """The usage payload for one secret, limited to what the caller is shown of each resource."""
         readable_types = self.readable_types(effective=effective)
+        entity_permissions = EntityPermissionResolver(effective, secret.org_id)
         hits = self._collect(
             org_id=secret.org_id,
             secret_ids={secret.pk},
             readable_types=readable_types,
+            entity_permissions=entity_permissions,
+        )
+        viewable_flow_ids = entity_permissions._viewable_ids(
+            _FLOW,
+            [hit.resource_id for hit in hits if hit.category == CATEGORY_FLOWS],
         )
 
         categories = []
         for key in CATEGORY_ORDER:
-            category = self._category(key=key, hits=hits)
+            category = self._category(key=key, hits=hits, viewable_flow_ids=viewable_flow_ids)
             if category is not None:
                 categories.append(category)
 
@@ -110,22 +134,26 @@ class SecretUsageService:
             "categories": categories,
         }
 
-    def _category(self, *, key: str, hits: list[UsageHit]) -> dict | None:
+    def _category(
+        self, *, key: str, hits: list[UsageHit], viewable_flow_ids: set[int]
+    ) -> dict | None:
         """One category, or None when it has no items."""
         relevant = [hit for hit in hits if hit.category == key]
         if not relevant:
             return None
 
         items = (
-            self._flow_items(hits=relevant)
+            self._flow_items(hits=relevant, viewable_flow_ids=viewable_flow_ids)
             if key == CATEGORY_FLOWS
             else self._named_items(hits=relevant)
         )
         return {"key": key, "items": items}
 
     @staticmethod
-    def _flow_items(*, hits: list[UsageHit]) -> list[dict]:
+    def _flow_items(*, hits: list[UsageHit], viewable_flow_ids: set[int]) -> list[dict]:
         """One item per flow, carrying one entry per secret-using code block of each node.
+
+        A flow the caller cannot view is one item with its name alone: no id, no nodes.
 
         A node declaring the secret in two blocks (a decision table's pre and post)
         yields two entries sharing one `id`. No dedupe happens here: `_collect()`
@@ -135,10 +163,16 @@ class SecretUsageService:
         """
         flows: dict[int, dict] = {}
         for hit in hits:
+            is_viewable = hit.resource_id in viewable_flow_ids
             flow = flows.setdefault(
                 hit.resource_id,
-                {"id": hit.resource_id, "name": hit.resource_name, "nodes": []},
+                {
+                    **_shown_reference(hit.resource_id, hit.resource_name, viewable=is_viewable),
+                    "nodes": [],
+                },
             )
+            if not is_viewable:
+                continue
             flow["nodes"].append(
                 {
                     "id": hit.node_id,
@@ -163,7 +197,7 @@ class SecretUsageService:
                     node["id"],
                 )
             )
-        return sorted(flows.values(), key=lambda flow: (flow["name"] or "", flow["id"]))
+        return sorted(flows.values(), key=lambda flow: (flow["name"] or "", flow["id"] or 0))
 
     @staticmethod
     def _named_items(*, hits: list[UsageHit]) -> list[dict]:
@@ -183,7 +217,11 @@ class SecretUsageService:
 
     @staticmethod
     def _collect(
-        *, org_id: int, secret_ids: set[int], readable_types: frozenset[str]
+        *,
+        org_id: int,
+        secret_ids: set[int],
+        readable_types: frozenset[str],
+        entity_permissions: EntityPermissionResolver,
     ) -> list[UsageHit]:
         """Every readable hit, in one query per column shape."""
         if not secret_ids:
@@ -191,7 +229,11 @@ class SecretUsageService:
 
         by_shape: dict[str, list] = defaultdict(list)
         for source in USAGE_SOURCES:
-            readability = source.readability(readable_types=readable_types, org_id=org_id)
+            readability = source.readability(
+                readable_types=readable_types,
+                org_id=org_id,
+                entity_permissions=entity_permissions,
+            )
             if readability == READABLE_NEVER:
                 continue
             by_shape[source.detail_shape].append((source, readability))

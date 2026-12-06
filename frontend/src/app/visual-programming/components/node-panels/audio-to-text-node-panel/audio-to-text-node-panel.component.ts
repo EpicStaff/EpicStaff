@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { CustomInputComponent, HintMessageComponent, ValidationErrorsComponent } from '@shared/components';
+import { CustomInputComponent, ValidationErrorsComponent } from '@shared/components';
 
 import { AudioToTextNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -9,15 +9,16 @@ import { mapFieldRowChanges } from '../../../utils/diff';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 @Component({
     selector: 'app-audio-to-text-node-panel',
     imports: [
         ReactiveFormsModule,
         CustomInputComponent,
-        HintMessageComponent,
         InputMapComponent,
         ValidationErrorsComponent,
         DiffFieldMarkComponent,
+        NodeFileAccessFieldComponent,
     ],
     template: `
         <div class="panel-container">
@@ -26,9 +27,6 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
                     [formGroup]="form"
                     class="form-container"
                 >
-                    @if (filesReadLock(); as lock) {
-                        <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                    }
                     <!-- Node Name Field -->
                     <div class="node-name-field">
                         <app-diff-field-mark [diffField]="'node_name'">
@@ -63,6 +61,19 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
                             [activeColor]="activeColor"
                             [readonly]="isReadOnly()"
                         ></app-custom-input>
+                    </app-diff-field-mark>
+
+                    <app-diff-field-mark
+                        [diffField]="'storage_access_list'"
+                        [diffGroup]="true"
+                    >
+                        <app-node-file-access-field
+                            formControlName="storage_access_list"
+                            [availableActions]="viewOnly"
+                            [readonly]="isReadOnly()"
+                            [lockedReason]="fileAccessLockedReason()"
+                            [refusal]="fileAccessRefusal()"
+                        />
                     </app-diff-field-mark>
                 </form>
             </div>
@@ -117,6 +128,9 @@ export class AudioToTextNodePanelComponent extends BaseSidePanel<AudioToTextNode
     /** Changes tab of a version preview: what a restore does to each Input List row; `null` anywhere else. */
     protected readonly inputMapRowChanges = computed(() => mapFieldRowChanges(this.panelDiff(), 'input_map'));
 
+    /** The node only reads files: its list offers View alone. */
+    protected readonly viewOnly = ['view'] as const;
+
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
 
     constructor() {
@@ -136,6 +150,7 @@ export class AudioToTextNodePanelComponent extends BaseSidePanel<AudioToTextNode
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             input_map: this.fb.array([]),
             output_variable_path: [this.node().output_variable_path || ''],
+            storage_access_list: [this.node().storageAccessList],
         });
 
         this.initializeInputMap(form);
@@ -151,6 +166,7 @@ export class AudioToTextNodePanelComponent extends BaseSidePanel<AudioToTextNode
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
+            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
         };
     }
 

@@ -165,24 +165,6 @@
         letter-spacing: 0;
     }
 
-    &__chip-x {
-        color: var(--color-text-primary);
-        cursor: pointer;
-        flex-shrink: 0;
-    }
-
-    &__chip-remove {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0;
-        border: none;
-        background: transparent;
-        color: inherit;
-        cursor: pointer;
-        border-radius: 4px;
-    }
-
     &__empty {
         color: var(--color-text-secondary);
         font-size: var(--text-body-size);

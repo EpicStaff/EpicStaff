@@ -15,6 +15,8 @@ from tables.models import (
     Graph,
     KeyValueTable,
     McpTool,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
     PythonCode,
     PythonCodeTool,
     Secret,
@@ -27,7 +29,6 @@ from tables.models.graph_models import (
     AgentNode,
     ClassificationDecisionTableNode,
     ClassificationDecisionTablePrompt,
-    GraphStorageFile,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -229,20 +230,28 @@ def _mcp_tool_auth_secret(organization) -> Reach:
     return Reach(agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer")), [surface]), secret)
 
 
-def _attached_file(organization) -> Reach:
+def _node_listing(graph, storage_file) -> None:
+    """A python node of `graph` whose file access list may view `storage_file`."""
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(access_list=access_list, storage_file=storage_file, can_view="allow")
+    code = PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main")
+    PythonNode.objects.create(graph=graph, python_code=code, storage_access_list=access_list)
+
+
+def _listed_file(organization) -> Reach:
     graph = flow(organization, _unique("Digest"))
     folder_path = f"weather-{next(_numbers)}/"
     readme = StorageFile.objects.create(org=organization, path=f"{folder_path}README.md", name="README.md", parent_path=folder_path)
-    GraphStorageFile.objects.create(graph=graph, storage_file=readme)
+    _node_listing(graph, readme)
     return Reach(graph, readme)
 
 
-def _file_in_attached_folder(organization) -> Reach:
+def _file_in_listed_folder(organization) -> Reach:
     graph = flow(organization, _unique("Digest"))
     folder_path = f"weather-{next(_numbers)}/"
     folder = StorageFile.objects.create(org=organization, path=folder_path, name="weather", item_type="folder")
     readme = StorageFile.objects.create(org=organization, path=f"{folder_path}README.md", name="README.md", parent_path=folder_path)
-    GraphStorageFile.objects.create(graph=graph, storage_file=folder)
+    _node_listing(graph, folder)
     return Reach(graph, readme)
 
 
@@ -305,8 +314,8 @@ REACHES: dict[str, Callable[[object], Reach]] = {
     "python tool": _python_tool,
     "mcp tool": _mcp_tool,
     "mcp tool's auth secret": _mcp_tool_auth_secret,
-    "file attached to the flow": _attached_file,
-    "file inside an attached folder": _file_in_attached_folder,
+    "file a node's file access list names": _listed_file,
+    "file inside a folder a node's file access list names": _file_in_listed_folder,
     "webhook trigger": _webhook_trigger,
     "telegram bot secret": _telegram_bot_secret,
     "decision table default llm config": _decision_table_default_llm_config,

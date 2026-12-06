@@ -5,7 +5,6 @@ import { CustomShortcutEntry, ShortcutParams, ShortcutSettings } from '@shared/m
 import { catchError, concatMap, EMPTY, finalize, fromEvent, Subject } from 'rxjs';
 
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
-import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
 import { EDITOR_ACTIONS, EditorAction, EditorActionId } from '../core/keymap/editor-actions';
@@ -35,6 +34,7 @@ import {
     ShortcutRejected,
     toShortcutSettings,
 } from '../core/keymap/shortcut-resolution';
+import { FlowReadOnlyService } from './flow-readonly.service';
 
 export interface ShortcutTarget {
     readonly action: EditorActionId;
@@ -89,7 +89,7 @@ export class KeymapService {
     private readonly ngZone = inject(NgZone);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dialog = inject(Dialog);
-    private readonly permissions = inject(PermissionsService);
+    private readonly flowReadOnly = inject(FlowReadOnlyService);
 
     private readonly pendingSaves = signal(0);
     private lastRowId = 0;
@@ -136,14 +136,17 @@ export class KeymapService {
     readonly defaultsResetClearCount = computed(() => this.resolved().defaultsResetClearCount);
 
     /**
-     * Actions whose button this user never sees: the shortcuts list and picker leave them out. Their keys and stored
-     * rows stay as they are, and the reset counts include them, since resetting changes the stored value.
+     * Actions whose button this user doesn't see, by the role or on the open flow: the shortcuts list and picker leave
+     * them out, and the page refuses their keys. Their keys and stored rows stay as they are, and the reset counts
+     * include them, since resetting changes the stored value.
      */
     readonly unavailableActionIds = computed<ReadonlySet<EditorActionId>>(
         () =>
             new Set(
                 EDITOR_ACTIONS.filter(
-                    (action: EditorAction) => action.requires !== undefined && !this.permissions.meets(action.requires)
+                    (action: EditorAction) =>
+                        action.requiresOnOpenFlow !== undefined &&
+                        !action.requiresOnOpenFlow.some((flowAction) => this.flowReadOnly.canOnOpenFlow(flowAction))
                 ).map((action) => action.id)
             )
     );

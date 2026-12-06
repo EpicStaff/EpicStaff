@@ -1,4 +1,5 @@
 import { AuthorshipFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 import { CreatePythonCodeRequest, GetPythonCodeRequest, UpdatePythonCodeRequest } from './python-code.model';
 
 export interface ArgsSchema {
@@ -17,6 +18,8 @@ export interface ArgsSchema {
 
 export interface GetPythonCodeToolRequest extends AuthorshipFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     python_code: GetPythonCodeRequest;
     name: string;
     description: string;
@@ -25,6 +28,11 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     built_in: boolean;
     variables?: unknown[];
     use_storage?: boolean;
+    /**
+     * Why the caller may not change what the tool runs (its code, entrypoint, venv and global kwargs), or null when
+     * they may. Sent only by the tool's detail and update responses, never in a list.
+     */
+    code_edit_locked_reason?: string | null;
     is_favorite: boolean;
     labels: number[];
     created_at: string;

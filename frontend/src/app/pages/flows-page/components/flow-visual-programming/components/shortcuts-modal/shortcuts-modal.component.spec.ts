@@ -52,7 +52,6 @@ const FLOW_LABELS = [
     'Open / close chat',
     'Get cURL',
     'Auto arrange',
-    'Add files',
     'Export / Import menu',
     'Extract to Subflow',
     'Flow settings',
@@ -404,11 +403,6 @@ describe('ShortcutsModalComponent', () => {
 
         it.each([
             [
-                'no access to files',
-                { [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Update, ActionCode.Use, ActionCode.Export] },
-                ['Add files'],
-            ],
-            [
                 'no Use on flows',
                 {
                     [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Update, ActionCode.Export],
@@ -449,16 +443,16 @@ describe('ShortcutsModalComponent', () => {
         );
 
         it('shows the rows once the permission arrives while the list is open', () => {
-            loadUser([{ action: 'flow.add-files', keys: 'Alt+KeyJ' }]);
+            loadUser([{ action: 'flow.run', keys: 'Alt+KeyJ' }]);
             grantPermissions({ [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Update, ActionCode.Export] });
             openModal();
-            expect(flowRowLabels()).toEqual(without('Run', 'Stop session', 'Get cURL', 'Add files'));
+            expect(flowRowLabels()).toEqual(without('Run', 'Stop session', 'Get cURL'));
 
             grantPermissions(EVERY_FLOW_PERMISSION);
             render();
 
             expect(flowRowLabels()).toEqual(FLOW_LABELS);
-            expect(customRows()).toEqual([{ label: 'Add files', keys: 'Alt J' }]);
+            expect(customRows()).toEqual([{ label: 'Run', keys: 'Alt J' }]);
         });
 
         it('treats the key of an action the user cannot see as free, and saving takes it from that action', () => {
@@ -468,23 +462,23 @@ describe('ShortcutsModalComponent', () => {
 
             click(buttonNamed('Add shortcut'));
             pickAction('Save');
-            record({ key: 'u', code: 'KeyU', altKey: true });
+            record({ key: 'k', code: 'KeyK', altKey: true });
 
             expect(feedback()).toBe('');
             click(saveButton());
             const patch = nextPatch();
             expect(patch.body).toEqual({
-                custom_shortcuts: { overrides: {}, custom: [{ action: 'editing.save', keys: 'Alt+KeyU' }] },
+                custom_shortcuts: { overrides: {}, custom: [{ action: 'editing.save', keys: 'Alt+KeyK' }] },
             });
             patch.succeed();
 
             grantPermissions(EVERY_FLOW_PERMISSION);
             render();
-            expect(keysOf('Flow actions', 'Add files')).toBe('Not set');
+            expect(keysOf('Flow actions', 'Get cURL')).toBe('Not set');
         });
 
         it('refuses a key a hidden Additional row holds without naming that row', () => {
-            loadUser([{ action: 'flow.add-files', keys: 'Alt+KeyJ' }]);
+            loadUser([{ action: 'flow.run', keys: 'Alt+KeyJ' }]);
             grantPermissions({ [ResourceCode.Flows]: [ActionCode.Read, ActionCode.Update] });
             openModal();
 
@@ -493,7 +487,7 @@ describe('ShortcutsModalComponent', () => {
             record({ key: 'j', code: 'KeyJ', altKey: true });
 
             expect(feedback()).toContain('Alt+J');
-            expect(feedback()).not.toContain('Add files');
+            expect(feedback()).not.toContain('Run');
             expect(saveButton().disabled).toBe(true);
         });
     });

@@ -1,18 +1,26 @@
 from __future__ import annotations
 
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
 from tables.models.realtime_models import RealtimeAgentDefinition
-from tables.services.copy_services.base_copy_service import BaseCopyService
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
+from tables.services.machine_file_access.copying import _FileAccessCopy
 
 from agents.exceptions import AgentWithOwnedSurfacesRequiresSurfacesCreateError
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface
+from agents.services.surface_content_service import (
+    CATALOG_SURFACE_CONTENT,
+    SurfaceContentService,
+)
 from agents.services.surface_service import SurfaceService
 
 # Room kept after a cut base name for a " #N" copy suffix, N up to 9999.
@@ -38,8 +46,8 @@ class AgentDefinitionCopyService(BaseCopyService):
         name: str | None = None,
         org_id: int | None = None,
         user=None,
-    ) -> AgentDefinition:
-        """Create the copy in the agent's own organization and return it.
+    ) -> _CopyResult:
+        """Create the copy in the agent's own organization; return it with what it left out.
 
         Names follow the copy rule: the agent gets `name` (or the source's name)
         and each cloned surface its source's name, numbered " #N" when taken. A
@@ -57,6 +65,8 @@ class AgentDefinitionCopyService(BaseCopyService):
             AgentWithOwnedSurfacesRequiresSurfacesCreateError: The agent owns surfaces
                 and `user` lacks CREATE on surfaces in the agent's org. Raised before
                 anything is written, from the same surface list the copy clones.
+            MachineFileAccessDeniedError: A default surface the copy attaches anew gives
+                a file action `user` does not hold; raised before anything is written.
             IntegrityError: A plain create or rename, which takes no copy-name lock,
                 took a picked name in the meantime; the copy endpoint turns it into
                 a "please retry" 400.
@@ -64,10 +74,23 @@ class AgentDefinitionCopyService(BaseCopyService):
         if org_id is not None and org_id != agent.org_id:
             raise ValueError(f"An agent of org {agent.org_id} cannot be copied into org {org_id}.")
         org_id = agent.org_id
+        # Its default surfaces are attached anew, checked against their rows.
+        lock_org_checked_saves(org_id)
         owned_surfaces = list(Surface.objects.filter(owner_agent=agent).order_by("pk"))
         if owned_surfaces:
             self._assert_may_clone_surfaces(user, org_id)
-        default_rows = list(AgentDefaultSurface.objects.filter(agent_definition=agent))
+            self._assert_may_reference_surface_content(user, org_id, owned_surfaces)
+        default_rows = list(
+            AgentDefaultSurface.objects.filter(agent_definition=agent).select_related("surface")
+        )
+        # The copy gives the new agent the file access of its default surfaces: a surface
+        # it attaches anew (not a clone) gives nothing the copier lacks, and a clone keeps
+        # only the rows the copier holds.
+        file_access = _FileAccessCopy.for_user(user, org_id)
+        owned_ids = {surface.pk for surface in owned_surfaces}
+        file_access.assert_may_attach(
+            row.surface for row in default_rows if row.surface_id not in owned_ids
+        )
 
         # The endpoint validates `name`, but CopyActionMixin passes it on untrimmed.
         requested_name = name.strip() if name else ""
@@ -105,7 +128,11 @@ class AgentDefinitionCopyService(BaseCopyService):
 
         clones_by_source_id = {
             surface.pk: SurfaceService.clone_surface(
-                surface, name=surface_names[surface.pk], owner_agent=new_agent, user=user
+                surface,
+                name=surface_names[surface.pk],
+                owner_agent=new_agent,
+                user=user,
+                file_access=file_access,
             )
             for surface in owned_surfaces
         }
@@ -126,7 +153,7 @@ class AgentDefinitionCopyService(BaseCopyService):
         self._copy_realtime(agent, new_agent)
 
         record_last_edits([new_agent, *clones_by_source_id.values()], user)
-        return new_agent
+        return _CopyResult(new_agent, tuple(file_access.dropped))
 
     def _assert_may_clone_surfaces(self, user, org_id: int) -> None:
         # A row created as part of another needs the permission it would need on
@@ -134,6 +161,17 @@ class AgentDefinitionCopyService(BaseCopyService):
         effective_permissions = self._resolver.resolve(user=user, org_id=org_id)
         if not effective_permissions.can(ResourceType.SURFACES, Permission.CREATE):
             raise AgentWithOwnedSurfacesRequiresSurfacesCreateError()
+
+    @staticmethod
+    def _assert_may_reference_surface_content(user, org_id: int, owned_surfaces) -> None:
+        # A cloned surface references the tools, collections and files its source does,
+        # each anew. A copy without an acting user is internal and checks nothing.
+        if user is None:
+            return
+        EntityReferenceGuard(EntityPermissionResolver.for_user(user, org_id))._assert_may_copy(
+            "agent",
+            SurfaceContentService._entity_references(owned_surfaces, CATALOG_SURFACE_CONTENT),
+        )
 
     @staticmethod
     def _pick_names(

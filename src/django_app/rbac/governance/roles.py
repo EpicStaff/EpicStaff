@@ -14,8 +14,16 @@ from user_audit.recorder import record_user_action
 
 from rbac.access.asserts import assert_within_ceiling
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.editor import (
+    EntityRuleChange,
+    RoleAccessChanges,
+    RoleAccessChangeSummary,
+    RolePermissionEditor,
+)
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.exceptions import (
     BuiltInRoleImmutableError,
+    FormValidationError,
     OrganizationNotFoundError,
     OrgMembershipRequiredError,
     RoleNameConflictError,
@@ -24,13 +32,38 @@ from rbac.exceptions import (
 )
 from rbac.governance.cross_org_base import CrossOrgResourceService
 from rbac.governance.guards import UserManagementGuards
-from rbac.models import Organization, OrganizationUser, Role, RolePermission
+from rbac.governance.role_assignment_checks import assert_role_assignment_allowed
+from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
+
+# The keys of a partial update that change what the role may do.
+_ACCESS_CHANGE_KEYS = frozenset(
+    {
+        "permissions",
+        "auto_grant_new_entities",
+        "entity_permission_changes",
+        "remove_actions_everywhere",
+    }
+)
+
+
+def _built_in_role_needs_org_id() -> FormValidationError:
+    return FormValidationError(
+        [
+            {
+                "field": "org_id",
+                "value": None,
+                "reason": "Required for a built-in role, which belongs to no organization.",
+            }
+        ]
+    )
 
 
 class RoleManagementService(CrossOrgResourceService):
     rbac_resource_type = ResourceType.ROLES
     not_found_exception = RoleNotFoundError
+
+    _access_editor = RolePermissionEditor()
 
     def assert_mutable(self, role: Role) -> None:
         """Future write methods call this before update/delete. Shipped
@@ -56,34 +89,145 @@ class RoleManagementService(CrossOrgResourceService):
 
     # ---- writes ----
 
-    def create_role(self, actor, org_id, name, description, permissions) -> Role:
+    def create_role(
+        self,
+        actor,
+        org_id,
+        name,
+        description,
+        permissions,
+        auto_grant_new_entities=None,
+        entity_permission_changes=(),
+        remove_actions_everywhere=(),
+    ) -> Role:
         """Create an org-scoped custom role. `permissions` is a list of
-        {resource_type, bitmask}. Enforces the ceiling rule and per-org
-        CREATE. Atomic."""
+        {resource_type, bitmask}; `auto_grant_new_entities` and
+        `entity_permission_changes` and `remove_actions_everywhere` are as
+        `RoleValidationService` cleans
+        them. Enforces per-org CREATE; the escalation ceiling is held by the
+        editor, after its validation. Atomic.
+
+        Raises:
+            FormValidationError: The role may not hold the access asked for
+                (see `RolePermissionEditor.apply`); nothing is created.
+            PermissionEscalationError: The access is valid but beyond the
+                actor's own; nothing is created.
+        """
         with transaction.atomic():
-            effective = self._resolver.resolve(user=actor, org_id=org_id)
-            self.assert_can(effective=effective, action=Permission.CREATE)
-            self._assert_within_ceiling(effective=effective, permissions=permissions)
-            self._assert_name_available(org_id=org_id, name=name, exclude_role_id=None)
-            # For non-superadmin callers the resolve() above already proved
-            # membership (hence the org exists). Superadmin skips that check, so
-            # guard here to turn a bad org_id into a 404 instead of an FK
-            # IntegrityError (500).
-            if not Organization.objects.filter(pk=org_id).exists():
-                raise OrganizationNotFoundError()
-            try:
-                role = Role.objects.create(
-                    name=name, description=description, org_id=org_id, is_built_in=False
-                )
-            except IntegrityError as exc:
-                raise RoleNameConflictError() from exc
-            self._write_permission_rows(role=role, permissions=permissions)
-            record_user_action(action=UserAction.CREATED, org_id=org_id, target=role)
+            role, effective = self._insert_custom_role(actor, org_id, name, description)
+            access = self._access_editor.apply(
+                role=role,
+                changes=self._access_changes(
+                    permissions,
+                    auto_grant_new_entities,
+                    entity_permission_changes,
+                    remove_actions_everywhere,
+                ),
+                actor=effective,
+            )
+            record_user_action(
+                action=UserAction.CREATED, org_id=org_id, target=role, details=access.lines
+            )
         return self._build_role_response(role_id=role.id)
 
+    def duplicate_role(self, actor, role_id, org_id, name, description) -> Role:
+        """Create a custom role holding the access of another role.
+
+        The copy gets the source's Default Actions and new-items settings and, in the
+        source's organization, every own rule (see `RolePermissionEditor.copy_access`).
+        Needs ROLES READ on the source and ROLES CREATE in the target organization; the
+        escalation ceiling holds the copy as a whole. Atomic: a refused copy leaves no
+        role and no rule behind and records nothing.
+
+        Args:
+            org_id: The organization the copy goes to; None is the source's. Required
+                for a built-in source, which belongs to none.
+
+        Returns:
+            The new role, prepared for `RoleDuplicateResponseSerializer`:
+            `_entity_permissions_copied` says whether the own rules were copied.
+
+        Raises:
+            RoleNotFoundError: No such role, or one the actor cannot read.
+            FormValidationError: A built-in source without `org_id`.
+            RoleNameConflictError: The name is taken in the target organization.
+            PermissionEscalationError: The copy holds more than the actor does.
+        """
+        with transaction.atomic():
+            readable, _ = self._get_role_with_read_access(actor=actor, role_id=role_id)
+            # Locked like a save locks it: a save running meanwhile cannot give the copy
+            # a mix of its access before and after.
+            source = self._get_locked_role(role_id=readable.pk)
+            target_org_id = org_id if org_id is not None else source.org_id
+            if target_org_id is None:
+                raise _built_in_role_needs_org_id()
+            role, effective = self._insert_custom_role(actor, target_org_id, name, description)
+            copied = self._access_editor.copy_access(source=source, target=role, actor=effective)
+            # Imported here: the plugins app depends on rbac, so a module-level import cycles.
+            from plugins.access.role_permission_service import PluginRolePermissionService
+            from plugins.audit import log_role_plugin_actions
+
+            plugin_changes = PluginRolePermissionService().copy_role_permissions(
+                actor, source, role, effective
+            )
+            record_user_action(
+                action=UserAction.CREATED,
+                org_id=target_org_id,
+                target=role,
+                details=[f'Copied from role "{source.name}"', *copied.lines],
+            )
+        for grant, before, after in plugin_changes:
+            log_role_plugin_actions(
+                actor,
+                role_id=role.pk,
+                org_id=role.org_id,
+                identifier=grant.plugin.identifier,
+                before=before,
+                after=after,
+            )
+        response_role = self._build_role_response(role_id=role.id)
+        response_role._entity_permissions_copied = copied.rules_copied
+        return response_role
+
+    def _insert_custom_role(
+        self, actor, org_id, name, description
+    ) -> tuple[Role, EffectivePermissions]:
+        """Insert a custom role with no access yet, inside the caller's transaction.
+
+        Returns the role and the actor's permissions in its organization.
+
+        Raises:
+            PermissionDenied: The actor may not create roles in the organization.
+            RoleNameConflictError: The name is taken there.
+            OrganizationNotFoundError: No such organization.
+        """
+        effective = self._resolver.resolve(user=actor, org_id=org_id)
+        self.assert_can(effective=effective, action=Permission.CREATE)
+        self._assert_name_available(org_id=org_id, name=name, exclude_role_id=None)
+        # For non-superadmin callers the resolve() above already proved
+        # membership (hence the org exists). Superadmin skips that check, so
+        # guard here to turn a bad org_id into a 404 instead of an FK
+        # IntegrityError (500).
+        if not Organization.objects.filter(pk=org_id).exists():
+            raise OrganizationNotFoundError()
+        try:
+            role = Role.objects.create(
+                name=name, description=description, org_id=org_id, is_built_in=False
+            )
+        except IntegrityError as exc:
+            raise RoleNameConflictError() from exc
+        return role, effective
+
     def update_role(self, actor, role_id, changes) -> Role:
-        """Apply a partial update (subset of name/description/permissions).
-        `permissions`, if present, is a full replacement. Atomic + row-locked.
+        """Apply a partial update (subset of name / description / permissions /
+        auto_grant_new_entities / entity_permission_changes, as
+        `RoleValidationService` cleans them). `permissions`, if present, is the
+        whole of the Default Actions: a resource type it leaves out keeps its row
+        with no actions. Own rules change only where `entity_permission_changes`
+        names an item. Atomic + row-locked: a refused access change
+        (FormValidationError, or PermissionEscalationError for access beyond the
+        actor's own; see `RolePermissionEditor.apply`) leaves the name and
+        description as they were too.
 
         A role the caller cannot see raises RoleNotFoundError (404) from
         `resolve_for_write`, so this endpoint never confirms an id that the
@@ -91,43 +235,69 @@ class RoleManagementService(CrossOrgResourceService):
         403 from `assert_can`. Built-ins short-circuit before either check —
         they are visible to every caller, so their 403 leaks nothing."""
         with transaction.atomic():
-            role = self._get_locked_role(role_id=role_id)
-            self.assert_mutable(role)
-            effective = self.resolve_for_write(actor, role.org_id, action=Permission.UPDATE)
-            self.assert_can(effective=effective, action=Permission.UPDATE)
-            if "permissions" in changes:
-                self._assert_within_ceiling(effective=effective, permissions=changes["permissions"])
-            previous_name, previous_description = role.name, role.description
-            if "name" in changes:
-                self._assert_name_available(
-                    org_id=role.org_id, name=changes["name"], exclude_role_id=role.id
-                )
-                role.name = changes["name"]
-            if "description" in changes:
-                role.description = changes["description"]
-            try:
-                role.save(update_fields=["name", "description", "updated_at"])
-            except IntegrityError as exc:
-                raise RoleNameConflictError() from exc
-            permissions_changed = False
-            if "permissions" in changes:
-                # The validator drops a resource granted nothing, so equal maps grant the same.
-                permissions_changed = dict(
-                    role.permissions_set.values_list("resource_type", "permissions")
-                ) != {entry["resource_type"]: entry["bitmask"] for entry in changes["permissions"]}
-                role.permissions_set.all().delete()
-                self._write_permission_rows(role=role, permissions=changes["permissions"])
-            self._record_update(
-                role,
-                previous_name=previous_name,
-                other_change=permissions_changed or role.description != previous_description,
+            role, previous_name, summary = self._write_update(
+                actor, role_id, changes, dry_run=False
             )
+            self._record_update(role, previous_name=previous_name, summary=summary)
         return self._build_role_response(role_id=role.id)
 
+    def preview_update(self, actor, role_id, changes) -> RoleAccessChangeSummary:
+        """Run `update_role` and roll all of it back: say what the save would change.
+
+        Checks, validates and refuses exactly like `update_role`, with the same
+        errors. Stores nothing and records no user action. The summary also counts
+        the items that would gain or lose each action; items the actor cannot view
+        are only counted.
+
+        Returns:
+            The lines of `RolePermissionEditor.apply`; `changed` is also true for a
+            new name or description alone, which add no line.
+        """
+        with transaction.atomic():
+            role, previous_name, summary = self._write_update(actor, role_id, changes, dry_run=True)
+            transaction.set_rollback(True)
+        mark_request_handled()
+        return RoleAccessChangeSummary(
+            lines=summary.lines, changed=summary.changed or role.name != previous_name
+        )
+
+    def _write_update(
+        self, actor, role_id, changes, *, dry_run: bool
+    ) -> tuple[Role, str, RoleAccessChangeSummary]:
+        """Write a partial update inside the caller's transaction.
+
+        Returns the role, its name before, and what changed apart from the name:
+        the access lines, and whether the access or the description changed.
+        """
+        role = self._get_locked_role(role_id=role_id)
+        self.assert_mutable(role)
+        effective = self.resolve_for_write(actor, role.org_id, action=Permission.UPDATE)
+        self.assert_can(effective=effective, action=Permission.UPDATE)
+        previous_name, previous_description = role.name, role.description
+        if "name" in changes:
+            self._assert_name_available(
+                org_id=role.org_id, name=changes["name"], exclude_role_id=role.id
+            )
+            role.name = changes["name"]
+        if "description" in changes:
+            role.description = changes["description"]
+        try:
+            role.save(update_fields=["name", "description", "updated_at"])
+        except IntegrityError as exc:
+            raise RoleNameConflictError() from exc
+        access = self._apply_access_changes(role, changes, actor=effective, dry_run=dry_run)
+        other_change = access.changed or role.description != previous_description
+        return (
+            role,
+            previous_name,
+            RoleAccessChangeSummary(lines=access.lines, changed=other_change),
+        )
+
     @staticmethod
-    def _record_update(role: Role, *, previous_name: str, other_change: bool) -> None:
+    def _record_update(role: Role, *, previous_name: str, summary: RoleAccessChangeSummary) -> None:
         """Record a rename as renamed with the old name and any other change as updated, both
-        when both changed, and nothing for an update that changed nothing."""
+        when both changed, and nothing for an update that changed nothing. `summary` is what
+        changed apart from the name; the updated record carries its lines, one per change."""
         if role.name != previous_name:
             record_user_action(
                 action=UserAction.RENAMED,
@@ -135,9 +305,14 @@ class RoleManagementService(CrossOrgResourceService):
                 target=role,
                 previous_name=previous_name,
             )
-        if other_change:
-            record_user_action(action=UserAction.UPDATED, org_id=role.org_id, target=role)
-        if role.name == previous_name and not other_change:
+        if summary.changed:
+            record_user_action(
+                action=UserAction.UPDATED,
+                org_id=role.org_id,
+                target=role,
+                details=summary.lines,
+            )
+        if role.name == previous_name and not summary.changed:
             mark_request_handled()
 
     def preview_delete(self, actor, role_id) -> dict:
@@ -145,7 +320,8 @@ class RoleManagementService(CrossOrgResourceService):
         Viewer. No mutation.
 
         Uses the same authorization as `delete_role` — membership in the
-        role's org (404 otherwise, no existence leak) plus the DELETE verb —
+        role's org (404 otherwise, no existence leak), the DELETE verb and,
+        for a role somebody holds, the assignment ceiling on the Viewer role —
         so the preview never disagrees with the real delete. Read-only, so
         the role is fetched without a row lock."""
         role = self._fetch_role_or_404(role_id=role_id)
@@ -153,6 +329,9 @@ class RoleManagementService(CrossOrgResourceService):
         effective = self.resolve_for_write(actor, role.org_id, action=Permission.DELETE)
         self.assert_can(effective=effective, action=Permission.DELETE)
         self._assert_not_own_role(actor=actor, role=role)
+        self._assert_holders_may_land_on(
+            self._landing_role_of_holders(), effective=effective, role=role
+        )
         memberships = OrganizationUser.objects.filter(role_id=role.id).select_related("user")
         affected = [
             {
@@ -171,16 +350,24 @@ class RoleManagementService(CrossOrgResourceService):
     def delete_role(self, actor, role_id) -> int:
         """Reassign every member to the built-in Viewer role, then delete
         the role. Members are never evicted. Returns the reassigned count.
-        Atomic + row-locked."""
+        Atomic + row-locked.
+
+        Moving the holders is an assignment of the Viewer role by the actor,
+        so it is held to the assignment ceiling. A role nobody holds is
+        deleted without it.
+
+        Raises:
+            PermissionEscalationError: The role has holders and the Viewer
+                role gives more than the actor holds; nothing is changed.
+        """
         with transaction.atomic():
-            role = self._get_locked_role(role_id=role_id)
+            role = self._get_locked_role(role_id=role_id, to_delete=True)
             self.assert_mutable(role)
             effective = self.resolve_for_write(actor, role.org_id, action=Permission.DELETE)
             self.assert_can(effective=effective, action=Permission.DELETE)
             self._assert_not_own_role(actor=actor, role=role)
-            viewer_role = Role.objects.get(
-                name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True
-            )
+            viewer_role = self._landing_role_of_holders()
+            self._assert_holders_may_land_on(viewer_role, effective=effective, role=role)
             reassigned = OrganizationUser.objects.filter(role_id=role.id).update(
                 role_id=viewer_role.id
             )
@@ -219,6 +406,59 @@ class RoleManagementService(CrossOrgResourceService):
         )
         self.attach_role_display(roles=[role], scope_org_ids=scope_org_ids)
         return role
+
+    def get_role_for_read_in_org(
+        self, actor, role_id, org_id=None, limit_to_org_ids=None
+    ) -> tuple[Role, int, EffectivePermissions]:
+        """Fetch a role the actor may READ, with the organization its items are read in.
+
+        A custom role is read in its own organization and `org_id` is ignored. A
+        built-in role belongs to none, so it is read in `org_id`, where the actor must
+        hold ROLES READ too. Display data is not attached.
+
+        Args:
+            org_id: The organization to read a built-in role in.
+            limit_to_org_ids: Hide every custom role outside these orgs, as for a
+                request made with an API key.
+
+        Returns:
+            The role (`permissions_set` prefetched), the organization's id and the
+            actor's permissions there.
+
+        Raises:
+            RoleNotFoundError: No such role, or a custom role the actor cannot read.
+            FormValidationError: A built-in role without `org_id`.
+            OrganizationNotFoundError: A built-in role read in an organization that does
+                not exist or where the actor cannot read roles.
+        """
+        role, effective = self._get_role_with_read_access(actor=actor, role_id=role_id)
+        if not role.is_built_in:
+            if limit_to_org_ids is not None and role.org_id not in limit_to_org_ids:
+                raise RoleNotFoundError()
+            # A superadmin's read needed no resolve.
+            if effective is None:
+                effective = self._resolver.resolve(user=actor, org_id=role.org_id)
+            return role, role.org_id, effective
+        if org_id is None:
+            raise _built_in_role_needs_org_id()
+        return role, org_id, self._roles_reader_in(actor, org_id)
+
+    def _roles_reader_in(self, actor, org_id: int) -> EffectivePermissions:
+        """Return the actor's permissions in an organization where they may read roles.
+
+        Raises:
+            OrganizationNotFoundError: The organization does not exist, or the actor
+                cannot read roles there; the two are answered alike.
+        """
+        if not Organization.objects.filter(pk=org_id).exists():
+            raise OrganizationNotFoundError()
+        try:
+            effective = self._resolver.resolve(user=actor, org_id=org_id)
+        except OrgMembershipRequiredError:
+            raise OrganizationNotFoundError() from None
+        if not effective.can(ResourceType.ROLES.value, Permission.READ):
+            raise OrganizationNotFoundError()
+        return effective
 
     def _get_role_with_read_access(self, actor, role_id):
         """Fetch a role the actor may READ; return (role, effective).
@@ -259,8 +499,9 @@ class RoleManagementService(CrossOrgResourceService):
         role = (
             Role.objects.select_related("org").prefetch_related("permissions_set").get(pk=role_id)
         )
-        # Only create/update reach here, and `assert_mutable` rejects a
-        # built-in before either write begins. Only built-in counting consults
+        # Only create, duplicate and update reach here, and each answers with a
+        # custom role: `assert_mutable` rejects a built-in before an update
+        # begins, and a duplicate is always custom. Only built-in counting consults
         # the scope. A custom role is counted in its own org,
         # which is exactly right for a write response even when the caller
         # holds CREATE/UPDATE without READ there.
@@ -446,13 +687,20 @@ class RoleManagementService(CrossOrgResourceService):
 
     # ---- internals ----
 
-    def _get_locked_role(self, role_id) -> Role:
+    def _get_locked_role(self, role_id, *, to_delete: bool = False) -> Role:
+        """Fetch a role with its row locked until the transaction ends.
+
+        A save or a duplicate changes no key of the row, so it takes the lock that
+        leaves foreign-key checks alone (FOR NO KEY UPDATE): an item created meanwhile
+        can still write its rules for the role. Saves, duplicates and deletes of one
+        role still wait for each other. A delete takes the whole row.
+        """
         try:
             pk = int(role_id)
         except (TypeError, ValueError) as exc:
             raise RoleNotFoundError() from exc
         try:
-            return Role.objects.select_for_update().get(pk=pk)
+            return Role.objects.select_for_update(no_key=not to_delete).get(pk=pk)
         except Role.DoesNotExist as exc:
             raise RoleNotFoundError() from exc
 
@@ -478,15 +726,6 @@ class RoleManagementService(CrossOrgResourceService):
                 "You do not have permission to manage roles in this organization."
             )
 
-    def _assert_within_ceiling(self, effective, permissions) -> None:
-        """Ceiling rule for authoring: every requested bit must be within the
-        caller's own effective permissions. Adapts the validator's
-        `[{resource_type, bitmask}]` shape onto the shared assertion, which
-        role assignment uses too. Collapsing the list into a mapping cannot
-        lose an entry -- RoleValidationService rejects a duplicate
-        resource_type. Superadmin bypasses."""
-        assert_within_ceiling(effective, {e["resource_type"]: e["bitmask"] for e in permissions})
-
     @staticmethod
     def _assert_not_own_role(actor, role) -> None:
         """Refuse deleting a role the caller holds. The delete reassigns every
@@ -499,6 +738,30 @@ class RoleManagementService(CrossOrgResourceService):
             raise SelfRoleDeletionError()
 
     @staticmethod
+    def _landing_role_of_holders() -> Role:
+        """Return the built-in Viewer role, which the holders of a deleted role are moved to."""
+        return Role.objects.prefetch_related("permissions_set").get(
+            name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True
+        )
+
+    @staticmethod
+    def _assert_holders_may_land_on(landing_role, *, effective, role) -> None:
+        """Hold the move of a deleted role's holders to the assignment ceiling.
+
+        Moving them is an assignment of `landing_role` by the actor, in the role's
+        organization: the same two checks a membership change runs. A role nobody
+        holds moves nobody and is not checked.
+
+        Raises:
+            PermissionEscalationError: Somebody holds the role and `landing_role`
+                gives more than the actor holds.
+        """
+        if not OrganizationUser.objects.filter(role_id=role.id).exists():
+            return
+        assert_within_ceiling(effective, EffectivePermissions.bits_of(landing_role))
+        assert_role_assignment_allowed(effective=effective, role=landing_role, org_id=role.org_id)
+
+    @staticmethod
     def _assert_name_available(org_id, name, exclude_role_id) -> None:
         clash = Role.objects.filter(org_id=org_id, name__iexact=name)
         if exclude_role_id is not None:
@@ -506,15 +769,50 @@ class RoleManagementService(CrossOrgResourceService):
         if clash.exists():
             raise RoleNameConflictError()
 
+    def _apply_access_changes(
+        self, role, changes, actor, *, dry_run: bool
+    ) -> RoleAccessChangeSummary:
+        """Write the access a partial update names; return what changed."""
+        if not _ACCESS_CHANGE_KEYS & changes.keys():
+            return RoleAccessChangeSummary(lines=[], changed=False)
+        return self._access_editor.apply(
+            role=role,
+            changes=self._access_changes(
+                changes.get("permissions"),
+                changes.get("auto_grant_new_entities"),
+                changes.get("entity_permission_changes"),
+                changes.get("remove_actions_everywhere"),
+            ),
+            actor=actor,
+            dry_run=dry_run,
+        )
+
     @staticmethod
-    def _write_permission_rows(role, permissions) -> None:
-        RolePermission.objects.bulk_create(
-            [
-                RolePermission(
-                    role=role,
-                    resource_type=entry["resource_type"],
-                    permissions=entry["bitmask"],
+    def _access_changes(
+        permissions, auto_grant_new_entities, entity_permission_changes, remove_actions_everywhere
+    ) -> RoleAccessChanges:
+        """Adapt the validator's cleaned shapes onto the editor's input. Collapsing
+        `permissions` into a mapping cannot lose an entry -- RoleValidationService
+        rejects a duplicate resource_type. `permissions=None` leaves the Default
+        Actions untouched."""
+        return RoleAccessChanges(
+            default_actions=(
+                None
+                if permissions is None
+                else {entry["resource_type"]: entry["bitmask"] for entry in permissions}
+            ),
+            auto_grant_new_entities=auto_grant_new_entities or {},
+            entity_rules=[
+                EntityRuleChange(
+                    kind=kind_for(change["entity_kind"]),
+                    entity_id=change["entity_id"],
+                    mask=change["bitmask"],
+                    include_inside=change.get("include_inside", False),
                 )
-                for entry in permissions
-            ]
+                for change in entity_permission_changes or ()
+            ],
+            remove_actions_everywhere={
+                kind_for(removal["entity_kind"]): removal["bitmask"]
+                for removal in remove_actions_everywhere or ()
+            },
         )

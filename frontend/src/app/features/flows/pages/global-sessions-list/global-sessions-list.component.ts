@@ -1,6 +1,7 @@
 import {
     ChangeDetectionStrategy,
     Component,
+    computed,
     DestroyRef,
     effect,
     ElementRef,
@@ -21,7 +22,7 @@ import {
     SelectItem,
     StopButtonComponent,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { catchError, EMPTY, filter, finalize, interval, Subject, switchMap, takeUntil } from 'rxjs';
 import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
@@ -55,6 +56,7 @@ import { sessionExportRequest } from '../../utils/session-export-request.util';
         ActionDropdownButtonComponent,
         SelectComponent,
         HasPermissionDirective,
+        HasEntityActionDirective,
         StopButtonComponent,
         MatTooltip,
     ],
@@ -91,6 +93,10 @@ export class GlobalSessionsListComponent {
     private resizeStartX = 0;
     private resizeStartWidth = 0;
     public previewSession = signal<GraphSessionLight | null>(null);
+    /** The previewed session's flow, for its own actions; an empty item (the role's answer) until the flows load. */
+    protected readonly previewSessionFlow = computed(
+        () => this.availableFlows().find((flow) => flow.id === this.previewSession()?.graph_id) ?? {}
+    );
     public isExporting = signal(false);
     public isDeleting = signal(false);
     private reloadTrigger = signal(0);

@@ -12,7 +12,7 @@ from tests.graph_node_builders import NODE_MODELS, create_node, node_uuids_by_mo
 def test_graph_copy_gives_new_node_uuid(graph, model):
     node = create_node(model, graph)
 
-    copied_graph = GraphCopyService().copy(graph)
+    copied_graph = GraphCopyService().copy(graph).instance
 
     [copied_uuid] = node_uuids_by_model(copied_graph, [model])[model]
     assert copied_uuid != node.uuid

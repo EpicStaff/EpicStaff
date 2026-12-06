@@ -10,7 +10,8 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.services_tests.test_python_code_tool_copy_venv import sandbox  # noqa: F401
 
 LIBRARIES = [{"name": "sqlparse", "specification": "==0.6.0"}]
-TOOLS_ONLY = {ResourceType.TOOLS: Permission.READ | Permission.CREATE}
+# Copying needs Export on the source tool.
+TOOLS_ONLY = {ResourceType.TOOLS: Permission.READ | Permission.CREATE | Permission.EXPORT}
 
 
 def _tool(name: str, *, built_in: bool, libraries=(), org=None) -> PythonCodeTool:

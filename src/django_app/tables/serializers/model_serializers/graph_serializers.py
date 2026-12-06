@@ -1,15 +1,22 @@
+from functools import cached_property
+
 from django.db import transaction
 from django.db.models import Prefetch
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     authorship_prefetches,
 )
 from rbac.authorship.policy import AUTHOR_FIELD
+from rbac.models.enums import Permission
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.graph_models import (
     Graph,
@@ -164,15 +171,78 @@ class GraphLightBaseSerializer(serializers.ModelSerializer):
         ]
 
 
-class GraphLightSerializer(LastEditFieldsSerializerMixin, GraphLightBaseSerializer):
+class GraphLightSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, GraphLightBaseSerializer
+):
     subflows = serializers.SerializerMethodField()
 
     class Meta(GraphLightBaseSerializer.Meta):
         fields = [*GraphLightBaseSerializer.Meta.fields, "created_by", "subflows"]
 
     def get_subflows(self, obj):
-        graphs = Graph.objects.get_transitive_subflows(obj.id)
-        return GraphLightBaseSerializer(graphs, many=True).data
+        request = self.context.get("request")
+        # Without a request this is an internal render, with no caller to hide from.
+        if request is None:
+            graphs = Graph.objects.get_transitive_subflows(obj.id)
+            return GraphLightBaseSerializer(graphs, many=True).data
+        return self._subflows_of_the_rendered_flows.shown_from(obj.id)
+
+    @cached_property
+    def _subflows_of_the_rendered_flows(self) -> "_SubflowsShownToTheCaller":
+        """Read once for every flow this serializer renders: a list's child serves every row."""
+        if isinstance(self.parent, serializers.ListSerializer):
+            rendered = self.parent.instance
+        else:
+            rendered = [self.instance]
+        return _SubflowsShownToTheCaller([flow.pk for flow in rendered], self.context["request"])
+
+
+class _SubflowsShownToTheCaller:
+    """The subflows reachable from some flows through flows the caller may view.
+
+    A subflow the caller cannot view is shown by its name only, like any item a visible
+    one references, and nothing is followed through it: what it uses is its own content.
+    Three queries for all the flows together, however many: the links, the flows with the
+    caller's actions on them, and their tags.
+    """
+
+    def __init__(self, root_ids: list[int], request):
+        links = Graph.objects._transitive_subflow_links(root_ids)
+        self._subflows_of: dict[int, list[int]] = {}
+        for flow_id, subflow_id in links:
+            self._subflows_of.setdefault(flow_id, []).append(subflow_id)
+        self._flows = list(
+            EntityPermissionResolver.for_request(request).with_actions(
+                kind_for("flow"),
+                Graph.objects.filter(
+                    id__in={subflow_id for _, subflow_id in links}
+                ).prefetch_related("tags"),
+            )
+        )
+        self._viewable = {
+            flow.pk: bool(getattr(flow, _MASK_ANNOTATION) & Permission.READ) for flow in self._flows
+        }
+
+    def shown_from(self, root_id: int) -> list[dict]:
+        """The subflows reachable from the flow `root_id`, in the order the flows were read."""
+        reached, frontier = set(), [root_id]
+        while frontier:
+            next_frontier = []
+            for flow_id in frontier:
+                for subflow_id in self._subflows_of.get(flow_id, ()):
+                    if subflow_id in reached or subflow_id not in self._viewable:
+                        continue
+                    reached.add(subflow_id)
+                    if self._viewable[subflow_id]:
+                        next_frontier.append(subflow_id)
+            frontier = next_frontier
+        return [
+            GraphLightBaseSerializer(flow).data
+            if self._viewable[flow.pk]
+            else _shown_reference(flow.pk, flow.name, viewable=False)
+            for flow in self._flows
+            if flow.pk in reached
+        ]
 
 
 class GraphLastEditStateSerializer(serializers.ModelSerializer):
@@ -200,7 +270,10 @@ class GraphLastEditStateSerializer(serializers.ModelSerializer):
 
 
 class GraphSerializer(
-    AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+    EntityActionsAllowedSerializerMixin,
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    serializers.ModelSerializer,
 ):
     last_edit_state_serializer_class = GraphLastEditStateSerializer
 

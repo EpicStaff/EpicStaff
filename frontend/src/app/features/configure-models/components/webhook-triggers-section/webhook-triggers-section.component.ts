@@ -26,11 +26,9 @@ import {
     LoadingSpinnerComponent,
     WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookLegacyUrlComponent,
-    WebhookLegacyUrlStopCheck,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
     WebhookTriggerEnabledSwitchComponent,
-    WebhookTriggerSwitchCheck,
 } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import {
@@ -40,26 +38,13 @@ import {
     WebhookTriggerModel,
     webhookTriggerName,
 } from '@shared/models';
-import {
-    WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE,
-    WebhookTriggerEditDecision,
-    WebhookTriggerEditPermissionService,
-    WebhookTriggerService,
-} from '@shared/services';
+import { WebhookTriggerService } from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
-import { finalize, map } from 'rxjs';
 
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
-
-/** Why a pressed "Stop old URL" goes no further, as the read-only Edit dialog explains it for an edit. */
-const STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE =
-    "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows.";
-
-/** A decision on a card action the backend refuses as it refuses an edit: "Stop old URL" or the switch. */
-type CardActionDecision = { allowed: true } | { allowed: false; reason: string | null };
 
 /** The card's note on who may send, or null when anyone may (the default, not worth a badge). */
 function sendersBadge(trigger: WebhookTriggerModel): string | null {
@@ -97,7 +82,6 @@ export class WebhookTriggersSectionComponent implements OnInit {
     private confirmationDialogService = inject(ConfirmationDialogService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
     private toastService = inject(ToastService);
-    private readonly editPermission = inject(WebhookTriggerEditPermissionService);
     private destroyRef = inject(DestroyRef);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly injector = inject(Injector);
@@ -109,8 +93,6 @@ export class WebhookTriggersSectionComponent implements OnInit {
 
     status = signal<LoadingState>(LoadingState.IDLE);
     triggers = signal<WebhookTriggerModel[]>([]);
-    /** Set while a pressed Edit checks whether the trigger may be edited, so repeated presses start no second check. */
-    protected readonly isEditCheckPending = signal(false);
 
     displayedTriggers = computed(() =>
         this.triggers().map((t) => {
@@ -125,27 +107,13 @@ export class WebhookTriggersSectionComponent implements OnInit {
         })
     );
     /**
-     * Shows "Stop old URL" to a user who may update webhook triggers, as the Edit button is shown. Like Edit, the
-     * press then checks the flows using the trigger (`legacyUrlStopCheck`): the backend also wants Flows:Use for them.
+     * Shows "Stop old URL" and the Online / Offline switch to a user who may update webhook triggers, as the Edit
+     * button is shown. Like an edit, the backend also wants Run on every flow using the trigger, and names the flows
+     * it refused (a 403 the app-wide 403 handling shows).
      */
     protected readonly canUpdateTriggers = computed(() =>
         this.permissions.can(ResourceCode.Webhooks, ActionCode.Update)
     );
-    /**
-     * The decision a pressed Edit gets, applied to "Stop old URL": where Edit opens read-only, the stop is refused
-     * with the reason instead of asking for a confirmation that the backend would answer with a 403.
-     */
-    protected readonly legacyUrlStopCheck: WebhookLegacyUrlStopCheck = (triggerId) =>
-        this.editPermission
-            .decideEdit(triggerId)
-            .pipe(map((decision) => this.toCardActionDecision(decision, STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE)));
-    /** The same check for the Online / Offline switch, which the backend refuses as it refuses an edit. */
-    protected readonly enabledSwitchCheck: WebhookTriggerSwitchCheck = (triggerId) =>
-        this.editPermission
-            .decideEdit(triggerId)
-            .pipe(
-                map((decision) => this.toCardActionDecision(decision, WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE))
-            );
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
@@ -200,32 +168,20 @@ export class WebhookTriggersSectionComponent implements OnInit {
         this.openDialog(null);
     }
 
+    /**
+     * Opens the trigger for editing. Run on the flows using it is judged by the backend on save, which refuses with
+     * the flows named (403 `trigger_nodes_require_use_permission`).
+     */
     onEdit(trigger: WebhookTriggerModel): void {
-        if (this.isEditCheckPending()) return;
-        if (trigger.id == null) {
-            this.openDialog(trigger);
-            return;
-        }
-        this.isEditCheckPending.set(true);
-        this.editPermission
-            .decideEdit(trigger.id)
-            .pipe(
-                finalize(() => this.isEditCheckPending.set(false)),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((decision) => {
-                if (decision === 'edit') this.openDialog(trigger);
-                else if (decision === 'view') this.openDialog(trigger, true);
-                else if (decision === 'gone') this.refresh();
-            });
+        this.openDialog(trigger);
     }
 
-    private openDialog(trigger: WebhookTriggerModel | null, readonly = false): void {
+    private openDialog(trigger: WebhookTriggerModel | null): void {
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
                 disableClose: true,
                 ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
-                data: { trigger, readonly },
+                data: { trigger },
             })
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((saved) => {
@@ -263,20 +219,6 @@ export class WebhookTriggersSectionComponent implements OnInit {
      */
     protected onTriggerChanged(updated: WebhookTriggerModel): void {
         this.triggers.update((list) => list.map((trigger) => (trigger.id === updated.id ? updated : trigger)));
-    }
-
-    private toCardActionDecision(decision: WebhookTriggerEditDecision, refusedReason: string): CardActionDecision {
-        switch (decision) {
-            case 'edit':
-                return { allowed: true };
-            case 'view':
-                return { allowed: false, reason: refusedReason };
-            case 'gone':
-                this.refresh();
-                return { allowed: false, reason: null };
-            case 'explained':
-                return { allowed: false, reason: null };
-        }
     }
 
     onDelete(trigger: WebhookTriggerModel): void {

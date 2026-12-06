@@ -111,6 +111,7 @@
                         </thead>
                         <tbody>
                             @for (row of rows(); track row.event.id) {
+                                @let isExpanded = expandedActionIds().has(row.event.id);
                                 <tr>
                                     <td>{{ row.event.number }}</td>
                                     <td class="audit-table__date">
@@ -126,9 +127,28 @@
                                         }
                                     </td>
                                     <td>
-                                        <span [class]="'audit-action audit-action--' + row.actionTone">{{
-                                            row.actionLabel
-                                        }}</span>
+                                        <span class="audit-action-cell">
+                                            <span [class]="'audit-action audit-action--' + row.actionTone">{{
+                                                row.actionLabel
+                                            }}</span>
+                                            @if (row.details.length) {
+                                                <button
+                                                    type="button"
+                                                    class="audit-details-toggle"
+                                                    [attr.aria-expanded]="isExpanded"
+                                                    [attr.aria-controls]="isExpanded ? row.detailsId : null"
+                                                    [attr.aria-label]="isExpanded ? 'Hide details' : 'Show details'"
+                                                    (click)="toggleDetails(row.event.id)"
+                                                >
+                                                    <app-svg-icon
+                                                        class="audit-details-toggle__chevron"
+                                                        [class.audit-details-toggle__chevron--expanded]="isExpanded"
+                                                        icon="chevron-down-filled"
+                                                        size="8px"
+                                                    />
+                                                </button>
+                                            }
+                                        </span>
                                     </td>
                                     <td>{{ row.targetType }}</td>
                                     <td>
@@ -188,6 +208,20 @@
                                     </td>
                                     <td>{{ row.event.parent_id }}</td>
                                 </tr>
+                                @if (isExpanded) {
+                                    <tr class="audit-details-row">
+                                        <td
+                                            [attr.colspan]="columns.length"
+                                            [id]="row.detailsId"
+                                        >
+                                            <ul class="audit-details">
+                                                @for (line of row.details; track $index) {
+                                                    <li>{{ line }}</li>
+                                                }
+                                            </ul>
+                                        </td>
+                                    </tr>
+                                }
                             }
                         </tbody>
                     </table>

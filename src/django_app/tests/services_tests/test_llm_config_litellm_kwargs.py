@@ -373,7 +373,7 @@ def test_aws_iam_credentials_reach_the_litellm_call(default_org, provider, model
         "aws_session_token": "epicstaff_secret(AWS_TOKEN)",
         "aws_region_name": "eu-west-1",
     }
-    ConfigValidationService().validate(ModelKind.LLM, provider, model, {}, connection, default_org.id)
+    ConfigValidationService().validate(ModelKind.LLM, provider, model, {}, connection, default_org.id, actor=None)
     config = _config(default_org, provider, model, connection=connection)
 
     payload = ConverterService().convert_llm_config_data(config)
@@ -392,7 +392,7 @@ def test_aws_iam_credentials_reach_the_litellm_call(default_org, provider, model
 def test_an_aws_credential_field_takes_only_a_secret_marker(default_org, field):
     with pytest.raises(ConfigValidationError) as refusal:
         ConfigValidationService().validate(
-            ModelKind.LLM, "bedrock", "anthropic.claude-v2", {}, {field: "plain-value"}, default_org.id
+            ModelKind.LLM, "bedrock", "anthropic.claude-v2", {}, {field: "plain-value"}, default_org.id, actor=None
         )
 
     assert list(refusal.value.detail["connection"]) == [field]

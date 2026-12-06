@@ -1,5 +1,4 @@
 import datetime
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from asgiref.sync import sync_to_async
@@ -11,6 +10,7 @@ from src.shared.models import UserAction
 from tables.exceptions import StorageQuotaExceeded, UploadTooLarge
 from tables.models import StorageFile
 from tables.services.storage_service import get_storage_backend
+from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -22,7 +22,11 @@ from tables.services.storage_service.upload.guards import (
     storage_errors_as_unavailable,
     within_time_limits,
 )
-from tables.services.storage_service.upload.target import check_target, target_path
+from tables.services.storage_service.upload.target import (
+    authorize_overwrite,
+    check_target,
+    target_path,
+)
 from tables.validators.file_upload_validator import FileValidator
 from utils.logger import logger
 
@@ -36,12 +40,12 @@ async def upload_file(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    authorize_overwrite: Callable[[], None] | None = None,
+    access: StorageAccess,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
     """Stream a plain file from the request body into object storage and record it.
-    `authorize_overwrite()` may raise to refuse replacing a file; None replaces silently.
+    `access` decides what the caller may do at the target (`check_target`).
     `user` authors the new rows and last edits the file; a replaced file keeps its author.
     Only a `bin_purge` grant lets a file that doesn't fit purge the org's storage bin."""
     backend = backend or get_storage_backend(organization_prefix="")
@@ -50,7 +54,7 @@ async def upload_file(
     # Early rejects before waiting for a slot; save_stream enforces them for real.
     if declared_size is not None and max_size is not None and declared_size > max_size:
         raise UploadTooLarge()
-    await sync_to_async(check_target)(org_id, target, authorize_overwrite)
+    target = await sync_to_async(check_target)(org_id, target, access)
     # No connection may be held through the wait for a slot.
     await sync_to_async(close_old_connections)()
     async with get_upload_admission().admit(org_id):
@@ -61,7 +65,7 @@ async def upload_file(
                 within_time_limits(chunks),
                 declared_size,
                 backend,
-                authorize_overwrite,
+                access,
                 user=user,
                 bin_purge=bin_purge,
             )
@@ -73,7 +77,7 @@ async def save_stream(
     chunks,
     declared_size: int | None,
     backend,
-    authorize_overwrite: Callable[[], None] | None,
+    access: StorageAccess,
     *,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
@@ -107,7 +111,7 @@ async def save_stream(
     async def write_row(size: int) -> None:
         nonlocal written_size, replaced_row, purged
         replaced_row, purged = await sync_to_async(_write_file_row)(
-            org_id, target, size, authorize_overwrite, user, recycle_bin, bin_purge
+            org_id, target, size, access, user, recycle_bin, bin_purge
         )
         written_size = size
 
@@ -149,7 +153,7 @@ def _write_file_row(
     org_id: int,
     target: str,
     size: int,
-    authorize_overwrite: Callable[[], None] | None,
+    access: StorageAccess,
     user: object | None,
     recycle_bin: StorageRecycleBinService,
     bin_purge: BinPurgeGrant | None,
@@ -163,8 +167,10 @@ def _write_file_row(
             .prefetch_related("last_edits")
             .first()
         )
-        if replaced_row is not None and authorize_overwrite is not None:
-            authorize_overwrite()
+        # A file may have taken the target since `check_target`; the object is on its
+        # way there already, so one the caller may not replace refuses the upload.
+        if replaced_row is not None:
+            authorize_overwrite(access, target)
         purged = record_files_within_quota(
             org_id, [(target, size)], recycle_bin=recycle_bin, bin_purge=bin_purge, user=user
         )

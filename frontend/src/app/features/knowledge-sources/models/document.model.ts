@@ -20,7 +20,8 @@ export interface ImportFromStorageRequest {
     storage_file_ids: number[];
 }
 
-export type StorageImportSkipReason = 'unsupported_type' | 'too_large' | 'duplicate';
+/** `export_not_allowed`: a file a selected folder holds that the user may not export (the rest is imported). */
+export type StorageImportSkipReason = 'unsupported_type' | 'too_large' | 'duplicate' | 'export_not_allowed';
 
 export interface StorageImportSkippedFile {
     storage_file_id: number;
@@ -69,7 +70,8 @@ export interface CollectionDocument {
 export type DocumentContentScope = 'this_collection' | 'all_collections';
 
 export interface SharedCollection {
-    collection_id: number;
+    /** Null for a collection the user cannot see: it is named, never linked. */
+    collection_id: number | null;
     collection_name: string;
 }
 

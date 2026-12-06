@@ -4,10 +4,13 @@
 
 import pytest
 
-from agents.models import InlineSurface, Surface
+from agents.models import AgentDefinition, InlineSurface, Surface
 from agents.models.surface_models import AgentInlineSurface
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -91,8 +94,48 @@ class TestToolUpdateBreaksConnections:
                 "missing_settings": ["token"],
             },
         ]
+        assert response.json()["hidden_count"] == 0
         tool.refresh_from_db()
         assert [variable["name"] for variable in tool.variables] == ["db_uri"]
+
+    def test_connections_in_places_the_caller_cannot_view_are_only_counted(
+        self, django_user_model, acme, tool
+    ):
+        role = make_role(
+            acme,
+            "Tool keeper",
+            **{
+                ResourceType.TOOLS.value: int(Permission.READ | Permission.UPDATE),
+                ResourceType.FLOWS.value: int(Permission.READ),
+                ResourceType.AGENTS.value: int(Permission.READ),
+            },
+        )
+        user = django_user_model.objects.create_user(
+            email="tool-keeper@example.com", password="StrongPass123!"
+        )
+        OrganizationUser.objects.create(user=user, org=acme, role=role)
+        for place, hidden in (("Refund", False), ("Payroll", True)):
+            agent = AgentDefinition.objects.create(org=acme, name=f"{place} agent")
+            flow = Graph.objects.create(org=acme, name=f"{place} flow")
+            if hidden:
+                give_rule(role, agent, 0)
+                give_rule(role, flow, 0)
+            owned = Surface.objects.create(org=acme, name=f"{place} surface", owner_agent=agent)
+            owned.python_tools.create(python_tool=tool, mode="allow", settings={})
+            node = TaskNode.objects.create(graph=flow, node_name=f"{place} task")
+            InlineSurface.objects.create(task_node=node).python_tools.create(
+                python_tool=tool, mode="allow", settings={}
+            )
+
+        response = _patch(client_of(user, acme), tool, [_variable("db_uri"), _variable("token")])
+
+        assert response.status_code == 409, response.json()
+        assert [
+            (entry["surface"], entry["flow"], entry["node"])
+            for entry in response.json()["broken_connections"]
+        ] == [("Refund surface", None, None), (None, "Refund flow", "Refund task")]
+        assert response.json()["hidden_count"] == 2
+        assert "Payroll" not in response.content.decode()
 
     def test_confirming_saves_the_update(self, client, tool, connections):
         response = _patch(client, tool, [_variable("db_uri"), _variable("token")], confirm=True)

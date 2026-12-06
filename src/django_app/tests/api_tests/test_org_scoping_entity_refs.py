@@ -96,7 +96,9 @@ def test_agent_node_graph_repoint_cross_org_rejected(client_a, org_a, org_b):
         f"/api/agentnodes/{node.id}/", {"graph": graph_b.id}, format="json"
     )
     assert resp.status_code == 400
-    assert "graph" in str(resp.data)
+    assert resp.data["message"] == "graph: graph cannot be changed"
+    node.refresh_from_db()
+    assert node.graph_id == graph_a.id
 
 
 # ---- C: edge start/end node refs (same-graph) ----

@@ -158,7 +158,14 @@ SECRET_VALUE_PUT = {
         ),
         403: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
-            description="The caller lacks `secrets:update`.",
+            description=(
+                "The caller lacks Edit on the secret (`entity_permission_denied`), or "
+                "trigger nodes authenticate with it and the caller lacks Run on one of "
+                "their flows (`trigger_nodes_require_use_permission`): a new value "
+                "re-keys those triggers, so it needs Run on every such flow. "
+                "`denied_entities` names the flows the caller can view, "
+                "`hidden_denied_count` counts the others; the value is unchanged."
+            ),
         ),
         404: OpenApiResponse(
             response=OpenApiTypes.OBJECT,

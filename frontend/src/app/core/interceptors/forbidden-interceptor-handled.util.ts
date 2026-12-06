@@ -1,5 +1,7 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 
+import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
+import { isOrgSaveInProgress } from './save-in-progress.interceptor';
 import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 /**
@@ -15,15 +17,9 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     // A flow save with a Key-Value node whose mode needs a key_value_tables permission the role lacks
     // (read: R, write: C and U, delete: D); the save's own error handling shows it.
     'key_value_mode_denied',
-    // An upload over an existing file without FILES:UPDATE; the upload's own error handling shows it.
-    'overwrite_not_permitted',
     // A copy, import, partial import or version restore / new flow from a version of a flow with trigger nodes,
-    // without Flows:Use; UsePermissionRefusalService shows it.
+    // without Run on flows; UsePermissionRefusalService shows it.
     'flow_with_trigger_nodes_requires_use_permission',
-    // An edit of a flow node (single save or flow bulk save) or of a virtualenv its code runs in, needing a files
-    // permission the user lacks; the flow save handler or the venv dialog shows the message, and the session is
-    // deliberately not refreshed, since the user's role did not change.
-    'storage_grant_denied',
     // A copy, version restore or new flow from a version holding code that reads secrets, without Secrets:Use;
     // UsePermissionRefusalService shows it (tool copy shows it in its own error banner or toast).
     'code_with_secrets_requires_secrets_use_permission',
@@ -38,16 +34,19 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
 /**
  * True when forbiddenInterceptor has already told the user about this error (an error toast with the
  * server's message, then a permission refresh). The caller's own error handling must then stay quiet,
- * or the user sees the same 403 twice. Pass the request's context when it was sent with one.
+ * or the user sees the same 403 twice. Also true for the "save in progress" 409, which saveInProgressInterceptor
+ * shows. Pass the request's context when it was sent with one.
  */
 export function wasHandledByForbiddenInterceptor(
     error: unknown,
     requestContext: HttpContext = new HttpContext()
 ): boolean {
+    if (isOrgSaveInProgress(error)) return true;
     return (
         error instanceof HttpErrorResponse &&
         error.status === 403 &&
         !requestContext.get(SKIP_FORBIDDEN_RELOAD) &&
+        !requestContext.get(INLINE_FORBIDDEN_CODES).has(error.error?.code) &&
         !BUSINESS_RULE_FORBIDDEN_CODES.has(error.error?.code)
     );
 }

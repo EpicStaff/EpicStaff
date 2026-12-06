@@ -157,23 +157,6 @@
         background-color: var(--color-divider-subtle);
     }
 
-    &__add-to-flow {
-        flex: 0 1 auto;
-        display: block;
-        width: 124px;
-        min-width: 36px;
-        margin-left: auto;
-
-        ::ng-deep .btn.btn--icon-left-small {
-            padding-left: 1.9rem;
-        }
-
-        ::ng-deep .btn .btn-content {
-            font-size: 0.85rem;
-            line-height: 1;
-        }
-    }
-
     &__toggle-btn {
         display: flex;
         align-items: center;

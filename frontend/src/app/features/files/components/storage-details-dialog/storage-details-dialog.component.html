@@ -73,24 +73,12 @@
             <div class="storage-details-dialog__section-title">USED IN FLOWS</div>
             @if (usedInFlows.length) {
                 <div class="storage-details-dialog__chips">
-                    @for (flow of usedInFlows; track flow.id) {
+                    @for (flow of usedInFlows; track $index) {
                         <span class="storage-details-dialog__chip">
                             {{ flow.name }}
-                            <button
-                                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
-                                #removeButton
-                                class="storage-details-dialog__chip-remove"
-                                type="button"
-                                [attr.aria-label]="'Remove from flow ' + flow.name"
-                                matTooltip="Remove from flow"
-                                (click)="onRemoveFromFlow(flow)"
-                            >
-                                <app-svg-icon
-                                    icon="x"
-                                    size="20px"
-                                    class="storage-details-dialog__chip-x"
-                                ></app-svg-icon>
-                            </button>
+                            @if (flow.id === null) {
+                                <app-hidden-item-lock kind="flow" />
+                            }
                         </span>
                     }
                 </div>
@@ -98,5 +86,15 @@
                 <div class="storage-details-dialog__empty">Not used in flows</div>
             }
         </div>
+
+        @if (canViewAccess()) {
+            <div class="storage-details-dialog__section">
+                <div class="storage-details-dialog__section-title">WHO HAS ACCESS</div>
+                <app-entity-access-panel
+                    entityKind="file"
+                    [path]="data.path"
+                />
+            </div>
+        }
     </div>
 </div>

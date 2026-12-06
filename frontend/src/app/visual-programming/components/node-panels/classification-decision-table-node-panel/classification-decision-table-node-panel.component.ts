@@ -38,7 +38,7 @@ import {
     SelectComponent,
     SelectItem,
 } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import {
     ExecutionTimeoutLimitsStorageService,
@@ -66,9 +66,14 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
-import { getNodeStorageGrants, storageGrantLockOf } from '../../../core/helpers/storage-grants.util';
 import { CdtSection, reconcileCdtSections } from '../../../core/models/cdt-section.model';
 import {
     ClassificationDecisionTableData,
@@ -110,8 +115,8 @@ import {
 } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { routeTargetFormat } from '../shared/diff/route-target-format';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     CDT_HEADER_COLLAPSE_AT,
     CDT_HEADER_COLLAPSE_MIN_SCROLLABLE,
@@ -154,7 +159,6 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         NodeSecretsFieldComponent,
         ColumnResizeDividerComponent,
         JsonEditorComponent,
-        HasPermissionDirective,
         IfFlowEditableDirective,
         ExecutionTimeoutFieldComponent,
         HintMessageComponent,
@@ -163,7 +167,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        StorageGrantsFieldComponent,
+        NodeFileAccessFieldComponent,
         NodeSaveErrorsComponent,
     ],
     templateUrl: './classification-decision-table-node-panel.component.html',
@@ -334,12 +338,6 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     public readonly canEditSecrets = computed(
         () => !this.isReadOnly() && this.permissionsService.canEditSecrets(ResourceCode.Flows)
     );
-    /** Why the pre-computation code and what steers it may not be edited (see `storageGrantLock`), else `null`. */
-    protected readonly preStorageGrantLock = computed(() => this.slotLock('pre'));
-    /** Why the post-computation code and what steers it may not be edited (see `storageGrantLock`), else `null`. */
-    protected readonly postStorageGrantLock = computed(() => this.slotLock('post'));
-    protected readonly isPreReadOnly = computed(() => this.isReadOnly() || this.preStorageGrantLock() !== null);
-    protected readonly isPostReadOnly = computed(() => this.isReadOnly() || this.postStorageGrantLock() !== null);
     public readonly preSecretsTooltip = computed(() =>
         this.canEditSecrets()
             ? `Secrets this pre-computation code can access at runtime — create and manage secrets under Settings → Secrets. Press ${codeSuggestionKeyLabel(this.isMac)} in the code editor to insert get_secret('name').`
@@ -369,18 +367,33 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     );
     public readonly preSelectedSecretIds = signal<number[]>([]);
     public readonly postSelectedSecretIds = signal<number[]>([]);
-    public readonly preSecretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.preSelectedSecretIds())
-            : ((this.node().data as { table?: ClassificationDecisionTableData })?.table?.pre_computation
-                  ?.secret_names ?? [])
+    /** The secrets each computation reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly preHiddenSecretNames = computed(() =>
+        hiddenSecretNames(this.node().data.table?.pre_computation)
     );
-    public readonly postSecretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.postSelectedSecretIds())
-            : ((this.node().data as { table?: ClassificationDecisionTableData })?.table?.post_computation
-                  ?.secret_names ?? [])
+    protected readonly postHiddenSecretNames = computed(() =>
+        hiddenSecretNames(this.node().data.table?.post_computation)
     );
+    protected readonly preVisibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.preSelectedSecretIds(),
+            this.node().data.table?.pre_computation,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
+    );
+    protected readonly postVisibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.postSelectedSecretIds(),
+            this.node().data.table?.post_computation,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
+    );
+    /** Every secret each computation reads, hidden ones last, in the order of its saved `secret_ids`. */
+    public readonly preSecretNames = computed(() => [...this.preVisibleSecretNames(), ...this.preHiddenSecretNames()]);
+    public readonly postSecretNames = computed(() => [
+        ...this.postVisibleSecretNames(),
+        ...this.postHiddenSecretNames(),
+    ]);
     private readonly codeChange$ = new Subject<void>();
     private sidePanelService = inject(SidePanelService);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
@@ -603,8 +616,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
         this.preCode = preComp.code || '';
         this.postCode = postComp.code || '';
-        this.preSelectedSecretIds.set(preComp.secret_ids ?? []);
-        this.postSelectedSecretIds.set(postComp.secret_ids ?? []);
+        this.preSelectedSecretIds.set(visibleSecretIds(preComp.secret_ids));
+        this.postSelectedSecretIds.set(visibleSecretIds(postComp.secret_ids));
 
         const executionTimeoutLimits = this.executionTimeoutLimits.limits();
         this.preExecutionTimeout = new ExecutionTimeoutFormField(preComp.execution_timeout, executionTimeoutLimits);
@@ -623,8 +636,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             fallback_llm_config: [tableData.fallback_llm_config ?? null],
             pre_execution_timeout: this.preExecutionTimeout.control,
             post_execution_timeout: this.postExecutionTimeout.control,
-            pre_storage_grants: [node.preStorageGrants],
-            post_storage_grants: [node.postStorageGrants],
+            pre_storage_access_list: [node.preStorageAccessList],
+            post_storage_access_list: [node.postStorageAccessList],
         });
 
         this.initializeInputMapArray(form, 'pre_input_map', preComp.input_map || {});
@@ -702,7 +715,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 code: this.preCode,
                 input_map: preInputMap,
                 output_variable_path: this.form.value.pre_output_variable_path || undefined,
-                secret_ids: this.preSelectedSecretIds(),
+                secret_ids: withHiddenSecretIds(
+                    this.preSelectedSecretIds(),
+                    currentNode.data.table?.pre_computation?.secret_ids
+                ),
                 secret_names: this.preSecretNames(),
                 execution_timeout: this.preExecutionTimeout.value,
             },
@@ -711,7 +727,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 code: this.postCode,
                 input_map: postInputMap,
                 output_variable_path: this.form.value.post_output_variable_path || undefined,
-                secret_ids: this.postSelectedSecretIds(),
+                secret_ids: withHiddenSecretIds(
+                    this.postSelectedSecretIds(),
+                    currentNode.data.table?.post_computation?.secret_ids
+                ),
                 secret_names: this.postSecretNames(),
                 execution_timeout: this.postExecutionTimeout.value,
             },
@@ -743,8 +762,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             // before `node()` has caught up with the move, so its copy would put the
             // explanations back under the keys they were just moved from.
             explanations: this.canvasNode()?.explanations ?? currentNode.explanations,
-            preStorageGrants: this.form.get('pre_storage_grants')?.value ?? undefined,
-            postStorageGrants: this.form.get('post_storage_grants')?.value ?? undefined,
+            preStorageAccessList: this.form.get('pre_storage_access_list')?.value ?? undefined,
+            postStorageAccessList: this.form.get('post_storage_access_list')?.value ?? undefined,
             node_name: this.form.value.node_name,
             size: updatedSize,
             ports: updatedPorts,
@@ -753,16 +772,6 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 table: tableData,
             },
         };
-    }
-
-    private slotLock(slot: 'pre' | 'post'): string | null {
-        const savedNode = this.savedFlowStateService.savedNode(this.node().id);
-        return storageGrantLockOf(
-            savedNode ? getNodeStorageGrants(savedNode, slot) : undefined,
-            (resource, action) => this.permissionsService.can(resource, action),
-            () => this.permissionsService.isActivePermissionsLoaded(),
-            getNodeStorageGrants(this.node(), slot)
-        );
     }
 
     public setActiveTab(tab: TabType): void {
@@ -1136,7 +1145,9 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     // ── Export ──
 
     /** A version preview has no saved state of its own, and exporting would serve the live node, not the version. */
-    protected readonly showsExport = !this.flowReadOnly.isPreview;
+    protected readonly showsExport = computed(
+        () => !this.flowReadOnly.isPreview && this.flowReadOnly.canOnOpenFlow(ActionCode.Export)
+    );
 
     readonly exportFormatItems: ActionDropdownItem[] = [
         { label: 'JSON', value: 'json' },
@@ -1364,7 +1375,5 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         };
     }
 
-    protected readonly ResourceCode = ResourceCode;
-    protected readonly ActionCode = ActionCode;
     protected readonly readonly = readonly;
 }

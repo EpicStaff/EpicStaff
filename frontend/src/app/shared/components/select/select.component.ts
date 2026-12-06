@@ -26,6 +26,7 @@ import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
@@ -80,6 +81,12 @@ interface SelectItemGroup {
 
 export type SelectVariant = 'default' | 'boxed';
 
+/** A saved item the user can't see, by name; `kind` names it in the lock's tooltip ("this secret"). */
+export interface HiddenSelectValue {
+    name: string;
+    kind: string;
+}
+
 let nextSelectId = 0;
 
 @Component({
@@ -91,6 +98,7 @@ let nextSelectId = 0;
         CdkTrapFocus,
         TooltipComponent,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
     ],
@@ -164,6 +172,12 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     readonly = input<boolean>(false);
     /** Text shown in readonly mode when no value is selected. */
     readonlyEmptyPlaceholder = input<string>('—');
+    /**
+     * The saved item the user can't see, by name: its id reads as null and the backend keeps it while null is
+     * sent back. Shown with a lock while nothing else is picked; `kind` names the item in the lock's tooltip
+     * ("You don't have access to this secret"). Picking an option replaces it; it is never offered.
+     */
+    hiddenValue = input<HiddenSelectValue | null>(null);
     /**
      * Id of an external element that names the select (e.g. a column header). The trigger is then
      * labelled by that element and by its own text, so the selected value is still announced.
@@ -248,9 +262,22 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         return this.items().some((i) => i.name.toLowerCase() === term);
     });
 
+    /** Why the picked option can't be picked anew (its `tip` on a disabled option, e.g. a secret without Use). */
+    protected readonly selectedLockReason = computed(() => {
+        const item = this.selectedItem();
+        return item?.disabled ? (item.tip ?? null) : null;
+    });
+    /** `hiddenValue` while it is what the field holds: the value is still null. */
+    protected readonly shownHiddenValue = computed(() => {
+        const value = this.selectedValue();
+        return value === null || value === undefined ? this.hiddenValue() : null;
+    });
+
     protected readonly displayText = computed<string>(() => {
         const item = this.selectedItem();
         if (item) return item.name;
+        const hidden = this.shownHiddenValue();
+        if (hidden) return hidden.name;
         const value = this.selectedValue();
         if (this.allowCustomValue() && typeof value === 'string' && value.length) return value;
         return this.placeholder();
@@ -267,6 +294,8 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly readonlyDisplayText = computed<string>(() => {
         const item = this.selectedItem();
         if (item) return item.name;
+        const hidden = this.shownHiddenValue();
+        if (hidden) return hidden.name;
         const value = this.selectedValue();
         if (this.allowCustomValue() && typeof value === 'string' && value.length) return value;
         return this.readonlyEmptyPlaceholder();

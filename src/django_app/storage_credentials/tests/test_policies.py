@@ -14,7 +14,8 @@ action appears in its own Allow policy. Only (2) actually blocks it.
 import json
 
 import pytest
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
@@ -40,11 +41,13 @@ def _allow_actions(policy: dict) -> set[str]:
 
 
 def _policy(*, shared=(), actions=ALL_ACTIONS, own=()) -> dict:
+    """The policy of org 1 giving `actions` on every org-relative path of `shared`."""
+    entries = tuple(
+        StorageAccessEntry(path=path, allowed_actions=frozenset(actions), denied_actions=frozenset())
+        for path in sorted(shared)
+    )
     return build_temporary_policy(
-        "bucket",
-        shared_folders=set(shared),
-        shared_actions=frozenset(actions),
-        own_folders=set(own),
+        "bucket", org_prefix="org_1", access=CompiledFileAccess(entries=entries), own_folders=set(own)
     )
 
 
@@ -71,13 +74,13 @@ def _deny_statements(policy: dict) -> list[dict]:
 
 
 def test_temporary_policy_allow_has_no_admin_actions():
-    policy = _policy(shared={"org_1/foo"})
+    policy = _policy(shared={"foo"})
     allow_actions = _allow_actions(policy)
     assert not any(action.startswith("admin:") for action in allow_actions)
 
 
 def test_temporary_policy_denies_self_service_account_minting():
-    policy = _policy(shared={"org_1/foo"})
+    policy = _policy(shared={"foo"})
     deny_statements = _deny_statements(policy)
     assert deny_statements, "build_temporary_policy() must include a Deny statement"
 
@@ -88,7 +91,7 @@ def test_temporary_policy_denies_self_service_account_minting():
 
 
 def test_temporary_policy_scopes_resources_to_allowed_folders():
-    policy = _policy(shared={"org_1/foo"})
+    policy = _policy(shared={"foo"})
     allow_statement = next(
         s
         for s in policy["Statement"]
@@ -99,8 +102,34 @@ def test_temporary_policy_scopes_resources_to_allowed_folders():
 
 @pytest.mark.parametrize(
     ("shared", "own"),
-    [((), ()), (("../etc",), ()), ((), ("../etc",))],
-    ids=["no-folders", "traversal-in-shared", "traversal-in-own"],
+    [
+        ((), ()),
+        (("../etc",), ()),
+        ((), ("../etc",)),
+        (("reports/../../org_2/secret",), ()),
+        # The ceiling judged the path as stored: a credential for what it normalizes to
+        # would grant a path nobody judged.
+        (("mine/../hr/",), ()),
+        (("mine//hr.csv",), ()),
+        (("./hr.csv",), ()),
+        ((), ("sessions/1/../../hr/",)),
+        (("",), ()),
+        ((".recycle-bin/batch/report.pdf",), ()),
+        ((), (".recycle-bin/",)),
+    ],
+    ids=[
+        "no-folders",
+        "traversal-in-shared",
+        "traversal-in-own",
+        "nested-traversal-into-another-org",
+        "traversal-staying-in-the-org",
+        "double-slash",
+        "dot-segment",
+        "traversal-in-own-staying-in-the-org",
+        "the-org-root",
+        "recycle-bin-in-shared",
+        "recycle-bin-in-own",
+    ],
 )
 def test_temporary_policy_refuses_a_scope_it_cannot_confine(shared, own):
     with pytest.raises(CredentialScopeValidationError):
@@ -110,7 +139,7 @@ def test_temporary_policy_refuses_a_scope_it_cannot_confine(shared, own):
 @pytest.mark.parametrize("side", ["shared", "own"])
 @pytest.mark.parametrize(
     ("folder", "org_relative_path"),
-    [("org_1/*/", "*/"), ("org_1/report?.csv", "report?.csv"), ("org_1/${aws:username}/", "${aws:username}/")],
+    [("*/", "*/"), ("report?.csv", "report?.csv"), ("${aws:username}/", "${aws:username}/")],
 )
 def test_temporary_policy_refuses_paths_iam_would_read_as_wildcards_or_variables(side, folder, org_relative_path):
     with pytest.raises(CredentialScopeValidationError) as error:
@@ -122,7 +151,7 @@ def test_temporary_policy_refuses_paths_iam_would_read_as_wildcards_or_variables
 
 
 def test_temporary_policy_accepts_a_bare_dollar_sign():
-    policy = _policy(shared={"org_1/price$.csv"})
+    policy = _policy(shared={"price$.csv"})
 
     (statement,) = _object_statements(policy)
     assert statement["Resource"] == ["arn:aws:s3:::bucket/org_1/price$.csv"]
@@ -140,7 +169,7 @@ def test_temporary_policy_accepts_a_bare_dollar_sign():
     ids=["read", "read-write", "read-delete", "all", "write-only"],
 )
 def test_shared_folders_get_exactly_the_actions_the_identity_holds(actions, object_actions, readable):
-    policy = _policy(shared={"org_1/reports/"}, actions=actions, own={"org_1/sessions/5/"})
+    policy = _policy(shared={"reports/"}, actions=actions, own={"sessions/5/"})
 
     shared_statement = next(
         s for s in _object_statements(policy) if "arn:aws:s3:::bucket/org_1/reports/*" in s["Resource"]
@@ -152,7 +181,7 @@ def test_shared_folders_get_exactly_the_actions_the_identity_holds(actions, obje
 
 
 def test_own_folders_always_get_every_action():
-    policy = _policy(shared={"org_1/reports/"}, actions={StorageAction.READ}, own={"org_1/sessions/5/"})
+    policy = _policy(shared={"reports/"}, actions={StorageAction.READ}, own={"sessions/5/"})
 
     own_statement = next(
         s for s in _object_statements(policy) if s["Resource"] == ["arn:aws:s3:::bucket/org_1/sessions/5/*"]
@@ -161,7 +190,7 @@ def test_own_folders_always_get_every_action():
 
 
 def test_own_and_shared_folders_with_the_same_actions_share_one_statement():
-    policy = _policy(shared={"org_1/reports/"}, own={"org_1/sessions/5/"})
+    policy = _policy(shared={"reports/"}, own={"sessions/5/"})
 
     (statement,) = _object_statements(policy)
     assert statement["Action"] == ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
@@ -172,7 +201,7 @@ def test_own_and_shared_folders_with_the_same_actions_share_one_statement():
 
 
 def test_shared_folders_are_left_out_when_no_action_is_allowed_on_them():
-    policy = _policy(shared={"org_1/reports/"}, actions=(), own={"org_1/sessions/5/"})
+    policy = _policy(shared={"reports/"}, actions=(), own={"sessions/5/"})
 
     (statement,) = _object_statements(policy)
     assert statement["Resource"] == ["arn:aws:s3:::bucket/org_1/sessions/5/*"]
@@ -181,11 +210,11 @@ def test_shared_folders_are_left_out_when_no_action_is_allowed_on_them():
 
 def test_nothing_is_left_to_grant_without_own_folders_or_allowed_shared_actions():
     with pytest.raises(CredentialScopeValidationError):
-        _policy(shared={"org_1/reports/"}, actions=())
+        _policy(shared={"reports/"}, actions=())
 
 
 def test_the_denies_stay_whatever_the_actions_allowed():
-    policy = _policy(shared={"org_1/reports/"}, actions={StorageAction.READ}, own={"org_1/sessions/5/"})
+    policy = _policy(shared={"reports/"}, actions={StorageAction.READ}, own={"sessions/5/"})
 
     denied_actions = {action for s in _deny_statements(policy) for action in s["Action"]}
     assert _SELF_MINT_ACTIONS <= denied_actions
@@ -193,17 +222,17 @@ def test_the_denies_stay_whatever_the_actions_allowed():
 
 
 def test_a_policy_over_the_backend_size_limit_is_refused_before_the_backend_is_called():
-    many_files = {f"org_1/attachments/some-quite-long-file-name-{index}.pdf" for index in range(80)}
+    many_files = {f"attachments/some-quite-long-file-name-{index}.pdf" for index in range(80)}
 
     with pytest.raises(TemporaryPolicyTooLargeError) as error:
-        _policy(shared=many_files, own={"org_1/sessions/5/"})
+        _policy(shared=many_files, own={"sessions/5/"})
 
     assert error.value.status_code == 400
-    assert "attach a folder" in str(error.value).lower()
+    assert str(error.value) == "Too many single files — grant their folder instead"
 
 
 def test_the_policy_size_limit_is_inclusive(settings):
-    files = {f"org_1/attachments/file-{index}.pdf" for index in range(10)}
+    files = {f"attachments/file-{index}.pdf" for index in range(10)}
     size = len(json.dumps(_policy(shared=files), separators=(",", ":")).encode())
 
     settings.STORAGE_TEMPORARY_POLICY_MAX_BYTES = size
@@ -236,7 +265,7 @@ def test_org_user_policy_scopes_to_org_prefix_and_grants_self_service_admin():
 
 
 def test_temporary_policy_denies_the_org_recycle_bin():
-    policy = _policy(shared={"org_1/foo", "org_1"})
+    policy = _policy(shared={"foo", "bar/"})
     deny_objects = next(s for s in _deny_statements(policy) if "s3:GetObject" in s["Action"])
     deny_listing = next(s for s in _deny_statements(policy) if s["Action"] == ["s3:ListBucket"])
 

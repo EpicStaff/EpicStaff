@@ -1,3 +1,5 @@
+import type { EntityKind } from './roles.model';
+
 export enum ActionCode {
     Create = 'create',
     Read = 'read',
@@ -59,6 +61,9 @@ export interface CatalogResourceType {
      *  For `organizations`: `['create','delete']`; empty (`[]`) for everything else. */
     platform_actions: ActionCode[];
     recommended_with: Record<ActionCode, RecommendedPermission[]>;
+    /** The actions a role may hold on a single item of the type (empty for a type without per-item rules).
+     *  For files it omits Create, which a folder rule may hold too. */
+    entity_actions: ActionCode[];
 }
 
 export interface CatalogResponse {
@@ -82,4 +87,37 @@ export interface MyOrgPermissionsResponse {
     is_superadmin: boolean;
     orgs?: OrgCapability[];
     permissions?: '*';
+}
+
+/** An item named in a 403 refusal. `id` is null for an item the caller cannot open. */
+export interface DeniedEntity {
+    entity_type: EntityKind;
+    id: number | null;
+    name: string;
+    action: ActionCode;
+}
+
+/** Body of a 403 that names the items it refused (`entity_permission_denied`,
+ *  `permission_escalation_denied`, `trigger_nodes_require_use_permission`). The sentence to show is `message`. */
+export interface DeniedEntitiesErrorBody {
+    status_code: number;
+    code: string;
+    message: string;
+    denied_entities: DeniedEntity[];
+    /** Refused items the caller cannot see: counted, never named. */
+    hidden_denied_count: number;
+    /** Refused items the caller can see but `denied_entities` does not name (it names at most 20). Absent = 0. */
+    more_denied_count?: number;
+}
+
+/** An action a machine (a surface, a flow node) may take on a file or folder, as the file access lists name it. */
+export type FileAccessAction = 'list' | 'view' | 'edit' | 'delete';
+
+/** A warning on a copy: the copy lost access to a file the source could reach. `path` is "" for a purged file. */
+export interface FileAccessDroppedWarning {
+    type: 'file_access_dropped';
+    path: string;
+    actions: FileAccessAction[];
+    source: string;
+    message: string;
 }

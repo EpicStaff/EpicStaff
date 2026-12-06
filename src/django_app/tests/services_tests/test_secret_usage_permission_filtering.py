@@ -3,7 +3,10 @@
 import pytest
 from django.utils import timezone
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from tables.models import Secret
 from tables.models.graph_models import Graph, WebhookTriggerNode
 from tables.models.webhook_models import (
@@ -19,6 +22,20 @@ from tables.services.secrets.usage_sources import (
 )
 
 pytestmark = pytest.mark.django_db
+
+
+def _readability(source, *, readable_types, org_id):
+    """The source's readability for a caller that may read every item of these resource types."""
+    reader = EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={resource_type: int(Permission.READ) for resource_type in readable_types},
+    )
+    return source.readability(
+        readable_types=readable_types,
+        org_id=org_id,
+        entity_permissions=EntityPermissionResolver(reader, org_id),
+    )
 
 
 def _trigger_auth_source():
@@ -71,7 +88,7 @@ def referenced_trigger_auth(default_org, secret):
 def test_static_source_readable_when_type_held():
     source = _llm_source()
 
-    result = source.readability(readable_types=frozenset({"llm_configs"}), org_id=1)
+    result = _readability(source, readable_types=frozenset({"llm_configs"}), org_id=1)
 
     assert result == READABLE_ALWAYS
 
@@ -79,7 +96,7 @@ def test_static_source_readable_when_type_held():
 def test_static_source_never_readable_without_type():
     source = _llm_source()
 
-    result = source.readability(readable_types=frozenset({"flows"}), org_id=1)
+    result = _readability(source, readable_types=frozenset({"flows"}), org_id=1)
 
     assert result == READABLE_NEVER
 
@@ -88,26 +105,30 @@ def test_webhook_source_always_readable_with_llm_configs():
     """llm_configs reaches the trigger's own endpoint, so no row check is needed."""
     source = _trigger_auth_source()
 
-    result = source.readability(readable_types=frozenset({"llm_configs"}), org_id=1)
+    result = _readability(source, readable_types=frozenset({"llm_configs"}), org_id=1)
 
     assert result == READABLE_ALWAYS
 
 
-def test_webhook_source_never_readable_without_any_path():
-    source = _trigger_auth_source()
-
-    result = source.readability(readable_types=frozenset({"tools"}), org_id=1)
-
-    assert result == READABLE_NEVER
-
-
 def _is_readable_map(*, source, org_id, secret_ids, readable_types):
     """usage_key -> is_readable, as the union in counts() will see it."""
-    readability = source.readability(readable_types=readable_types, org_id=org_id)
+    readability = _readability(source, readable_types=readable_types, org_id=org_id)
     rows = source.count_pairs(
         org_id=org_id, secret_ids=secret_ids, readability=readability
     )
     return {usage_key: is_readable for _, usage_key, is_readable in rows}
+
+
+def test_webhook_source_is_not_readable_without_any_path(default_org, secret, referenced_trigger_auth):
+    """A flow's trigger node references it, but the caller may view no flow and reads no config."""
+    result = _is_readable_map(
+        source=_trigger_auth_source(),
+        org_id=default_org.id,
+        secret_ids={secret.pk},
+        readable_types=frozenset({"tools"}),
+    )
+
+    assert result == {"channels:webhook_trigger_auth:referenced": False}
 
 
 def test_orphaned_trigger_is_hidden_from_flows_reader(

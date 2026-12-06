@@ -22,8 +22,13 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
+from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
+    _storage_access_rows_field,
+    _StorageAccessListsSerializerMixin,
+)
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import NestedPythonCodeMixin
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.webhook_reachability import (
@@ -77,6 +82,7 @@ def _reject_cross_type_trigger_conflict(wt: WebhookTrigger | None, expected_kind
 
 
 class WebhookTriggerNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     BaseGraphEntityMixin,
@@ -88,6 +94,7 @@ class WebhookTriggerNodeSerializer(
         queryset=WebhookTrigger.all_objects.all(), required=False, allow_null=True
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list")
 
     class Meta(BaseGraphEntityMixin.Meta):
         model = WebhookTriggerNode
@@ -99,9 +106,7 @@ class WebhookTriggerNodeSerializer(
             "graph",
             "python_code",
             "webhook_trigger",
-            "storage_grant_read",
-            "storage_grant_write",
-            "storage_grant_delete",
+            "storage_access_list",
             "created_by",
             "test_payload",
             *BaseGraphEntityMixin.Meta.common_fields,
@@ -133,11 +138,14 @@ class TelegramTriggerNodeFieldSerializer(ContentHashWritableMixin, serializers.M
 
 
 class TelegramTriggerNodeSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     ContentHashWritableMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"telegram_bot_api_key_secret_id": "secret"}
+
     telegram_bot_api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="telegram_bot_api_key_secret",

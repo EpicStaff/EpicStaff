@@ -1,9 +1,11 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { CreateVenvRequest, Venv, VenvLib } from '../../models/venv.model';
@@ -50,8 +52,10 @@ describe('VenvDialogComponent library rows', () => {
         TestBed.configureTestingModule({
             imports: [VenvDialogComponent],
             providers: [
-                provideHttpClient(),
+                // The app's 403 handling, so a refusal is told once, whoever tells it.
+                provideHttpClient(withInterceptors([forbiddenInterceptor])),
                 provideHttpClientTesting(),
+                { provide: CurrentUserRefreshService, useValue: { handleForbidden: vi.fn() } },
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
@@ -224,6 +228,32 @@ describe('VenvDialogComponent library rows', () => {
             expect(cell(0, invalid).classList).toContain('venv-dialog__cell-input--invalid');
         }
     );
+
+    it('tells a refusal for file access the user lacks once, with the files it names', () => {
+        const message = "Can't change the libraries of 'ml base': code in it runs with file access you don't have.";
+        open({
+            venv: storedVenv([
+                { name: 'requests', version: '1.5', specification: '>=1.0', description: null, is_custom: false },
+            ]),
+        });
+
+        save();
+        httpMock.expectOne(`${VENVS_URL}7/`).flush(
+            {
+                status_code: 403,
+                code: 'entity_permission_denied',
+                message,
+                denied_entities: [{ entity_type: 'file', id: 3, name: 'report.csv', action: 'delete' }],
+                hidden_denied_count: 1,
+            },
+            { status: 403, statusText: '' }
+        );
+
+        expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith(
+            `${message} Not allowed: File "report.csv" … and 1 you can't see.`
+        );
+        expect(close).not.toHaveBeenCalled();
+    });
 
     it('saves only the rename of a venv whose libraries are locked', () => {
         const requests: VenvLib = {

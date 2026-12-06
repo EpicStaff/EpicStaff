@@ -15,13 +15,18 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
-import { filter, finalize, switchMap } from 'rxjs';
+import { ActionCode, DuplicateRoleResponse, GetRoleResponse, ResourceCode } from '@shared/models';
+import { formatDeniedEntitiesMessage, roleDisplayName } from '@shared/utils';
+import { filter, finalize } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { RolesService } from '../../services/admin/roles.service';
+
+const COPY_SUFFIX = ' (Copy)';
+/** The longest role name (the form's `maxLength`). */
+const NAME_MAX_LENGTH = 50;
 
 export interface CopyRoleDialogData {
     source: GetRoleResponse;
@@ -45,7 +50,7 @@ export interface CopyRoleDialogData {
     ],
 })
 export class CopyRoleDialogComponent {
-    private dialogRef = inject<DialogRef<'copied' | undefined>>(DialogRef);
+    private dialogRef = inject<DialogRef<DuplicateRoleResponse>>(DialogRef);
     private data = inject<CopyRoleDialogData>(DIALOG_DATA);
     private permissionsService = inject(PermissionsService);
     private rolesService = inject(RolesService);
@@ -56,9 +61,10 @@ export class CopyRoleDialogComponent {
     readonly source = this.data.source;
 
     readonly form = new FormGroup({
-        name: new FormControl(this.source.name, {
+        // Every Duplicate (roles list, role view, editor) opens here, so this is the one place the name is proposed.
+        name: new FormControl(copyName(roleDisplayName(this.source.name)), {
             nonNullable: true,
-            validators: [Validators.required, Validators.minLength(3), Validators.maxLength(50)],
+            validators: [Validators.required, Validators.minLength(3), Validators.maxLength(NAME_MAX_LENGTH)],
         }),
     });
 
@@ -67,6 +73,12 @@ export class CopyRoleDialogComponent {
     readonly isSubmitting = signal(false);
 
     readonly canSubmit = computed(() => !this.isSubmitting() && this.targetOrgId() !== null);
+
+    /** A copy into another organization gets the Default Actions only; a built-in role has no rules on items. */
+    readonly rulesStayBehind = computed(() => {
+        const orgId = this.targetOrgId();
+        return !this.source.is_built_in && orgId !== null && orgId !== this.source.org_id;
+    });
 
     constructor() {
         this.loadCreatableOrgs();
@@ -126,25 +138,22 @@ export class CopyRoleDialogComponent {
         const orgId = this.targetOrgId()!;
 
         this.isSubmitting.set(true);
-        // Fetch the fresh source (in case anything changed since the list load) then create.
+        // The backend copies the role as stored, with the rules on items it may copy (also ones the admin can't see).
         this.rolesService
-            .getRoleById(this.source.id)
+            .duplicateRole(this.source.id, { name, description: this.source.description, org_id: orgId })
             .pipe(
-                switchMap((src) =>
-                    this.rolesService.createRole({
-                        org_id: orgId,
-                        name,
-                        description: src.description,
-                        permissions: src.permissions,
-                    })
-                ),
                 finalize(() => this.isSubmitting.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
-                next: () => {
-                    this.toast.success('Role duplicated');
-                    this.dialogRef.close('copied');
+                next: (copy) => {
+                    const rulesLeft = !copy.entity_permissions_copied && !this.source.is_built_in;
+                    this.toast.success(
+                        rulesLeft
+                            ? 'Role duplicated. Per-item rules were not copied to another organization.'
+                            : 'Role duplicated'
+                    );
+                    this.dialogRef.close(copy);
                 },
                 error: (err: HttpErrorResponse) => this.handleError(err),
             });
@@ -154,7 +163,10 @@ export class CopyRoleDialogComponent {
         const code: string | undefined = err.error?.code;
         if (code === 'permission_escalation_denied') {
             this.toast.error(
-                "You can't duplicate this role — it grants permissions you don't have in the target organization."
+                formatDeniedEntitiesMessage(
+                    err.error,
+                    "You can't duplicate this role — it grants permissions you don't have in the target organization."
+                )
             );
             return;
         }
@@ -164,4 +176,11 @@ export class CopyRoleDialogComponent {
     onCancel(): void {
         this.dialogRef.close();
     }
+}
+
+/** `<name> (Copy)`, the name shortened with an ellipsis so the whole stays within the role name limit. */
+function copyName(name: string): string {
+    const room = NAME_MAX_LENGTH - COPY_SUFFIX.length;
+    const base = name.length > room ? `${name.slice(0, room - 1)}…` : name;
+    return `${base}${COPY_SUFFIX}`;
 }

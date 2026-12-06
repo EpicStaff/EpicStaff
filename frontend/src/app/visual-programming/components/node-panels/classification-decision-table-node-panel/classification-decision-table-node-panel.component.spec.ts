@@ -8,8 +8,8 @@ import {
     ExecutionTimeoutFieldComponent,
     ExecutionTimeoutFormField,
 } from '@shared/components';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { FullLLMConfigService } from '@shared/services';
+import { NodeType, ResourceCode } from '@shared/models';
+import { FullLLMConfigService, SecretsStorageService } from '@shared/services';
 import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -32,7 +32,7 @@ import { UndoRedoService } from '../../../services/undo-redo.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import {
     CdtEnableContinueRequest,
@@ -322,6 +322,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
                     },
                 ],
             });
+            vi.spyOn(TestBed.inject(SecretsStorageService), 'canUseSecret').mockReturnValue(canUseSecrets);
             const node = tableNode();
             const fixture = renderPanel({
                 ...node,
@@ -576,87 +577,43 @@ describe('ClassificationDecisionTableNodePanelComponent — export and the pre-c
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — storage grant lock per slot', () => {
-    /** Pre-code runs with Write, post-code with Read only, as saved on the backend unless `neverSaved`. */
-    it.each<{
-        case: string;
-        files: ActionCode[];
-        tab: 'precomputation' | 'postcomputation';
-        canvasPreGrants?: { read: boolean; write: boolean; delete: boolean };
-        neverSaved?: boolean;
-        locked: boolean;
-    }>([
-        { case: 'the pre-code slot, without Write', files: [ActionCode.Read], tab: 'precomputation', locked: true },
-        {
-            case: 'the post-code slot, which needs only Read',
-            files: [ActionCode.Read],
-            tab: 'postcomputation',
-            locked: false,
-        },
-        {
-            case: 'the pre-code slot, with every Files permission',
-            files: [ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete],
-            tab: 'precomputation',
-            locked: false,
-        },
-        {
-            case: 'the pre-code slot, its boxes unticked on the canvas but not saved',
-            files: [ActionCode.Read],
-            tab: 'precomputation',
-            canvasPreGrants: { read: false, write: false, delete: false },
-            locked: true,
-        },
-        {
-            case: 'the pre-code slot of a node never saved',
-            files: [ActionCode.Read],
-            tab: 'precomputation',
-            neverSaved: true,
-            locked: false,
-        },
-    ])('locks the code editor of $case: $locked', ({ files, tab, canvasPreGrants, neverSaved, locked }) => {
-        configurePanelTestBed({
-            providers: [
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
-                },
-            ],
-        });
-        const node = {
-            ...tableNode(),
-            preStorageGrants: { read: false, write: true, delete: false },
-            postStorageGrants: { read: true, write: false, delete: false },
-        };
-        const canvasNode = canvasPreGrants ? { ...node, preStorageGrants: canvasPreGrants } : node;
-        TestBed.inject(FlowService).setFlow({ nodes: [canvasNode], connections: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: neverSaved ? [] : [node], connections: [] });
-        const fixture = renderPanel(canvasNode);
-        fixture.componentInstance.setActiveTab(tab);
-        fixture.detectChanges();
+describe('ClassificationDecisionTableNodePanelComponent — a file access list per code', () => {
+    const PRE_ROW = {
+        storage_file: 5,
+        can_list: 'allow',
+        can_view: 'allow',
+        can_edit: 'unset',
+        can_delete: 'unset',
+    } as const;
+    const POST_ROW = {
+        storage_file: 6,
+        can_list: 'unset',
+        can_view: 'allow',
+        can_edit: 'allow',
+        can_delete: 'deny',
+    } as const;
 
-        const editor = fixture.debugElement.query(By.directive(CodeEditorStubComponent))
-            .componentInstance as CodeEditorStubComponent;
-        const boxes = fixture.debugElement.query(By.directive(StorageGrantsFieldComponent))
-            .componentInstance as StorageGrantsFieldComponent;
-        expect(editor.readOnly()).toBe(locked);
-        // The boxes stay editable, so the user can untick what they lack.
-        expect(boxes.readonly()).toBe(false);
+    it('saves the rows of each code on its own list', () => {
+        configurePanelTestBed();
+        const fixture = renderPanel({ ...tableNode(), preStorageAccessList: [], postStorageAccessList: [] });
+
+        fixture.componentInstance.form.get('pre_storage_access_list')!.setValue([PRE_ROW]);
+        fixture.componentInstance.form.get('post_storage_access_list')!.setValue([POST_ROW]);
+
+        expect(fixture.componentInstance.onSaveSilently()).toMatchObject({
+            preStorageAccessList: [PRE_ROW],
+            postStorageAccessList: [POST_ROW],
+        });
     });
 
-    it('locks the storage boxes in a version preview', () => {
+    it('locks the file access list in a version preview', () => {
         configurePanelTestBed({ isPreview: true });
         const fixture = renderPanel(tableNode());
         fixture.componentInstance.setActiveTab('postcomputation');
         fixture.detectChanges();
 
-        const boxes = fixture.debugElement.query(By.directive(StorageGrantsFieldComponent))
-            .componentInstance as StorageGrantsFieldComponent;
-        expect(boxes.readonly()).toBe(true);
+        const list = fixture.debugElement.query(By.directive(NodeFileAccessFieldComponent));
+        expect(list.componentInstance.readonly()).toBe(true);
     });
 });
 

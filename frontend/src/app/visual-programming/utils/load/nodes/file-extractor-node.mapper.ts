@@ -20,5 +20,6 @@ export function mapFileExtractorNodeToModel(n: GetFileExtractorNodeRequest): Fil
         input_map: n.input_map ?? {},
         output_variable_path: n.output_variable_path,
         size: ui.size,
+        storageAccessList: n.storage_access_list,
     };
 }

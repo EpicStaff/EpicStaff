@@ -13,6 +13,8 @@ configs map to LLM_CONFIGS.
 """
 
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
 
@@ -56,8 +58,8 @@ EXPORT_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.AGENT_DEFINITION: ResourceType.AGENTS,
     EntityType.PYTHON_CODE_TOOL: ResourceType.TOOLS,
     EntityType.MCP_TOOL: ResourceType.TOOLS,
-    # A subgraph reference is gated like any other dependency (uniform rule); the
-    # flow endpoints already require flows EXPORT, so the endpoints never deny it.
+    # A subflow is bundled only with Export on it, like any other dependency; one
+    # without is left out and named in the export's exclusions.
     EntityType.GRAPH: ResourceType.FLOWS,
     EntityType.SOURCE_COLLECTION: ResourceType.KNOWLEDGE_SOURCES,
 }
@@ -95,27 +97,77 @@ EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
 )
 
 
-class ExportAccessPolicy:
-    """Decides which dependency types an export may bundle for one caller."""
+# The kind of item a role may hold own rules on (`EntityPermissionKind.code`), by the
+# entity type of its rows.
+_ENTITY_PERMISSION_KINDS: dict[EntityType, str] = {
+    EntityType.GRAPH: "flow",
+    EntityType.AGENT_DEFINITION: "agent",
+    EntityType.PYTHON_CODE_TOOL: "python_tool",
+    EntityType.MCP_TOOL: "mcp_tool",
+    EntityType.SOURCE_COLLECTION: "knowledge_source",
+}
 
-    def __init__(self, effective_permissions: EffectivePermissions):
+
+class ExportAccessPolicy:
+    """Decides which dependencies an export may bundle for one caller: Export on each.
+
+    A dependency of a type with per-item rules is asked per item, by the caller's role
+    and its own rules, in the organization the export reads; one query per kind and
+    action, the first time a dependency of that kind is asked about. A shared built-in
+    item takes no rule: the resource type decides for it, as it does for every item
+    without an organization or for a principal that takes no rules.
+
+    Args:
+        org_id: The organization the export reads; None for an export of no
+            organization, decided by the resource types alone.
+    """
+
+    def __init__(self, effective_permissions: EffectivePermissions, org_id: int | None):
         self._effective_permissions = effective_permissions
+        self._entity_permissions = (
+            EntityPermissionResolver(effective_permissions, org_id)
+            if org_id is not None and effective_permissions.has_entity_rules
+            else None
+        )
+        self._ids_holding: dict[tuple[str, Permission], frozenset[int]] = {}
 
     @classmethod
     def for_user(cls, user, org_id: int | None) -> "ExportAccessPolicy":
         """Build the policy from `user`'s effective permissions in the organization."""
-        return cls(PermissionResolver().resolve(user=user, org_id=org_id))
+        return cls(PermissionResolver().resolve(user=user, org_id=org_id), org_id)
 
-    def allows(self, entity_type: EntityType) -> bool:
-        """Whether a dependency of this type may be bundled into an export."""
+    def allows(self, entity_type: EntityType, entity_id: int) -> bool:
+        """Whether this dependency may be bundled into an export."""
+        return self._holds(entity_type, entity_id, Permission.EXPORT)
+
+    def _may_view(self, entity_type: EntityType, entity_id: int) -> bool:
+        """Whether the caller may view this dependency, so be told its id."""
+        return self._holds(entity_type, entity_id, Permission.READ)
+
+    def _holds(self, entity_type: EntityType, entity_id: int, action: Permission) -> bool:
         resource = EXPORT_RESOURCE_MAP.get(entity_type)
         if resource is None:
             return True
-        return self._effective_permissions.can(resource, Permission.EXPORT)
+        kind_code = _ENTITY_PERMISSION_KINDS.get(entity_type)
+        if self._entity_permissions is None or kind_code is None:
+            return self._effective_permissions.can(resource, action)
+        return entity_id in self._ids_holding_of(kind_code, action)
 
-    def can_reveal_names(self, entity_type: EntityType) -> bool:
-        """Whether the caller may see the names of excluded entities of this type."""
-        resource = EXPORT_RESOURCE_MAP.get(entity_type)
-        if resource is None:
-            return True
-        return self._effective_permissions.can(resource, Permission.READ)
+    def _ids_holding_of(self, kind_code: str, action: Permission) -> frozenset[int]:
+        # NOTE: reads the ids of every item of the kind the caller holds `action` on,
+        # once per export. Ask for the dependency ids alone if an organization ever
+        # holds so many items that this read shows up.
+        key = (kind_code, action)
+        if key not in self._ids_holding:
+            kind = kind_for(kind_code)
+            ids = set(
+                self._entity_permissions.accessible(kind, action).values_list("pk", flat=True)
+            )
+            if self._effective_permissions.can(kind.resource_type, action):
+                ids |= set(
+                    self._entity_permissions.with_actions(kind)
+                    .filter(org__isnull=True)
+                    .values_list("pk", flat=True)
+                )
+            self._ids_holding[key] = frozenset(ids)
+        return self._ids_holding[key]

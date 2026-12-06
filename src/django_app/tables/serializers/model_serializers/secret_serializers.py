@@ -1,12 +1,15 @@
 from django.utils.functional import SimpleLazyObject
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import AuthorSummarySerializerMixin
 from rbac.scoping.fields import (
     OrgScopedUniqueTogetherValidator,
     resolve_active_org_id,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models import Secret
+from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
 from tables.services.secrets import secret_service, secret_usage_service
 
 _permission_resolver = PermissionResolver()
@@ -30,7 +33,9 @@ class SecretUsageCountListSerializer(serializers.ListSerializer):
         return super().to_representation(data)
 
 
-class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
+class SecretSerializer(
+    EntityActionsAllowedSerializerMixin, AuthorSummarySerializerMixin, serializers.ModelSerializer
+):
     # Write-only and required: this serializer only creates, so there is no "omit to
     # keep the existing one" case. A value changes through SecretValueSerializer.
     value = serializers.CharField(write_only=True)
@@ -96,8 +101,18 @@ class SecretValueSerializer(serializers.Serializer):
 
 
 class SecretNameSerializer(serializers.ModelSerializer):
-    """A secret's identity without any part of its value."""
+    """A secret's identity without any part of its value; its id only to a reader who may View it."""
 
     class Meta:
         model = Secret
         fields = ["id", "name"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["id"] = _shown_id(
+            self,
+            kind_for("secret"),
+            instance.pk,
+            lambda: (secret.pk for secret in _rendered_objects(self) or []),
+        )
+        return data

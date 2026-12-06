@@ -16,13 +16,11 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.db.models import Count, F
 from django.http import Http404
 from django.utils import timezone
-from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import DenyApiKeyAuth, DenyPluginCredential, IsSuperadmin
-from rbac.access.org_context import OrgContextService
 from rbac.access.principals import user_api_key_org_id
 from rbac.identity.tickets import sse_ticket_service
-from rbac.models.enums import Permission, ResourceType
-from rbac.scoping.fields import resolve_active_org_id
+from rbac.models.enums import Permission
+from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -62,12 +60,20 @@ from utils.logger import logger
 from utils.pagination import DefaultLimitOffsetPagination
 
 
-def _get_graph_in_org_or_404(graph_id: int, org_id: int):
-    """Return the Graph only if it belongs to org_id; else 404."""
-    try:
-        return Graph.objects.get(pk=graph_id, org_id=org_id)
-    except Graph.DoesNotExist as e:
-        raise Http404(f"Graph {graph_id} not found.") from e
+class _FlowAssistantView(OrgScopedServiceViewSetMixin, APIView):
+    """An endpoint about the Flow Assistant of the flow `graph_id` in its URL; a person's only."""
+
+    permission_classes = [IsAuthenticated, DenyPluginCredential]
+
+    def _flow_or_404(self, graph_id: int, action: Permission = Permission.READ) -> Graph:
+        """Return the flow of the active org when the caller holds `action` on it.
+
+        Raises:
+            PermissionDenied: The caller holds `action` on no flow; the same for every id.
+            NotFound: The flow is missing, of another org, or one the caller cannot view.
+            EntityPermissionDeniedError: The caller can view the flow and lacks `action`.
+        """
+        return self.get_in_active_org_or_404(Graph, graph_id, entity_action=action)
 
 
 def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
@@ -101,24 +107,14 @@ def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
 # ── Config endpoints ──────────────────────────────────────────────────────────
 
 
-class FlowAssistantConfigView(APIView):
+class FlowAssistantConfigView(_FlowAssistantView):
     """
     GET   /api/flow-assistants/<graph_id>/   — fetch config + system prompt preview
     PATCH /api/flow-assistants/<graph_id>/   — update llm_config
     """
 
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-    _org_service = OrgContextService()
-
     def get(self, request, graph_id: int):
-        org_id = self._org_service.resolve(request=request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
         service = FlowAssistantService()
         assistant = service.get_or_create(graph_id)
 
@@ -126,14 +122,7 @@ class FlowAssistantConfigView(APIView):
         return Response(serializer.data)
 
     def patch(self, request, graph_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.UPDATE,
-        )
-        graph = _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        graph = self._flow_or_404(graph_id, Permission.UPDATE)
         service = FlowAssistantService()
         assistant = service.get_or_create(graph_id)
         llm_config_before = assistant.llm_config_id
@@ -148,7 +137,9 @@ class FlowAssistantConfigView(APIView):
         serializer.save()
         # The assistant has no name of its own: its settings are recorded on the flow.
         if assistant.llm_config_id != llm_config_before:
-            record_user_action(action=UserAction.UPDATED, org_id=org_id, target=graph)
+            record_user_action(
+                action=UserAction.UPDATED, org_id=self.get_active_org_id(), target=graph
+            )
         else:
             mark_request_handled()
         return Response(serializer.data)
@@ -157,23 +148,14 @@ class FlowAssistantConfigView(APIView):
 # ── Conversation list / start endpoint ────────────────────────────────────────
 
 
-class FlowAssistantConversationsView(APIView):
+class FlowAssistantConversationsView(_FlowAssistantView):
     """
     GET  /api/flow-assistants/<graph_id>/conversations/ — list user's sessions
     POST /api/flow-assistants/<graph_id>/conversations/ — start a new conversation
     """
 
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-
     def get(self, request, graph_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
 
         queryset = (
             FlowAssistantConversation.objects.filter(
@@ -192,14 +174,7 @@ class FlowAssistantConversationsView(APIView):
 
     @not_a_user_change
     def post(self, request, graph_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
         StartConversationSerializer(data=request.data).is_valid(raise_exception=True)
 
         service = FlowAssistantService()
@@ -214,37 +189,21 @@ class FlowAssistantConversationsView(APIView):
 # ── Single conversation endpoint ──────────────────────────────────────────────
 
 
-class FlowAssistantConversationView(APIView):
+class FlowAssistantConversationView(_FlowAssistantView):
     """
     GET    /api/flow-assistants/<graph_id>/conversations/<conversation_id>/
     DELETE /api/flow-assistants/<graph_id>/conversations/<conversation_id>/
     """
 
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-
     def get(self, request, graph_id: int, conversation_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
         serializer = FlowAssistantConversationSerializer(conversation)
         return Response(serializer.data)
 
     @not_a_user_change
     def delete(self, request, graph_id: int, conversation_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
         conversation.deleted_at = timezone.now()
         conversation.save(update_fields=["deleted_at"])
@@ -254,7 +213,7 @@ class FlowAssistantConversationView(APIView):
 # ── Send message endpoint ─────────────────────────────────────────────────────
 
 
-class FlowAssistantSendMessageView(APIView):
+class FlowAssistantSendMessageView(_FlowAssistantView):
     """POST /api/flow-assistants/<graph_id>/conversations/<conversation_id>/messages/"""
 
     # By design, Flows READ is enough and there is no per-user or per-org throttle here.
@@ -263,18 +222,9 @@ class FlowAssistantSendMessageView(APIView):
     # leaves it. A limit on LLM spend belongs to one org-wide LLM budget, which the team
     # has deferred. It is not a per-endpoint throttle. The decision-table `explain` action
     # follows the same decision. Do not report the missing throttle as a defect.
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-
     @not_a_user_change
     def post(self, request, graph_id: int, conversation_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        self._flow_or_404(graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
 
         serializer = SendMessageSerializer(data=request.data)
@@ -283,7 +233,7 @@ class FlowAssistantSendMessageView(APIView):
 
         service = FlowAssistantService()
         # Refused before the message is stored, so a refused turn leaves nothing to answer.
-        service.assert_reply_admitted(conversation.flow_assistant, org_id)
+        service.assert_reply_admitted(conversation.flow_assistant, self.get_active_org_id())
         service.append_user_message(conversation, message)
         service.apply_title_if_missing(conversation, message)
 
@@ -480,7 +430,7 @@ class FlowAssistantAuditView(APIView):
 # ── Cancel endpoint ───────────────────────────────────────────────────────────
 
 
-class FlowAssistantCancelView(APIView):
+class FlowAssistantCancelView(_FlowAssistantView):
     """
     POST /api/flow-assistants/<graph_id>/conversations/<conversation_id>/cancel/
 
@@ -489,22 +439,13 @@ class FlowAssistantCancelView(APIView):
     assistant content, and return a done event with interrupted=True.
     """
 
-    permission_classes = [IsAuthenticated, DenyPluginCredential]
-
     @not_a_user_change
     def post(self, request, graph_id: int, conversation_id: int):
-        org_id = resolve_active_org_id(request)
-        assert_org_permission(
-            user=request.user,
-            org_id=org_id,
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
+        graph = self._flow_or_404(graph_id)
         conv = FlowAssistantConversation.objects.filter(
             pk=conversation_id,
             user=request.user,
-            flow_assistant__graph_id=graph_id,
-            flow_assistant__graph__org_id=org_id,
+            flow_assistant__graph=graph,
             deleted_at__isnull=True,
         ).first()
         if conv is None:

@@ -12,6 +12,10 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.services import code_run_targets
 from tables.services.code_run_targets import CodeRunTarget
 from tables.services.converter_service import ConverterService
+from tables.services.machine_file_access.compiler import (
+    CompiledFileAccess,
+    register_storage_access,
+)
 from tables.services.run_python_code_service import RunPythonCodeService
 
 TEST_ONLY_SLOT = "test_only_pre_computation"
@@ -54,8 +58,14 @@ def pre_computation_slot(monkeypatch):
         CodeRunTarget(
             model=ClassificationDecisionTableNode,
             code_field="pre_python_code",
-            build_payload=lambda node, _storage_path: (
-                ConverterService().convert_python_code_to_pydantic(node.pre_python_code)
+            build_payload=lambda node, _storage_path, storage_access_by_key: (
+                ConverterService().convert_python_code_to_pydantic(
+                    node.pre_python_code,
+                    # A slot with an empty file access list, registered as a real target does.
+                    storage_access_key=register_storage_access(
+                        CompiledFileAccess(entries=()), storage_access_by_key
+                    ),
+                )
             ),
         ),
     )

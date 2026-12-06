@@ -63,6 +63,9 @@
                                         [class.dropdown-trigger--readonly]="isReadOnly()"
                                         [class.dropdown-trigger--invalid]="agentInvalid()"
                                     >
+                                        @if (isSelectedAgentHidden()) {
+                                            <app-hidden-item-lock kind="agent" />
+                                        }
                                         <span
                                             class="dropdown-trigger__label"
                                             [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"
@@ -365,6 +368,9 @@
                                     [class.dropdown-trigger--invalid]="agentInvalid()"
                                     [class.dropdown-trigger--readonly]="isReadOnly()"
                                 >
+                                    @if (isSelectedAgentHidden()) {
+                                        <app-hidden-item-lock kind="agent" />
+                                    }
                                     <span
                                         class="dropdown-trigger__label"
                                         [class.dropdown-trigger__label--placeholder]="!selectedAgentName()"

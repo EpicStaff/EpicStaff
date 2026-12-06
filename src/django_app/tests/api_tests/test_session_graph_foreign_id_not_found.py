@@ -1,7 +1,8 @@
 """A session or graph id owned by another organization must answer exactly like a
 missing id on the plain session/graph endpoints (run-session, run-session SSE
 stream, get-updates, stop). A different status or body would confirm the row
-exists. A member of the owning org whose role lacks the permission still gets 403.
+exists. A member of the owning org who cannot view the session's flow is answered the
+same way: what they cannot see, they are not told about.
 """
 
 import asyncio
@@ -110,12 +111,17 @@ def test_run_session_foreign_graph_uuid_answers_like_missing(
 
 
 @pytest.mark.django_db
-def test_run_session_member_lacking_flows_read_gets_403(client_as, no_flows_acme, graph_in_acme):
-    response = client_as(no_flows_acme).post(
-        reverse("run-session"), {"graph_id": graph_in_acme.id}, format="json"
-    )
+def test_run_session_member_lacking_flows_read_answers_like_missing(
+    client_as, no_flows_acme, graph_in_acme
+):
+    client = client_as(no_flows_acme)
+    url = reverse("run-session")
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    hidden = client.post(url, {"graph_id": graph_in_acme.id}, format="json")
+    missing = client.post(url, {"graph_id": _missing_graph_id()}, format="json")
+
+    assert hidden.status_code == status.HTTP_404_NOT_FOUND, hidden.content
+    assert _status_and_body(hidden) == _status_and_body(missing)
     assert not Session.objects.filter(graph=graph_in_acme).exists()
 
 
@@ -165,10 +171,16 @@ def test_get_updates_member_of_owning_org_reads_status(client_as, member_only, s
 
 
 @pytest.mark.django_db
-def test_get_updates_member_lacking_flows_read_gets_403(client_as, no_flows_acme, session_in_acme):
-    response = client_as(no_flows_acme).get(reverse("get-updates", args=[session_in_acme.id]))
+def test_get_updates_member_lacking_flows_read_answers_like_missing(
+    client_as, no_flows_acme, session_in_acme
+):
+    client = client_as(no_flows_acme)
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    hidden = client.get(reverse("get-updates", args=[session_in_acme.id]))
+    missing = client.get(reverse("get-updates", args=[_missing_session_id()]))
+
+    assert hidden.status_code == status.HTTP_404_NOT_FOUND, hidden.content
+    assert _status_and_body(hidden) == _status_and_body(missing)
 
 
 @pytest.mark.django_db
@@ -206,12 +218,16 @@ def test_stop_member_of_owning_org_stops_session(
 
 
 @pytest.mark.django_db
-def test_stop_member_lacking_flows_read_gets_403(
+def test_stop_member_lacking_flows_read_answers_like_missing(
     client_as, no_flows_acme, session_in_acme, redis_client_mock  # noqa: F811
 ):
-    response = client_as(no_flows_acme).post(reverse("stop-session", args=[session_in_acme.id]))
+    client = client_as(no_flows_acme)
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    hidden = client.post(reverse("stop-session", args=[session_in_acme.id]))
+    missing = client.post(reverse("stop-session", args=[_missing_session_id()]))
+
+    assert hidden.status_code == status.HTTP_404_NOT_FOUND, hidden.content
+    assert _status_and_body(hidden) == _status_and_body(missing)
     redis_client_mock.publish.assert_not_called()
 
 
@@ -234,10 +250,12 @@ def test_sse_foreign_session_answers_like_missing(member_only, session_in_beta):
 
 
 @pytest.mark.django_db
-def test_sse_member_lacking_flows_read_gets_403(no_flows_acme, session_in_acme):
-    response = _subscribe(no_flows_acme, session_in_acme.id)
+def test_sse_member_lacking_flows_read_answers_like_missing(no_flows_acme, session_in_acme):
+    hidden = _subscribe(no_flows_acme, session_in_acme.id)
+    missing = _subscribe(no_flows_acme, _missing_session_id())
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert hidden.status_code == status.HTTP_404_NOT_FOUND, hidden.content
+    assert _status_and_body(hidden) == _status_and_body(missing)
 
 
 @pytest.fixture
@@ -253,7 +271,7 @@ def fake_async_redis(monkeypatch):
 # Fixture names: (refused caller, authorized caller, session, refused status).
 _SSE_REFUSALS = {
     "foreign_org_session": ("member_only", "superadmin", "session_in_beta", 404),
-    "member_lacking_flows_read": ("no_flows_acme", "member_only", "session_in_acme", 403),
+    "member_lacking_flows_read": ("no_flows_acme", "member_only", "session_in_acme", 404),
 }
 
 

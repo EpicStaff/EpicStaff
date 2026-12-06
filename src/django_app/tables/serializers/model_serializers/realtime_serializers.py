@@ -5,11 +5,17 @@ from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from django.conf import settings
 from django.core.validators import RegexValidator
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import (
     OMIT_AUTHORSHIP_CONTEXT_KEY,
     AuthorStampingSerializerMixin,
     AuthorSummarySerializerMixin,
     LastEditFieldsSerializerMixin,
+)
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
 )
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
 from rest_framework import serializers
@@ -28,6 +34,11 @@ from tables.models.realtime_models import (
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
+from tables.serializers.utils.reference_names import (
+    ReferenceNamesSerializerMixin,
+    _rendered_objects,
+    _shown_id,
+)
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -130,11 +141,17 @@ class RealtimeAgentChatSerializer(serializers.ModelSerializer):
 
 
 class OpenAIRealtimeConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     OpenAIRealtimeModelNameValidationMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {
+        "api_key_secret_id": "secret",
+        "transcription_api_key_secret_id": "secret",
+    }
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -186,10 +203,13 @@ class OpenAIRealtimeConfigSerializer(
 
 
 class ElevenLabsRealtimeConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -223,10 +243,13 @@ class ElevenLabsRealtimeConfigSerializer(
 
 
 class GeminiRealtimeConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -260,12 +283,14 @@ class GeminiRealtimeConfigSerializer(
 
 
 class TwilioAuthTokenSecretSerializer(serializers.Serializer):
-    """A client-supplied Twilio auth-token Secret id, scoped to the active org.
+    """A client-supplied Twilio auth-token Secret id: one the caller may use.
 
-    Another org's id is rejected exactly like an unknown one, so existence never leaks.
+    The lookup sends the token to Twilio, a use of the secret. A secret the caller cannot
+    view, or of another org, is rejected exactly like an unknown one, so existence never
+    leaks.
     """
 
-    auth_token_secret_id = OrgScopedPrimaryKeyRelatedField(queryset=Secret.objects.all())
+    auth_token_secret_id = EntityPermissionRelatedField(kind="secret")
 
 
 # The request field each refusal is reported on: the input the user has to fix.
@@ -291,13 +316,15 @@ def _phone_number_claim_error_as_field_error():
         raise TwilioUnavailableError(error.message) from error
 
 
-class TwilioChannelSerializer(serializers.ModelSerializer):
+class TwilioChannelSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
     """Writes a channel's Twilio settings; a new phone number must be in its Twilio account.
 
     The number is checked at save time, after the viewset's org, permission and secret
     Use checks, by `TwilioService.claim_phone_number`: it proves ownership before
     uniqueness, so a caller can't learn whether another org holds a number.
     """
+
+    reference_name_fields = {"auth_token_secret_id": "secret"}
 
     auth_token_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
@@ -371,6 +398,16 @@ class _TwilioChannelReadSerializer(serializers.ModelSerializer):
     def get_voice_url_error(self, obj) -> str | None:
         return twilio_voice_url_error()
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["auth_token_secret_id"] = _shown_id(
+            self,
+            kind_for("secret"),
+            instance.auth_token_secret_id,
+            lambda: (twilio.auth_token_secret_id for twilio in _rendered_objects(self) or []),
+        )
+        return data
+
 
 class RealtimeChannelSerializer(
     ExcludeSoftDeleteFieldsMixin,
@@ -386,9 +423,14 @@ class RealtimeChannelSerializer(
     # destination. It cannot be dropped from the model because migrations are
     # frozen on this branch.
     realtime_agent = serializers.PrimaryKeyRelatedField(read_only=True)
-    realtime_agent_definition = OrgScopedPrimaryKeyRelatedField(
+    # A channel answering as an agent follows it: an agent the caller cannot view is
+    # refused like a missing one, and pointing the channel at an agent needs Edit on it.
+    realtime_agent_definition = _OwnerFollowingRelatedField(
         queryset=RealtimeAgentDefinition.objects.all(),
         org_lookup="agent_definition__org_id",
+        owner_kind="agent",
+        owner_path="agent_definition",
+        owner_action=Permission.UPDATE,
         required=False,
         allow_null=True,
     )

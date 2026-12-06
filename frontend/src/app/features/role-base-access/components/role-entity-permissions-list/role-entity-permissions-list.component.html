@@ -1,0 +1,144 @@
+@if (roleId() === null) {
+    <p class="hint">Save the role to set rules for single items</p>
+} @else {
+    <div class="toolbar">
+        <app-search
+            mod="small"
+            width="280px"
+            placeholder="Search items..."
+            ariaLabel="Search items"
+            [(searchTerm)]="searchTerm"
+        />
+        @if (!readonly()) {
+            <app-button
+                type="ghost"
+                mod="small"
+                leftIcon="refresh"
+                [disabled]="!hasResettableRows()"
+                (click)="resetAll()"
+                >Reset all to default</app-button
+            >
+        }
+    </div>
+    @if (loadedCaveat(); as caveat) {
+        <p class="status">{{ caveat }}</p>
+    }
+
+    @for (group of groupViews(); track group.kind) {
+        <section
+            class="group"
+            [attr.aria-label]="group.label"
+        >
+            @if (group.label) {
+                <h4 class="group-label">{{ group.label }}</h4>
+            }
+            <div
+                class="grid"
+                role="table"
+                [style.--action-count]="actions().length"
+            >
+                <div
+                    class="grid-row header-row"
+                    role="row"
+                >
+                    <span role="columnheader">Item</span>
+                    @for (action of actions(); track action.code) {
+                        <span
+                            class="action-cell"
+                            role="columnheader"
+                            >{{ action.label }}</span
+                        >
+                    }
+                    <span
+                        class="action-cell"
+                        role="columnheader"
+                        aria-label="Reset"
+                    ></span>
+                </div>
+                @for (view of group.rows; track view.row.entity_id) {
+                    <div
+                        class="grid-row"
+                        role="row"
+                    >
+                        <span
+                            class="item-name"
+                            role="cell"
+                        >
+                            <span class="name-text">{{ view.row.name }}</span>
+                            @if (view.isOwn) {
+                                <span class="own-mark">Own</span>
+                                @if (view.actions.size === 0) {
+                                    <span class="no-access">No access</span>
+                                }
+                            }
+                        </span>
+                        @for (action of actions(); track action.code) {
+                            <span
+                                class="action-cell"
+                                role="cell"
+                                [matTooltip]="cellTooltip(view, action)"
+                            >
+                                <app-checkbox
+                                    color="secondary"
+                                    [ariaLabel]="view.row.name + ': ' + action.label"
+                                    [checked]="view.actions.has(action.code)"
+                                    [disabled]="isCellDisabled(view, action.code)"
+                                    (changed)="onCellToggle(group.kind, view, action.code, $event)"
+                                />
+                            </span>
+                        }
+                        <span
+                            class="action-cell"
+                            role="cell"
+                        >
+                            @if (view.isOwn && !view.isReadOnly && !readonly()) {
+                                <button
+                                    type="button"
+                                    class="reset-button"
+                                    [attr.aria-label]="'Reset ' + view.row.name + ' to default'"
+                                    matTooltip="Reset to default"
+                                    (click)="resetRow(group.kind, view)"
+                                >
+                                    <app-svg-icon
+                                        icon="refresh"
+                                        size="14px"
+                                    />
+                                </button>
+                            }
+                        </span>
+                    </div>
+                }
+            </div>
+            @if (group.loading) {
+                <p
+                    class="status"
+                    role="status"
+                >
+                    Loading…
+                </p>
+            } @else if (group.failed) {
+                <p
+                    class="status error"
+                    role="alert"
+                >
+                    Could not load the items.
+                    <button
+                        type="button"
+                        class="retry-button"
+                        (click)="retry(group.kind)"
+                    >
+                        Retry
+                    </button>
+                </p>
+            } @else if (group.rows.length === 0) {
+                <p class="status">No items</p>
+            } @else if (group.nextPage !== null) {
+                <div
+                    #pageSentinel
+                    class="page-sentinel"
+                    [attr.data-kind]="group.kind"
+                ></div>
+            }
+        </section>
+    }
+}

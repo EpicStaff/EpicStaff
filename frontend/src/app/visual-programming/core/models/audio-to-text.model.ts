@@ -1,3 +1,4 @@
+import type { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields } from '@shared/models';
 
 import { NodeIdentityDto } from './node-identity.model';
@@ -11,4 +12,6 @@ export interface GetAudioToTextNodeRequest extends AuthorshipFields, NodeIdentit
     input_map: Record<string, unknown>;
     output_variable_path: string | null;
     metadata: Record<string, unknown>;
+    /** View only. Absent in a version snapshot older than file access lists. */
+    storage_access_list?: MachineFileAccessRow[];
 }

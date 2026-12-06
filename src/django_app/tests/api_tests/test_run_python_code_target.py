@@ -10,13 +10,21 @@ store."""
 
 import pytest
 from django.utils import timezone
-from src.shared.models.storage_scope import StorageAction, StorageCredentials
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction, StorageCredentials
 from storage_credentials.services.session_credential_service import session_credential_service
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode, PythonCodeResult, PythonNode
-from tables.models.graph_models import GraphStorageFile, StorageFile, WebhookTriggerNode
+from tables.models import (
+    Graph,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
+    PythonCode,
+    PythonCodeResult,
+    PythonNode,
+)
+from tables.models.graph_models import StorageFile, WebhookTriggerNode
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -31,17 +39,8 @@ def minted_credentials(monkeypatch):
     """Stand in for minting a test run's storage credentials; records each scope asked for."""
     requested_scopes = []
 
-    def issue_for_test_run(
-        *, python_code_result, storage_allowed_paths, org_id, own_paths, shared_actions
-    ):
-        requested_scopes.append(
-            {
-                "storage_allowed_paths": storage_allowed_paths,
-                "org_id": org_id,
-                "own_paths": own_paths,
-                "shared_actions": shared_actions,
-            }
-        )
+    def issue_for_test_run(python_code_result, *, access, org_id, own_paths):
+        requested_scopes.append({"access": access, "org_id": org_id, "own_paths": own_paths})
         return StorageCredentials(access_key="test-access-key", secret_key="test-secret-key")
 
     monkeypatch.setattr(session_credential_service, "issue_for_test_run", issue_for_test_run)
@@ -70,15 +69,31 @@ def beta_graph(beta):
 
 
 @pytest.fixture
-def attached_file(acme, acme_graph):
-    storage_file = StorageFile.objects.create(org=acme, name="input.csv", path="docs/input.csv")
-    GraphStorageFile.objects.create(graph=acme_graph, storage_file=storage_file)
-    return storage_file
+def access_list(acme):
+    """A file access list letting its node view one file."""
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(
+        access_list=access_list,
+        storage_file=StorageFile.objects.create(org=acme, name="input.csv", path="docs/input.csv"),
+        can_view="allow",
+    )
+    return access_list
 
 
-def _python_node(graph, code="def main(): return 1"):
+VIEW_INPUT = CompiledFileAccess(
+    entries=(
+        StorageAccessEntry(
+            path="docs/input.csv", allowed_actions={StorageAction.READ}, denied_actions=set()
+        ),
+    )
+)
+
+
+def _python_node(graph, code="def main(): return 1", access_list=None):
     python_code = PythonCode.objects.create(code=code, entrypoint="main")
-    return PythonNode.objects.create(graph=graph, python_code=python_code)
+    return PythonNode.objects.create(
+        graph=graph, python_code=python_code, storage_access_list=access_list
+    )
 
 
 def _run_target(client, target_type, target_id, variables=None):
@@ -91,17 +106,17 @@ def _run_target(client, target_type, target_id, variables=None):
 
 @pytest.mark.django_db
 class TestPythonNodeTarget:
-    def test_storage_node_gets_attached_files_and_its_test_run_folder(
+    def test_storage_node_gets_its_saved_list_and_its_test_run_folder(
         self,
         acme_client,
         acme,
         acme_graph,
-        attached_file,
+        access_list,
         member_only,
         sandbox_intake,
         minted_credentials,
     ):
-        node = _python_node(acme_graph)
+        node = _python_node(acme_graph, access_list=access_list)
 
         response = _run_target(acme_client, "python_node", node.id, {"x": 1})
 
@@ -116,10 +131,9 @@ class TestPythonNodeTarget:
         assert task["storage_credentials"]["access_key"] == "test-access-key"
         assert minted_credentials == [
             {
-                "storage_allowed_paths": task["storage_allowed_paths"],
+                "access": VIEW_INPUT,
                 "org_id": acme.id,
                 "own_paths": [f"test-runs/python_node-{node.id}/"],
-                "shared_actions": frozenset(),
             }
         ]
         assert task["global_kwargs"]["org_id"] == acme.id
@@ -132,21 +146,7 @@ class TestPythonNodeTarget:
         assert result.created_by == member_only
         assert result.status == PythonCodeResult.Status.PENDING
 
-    def test_test_run_gets_the_actions_of_the_nodes_saved_grant(
-        self, acme_client, acme_graph, attached_file, sandbox_intake, minted_credentials
-    ):
-        node = _python_node(acme_graph)
-        PythonNode.objects.filter(pk=node.pk).update(
-            storage_grant_read=True, storage_grant_write=True, storage_grant_delete=False
-        )
-
-        response = _run_target(acme_client, "python_node", node.id)
-
-        assert response.status_code == 200, response.data
-        [requested] = minted_credentials
-        assert requested["shared_actions"] == {StorageAction.READ, StorageAction.WRITE}
-
-    def test_storage_node_without_attached_files_still_gets_its_folder(
+    def test_storage_node_without_a_list_still_gets_its_folder(
         self, acme_client, acme_graph, sandbox_intake, minted_credentials
     ):
         node = _python_node(acme_graph)
@@ -189,19 +189,22 @@ class TestPythonNodeTarget:
         assert not PythonCodeResult.objects.exists()
 
 
-def _webhook_trigger_node(graph):
+def _webhook_trigger_node(graph, access_list=None):
     python_code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
     return WebhookTriggerNode.objects.create(
-        graph=graph, node_name="webhook_entry", python_code=python_code
+        graph=graph,
+        node_name="webhook_entry",
+        python_code=python_code,
+        storage_access_list=access_list,
     )
 
 
 @pytest.mark.django_db
 class TestWebhookTriggerNodeTarget:
-    def test_storage_node_gets_attached_files_and_its_test_run_folder(
-        self, acme_client, acme, acme_graph, attached_file, sandbox_intake, minted_credentials
+    def test_storage_node_gets_its_saved_list_and_its_test_run_folder(
+        self, acme_client, acme, acme_graph, access_list, sandbox_intake, minted_credentials
     ):
-        node = _webhook_trigger_node(acme_graph)
+        node = _webhook_trigger_node(acme_graph, access_list)
 
         response = _run_target(acme_client, "webhook_trigger_node", node.id)
 
@@ -216,10 +219,9 @@ class TestWebhookTriggerNodeTarget:
         assert task["storage_credentials"]["access_key"] == "test-access-key"
         assert minted_credentials == [
             {
-                "storage_allowed_paths": task["storage_allowed_paths"],
+                "access": VIEW_INPUT,
                 "org_id": acme.id,
                 "own_paths": [f"test-runs/webhook_trigger_node-{node.id}/"],
-                "shared_actions": frozenset(),
             }
         ]
         assert task["global_kwargs"]["org_id"] == acme.id
@@ -406,7 +408,7 @@ class TestRequestShape:
         assert sandbox_intake.bodies == []
 
     def test_legacy_python_code_id_runs_bare_code_without_storage(
-        self, acme_client, acme_graph, attached_file, sandbox_intake
+        self, acme_client, acme_graph, sandbox_intake
     ):
         node = _python_node(acme_graph)
 
@@ -480,7 +482,20 @@ class TestTriggerNodeCodeNeedsRun:
 
         assert response.status_code == expected_status, response.data
         if expected_status == 403:
-            assert response.data["code"] == "permission_denied"
+            if named_by == "python_code_id" and flows_permissions == EDITOR:
+                # Named by its code, the flow that holds it is asked: the role may
+                # edit that flow and lacks Run on it.
+                assert response.data["code"] == "entity_permission_denied"
+                assert response.data["denied_entities"] == [
+                    {
+                        "entity_type": "flow",
+                        "id": acme_graph.id,
+                        "name": acme_graph.name,
+                        "action": "use",
+                    }
+                ]
+            else:
+                assert response.data["code"] == "permission_denied"
             assert not sandbox_intake.bodies
             assert not PythonCodeResult.objects.exists()
         else:

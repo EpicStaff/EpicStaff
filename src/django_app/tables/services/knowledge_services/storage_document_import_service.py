@@ -4,8 +4,11 @@ from enum import StrEnum
 from functools import reduce
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
 from tables.constants.upload_limits import UploadLimits, default_upload_limits
 from tables.exceptions import (
     FileSizeExceededException,
@@ -50,6 +53,8 @@ class SkipReason(StrEnum):
     UNSUPPORTED_TYPE = "unsupported_type"
     TOO_LARGE = "too_large"
     DUPLICATE = "duplicate"
+    # Provisional wire name, waiting for the project owner's approval.
+    EXPORT_NOT_ALLOWED = "export_not_allowed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,10 +93,24 @@ class StorageDocumentImportService:
     Coordinates only: the storage manager owns the bytes and
     ``DocumentManagementService`` owns creating documents, so an import goes
     through exactly the same validation and transaction as a browser upload.
+
+    Reading a file into a collection exports its content, so every file imported
+    needs Export. A file or folder chosen by id that the caller cannot View answers
+    like a missing one, and every file chosen by id needs Export, all or nothing. A
+    file reached through a chosen folder is taken as the caller sees the folder: one
+    the caller cannot View is left out unseen, one without Export is skipped and
+    reported.
+
+    Args:
+        entity_permissions: What the caller may do on the files of the organization.
     """
 
-    def __init__(self, storage_manager: StorageManager):
+    def __init__(
+        self, storage_manager: StorageManager, *, entity_permissions: EntityPermissionResolver
+    ):
         self._storage_manager = storage_manager
+        self._entity_permissions = entity_permissions
+        self._file_kind = kind_for("file")
 
     def import_files(
         self,
@@ -129,8 +148,11 @@ class StorageDocumentImportService:
                 default so a caller cannot omit it unnoticed; None records no edit.
 
         Raises:
-            StorageFilesNotFoundException: An id is missing, in another org, or a
-                system file — or a file's bytes are gone from the object store.
+            StorageFilesNotFoundException: An id is missing, in another org, a
+                system file or not viewable by the caller — or a file's bytes are
+                gone from the object store.
+            EntityPermissionDeniedError: Some supported file chosen by id lacks
+                Export; nothing is imported.
             NothingToImportException: Every selected file was skipped.
             StorageImportLimitExceededException: Too many files or bytes selected.
             CollectionNotFoundException: The collection does not exist, belongs to
@@ -149,6 +171,9 @@ class StorageDocumentImportService:
         requested_rows = self._load_requested_rows(org_id, storage_file_ids, max_candidates)
         file_rows = self._expand_folders(org_id, requested_rows, max_candidates)
         supported_rows, skipped = self._drop_unsupported_types(file_rows)
+        chosen_file_ids = {row.id for row in requested_rows if row.item_type == "file"}
+        supported_rows, export_skips = self._keep_exportable(supported_rows, chosen_file_ids)
+        skipped.extend(export_skips)
         self._check_file_count(supported_rows, limits)
 
         candidates = [self._with_known_size(org_id, row) for row in supported_rows]
@@ -218,9 +243,8 @@ class StorageDocumentImportService:
             logged_files,
         )
 
-    @staticmethod
     def _load_requested_rows(
-        org_id: int, storage_file_ids: list[int], max_candidates: int
+        self, org_id: int, storage_file_ids: list[int], max_candidates: int
     ) -> list[StorageFile]:
         unique_ids = set(storage_file_ids)
         if len(unique_ids) > max_candidates:
@@ -228,20 +252,16 @@ class StorageDocumentImportService:
                 f"Cannot select more than {max_candidates} storage items at once"
             )
 
-        rows = list(
-            StorageFile.objects.filter(org_id=org_id, id__in=unique_ids, is_system=False).only(
-                *_STORAGE_ROW_FIELDS
-            )
-        )
+        requested = StorageFile.objects.filter(org_id=org_id, id__in=unique_ids, is_system=False)
+        rows = list(self._viewable(requested).only(*_STORAGE_ROW_FIELDS))
         # One generic 404 for the whole request, so the response never tells
         # which of the ids exists in another organization.
         if len(rows) != len(unique_ids):
             raise StorageFilesNotFoundException()
         return rows
 
-    @staticmethod
     def _expand_folders(
-        org_id: int, requested_rows: list[StorageFile], max_candidates: int
+        self, org_id: int, requested_rows: list[StorageFile], max_candidates: int
     ) -> list[StorageFile]:
         rows_by_id = {row.id: row for row in requested_rows if row.item_type == "file"}
         folder_paths = [row.path for row in requested_rows if row.item_type == "folder"]
@@ -250,10 +270,11 @@ class StorageDocumentImportService:
             under_any_folder = reduce(
                 operator.or_, (Q(path__startswith=path) for path in folder_paths)
             )
+            nested = StorageFile.objects.filter(
+                under_any_folder, org_id=org_id, item_type="file", is_system=False
+            )
             nested_files = (
-                StorageFile.objects.filter(
-                    under_any_folder, org_id=org_id, item_type="file", is_system=False
-                )
+                self._viewable(nested)
                 .only(*_STORAGE_ROW_FIELDS)
                 .order_by("path")[: max_candidates + 1]
             )
@@ -266,6 +287,40 @@ class StorageDocumentImportService:
             )
 
         return sorted(rows_by_id.values(), key=lambda row: row.path)
+
+    def _keep_exportable(
+        self, file_rows: list[StorageFile], chosen_file_ids: set[int]
+    ) -> tuple[list[StorageFile], list[SkippedStorageFile]]:
+        """Require Export on the files chosen by id; skip the folder-reached ones without it.
+
+        Raises:
+            EntityPermissionDeniedError: A file chosen by id lacks Export.
+        """
+        self._entity_permissions.assert_can(
+            self._file_kind,
+            [row.id for row in file_rows if row.id in chosen_file_ids],
+            Permission.EXPORT,
+            not_found=StorageFilesNotFoundException(),
+        )
+        exportable: list[StorageFile] = []
+        skipped: list[SkippedStorageFile] = []
+        for row in file_rows:
+            # Each row carries the caller's actions from `_viewable`: no query per row.
+            if row.id in chosen_file_ids or self._entity_permissions.can(
+                self._file_kind, row, Permission.EXPORT
+            ):
+                exportable.append(row)
+            else:
+                skipped.append(
+                    SkippedStorageFile(
+                        storage_file_id=row.id, path=row.path, reason=SkipReason.EXPORT_NOT_ALLOWED
+                    )
+                )
+        return exportable, skipped
+
+    def _viewable(self, storage_files: QuerySet) -> QuerySet:
+        """Narrow `storage_files` to the ones the caller may View."""
+        return self._entity_permissions.accessible(self._file_kind, queryset=storage_files)
 
     @staticmethod
     def _drop_unsupported_types(

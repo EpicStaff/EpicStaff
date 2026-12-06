@@ -31,7 +31,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, takeQueryParams } from '@shared/utils';
+import { canOnEntity, escapeHtml, takeQueryParams } from '@shared/utils';
 import { defer, Observable, of, Subject } from 'rxjs';
 import { defaultIfEmpty, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 
@@ -128,9 +128,11 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     protected readonly ActionCode = ActionCode;
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
 
-    /** Read-only mode when the active org can't mutate agents/surfaces. */
+    /** Read-only mode when the user may not edit the selected agent (or, with none selected, mutate agents at all). */
     protected readonly agentsReadOnly = computed<boolean>(() => {
         this.permissions.active();
+        const agent = this.store.selectedAgent();
+        if (agent) return !canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
         return !this.permissions.canAny(ResourceCode.Agents, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
     });
 
@@ -152,7 +154,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     /** Can the selected item (agent or surface) be deleted in the active org? */
     protected readonly canDeleteSelected = computed<boolean>(() => {
         this.permissions.active();
-        if (this.store.selectedAgent()) return this.permissions.can(ResourceCode.Agents, ActionCode.Delete);
+        const agent = this.store.selectedAgent();
+        if (agent) return canOnEntity(agent, ActionCode.Delete, this.permissions, ResourceCode.Agents);
         if (this.store.selectedSurface()) return this.permissions.can(ResourceCode.Surfaces, ActionCode.Delete);
         return false;
     });
@@ -207,12 +210,18 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return SURFACE_CATEGORIES.find((c) => c.id === place) ?? null;
     });
 
-    /** May the user move the selected agent or shared surface to another group? */
-    private readonly canRegroupAgents = computed<boolean>(() => {
-        this.permissions.active();
-        return this.permissions.can(ResourceCode.Agents, ActionCode.Update);
+    /**
+     * A surface an agent owns is that agent's content: changing it needs Edit on the agent. A shared surface keeps
+     * the type-level check of the surface detail.
+     */
+    protected readonly selectedSurfaceOwnerReadOnly = computed<boolean>(() => {
+        const ownerAgentId = this.store.selectedSurfaceView()?.surface.owner_agent;
+        if (ownerAgentId == null) return false;
+        const ownerAgent = this.store.agents().find((agent) => agent.id === ownerAgentId);
+        return !!ownerAgent && !canOnEntity(ownerAgent, ActionCode.Update, this.permissions, ResourceCode.Agents);
     });
 
+    /** May the user move a shared surface to another group? An agent is moved by `canRegroupAgent`. */
     private readonly canRegroupSurfaces = computed<boolean>(() => {
         this.permissions.active();
         return this.permissions.can(ResourceCode.Surfaces, ActionCode.Update);
@@ -225,7 +234,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             // Under its agent the surface is never grouped itself: the crumb is the agent's group, and picking moves the agent.
             return [
                 { label: 'AGENTS' },
-                ...this.groupCrumb(sv.ownerAgent.group, this.canRegroupAgents()),
+                ...this.groupCrumb(sv.ownerAgent.group, this.canRegroupAgent(sv.ownerAgent)),
                 { label: sv.ownerAgent.name, navAgentId: sv.ownerAgent.id },
                 { label: 'Surfaces', navAgentSurfacesId: sv.ownerAgent.id },
                 { label: sv.surface.name },
@@ -244,7 +253,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         if (!doc) return [];
         return [
             { label: 'AGENTS' },
-            ...this.groupCrumb(doc.agent.group, this.canRegroupAgents()),
+            ...this.groupCrumb(doc.agent.group, this.canRegroupAgent(doc.agent)),
             { label: doc.agent.name, navAgentId: doc.agent.id },
             { label: 'Instructions', navAgentInstructionsId: doc.agent.id },
             { label: doc.instruction.name },
@@ -256,7 +265,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         if (agent) {
             return [
                 { label: 'AGENTS' },
-                ...this.groupCrumb(agent.group, this.canRegroupAgents()),
+                ...this.groupCrumb(agent.group, this.canRegroupAgent(agent)),
                 { label: agent.name },
             ];
         }
@@ -710,6 +719,11 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             .subscribe((result) => {
                 if (result === true) this.store.deleteGroup(groupId);
             });
+    }
+
+    /** Moving an agent to another group edits it: Edit on that agent. */
+    private canRegroupAgent(agent: AgentDefinition): boolean {
+        return canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
     }
 
     /**

@@ -220,6 +220,20 @@ async def test_runner_installs_template_and_five_policies():
 
 
 @pytest.mark.asyncio
+async def test_user_actions_template_maps_the_detail_lines_as_text(monkeypatch):
+    monkeypatch.setattr(
+        runner, "DOMAINS", enabled_domains(sessions_enabled=False, user_actions_enabled=True)
+    )
+    cluster = FakeCluster()
+
+    await setup_indices(FakeClient(cluster))
+
+    properties = cluster.templates["audit_user_actions"]["template"]["mappings"]["properties"]
+    assert properties["details"] == {"type": "text"}
+    assert properties["number"] == {"type": "long"}
+
+
+@pytest.mark.asyncio
 async def test_runner_is_idempotent():
     cluster = FakeCluster()
     await setup_indices(FakeClient(cluster))

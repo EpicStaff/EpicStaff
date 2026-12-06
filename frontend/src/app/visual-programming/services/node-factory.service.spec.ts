@@ -31,7 +31,7 @@ describe('NodeFactoryService', () => {
         const note = factory.createNode(NodeType.NOTE, { nodeUuid: 'copied-node-uuid' });
         const python = factory.createNode(NodeType.PYTHON);
 
-        expect(python.storageGrants).toEqual({ read: false, write: false, delete: false });
+        expect(python.storageAccessList).toEqual([]);
         expect(python.nodeNumber).toBe(5);
         expect(note.nodeNumber).toBeUndefined();
         expect(note.nodeUuid).toEqual(expect.any(String));

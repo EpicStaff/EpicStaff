@@ -20,7 +20,7 @@ import {
     RadioButtonComponent,
     SelectItem,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ApiErrorItem, ResourceCode } from '@shared/models';
 import { EMPTY, Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -28,6 +28,7 @@ import { tap } from 'rxjs/operators';
 import { ToastService } from '../../../../services/notifications';
 import { CollectionGraphRag, CreateGraphRagIndexConfigRequest, GraphRagFileType } from '../../models/graph-rag.model';
 import { IndexingDocumentInfo, RagConfiguration } from '../../models/rag-configuration';
+import { CollectionsStorageService } from '../../services/collections-storage.service';
 import { GraphRagDocumentsStorageService } from '../../services/graph-rag-documents-storage.service';
 import { KnowledgeSourcesPollingService } from '../../services/knowledge-sources-polling.service';
 import { GraphRagFilesListComponent, GraphRagIndexMode } from './files-list/files-list.component';
@@ -56,7 +57,7 @@ const INDEX_MODE_OPTIONS: SelectItem<GraphRagIndexMode>[] = [
         AppSvgIconComponent,
         HelpTooltipComponent,
         LoadingSpinnerComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
 })
 export class GraphRagConfigurationComponent implements OnInit, RagConfiguration {
@@ -64,9 +65,14 @@ export class GraphRagConfigurationComponent implements OnInit, RagConfiguration 
     private destroyRef = inject(DestroyRef);
     private documentsStorage = inject(GraphRagDocumentsStorageService);
     private pollingService = inject(KnowledgeSourcesPollingService);
+    private readonly collectionsStorage = inject(CollectionsStorageService);
 
     graphRag = input.required<CollectionGraphRag>();
     canIndexChange = input<WritableSignal<boolean>>();
+    /** The loaded collection of the RAG: choosing its files and indexing edit it, so they need Edit on it. */
+    protected readonly collection = computed(
+        () => this.collectionsStorage.findCollection(this.graphRag().collection_id) ?? {}
+    );
 
     indexParameters = viewChild.required<AppGraphRagParametersComponent>('indexParameters');
 

@@ -1,5 +1,5 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { BulkDeleteResponse, BulkDeleteTarget } from '@shared/models';
+import { BulkDeleteResponse, BulkDeleteTarget, FileAccessDroppedWarning } from '@shared/models';
 import { StorageService } from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 import { catchError, delay, shareReplay, tap } from 'rxjs/operators';
@@ -240,7 +240,10 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
         );
     }
 
-    public copyFlow(sourceId: number, newName: string): Observable<GraphDto> {
+    public copyFlow(
+        sourceId: number,
+        newName: string
+    ): Observable<GraphDto & { warnings?: FileAccessDroppedWarning[] }> {
         return this.flowsApiService.copyGraph(sourceId, newName).pipe(tap((created) => this.addFlowToCache(created)));
     }
 
@@ -264,7 +267,7 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
                 .filter((f) => !idSet.has(f.id))
                 .map((f) => {
                     if (!f.subflows?.length) return f;
-                    const updatedSubflows = f.subflows.filter((s) => !idSet.has(s.id));
+                    const updatedSubflows = f.subflows.filter((s) => s.id === null || !idSet.has(s.id));
                     if (updatedSubflows.length === f.subflows.length) return f;
                     return { ...f, subflows: updatedSubflows };
                 })

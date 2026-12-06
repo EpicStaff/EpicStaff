@@ -49,7 +49,7 @@ class TestSubflowUsage:
         response = client.get(_url(target_graph.id))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"parent_flow_ids": []}
+        assert response.data == {"parent_flow_ids": [], "parent_flows": []}
 
     def test_single_parent(
         self, client_as, admin_acme, acme, target_graph, parent_graph_a
@@ -116,7 +116,7 @@ class TestSubflowUsage:
         response = client.get(_url(target_graph.id))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"parent_flow_ids": []}
+        assert response.data == {"parent_flow_ids": [], "parent_flows": []}
 
     def test_cross_org_returns_404(
         self, client_as, admin_beta, beta, target_graph

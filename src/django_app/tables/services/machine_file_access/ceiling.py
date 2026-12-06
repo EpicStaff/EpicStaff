@@ -1,0 +1,567 @@
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import reduce
+from operator import or_
+
+from agents.models.surface_models import StorageAccess
+from rbac.access.bitmask import bitmask_to_actions
+from rbac.access.catalog import applicable_actions_for
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.errors import DeniedEntity
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS, _FileAccessFlag
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.exceptions import OrgMembershipRequiredError
+from rbac.models.enums import Permission
+from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+
+_FOLDER = "folder"
+
+
+@dataclass(frozen=True)
+class DroppedFileAccess:
+    """The allowed flags of one file access row a copy or a version restore did not carry over.
+
+    Attributes:
+        path: The file or folder of the row, as `StorageFile.path` holds it.
+        flags: The dropped flags (`FILE_ACCESS_FLAGS` entries), in row order.
+        source: The node or surface whose row it is, by name; "" when not told.
+        file_gone: The flags were dropped because the file no longer exists (a flow
+            version's row), not because the saver does not hold them; `path` is ""
+            when the file is gone for good.
+    """
+
+    path: str
+    flags: tuple[_FileAccessFlag, ...]
+    source: str = ""
+    file_gone: bool = False
+
+
+@dataclass(frozen=True)
+class _Granted:
+    """What the rows of one path allow: the path's item type and its allowed flags."""
+
+    item_type: str
+    flags: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Shortfall:
+    """What the saver lacks for the allowed flags of one path.
+
+    Attributes:
+        flags: The allowed flags the saver may not hand out.
+        missing: The actions lacking on the path itself, as a bit mask.
+        missing_inside: The actions a folder's flags give that something inside it
+            lacks, as a bit mask.
+        needed_inside: What a folder's flags need of (every file, every folder) inside
+            it, as bit masks.
+    """
+
+    flags: frozenset[str]
+    missing: int
+    missing_inside: int = 0
+    needed_inside: tuple[int, int] = (0, 0)
+
+
+class MachineFileAccessCeiling:
+    """The delegation ceiling: a machine gets only the file actions its configurer holds (spec 8.2).
+
+    List and view need View on the file or folder; edit needs Edit, and Create on a
+    folder; delete needs Delete. A flag on a folder also needs its action on everything
+    inside it, hidden items counted, and on each folder inside what it needs on the
+    folder itself. Deny and unset need nothing.
+
+    A row is a `FileAccessRow`. Rows of one path are read together: a flag counts as
+    given when any of them allows it, whatever another one denies, so rows combined from
+    several lists are never under-checked.
+    """
+
+    def __init__(self, resolver: EntityPermissionResolver):
+        self._resolver = resolver
+
+    def assert_may_set(
+        self, *, before: Iterable[FileAccessRow], after: Iterable[FileAccessRow]
+    ) -> None:
+        """Require the saver to hold every flag `after` allows that `before` did not.
+
+        Only what becomes reachable is checked (`_newly_granted`): a flag already
+        allowed before keeps saving even if the saver lost the action since, and taking a
+        deny row away counts as allowing what it denied.
+
+        Raises:
+            MachineFileAccessDeniedError: A newly allowed flag needs an action the saver
+                lacks; every such file is named or counted, all or nothing.
+        """
+        refusal = self.refusal(before=before, after=after)
+        if refusal is not None:
+            raise refusal
+
+    def refusal(
+        self, *, before: Iterable[FileAccessRow], after: Iterable[FileAccessRow]
+    ) -> MachineFileAccessDeniedError | None:
+        """Return the refusal `assert_may_set` raises, or None when the saver may set `after`.
+
+        For a caller that judges several machines before refusing any of them.
+        """
+        return self._refusal_of_each([(before, after)])
+
+    def _refusal_of_each(
+        self,
+        changes: Iterable[tuple[Iterable[FileAccessRow], Iterable[FileAccessRow]]],
+        *,
+        meets_unseen_allows: bool = False,
+    ) -> MachineFileAccessDeniedError | None:
+        """Return one refusal for several machines' changes, each a (before, after) pair, or None.
+
+        Each machine is judged on its own rows (a deny of one never hides what another
+        allows); what every machine newly gives is checked in one set of queries, so the
+        refusal names everything once.
+
+        Args:
+            meets_unseen_allows: The rows are one list among others its machines combine
+                (a shared surface): see `_newly_granted`.
+        """
+        granted: dict[str, _Granted] = {}
+        for before, after in changes:
+            _merge_into(
+                granted,
+                _newly_granted(list(before), list(after), meets_unseen_allows=meets_unseen_allows),
+            )
+        shortfalls = self._shortfalls(granted)
+        return self._denial(shortfalls) if shortfalls else None
+
+    def assert_holds_all(self, rows: Iterable[FileAccessRow]) -> None:
+        """Require the saver to hold every flag the rows allow: the code running under them changes.
+
+        Raises:
+            MachineFileAccessDeniedError: As `assert_may_set`.
+        """
+        self.assert_may_set(before=(), after=rows)
+
+    def _assert_may_change(
+        self,
+        *,
+        before: Sequence[FileAccessRow],
+        after: Sequence[FileAccessRow],
+        code_runs_anew: bool,
+        lists: Iterable[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]] = (),
+    ) -> None:
+        """`assert_may_set` of a machine's change as `_judged_change` judges it, and of each list it changes.
+
+        Args:
+            before: Every row the machine combines now.
+            after: Every row it combines after the change.
+            lists: Each list of the machine the change saves or newly attaches, as (its
+                rows before, its rows after). Each is also judged on its own: a row new or
+                wider in it needs the saver's actions even where another list of the
+                machine already allows them, since the row outlives that other list.
+
+        Raises:
+            MachineFileAccessDeniedError: As `assert_may_set`.
+        """
+        refusal = self._refusal_of_each(
+            [_judged_change(before, after, code_runs_anew=code_runs_anew), *lists]
+        )
+        if refusal is not None:
+            raise refusal
+
+    def held_subset(
+        self, rows: Iterable[FileAccessRow], *, source: str = ""
+    ) -> tuple[list[FileAccessRow], list[DroppedFileAccess]]:
+        """Return the rows with every allowed flag the saver does not hold set to unset.
+
+        For a copy, which keeps what the copier may hand out and reports the rest. Every
+        row is kept, with its deny and unset flags as they are: they need nothing (spec
+        8.2), and dropping a deny could widen what another row allows.
+
+        Args:
+            source: The node or surface the rows belong to, carried into each report.
+
+        Returns:
+            Every row in its order, lowered, and one entry per row that lost a flag.
+        """
+        (kept,), dropped = self._held_subsets([(source, list(rows))])
+        return kept, dropped
+
+    def _held_subsets(
+        self,
+        groups: Sequence[tuple[str, list[FileAccessRow]]],
+        *,
+        judged: dict[tuple[str, str], bool] | None = None,
+    ) -> tuple[list[list[FileAccessRow]], list[DroppedFileAccess]]:
+        """`held_subset` for several machines at once, each a (source, rows) pair, in one set of queries.
+
+        Whether a flag is held on a path depends on that flag alone, so judging every
+        group's rows together lowers each group as judging it alone would.
+
+        Args:
+            judged: Whether the saver holds each (path, flag name) judged before, filled
+                in with what this call judges: a caller lowering rows in several calls
+                (a copy, node by node) runs the ceiling's queries only for what is new.
+
+        Returns:
+            Each group's rows, lowered, in group order, and every report.
+        """
+        judged = {} if judged is None else judged
+        self._judge(_granted_by_path(row for _, rows in groups for row in rows), judged)
+        kept_by_group: list[list[FileAccessRow]] = []
+        dropped: list[DroppedFileAccess] = []
+        for source, rows in groups:
+            kept: list[FileAccessRow] = []
+            for path, item_type, *values in rows:
+                not_held = {
+                    flag.field_name
+                    for flag in FILE_ACCESS_FLAGS
+                    if not judged.get((path, flag.field_name), True)
+                }
+                lowered = [
+                    StorageAccess.UNSET
+                    if flag.field_name in not_held and value == StorageAccess.ALLOW
+                    else value
+                    for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True)
+                ]
+                dropped_flags = tuple(
+                    flag
+                    for flag, before, after in zip(FILE_ACCESS_FLAGS, values, lowered, strict=True)
+                    if before != after
+                )
+                if dropped_flags:
+                    dropped.append(DroppedFileAccess(path=path, flags=dropped_flags, source=source))
+                kept.append((path, item_type, *lowered))
+            kept_by_group.append(kept)
+        return kept_by_group, dropped
+
+    def _judge(
+        self, granted_by_path: Mapping[str, _Granted], judged: dict[tuple[str, str], bool]
+    ) -> None:
+        """Record in `judged` whether the saver holds each allowed flag not judged yet, by (path, flag name)."""
+        unjudged = {}
+        for path, granted in granted_by_path.items():
+            flags = frozenset(name for name in granted.flags if (path, name) not in judged)
+            if flags:
+                unjudged[path] = _Granted(granted.item_type, flags)
+        shortfalls = self._shortfalls(unjudged)
+        for path, granted in unjudged.items():
+            not_held = shortfalls[path].flags if path in shortfalls else frozenset()
+            judged.update(((path, name), name not in not_held) for name in granted.flags)
+
+    def _keys_refused[Key: Hashable](
+        self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
+    ) -> set[Key]:
+        """Return the keys whose rows allow a flag the saver may not hand out.
+
+        As `assert_holds_all` judges each key's rows, but in the ceiling's queries once
+        for every key, and without the refusal's wording: for a page telling which of its
+        items are locked. Whether a flag is held on a path depends on that flag alone, so
+        judging every key's flags together answers each key as judging it alone would.
+        """
+        granted_by_key = {key: _newly_granted([], list(rows)) for key, rows in rows_by_key.items()}
+        every_granted: dict[str, _Granted] = {}
+        for granted_by_path in granted_by_key.values():
+            _merge_into(every_granted, granted_by_path)
+        shortfalls = self._shortfalls(every_granted)
+        return {
+            key
+            for key, granted_by_path in granted_by_key.items()
+            if any(
+                path in shortfalls and granted.flags & shortfalls[path].flags
+                for path, granted in granted_by_path.items()
+            )
+        }
+
+    def _shortfalls(self, granted_by_path: Mapping[str, _Granted]) -> dict[str, _Shortfall]:
+        """Return what the saver lacks, by path, for the paths whose flags they cannot all hand out.
+
+        Two queries at most: the saver's actions on the paths, then which actions
+        something inside the folders whose flags the saver holds on the folder itself
+        lacks; no item inside is read.
+        """
+        if not granted_by_path:
+            return {}
+        masks = self._resolver.file_masks_for_paths(granted_by_path)
+        not_held_by_path: dict[str, set[str]] = {}
+        missing_by_path: dict[str, int] = {}
+        # Asked inside a folder only for flags the folder itself allows: what lies inside
+        # would not change a refusal of the folder.
+        held_on_folders: dict[str, list[_FileAccessFlag]] = {}
+        for path, granted in granted_by_path.items():
+            is_folder = granted.item_type == _FOLDER
+            not_held, missing = set(), 0
+            for flag in FILE_ACCESS_FLAGS:
+                if flag.field_name not in granted.flags:
+                    continue
+                needed = _needed_on_a_folder(flag) if is_folder else int(flag.permission)
+                if needed & ~masks[path]:
+                    not_held.add(flag.field_name)
+                    missing |= needed & ~masks[path]
+                elif is_folder:
+                    held_on_folders.setdefault(path, []).append(flag)
+            not_held_by_path[path], missing_by_path[path] = not_held, missing
+
+        # A file inside needs each flag's action; a folder inside its folder action too, as
+        # the folder itself does: edit lets the machine create files in every folder inside.
+        needed_inside_by_folder = {
+            path: (
+                reduce(or_, (int(flag.permission) for flag in held)),
+                reduce(or_, (_needed_on_a_folder(flag) for flag in held)),
+            )
+            for path, held in held_on_folders.items()
+        }
+        shortfalls = {}
+        missing_inside_by_folder = self._resolver.file_actions_lacking_inside(
+            needed_inside_by_folder
+        )
+        for path in granted_by_path:
+            held = held_on_folders.get(path, [])
+            missing_inside = missing_inside_by_folder.get(path, 0)
+            not_held = not_held_by_path[path] | {
+                flag.field_name for flag in held if _needed_on_a_folder(flag) & missing_inside
+            }
+            if not_held:
+                shortfalls[path] = _Shortfall(
+                    frozenset(not_held),
+                    missing_by_path[path],
+                    missing_inside,
+                    needed_inside_by_folder.get(path, (0, 0)),
+                )
+        return shortfalls
+
+    def _denial(self, shortfalls: Mapping[str, _Shortfall]) -> MachineFileAccessDeniedError:
+        """The refusal naming each file the saver can view and counting the others, each once.
+
+        An item inside a refused folder is named when the saver can view it and counted
+        otherwise, like a file of the list itself, up to `NAMED_DENIED_LIMIT` named; the
+        folder is named with the action its contents lack.
+        """
+        refused = self._resolver.refused_files(
+            missing_at={
+                path: shortfall.missing
+                for path, shortfall in shortfalls.items()
+                if shortfall.missing
+            },
+            needed_inside={
+                path: shortfall.needed_inside
+                for path, shortfall in shortfalls.items()
+                if shortfall.missing_inside
+            },
+        )
+        return MachineFileAccessDeniedError(
+            denied=refused.denied,
+            denied_inside=self._folders_lacking_inside(shortfalls),
+            hidden_denied_count=refused.hidden_denied_count,
+            more_denied_count=refused.more_denied_count,
+        )
+
+    def _folders_lacking_inside(self, shortfalls: Mapping[str, _Shortfall]) -> list[DeniedEntity]:
+        """Name each refused folder the saver can view with the actions its contents lack."""
+        paths = [path for path, shortfall in shortfalls.items() if shortfall.missing_inside]
+        if not paths:
+            return []
+        kind = kind_for(_FILE_KIND_CODE)
+        viewable = {
+            folder.path: folder
+            for folder in self._resolver.accessible(
+                kind, Permission.READ, kind.model._default_manager.filter(path__in=paths)
+            ).only("pk", "path", kind.name_field)
+        }
+        applicable = applicable_actions_for(kind.resource_type)
+        return [
+            DeniedEntity(
+                entity_type=kind.code,
+                id=viewable[path].pk,
+                name=getattr(viewable[path], kind.name_field),
+                action=action_code,
+            )
+            for path in paths
+            if path in viewable
+            for action_code in bitmask_to_actions(
+                shortfalls[path].missing_inside, applicable=applicable
+            )
+        ]
+
+
+def _needed_on_a_folder(flag: _FileAccessFlag) -> int:
+    """The actions a flag needs on a folder, as a bit mask: its action, and its folder action."""
+    return int(flag.permission) | int(flag.permission_on_folder)
+
+
+def _judged_change(
+    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow], *, code_runs_anew: bool
+) -> tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]:
+    """A machine's change as the ceiling judges it: no before when code newly runs with its rows.
+
+    Code runs anew with the rows when it changes under them, and when a tool using
+    storage is newly allowed on the machine: either may read every row, so every allowed
+    flag of `after` needs the saver's action (`assert_holds_all`, spec 8.2).
+    """
+    return ((), after) if code_runs_anew else (before, after)
+
+
+def _newly_granted(
+    before: Sequence[FileAccessRow],
+    after: Sequence[FileAccessRow],
+    *,
+    meets_unseen_allows: bool = False,
+) -> dict[str, _Granted]:
+    """The flags `after` makes reachable that `before` did not, by the path to check them on.
+
+    The one owner of "what does this change give a machine". Rows are read as a
+    credential reads them: a folder row covers its contents, and a deny wins over an
+    allow. So per flag:
+
+    - an allow on a path no allow of `before` covered is new on that path;
+    - an allow on a path a deny of `before` covered is new there, unless a deny of
+      `after` still covers it;
+    - otherwise each deny of `before` inside the allowed path that `after` no longer
+      covers with a deny frees that inner path: new there (spec 8.2, taking a deny
+      away counts as allowing what it denied).
+
+    Denies of `after` are read only against `before`'s denies, never to hide an allow of
+    `after`: rows merged from several machines (a python tool's) are never under-checked.
+    With no `before`, every allowed flag is new, as `assert_holds_all` needs.
+
+    With `meets_unseen_allows` (a shared surface, whose machines combine it with lists
+    this change does not see), every deny of `before` that no deny of `after` still
+    covers is new on its path, whether or not these rows allow around it: the allow it
+    held back may come from another list. Fails closed.
+
+    Paths are compared as the credential writes them (`_entry_path`); the result is
+    keyed by the rows' own paths.
+    """
+    # NOTE: pairwise scan of paths per flag, fine for lists of tens of rows; index by
+    # prefix if lists grow to thousands.
+    stored_paths = {
+        _entry_path(path, item_type): (path, item_type) for path, item_type, *_ in (*before, *after)
+    }
+    before_allowed, before_denied = _paths_by_flag(before)
+    after_allowed, after_denied = _paths_by_flag(after)
+    new_flags: dict[str, set[str]] = {}
+    for flag in FILE_ACCESS_FLAGS:
+        name = flag.field_name
+        denied_before = before_denied.get(name, set())
+        denied_after = after_denied.get(name, set())
+        for path in after_allowed.get(name, set()):
+            if not _covered(path, before_allowed.get(name, set())):
+                new_flags.setdefault(path, set()).add(name)
+            elif _covered(path, denied_before):
+                if not _covered(path, denied_after):
+                    new_flags.setdefault(path, set()).add(name)
+            else:
+                for freed in denied_before:
+                    if (
+                        freed != path
+                        and _covered(freed, {path})
+                        and not _covered(freed, denied_after)
+                    ):
+                        new_flags.setdefault(freed, set()).add(name)
+        if meets_unseen_allows:
+            for freed in denied_before:
+                if not _covered(freed, denied_after):
+                    new_flags.setdefault(freed, set()).add(name)
+    return {
+        stored_paths[path][0]: _Granted(stored_paths[path][1], frozenset(flags))
+        for path, flags in new_flags.items()
+    }
+
+
+def _paths_by_flag(
+    rows: Iterable[FileAccessRow],
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The paths each flag is allowed on, and those it is denied on, by flag name, as `_entry_path` writes them."""
+    allowed: dict[str, set[str]] = {}
+    denied: dict[str, set[str]] = {}
+    for stored_path, item_type, *values in rows:
+        path = _entry_path(stored_path, item_type)
+        for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True):
+            if value == StorageAccess.ALLOW:
+                allowed.setdefault(flag.field_name, set()).add(path)
+            elif value == StorageAccess.DENY:
+                denied.setdefault(flag.field_name, set()).add(path)
+    return allowed, denied
+
+
+def _covered(path: str, by: Iterable[str]) -> bool:
+    """Whether a row on one of the paths `by` reaches `path`: the same path, or a folder holding it."""
+    return any(path == other or (other.endswith("/") and path.startswith(other)) for other in by)
+
+
+def _merge_into(granted: dict[str, _Granted], more: Mapping[str, _Granted]) -> None:
+    for path, extra in more.items():
+        known = granted.get(path)
+        granted[path] = (
+            extra if known is None else _Granted(extra.item_type, known.flags | extra.flags)
+        )
+
+
+def _render_file_access_warning(dropped: DroppedFileAccess) -> dict:
+    """The `warnings` item telling a dropped file action, for a copy's or a flow version's response."""
+    actions = [flag.action_name for flag in dropped.flags]
+    listed = ", ".join(actions)
+    if not dropped.file_gone:
+        held_word = "it" if len(actions) == 1 else "them"
+        reason = f"you do not hold {held_word}"
+        message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — {reason}"
+    elif dropped.path:
+        message = (
+            f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — "
+            "the file no longer exists"
+        )
+    else:
+        message = f"Dropped {listed} on a deleted file in '{dropped.source}'"
+    return {
+        "type": "file_access_dropped",
+        "path": dropped.path,
+        "source": dropped.source,
+        "actions": actions,
+        "message": message,
+    }
+
+
+def _granted_by_path(rows: Iterable[FileAccessRow]) -> dict[str, _Granted]:
+    """The flags any of the rows allows, by path."""
+    granted: dict[str, tuple[str, set[str]]] = {}
+    for path, item_type, *values in rows:
+        flags = granted.setdefault(path, (item_type, set()))[1]
+        flags.update(
+            flag.field_name
+            for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True)
+            if value == StorageAccess.ALLOW
+        )
+    return {
+        path: _Granted(item_type, frozenset(flags))
+        for path, (item_type, flags) in granted.items()
+        if flags
+    }
+
+
+def _ceiling_for_request(request) -> MachineFileAccessCeiling:
+    """The ceiling of the caller of `request`; without a request nobody holds anything."""
+    if request is None:
+        return _ceiling_holding_nothing(org_id=None)
+    return MachineFileAccessCeiling(EntityPermissionResolver.for_request(request))
+
+
+def _ceiling_for_user(user, org_id: int) -> MachineFileAccessCeiling:
+    """The ceiling of `user` in `org_id`; no user, or one outside the organization, holds nothing."""
+    return MachineFileAccessCeiling(_resolver_for_user(user, org_id))
+
+
+def _ceiling_holding_nothing(org_id: int | None) -> MachineFileAccessCeiling:
+    return MachineFileAccessCeiling(_resolver_holding_nothing(org_id))
+
+
+def _resolver_for_user(user, org_id: int) -> EntityPermissionResolver:
+    """The actions of `user` in `org_id`; no user, or one outside the organization, holds nothing."""
+    if user is None:
+        return _resolver_holding_nothing(org_id)
+    try:
+        return EntityPermissionResolver.for_user(user, org_id)
+    except OrgMembershipRequiredError:
+        return _resolver_holding_nothing(org_id)
+
+
+def _resolver_holding_nothing(org_id: int | None) -> EntityPermissionResolver:
+    nobody = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+    return EntityPermissionResolver(nobody, org_id)

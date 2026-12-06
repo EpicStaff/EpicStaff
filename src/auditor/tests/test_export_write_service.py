@@ -17,11 +17,11 @@ import app.services.search_pipeline as search_pipeline
 from app.core import settings
 from app.domains.sessions.domain import SESSIONS
 from app.repositories.opensearch_repository import OpenSearchAuditRepository
-from app.domains.sessions.schemas import SessionExportRequest
+from app.domains.user_actions.domain import USER_ACTIONS
 from app.services.export_job_service import ExportJobService
 from app.services.export_write_service import ExportWriteService
 from app.services.search_pipeline import SearchPipeline
-from src.shared.models import SessionAuditEvent
+from src.shared.models import SessionAuditEvent, UserAction, UserActionEvent
 from tests._auth import DEFAULT_CLAIMS
 from tests._fakes import InMemoryFakeRepository
 
@@ -55,16 +55,16 @@ async def job_service(tmp_path, monkeypatch):
 
 @pytest.fixture
 def export(job_service, tmp_path):
-    async def _export(events, repository=None, export_format="json", **body):
+    async def _export(events, repository=None, export_format="json", domain=SESSIONS, **body):
         await job_service.create_job(
-            domain=SESSIONS.name, job_id=JOB_ID, org_id=DEFAULT_CLAIMS["org_id"],
+            domain=domain.name, job_id=JOB_ID, org_id=DEFAULT_CLAIMS["org_id"],
             user_id=DEFAULT_CLAIMS["user_id"], ttl_seconds=3600, format=export_format,
         )
         await ExportWriteService.run_export(
             JOB_ID,
-            SessionExportRequest(format=export_format, **body),
+            domain.api.export_request_model(format=export_format, **body),
             DEFAULT_CLAIMS,
-            SearchPipeline.from_domain(SESSIONS),
+            SearchPipeline.from_domain(domain),
             repository or InMemoryFakeRepository(events),
             job_service,
         )
@@ -221,6 +221,31 @@ async def test_csv_export_leaves_ordinary_cells_and_json_blobs_untouched(export)
     assert row["name"] == "Session Start"
     # A JSON blob starts with "{" and is not a formula, even if a nested value is.
     assert json.loads(row["details"]) == {"answer": "=42"}
+
+
+async def test_csv_export_keeps_non_ascii_detail_lines_readable(export):
+    details = [
+        "Default Actions for flows: − Export",
+        'Flow "Звіт": + Edit',
+        "… and 51 more changes",
+    ]
+    event = UserActionEvent(
+        id="ua-1",
+        org_id=DEFAULT_CLAIMS["org_id"],
+        event_time=NOW,
+        actor_user_id=1,
+        actor_email="user@example.com",
+        action=UserAction.UPDATED,
+        details=details,
+    )
+
+    text = await export([event], export_format="csv", domain=USER_ACTIONS)
+
+    (row,) = csv.DictReader(io.StringIO(text, newline=""))
+    assert json.loads(row["details"]) == details
+    # Written as the characters themselves, not as \uXXXX escapes.
+    assert row["details"] == json.dumps(details, ensure_ascii=False)
+    assert r"\u" not in text
 
 
 async def test_json_export_is_not_formula_escaped(export):

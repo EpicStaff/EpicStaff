@@ -1,7 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
-import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
+import { storageAccessListPayload } from '../../core/helpers/node-storage-access.util';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConnectionModel } from '../../core/models/connection.model';
@@ -129,7 +129,7 @@ function toPythonComparable(node: PythonNodeModel): unknown {
         input_map: node.input_map || {},
         output_variable_path: node.output_variable_path || null,
         test_input: node.test_input ?? {},
-        ...storageGrantsToPayload(node.storageGrants),
+        ...storageAccessListPayload(node.storageAccessList),
         metadata: toNodeMetadata(node),
     };
 }
@@ -183,6 +183,7 @@ function toFileExtractorComparable(node: FileExtractorNodeModel): unknown {
         node_name: node.node_name,
         input_map: node.input_map || {},
         output_variable_path: node.output_variable_path || null,
+        ...storageAccessListPayload(node.storageAccessList),
         metadata: toNodeMetadata(node),
     };
 }
@@ -192,6 +193,7 @@ function toAudioToTextComparable(node: AudioToTextNodeModel): unknown {
         node_name: node.node_name,
         input_map: node.input_map || {},
         output_variable_path: node.output_variable_path || null,
+        ...storageAccessListPayload(node.storageAccessList),
         metadata: toNodeMetadata(node),
     };
 }
@@ -226,7 +228,7 @@ function toWebhookComparable(node: WebhookTriggerNodeModel): unknown {
         webhook_trigger_path: '',
         webhook_trigger: node.data.webhook_trigger,
         test_payload: node.data.test_payload ?? {},
-        ...storageGrantsToPayload(node.storageGrants),
+        ...storageAccessListPayload(node.storageAccessList),
         metadata: toNodeMetadata(node),
     };
 }
@@ -365,12 +367,12 @@ function toCdtComparable(node: ClassificationDecisionTableNodeModel, allNodes: N
         pre_input_map: tableData?.pre_computation?.input_map || tableData?.pre_input_map || {},
         pre_output_variable_path:
             tableData?.pre_computation?.output_variable_path || tableData?.pre_output_variable_path || null,
-        ...storageGrantsToPayload(node.preStorageGrants, 'pre'),
+        ...storageAccessListPayload(node.preStorageAccessList, 'pre_storage_access_list'),
         post_computation_code: postCode,
         post_input_map: tableData?.post_computation?.input_map || tableData?.post_input_map || {},
         post_output_variable_path:
             tableData?.post_computation?.output_variable_path || tableData?.post_output_variable_path || null,
-        ...storageGrantsToPayload(node.postStorageGrants, 'post'),
+        ...storageAccessListPayload(node.postStorageAccessList, 'post_storage_access_list'),
         pre_secret_ids: [...(tableData?.pre_computation?.secret_ids || [])].sort(),
         post_secret_ids: [...(tableData?.post_computation?.secret_ids || [])].sort(),
         pre_execution_timeout: tableData?.pre_computation?.execution_timeout,

@@ -89,16 +89,19 @@ class Binding:
         desk's operator name. Never the operator's real name."""
         return alias or self.operator_display_name
 
-    def record_contract(self, errors: list[str], broken_reason: str | None) -> None:
-        """Store the result of a fresh contract check; a failing one pauses the binding.
+    def record_contract(self, errors: list[str]) -> None:
+        """Store the result of a fresh contract check of a flow the caller could read; failing
+        errors pause the binding.
 
-        A clean result clears both fields but never activates: only `resume` does. The database
-        refuses an active row with contract errors; a broken reason on a live row is allowed,
-        because the runtime sets it when Django loses the flow.
+        A flow that was read exists, so the broken reason is cleared. A clean result never
+        activates: only `resume` does. The database refuses an active row with contract errors;
+        a broken reason on a live row is allowed, because the runtime sets it when Django loses
+        the flow. A check that could not read the flow stores nothing: Django answers 404 alike
+        for a deleted flow and one the caller's role hides.
         """
         self.contract_errors = errors
-        self.broken_reason = broken_reason
-        if errors or broken_reason:
+        self.broken_reason = None
+        if errors:
             self.is_active = False
 
     def resume(self) -> None:

@@ -1,7 +1,7 @@
-import { NodeType, SystemOneQuestion, toSecretIds, toSecretNames } from '@shared/models';
+import { NodeType, SystemOneQuestion, toSecretNames } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
-import { storageGrantsFromDto } from '../../../core/helpers/storage-grants.util';
+import { toCodeSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { normalizeCdtSectionColor, reconcileCdtSections } from '../../../core/models/cdt-section.model';
 import { PromptConfig } from '../../../core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../core/models/classification-decision-table-node.model';
@@ -100,7 +100,7 @@ export function mapClassificationDecisionTableNodeToModel(
                     global_kwargs: n.pre_python_code?.global_kwargs,
                     input_map: n.pre_input_map ?? {},
                     output_variable_path: n.pre_output_variable_path ?? null,
-                    secret_ids: toSecretIds(n.pre_python_code?.secrets),
+                    secret_ids: toCodeSecretIds(n.pre_python_code?.secrets),
                     secret_names: toSecretNames(n.pre_python_code?.secrets),
                     execution_timeout: n.pre_python_code?.execution_timeout,
                 },
@@ -110,7 +110,7 @@ export function mapClassificationDecisionTableNodeToModel(
                     global_kwargs: n.post_python_code?.global_kwargs,
                     input_map: n.post_input_map ?? {},
                     output_variable_path: n.post_output_variable_path ?? null,
-                    secret_ids: toSecretIds(n.post_python_code?.secrets),
+                    secret_ids: toCodeSecretIds(n.post_python_code?.secrets),
                     secret_names: toSecretNames(n.post_python_code?.secrets),
                     execution_timeout: n.post_python_code?.execution_timeout,
                 },
@@ -131,7 +131,7 @@ export function mapClassificationDecisionTableNodeToModel(
         output_variable_path: null,
         size: ui.size,
         explanations: readCdtExplanations(n.metadata as Record<string, unknown> | undefined),
-        preStorageGrants: storageGrantsFromDto(n, 'pre'),
-        postStorageGrants: storageGrantsFromDto(n, 'post'),
+        preStorageAccessList: n.pre_storage_access_list,
+        postStorageAccessList: n.post_storage_access_list,
     };
 }

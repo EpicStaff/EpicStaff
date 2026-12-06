@@ -12,13 +12,15 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
     ClassificationDecisionTableNodeSerializer,
     ClassificationDecisionTablePromptSerializer,
 )
+from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.write_checks import check_storage_grant_write
+
+# The node's children, written next to its own fields and synced outside its serializer.
+_CHILD_KEYS = ("condition_groups", "sections", "prompt_configs")
 
 
 @dataclass
@@ -28,29 +30,44 @@ class ExplanationsSaveResult:
 
 
 class ClassificationDecisionTableNodeService:
+    @staticmethod
+    def _split_children(data) -> tuple[dict, dict]:
+        """Return the node's own fields, and its raw children by key (None when left out)."""
+        node_data = data.copy()
+        children = {key: node_data.pop(key, None) for key in _CHILD_KEYS}
+        return node_data, children
+
     def create_or_update(
         self,
-        data: dict,
-        instance: ClassificationDecisionTableNode | None = None,
-        partial: bool = False,
+        serializer: ClassificationDecisionTableNodeSerializer,
+        children: dict,
         *,
+        partial: bool = False,
         request=None,
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
-        data = data.copy()
-        raw_condition_groups = data.pop("condition_groups", None)
-        raw_sections = data.pop("sections", None)
-        raw_prompt_configs = data.pop("prompt_configs", None)
+        """Save a node with its children.
+
+        Must run inside a transaction: an update locks the node's flow and re-reads the
+        node first, so its secret Use and file access checks judge the stored node.
+
+        Args:
+            serializer: The node's serializer over the node's own fields
+                (`_split_children`), already validated, its flow already checked by
+                the caller.
+            children: The raw children by key, as `_split_children` returns them.
+        """
+        instance = serializer.instance
+        if instance is not None:
+            lock_flow_for_node_save(instance, serializer.context)
+        raw_condition_groups = children["condition_groups"]
+        raw_sections = children["sections"]
+        raw_prompt_configs = children["prompt_configs"]
 
         # One tracker spans the node and its children, which are synced outside the
         # serializer, so a children-only change still edits the node.
-        context = {"request": request}
         last_edit_tracker = LastEditTracker(request.user) if request is not None else None
         if last_edit_tracker is not None:
-            context[LAST_EDIT_TRACKER_CONTEXT_KEY] = last_edit_tracker
-        serializer = ClassificationDecisionTableNodeSerializer(
-            instance, data=data, partial=partial, context=context
-        )
-        serializer.is_valid(raise_exception=True)
+            serializer.context[LAST_EDIT_TRACKER_CONTEXT_KEY] = last_edit_tracker
 
         prompt_configs_data = self._validate_children(
             serializer_class=ClassificationDecisionTablePromptSerializer,
@@ -68,14 +85,9 @@ class ClassificationDecisionTableNodeService:
             request=request,
         )
 
-        # After every validation, so a malformed payload reports its own errors first.
+        # After every validation, so a malformed payload reports its own errors first. The
+        # node's file access lists are checked as the serializer saves them.
         check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
-        check_storage_grant_write(
-            GrantActor.for_request(request) if request is not None else None,
-            ClassificationDecisionTableNode,
-            instance,
-            serializer.validated_data,
-        )
 
         node = serializer.save()
 

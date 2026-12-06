@@ -23,6 +23,8 @@ import {
 } from '@foblex/flow';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode, ShortcutSettings } from '@shared/models';
+import { SecretsStorageService } from '@shared/services';
+import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { EMPTY, of } from 'rxjs';
 
 import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/graph.model';
@@ -38,25 +40,30 @@ import { AgentNodeTaskWrite } from '../core/models/agent-node.model';
 import { ConditionGroup } from '../core/models/decision-table.model';
 import { FlowModel } from '../core/models/flow.model';
 import {
+    AgentNodeModel,
     ClassificationDecisionTableNodeModel,
     GraphNoteModel,
     NodeModel,
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
 } from '../core/models/node.model';
+import { PythonNode } from '../core/models/python-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
+import { HIDDEN_FILE_ROWS_MOVE_MESSAGE, HIDDEN_REFERENCES_MESSAGE } from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
 import { VersionPreviewNodeAuthorshipStore } from '../services/version-preview-node-authorship.store';
+import { VisibleReferencesStore } from '../services/visible-references.store';
 import { createFlowConnection } from '../utils/connection.factory';
 import { FlowDiffCanvasState, UnionNodeDiffState } from '../utils/diff';
 import { buildFlowModelFromGraphDto, createStartNode } from '../utils/load';
 import { mapGraphDtoToFlowModel } from '../utils/load/map-graph-dto-to-flow-model';
 import { mapDecisionTableNodeToModel } from '../utils/load/nodes/decision-table-node.mapper';
+import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
 import {
     buildBulkSavePayload,
     buildUuidToBackendIdMap,
@@ -118,6 +125,13 @@ function scheduleTriggerNode(): ScheduleTriggerNodeModel {
     };
 }
 
+let usableSecretIds = new Set<number>();
+
+/** The secrets the canvas judges pasted code by: loaded without a request, only those ids are usable. */
+const usableSecretsProvider = {
+    provide: SecretsStorageService,
+    useValue: { getSecrets: () => of([]), canUseSecret: (id: number) => usableSecretIds.has(id) },
+};
 function pythonNode(id: string, position: { x: number; y: number } = { x: 400, y: 0 }): NodeModel {
     return {
         id,
@@ -168,6 +182,7 @@ function mount(
                 },
             },
             { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+            usableSecretsProvider,
             ...(isPreview
                 ? [
                       VersionPreviewNodeAuthorshipStore,
@@ -590,6 +605,7 @@ describe('FlowGraphComponent', () => {
 
         let fixture: ComponentFixture<FlowGraphComponent>;
         let flowService: FlowService;
+        let warning: ReturnType<typeof vi.spyOn>;
 
         afterEach(() => {
             fixture?.destroy();
@@ -622,6 +638,7 @@ describe('FlowGraphComponent', () => {
                     provideHttpClient(),
                     provideHttpClientTesting(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+                    usableSecretsProvider,
                     NodeAuthorshipStore,
                 ],
             });
@@ -645,7 +662,7 @@ describe('FlowGraphComponent', () => {
             grantPermissions({ [ResourceCode.Flows]: flowActions });
             const toast = TestBed.inject(ToastService);
             vi.spyOn(toast, 'info').mockImplementation(() => undefined);
-            vi.spyOn(toast, 'warning').mockImplementation(() => undefined);
+            warning = vi.spyOn(toast, 'warning').mockImplementation(() => undefined);
             vi.spyOn(toast, 'success').mockImplementation(() => undefined);
             flowService = TestBed.inject(FlowService);
             fixture = TestBed.createComponent(FlowGraphComponent);
@@ -726,55 +743,19 @@ describe('FlowGraphComponent', () => {
         });
 
         it.each([
+            { case: 'a node whose code reads a secret the user may not use', usable: [], pasted: ['python-plain'] },
             {
-                case: 'a node whose code reads secrets, without Secrets:Use',
-                guarded: { ...pythonNode('python-guarded', { x: 0, y: 0 }), data: { secret_ids: [7] } },
-                permissions: { [ResourceCode.Secrets]: [ActionCode.Read] },
-                pasted: ['python-plain'],
-            },
-            {
-                case: 'a node whose code reads secrets, with Secrets:Use',
-                guarded: { ...pythonNode('python-guarded', { x: 0, y: 0 }), data: { secret_ids: [7] } },
-                permissions: { [ResourceCode.Secrets]: [ActionCode.Use] },
+                case: 'a node whose code reads a secret the user may use',
+                usable: [7],
                 pasted: ['python-guarded', 'python-plain'],
             },
-            {
-                case: 'a file node, without Files:Read',
-                guarded: { ...pythonNode('python-guarded', { x: 0, y: 0 }), type: NodeType.FILE_EXTRACTOR },
-                permissions: { [ResourceCode.Files]: [ActionCode.Create] },
-                pasted: ['python-plain'],
-            },
-            {
-                case: 'a file node, with Files:Read',
-                guarded: { ...pythonNode('python-guarded', { x: 0, y: 0 }), type: NodeType.FILE_EXTRACTOR },
-                permissions: { [ResourceCode.Files]: [ActionCode.Read] },
-                pasted: ['python-guarded', 'python-plain'],
-            },
-        ])('pastes only the nodes the user may copy: $case', async ({ guarded, permissions, pasted }) => {
+        ])('pastes only the nodes the user may copy: $case', async ({ usable, pasted }) => {
+            usableSecretIds = new Set(usable);
+            const guarded = { ...pythonNode('python-guarded', { x: 0, y: 0 }), data: { secret_ids: [7] } };
             mountCanvas(FLOW_ACTIONS_WITH_USE, [pythonNode('python-plain'), guarded as unknown as NodeModel]);
-            grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, ...permissions });
 
             const pastedNodes = await copyPaste(['python-plain', 'python-guarded']);
             expect(pastedNodes.map((node) => node.node_name).sort()).toEqual(pasted);
-        });
-
-        it.each([
-            { files: [ActionCode.Read], type: NodeType.FILE_EXTRACTOR, added: 1 },
-            { files: [ActionCode.Read], type: NodeType.AUDIO_TO_TEXT, added: 1 },
-            { files: [ActionCode.Create], type: NodeType.FILE_EXTRACTOR, added: 0 },
-            { files: [ActionCode.Create], type: NodeType.AUDIO_TO_TEXT, added: 0 },
-        ])('adds $added $type node from the context menu with Files $files', ({ files, type, added }) => {
-            mountCanvas(FLOW_ACTIONS_WITH_USE);
-            grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Files]: files });
-
-            flowElement().triggerEventHandler(
-                'contextmenu',
-                new MouseEvent('contextmenu', { clientX: 40, clientY: 40 })
-            );
-            fixture.detectChanges();
-            child('app-flow-graph-context-menu').triggerEventHandler('nodeSelected', { type });
-
-            expect(flowService.nodes().filter((node) => node.type === type).length).toBe(added);
         });
 
         describe.each([
@@ -885,6 +866,285 @@ describe('FlowGraphComponent', () => {
                 canvasNode('schedule-1').triggerEventHandler('deleteClicked', flowNode('schedule-1'));
 
                 expect(flowNode('schedule-1')).toBeUndefined();
+            });
+        });
+
+        it('does not paste a node whose code also reads a secret the user cannot see', async () => {
+            usableSecretIds = new Set([7]);
+            const loaded = mapPythonNodeToModel({
+                id: 1,
+                node_name: 'python-hidden',
+                python_code: {
+                    code: 'def main(): pass',
+                    entrypoint: 'main',
+                    secrets: [
+                        { id: 7, name: 'VISIBLE_KEY' },
+                        { id: null, name: 'HIDDEN_KEY' },
+                    ],
+                },
+                metadata: {},
+            } as unknown as PythonNode);
+            const hiddenSecretNode = { ...pythonNode('python-hidden', { x: 0, y: 0 }), data: loaded.data } as NodeModel;
+            mountCanvas(FLOW_ACTIONS_WITH_USE, [hiddenSecretNode]);
+            grantPermissions({
+                [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+                [ResourceCode.Secrets]: [ActionCode.Use],
+            });
+            vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
+                fNodeIds: ['python-hidden'],
+                fGroupIds: [],
+                fConnectionIds: [],
+            });
+
+            pressShortcut('c');
+            pressShortcut('v');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            const pythonNodeIds = flowService
+                .nodes()
+                .filter((node) => node.type === NodeType.PYTHON)
+                .map((node) => node.id);
+            expect(pythonNodeIds).toEqual(['python-hidden']);
+            expect(warning).toHaveBeenCalledWith(
+                `1 node was not pasted. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                6000,
+                'bottom-right'
+            );
+        });
+
+        describe('pasting nodes that reference items the user cannot see', () => {
+            const HIDDEN_FILE_ROW = {
+                storage_file: null,
+                can_list: 'unset',
+                can_view: 'allow',
+                can_edit: 'unset',
+                can_delete: 'unset',
+                reference_names: { storage_file: 'payroll.xlsx' },
+            } as const;
+
+            function agentNode(
+                id: string,
+                agentId: number,
+                position: { x: number; y: number },
+                storageItems: (typeof HIDDEN_FILE_ROW)[] = []
+            ): NodeModel {
+                return {
+                    ...pythonNode(id, position),
+                    type: NodeType.AGENT,
+                    node_name: id,
+                    data: {
+                        name: id,
+                        agent_definition: agentId,
+                        surface_list: [],
+                        inline_surface: {
+                            instructions: '',
+                            python_tools: [],
+                            mcp_tools: [],
+                            storage_items: storageItems,
+                            knowledge: [],
+                        },
+                        tasks: [],
+                    },
+                } as unknown as NodeModel;
+            }
+
+            async function copyAndPaste(nodeIds: string[]): Promise<NodeModel[]> {
+                vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
+                    fNodeIds: nodeIds,
+                    fGroupIds: [],
+                    fConnectionIds: [],
+                });
+                pressShortcut('c');
+                pressShortcut('v');
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                return flowService.nodes().filter((node) => !nodeIds.includes(node.id));
+            }
+
+            it('pastes an agent node without the inline surface rows of files the user cannot see, saying so', async () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [agentNode('agent-visible', 2, { x: 0, y: 0 }, [HIDDEN_FILE_ROW])]);
+
+                const pasted = await copyAndPaste(['agent-visible']);
+
+                expect(pasted.map((node) => (node as AgentNodeModel).data.inline_surface?.storage_items)).toEqual([[]]);
+                expect(warning).toHaveBeenCalledWith(
+                    "1 file access row of files you can't see was not pasted.",
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('leaves out a node whose agent the user cannot see, saying so', async () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    agentNode('agent-visible', 2, { x: 0, y: 0 }),
+                    // Loaded from the flow: the backend names the agent it holds.
+                    {
+                        ...agentNode('agent-hidden', 9, { x: 400, y: 0 }),
+                        referenceNames: { agent_definition: 'Payroll' },
+                    },
+                    // Made in this session (an agent created after the canvas opened): no name, never hidden.
+                    agentNode('agent-new', 10, { x: 800, y: 0 }),
+                ]);
+                // The agents the flow page loaded: agents 9 and 10 are not among them.
+                TestBed.inject(VisibleReferencesStore).load();
+                TestBed.inject(HttpTestingController)
+                    .expectOne((request) => request.url.endsWith('/agent-definitions/'))
+                    .flush({ count: 1, next: null, previous: null, results: [{ id: 2, name: 'Researcher' }] });
+
+                const pasted = await copyAndPaste(['agent-visible', 'agent-hidden', 'agent-new']);
+
+                expect(pasted.map((node) => node.node_name)).toEqual(['agent-visible', 'agent-new']);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not pasted. ${HIDDEN_REFERENCES_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+        });
+
+        describe('extracting a selection into a subflow, where secret code is copied like a paste', () => {
+            /** A python node reading the secret 7, which the user may use, and one they can't see. */
+            function hiddenSecretNode(id: string): NodeModel {
+                const loaded = mapPythonNodeToModel({
+                    id: 1,
+                    node_name: id,
+                    python_code: {
+                        code: 'def main(): pass',
+                        entrypoint: 'main',
+                        secrets: [
+                            { id: 7, name: 'VISIBLE_KEY' },
+                            { id: null, name: 'HIDDEN_KEY' },
+                        ],
+                    },
+                    metadata: {},
+                } as unknown as PythonNode);
+                return { ...pythonNode(id, { x: 0, y: 0 }), data: loaded.data } as NodeModel;
+            }
+
+            function extractSelection(nodeIds: string[]): Set<string>[] {
+                const extracted: Set<string>[] = [];
+                fixture.componentInstance.extractToSubflow.subscribe((ids) => extracted.push(ids));
+                flowElement().triggerEventHandler('fSelectionChange', { nodeIds });
+                fixture.detectChanges();
+                (fixture.nativeElement.querySelector('.extract-subflow-btn') as HTMLButtonElement).click();
+                return extracted;
+            }
+
+            beforeEach(() => (usableSecretIds = new Set([7])));
+
+            it('leaves a node whose code reads a secret the user cannot see in the flow, and says so', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    pythonNode('python-plain', { x: 400, y: 0 }),
+                    hiddenSecretNode('python-hidden'),
+                ]);
+
+                const extracted = extractSelection(['python-plain', 'python-hidden']);
+
+                expect(extracted).toEqual([new Set(['python-plain'])]);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not moved to the subflow. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('leaves a node holding a row of a file the user cannot see in the flow: a move would cut it', () => {
+                const hiddenRow = {
+                    storage_file: null,
+                    can_list: 'unset',
+                    can_view: 'allow',
+                    can_edit: 'unset',
+                    can_delete: 'unset',
+                    reference_names: { storage_file: 'payroll.xlsx' },
+                } as const;
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    pythonNode('python-plain', { x: 400, y: 0 }),
+                    { ...pythonNode('python-files', { x: 0, y: 0 }), storageAccessList: [hiddenRow] } as NodeModel,
+                ]);
+
+                const extracted = extractSelection(['python-plain', 'python-files']);
+
+                expect(extracted).toEqual([new Set(['python-plain'])]);
+                expect(warning).toHaveBeenCalledWith(
+                    `1 node was not moved to the subflow. ${HIDDEN_FILE_ROWS_MOVE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+
+            it('extracts nothing when every selected node is locked, and only says so', () => {
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [
+                    hiddenSecretNode('python-hidden-1'),
+                    { ...hiddenSecretNode('python-hidden-2'), position: { x: 400, y: 0 } },
+                ]);
+
+                const extracted = extractSelection(['python-hidden-1', 'python-hidden-2']);
+
+                expect(extracted).toEqual([]);
+                expect(warning).toHaveBeenCalledWith(
+                    `2 nodes were not moved to the subflow. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+            });
+        });
+
+        describe('file nodes, for a user without any Files permission', () => {
+            function fileExtractorNode(storageAccessList: NodeModel['storageAccessList'] = []): NodeModel {
+                return {
+                    ...pythonNode('file-extractor-1', { x: 0, y: 0 }),
+                    type: NodeType.FILE_EXTRACTOR,
+                    node_name: 'File Extractor #1',
+                    storageAccessList,
+                } as unknown as NodeModel;
+            }
+
+            it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
+                'adds a %s node from the context menu',
+                (type) => {
+                    mountCanvas(FLOW_ACTIONS_WITH_USE);
+                    grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
+
+                    flowElement().triggerEventHandler(
+                        'contextmenu',
+                        new MouseEvent('contextmenu', { clientX: 40, clientY: 40 })
+                    );
+                    fixture.detectChanges();
+                    child('app-flow-graph-context-menu').triggerEventHandler('nodeSelected', { type });
+
+                    expect(flowService.nodes().filter((node) => node.type === type).length).toBe(1);
+                }
+            );
+
+            it('pastes a file node without the rows of files the user cannot see, saying so', async () => {
+                const hiddenRow = {
+                    storage_file: null,
+                    can_list: 'unset',
+                    can_view: 'allow',
+                    can_edit: 'unset',
+                    can_delete: 'unset',
+                    reference_names: { storage_file: 'payroll.xlsx' },
+                } as const;
+                mountCanvas(FLOW_ACTIONS_WITH_USE, [fileExtractorNode([hiddenRow])]);
+                grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
+                vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
+                    fNodeIds: ['file-extractor-1'],
+                    fGroupIds: [],
+                    fConnectionIds: [],
+                });
+
+                pressShortcut('c');
+                pressShortcut('v');
+                await new Promise((resolve) => setTimeout(resolve, 0));
+
+                const pasted = flowService.nodes().filter((node) => node.id !== 'file-extractor-1');
+                expect(pasted.map((node) => [node.type, node.storageAccessList])).toEqual([
+                    [NodeType.FILE_EXTRACTOR, []],
+                ]);
+                expect(warning).toHaveBeenCalledWith(
+                    "1 file access row of files you can't see was not pasted.",
+                    6000,
+                    'bottom-right'
+                );
             });
         });
 

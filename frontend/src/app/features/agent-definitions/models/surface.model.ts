@@ -1,13 +1,15 @@
+import { MachineFileAccessRow } from '@shared/components';
 import { AuthorshipFields, GraphDriftSearchConfig, GraphGlobalSearchConfig } from '@shared/models';
 
 export type ToolMode = 'allow' | 'deny';
 
 export interface SurfaceSaveError {
-    surfaceId: number;
+    /** The surface whose save failed; null for a surface being created (the draft card). */
+    surfaceId: number | null;
     tick: number;
+    /** The backend's refusal of the surface's file access (a file action the saver lacks, too many single files). */
+    fileAccessRefusal?: string | null;
 }
-
-export type PermTriState = 'allow' | 'unset' | 'deny';
 
 /**
  * One connection of a python tool to a surface. A surface may connect one tool several times,
@@ -24,20 +26,19 @@ export interface SurfacePythonTool {
     description?: string;
     /** Values of the tool's user-set variables; a string value may hold `epicstaff_secret(<name>)` markers. */
     settings?: Record<string, unknown>;
+    /** Read only: the tool's name, given even when the reader can't see the tool. */
+    reference_names?: { python_tool?: string | null };
 }
 
 export interface SurfaceMcpTool {
     mcp_tool: number;
     mode: ToolMode;
+    /** Read only: the tool's name, given even when the reader can't see the tool. */
+    reference_names?: { mcp_tool?: string | null };
 }
 
-export interface SurfaceStorageItem {
-    storage_file: number;
-    can_list: PermTriState;
-    can_view: PermTriState;
-    can_edit: PermTriState;
-    can_delete: PermTriState;
-}
+/** One file access row of a surface; a row of a file the reader can't see has `storage_file: null`. */
+export type SurfaceStorageItem = MachineFileAccessRow;
 
 export interface SurfaceNaiveSearchConfig {
     search_limit: number;
@@ -70,6 +71,8 @@ export interface SurfaceKnowledge {
     graph_local_search_config?: SurfaceGraphLocalSearchConfig | null;
     graph_global_search_config?: GraphGlobalSearchConfig | null;
     graph_drift_search_config?: GraphDriftSearchConfig | null;
+    /** Read only: the collection's name, given even when the reader can't see the collection. */
+    reference_names?: { collection?: string | null };
 }
 
 export interface Surface extends AuthorshipFields {

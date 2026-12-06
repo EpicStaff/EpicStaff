@@ -9,7 +9,7 @@
             @if (activeTab() === 'configuration') {
                 @if (isIndexing()) {
                     <app-button
-                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                         type="primary"
                         (click)="stopIndexing(processingDocIds())"
                     >
@@ -17,7 +17,7 @@
                     </app-button>
                 } @else {
                     <app-button
-                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                        *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                         type="primary"
                         [disabled]="indexingDisabled()"
                         (click)="runIndexing()"

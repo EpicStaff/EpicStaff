@@ -37,19 +37,24 @@ describe('UsePermissionRefusalService', () => {
         return new HttpErrorResponse({ status: 403, error: { status_code: 403, code, message: 'Refused' } });
     }
 
-    // The resource whose Use permission is missing, as the caution names it.
-    it.each<[string, HttpErrorResponse, string]>([
-        ['over trigger nodes', refusal('flow_with_trigger_nodes_requires_use_permission'), 'flows'],
-        ['over code that reads secrets', refusal('code_with_secrets_requires_secrets_use_permission'), 'secrets'],
+    // The missing permission and its resource, as the caution names them: Run on flows, Use on secrets.
+    it.each<[string, HttpErrorResponse, string, string]>([
+        ['over trigger nodes', refusal('flow_with_trigger_nodes_requires_use_permission'), 'Run', 'flows'],
+        [
+            'over code that reads secrets',
+            refusal('code_with_secrets_requires_secrets_use_permission'),
+            'Use',
+            'secrets',
+        ],
     ])(
         "explains the backend's refusal %s, naming the missing permission, and completes silently",
-        (_case, failure, resource) => {
+        (_case, failure, permission, resource) => {
             const outcome = run(failure);
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
                     message: expect.any(String),
-                    caution: expect.stringMatching(new RegExp(`Use\\b.*\\b${resource}\\b`)),
+                    caution: expect.stringMatching(new RegExp(`${permission}\\b.*\\b${resource}\\b`)),
                 })
             );
             expect(outcome).toEqual({ error: undefined, completed: true });

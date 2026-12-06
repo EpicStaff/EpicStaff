@@ -59,6 +59,14 @@
             margin-left: 2px;
         }
 
+        .note {
+            margin: 0;
+            color: var(--color-ks-transparent-text-60);
+            font-size: var(--text-body-small-size);
+            font-weight: var(--text-body-small-weight);
+            line-height: var(--text-body-small-line-height);
+        }
+
         .server-error {
             display: block;
             color: var(--color-status-error);

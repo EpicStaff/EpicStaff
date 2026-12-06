@@ -12,6 +12,7 @@ from tables.exceptions import RangeNotSatisfiable
 from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 
 pytestmark = pytest.mark.django_db
@@ -85,15 +86,15 @@ class TestCopyFlow:
         manager.mkdir(org.id, "docs")
         seed_file(manager._backend, org.id, "docs/a.txt", b"a")
 
-        manager.copy(org.id, "docs", "")
+        manager.copy(org.id, "docs", "", access=unrestricted_storage_access(org.id))
 
         assert StorageFile.objects.filter(org=org, path="docs (1)/").exists()
         assert StorageFile.objects.filter(org=org, path="docs (1)/a.txt").exists()
 
-        items = manager.list_(org.id, "")
+        items = manager.list_(org.id, "", access=unrestricted_storage_access(org.id))
         assert "docs (1)" in {item.name for item in items}
 
-        root, _ = manager.list_tree(org.id, "docs (1)")
+        root, _ = manager.list_tree(org.id, "docs (1)", access=unrestricted_storage_access(org.id))
         assert root.children[0].name == "a.txt"
 
 
@@ -188,7 +189,7 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "folder/tracked.txt", b"tracked")
         manager._backend.put_bytes(f"org_{org.id}/folder/stray.txt", b"untracked")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["folder"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["folder"], access=unrestricted_storage_access(org.id))
         zip_bytes = b"".join(chunks)
 
         import zipfile
@@ -207,7 +208,7 @@ class TestDownloadZipFlow:
     ):
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["report.txt"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["report.txt"], access=unrestricted_storage_access(org.id))
         zip_bytes = b"".join(chunks)
 
         import zipfile
@@ -226,7 +227,7 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "folder/tracked.txt", b"tracked")
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["folder", "report.txt"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["folder", "report.txt"], access=unrestricted_storage_access(org.id))
         zip_bytes = b"".join(chunks)
 
         import zipfile
@@ -241,7 +242,7 @@ class TestDownloadZipFlow:
 
     def test_zip_raises_file_not_found_for_unknown_path(self, manager, org, org_user):
         with pytest.raises(FileNotFoundError):
-            manager.download_zip(org.id, ["unknown/path"])
+            manager.download_zip(org.id, ["unknown/path"], access=unrestricted_storage_access(org.id))
 
 
 class TestCrossOrgMoveFlow:

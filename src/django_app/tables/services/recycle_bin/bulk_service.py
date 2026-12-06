@@ -1,9 +1,13 @@
 """Restore or purge several recycle-bin items at once: selected ones, or a whole bin."""
 
 import time
+from collections.abc import Callable
 
+from django.db import transaction
+from django.db.models import QuerySet
 from rest_framework.exceptions import APIException
-from tables.exceptions import NotInRecycleBinError
+from tables.exceptions import NotInRecycleBinError, OrgSaveInProgressError
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
 from tables.services.recycle_bin.purge_service import PurgeService
@@ -26,24 +30,48 @@ class RecycleBinBulkService:
 
     @classmethod
     def restore_many(
-        cls, resource: BinResource, org_id: int, ids: list[int] | None, user
+        cls,
+        resource: BinResource,
+        org_id: int,
+        ids: list[int] | None,
+        user,
+        *,
+        binned: QuerySet,
+        _assert_may_restore: Callable[[list], None] | None = None,
     ) -> BulkRestoreResult:
-        """Restore `ids` in order, or every item of the org's bin when `ids` is None.
+        """Restore `ids` in order, or every item of `binned` when `ids` is None.
 
         An item `user` may not restore (it brings trigger nodes back without flows:USE,
         or code declaring secrets without secrets:USE) is reported as failed with that
         refusal; the others are still restored.
 
+        Args:
+            binned: The org's bin entries `user` may restore: RecycleBinService.binned()
+                for `resource`, narrowed to the items the user could View.
+            _assert_may_restore: The viewset's own check of one item (its owner's Edit),
+                asked of each item in turn; a refusal fails that item alone.
+
         Raises:
-            NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
+            NotInRecycleBinError: an id isn't in `binned`; nothing is restored.
         """
         mark_request_handled()
         result = BulkRestoreResult()
-        for root in cls._roots(resource, org_id, ids):
+        roots = cls._roots(binned, ids)
+        for root in roots:
             try:
-                trigger_node_access.assert_user_may_restore(user, org_id, root)
-                secret_code_access.assert_user_may_restore(user, org_id, root)
-                result.restored.append(RestoreService.restore(root))
+                with transaction.atomic():
+                    # The checks judge the item under the lock its restore takes.
+                    lock_org_checked_saves(org_id)
+                    if _assert_may_restore is not None:
+                        _assert_may_restore([root])
+                    _assert_user_may_restore(resource, user, org_id, root)
+                    restored = RestoreService.restore(root)
+                result.restored.append(restored)
+            except OrgSaveInProgressError as error:
+                # Every later item would wait out the same lock: report them all now.
+                for left in (root, *roots):
+                    result.failed.append(cls._failure(resource, left, error))
+                break
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))
         return result
@@ -68,7 +96,7 @@ class RecycleBinBulkService:
         """
         mark_request_handled()
         result = BulkPurgeResult()
-        for root in cls._roots(resource, org_id, ids):
+        for root in cls._roots(RecycleBinService.binned(resource, org_id), ids):
             pk = root.pk
             try:
                 PurgeService.purge(root, actor=actor)
@@ -80,9 +108,8 @@ class RecycleBinBulkService:
         return result
 
     @staticmethod
-    def _roots(resource: BinResource, org_id: int, ids: list[int] | None):
+    def _roots(binned: QuerySet, ids: list[int] | None):
         """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along."""
-        binned = RecycleBinService.binned(resource, org_id)
         if ids is None:
             target_ids = list(
                 binned.order_by("-soft_deleted_at", "-pk").values_list("pk", flat=True)
@@ -110,3 +137,15 @@ class RecycleBinBulkService:
         return BulkFailure(
             id=pk or root.pk, name=getattr(root, resource.name_field), message=message
         )
+
+
+def _assert_user_may_restore(resource: BinResource, user, org_id: int, root) -> None:
+    """Ask what restoring `root` brings back of the caller: its trigger nodes, its secret code, its file access.
+
+    The one chain a single and a bulk restore both run, after the viewset's own check of
+    the item. A system restore (`RestoreService.restore` alone) asks none of it.
+    """
+    trigger_node_access.assert_user_may_restore(user, org_id, root)
+    secret_code_access.assert_user_may_restore(user, org_id, root)
+    if resource._assert_may_restore_file_access is not None:
+        resource._assert_may_restore_file_access(user, org_id, root)

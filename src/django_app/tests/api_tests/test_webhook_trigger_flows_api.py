@@ -180,7 +180,8 @@ class TestFlowsUsingTrigger:
 
 @pytest.mark.django_db
 class TestAccess:
-    def test_without_flows_read_the_names_are_withheld(self, webhooks_only_client, acme):
+    def test_without_flows_read_the_flows_are_named_without_ids(self, webhooks_only_client, acme):
+        """Names of related items are always shown; the id only of a flow the caller may view."""
         trigger = _trigger(acme, "wtf-hidden")
         _attach_webhook_node(_flow(acme, "Secret plans"), trigger)
         _attach_telegram_node(_flow(acme, "Other plans"), trigger)
@@ -189,7 +190,7 @@ class TestAccess:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert response.data["flow_count"] == 2
-        assert _named_flows(response) == []
+        assert _named_flows(response) == [(None, "Other plans"), (None, "Secret plans")]
 
     def test_without_webhooks_read_is_403(self, no_webhooks_client, acme):
         trigger = _trigger(acme, "wtf-forbidden")

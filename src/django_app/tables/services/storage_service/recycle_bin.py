@@ -3,24 +3,32 @@
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING
+from functools import reduce
+from operator import or_
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import router, transaction
 from django.db.models import (
     BigIntegerField,
     Case,
+    CharField,
+    Count,
     Exists,
+    F,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
     Sum,
+    Value,
     When,
+    Window,
 )
 from django.db.models.deletion import Collector
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, RowNumber
 from rbac.models import Organization
 from rest_framework.exceptions import APIException
 from src.shared.models import UserAction
@@ -46,8 +54,15 @@ from user_audit.recorder import describe_for_record, record_user_action
 from utils.logger import logger
 
 if TYPE_CHECKING:
-    # Only a type here: the manager imports the quota module, which imports this one.
+    # Only types here: the manager imports the quota module, which imports this one.
+    from tables.services.storage_service.access import StorageAccess
     from tables.services.storage_service.manager import StorageManager
+
+# Narrows the org's top-level bin entries to the ones a purge may take (BinPurgeGrant.purgeable).
+_EntryNarrowing = Callable[[QuerySet], QuerySet]
+
+# The item types a binned folder's contents are counted by.
+_ITEM_TYPES = ("file", "folder")
 
 _REACTIVATED_FIELDS = [
     "path",
@@ -87,9 +102,18 @@ class StorageRecycleBinEntry:
     days_left: int
     details: list[BinDetail] = field(default_factory=list)
     contents: list[BinContent] = field(default_factory=list)
-    # Always empty: a folder holds only files, which the user already may read to see this bin.
+    # What a folder brings back that the user cannot view: counted, never named.
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+
+
+class _FolderContents(NamedTuple):
+    named: list[BinContent]
+    hidden: list[HiddenContents]
+    total: int
+
+
+_NO_CONTENTS = _FolderContents([], [], 0)
 
 
 class StorageRecycleBinService:
@@ -117,15 +141,22 @@ class StorageRecycleBinService:
 
     @classmethod
     def entry_rows(
-        cls, org_id: int, search: str = "", ordering: str = "-deleted_at", item_type: str = ""
+        cls,
+        org_id: int,
+        search: str = "",
+        ordering: str = "-deleted_at",
+        item_type: str = "",
+        *,
+        viewable: _EntryNarrowing | None = None,
     ) -> QuerySet:
         """The org's top-level binned files and folders; pass a page of it to to_entries.
 
         `search` matches the item's own name or, for a folder, the name of anything deleted
         with it (a file can be found without knowing its folder); `item_type` keeps only files
         or folders; `ordering` is one of ENTRY_ORDERINGS (newest first by default).
+        `viewable` narrows the entries to those the caller may see, in the same query.
         """
-        rows = cls.top_level(org_id)
+        rows = cls._top_level_narrowed(org_id, viewable)
         if search:
             matching_inside = StorageFile.deleted_objects.filter(
                 org_id=OuterRef("org_id"),
@@ -152,12 +183,22 @@ class StorageRecycleBinService:
         )
 
     @classmethod
-    def to_entries(cls, org_id: int, rows, *, request=None) -> list[StorageRecycleBinEntry]:
+    def to_entries(
+        cls, org_id: int, rows, *, access: "StorageAccess", request=None
+    ) -> list[StorageRecycleBinEntry]:
         """Entries for a page of entry_rows; a folder lists what its restore brings back.
 
-        `request` makes the avatar URLs of the "Created by" and "Deleted by" lines absolute.
+        `access` is the caller's: what a folder holds that they cannot view is counted,
+        not named. `request` makes the avatar URLs of the "Created by" and "Deleted by"
+        lines absolute.
         """
         rows = list(rows)
+        contents_by_folder = cls._folder_contents(
+            org_id,
+            [(row[4], row[1]) for row in rows if row[2] == "folder"],
+            access=access,
+            limit=CONTENTS_LIMIT,
+        )
         parent_paths = {row[6] for row in rows if row[6]}
         live_folders = set(
             StorageFile.objects.filter(org_id=org_id, path__in=parent_paths).values_list(
@@ -180,9 +221,7 @@ class StorageRecycleBinService:
             updated_at,
             _created_by_id,
         ) in rows:
-            contents, total = (
-                cls._folder_contents(org_id, path, batch) if item_type == "folder" else ([], 0)
-            )
+            contents = contents_by_folder.get((batch, path), _NO_CONTENTS)
             entries.append(
                 StorageRecycleBinEntry(
                     id=pk,
@@ -202,8 +241,9 @@ class StorageRecycleBinService:
                             folder_is_live=not parent_path or parent_path in live_folders,
                         ),
                     ],
-                    contents=contents,
-                    contents_total=total,
+                    contents=contents.named,
+                    hidden_contents=contents.hidden,
+                    contents_total=contents.total,
                 )
             )
         return entries
@@ -245,40 +285,112 @@ class StorageRecycleBinService:
         return details
 
     @classmethod
-    def contents_of(cls, org_id: int, row_id: int) -> tuple[list[BinContent], int]:
+    def contents_of(cls, org_id: int, row_id: int, *, access: "StorageAccess") -> _FolderContents:
         """The rows deleted with one top-level binned folder, up to SHOW_ALL_LIMIT: the bin's "Show all".
 
         Raises:
-            NotInRecycleBinError: the row isn't a top-level item of this org's bin.
+            NotInRecycleBinError: the row isn't a top-level item of this org's bin, or
+                `access` cannot view it.
         """
-        row = cls.top_level(org_id).filter(pk=row_id).first()
+        row = access.viewable(cls.top_level(org_id).filter(pk=row_id)).first()
         if row is None:
             raise NotInRecycleBinError()
         if row.item_type != "folder":
-            return [], 0
-        return cls._folder_contents(org_id, row.path, row.soft_delete_batch, limit=SHOW_ALL_LIMIT)
+            return _NO_CONTENTS
+        folder = (row.soft_delete_batch, row.path)
+        contents = cls._folder_contents(org_id, [folder], access=access, limit=SHOW_ALL_LIMIT)
+        return contents.get(folder, _NO_CONTENTS)
 
     @staticmethod
     def _folder_contents(
-        org_id: int, folder_path: str, batch: uuid.UUID, limit: int | None = CONTENTS_LIMIT
-    ) -> tuple[list[BinContent], int]:
-        """The rows deleted with the folder, under its path (at most `limit`, None for all).
+        org_id: int,
+        folders: list[tuple[uuid.UUID, str]],
+        *,
+        access: "StorageAccess",
+        limit: int,
+    ) -> dict[tuple[uuid.UUID, str], _FolderContents]:
+        """What each binned folder, as (batch, path), brings back: the rows of its batch
+        below its path, at most `limit` of them named.
 
-        Two queries per folder on the page. Scoped to the org as well as the batch: a batch
-        id never crosses orgs, but nothing here should rest on that.
+        A row `access` cannot view is counted by its type, never named. Two queries
+        for all the folders together, so a page of folders costs no query per row (each
+        reading the caller's file rules would cost a query per folder). Scoped to the
+        org as well as the batch: a batch id never crosses orgs, but nothing here
+        should rest on that.
         """
-        rows = StorageFile.deleted_objects.filter(
-            org_id=org_id, soft_delete_batch=batch, path__startswith=folder_path
-        ).exclude(path=folder_path)
-        named = rows.order_by("path").values_list("path", "item_type")
-        if limit is not None:
-            named = named[:limit]
-        contents = [
-            BinContent(name=path[len(folder_path) :], kind=item_type) for path, item_type in named
+        if not folders:
+            return {}
+        # Each row by the folder it lies in: a batch normally has one, a legacy batch
+        # without a row for its deleted folder may have several.
+        in_folder = [
+            (Q(soft_delete_batch=batch, path__startswith=path) & ~Q(path=path), Value(path))
+            for batch, path in folders
         ]
-        return contents, rows.count()
+        rows = (
+            StorageFile.deleted_objects.filter(
+                reduce(or_, (condition for condition, _ in in_folder)), org_id=org_id
+            )
+            .annotate(
+                folder=Case(
+                    *(When(condition, then=folder) for condition, folder in in_folder),
+                    output_field=CharField(),
+                )
+            )
+            .order_by()
+        )
+        viewable = access.viewable(rows)
+        grouped = ("soft_delete_batch", "folder", "item_type")
+        counts = (
+            access._marked_viewable(rows)
+            .values(*grouped)
+            .annotate(count=Count("pk"), shown=Count("pk", filter=Q(viewable=True)))
+            .values_list(*grouped, "count", "shown")
+        )
+        named = (
+            viewable.annotate(
+                position=Window(
+                    RowNumber(),
+                    partition_by=[F("soft_delete_batch"), F("folder")],
+                    order_by=F("path").asc(),
+                )
+            )
+            .filter(position__lte=limit)
+            .order_by("path")
+            .values_list("soft_delete_batch", "folder", "path", "item_type")
+        )
 
-    def restore_many(self, org_id: int, row_ids: list[int] | None) -> BulkRestoreResult:
+        total_by_folder: dict[tuple[uuid.UUID, str], int] = defaultdict(int)
+        hidden_by_folder: dict[tuple[uuid.UUID, str], dict[str, int]] = defaultdict(
+            lambda: dict.fromkeys(_ITEM_TYPES, 0)
+        )
+        for batch, folder, item_type, count, shown in counts:
+            total_by_folder[batch, folder] += count
+            hidden_by_folder[batch, folder][item_type] += count - shown
+        named_by_folder: dict[tuple[uuid.UUID, str], list[BinContent]] = defaultdict(list)
+        for batch, folder, path, item_type in named:
+            named_by_folder[batch, folder].append(
+                BinContent(name=path[len(folder) :], kind=item_type)
+            )
+        return {
+            folder: _FolderContents(
+                named=named_by_folder[folder],
+                hidden=[
+                    HiddenContents(kind=item_type, count=hidden_by_folder[folder][item_type])
+                    for item_type in _ITEM_TYPES
+                    if hidden_by_folder[folder][item_type]
+                ],
+                total=total_by_folder[folder],
+            )
+            for folder in folders
+        }
+
+    def restore_many(
+        self,
+        org_id: int,
+        row_ids: list[int] | None,
+        *,
+        restorable: _EntryNarrowing | None = None,
+    ) -> BulkRestoreResult:
         """Restore each id in order, or every binned row of the org when `row_ids` is None.
 
         An id an earlier folder restore already brought back is reported with
@@ -286,13 +398,17 @@ class StorageRecycleBinService:
         storage, which a later id's failure can't undo. A failing id (a restore
         conflict, say) is reported and the rest go on.
 
+        Args:
+            restorable: With `row_ids` None, narrows the top-level entries that are
+                restored; an entry restored or purged meanwhile is simply not among them.
+
         Raises:
             NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
         """
         # Each restored entry records itself; a request that restored none records nothing.
         mark_request_handled()
         result = BulkRestoreResult()
-        for row_id in self._target_ids(org_id, row_ids):
+        for row_id in self._target_ids(org_id, row_ids, restorable):
             row = StorageFile.all_objects.filter(org_id=org_id, pk=row_id).first()
             if row is None:
                 continue  # purged meanwhile
@@ -395,10 +511,12 @@ class StorageRecycleBinService:
                 break
         return result
 
-    def _target_ids(self, org_id: int, row_ids: list[int] | None) -> list[int]:
+    def _target_ids(
+        self, org_id: int, row_ids: list[int] | None, narrowing: _EntryNarrowing | None = None
+    ) -> list[int]:
         if row_ids is None:
             return list(
-                self.top_level(org_id)
+                self._top_level_narrowed(org_id, narrowing)
                 .order_by("-soft_deleted_at", "path", "pk")
                 .values_list("pk", flat=True)
             )
@@ -481,12 +599,29 @@ class StorageRecycleBinService:
         return len(locked)
 
     @classmethod
-    def binned_bytes(cls, org_id: int) -> int:
-        """Bytes the org's storage bin holds: what purging all of it would free."""
-        return cls.binned(org_id).aggregate(total=Sum("size"))["total"] or 0
+    def binned_bytes(cls, org_id: int, *, purgeable: _EntryNarrowing | None = None) -> int:
+        """Bytes the org's storage bin holds: what purging all of it would free.
 
-    def make_room(self, org_id: int, needed_bytes: int, *, actor: str) -> list[PurgedBinEntry]:
+        With `purgeable`, only the entries it keeps of the top-level ones count, each
+        with what was deleted with it.
+        """
+        if purgeable is None:
+            return cls.binned(org_id).aggregate(total=Sum("size"))["total"] or 0
+        entries = cls._top_level_narrowed(org_id, purgeable).annotate(freed=cls._freed_bytes())
+        return entries.aggregate(total=Sum("freed"))["total"] or 0
+
+    def make_room(
+        self,
+        org_id: int,
+        needed_bytes: int,
+        *,
+        actor: str,
+        purgeable: _EntryNarrowing | None = None,
+    ) -> list[PurgedBinEntry]:
         """Purge the org's oldest storage bin entries, just enough of them to free `needed_bytes`.
+
+        `purgeable` narrows the top-level entries that may go (BinPurgeGrant.purgeable);
+        None lets any go.
 
         Entries go oldest deletion first, a folder whole with what was deleted with it;
         an entry that frees no bytes is kept. Only the org's bin rows are touched, never a
@@ -510,7 +645,9 @@ class StorageRecycleBinService:
         """
         refused: set[int] = set()
         while True:
-            entries, rows_by_batch = self._lock_entries_freeing(org_id, needed_bytes, refused)
+            entries, rows_by_batch = self._lock_entries_freeing(
+                org_id, needed_bytes, refused, purgeable
+            )
             doomed_ids = [row.pk for _, entry_rows in entries for row in entry_rows]
             try:
                 # Quiet: on a refusal each entry is checked on its own, which logs it.
@@ -560,7 +697,11 @@ class StorageRecycleBinService:
         return purged
 
     def _lock_entries_freeing(
-        self, org_id: int, needed_bytes: int, skipped: set[int]
+        self,
+        org_id: int,
+        needed_bytes: int,
+        skipped: set[int],
+        purgeable: _EntryNarrowing | None,
     ) -> tuple[list[tuple[StorageFile, list[StorageFile]]], dict[uuid.UUID, list[StorageFile]]]:
         """Pick and lock the oldest entries freeing `needed_bytes`, leaving out the `skipped` ones.
 
@@ -570,7 +711,7 @@ class StorageRecycleBinService:
         Raises:
             StorageQuotaExceeded: the bin, minus `skipped`, frees less.
         """
-        chosen = self._oldest_entries_freeing(org_id, needed_bytes, skipped)
+        chosen = self._oldest_entries_freeing(org_id, needed_bytes, skipped, purgeable)
         rows_by_batch: dict[uuid.UUID, list[StorageFile]] = defaultdict(list)
         # One ordered statement, as _lock_batch_of locks a batch: no lock-order deadlock.
         for row in (
@@ -616,8 +757,8 @@ class StorageRecycleBinService:
 
         What QuerySet.delete() does, with the collected rows checked before anything
         is deleted: a file linked to another organization's flow or surface would take
-        that link row with it (GraphStorageFile and SurfaceStorageItem cascade from
-        StorageFile). Call delete() on the result to delete.
+        that link row with it (NodeStorageAccessItem and SurfaceStorageItem cascade
+        from StorageFile). Call delete() on the result to delete.
 
         Raises:
             CrossOrgCascadeError: the delete would change another organization's row.
@@ -632,14 +773,14 @@ class StorageRecycleBinService:
         return collector
 
     @classmethod
-    def _oldest_entries_freeing(
-        cls, org_id: int, needed_bytes: int, skipped: set[int]
-    ) -> list[tuple[int, uuid.UUID]]:
-        """(pk, batch) of the fewest oldest top-level entries freeing `needed_bytes`, read unlocked.
+    def _top_level_narrowed(cls, org_id: int, narrowing: _EntryNarrowing | None) -> QuerySet:
+        """The org's top-level entries `narrowing` keeps; all of them for None."""
+        entries = cls.top_level(org_id)
+        return entries if narrowing is None else narrowing(entries)
 
-        Raises:
-            StorageQuotaExceeded: the whole bin, minus the `skipped` entries, frees less.
-        """
+    @staticmethod
+    def _freed_bytes() -> Case:
+        """Per top-level entry, the bytes its purge frees: a folder's counts what was deleted with it."""
         deleted_with_folder = (
             StorageFile.deleted_objects.filter(
                 org_id=OuterRef("org_id"),
@@ -651,16 +792,30 @@ class StorageRecycleBinService:
             .annotate(total=Sum("size"))
             .values("total")
         )
+        return Case(
+            When(item_type="folder", then=Coalesce(Subquery(deleted_with_folder), 0)),
+            default=Coalesce("size", 0),
+            output_field=BigIntegerField(),
+        )
+
+    @classmethod
+    def _oldest_entries_freeing(
+        cls,
+        org_id: int,
+        needed_bytes: int,
+        skipped: set[int],
+        purgeable: _EntryNarrowing | None,
+    ) -> list[tuple[int, uuid.UUID]]:
+        """(pk, batch) of the fewest oldest top-level entries freeing `needed_bytes`, read unlocked.
+
+        Raises:
+            StorageQuotaExceeded: the entries `purgeable` keeps, minus the `skipped`
+                ones, free less.
+        """
         entries = (
-            cls.top_level(org_id)
+            cls._top_level_narrowed(org_id, purgeable)
             .exclude(pk__in=skipped)
-            .annotate(
-                freed=Case(
-                    When(item_type="folder", then=Coalesce(Subquery(deleted_with_folder), 0)),
-                    default=Coalesce("size", 0),
-                    output_field=BigIntegerField(),
-                )
-            )
+            .annotate(freed=cls._freed_bytes())
             .filter(freed__gt=0)
             .order_by("soft_deleted_at", "path", "pk")
             .values_list("pk", "soft_delete_batch", "freed")

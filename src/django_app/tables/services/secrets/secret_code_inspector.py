@@ -2,10 +2,13 @@
 
 Copying a flow or a tool, restoring or creating a flow from a version, and restoring a
 recycle-bin item that brings secret-declaring code back or live all give the caller
-code that reads those secrets, which needs secrets:USE (`SecretCodeAccess`, shared as
-`secret_code_access`). `SecretCodeInspector` answers whether, and which, secrets a
-source's code declares. Asked before anything is written, so a refusal leaves nothing
-behind. A Telegram trigger's bot token is not a code declaration.
+code that reads those secrets, which needs Use on each of them. A copy or a version
+restore asks it of `EntityReferenceGuard`, whose refusal names the secrets; restoring a
+recycle-bin item asks `SecretCodeAccess` (shared as `secret_code_access`), which also
+holds a plugin's service account to the secrets it may reference on every copy.
+`SecretCodeInspector` answers whether, and which, secrets a source's code declares.
+Asked before anything is written, so a refusal leaves nothing behind. A Telegram
+trigger's bot token is not a code declaration.
 """
 
 from functools import reduce
@@ -49,22 +52,6 @@ class SecretCodeInspector:
         return frozenset(rows.values_list("pk", flat=True))
 
     @staticmethod
-    def snapshot_declares_any(snapshot: dict) -> bool:
-        """Return whether a version snapshot's code declares any secret, by name. No query.
-
-        Whether the names resolve today does not matter: a secret purged or binned now
-        can be recreated or restored later, and the restored code reads it again. A
-        snapshot saved before declarations were recorded declares none. A Telegram
-        trigger's bot token is not a code declaration and does not count.
-        """
-        recorded = (snapshot.get("secret_declarations") or {}).get("nodes") or {}
-        return any(
-            names
-            for names_by_code_field in recorded.values()
-            for names in names_by_code_field.values()
-        )
-
-    @staticmethod
     def declared_in_restore(root: Model) -> frozenset[int]:
         """Return the pks of the secrets declared by code that restoring the binned `root` brings back or live.
 
@@ -105,39 +92,39 @@ _NOT_REFERENCEABLE = (
 
 
 class SecretCodeAccess:
-    """Who may copy or restore code that declares secrets: the secrets:USE gates around it.
+    """Who may restore code that declares secrets from the recycle bin, and who may copy it as a plugin.
 
-    Every copy and restore path asks here, so they refuse alike. The resolver decides;
-    superadmin passes through it, never through a check here.
+    Use on each secret the code declares. Restoring a recycle-bin item asks here; a copy
+    asks here last (`copy_python_code`), after `EntityReferenceGuard` has asked Use and
+    named any refused secret, so what a copy can still meet here is the restriction of
+    a plugin's service account. The resolver decides; superadmin passes through it,
+    never through a check here. A refusal names no secret, so one the caller cannot
+    view is refused like one it may only view.
     """
 
-    def assert_may_recreate(self, actor: SecretActor | None, secrets=None) -> None:
+    def assert_may_recreate(self, actor: SecretActor | None, secrets) -> None:
         """Assert `actor` may copy or restore code that declares secrets.
 
         Call it only once the source is known to declare a secret, before writing.
 
         Args:
-            secrets: The declared secrets, in any form `linked_ids` takes. A pinned-org
-                principal (a plugin's service account) must be able to reference every
-                one. None when the caller limits them itself: a version restore drops
-                and warns about each secret the principal may not reference.
+            secrets: The declared secrets, in any form `linked_ids` takes; `actor`
+                needs Use on every one, binned ones included. A pinned-org principal
+                (a plugin's service account) must also be able to reference every
+                one.
 
         Raises:
-            CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks USE on
-                secrets, or is a pinned-org principal that may not reference one of
-                `secrets` (with a message saying so).
+            CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks Use on
+                one of `secrets`, or is a pinned-org principal that may not reference
+                one of them (with a message saying so).
         """
-        if not secret_use_service.may_use(actor):
+        if not secret_use_service.may_use(actor, secrets):
             raise CodeWithSecretsRequiresSecretsUsePermissionError()
         principal = principal_of(actor)
-        if (
-            secrets is not None
-            and principal is not None
-            and not principal.may_reference_secrets(linked_ids(secrets))
-        ):
+        if principal is not None and not principal.may_reference_secrets(linked_ids(secrets)):
             raise CodeWithSecretsRequiresSecretsUsePermissionError(detail=_NOT_REFERENCEABLE)
 
-    def assert_user_may_recreate(self, user, org_id: int, secrets=None) -> None:
+    def assert_user_may_recreate(self, user, org_id: int, secrets) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_recreate`."""
         self.assert_may_recreate(SecretActor.for_user(user, org_id), secrets)
 

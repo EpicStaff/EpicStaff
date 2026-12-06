@@ -1,12 +1,11 @@
-import { inject, Injectable } from '@angular/core';
+import { Injectable } from '@angular/core';
 import { ICurrentSelection } from '@foblex/flow';
 import { NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
-import { PermissionsService } from '../../services/auth/permissions.service';
 import { generatePortsForNode, parsePortId } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
-import { capNodeStorageGrants } from '../core/helpers/storage-grants.util';
+import { withoutHiddenStorageAccessRows } from '../core/helpers/node-storage-access.util';
 import { AgentNodeTaskUi } from '../core/models/agent-node.model';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
@@ -29,6 +28,8 @@ export interface PasteResult {
     newNodes: NodeModel[];
     newConnections: ConnectionModel[];
     skippedNodeCount: number;
+    /** Rows of files the user can't see, left out of the pasted nodes' file access lists. */
+    droppedFileAccessRowCount: number;
 }
 
 @Injectable({
@@ -36,8 +37,6 @@ export interface PasteResult {
 })
 export class ClipboardService {
     private clipboard: ClipboardData | null = null;
-
-    private readonly permissions = inject(PermissionsService);
 
     constructor(private flowService: FlowService) {}
 
@@ -103,7 +102,7 @@ export class ClipboardService {
         canPaste: (node: NodeModel) => boolean = () => true
     ): PasteResult {
         if (!this.clipboard) {
-            return { newNodes: [], newConnections: [], skippedNodeCount: 0 };
+            return { newNodes: [], newConnections: [], skippedNodeCount: 0, droppedFileAccessRowCount: 0 };
         }
         return this.pasteData(this.clipboard, mousePosition, canPaste);
     }
@@ -122,7 +121,7 @@ export class ClipboardService {
         const skippedNodeCount = data.nodes.length - clipboardNodes.length;
 
         if (clipboardNodes.length === 0) {
-            return { newNodes: [], newConnections: [], skippedNodeCount };
+            return { newNodes: [], newConnections: [], skippedNodeCount, droppedFileAccessRowCount: 0 };
         }
 
         const offsetX = position.x - boundingBox.minX;
@@ -137,6 +136,7 @@ export class ClipboardService {
 
         const newNumberByOldId = this.assignNewNodeNumbers(clipboardNodes);
 
+        let droppedFileAccessRowCount = 0;
         // Create new nodes with backendId: null for diff-save support
         const newNodes: NodeModel[] = clipboardNodes.map((oldNode, index) => {
             const newNodeId = newNodeIds[index];
@@ -155,9 +155,12 @@ export class ClipboardService {
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
             // The copy keeps its name (names may repeat); the number, which tells the two apart, is new.
-            // A copy never carries more file access than the user holds, as the server's copy does.
-            return {
-                ...capNodeStorageGrants(oldNode, (resource, action) => this.permissions.can(resource, action)),
+            // A row of a file the user can't see is not the user's to hand on: the copy goes without it. Whether the
+            // user may give the copy the other rows is the backend's call on save (the delegation ceiling); a refusal
+            // then shows on the pasted node's list, as its rows name the refused file.
+            // That covers the rows of an agent or task node's inline surface too.
+            const visible = withoutHiddenStorageAccessRows({
+                ...oldNode,
                 id: newNodeId,
                 backendId: null,
                 nodeUuid: generateUuid(),
@@ -168,7 +171,9 @@ export class ClipboardService {
                 },
                 ports: newPorts,
                 data: newData,
-            };
+            } as NodeModel);
+            droppedFileAccessRowCount += visible.droppedCount;
+            return visible.node;
         });
 
         const newConnections = clipboardConnections
@@ -220,7 +225,7 @@ export class ClipboardService {
         const finalNodeById = new Map(this.flowService.nodes().map((n) => [n.id, n]));
         const returnedNodes = newNodes.map((n) => finalNodeById.get(n.id) ?? n);
 
-        return { newNodes: returnedNodes, newConnections, skippedNodeCount };
+        return { newNodes: returnedNodes, newConnections, skippedNodeCount, droppedFileAccessRowCount };
     }
 
     /**

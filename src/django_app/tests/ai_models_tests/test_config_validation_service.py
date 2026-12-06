@@ -31,7 +31,7 @@ def other_org_secret(beta):  # noqa: F811
 
 def _errors(service, *, kind=LLM, provider="openai", model="gpt-4o", parameters=None, connection=None, org_id=0):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(kind, provider, model, parameters or {}, connection or {}, org_id)
+        service.validate(kind, provider, model, parameters or {}, connection or {}, org_id, actor=None)
     return error_info.value.detail
 
 
@@ -44,6 +44,7 @@ def test_valid_settings_and_connection_pass(service):
             {"temperature": 0.3, "max_tokens": 16384, "reasoning_effort": "low", "seed": None},
             {"base_url": "https://example.com/v1"},
             0,
+            actor=None,
         )
         is None
     )
@@ -63,7 +64,7 @@ def test_model_limit_is_enforced_on_both_sides(service, max_tokens, rejected):
     if rejected:
         assert "max_tokens" in _errors(service, parameters=parameters)["parameters"]
     else:
-        service.validate(LLM, "openai", "gpt-4o", parameters, {}, 0)
+        service.validate(LLM, "openai", "gpt-4o", parameters, {}, 0, actor=None)
 
 
 def test_unknown_key_is_rejected(service):
@@ -81,7 +82,7 @@ def test_every_bad_field_is_reported_at_once(service):
 @pytest.mark.parametrize("value", [[], "temperature", None])
 def test_parameters_must_be_an_object(service, value):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(LLM, "openai", "gpt-4o", value, {}, 0)
+        service.validate(LLM, "openai", "gpt-4o", value, {}, 0, actor=None)
 
     assert "parameters" in error_info.value.detail
 
@@ -118,6 +119,7 @@ def test_errors_list_each_message_by_dotted_path_without_secret_or_undeclared_va
             {"max_tokens": 0},
             {"aws_access_key_id": "AKIAEXAMPLE", "aws_region_name": "", "region": "sk-pasted"},
             acme.id,
+            actor=None,
         )
 
     entries = {entry["field"]: entry for entry in error_info.value.errors}
@@ -140,7 +142,7 @@ def test_errors_list_each_message_by_dotted_path_without_secret_or_undeclared_va
 
 def test_a_part_that_is_no_object_is_listed_under_its_own_name(service):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(LLM, "openai", "gpt-4o", "hot", ["sk-pasted"], 0)
+        service.validate(LLM, "openai", "gpt-4o", "hot", ["sk-pasted"], 0, actor=None)
 
     assert error_info.value.errors == [
         {"field": "parameters", "value": "hot", "reason": "Must be an object."},
@@ -156,6 +158,7 @@ def test_marker_to_own_org_secret_is_accepted(service, acme, acme_secret):  # no
         {},
         {"aws_access_key_id": "epicstaff_secret(aws-key)", **BEDROCK_REGION},
         acme.id,
+        actor=None,
     )
 
 
@@ -235,7 +238,7 @@ def test_default_above_the_model_limit_is_clamped_to_it(service, model, max_toke
 
 def test_defaults_pass_validation(service):
     for provider, model in [("openai", "gpt-4o"), ("openai", "gpt-4o-mini"), ("anthropic", "claude-sonnet")]:
-        service.validate(LLM, provider, model, service.defaults(LLM, provider, model), {}, 0)
+        service.validate(LLM, provider, model, service.defaults(LLM, provider, model), {}, 0, actor=None)
 
 
 def test_review_reasons_flag_out_of_range_without_raising(service):
@@ -297,6 +300,7 @@ def test_an_update_resending_an_undeclared_field_unchanged_is_not_refused(servic
         {**stored, "base_url": "https://new-gateway.example"},
         0,
         stored_connection=stored,
+        actor=None,
     )
 
 
@@ -311,7 +315,7 @@ def test_an_update_resending_an_undeclared_field_unchanged_is_not_refused(servic
 )
 def test_an_undeclared_field_a_write_sets_is_refused(service, stored_connection, connection):
     with pytest.raises(ConfigValidationError) as error_info:
-        service.validate(LLM, "openai", "gpt-4o", {}, connection, 0, stored_connection=stored_connection)
+        service.validate(LLM, "openai", "gpt-4o", {}, connection, 0, stored_connection=stored_connection, actor=None)
 
     assert error_info.value.detail == {
         "connection": {"api_version": ["Not supported for this provider and model."]}
@@ -326,7 +330,7 @@ def test_an_undeclared_field_a_write_sets_is_refused(service, stored_connection,
 def test_a_missing_required_connection_field_is_refused(service, stored_connection):
     with pytest.raises(ConfigValidationError) as error_info:
         service.validate(
-            LLM, "bedrock", "anthropic.claude-v2", {}, {}, 0, stored_connection=stored_connection
+            LLM, "bedrock", "anthropic.claude-v2", {}, {}, 0, stored_connection=stored_connection, actor=None
         )
 
     assert error_info.value.detail == {"connection": {"aws_region_name": ["This field is required."]}}
@@ -335,7 +339,7 @@ def test_a_missing_required_connection_field_is_refused(service, stored_connecti
 def test_an_update_may_keep_a_required_connection_field_missing_that_was_missing(service):
     assert (
         service.validate(
-            LLM, "bedrock", "anthropic.claude-v2", {"max_tokens": 1000}, {}, 0, stored_connection={}
+            LLM, "bedrock", "anthropic.claude-v2", {"max_tokens": 1000}, {}, 0, stored_connection={}, actor=None
         )
         is None
     )
@@ -421,7 +425,7 @@ def test_default_service_reads_the_committed_catalog():
 def test_committed_catalog_takes_an_aws_config_without_an_access_key_id(provider):
     # Migrated configs send their main secret as a bearer api_key; only SigV4 reads the key id.
     assert (
-        ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, BEDROCK_REGION, 0)
+        ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, BEDROCK_REGION, 0, actor=None)
         is None
     )
 
@@ -429,4 +433,4 @@ def test_committed_catalog_takes_an_aws_config_without_an_access_key_id(provider
 @pytest.mark.parametrize("provider", ["bedrock", "sagemaker", "vertex_ai"])
 def test_committed_catalog_takes_a_config_with_an_empty_connection(provider):
     # Migrated configs have no region, project or location: the service environment supplies them.
-    assert ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, {}, 0) is None
+    assert ConfigValidationService().validate(LLM, provider, "some-custom-model", {}, {}, 0, actor=None) is None

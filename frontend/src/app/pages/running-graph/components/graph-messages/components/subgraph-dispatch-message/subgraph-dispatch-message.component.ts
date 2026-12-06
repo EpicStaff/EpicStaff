@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, HiddenItemLockComponent } from '@shared/components';
 
 import { DispatchSubflowMessageData, GraphMessage } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
@@ -8,7 +8,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
 /** A Subflow node that started its flow as a separate session and did not wait for it. */
 @Component({
     selector: 'app-subgraph-dispatch-message',
-    imports: [RouterLink, AppSvgIconComponent, RuntimeNodeLabelPipe],
+    imports: [RouterLink, AppSvgIconComponent, HiddenItemLockComponent, RuntimeNodeLabelPipe],
     template: `
         <div
             class="session-message dispatch-container"
@@ -33,12 +33,19 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
                 }
                 @if (data().child_session_id != null) {
                     →
-                    <a
-                        class="session-link"
-                        [routerLink]="['/graph', data().subgraph_id, 'session', data().child_session_id]"
-                    >
-                        session #{{ data().child_session_id }}
-                    </a>
+                    @if (subgraphName()) {
+                        <a
+                            class="session-link"
+                            [routerLink]="['/graph', data().subgraph_id, 'session', data().child_session_id]"
+                        >
+                            session #{{ data().child_session_id }}
+                        </a>
+                    } @else {
+                        <span class="hidden-session">
+                            session #{{ data().child_session_id }}
+                            <app-hidden-item-lock kind="flow" />
+                        </span>
+                    }
                 }
             </h3>
         </div>
@@ -103,6 +110,12 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
 
             .session-link {
                 color: var(--teal-500);
+            }
+
+            .hidden-session {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
             }
         `,
     ],

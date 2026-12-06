@@ -10,4 +10,5 @@ class FileExtractorNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
 
     class Meta:
         model = FileExtractorNode
-        exclude = ["created_at", "updated_at", "created_by"]
+        # File access lists are never exported or imported: an imported node reaches no files.
+        exclude = ["created_at", "updated_at", "created_by", "storage_access_list"]

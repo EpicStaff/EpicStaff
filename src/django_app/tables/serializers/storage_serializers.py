@@ -1,5 +1,6 @@
 import os
 
+from rbac.access.entity_permissions.resolver import _shown_reference
 from rbac.authorship import LastEditFieldsSerializerMixin
 from rest_framework import serializers
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
@@ -25,6 +26,12 @@ def _normalize_path(value: str) -> str:
     return path
 
 
+def _normalize_lookup_path(value: str) -> str:
+    """`_normalize_path`, keeping a trailing "/": a path ending with it names a folder only."""
+    path = _normalize_path(value)
+    return f"{path}/" if path and value.endswith("/") else path
+
+
 def _normalize_source_path(value: str) -> str:
     """A path an operation takes from: the org root itself can't be deleted, moved or copied."""
     path = _normalize_path(value)
@@ -37,11 +44,11 @@ class StoragePathQuerySerializer(serializers.Serializer):
     path = serializers.CharField(
         required=False,
         default="",
-        help_text="Storage path (e.g. `/` or `/reports/`)",
+        help_text="Storage path (e.g. `/` or `/reports/`); one ending with `/` names a folder only",
     )
 
     def validate_path(self, value: str) -> str:
-        return _normalize_path(value)
+        return _normalize_lookup_path(value)
 
 
 class StorageMkdirSerializer(serializers.Serializer):
@@ -79,7 +86,9 @@ class StorageUsageRequestSerializer(StorageBulkDeleteSerializer):
 
 
 class StorageUsageEntrySerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for a flow or agent the caller cannot view"
+    )
     name = serializers.CharField()
 
 
@@ -195,20 +204,17 @@ class StorageCopySerializer(_StorageTransferSerializer):
     pass
 
 
-class StorageAddToGraphSerializer(serializers.Serializer):
-    paths = serializers.ListField(
+def _entity_actions_allowed_field() -> serializers.ListField:
+    """Documents `entity_actions_allowed` of a storage entry; the views render it."""
+    return serializers.ListField(
         child=serializers.CharField(),
-        allow_empty=False,
-        help_text="Storage paths to link",
+        help_text=(
+            "The codes of the caller's actions on the entry, in catalog order: its own rule, "
+            "else the nearest folder rule above it, else the Default Actions. Only a folder "
+            "lists `create`; a folder shown by name only lists `create` when it is upload "
+            "only, else nothing."
+        ),
     )
-    graph_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        allow_empty=False,
-        help_text="Target graph IDs",
-    )
-
-    def validate_paths(self, value: list[str]) -> list[str]:
-        return [_normalize_path(path) for path in value]
 
 
 class AuthorshipResponseFieldsSerializer(LastEditFieldsSerializerMixin, serializers.Serializer):
@@ -242,8 +248,23 @@ class FileItemSerializer(AuthorshipResponseFieldsSerializer):
         help_text="Last modified timestamp",
     )
     is_empty = serializers.BooleanField(
-        help_text="True if the folder has no children. Always False for files.",
+        help_text=(
+            "True if a listing of the folder would show the caller nothing. Always False for files."
+        ),
     )
+    limited = serializers.BooleanField(
+        help_text=(
+            "A folder the caller cannot view, shown by name only because it lies on the "
+            "way to an item they can view. Its other details are empty and it offers no actions."
+        ),
+    )
+    upload_only = serializers.BooleanField(
+        help_text=(
+            "A folder the caller may upload into and make folders in, and sees nothing "
+            "inside of, their own uploads included."
+        ),
+    )
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageListResponseSerializer(serializers.Serializer):
@@ -265,6 +286,7 @@ class StorageInfoResponseSerializer(AuthorshipResponseFieldsSerializer):
         child=serializers.CharField(),
         help_text="List of all graph names",
     )
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageFromToResponseSerializer(serializers.Serializer):
@@ -275,11 +297,7 @@ class StorageFromToResponseSerializer(serializers.Serializer):
 
 class StorageRecycleBinPurgedSerializer(serializers.Serializer):
     name = serializers.CharField(
-        allow_null=True,
-        help_text=(
-            "Org-relative path of the purged recycle bin entry; a folder's ends in '/'. "
-            "Null unless the caller has FILES:READ in the organization"
-        ),
+        help_text="Org-relative path of the purged recycle bin entry; a folder's ends in '/'",
     )
     size = serializers.IntegerField(
         help_text="Bytes freed: a folder's counts everything deleted with it"
@@ -322,44 +340,38 @@ class StorageUploadLimitsResponseSerializer(serializers.Serializer):
     )
 
 
-class GraphStorageFileSerializer(serializers.Serializer):
-    id = serializers.IntegerField(read_only=True)
-    graph_id = serializers.IntegerField(read_only=True)
-    path = serializers.CharField(source="storage_file.path", read_only=True)
-    added_at = serializers.DateTimeField(read_only=True)
-
-
 class SessionOutputFileSerializer(serializers.Serializer):
-    id = serializers.IntegerField(source="storage_file.id", read_only=True)
-    path = serializers.CharField(source="storage_file.path", read_only=True)
+    """A file a run wrote. One the caller cannot view is shown by its name alone.
+
+    Expects `viewable_file_ids` in the context: the ids of the files the caller may view.
+    """
+
+    id = serializers.IntegerField(
+        source="storage_file.id",
+        read_only=True,
+        allow_null=True,
+        help_text="Null for a file the caller cannot view.",
+    )
+    path = serializers.CharField(
+        source="storage_file.path",
+        read_only=True,
+        allow_null=True,
+        help_text="Null for a file the caller cannot view.",
+    )
     name = serializers.SerializerMethodField()
     added_at = serializers.DateTimeField(read_only=True)
 
     def get_name(self, obj):
         return obj.storage_file.path.rsplit("/", 1)[-1]
 
-
-class StorageRemoveFromGraphSerializer(serializers.Serializer):
-    paths = serializers.ListField(
-        child=serializers.CharField(),
-        allow_empty=False,
-        help_text="Storage paths to unlink",
-    )
-    graph_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        allow_empty=False,
-        help_text="Graph IDs to unlink from",
-    )
-
-    def validate_paths(self, value: list[str]) -> list[str]:
-        return [_normalize_path(path) for path in value]
-
-
-class StorageGraphFilesQuerySerializer(serializers.Serializer):
-    graph_id = serializers.IntegerField(
-        required=True,
-        help_text="Graph ID to list attached files for",
-    )
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewable = instance.storage_file_id in self.context["viewable_file_ids"]
+        return {
+            **data,
+            **_shown_reference(data["id"], data["name"], viewable=viewable),
+            "path": data["path"] if viewable else None,
+        }
 
 
 class StorageTreeQuerySerializer(serializers.Serializer):
@@ -367,7 +379,7 @@ class StorageTreeQuerySerializer(serializers.Serializer):
     max_depth = serializers.IntegerField(required=False, min_value=1, allow_null=True, default=None)
 
     def validate_path(self, value: str) -> str:
-        return _normalize_path(value)
+        return _normalize_lookup_path(value)
 
 
 class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
@@ -377,6 +389,19 @@ class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
     type = serializers.ChoiceField(choices=["file", "folder"])
     size = serializers.IntegerField()
     modified = serializers.CharField(allow_null=True)
+    limited = serializers.BooleanField(
+        help_text=(
+            "A folder the caller cannot view, shown by name only because it lies on the "
+            "way to an item they can view. Its other details are empty and it offers no actions."
+        ),
+    )
+    upload_only = serializers.BooleanField(
+        help_text=(
+            "A folder the caller may upload into and make folders in, and sees nothing "
+            "inside of, their own uploads included."
+        ),
+    )
+    entity_actions_allowed = _entity_actions_allowed_field()
     children = serializers.ListField(
         child=serializers.DictField(),
         allow_null=True,
@@ -405,6 +430,7 @@ class StorageSearchResultSerializer(AuthorshipResponseFieldsSerializer):
     id = serializers.IntegerField()
     path = serializers.CharField()
     name = serializers.CharField()
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageSearchResponseSerializer(serializers.Serializer):
@@ -458,6 +484,12 @@ class StorageFileSerializer(LastEditFieldsSerializerMixin, serializers.Serialize
     parent_path = serializers.CharField(read_only=True, help_text="Immediate parent directory path")
     created_at = serializers.DateTimeField(read_only=True, help_text="Row creation timestamp")
     updated_at = serializers.DateTimeField(read_only=True, help_text="Row last update timestamp")
+
+
+class _StorageFileWithActionsSerializer(StorageFileSerializer):
+    """Documents a row of GET /api/storage/files/: the row and the caller's actions on it."""
+
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageRecycleBinEntrySerializer(RecycleBinEntrySerializer):

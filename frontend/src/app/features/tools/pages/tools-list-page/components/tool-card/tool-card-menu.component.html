@@ -21,7 +21,7 @@
         <span class="label">Duplicate</span>
     </button>
     <button
-        *appHasPermission="[ResourceCode.Tools, ActionCode.Update]"
+        *appHasEntityAction="[tool(), ActionCode.Update, ResourceCode.Tools]"
         type="button"
         class="menu-item"
         role="menuitem"
@@ -32,7 +32,7 @@
         <span class="label">Manage labels</span>
     </button>
     <button
-        *appHasPermission="[ResourceCode.Tools, ActionCode.Export]"
+        *appHasEntityAction="[tool(), ActionCode.Export, ResourceCode.Tools]"
         type="button"
         class="menu-item"
         role="menuitem"
@@ -50,6 +50,18 @@
     >
         <span class="label">Show used places</span>
     </button>
+    <!-- Read-only, on a tool the user can view; the report needs Read on roles. -->
+    <ng-container *appHasPermission="[ResourceCode.Roles, ActionCode.Read]">
+        <button
+            *appHasEntityAction="[tool(), ActionCode.Read, ResourceCode.Tools]"
+            type="button"
+            class="menu-item"
+            role="menuitem"
+            (click)="onSelect('who_has_access')"
+        >
+            <span class="label">Who has access</span>
+        </button>
+    </ng-container>
     @if (!isBuiltIn()) {
         <!-- Read-only: anyone who sees the tool may see who authored it. Built-in tools have no author. -->
         <button
@@ -62,7 +74,7 @@
             <span class="label">View details</span>
         </button>
         <button
-            *appHasPermission="[ResourceCode.Tools, ActionCode.Delete]"
+            *appHasEntityAction="[tool(), ActionCode.Delete, ResourceCode.Tools]"
             type="button"
             class="menu-item"
             role="menuitem"

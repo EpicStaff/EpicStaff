@@ -1,15 +1,13 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, GetMcpToolRequest, ResourceCode } from '@shared/models';
+import { ActionCode, GetMcpToolRequest } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 import { McpToolDialogComponent } from './mcp-tool-dialog.component';
 
 const existingTool = {
@@ -22,63 +20,119 @@ const existingTool = {
     init_timeout: 10,
 } as GetMcpToolRequest;
 
-function create(canUseSecrets: boolean, selectedTool?: GetMcpToolRequest) {
+/** The tool's auth secret is one the user can't see: its id reads as null, its name comes along. */
+const toolWithHiddenSecret = {
+    ...existingTool,
+    auth_secret_id: null,
+    reference_names: { auth_secret_id: 'Vendor key' },
+} as GetMcpToolRequest;
+
+// jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+afterEach(() => vi.unstubAllGlobals());
+
+/** `roleCan` answers every type-level question: the role's Secrets:Use and Tools:Update among them. */
+function create(selectedTool: GetMcpToolRequest | undefined, roleCan: boolean) {
+    const mcpToolsService = {
+        createMcpTool: vi.fn(() => of(existingTool)),
+        updateMcpTool: vi.fn(() => of(existingTool)),
+        getMcpTools: vi.fn(() => of([])),
+    };
     TestBed.configureTestingModule({
         providers: [
-            provideHttpClient(),
-            provideHttpClientTesting(),
-            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } },
             { provide: DIALOG_DATA, useValue: { selectedTool } },
+            { provide: McpToolsService, useValue: mcpToolsService },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
             {
                 provide: SecretsStorageService,
                 useValue: {
                     secrets: signal([]),
                     getSecrets: () => of([]),
-                    selectItems: () => [],
+                    selectItems: () => [{ name: 'Search key', value: 9 }],
                     isBinned: () => false,
                     maskTail: (tail: string) => tail,
                 },
             },
-            {
-                provide: PermissionsService,
-                useValue: {
-                    can: (resource: ResourceCode, action: ActionCode) =>
-                        resource === ResourceCode.Secrets && action === ActionCode.Use ? canUseSecrets : true,
-                },
-            },
+            { provide: PermissionsService, useValue: { can: () => roleCan } },
         ],
     });
-    // The form controls are driven directly: the shared select/input widgets are not under test here.
-    TestBed.overrideComponent(McpToolDialogComponent, { set: { template: '', imports: [] } });
     const fixture = TestBed.createComponent(McpToolDialogComponent);
     fixture.detectChanges();
-    return { component: fixture.componentInstance, httpMock: TestBed.inject(HttpTestingController) };
+    const host = fixture.nativeElement as HTMLElement;
+    return { fixture, host, component: fixture.componentInstance, mcpToolsService };
 }
 
-describe('McpToolDialogComponent auth secret on save', () => {
-    // The unique-name check waits 500 ms before querying; fake timers keep it from firing after the test.
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
+function authSelect(host: HTMLElement): HTMLElement {
+    return host.querySelector<HTMLElement>('app-select[formcontrolname="auth_secret_id"]')!;
+}
 
-    it.each([
-        ['keeps the stored secret on update without secrets Use', false, existingTool, 9, 'PUT', 7],
-        ['sends no secret on create without secrets Use', false, undefined, 9, 'POST', null],
-        ['sends the picked secret with secrets Use', true, existingTool, 9, 'PUT', 9],
-        ['clears the secret with "No secret" when the user has secrets Use', true, existingTool, null, 'PUT', null],
-    ])('%s', (_name, canUseSecrets, selectedTool, pickedSecretId, method, expectedSecretId) => {
-        const { component, httpMock } = create(canUseSecrets, selectedTool);
-        component.form.patchValue({
-            name: 'Search',
-            transport: 'https://mcp.example.com/sse',
-            tool_name: 'search',
-            auth_secret_id: pickedSecretId,
-        });
+function footerButtons(host: HTMLElement): string[] {
+    return Array.from(host.querySelectorAll('.mcp-tool-dialog__footer app-button'), (button) =>
+        (button.textContent ?? '').trim()
+    );
+}
+
+describe('McpToolDialogComponent auth secret', () => {
+    // Use is asked per secret, and only the secrets with Use are offered: the role's Secrets:Use decides nothing.
+    it.each<[string, boolean]>([
+        ['with', true],
+        ['without', false],
+    ])('sends the secret the user picked, %s Secrets:Use in the role', (_case, roleCan) => {
+        const { component, mcpToolsService } = create(existingTool, roleCan);
+        component.form.controls['auth_secret_id'].setValue(9);
 
         component.onSave();
 
-        const request = httpMock.expectOne((req) => req.url.startsWith('/api/mcp-tools/') && req.method === method);
-        expect(request.request.body.auth_secret_id).toBe(expectedSecretId);
+        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 9 }));
+    });
+
+    it('lets the user clear the auth secret with the "No secret" option', () => {
+        const { component, mcpToolsService } = create(existingTool, false);
+        component.form.controls['auth_secret_id'].setValue(null);
+
+        component.onSave();
+
+        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(
+            5,
+            expect.objectContaining({ auth_secret_id: null })
+        );
+    });
+
+    it('shows a hidden auth secret by name, locked, and can neither replace nor clear it', () => {
+        const { host } = create(toolWithHiddenSecret, true);
+
+        expect(authSelect(host).querySelector('.selector__text')?.textContent?.trim()).toBe('Vendor key');
+        expect(authSelect(host).querySelector('app-hidden-item-lock')).not.toBeNull();
+        expect(authSelect(host).querySelector<HTMLButtonElement>('.selector__btn')?.disabled).toBe(true);
+    });
+
+    it('keeps a hidden auth secret on save by sending null back', () => {
+        const { component, mcpToolsService } = create(toolWithHiddenSecret, true);
+
+        component.onSave();
+
+        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(
+            5,
+            expect.objectContaining({ auth_secret_id: null })
+        );
+    });
+});
+
+describe('McpToolDialogComponent Update button', () => {
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['the tool allows Edit, the role does not', [ActionCode.Read, ActionCode.Update], false, true],
+        ['the tool allows only View, the role allows everything', [ActionCode.Read], true, false],
+        ['the tool came without its actions: the role decides', undefined, true, true],
+    ])('follows the tool when %s', (_case, entityActions, roleCan, shown) => {
+        const { host } = create({ ...existingTool, entity_actions_allowed: entityActions }, roleCan);
+
+        expect(footerButtons(host).includes('Update')).toBe(shown);
     });
 });

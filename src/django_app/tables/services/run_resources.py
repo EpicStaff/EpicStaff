@@ -7,8 +7,8 @@ target's recycle-bin state, because a run would use the target or fail on it. A
 points at a reached row, as a run reads them. A `FollowSecretMarkers` row follows the
 `epicstaff_secret(<name>)` markers of a header or connection field by name, to the secret a
 run resolves for it. The walk is deliberately broad: an agent counts with both LLM configs, all its default
-surfaces and its voice configs, a collection with every RAG's embedder and LLM, and an
-attached folder with every file under it. Over-counting shows in what a suspension stops;
+surfaces and its voice configs, a collection with every RAG's embedder and LLM, and a
+folder in a file access list with every file under it. Over-counting shows in what a suspension stops;
 a missed reference would let a run use something it should not.
 
 Adding a reference (a new node type, a new FK on a model the walk reaches, a new child row):
@@ -104,7 +104,6 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.ClassificationDecisionTableNode", "graph"),
     FollowChildren("tables.TaskNode", "graph"),
     FollowChildren("tables.AgentNode", "graph"),
-    FollowChildren("tables.GraphStorageFile", "graph"),
     FollowChildren("tables.FileExtractorNode", "graph"),
     FollowChildren("tables.AudioTranscriptionNode", "graph"),
     FollowChildren("tables.EndNode", "graph"),
@@ -147,7 +146,14 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.AgentNode", "surface_list"),
     FollowChildren("agents.AgentInlineSurface", "agent_node"),
     FollowChildren("tables.AgentNodeTask", "agent_node"),
-    FollowField("tables.GraphStorageFile", "storage_file"),
+    FollowField("tables.PythonNode", "storage_access_list"),
+    FollowField("tables.WebhookTriggerNode", "storage_access_list"),
+    FollowField("tables.FileExtractorNode", "storage_access_list"),
+    FollowField("tables.AudioTranscriptionNode", "storage_access_list"),
+    FollowField("tables.ClassificationDecisionTableNode", "pre_storage_access_list"),
+    FollowField("tables.ClassificationDecisionTableNode", "post_storage_access_list"),
+    FollowChildren("tables.NodeStorageAccessItem", "access_list"),
+    FollowField("tables.NodeStorageAccessItem", "storage_file"),
     # Surfaces: every item, whatever its allow or deny mode.
     FollowChildren("agents.SurfacePythonTool", "surface"),
     FollowField("agents.SurfacePythonTool", "python_tool"),
@@ -266,6 +272,7 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
 )
 
 # Child rows of a model the walk reaches that it does not follow: (child model, fk).
+_ROLE_RULE_ON_ITEM = "A role's own rule on the item: who may use it, never what a run reads."
 RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
     {
         ("tables.CrewNode", "graph"): "Crew nodes are never part of a run.",
@@ -292,6 +299,13 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
         ("tables.McpToolFavorite", "tool"): "A person's favourites.",
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
+        ("rbac.RoleFlowEntityPermission", "graph"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleAgentEntityPermission", "agent_definition"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RolePythonToolEntityPermission", "python_code_tool"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleMcpToolEntityPermission", "mcp_tool"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleKnowledgeSourceEntityPermission", "source_collection"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleSecretEntityPermission", "secret"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleFileEntityPermission", "storage_file"): _ROLE_RULE_ON_ITEM,
     }
 )
 
@@ -311,6 +325,7 @@ _GRAPH = "tables.Graph"
 _PYTHON_CODE = "tables.PythonCode"
 _SECRET = "tables.Secret"
 _STORAGE_FILE = "tables.StorageFile"
+_NODE_STORAGE_ACCESS_LIST = "tables.NodeStorageAccessList"
 _FOLDER = "folder"
 # The column of a marker's row that names the organization its markers resolve in.
 _ORGANIZATION_COLUMN = "org_id"
@@ -327,8 +342,8 @@ class RunResourceCollector:
     A code run (`RunKind.CODE`) walks the code itself (its secrets) and adds, without
     walking them, the rows that hold it: a tool with that code, or the flow of a node with
     that code. A test run of one node of a flow is therefore never refused because another
-    node of the same flow uses something. The flow's attached files and folders count too,
-    since the test run can read them.
+    node of the same flow uses something. The files and folders of that node's file access
+    lists count too, since the test run can reach them.
     """
 
     def collect(self, subject: RunSubject) -> RunResources:
@@ -429,29 +444,33 @@ def _walk_plan() -> _WalkPlan:
 
 
 @cache
-def _attached_storage_plan() -> _WalkPlan:
-    """The part of the walk that reaches a flow's attached files and folders.
+def _node_storage_plan() -> _WalkPlan:
+    """The part of the walk that reaches the files a flow node's code may access.
 
-    Taken from `RUN_REFERENCES`: the flow's child rows that lead to a storage file, and
-    their fields.
+    Taken from `RUN_REFERENCES`: the node's file access lists, their rows and the rows'
+    files and folders.
     """
-    fields_of: dict[str, list[FollowField]] = defaultdict(list)
-    for reference in RUN_REFERENCES:
-        if isinstance(reference, FollowField):
-            fields_of[reference.model].append(reference)
-    attachments = [
+    list_fields = [
+        reference
+        for reference in RUN_REFERENCES
+        if isinstance(reference, FollowField)
+        and _related_label(reference.model, reference.field) == _NODE_STORAGE_ACCESS_LIST
+    ]
+    list_rows = [
         reference
         for reference in RUN_REFERENCES
         if isinstance(reference, FollowChildren)
-        and _related_label(reference.child, reference.fk) == _GRAPH
-        and any(
-            _related_label(field.model, field.field) == _STORAGE_FILE
-            for field in fields_of[reference.child]
-        )
+        and _related_label(reference.child, reference.fk) == _NODE_STORAGE_ACCESS_LIST
     ]
-    return _build_plan(
-        (*attachments, *(field for row in attachments for field in fields_of[row.child]))
-    )
+    row_models = {reference.child for reference in list_rows}
+    row_files = [
+        reference
+        for reference in RUN_REFERENCES
+        if isinstance(reference, FollowField)
+        and reference.model in row_models
+        and _related_label(reference.model, reference.field) == _STORAGE_FILE
+    ]
+    return _build_plan((*list_fields, *list_rows, *row_files))
 
 
 def _related_label(model_label: str, field_name: str) -> str:
@@ -596,12 +615,12 @@ def _code_holder_plan() -> tuple[_CodeHolder, ...]:
 def _add_code_holders(
     starts: Mapping[int, ResourceRef], used: dict[int, set[ResourceRef]]
 ) -> dict[int, str]:
-    """Add to each code run what holds its code, and the storage a flow node's slot reads.
+    """Add to each code run what holds its code, and the storage its flow node's lists reach.
 
     Returns the paths of the storage folders reached on the way, by StorageFile id.
     """
     code_ids = list(starts)
-    flows_with_storage: dict[int, set[ResourceRef]] = defaultdict(set)
+    nodes_with_storage: dict[int, set[ResourceRef]] = defaultdict(set)
     for holder in _code_holder_plan():
         matches = reduce(
             or_, (Q(**{f"{slot.code_attname}__in": code_ids}) for slot in holder.slots)
@@ -610,7 +629,7 @@ def _add_code_holders(
         rows = (
             apps.get_model(holder.model)
             ._base_manager.filter(matches)
-            .values(holder.root_attname, *columns)
+            .values("pk", holder.root_attname, *columns)
         )
         for row in rows:
             if row[holder.root_attname] is None:
@@ -621,14 +640,15 @@ def _add_code_holders(
                 if code_id not in starts:
                     continue
                 used[code_id].add(root)
-                if holder.root == _GRAPH:
-                    flows_with_storage[code_id].add(root)
+                if holder.root == _GRAPH and holder.model in _node_storage_plan().forward_fields:
+                    nodes_with_storage[code_id].add(ResourceRef(holder.model, row["pk"]))
 
-    storage_walk = _Walk(_attached_storage_plan())
-    storage_walk.run({flow for flows in flows_with_storage.values() for flow in flows})
-    for code_id, flows in flows_with_storage.items():
-        for flow in flows:
-            used[code_id] |= storage_walk.reachable_from(flow)
+    storage_walk = _Walk(_node_storage_plan())
+    storage_walk.run({node for nodes in nodes_with_storage.values() for node in nodes})
+    for code_id, nodes in nodes_with_storage.items():
+        for node in nodes:
+            # The node itself is held by its flow, which is already counted.
+            used[code_id] |= storage_walk.reachable_from(node) - {node}
     return storage_walk.folder_paths()
 
 

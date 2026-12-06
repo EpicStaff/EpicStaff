@@ -26,7 +26,10 @@ class SourceCleanupError(Exception):
 
 class AbstractStorageBackend(ABC):
     """Object storage of flat keys, where a key ending in "/" is a folder marker.
-    Only the streaming-upload methods raise StorageUnreachable on an outage."""
+    A path ending in "/" names the folder alone: delete, rename, move, copy, info and
+    exists never act on a file of the same name. A path without it names the file,
+    else the folder. Only the streaming-upload methods raise StorageUnreachable on an
+    outage."""
 
     @staticmethod
     def _increment_name(name: str, is_folder: bool = False) -> str:
@@ -128,9 +131,13 @@ class AbstractStorageBackend(ABC):
         """
 
     @abstractmethod
-    def copy(self, source_path: str, destination_path: str) -> list[tuple[str, int]]:
+    def copy(
+        self, source_path: str, destination_path: str, *, only: frozenset[str] | None = None
+    ) -> list[tuple[str, int]]:
         """Copy a file or folder into the destination folder; return (key, size) per created object.
-        On failure nothing it created is left behind."""
+        On failure nothing it created is left behind.
+        `only` names, relative to a source folder, the keys to copy ("" is its own
+        marker); None copies everything in it. A file is copied whatever `only` holds."""
 
     @abstractmethod
     def delete_keys(self, keys: list[str]) -> None:

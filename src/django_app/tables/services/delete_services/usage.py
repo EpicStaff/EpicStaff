@@ -11,13 +11,15 @@ maps that to 207 on a real delete; see BulkDeleteActionMixin.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import ClassVar
 
 from django.db import models
-from rbac.access.effective import EffectivePermissions
-from rbac.models.enums import Permission, ResourceType
+from rbac.access.entity_permissions.registry import kinds_of
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import ResourceType
 
 
 class SkipReason(models.TextChoices):
@@ -34,22 +36,27 @@ class SkipReason(models.TextChoices):
 class UsageRef:
     """One referencing entity in a usage sample.
 
-    `resource_type` names the permission bucket it is counted under, which
-    decides whether the caller may see it.
+    `resource_type` names the bucket it is counted under. `id` is None for an
+    entity the caller cannot view: its name is shown, nothing else about it.
     """
 
     resource_type: str
-    id: int
+    id: int | None
     name: str | None
 
 
 @dataclass(frozen=True)
 class UsageBucket:
-    """References to one entity from one resource type, split by visibility.
+    """References to one entity from one resource type.
 
-    `total_count` drives `has_hidden` but never reaches the wire: disclosing it
-    would tell the caller how much exists behind a permission boundary. Only
-    `visible_count` and `visible_sample` are serialised.
+    Every reference is listed by name; one the caller cannot view carries no id
+    and blocks the delete (`has_hidden`), as nothing may be deleted from under an
+    item the caller cannot see.
+
+    Attributes:
+        total_count: How many references there are; not sent, `visible_count` says it.
+        visible_refs: Every reference, named, in id order: the "visible" of the wire
+            keys means "shown", hidden items included without their id.
     """
 
     SAMPLE_LIMIT: ClassVar[int] = 5
@@ -60,11 +67,12 @@ class UsageBucket:
 
     @property
     def visible_count(self) -> int:
+        """How many references are shown: all of them."""
         return len(self.visible_refs)
 
     @property
     def has_hidden(self) -> bool:
-        return self.total_count > self.visible_count
+        return any(ref.id is None for ref in self.visible_refs)
 
     @property
     def truncated(self) -> bool:
@@ -106,28 +114,44 @@ class BucketCollector:
 
     References are keyed on `ref_id`: every id in a bucket points at the same
     parent table, so the id alone is unique.
+
+    Args:
+        visible: Returns which of the given referencing ids the caller may view;
+            asked once, for every id collected, when the first bucket is built.
     """
 
-    def __init__(self, resource_type: str, *, visible: bool) -> None:
+    def __init__(
+        self, resource_type: str, *, visible: Callable[[set[int]], Collection[int]]
+    ) -> None:
         self.resource_type = resource_type
-        self.visible = visible
+        self._visible = visible
         self._refs: defaultdict[int, dict[int, UsageRef]] = defaultdict(dict)
 
     @classmethod
     def for_resource(
-        cls, resource_type: ResourceType, effective: EffectivePermissions
+        cls, resource_type: ResourceType, entity_permissions: EntityPermissionResolver
     ) -> "BucketCollector":
-        """A collector visible exactly when the caller holds READ on the type.
+        """A collector of references from the items of `resource_type`, each judged on its own.
 
-        Visibility is all-or-nothing per organization today: READ on the
-        resource type reveals every reference, lacking it reveals none. There is
-        no instance-level ACL yet, and this is the single place -- for every
-        entity -- that a per-row filter would go when one lands.
+        The caller sees a reference in full when they may View its item, by the
+        item's own rule or their Default Actions; any other is named only, and
+        blocks the delete. An item in the recycle bin (a source may still reach one)
+        is judged as if restored, as the bin judges it. One query, whatever the
+        number of references.
+
+        Raises:
+            ValueError: `resource_type` has no per-item rules, or several kinds of
+                item, so a reference's id would not say which item it is.
         """
-        return cls(
-            resource_type.value,
-            visible=effective.can(resource_type.value, Permission.READ),
-        )
+        kinds = kinds_of(resource_type)
+        if len(kinds) != 1:
+            raise ValueError(f"No single kind of item has the resource type {resource_type}.")
+        (kind,) = kinds
+
+        def visible(ref_ids: set[int]) -> set[int]:
+            return entity_permissions._viewable_ids(kind, ref_ids, include_binned=True)
+
+        return cls(resource_type.value, visible=visible)
 
     def add(self, entity_id: int, ref_id: int, ref_name: str | None) -> None:
         """Record one reference, ignoring it if this parent is already known."""
@@ -152,8 +176,15 @@ class BucketCollector:
         return UsageBucket(
             resource_type=self.resource_type,
             total_count=len(refs),
-            visible_refs=refs if self.visible else [],
+            visible_refs=[
+                ref if ref.id in self._visible_ref_ids else replace(ref, id=None) for ref in refs
+            ],
         )
+
+    @cached_property
+    def _visible_ref_ids(self) -> set[int]:
+        collected = {ref_id for refs in self._refs.values() for ref_id in refs}
+        return set(self._visible(collected)) if collected else set()
 
 
 def build_reports(

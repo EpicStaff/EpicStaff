@@ -11,6 +11,7 @@ from rbac.scoping.fields import (
 from rest_framework import serializers
 from tables.models.secret_models import Secret
 from tables.serializers.utils.mixins import TagHandlingMixin
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.validators.extra_headers_validator import validate_extra_headers
 
@@ -61,12 +62,15 @@ class EmbeddingModelSerializer(
 
 
 class EmbeddingConfigSerializer(
+    ReferenceNamesSerializerMixin,
     CatalogConfigFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     TagHandlingMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",

@@ -27,6 +27,7 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.python_models import PythonCodeTool
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 
 from proxies.models import AbstractBinding
 from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClient
@@ -301,15 +302,48 @@ class VenvService:
 
     @staticmethod
     def _declared_custom_library_names(data: dict) -> set[str]:
-        """The stored libraries a payload names, under the spelling the sandbox stores.
-
-        An entry without the marking is a package index lookup and names no stored
-        library, whatever it is called.
-        """
+        """The stored libraries a payload names, under the spelling the sandbox stores."""
         return {
-            canonicalize_name(library["name"])
-            for library in data.get("libs") or []
-            if isinstance(library, dict) and library.get("is_custom") and library.get("name")
+            canonicalize_name(entry["name"])
+            for entry in VenvService._custom_library_entries(data)
+            if entry.get("name")
+        }
+
+    @staticmethod
+    def _custom_library_entries(venv: dict) -> list[dict]:
+        """The entries of a venv's `libs` (stored or in a payload) that name a stored library.
+
+        An entry without the `is_custom` mark is a package index lookup and names no stored
+        library, whatever it is called. The sandbox matches the rest by canonical name.
+        """
+        return [
+            entry
+            for entry in venv.get("libs") or []
+            if isinstance(entry, dict) and entry.get("is_custom")
+        ]
+
+    def _venvs_taking_any_version(
+        self, library_name: str | None, venvs: QuerySet[SandboxVenvBinding]
+    ) -> set[int]:
+        """The binding ids of `venvs` whose entry of the custom library carries no version yet.
+
+        Such a venv installs whichever version of the library the sandbox holds. Fails
+        closed: a library whose name the sandbox could not tell counts as taken by every
+        venv with an unversioned custom entry, and an entry that is not an object, which
+        cannot be read, counts as taking this library at any version.
+        """
+        library = canonicalize_name(library_name) if library_name else None
+        _page, pairs = self.list_page(venvs)
+        return {
+            binding.pk
+            for venv, binding in pairs
+            for entry in venv.get("libs") or []
+            if not isinstance(entry, dict)
+            or (
+                entry.get("is_custom")
+                and entry.get("version") is None
+                and library in (None, canonicalize_name(entry.get("name") or ""))
+            )
         }
 
     @staticmethod
@@ -461,6 +495,28 @@ class CustomLibraryService:
             client.remove(binding.resource_id)
         binding.delete()
         return name
+
+    def _assert_may_change_versions(
+        self, library: SandboxCustomLibraryBinding, lock: PythonToolCodeLock
+    ) -> None:
+        """Refuse uploading or deleting a version of `library` that code with file access may install.
+
+        A venv still to be built installs whichever version the library holds then, so
+        the change decides what code waiting in it runs (`lock`). The sandbox is asked
+        which venvs take any version only when code with rows runs in one.
+
+        Raises:
+            MachineFileAccessDeniedError: The caller of `lock` lacks a file action of
+                such code (403).
+        """
+        venvs = SandboxVenvBinding.objects.filter(org_id=library.org_id)
+        lock._assert_may_change_custom_library_versions(
+            venvs.values_list("pk", flat=True),
+            library.org_id,
+            read_venvs_taking_any_version=lambda venv_ids: VenvService()._venvs_taking_any_version(
+                self.name(library), venvs.filter(pk__in=venv_ids)
+            ),
+        )
 
     def name(self, binding: SandboxCustomLibraryBinding) -> str | None:
         """The library's name as the sandbox stores it; None when it could not be asked."""

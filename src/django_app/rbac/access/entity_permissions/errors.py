@@ -1,0 +1,212 @@
+"""The refusal of an action on items, naming the ones the caller may be told about.
+
+Most refusals name only items the caller can view and count the others. A refusal of a
+reference (`EntityReferenceGuard`) also names an item the caller cannot view, without its
+id: a reference to it shows its name anyway.
+"""
+
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+
+from django.db.models import Model
+from rest_framework.exceptions import PermissionDenied
+
+from rbac.access.bitmask import bitmask_to_actions
+from rbac.access.catalog import applicable_actions_for
+from rbac.access.entity_permissions._wording import _action_label, _item_noun
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.models.enums import Permission
+
+
+@dataclass(frozen=True)
+class DeniedEntity:
+    """One item the caller was refused an action on, as the refusal names it.
+
+    Attributes:
+        entity_type: Code of the item's kind (`EntityPermissionKind.code`).
+        id: Primary key of the item; None for an item the caller cannot view (only a
+            refused reference names one; it shows its name, as the reference does).
+        name: The item's name as shown to people.
+        action: Code of the refused action.
+    """
+
+    entity_type: str
+    id: int | None
+    name: str
+    action: str
+
+
+class _DenialWording:
+    """Says in words which items an action was refused on.
+
+    Written for a person and for an MCP client alike: every sentence names the action
+    and the items, so the reader knows what was refused without reading the item list.
+    """
+
+    def __init__(
+        self,
+        denied: Sequence[DeniedEntity],
+        hidden_denied_count: int,
+        more_denied_count: int = 0,
+    ):
+        self._denied = denied
+        self._hidden_denied_count = hidden_denied_count
+        self._more_denied_count = more_denied_count
+
+    def text(self) -> str:
+        sentences = [
+            self._sentence_about(action, entity_type, names)
+            for (action, entity_type), names in self._names_by_action_and_type().items()
+        ]
+        if self._more_denied_count:
+            sentences.append(f"… and {self._more_denied_count} more.")
+        if self._hidden_denied_count:
+            sentences.append(self._sentence_about_hidden_items())
+        return " ".join(sentences)
+
+    def _names_by_action_and_type(self) -> dict[tuple[str, str], list[str]]:
+        names: dict[tuple[str, str], list[str]] = {}
+        for entity in self._denied:
+            names.setdefault((entity.action, entity.entity_type), []).append(entity.name)
+        return names
+
+    @staticmethod
+    def _sentence_about(action: str, entity_type: str, names: list[str]) -> str:
+        action_label = _action_label(action)
+        refusal = f"You can't {action_label.lower()}"
+        item_noun = _item_noun(entity_type)
+        quoted_names = ", ".join(f'"{name}"' for name in names)
+        if len(names) == 1:
+            return (
+                f"{refusal} the {item_noun} {quoted_names}: "
+                f"your role does not have {action_label} on it."
+            )
+        return f"{refusal} {len(names)} {item_noun}s: {quoted_names}."
+
+    def _sentence_about_hidden_items(self) -> str:
+        count = self._hidden_denied_count
+        hidden_items = "1 item" if count == 1 else f"{count} items"
+        opening = "It also affects" if self._denied else "You can't do this: it affects"
+        return f"{opening} {hidden_items} you can't see."
+
+
+def _denied_entities(
+    kind: EntityPermissionKind,
+    entity_id: int,
+    name: str | None,
+    missing: int,
+    *,
+    item: Model | None = None,
+) -> list[DeniedEntity]:
+    """Return one entry per action refused on one item, in catalog order.
+
+    The one place that says which refused actions are named, for every refusal about
+    items: the actions in `missing` that an own rule may hold, on `item` when it is
+    given and else on some item of the kind. Any other bit is refused all the same and
+    named nowhere: Create on a flow is held for the whole type, Create on a file is
+    asked of its folder, and a bit that is no action of the kind's resource type has
+    no code. An item refused View is one the caller cannot view: it is named, as a
+    reference to it shows its name, and its id is left out.
+
+    Args:
+        name: The item's name; None only for an item that is never named to anybody.
+        missing: The refused actions, as a bit mask.
+        item: The refused item, with the kind's `_rule_item_fields` loaded.
+    """
+    holdable = kind._actions_a_rule_may_hold if item is None else kind._rule_actions_on(item)
+    named = missing & int(holdable)
+    action_codes = bitmask_to_actions(named, applicable=applicable_actions_for(kind.resource_type))
+    shown_id = None if missing & int(Permission.READ) else entity_id
+    return [
+        DeniedEntity(entity_type=kind.code, id=shown_id, name=name, action=action_code)
+        for action_code in action_codes
+    ]
+
+
+def _denial_body(
+    denied: Sequence[DeniedEntity], hidden_denied_count: int, more_denied_count: int = 0
+) -> dict:
+    """Return the keys every refusal about items adds to its response."""
+    return {
+        "denied_entities": [asdict(entity) for entity in denied],
+        "hidden_denied_count": hidden_denied_count,
+        "more_denied_count": more_denied_count,
+    }
+
+
+class EntityPermissionDeniedError(PermissionDenied):
+    """The caller's role lacks an action on the items (403).
+
+    The response carries the envelope's `message` (one readable sentence per action
+    and kind), `denied_entities`, `hidden_denied_count` and `more_denied_count`. An
+    item the caller cannot view is usually not named: the caller answers it as a
+    missing one, or counts it in `hidden_denied_count` (role ceiling, storage). The one exception is a refused
+    reference (`EntityReferenceGuard`): it names such an item by name with a null id,
+    as the referring item shows that name anyway.
+
+    Args:
+        denied: The refused items the refusal names.
+        hidden_denied_count: How many more items were refused that the caller cannot
+            view; only their number is told.
+        more_denied_count: How many more items were refused that the caller can view
+            but the refusal does not name (past `NAMED_DENIED_LIMIT`); told as
+            "… and N more".
+    """
+
+    default_code = "entity_permission_denied"
+
+    def __init__(
+        self,
+        *,
+        denied: list[DeniedEntity],
+        hidden_denied_count: int = 0,
+        more_denied_count: int = 0,
+    ):
+        # Set first: `_wording` reads it.
+        self.more_denied_count = more_denied_count
+        # With nothing to name, the message is the plain refusal, never an empty one.
+        super().__init__(detail=self._wording(denied, hidden_denied_count) or None)
+        self.extra_response_data = _denial_body(denied, hidden_denied_count, more_denied_count)
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return _DenialWording(denied, hidden_denied_count, self.more_denied_count).text()
+
+
+class _CopyReferenceWording:
+    """Says which referenced items keep a copy from being made: `Can't copy: this flow uses
+    the agent "Accountant", which you can't access.`"""
+
+    def __init__(self, copied_kind_code: str, denied: Sequence[DeniedEntity]):
+        self._copied_kind_code = copied_kind_code
+        self._denied = denied
+
+    def text(self) -> str:
+        # An item refused several actions is one item to the reader.
+        items = list(
+            dict.fromkeys(
+                f'the {_item_noun(entity.entity_type)} "{entity.name}"' for entity in self._denied
+            )
+        )
+        used = items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+        return (
+            f"Can't copy: this {_item_noun(self._copied_kind_code)} uses {used}, "
+            "which you can't access."
+        )
+
+
+class _CopyReferenceDeniedError(EntityPermissionDeniedError):
+    """A copy refused because it would reference items the copier may not reference (403).
+
+    The body is every refusal's (`denied_entities`, `hidden_denied_count`); only the
+    message says it is the copy that was refused.
+
+    Args:
+        copied_kind_code: Code of the kind of item being copied.
+    """
+
+    def __init__(self, *, copied_kind_code: str, denied: list[DeniedEntity]):
+        self._copied_kind_code = copied_kind_code
+        super().__init__(denied=denied)
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return _CopyReferenceWording(self._copied_kind_code, denied).text()

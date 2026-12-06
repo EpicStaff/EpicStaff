@@ -81,6 +81,7 @@ FAILED_ROW_CACHE_KEY = "plugins:purge:failed:{pk}"
 # the tools and flows whose code runs in them and before the custom libraries they name (the
 # sandbox refuses to delete a library a venv still names).
 EXTRA_PURGE_ORDER: tuple[str, ...] = (
+    "tables.SystemOneConfig",
     "ai_models.LLMConfig",
     "ai_models.EmbeddingConfig",
     "tables.RealtimeConfig",
@@ -606,8 +607,8 @@ def _named_custom_libraries(venvs: list[tuple[dict, SandboxVenvBinding]]) -> set
     return {
         canonicalize_name(entry["name"])
         for venv, _binding in venvs
-        for entry in venv.get("libs") or []
-        if isinstance(entry, dict) and entry.get("is_custom") and entry.get("name")
+        for entry in VenvService._custom_library_entries(venv)
+        if entry.get("name")
     }
 
 

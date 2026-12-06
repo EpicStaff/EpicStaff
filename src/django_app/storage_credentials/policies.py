@@ -13,11 +13,10 @@ from typing import Any
 
 from django.conf import settings
 from src.shared.models.storage_scope import StorageAction
+from tables.services.machine_file_access.compiler import CompiledFileAccess, _is_normalized_path
+from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
 
-from storage_credentials.exceptions import (
-    CredentialScopeValidationError,
-    TemporaryPolicyTooLargeError,
-)
+from storage_credentials.exceptions import CredentialScopeValidationError
 from storage_credentials.resource_names import TRASH_DIRECTORY
 
 # The storage backend treats add/remove/update-service-account as an always-on
@@ -37,6 +36,9 @@ _S3_OBJECT_ACTIONS = {
     StorageAction.WRITE: "s3:PutObject",
     StorageAction.DELETE: "s3:DeleteObject",
 }
+
+_LIST_BUCKET = "s3:ListBucket"
+_EVERY_S3_ACTION = frozenset({*_S3_OBJECT_ACTIONS.values(), _LIST_BUCKET})
 
 # IAM reads * and ? in a Resource or s3:prefix as wildcards, and ${...} as a policy variable.
 _IAM_SPECIAL_SEQUENCES = ("*", "?", "${")
@@ -118,92 +120,79 @@ def build_org_user_policy(bucket: str, org_prefix: str) -> dict[str, Any]:
 
 
 def build_temporary_policy(
-    bucket: str,
-    *,
-    shared_folders: set[str],
-    shared_actions: frozenset[StorageAction],
-    own_folders: set[str],
+    bucket: str, *, org_prefix: str, access: CompiledFileAccess, own_folders: set[str]
 ) -> dict[str, Any]:
     """Policy for a per-execution temporary service account.
 
-    Scoped to exactly `shared_folders` and `own_folders` (together a subset of the
-    owning org's prefix, validated by `CredentialScopeValidator` before this is
-    called). `own_folders` are the run's own folders and get every action.
-    `shared_folders` are the files attached to the run and get only
-    `shared_actions`, which django takes from the storage grant of the node. User code
-    holds these credentials and can call S3 directly, so the policy is what enforces
-    them. READ maps to s3:GetObject plus ListBucket on the prefixes, WRITE to
-    s3:PutObject, DELETE to s3:DeleteObject. Empty
-    `shared_actions` leaves the shared folders out of the policy altogether.
+    `org_prefix` must be non-empty: callers pass `org_storage_prefix(org_id)`, and
+    `_plan_account` refuses a run without an organization before calling this.
 
-    The explicit Deny statement (4) is not optional hardening -- without it,
+    Every path, of `access` and of `own_folders`, is org-relative. This is the one place
+    that places them under `org_prefix`, and it refuses any path that does not resolve
+    to a key under it, or that lies in the org's recycle bin. `own_folders` are the run's
+    own folders and get every action. Each entry of `access` gets exactly its actions, and
+    nothing is added: READ maps to s3:GetObject, plus ListBucket on a folder, so its files
+    can be found; LIST to ListBucket on a folder only; WRITE to s3:PutObject; DELETE to
+    s3:DeleteObject. A denied action becomes an explicit Deny on the entry's path, which
+    storage applies over any Allow, so it also wins over an entry of a folder above it;
+    READ or LIST denied on a folder also denies listing it. The run's own folders are the
+    exception: no deny narrows them (see `_without_denies_on_own_folders`). User code
+    holds these credentials and can call S3 directly, so the policy is what enforces them.
+
+    A single file gets no ListBucket entry, which keeps the policy small: its content is
+    read by its key, without listing.
+
+    The explicit Deny of the self-mint actions is not optional hardening -- without it,
     a leaked temporary credential could re-mint itself a replacement service
     account before revocation/TTL catches up, defeating the entire
     revocation mechanism this design relies on.
 
-    Statements (5) and (6) deny the org's recycle-bin folder: user code holds
-    these credentials and can call S3 directly, so the policy is the guard, and
-    a Deny wins over any Allow above, even for a folder that contains it.
+    The Deny statements on the org's recycle-bin folder are the guard for it: user code
+    holds these credentials and can call S3 directly, and a Deny wins over any Allow
+    above, even for a folder that contains it.
 
-    Allow statements with the same actions are merged, because the storage
-    backend rejects a policy over a size limit (see `_assert_policy_fits`).
+    Statements with the same actions are merged, because the storage backend rejects a
+    policy over a size limit (see `_assert_policy_fits`).
 
     Raises:
-        CredentialScopeValidationError: no folder is left to grant, or a path holds an IAM
-            wildcard or policy variable (`*`, `?`, `${`).
-        TemporaryPolicyTooLargeError: the policy exceeds the backend's size limit.
+        CredentialScopeValidationError: nothing is left to allow, or a path escapes the
+            org prefix, is not written as normalization would write it (`..`, `.`, `//`),
+            names the recycle bin, or holds an IAM wildcard or
+            policy variable (`*`, `?`, `${`).
+        MachineFileAccessTooLargeError: the policy exceeds the backend's size limit.
     """
-    granted_shared_actions = frozenset(shared_actions) if shared_folders else frozenset()
-    own_prefixes = sorted({_normalize_path(folder) for folder in own_folders})
-    shared_prefixes = (
-        sorted({_normalize_path(folder) for folder in shared_folders})
-        if granted_shared_actions
-        else []
-    )
-    if not own_prefixes and not shared_prefixes:
-        raise CredentialScopeValidationError(
-            "This request doesn't specify which files it needs. Check the file "
-            "attachments in your flow."
+    normalized_prefix = org_prefix.strip().strip("/")
+    own_resources = {_resource_in_org(normalized_prefix, folder) for folder in own_folders}
+    allowed_on: dict[str, frozenset[str]] = dict.fromkeys(own_resources, _EVERY_S3_ACTION)
+    denied_on: dict[str, frozenset[str]] = {}
+    for entry in access.entries:
+        resource = _resource_in_org(normalized_prefix, entry.path)
+        allowed_on[resource] = allowed_on.get(resource, frozenset()) | _s3_actions(
+            entry.allowed_actions, resource
         )
-
-    prefixes_by_actions: dict[frozenset[StorageAction], set[str]] = {}
-    if own_prefixes:
-        prefixes_by_actions.setdefault(frozenset(StorageAction), set()).update(own_prefixes)
-    if shared_prefixes:
-        prefixes_by_actions.setdefault(granted_shared_actions, set()).update(shared_prefixes)
+        denied_on[resource] = denied_on.get(resource, frozenset()) | _s3_actions(
+            entry.denied_actions, resource
+        )
+    denied_on = _without_denies_on_own_folders(allowed_on, denied_on, own_resources)
+    if not any(allowed_on.values()):
+        raise CredentialScopeValidationError("This run has no files it may use.")
 
     bucket_arn = f"arn:aws:s3:::{bucket}"
-    prefixes = sorted(set(own_prefixes) | set(shared_prefixes))
-    readable_prefixes = sorted(
-        {
-            prefix
-            for actions, action_prefixes in prefixes_by_actions.items()
-            if StorageAction.READ in actions
-            for prefix in action_prefixes
-        }
-    )
-    # Every folder sits under its org prefix (CredentialScopeValidator), so its first
-    # segment is the org whose recycle bin must stay out of reach.
-    trash_folders = sorted({f"{prefix.split('/', 1)[0]}/{TRASH_DIRECTORY}" for prefix in prefixes})
-
-    statements: list[dict[str, Any]] = [
-        {
-            "Effect": "Allow",
-            "Action": [_S3_OBJECT_ACTIONS[action] for action in StorageAction if action in actions],
-            "Resource": [f"{bucket_arn}/{prefix}" for prefix in sorted(action_prefixes)],
-        }
-        for actions, action_prefixes in prefixes_by_actions.items()
-        if actions
+    trash_folders = [f"{normalized_prefix}/{TRASH_DIRECTORY}"]
+    listable = _listed(allowed_on)
+    # NOTE: a Deny on a folder's own prefixes stops listing it directly, but a
+    # recursive listing (no delimiter) of an allowed folder above it still returns the
+    # names, never the content, of what lies in it: an S3 policy cannot filter listing
+    # results by key. Hiding the names needs a listing proxy in front of storage.
+    unlistable = [
+        prefix
+        for resource in _listed(denied_on)
+        for prefix in (resource, resource.removesuffix("/*"))
     ]
-    if readable_prefixes:
-        statements.append(
-            {
-                "Effect": "Allow",
-                "Action": ["s3:ListBucket"],
-                "Resource": [bucket_arn],
-                "Condition": {"StringLike": {"s3:prefix": readable_prefixes}},
-            }
-        )
+
+    statements = _object_statements("Allow", allowed_on, bucket_arn)
+    if listable:
+        statements.append(_listing_statement("Allow", listable, bucket_arn))
     statements += [
         {
             "Effect": "Allow",
@@ -226,16 +215,119 @@ def build_temporary_policy(
                 for resource in (f"{bucket_arn}/{folder}", f"{bucket_arn}/{folder}/*")
             ],
         },
-        {
-            "Effect": "Deny",
-            "Action": ["s3:ListBucket"],
-            "Resource": [bucket_arn],
-            "Condition": {"StringLike": {"s3:prefix": [f"{folder}*" for folder in trash_folders]}},
-        },
+        _listing_statement(
+            "Deny", [f"{folder}*" for folder in trash_folders] + unlistable, bucket_arn
+        ),
     ]
+    statements += _object_statements("Deny", denied_on, bucket_arn)
     policy = {"Version": "2012-10-17", "Statement": statements}
     _assert_policy_fits(policy)
     return policy
+
+
+def _resource_in_org(org_prefix: str, path: str) -> str:
+    """The resource of an org-relative `path`; refuses one that leaves the org or reaches its recycle bin.
+
+    Fails closed: the path must be one normalization leaves as it is
+    (`_is_normalized_path`), because the ceiling judged the path as written and the
+    resource must name exactly that; it must lie under `org_prefix`, so an empty path
+    (the org root) is refused.
+    """
+    resource = _normalize_path(f"{org_prefix}/{path}")
+    key = resource.removesuffix("/*")
+    if (
+        not _is_normalized_path(path)
+        or not key.startswith(f"{org_prefix}/")
+        or key.removeprefix(f"{org_prefix}/").split("/", 1)[0] == TRASH_DIRECTORY
+    ):
+        raise CredentialScopeValidationError(f"This file path isn't allowed: '{path}'.")
+    return resource
+
+
+def _is_folder(resource: str) -> bool:
+    return resource.endswith("/*")
+
+
+def _s3_actions(actions: frozenset[StorageAction], resource: str) -> frozenset[str]:
+    """The S3 actions of `actions` on one path; READ and LIST list a folder, never a file."""
+    s3_actions = {
+        s3_action for action, s3_action in _S3_OBJECT_ACTIONS.items() if action in actions
+    }
+    if _is_folder(resource) and actions & {StorageAction.LIST, StorageAction.READ}:
+        s3_actions.add(_LIST_BUCKET)
+    return frozenset(s3_actions)
+
+
+def _covers(resource: str, other: str) -> bool:
+    """Whether `resource` is `other`, or a folder `other` lies in."""
+    return resource == other or (_is_folder(resource) and other.startswith(resource[:-1]))
+
+
+def _without_denies_on_own_folders(
+    allowed_on: dict[str, frozenset[str]],
+    denied_on: dict[str, frozenset[str]],
+    own_resources: set[str],
+) -> dict[str, frozenset[str]]:
+    """Return the denies with the run's own folders taken out of them; may narrow `allowed_on`.
+
+    The own folders are the run's workspace: no deny of a file access list narrows them.
+    A deny inside one is dropped. Storage applies an explicit Deny over every Allow and
+    cannot except a folder from it, so a deny on a folder above an own folder is dropped
+    too, and each Allow it covers, other than an own folder's, loses the denied actions
+    instead: what the deny covers stays unreachable, and the own folder stays usable.
+    """
+    kept: dict[str, frozenset[str]] = {}
+    for resource, actions in denied_on.items():
+        if any(_covers(own, resource) for own in own_resources):
+            continue
+        if not any(_covers(resource, own) for own in own_resources):
+            kept[resource] = actions
+            continue
+        for allowed, allowed_actions in list(allowed_on.items()):
+            # A folder above the deny loses the actions everywhere, also outside the deny:
+            # narrower than the lists say, never wider. Own folders sit right below the
+            # org root, which no entry can name, so above such a deny there is none.
+            if allowed not in own_resources and (
+                _covers(resource, allowed) or _covers(allowed, resource)
+            ):
+                allowed_on[allowed] = allowed_actions - actions
+    return kept
+
+
+def _listed(actions_on: dict[str, frozenset[str]]) -> list[str]:
+    return sorted(resource for resource, actions in actions_on.items() if _LIST_BUCKET in actions)
+
+
+def _object_statements(
+    effect: str, actions_on: dict[str, frozenset[str]], bucket_arn: str
+) -> list[dict[str, Any]]:
+    """One statement per set of object actions, naming every resource that has exactly that set."""
+    order = list(_S3_OBJECT_ACTIONS.values())
+    resources_by_actions: dict[frozenset[str], list[str]] = {}
+    for resource, actions in sorted(actions_on.items()):
+        object_actions = actions & frozenset(order)
+        if object_actions:
+            resources_by_actions.setdefault(object_actions, []).append(f"{bucket_arn}/{resource}")
+    return [
+        {
+            "Effect": effect,
+            "Action": [action for action in order if action in actions],
+            "Resource": resources,
+        }
+        for actions, resources in sorted(
+            resources_by_actions.items(),
+            key=lambda item: [order.index(action) for action in order if action in item[0]],
+        )
+    ]
+
+
+def _listing_statement(effect: str, prefixes: list[str], bucket_arn: str) -> dict[str, Any]:
+    return {
+        "Effect": effect,
+        "Action": [_LIST_BUCKET],
+        "Resource": [bucket_arn],
+        "Condition": {"StringLike": {"s3:prefix": prefixes}},
+    }
 
 
 def _assert_policy_fits(policy: dict[str, Any]) -> None:
@@ -246,4 +338,4 @@ def _assert_policy_fits(policy: dict[str, Any]) -> None:
     """
     size = len(json.dumps(policy, separators=(",", ":")).encode())
     if size > settings.STORAGE_TEMPORARY_POLICY_MAX_BYTES:
-        raise TemporaryPolicyTooLargeError()
+        raise MachineFileAccessTooLargeError()

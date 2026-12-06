@@ -341,35 +341,67 @@ describe('buildFlowDiff', () => {
         ]);
     });
 
-    describe('storage grants', () => {
-        const READ_WRITE = { read: true, write: true, delete: false };
-        const EVERYTHING = { read: true, write: true, delete: true };
+    describe('file access lists', () => {
+        const ROW = {
+            storage_file: 5,
+            can_list: 'allow',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'deny',
+        } as const;
+        const HIDDEN_ROW = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'payroll.xlsx' },
+        } as const;
 
-        // The fixture's version holds no grants, which restores as every box ticked.
+        // The fixture's version holds no file access lists: a restore leaves every list empty.
         it.each([
-            fieldCase(NodeType.PYTHON, UUID.python, (node) => ({ ...node, storageGrants: READ_WRITE }), {
-                path: 'storage_grants',
-                current: READ_WRITE,
-                version: EVERYTHING,
+            fieldCase(NodeType.PYTHON, UUID.python, (node) => ({ ...node, storageAccessList: [ROW] }), {
+                path: 'storage_access_list',
+                current: { '#5': 'List, View allowed; Delete denied' },
+                version: {},
             }),
-            fieldCase(NodeType.WEBHOOK_TRIGGER, UUID.webhook, (node) => ({ ...node, storageGrants: READ_WRITE }), {
-                path: 'storage_grants',
-                current: READ_WRITE,
-                version: EVERYTHING,
+            fieldCase(
+                NodeType.WEBHOOK_TRIGGER,
+                UUID.webhook,
+                (node) => ({ ...node, storageAccessList: [HIDDEN_ROW] }),
+                {
+                    path: 'storage_access_list',
+                    current: { 'Hidden file 1': 'View allowed' },
+                    version: {},
+                }
+            ),
+            fieldCase(NodeType.FILE_EXTRACTOR, UUID.fileExtractor, (node) => ({ ...node, storageAccessList: [ROW] }), {
+                path: 'storage_access_list',
+                current: { '#5': 'List, View allowed; Delete denied' },
+                version: {},
+            }),
+            fieldCase(NodeType.AUDIO_TO_TEXT, UUID.audio, (node) => ({ ...node, storageAccessList: [ROW] }), {
+                path: 'storage_access_list',
+                current: { '#5': 'List, View allowed; Delete denied' },
+                version: {},
             }),
             fieldCase(
                 NodeType.CLASSIFICATION_TABLE,
                 UUID.classificationTable,
-                (node) => ({ ...node, preStorageGrants: READ_WRITE }),
-                { path: 'pre_storage_grants', current: READ_WRITE, version: EVERYTHING }
+                (node) => ({ ...node, preStorageAccessList: [ROW] }),
+                { path: 'pre_storage_access_list', current: { '#5': 'List, View allowed; Delete denied' }, version: {} }
             ),
             fieldCase(
                 NodeType.CLASSIFICATION_TABLE,
                 UUID.classificationTable,
-                (node) => ({ ...node, postStorageGrants: READ_WRITE }),
-                { path: 'post_storage_grants', current: READ_WRITE, version: EVERYTHING }
+                (node) => ({ ...node, postStorageAccessList: [ROW] }),
+                {
+                    path: 'post_storage_access_list',
+                    current: { '#5': 'List, View allowed; Delete denied' },
+                    version: {},
+                }
             ),
-        ])('$type: lowering access on the canvas is a change ($path)', (testCase) => {
+        ])('$type: a row added on the canvas is a change ($path)', (testCase) => {
             const diff = diffVersion(snapshot, { liveFlow: testCase.edit(loadLive()) });
 
             expect(entryOf(diff, testCase.nodeUuid).fields).toEqual([
@@ -377,22 +409,49 @@ describe('buildFlowDiff', () => {
             ]);
         });
 
-        it('treats a node with no grants and one with every box ticked as the same', () => {
+        it('shows no change for a hidden row the version holds unchanged, though only the canvas knows its name', () => {
+            // A version preview nulls the id of a file the reader can't see and gives no name.
+            const version = withSnapshotNode(snapshot, ID.python, {
+                storage_access_list: [{ ...HIDDEN_ROW, reference_names: undefined }, ROW],
+            });
             const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
                 ...node,
-                storageGrants: EVERYTHING,
+                storageAccessList: [HIDDEN_ROW, ROW],
             }));
 
-            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([]);
+            expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
         });
 
-        it('shows no access as a change from a version that restores every box ticked', () => {
-            const none = { read: false, write: false, delete: false };
-            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({ ...node, storageGrants: none }));
+        describe('two hidden rows that allow different things', () => {
+            const VIEW_ONLY = { ...HIDDEN_ROW, reference_names: undefined };
+            const VIEW_EDIT = { ...HIDDEN_ROW, reference_names: undefined, can_edit: 'allow' } as const;
+            const version = withSnapshotNode(snapshot, ID.python, { storage_access_list: [VIEW_ONLY, VIEW_EDIT] });
 
-            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([
-                expect.objectContaining({ path: 'storage_grants', current: none, version: EVERYTHING }),
-            ]);
+            it('shows no change when the canvas holds them in the other order', () => {
+                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
+                    ...node,
+                    storageAccessList: [VIEW_EDIT, VIEW_ONLY],
+                }));
+
+                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([]);
+            });
+
+            it('shows a change when the canvas lost one of them', () => {
+                const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({
+                    ...node,
+                    storageAccessList: [VIEW_EDIT],
+                }));
+
+                expect(entryOf(diffVersion(version, { liveFlow }), UUID.python).fields).toEqual([
+                    expect.objectContaining({ path: 'storage_access_list' }),
+                ]);
+            });
+        });
+
+        it('treats a node with an empty list and one without a list as the same', () => {
+            const liveFlow = updateNode(loadLive(), NodeType.PYTHON, (node) => ({ ...node, storageAccessList: [] }));
+
+            expect(entryOf(diffVersion(snapshot, { liveFlow }), UUID.python).fields).toEqual([]);
         });
     });
 

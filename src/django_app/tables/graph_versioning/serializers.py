@@ -1,11 +1,15 @@
 from rbac.authorship import UserSummarySerializer
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
 from rest_framework import serializers
 
-from tables.models import Graph, GraphVersion
+from tables.models import GraphVersion
 
 
 class GraphVersionCreateSerializer(serializers.Serializer):
-    graph_id = serializers.PrimaryKeyRelatedField(queryset=Graph.objects.all(), source="graph")
+    # Saving a version edits the flow. A flow of another org or one the caller cannot view
+    # is refused here, in the words for a missing id, before any other field answers.
+    graph_id = EntityPermissionRelatedField(kind="flow", action=Permission.UPDATE, source="graph")
     name = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, default="", allow_blank=True)
 

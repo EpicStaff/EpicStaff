@@ -42,23 +42,17 @@ from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_node_inline_surface,
 )
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.secrets.secret_use_service import SecretActor
-from tables.services.storage_grants.actor import grant_actor_for
-from tables.services.storage_grants.capping import copied_grant_fields
-from tables.services.storage_grants.write_checks import assert_can_write_file_node
-
-
-def _assert_can_copy_file_node(user, graph: Graph) -> None:
-    """Copying a File Extractor or Audio to Text node creates one, so it needs Files: Read.
-
-    A copy with no acting user is internal and has no one whose permissions could be short.
-    """
-    if user is not None:
-        assert_can_write_file_node(grant_actor_for(user, graph))
 
 
 def copy_start_node(
-    graph: Graph, node: StartNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: StartNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> StartNode:
     return StartNode.objects.create(
         graph=graph,
@@ -69,7 +63,12 @@ def copy_start_node(
 
 
 def copy_end_node(
-    graph: Graph, node: EndNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: EndNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> EndNode:
     return EndNode.objects.create(
         graph=graph,
@@ -80,7 +79,12 @@ def copy_end_node(
 
 
 def copy_graph_note(
-    graph: Graph, node: GraphNote, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: GraphNote,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> GraphNote:
     return GraphNote.objects.create(
         graph=graph,
@@ -91,19 +95,31 @@ def copy_graph_note(
 
 
 def copy_file_extractor_node(
-    graph: Graph, node: FileExtractorNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: FileExtractorNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> FileExtractorNode:
-    _assert_can_copy_file_node(user, graph)
     return FileExtractorNode.objects.create(
         graph=graph,
         node_number=node_number,
         created_by=resolve_author(user),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
 
 def copy_key_value_node(
-    graph: Graph, node: KeyValueNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: KeyValueNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> KeyValueNode:
     # A cross-org copy must re-bind by name in the target org, never keep the source id.
     table = node.key_value_table
@@ -130,18 +146,26 @@ def copy_audio_transcription_node(
     user,
     node_number: int | None,
     actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> AudioTranscriptionNode:
-    _assert_can_copy_file_node(user, graph)
     return AudioTranscriptionNode.objects.create(
         graph=graph,
         node_number=node_number,
         created_by=resolve_author(user),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
 
 def copy_subgraph_node(
-    graph: Graph, node: SubGraphNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: SubGraphNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> SubGraphNode:
     return SubGraphNode.objects.create(
         graph=graph,
@@ -154,7 +178,12 @@ def copy_subgraph_node(
 
 
 def copy_python_node(
-    graph: Graph, node: PythonNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: PythonNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> PythonNode:
     new_code = copy_python_code(node.python_code, actor=actor)
     return PythonNode.objects.create(
@@ -162,13 +191,20 @@ def copy_python_node(
         node_number=node_number,
         created_by=resolve_author(user),
         python_code=new_code,
-        **copied_grant_fields(node, grant_actor_for(user, graph)),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
 
 def copy_webhook_trigger_node(
-    graph: Graph, node: WebhookTriggerNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: WebhookTriggerNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> WebhookTriggerNode:
     new_code = copy_python_code(node.python_code, actor=actor)
     return WebhookTriggerNode.objects.create(
@@ -178,7 +214,9 @@ def copy_webhook_trigger_node(
         node_name=node.node_name,
         webhook_trigger=node.webhook_trigger,
         python_code=new_code,
-        **copied_grant_fields(node, grant_actor_for(user, graph)),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         metadata=node.metadata,
         test_payload=node.test_payload,
     )
@@ -190,6 +228,7 @@ def copy_telegram_trigger_node(
     user,
     node_number: int | None,
     actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> TelegramTriggerNode:
     new_node = TelegramTriggerNode.objects.create(
         graph=graph,
@@ -212,7 +251,12 @@ def copy_telegram_trigger_node(
 
 
 def copy_knowledge_node(
-    graph: Graph, node: KnowledgeNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: KnowledgeNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> KnowledgeNode:
     new_node = KnowledgeNode.objects.create(
         graph=graph,
@@ -247,6 +291,7 @@ def copy_schedule_trigger_node(
     user,
     node_number: int | None,
     actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> ScheduleTriggerNode:
     # Schedule config is preserved verbatim; activation state is reset so the
     # copy does not start firing on its own — user must enable it explicitly.
@@ -272,7 +317,12 @@ def copy_schedule_trigger_node(
 
 
 def copy_decision_table_node(
-    graph: Graph, node: DecisionTableNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: DecisionTableNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> DecisionTableNode:
     new_node = DecisionTableNode.objects.create(
         graph=graph,
@@ -309,6 +359,7 @@ def copy_classification_decision_table_node(
     user,
     node_number: int | None,
     actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> ClassificationDecisionTableNode:
     new_pre_code = (
         copy_python_code(node.pre_python_code, actor=actor) if node.pre_python_code else None
@@ -333,7 +384,12 @@ def copy_classification_decision_table_node(
         default_next_node_id=node.default_next_node_id,
         next_error_node_id=node.next_error_node_id,
         metadata=node.metadata,
-        **copied_grant_fields(node, grant_actor_for(user, graph)),
+        pre_storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.pre_storage_access_list, graph.org_id
+        ),
+        post_storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.post_storage_access_list, graph.org_id
+        ),
     )
 
     new_prompts = ClassificationDecisionTablePrompt.objects.bulk_create(
@@ -388,7 +444,12 @@ def copy_classification_decision_table_node(
 
 
 def copy_task_node(
-    graph: Graph, node: TaskNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: TaskNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> TaskNode:
     new_node = TaskNode.objects.create(
         graph=graph,
@@ -400,15 +461,28 @@ def copy_task_node(
         remember_output=node.remember_output,
         **get_base_node_fields(node),
     )
-    new_node.surface_list.set(node.surface_list.all())
+    surfaces = list(node.surface_list.all())
+    file_access.assert_may_attach(surfaces)
+    new_node.surface_list.set(surfaces)
     copy_node_inline_surface(
-        node, new_node, InlineSurface, "task_node", INLINE_SURFACE_CONTENT, actor
+        node,
+        new_node,
+        InlineSurface,
+        "task_node",
+        INLINE_SURFACE_CONTENT,
+        actor,
+        file_access=file_access,
     )
     return new_node
 
 
 def copy_agent_node(
-    graph: Graph, node: AgentNode, user, node_number: int | None, actor: SecretActor | None
+    graph: Graph,
+    node: AgentNode,
+    user,
+    node_number: int | None,
+    actor: SecretActor | None,
+    file_access: _FileAccessCopy,
 ) -> AgentNode:
     new_node = AgentNode.objects.create(
         graph=graph,
@@ -417,9 +491,17 @@ def copy_agent_node(
         agent_definition=node.agent_definition,
         **get_base_node_fields(node),
     )
-    new_node.surface_list.set(node.surface_list.all())
+    surfaces = list(node.surface_list.all())
+    file_access.assert_may_attach(surfaces)
+    new_node.surface_list.set(surfaces)
     copy_node_inline_surface(
-        node, new_node, AgentInlineSurface, "agent_node", AGENT_INLINE_SURFACE_CONTENT, actor
+        node,
+        new_node,
+        AgentInlineSurface,
+        "agent_node",
+        AGENT_INLINE_SURFACE_CONTENT,
+        actor,
+        file_access=file_access,
     )
     copy_agent_node_tasks(node, new_node)
     return new_node
@@ -428,9 +510,11 @@ def copy_agent_node(
 # Maps each NodeType to (relation_name, handler_function).
 # relation_name is the Graph reverse accessor used to iterate existing nodes.
 # Handlers are called as handler(new_graph, node, user=<acting user or None>,
-# node_number=<the copy's badge number>, actor=<the SecretActor copying>) and author
-# the new node with that user. A handler copying a PythonCode passes the actor to
-# copy_python_code, which refuses code that declares secrets without secrets:USE.
+# node_number=<the copy's badge number>, actor=<the SecretActor copying>,
+# file_access=<the copy's _FileAccessCopy>) and author the new node with that user. A
+# handler copying a PythonCode passes the actor to copy_python_code, which refuses code
+# that declares secrets without secrets:USE; a handler copying file access rows or
+# attaching surfaces goes through file_access, which keeps what the copier holds.
 # node_number is None for the types that show no badge (start, end, note), and when
 # the caller wants the number minted from the target graph's counter.
 # To add a new node type: write a copy_<name> function above and add one entry here.

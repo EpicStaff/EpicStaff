@@ -6,7 +6,7 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { WebhookTriggerDialogComponent } from '@shared/components';
-import { ActionCode, ResourceCode, WebhookTriggerFlowsResponse, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -18,9 +18,6 @@ const LIST_URL = '/api/webhook-triggers/';
 const TRIGGER_URL = '/api/webhook-triggers/7/';
 const FLOWS_URL = '/api/webhook-triggers/7/flows/';
 const STOP_URL = '/api/webhook-triggers/7/stop-legacy-url/';
-
-const NOT_IN_USE: WebhookTriggerFlowsResponse = { flow_count: 0, flows: [] };
-const IN_USE: WebhookTriggerFlowsResponse = { flow_count: 1, flows: [{ id: 9, name: 'Orders' }] };
 
 const INVOICES_TRIGGER: WebhookTriggerModel = {
     id: 7,
@@ -45,7 +42,7 @@ class ResizeObserverStub {
 }
 
 interface Permissions {
-    /** Flows: Use — without it, editing a trigger that flows use is refused. */
+    /** Flows: Use on the role — no longer decides here: the backend judges Run per flow on save. */
     canUseFlows?: boolean;
     /** Every write action on webhook triggers (create, update, delete). */
     canEditTriggers?: boolean;
@@ -127,12 +124,10 @@ describe('WebhookTriggersSectionComponent', () => {
         click(overlay.querySelector<HTMLButtonElement>(`.${choice}-button`));
     }
 
-    function expectDialogOpened(dialogOpen: ReturnType<typeof vi.spyOn>, readonly: boolean): void {
+    function expectDialogOpened(dialogOpen: ReturnType<typeof vi.spyOn>): void {
         expect(dialogOpen).toHaveBeenCalledExactlyOnceWith(
             WebhookTriggerDialogComponent,
-            expect.objectContaining({
-                data: { trigger: expect.objectContaining({ id: 7, path: 'invoices' }), readonly },
-            })
+            expect.objectContaining({ data: { trigger: expect.objectContaining({ id: 7, path: 'invoices' }) } })
         );
     }
 
@@ -142,73 +137,19 @@ describe('WebhookTriggersSectionComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    describe('Edit', () => {
-        it('opens the edit dialog straight away for a user who can run flows, without asking which flows use it', () => {
-            open([INVOICES_TRIGGER]);
+    // Run is judged per flow by the backend on save, which then names the flows it refused (403).
+    it.each([true, false])(
+        'opens the edit dialog at once, without asking which flows use the trigger (role can run flows: %s)',
+        (canUseFlows) => {
+            open([INVOICES_TRIGGER], { canUseFlows });
             const dialogOpen = spyOnDialog();
 
             click(editButton());
 
             httpMock.expectNone(FLOWS_URL);
-            expectDialogOpened(dialogOpen, false);
-        });
-
-        it.each<[string, WebhookTriggerFlowsResponse, boolean]>([
-            ['editable when no flow uses it', NOT_IN_USE, false],
-            ['read-only when a flow uses it', IN_USE, true],
-        ])('opens the trigger for a user who cannot run flows %s', (_case, usage, readonly) => {
-            open([INVOICES_TRIGGER], { canUseFlows: false });
-            const dialogOpen = spyOnDialog();
-
-            click(editButton());
-            expect(dialogOpen).not.toHaveBeenCalled();
-            httpMock.expectOne(FLOWS_URL).flush(usage);
-            fixture.detectChanges();
-
-            expectDialogOpened(dialogOpen, readonly);
-        });
-
-        it('opens no dialog and reloads nothing on a 403, which the forbidden interceptor already explained', () => {
-            open([INVOICES_TRIGGER], { canUseFlows: false });
-            const dialogOpen = spyOnDialog();
-
-            click(editButton());
-            httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status: 403, statusText: 'Forbidden' });
-            fixture.detectChanges();
-
-            expect(dialogOpen).not.toHaveBeenCalled();
-            httpMock.expectNone(LIST_URL);
-        });
-
-        it('reloads the list instead of opening the edit dialog when the trigger is gone (404)', () => {
-            open([INVOICES_TRIGGER], { canUseFlows: false });
-            const dialogOpen = spyOnDialog();
-
-            click(editButton());
-            httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status: 404, statusText: 'Not Found' });
-            fixture.detectChanges();
-            httpMock.expectOne(LIST_URL).flush({ results: [] });
-            fixture.detectChanges();
-
-            expect(dialogOpen).not.toHaveBeenCalled();
-            expect(editButton()).toBeNull();
-        });
-
-        it('asks only once when Edit is pressed again while the check is running', () => {
-            open([INVOICES_TRIGGER], { canUseFlows: false });
-            const dialogOpen = spyOnDialog();
-            const button = editButton()!;
-
-            button.click();
-            button.click();
-            fixture.detectChanges();
-            // expectOne fails if the second press sent a second request.
-            httpMock.expectOne(FLOWS_URL).flush(NOT_IN_USE);
-            fixture.detectChanges();
-
-            expectDialogOpened(dialogOpen, false);
-        });
-    });
+            expectDialogOpened(dialogOpen);
+        }
+    );
 
     describe('Online / Offline switch', () => {
         it('asks before taking a trigger offline: cancel sends nothing, confirm sends only is_enabled false', () => {
@@ -280,20 +221,18 @@ describe('WebhookTriggersSectionComponent', () => {
         expect(host().querySelector('.legacy-url')).toBeNull();
     });
 
-    it.each<[string, () => HTMLElement | null | undefined, string]>([
-        ['the online switch', () => onlineSwitch(), TRIGGER_URL],
-        ['"Stop old URL"', () => stopButton(), STOP_URL],
+    it.each<[string, () => HTMLElement | null | undefined]>([
+        ['the online switch', () => onlineSwitch()],
+        ['"Stop old URL"', () => stopButton()],
     ])(
-        'refuses %s without asking for a user who may update triggers but not use flows, when flows use the trigger',
-        (_control, control, url) => {
+        'asks before %s for a user whose role cannot run flows, without asking which flows use the trigger',
+        (_control, control) => {
             open([UPGRADED_TRIGGER], { canUseFlows: false });
 
             click(control());
-            httpMock.expectOne(FLOWS_URL).flush(IN_USE);
-            fixture.detectChanges();
 
-            expect(overlay.querySelector('.confirm-button')).toBeNull();
-            httpMock.expectNone(url);
+            httpMock.expectNone(FLOWS_URL);
+            expect(overlay.querySelector('.confirm-button')).not.toBeNull();
         }
     );
 
@@ -324,7 +263,7 @@ describe('WebhookTriggersSectionComponent', () => {
         it('opens the trigger as its Edit button does, and drops the param from the URL', async () => {
             const dialogOpen = await openAt('/?triggerId=7', {});
 
-            expectDialogOpened(dialogOpen, false);
+            expectDialogOpened(dialogOpen);
             expect(TestBed.inject(Router).url).toBe('/');
         });
 

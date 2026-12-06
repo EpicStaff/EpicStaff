@@ -3,7 +3,6 @@ from collections.abc import Mapping
 
 import jsonschema
 from agents.exceptions import SurfaceValidationError
-from agents.models.agent_models import AgentDefinition
 from agents.models.surface_models import Surface
 from agents.serializers.inline_surface_serializers import (
     AgentInlineSurfaceReadSerializer,
@@ -16,9 +15,14 @@ from agents.services.inline_surface_service import InlineSurfaceService
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 from django.db import transaction
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+)
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.models.graph_models import (
@@ -35,19 +39,27 @@ from tables.models.graph_models import (
     TaskNode,
 )
 from tables.models.key_value_models import KeyValueTable
-from tables.models.knowledge_models import SourceCollection
 from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
 )
 from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
+from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
+    _storage_access_rows_field,
+    _StorageAccessListsSerializerMixin,
+)
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,
     assert_node_ref_in_graph,
 )
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.stored_rows import _StoredNodeRows
+from tables.services.machine_file_access.surface_rows import _assert_node_surfaces_may_be_set
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.validators.key_value_entries_validator import KeyValueEntriesValidator
 from utils.logger import logger
@@ -120,6 +132,7 @@ def validate_output_schema(value):
 
 
 class PythonNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -129,6 +142,7 @@ class PythonNodeSerializer(
 ):
     python_code = PythonCodeSerializer()
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list")
 
     class Meta:
         model = PythonNode
@@ -136,6 +150,7 @@ class PythonNodeSerializer(
 
 
 class FileExtractorNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -143,6 +158,7 @@ class FileExtractorNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = FileExtractorNode
@@ -215,6 +231,7 @@ class KeyValueNodeSerializer(
 
 
 class KnowledgeNodeSerializer(
+    ReferenceNamesSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -228,9 +245,11 @@ class KnowledgeNodeSerializer(
     from /available-rags — no resolution here. RAG validation lives in
     KnowledgeNodeValidator, invoked by the viewset and the bulk-save saveable."""
 
+    reference_name_fields = {"source_collection": "knowledge_source"}
+
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
-    source_collection = OrgScopedPrimaryKeyRelatedField(
-        queryset=SourceCollection.objects.all(), required=False, allow_null=True
+    source_collection = EntityPermissionRelatedField(
+        kind="knowledge_source", required=False, allow_null=True
     )
 
     class Meta:
@@ -288,6 +307,7 @@ class KnowledgeNodeWriteSerializer(KnowledgeNodeSerializer):
 
 
 class AudioTranscriptionNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -295,6 +315,7 @@ class AudioTranscriptionNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = AudioTranscriptionNode
@@ -321,6 +342,23 @@ class EdgeSerializer(
         return attrs
 
 
+# The references of a node's inline surface, read with the node's own so the inline
+# surface, rendered on its own, adds no query.
+_INLINE_SURFACE_REFERENCE_PATHS = {
+    ("inline_surface", "python_tools", "python_tool"): "python_tool",
+    ("inline_surface", "mcp_tools", "mcp_tool"): "mcp_tool",
+    ("inline_surface", "storage_items", "storage_file"): "file",
+    ("inline_surface", "knowledge", "collection"): "knowledge_source",
+}
+
+
+def _reads_surfaces(request) -> bool:
+    """Whether the caller of `request` may see the surfaces of a node: surfaces READ; no request, no."""
+    if request is None:
+        return False
+    return resolve_request_permissions(request).can(ResourceType.SURFACES, Permission.READ)
+
+
 class SurfaceReadGateMixin:
     """Hides a node's `surface_list` / `inline_surface` from callers without surfaces
     READ, and ignores both fields in their writes.
@@ -332,10 +370,7 @@ class SurfaceReadGateMixin:
     """
 
     def _can_read_surfaces(self) -> bool:
-        request = self.context.get("request")
-        if request is None:
-            return False
-        return resolve_request_permissions(request).can(ResourceType.SURFACES, Permission.READ)
+        return _reads_surfaces(self.context.get("request"))
 
     def to_internal_value(self, data):
         # A non-mapping body is left for super() to reject with its usual error.
@@ -359,6 +394,19 @@ class SurfaceReadGateMixin:
                 }
             ) from None
 
+    def _assert_surface_file_access_may_be_set(self, instance, validated_data) -> None:
+        """Refuse a save that gives the node's agent file access the saver does not hold.
+
+        Runs before anything is written (`_assert_node_surfaces_may_be_set`).
+        """
+        _assert_node_surfaces_may_be_set(
+            _ceiling_for_request(self.context.get("request")),
+            self.Meta.model,
+            instance,
+            validated_data,
+            _StoredNodeRows.for_save(self.context, self.Meta.model, instance, validated_data),
+        )
+
     def _redact_surfaces(self, data):
         """Blank the surface fields of a rendered node; call last in `to_representation`."""
         if not self._can_read_surfaces():
@@ -368,6 +416,7 @@ class SurfaceReadGateMixin:
 
 
 class TaskNodeSerializer(
+    ReferenceNamesSerializerMixin,
     SurfaceReadGateMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
@@ -379,11 +428,18 @@ class TaskNodeSerializer(
     # Org isolation: agent_definition/surface_list/graph must belong to the
     # caller's active org — a cross-org pk is rejected exactly like a
     # non-existent one (no leak).
-    agent_definition = OrgScopedPrimaryKeyRelatedField(
-        queryset=AgentDefinition.objects.all(), required=False, allow_null=True
-    )
-    surface_list = OrgScopedPrimaryKeyRelatedField(
-        queryset=Surface.objects.all(), many=True, required=False
+    reference_name_fields = {"agent_definition": "agent"}
+    _preloaded_reference_paths = _INLINE_SURFACE_REFERENCE_PATHS
+
+    agent_definition = EntityPermissionRelatedField(kind="agent", required=False, allow_null=True)
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface_list = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
+        many=True,
+        required=False,
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
 
@@ -417,6 +473,7 @@ class TaskNodeSerializer(
         return attrs
 
     def create(self, validated_data):
+        self._assert_surface_file_access_may_be_set(None, validated_data)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
@@ -427,29 +484,37 @@ class TaskNodeSerializer(
                 # Prime select_related cache so to_representation avoids a query.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
     def update(self, instance, validated_data):
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            lock_flow_for_node_save(instance, self.context)
+            self._assert_surface_file_access_may_be_set(instance, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)
             if has_inline:
                 # Refresh stale select_related cache; None evicts it so to_representation re-queries.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         inline = getattr(instance, "inline_surface", None)
-        data["inline_surface"] = InlineSurfaceReadSerializer(inline).data if inline else None
+        data["inline_surface"] = (
+            InlineSurfaceReadSerializer(inline, context=self.context).data if inline else None
+        )
         return self._redact_surfaces(data)
 
 
@@ -488,6 +553,7 @@ class AgentNodeTaskReadSerializer(serializers.ModelSerializer):
 
 
 class AgentNodeSerializer(
+    ReferenceNamesSerializerMixin,
     SurfaceReadGateMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
@@ -502,11 +568,18 @@ class AgentNodeSerializer(
     # Org isolation: agent_definition/surface_list/graph must belong to the
     # caller's active org — a cross-org pk is rejected exactly like a
     # non-existent one (no leak).
-    agent_definition = OrgScopedPrimaryKeyRelatedField(
-        queryset=AgentDefinition.objects.all(), required=False, allow_null=True
-    )
-    surface_list = OrgScopedPrimaryKeyRelatedField(
-        queryset=Surface.objects.all(), many=True, required=False
+    reference_name_fields = {"agent_definition": "agent"}
+    _preloaded_reference_paths = _INLINE_SURFACE_REFERENCE_PATHS
+
+    agent_definition = EntityPermissionRelatedField(kind="agent", required=False, allow_null=True)
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface_list = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
+        many=True,
+        required=False,
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
 
@@ -594,6 +667,7 @@ class AgentNodeSerializer(
                     )
 
     def create(self, validated_data):
+        self._assert_surface_file_access_may_be_set(None, validated_data)
         tasks_data = validated_data.pop("tasks", [])
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
@@ -608,7 +682,9 @@ class AgentNodeSerializer(
                     agent_node=node, data=inline_data
                 )
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
@@ -617,9 +693,11 @@ class AgentNodeSerializer(
         tasks_data = validated_data.pop("tasks", None)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
-        inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
+            lock_flow_for_node_save(instance, self.context)
+            self._assert_surface_file_access_may_be_set(instance, validated_data)
+            inline_data = validated_data.pop("inline_surface", None)
             node = super().update(instance, validated_data)
             if has_tasks:
                 self._save_tasks(node, tasks_data)
@@ -629,7 +707,9 @@ class AgentNodeSerializer(
                     agent_node=node, data=inline_data
                 )
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
@@ -691,7 +771,9 @@ class AgentNodeSerializer(
         data = super().to_representation(instance)
         data["tasks"] = AgentNodeTaskReadSerializer(instance.tasks.all(), many=True).data
         inline = getattr(instance, "inline_surface", None)
-        data["inline_surface"] = AgentInlineSurfaceReadSerializer(inline).data if inline else None
+        data["inline_surface"] = (
+            AgentInlineSurfaceReadSerializer(inline, context=self.context).data if inline else None
+        )
         return self._redact_surfaces(data)
 
 
@@ -753,16 +835,17 @@ class AgentNodeTaskSerializer(serializers.ModelSerializer):
 
 
 class SubGraphNodeSerializer(
+    ReferenceNamesSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     ContentHashWritableMixin,
     serializers.ModelSerializer,
 ):
-    # Org isolation: the referenced sub-flow must be in the caller's active org.
-    subgraph = OrgScopedPrimaryKeyRelatedField(
-        queryset=Graph.objects.all(), required=False, allow_null=True
-    )
+    reference_name_fields = {"subgraph": "flow"}
+
+    # A new subflow needs View and Run on it: the node runs it.
+    subgraph = EntityPermissionRelatedField(kind="flow", required=False, allow_null=True)
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
 
     class Meta(BaseGraphEntityMixin.Meta):
@@ -784,9 +867,23 @@ class SubGraphNodeSerializer(
         )
 
         data = super().to_representation(instance)
-        data["subgraph_detail"] = (
-            GraphLightSerializer(instance.subgraph, context=self.context).data
-            if instance.subgraph is not None
-            else None
-        )
+        if instance.subgraph_id is None:
+            data["subgraph_detail"] = None
+        elif self._shows_subflow_details(instance):
+            data["subgraph_detail"] = GraphLightSerializer(
+                instance.subgraph, context=self.context
+            ).data
+        else:
+            # Only the name of a subflow the caller cannot view; the node's own `subgraph`
+            # keeps its id.
+            data["subgraph_detail"] = _shown_reference(
+                instance.subgraph_id, instance.subgraph.name, viewable=False
+            )
         return data
+
+    def _shows_subflow_details(self, instance) -> bool:
+        # A render no person reads (internal, change detection) has no caller to hide from.
+        if not self._renders_for_a_person():
+            return True
+        subflow = self._referenced_item(instance, "subgraph")
+        return subflow is not None and subflow.viewable

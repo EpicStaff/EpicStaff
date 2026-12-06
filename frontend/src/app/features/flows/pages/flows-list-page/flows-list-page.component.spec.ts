@@ -3,10 +3,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { provideRouter } from '@angular/router';
 import { ConfirmationDialogService, LabelSidebarComponent, SearchComponent } from '@shared/components';
 import { EXPORT_WARNING_DURATION_MS } from '@shared/constants';
-import { ExportOptions, LabelTreeNode } from '@shared/models';
+import { ActionCode, ExportOptions, LabelTreeNode } from '@shared/models';
 import { AppStorageService, ExportOptionsDialogService } from '@shared/services';
 import { EMPTY, Observable, of } from 'rxjs';
 
@@ -23,6 +24,7 @@ import { ImportFlowOptionsPopoverComponent } from '../../components/import-flow-
 import { ImportResultDialogComponent } from '../../components/import-result-dialog/import-result-dialog.component';
 import { ImportReviewDialogComponent } from '../../components/import-review-dialog/import-review-dialog.component';
 import { EMPTY_FLOWS_FILTER } from '../../models/flow-filter.model';
+import { GetGraphLightRequest } from '../../models/graph.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
 import { FlowsListPageComponent } from './flows-list-page.component';
@@ -73,8 +75,17 @@ let httpMock: HttpTestingController;
 let exportOptionsAnswer: Observable<ExportOptions>;
 let fixture: ComponentFixture<FlowsListPageComponent>;
 
-/** Renders the page header; in select mode, with these flows picked, when any are given. */
-function renderPage(selectedFlowIds: number[] = []): void {
+/**
+ * Renders the page header; in select mode, with these flows picked, when any are given. `loadedFlows` is the flow
+ * list; by default it holds the picked flows without their own actions (the role decides).
+ */
+function renderPage(
+    selectedFlowIds: number[] = [],
+    loadedFlows: Pick<GetGraphLightRequest, 'id' | 'name' | 'entity_actions_allowed'>[] = selectedFlowIds.map((id) => ({
+        id,
+        name: `Flow ${id}`,
+    }))
+): void {
     vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     dialogOpen = vi.fn(() => ({ closed: EMPTY }));
     confirm = vi.fn();
@@ -112,7 +123,7 @@ function renderPage(selectedFlowIds: number[] = []): void {
                     isDeleting: signal(false),
                     isAllFlowsSelected: () => false,
                     filter: signal(EMPTY_FLOWS_FILTER),
-                    flows: signal([]),
+                    flows: signal(loadedFlows),
                     getFlows: () => EMPTY,
                     setFilter: vi.fn(),
                     resetFilter: vi.fn(),
@@ -384,6 +395,71 @@ describe('FlowsListPageComponent bulk export', () => {
         );
 
         expect(clickedLinks).toEqual([]);
+    });
+});
+
+describe('FlowsListPageComponent bulk actions on flows with their own actions', () => {
+    afterEach(() => {
+        httpMock.verify();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    /** The inner button of the `<app-button>` labelled `label`. */
+    function headerButton(label: string): HTMLButtonElement {
+        const button = [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button')].find(
+            (candidate) => candidate.textContent?.trim() === label
+        );
+        expect(button, `a "${label}" button`).toBeDefined();
+        return button!;
+    }
+
+    function tooltipOf(button: HTMLButtonElement): string {
+        return fixture.debugElement.query((element) => element.nativeElement === button).injector.get(MatTooltip)
+            .message;
+    }
+
+    const ALL: ActionCode[] = [ActionCode.Read, ActionCode.Export, ActionCode.Delete];
+
+    it.each([
+        {
+            case: 'every picked flow allows both',
+            secondFlow: { id: 2, name: 'Payroll', entity_actions_allowed: ALL },
+            enabled: true,
+            exportTooltip: '',
+            deleteTooltip: '',
+        },
+        {
+            case: 'a picked flow the user may only view',
+            secondFlow: { id: 2, name: 'Payroll', entity_actions_allowed: [ActionCode.Read] },
+            enabled: false,
+            exportTooltip: "You can't export 1 of the selected items",
+            deleteTooltip: "You can't delete 1 of the selected items",
+        },
+        {
+            case: 'a picked flow missing from the flow list (hidden from the user)',
+            secondFlow: null,
+            enabled: false,
+            exportTooltip: "You can't export 1 of the selected items",
+            deleteTooltip: "You can't delete 1 of the selected items",
+        },
+        {
+            case: 'a picked flow without its own actions (the role, which grants all, decides)',
+            secondFlow: { id: 2, name: 'Payroll' },
+            enabled: true,
+            exportTooltip: '',
+            deleteTooltip: '',
+        },
+    ])('$case: Export and Delete enabled = $enabled', ({ secondFlow, enabled, exportTooltip, deleteTooltip }) => {
+        const billing = { id: 1, name: 'Billing', entity_actions_allowed: ALL };
+        renderPage([1, 2], secondFlow ? [billing, secondFlow] : [billing]);
+
+        const exportButton = headerButton('Export 2 flows');
+        const deleteButton = headerButton('Delete');
+        expect(exportButton.disabled).toBe(!enabled);
+        expect(deleteButton.disabled).toBe(!enabled);
+        expect(tooltipOf(exportButton)).toBe(exportTooltip);
+        expect(tooltipOf(deleteButton)).toBe(deleteTooltip);
     });
 });
 

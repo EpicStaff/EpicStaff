@@ -72,6 +72,32 @@ def test_superadmin_covers_everything():
     assert superadmin.covers({ROLES: 15, FLOWS: 31})
 
 
+def test_covers_ignores_allowed_permissions():
+    """Holding Edit on one flow does not let the caller hand out Edit as a Default Action."""
+    caller = EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={FLOWS: int(Permission.READ)},
+        allowed_by_resource={FLOWS: int(Permission.READ | Permission.UPDATE)},
+    )
+
+    assert caller.covers({FLOWS: int(Permission.READ)})
+    assert not caller.covers({FLOWS: int(Permission.READ | Permission.UPDATE)})
+
+
+@pytest.mark.django_db
+def test_bits_of_reads_default_actions_not_the_computed_mask(db):
+    role = Role.objects.create(name="Bits-of-allowed-probe", is_built_in=False)
+    RolePermission.objects.create(
+        role=role,
+        resource_type=FLOWS,
+        permissions=int(Permission.READ),
+        allowed_permissions=int(Permission.READ | Permission.UPDATE),
+    )
+
+    assert EffectivePermissions.bits_of(role) == {FLOWS: int(Permission.READ)}
+
+
 @pytest.mark.django_db
 def test_bits_of_reads_a_roles_permission_rows(db):
     role = Role.objects.create(name="Bits-of-probe", is_built_in=False)
@@ -86,20 +112,6 @@ def test_bits_of_reads_a_roles_permission_rows(db):
         ROLES: int(Permission.READ),
         FLOWS: int(Permission.CREATE),
     }
-
-
-@pytest.mark.django_db
-def test_from_role_and_bits_of_agree(db):
-    """`from_role` must read a role's bits the same way `bits_of` does --
-    one implementation, so the ceiling and the resolver cannot disagree."""
-    role = Role.objects.create(name="Agree-probe", is_built_in=False)
-    RolePermission.objects.create(
-        role=role, resource_type=ROLES, permissions=int(Permission.UPDATE)
-    )
-
-    assert EffectivePermissions.from_role(role).by_resource == (
-        EffectivePermissions.bits_of(role)
-    )
 
 
 # ---- ungrantable bits are excluded from the comparison ----

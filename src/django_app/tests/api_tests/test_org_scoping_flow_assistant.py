@@ -203,12 +203,19 @@ def llm_client():
         yield get_llm_client
 
 
-def test_stream_in_an_org_without_flows_read_is_refused_before_the_llm_is_called(two_org_user, org_b, llm_client):
-    response = _stream(two_org_user, _pending_conversation(two_org_user, org_b))
+def test_stream_in_an_org_without_flows_read_answers_like_a_missing_one_before_the_llm_is_called(
+    two_org_user, org_b, llm_client
+):
+    # A flow the caller cannot view answers like a missing one, so the refusal is the
+    # missing conversation's 404, not a 403 that would confirm the conversation exists.
+    conversation = _pending_conversation(two_org_user, org_b)
+    missing = _stream(two_org_user, _missing_conversation(conversation))
 
-    assert response.status_code == 403, response.content
+    response = _stream(two_org_user, conversation)
+
+    assert response.status_code == 404, response.content
     assert not response.streaming
-    assert response.json()["status_code"] == 403
+    assert response.content == missing.content
     llm_client.assert_not_called()
 
 

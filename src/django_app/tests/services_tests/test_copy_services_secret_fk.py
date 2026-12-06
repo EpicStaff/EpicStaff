@@ -12,6 +12,7 @@ from tables.models.mcp_models import McpTool
 from rbac.models import Organization
 from tables.services.copy_services.mcp_tool_copy_service import McpToolCopyService
 from tables.services.copy_services.node_copy_handlers import copy_telegram_trigger_node
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.secrets import secret_encryption
 
 
@@ -36,7 +37,14 @@ def test_copy_telegram_trigger_node_propagates_secret_fk(org, secret):
     )
 
     other_graph = Graph.objects.create(name="target-graph", org=org)
-    copied = copy_telegram_trigger_node(other_graph, node, user=None, node_number=None, actor=None)
+    copied = copy_telegram_trigger_node(
+        other_graph,
+        node,
+        user=None,
+        node_number=None,
+        actor=None,
+        file_access=_FileAccessCopy.for_user(None, other_graph.org_id),
+    )
 
     assert copied.id != node.id
     assert copied.telegram_bot_api_key_secret_id == secret.id
@@ -58,7 +66,7 @@ def test_copy_mcp_tool_propagates_secret_fk(org, secret):
         auth_secret=secret,
     )
 
-    copied = McpToolCopyService().copy(tool)
+    copied = McpToolCopyService().copy(tool).instance
 
     assert copied.id != tool.id
     assert copied.auth_secret_id == secret.id

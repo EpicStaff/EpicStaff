@@ -1,12 +1,15 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../services/config';
+import { ToastComponent } from '../../../services/notifications';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -43,14 +46,16 @@ interface Setup {
 }
 
 /** Renders the dialog for a user without Secrets read: both secret lists answer 403. */
-function render(data: WebhookTriggerDialogData): Setup {
+function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[] = []): Setup {
     const close = vi.fn();
     const keydown = new Subject<KeyboardEvent>();
     TestBed.configureTestingModule({
         imports: [WebhookTriggerDialogComponent],
         providers: [
-            provideHttpClient(),
+            provideHttpClient(withInterceptors(interceptors)),
             provideHttpClientTesting(),
+            // Reached only for a 403 that may mean the role changed; the refusals tested here never get there.
+            { provide: CurrentUserRefreshService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
             { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
             { provide: DIALOG_DATA, useValue: data },
@@ -64,12 +69,6 @@ function render(data: WebhookTriggerDialogData): Setup {
     }
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
-}
-
-function buttons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.dialog__footer app-button'), (button) =>
-        (button.textContent ?? '').trim()
-    );
 }
 
 function clickButton(host: HTMLElement, label: string): void {
@@ -108,18 +107,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('WebhookTriggerDialogComponent', () => {
     afterEach(() => TestBed.inject(HttpTestingController).verify());
-
-    it('read-only: offers only Cancel, shows no inputs, and saves nothing on Enter', () => {
-        const { host, httpMock, close, keydown } = render({ trigger: TRIGGER, readonly: true });
-
-        expect(buttons(host)).toEqual(['Cancel']);
-        expect(host.querySelectorAll('.dialog__form input, .dialog__form .selector__btn')).toHaveLength(0);
-
-        pressEnter(keydown, host);
-
-        httpMock.expectNone(TRIGGER_URL);
-        expect(close).not.toHaveBeenCalled();
-    });
 
     it('creates a trigger with the path, auth strategy, senders and switched state, and closes with it', () => {
         const setup = render({ trigger: null });
@@ -266,5 +253,63 @@ describe('WebhookTriggerDialogComponent', () => {
                 'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
         expect(setup.close).not.toHaveBeenCalled();
+    });
+
+    it('names the flows the backend refused in one toast, and adds no banner, when Run is missing on them', () => {
+        const setup = render({ trigger: TRIGGER }, [forbiddenInterceptor]);
+        const toasts = TestBed.createComponent(ToastComponent);
+
+        clickButton(setup.host, 'Save');
+        setup.fixture.detectChanges();
+        setup.httpMock.expectOne(TRIGGER_URL).flush(
+            {
+                status_code: 403,
+                code: 'trigger_nodes_require_use_permission',
+                message: 'Editing this trigger needs the Run permission on every flow that uses it.',
+                denied_entities: [{ entity_type: 'flow', id: 3, name: 'Billing', action: 'use' }],
+                hidden_denied_count: 1,
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
+        setup.fixture.detectChanges();
+        toasts.detectChanges();
+
+        expect(
+            Array.from(
+                (toasts.nativeElement as HTMLElement).querySelectorAll('.toast-item.error .toast-message'),
+                (message) => (message.textContent ?? '').trim()
+            )
+        ).toEqual([
+            `Editing this trigger needs the Run permission on every flow that uses it. Not allowed: Flow "Billing" … and 1 you can't see.`,
+        ]);
+        expect(setup.host.querySelector('app-error-banner')?.textContent?.trim() ?? '').toBe('');
+        expect(setup.close).not.toHaveBeenCalled();
+    });
+
+    describe('an auth secret the user cannot see', () => {
+        /** Its id reads as null; its name comes along. */
+        const HIDDEN_SECRET_TRIGGER: WebhookTriggerModel = {
+            ...TRIGGER,
+            auth: { kind: 'telegram', secret_tail: null, secret_id: null },
+            reference_names: { auth_secret_id: 'Telegram bot secret' },
+        };
+
+        it('shows it by name, locked, and keeps it on save by not sending it: the backend refuses to replace it', () => {
+            const setup = render({ trigger: HIDDEN_SECRET_TRIGGER });
+            const select = setup.host.querySelector<HTMLElement>('app-select[formcontrolname="auth_secret_id"]')!;
+
+            expect((select.querySelector('.selector__readonly-value, .selector__text')?.textContent ?? '').trim()).toBe(
+                'Telegram bot secret'
+            );
+            expect(select.querySelector('app-hidden-item-lock')).not.toBeNull();
+            expect(select.querySelector<HTMLButtonElement>('.selector__btn')?.disabled).toBe(true);
+
+            typeInto(setup, 'path', 'orders-v2');
+            clickButton(setup.host, 'Save');
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+
+            expect(request.request.body).not.toHaveProperty('auth_secret_id');
+            request.flush({ ...HIDDEN_SECRET_TRIGGER, path: 'orders-v2' });
+        });
     });
 });

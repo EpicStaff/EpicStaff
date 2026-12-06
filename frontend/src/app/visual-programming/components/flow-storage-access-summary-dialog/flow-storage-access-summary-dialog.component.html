@@ -1,0 +1,67 @@
+<div class="summary-dialog">
+    <div class="summary-dialog__header">
+        <h2 class="summary-dialog__title text-h4">Files used by this flow</h2>
+        <button
+            type="button"
+            class="summary-dialog__close"
+            aria-label="Close"
+            matTooltip="Close"
+            (click)="dialogRef.close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="20px"
+            />
+        </button>
+    </div>
+
+    <div class="summary-dialog__body">
+        @if (files(); as rows) {
+            @for (file of rows; track file.path) {
+                <section class="summary-file">
+                    <div class="summary-file__head">
+                        <app-svg-icon
+                            [icon]="file.icon"
+                            size="16px"
+                        />
+                        @if (file.hidden) {
+                            <span class="summary-file__path text-body-small">{{ file.path }}</span>
+                            <app-hidden-item-lock kind="file" />
+                        } @else {
+                            <a
+                                class="summary-file__path summary-file__link text-body-small"
+                                routerLink="/storage/files"
+                                [queryParams]="{ path: file.path }"
+                                (click)="dialogRef.close()"
+                                >{{ file.path }}</a
+                            >
+                        }
+                    </div>
+                    <ul class="summary-file__nodes">
+                        @for (node of file.nodes; track $index) {
+                            <li>
+                                @if (node.ref; as ref) {
+                                    <button
+                                        type="button"
+                                        class="summary-node summary-node--link text-body-small"
+                                        (click)="openNode(ref)"
+                                    >
+                                        {{ node.text }}
+                                    </button>
+                                } @else {
+                                    <span class="summary-node text-body-small">{{ node.text }}</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </section>
+            } @empty {
+                <p class="summary-empty text-body-small">No node of this flow uses files.</p>
+            }
+        } @else if (files() === null) {
+            <p class="summary-empty text-body-small">Couldn't load the files of this flow.</p>
+        } @else {
+            <p class="summary-empty text-body-small">Loading…</p>
+        }
+    </div>
+</div>

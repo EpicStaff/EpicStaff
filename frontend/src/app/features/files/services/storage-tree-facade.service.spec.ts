@@ -1,12 +1,17 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
+import { EMPTY, map, Observable, of, Subject, throwError } from 'rxjs';
 
+import { forbiddenInterceptor } from '../../../core/interceptors/forbidden.interceptor';
+import { CurrentUserRefreshService } from '../../../services/auth/current-user-refresh.service';
+import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
-import { StorageItem } from '../models/storage.models';
+import { StorageItem, StorageRenameResponse, StorageTransferResponse } from '../models/storage.models';
 import { StorageApiService } from './storage-api.service';
 import { StorageTreeFacade } from './storage-tree-facade.service';
 
@@ -25,6 +30,7 @@ describe('StorageTreeFacade', () => {
         triggerRefresh: ReturnType<typeof vi.fn>;
         list: ReturnType<typeof vi.fn>;
         mkdir: ReturnType<typeof vi.fn>;
+        downloadZip: ReturnType<typeof vi.fn>;
         move: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
         usage: ReturnType<typeof vi.fn>;
@@ -33,6 +39,7 @@ describe('StorageTreeFacade', () => {
         success: ReturnType<typeof vi.fn>;
         error: ReturnType<typeof vi.fn>;
         warning: ReturnType<typeof vi.fn>;
+        info: ReturnType<typeof vi.fn>;
     };
 
     beforeEach(() => {
@@ -42,22 +49,23 @@ describe('StorageTreeFacade', () => {
             refreshTick: signal(0),
             triggerRefresh: vi.fn(),
             list: vi.fn(() => of([])),
-            mkdir: vi.fn(() => of(undefined)),
+            mkdir: vi.fn((path: string) => of({ path, created: true })),
+            downloadZip: vi.fn(() => of({ blob: new Blob(['zip']), skipped: { count: 0, names: [] } })),
             delete: vi.fn(() => of(undefined)),
             usage: vi.fn(() => of({ flows: UNUSED, surfaces: UNUSED, agents: UNUSED })),
-            move: vi.fn((from: string): Observable<void> => {
+            move: vi.fn((from: string, to: string): Observable<StorageTransferResponse> => {
                 const request = new Subject<void>();
                 pendingMoves.set(from, request);
-                return request;
+                return request.pipe(map(() => ({ from, to, recycle_bin_purged: [] })));
             }),
         };
-        toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() };
+        toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
 
         TestBed.configureTestingModule({
             providers: [
                 StorageTreeFacade,
                 { provide: StorageApiService, useValue: storageApi },
-                { provide: ToastService, useValue: { ...toast, info: vi.fn() } },
+                { provide: ToastService, useValue: toast },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
                 { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
                 { provide: Dialog, useValue: {} },
@@ -157,6 +165,35 @@ describe('StorageTreeFacade', () => {
 
         expect(storageApi.list).toHaveBeenCalledWith('New Folder');
         expect(storageApi.delete).not.toHaveBeenCalled();
+    });
+
+    it('groups into the folder the server created when the name was taken by an item the user cannot see', () => {
+        storageApi.mkdir.mockReturnValueOnce(of({ path: 'New Folder #2', created: true }));
+        const items = [file('a.txt'), file('b.txt')];
+        facade.onContextAction({ action: 'group-selected', item: items[0], selectedItems: items });
+
+        succeed('a.txt');
+        succeed('b.txt');
+
+        expect(storageApi.move.mock.calls).toEqual([
+            ['a.txt', 'New Folder #2'],
+            ['b.txt', 'New Folder #2'],
+        ]);
+        expect(toast.success).toHaveBeenCalledWith('2 items grouped into "New Folder #2"');
+    });
+
+    it('tells the user which files a download left out', () => {
+        // jsdom has no object URLs; the download itself is not what this checks.
+        Object.assign(URL, { createObjectURL: () => 'blob:zip', revokeObjectURL: () => undefined });
+        storageApi.downloadZip.mockReturnValueOnce(
+            of({ blob: new Blob(['zip']), skipped: { count: 1, names: ['docs/a.txt'] } })
+        );
+
+        facade.onContextAction({ action: 'download-selected', item: file('docs'), selectedItems: [file('docs')] });
+
+        expect(toast.warning).toHaveBeenCalledWith(
+            "1 file was left out of the download because you can't export it: docs/a.txt."
+        );
     });
 
     it('keeps the new folder when at least one grouped move succeeded', () => {
@@ -368,5 +405,80 @@ describe('StorageTreeFacade refreshTick', () => {
 
         expect(rootListCalls()).toBe(2);
         expect(facade.treeData().length).toBe(1);
+    });
+});
+
+describe('StorageTreeFacade rename', () => {
+    it('names and selects the "#N" item the server made when a hidden item holds the name', () => {
+        const success = vi.fn();
+        const rename = (): Observable<StorageRenameResponse> => of({ from: 'docs/notes.txt', to: 'docs/memo #2.txt' });
+        TestBed.configureTestingModule({
+            providers: [
+                StorageTreeFacade,
+                {
+                    provide: StorageApiService,
+                    useValue: { refreshTick: signal(0), triggerRefresh: vi.fn(), list: vi.fn(() => of([])), rename },
+                },
+                { provide: ToastService, useValue: { error: vi.fn(), success } },
+                { provide: ConfirmationDialogService, useValue: {} },
+                { provide: Dialog, useValue: {} },
+            ],
+        });
+        const facade = TestBed.inject(StorageTreeFacade);
+        facade.selectedFile.set(file('docs/notes.txt'));
+
+        facade.onContextAction({ action: 'rename', item: file('docs/memo.txt'), renameFromPath: 'docs/notes.txt' });
+
+        expect(success).toHaveBeenCalledWith('Renamed to "memo #2.txt"');
+        expect(facade.selectedFile()).toEqual(
+            expect.objectContaining({ path: 'docs/memo #2.txt', name: 'memo #2.txt' })
+        );
+    });
+});
+
+describe('StorageTreeFacade refused by a per-item rule', () => {
+    const storageUrl = '/api/storage/';
+    const refusal = {
+        code: 'entity_permission_denied',
+        message: `You can't delete the file "report.txt": your role does not have Delete on it.`,
+        denied_entities: [{ entity_type: 'file', id: 7, name: 'report.txt', action: 'delete' }],
+        hidden_denied_count: 0,
+    };
+    let facade: StorageTreeFacade;
+    let http: HttpTestingController;
+    let toastError: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        toastError = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                StorageTreeFacade,
+                StorageApiService,
+                provideHttpClient(withInterceptors([forbiddenInterceptor])),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: CurrentUserRefreshService, useValue: {} },
+                { provide: ToastService, useValue: { success: vi.fn(), error: toastError, info: vi.fn() } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                { provide: Dialog, useValue: {} },
+            ],
+        });
+        facade = TestBed.inject(StorageTreeFacade);
+        http = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => http.verify());
+
+    it.each([
+        ['one item', 'delete' as const, [file('report.txt')]],
+        ['a selection', 'delete-selected' as const, [file('report.txt'), file('notes.txt')]],
+    ])('shows one toast, the refusal naming the item, when deleting %s is refused', (_case, action, items) => {
+        facade.onContextAction({ action, item: items[0], selectedItems: items });
+        const unused = { used: false, items: [] };
+        http.expectOne(`${storageUrl}usage/`).flush({ flows: unused, surfaces: unused, agents: unused });
+        http.expectOne(`${storageUrl}delete/`).flush(refusal, { status: 403, statusText: 'Forbidden' });
+
+        expect(toastError.mock.calls).toEqual([[refusal.message]]);
     });
 });

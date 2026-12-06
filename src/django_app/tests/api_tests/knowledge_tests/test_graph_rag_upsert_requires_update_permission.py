@@ -1,8 +1,8 @@
 """
 Comprehensive RBAC tests for GraphRag.create_or_update endpoint.
 
-The endpoint requires CREATE permission as the base action. When upserting (updating
-an existing GraphRag), it additionally requires UPDATE permission. These tests verify:
+The endpoint edits the collection, so it requires UPDATE, whether it creates the
+collection's GraphRag or replaces an existing one; CREATE is not needed. These tests verify:
 - Permission checks happen in the correct order (org scope → permissions → validation)
 - Both embedder_id and llm_id can be independently changed, and both require UPDATE
 - Foreign org's collections return 404 (not 403)
@@ -284,17 +284,17 @@ def test_create_read_without_update_existing_graph_rag_returns_403(
     assert existing_graph_rag.embedder_id == original_embedder_id
 
 
-def test_create_read_without_update_empty_collection_returns_200(
+def test_create_read_without_update_empty_collection_returns_403(
     client_create_read_only,
     empty_collection,
     embedder_config_1,
     llm_config_1,
 ):
     """
-    Test Case 2: CREATE+READ without UPDATE, collection without GraphRag → 200.
+    Test Case 2: CREATE+READ without UPDATE, collection without GraphRag → 403.
 
-    Verify that creating a new GraphRag (no existing one) succeeds with only
-    CREATE+READ permissions, and the row exists in DB.
+    Adding a GraphRag edits the collection, so CREATE+READ is not enough and no
+    row is created.
     """
     url = reverse(
         "graph-rag-collection", args=[empty_collection.collection_id]
@@ -306,11 +306,8 @@ def test_create_read_without_update_empty_collection_returns_200(
         format="json",
     )
 
-    assert response.status_code == status.HTTP_200_OK
-    # Verify the GraphRag was actually created in DB
-    graph_rag = GraphRag.objects.get(base_rag_type__source_collection=empty_collection)
-    assert graph_rag.embedder_id == embedder_config_1.pk
-    assert graph_rag.llm_id == llm_config_1.pk
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not GraphRag.objects.filter(base_rag_type__source_collection=empty_collection).exists()
 
 
 def test_full_crud_existing_graph_rag_updates_both_fields(
@@ -343,7 +340,7 @@ def test_full_crud_existing_graph_rag_updates_both_fields(
 
 
 def test_foreign_org_collection_returns_404(
-    client_create_read_only,
+    client_full_crud,
     beta_collection,
     embedder_config_1,
     llm_config_1,
@@ -364,7 +361,7 @@ def test_foreign_org_collection_returns_404(
         "graph-rag-collection", args=[beta_collection.collection_id]
     )
 
-    response = client_create_read_only.post(
+    response = client_full_crud.post(
         url,
         {"embedder_id": embedder_config_1.pk, "llm_id": llm_config_1.pk},
         format="json",
@@ -375,7 +372,7 @@ def test_foreign_org_collection_returns_404(
     assert foreign_graph_rag.embedder_id == original_embedder_id
 
 
-def test_update_read_without_create_existing_graph_rag_returns_403(
+def test_update_read_without_create_existing_graph_rag_returns_200(
     client_update_read_only,
     existing_graph_rag,
     test_collection,
@@ -383,10 +380,9 @@ def test_update_read_without_create_existing_graph_rag_returns_403(
     llm_config_1,
 ):
     """
-    Test Case 5: UPDATE+READ without CREATE, existing GraphRag → 403 (control test).
+    Test Case 5: UPDATE+READ without CREATE, existing GraphRag → 200.
 
-    Verify that UPDATE without CREATE is insufficient, proving the action map
-    still requires CREATE as the base permission.
+    Edit on the collection is all it takes; CREATE is not asked for.
     """
     url = reverse(
         "graph-rag-collection", args=[test_collection.collection_id]
@@ -399,9 +395,10 @@ def test_update_read_without_create_existing_graph_rag_returns_403(
         format="json",
     )
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.status_code == status.HTTP_200_OK
     existing_graph_rag.refresh_from_db()
-    assert existing_graph_rag.embedder_id == original_embedder_id
+    assert existing_graph_rag.embedder_id == embedder_config_2.pk
+    assert existing_graph_rag.embedder_id != original_embedder_id
 
 
 def test_create_read_without_update_invalid_body_existing_graph_rag_returns_403(

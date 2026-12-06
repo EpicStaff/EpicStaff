@@ -4,8 +4,8 @@ from django.core.management.base import BaseCommand
 class Command(BaseCommand):
     help = (
         "Delete StorageFile rows whose path no longer exists in the storage backend. "
-        "Deleting a StorageFile also cascades to GraphStorageFile and SessionStorageFile rows "
-        "that reference it, detaching it from any graphs or sessions."
+        "Deleting a StorageFile also cascades to the rows that reference it (file access "
+        "list rows, surface rows, session outputs), detaching it from them."
     )
 
     def add_arguments(self, parser):

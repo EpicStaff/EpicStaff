@@ -15,7 +15,14 @@ from django.test.utils import CaptureQueriesContext
 from rbac.models import Organization
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Graph, PythonCode, Session
+from tables.models import (
+    Graph,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
+    PythonCode,
+    Session,
+    StorageFile,
+)
 from tables.models.graph_models import (
     Edge,
     PythonNode,
@@ -33,8 +40,10 @@ SECRET_NAME = "query-count-key"
 # query; if it lowers it, update the number. It includes run admission, asked
 # before anything is written and again just before the publish: two queries each
 # (the organization is active, and no plugin grant of it is inactive). It also includes the
-# savepoint (SAVEPOINT, RELEASE) the warnings are saved in after the publish.
-RUN_SESSION_QUERY_COUNT = 70
+# warning steps after the publish, each in its own savepoint (SAVEPOINT, RELEASE): loading
+# the node surfaces, the knowledge search config warnings, and the outdated knowledge
+# warnings (the flow names and the knowledge nodes of the flow and its sub-flows).
+RUN_SESSION_QUERY_COUNT = 74
 
 
 def _python_node(graph: Graph, node_name: str, secret=None) -> PythonNode:
@@ -116,7 +125,7 @@ def published(monkeypatch):
     monkeypatch.setattr(
         SessionManagerService().redis_service,
         "publish_session_data",
-        lambda *, session_data, org_id, storage_credentials=None, storage_credentials_by_grant=None: (
+        lambda *, session_data, org_id, storage_credentials_by_access_key=None: (
             published.append((session_data, org_id)) or 1
         ),
     )
@@ -199,3 +208,28 @@ def test_another_webhook_trigger_node_adds_no_queries(
     assert {
         node.python_code.org_id for node in session_data.graph.webhook_trigger_node_data_list
     } == {representative_graph.org_id}
+
+@pytest.mark.django_db
+def test_run_session_query_count_does_not_grow(representative_graph, published, django_assert_num_queries):
+    """Another python node with a file access list of its own adds no queries."""
+    _python_node_with_access_list(representative_graph, "first_listed", "reports/a.csv")
+    with CaptureQueriesContext(connection) as one_listed_node:
+        _run(representative_graph)
+
+    _python_node_with_access_list(representative_graph, "second_listed", "reports/b.csv")
+
+    with django_assert_num_queries(len(one_listed_node.captured_queries)):
+        _run(representative_graph)
+
+
+def _python_node_with_access_list(graph: Graph, node_name: str, path: str) -> PythonNode:
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(
+        access_list=access_list,
+        storage_file=StorageFile.objects.create(org=graph.org, name=path, path=path),
+        can_view="allow",
+    )
+    node = _python_node(graph, node_name)
+    node.storage_access_list = access_list
+    node.save(update_fields=["storage_access_list"])
+    return node

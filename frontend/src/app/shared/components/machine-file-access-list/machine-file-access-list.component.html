@@ -1,0 +1,227 @@
+@if (lockedReason(); as reason) {
+    <p class="machine-files__locked text-body-small">
+        <app-svg-icon
+            icon="lock"
+            size="12px"
+        />
+        {{ reason }}
+    </p>
+}
+
+<app-error-banner [message]="refusal()" />
+
+@if (!locked()) {
+    <app-select-dropdown
+        #picker
+        mode="tree"
+        selectionMode="multiple"
+        [maxPanelHeight]="500"
+        [nodes]="pickerNodes()"
+        [selected]="pickedFileIds()"
+        [selectedFolders]="pickedFolderPaths()"
+        [headerAction]="addFilesAction"
+        (headerActionClick)="addFiles.emit()"
+        (selectionChangeDetailed)="onPickerSelection($event)"
+        (openedChange)="pickerOpen.set($event)"
+        searchPlaceholder="Search files..."
+    >
+        <button
+            appSelectDropdownTrigger
+            type="button"
+            class="picker__toggle"
+            aria-haspopup="listbox"
+            [attr.aria-expanded]="picker.isOpen()"
+        >
+            <span class="picker__toggle-label">{{ pickerLabel() }}</span>
+            <app-svg-icon
+                class="picker__toggle-chevron"
+                [class.picker__toggle-chevron--open]="pickerOpen()"
+                icon="chevron-down-filled"
+                size="8px"
+            />
+        </button>
+    </app-select-dropdown>
+
+    <div class="files-toolbar">
+        <button
+            type="button"
+            class="files-toolbar__btn"
+            (click)="clearAll()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="20px"
+            />
+            Clear
+        </button>
+        <button
+            type="button"
+            class="files-toolbar__btn"
+            (click)="allowAll()"
+        >
+            <app-svg-icon
+                icon="check"
+                size="16px"
+            />
+            Select all
+        </button>
+    </div>
+}
+
+<div
+    class="file-table"
+    [class.file-table--readonly]="locked()"
+    [style.--perm-count]="columns().length"
+>
+    <div class="file-table__head">
+        <span class="file-table__col-resource">Resource</span>
+        @for (column of columns(); track column.action) {
+            <!-- The label lives only in the tooltip, and a disabled (read-only) button gets no mouse events. -->
+            <span
+                class="file-table__col-perm-host"
+                [matTooltip]="columnLabel(column)"
+            >
+                <button
+                    type="button"
+                    class="file-table__col-perm file-table__col-perm--btn"
+                    [class.file-table__col-perm--allow]="columnState(column) === 'allow'"
+                    [class.file-table__col-perm--deny]="columnState(column) === 'deny'"
+                    [attr.aria-label]="columnLabel(column)"
+                    [disabled]="locked()"
+                    (click)="toggleColumn(column)"
+                >
+                    <app-svg-icon
+                        [icon]="column.icon"
+                        size="14px"
+                    />
+                </button>
+            </span>
+        }
+        @if (!locked()) {
+            <span class="file-table__col-remove">
+                <button
+                    type="button"
+                    class="file-table__clear"
+                    aria-label="Remove all files"
+                    matTooltip="Remove all files"
+                    (click)="onRemoveAll($event)"
+                >
+                    <app-svg-icon
+                        icon="trash"
+                        size="14px"
+                    />
+                </button>
+            </span>
+        }
+    </div>
+
+    @for (row of displayRows(); track displayRowKey(row)) {
+        <div
+            class="file-row"
+            [class.file-row--folder]="row.kind === 'folder'"
+            [class.file-row--file]="row.kind === 'file'"
+            [class.file-row--hidden]="row.entry?.hidden"
+            [style.--row-depth]="row.depth"
+        >
+            @if (row.kind === 'folder') {
+                <span
+                    class="file-row__resource file-row__resource--folder"
+                    (click)="toggleFolder(row.path, $event)"
+                >
+                    @if (row.hasChildren) {
+                        <button
+                            type="button"
+                            class="file-row__chevron"
+                            [class.file-row__chevron--open]="row.expanded"
+                            [attr.aria-label]="(row.expanded ? 'Collapse ' : 'Expand ') + row.name"
+                            [attr.aria-expanded]="row.expanded"
+                            [matTooltip]="(row.expanded ? 'Collapse ' : 'Expand ') + row.name"
+                            (click)="toggleFolder(row.path, $event)"
+                        >
+                            <app-svg-icon
+                                icon="chevron-down-filled"
+                                size="8px"
+                            />
+                        </button>
+                    } @else {
+                        <span class="file-row__chevron-spacer"></span>
+                    }
+                    <span
+                        class="file-row__name"
+                        [matTooltip]="row.path"
+                        >{{ row.name }}</span
+                    >
+                </span>
+            } @else {
+                <span class="file-row__resource">
+                    @if (row.entry.hidden) {
+                        <app-hidden-item-lock
+                            class="file-row__lock"
+                            kind="file"
+                        />
+                    } @else {
+                        <span class="file-row__chevron-spacer"></span>
+                    }
+                    <span
+                        class="file-row__name"
+                        [matTooltip]="row.entry.path || row.entry.name"
+                        >{{ row.entry.name }}</span
+                    >
+                </span>
+            }
+
+            @for (column of columns(); track column.action) {
+                <span class="file-row__perm">
+                    @if (row.entry; as entry) {
+                        <button
+                            type="button"
+                            class="perm-cell"
+                            [class.perm-cell--allow]="entry.row[column.field] === 'allow'"
+                            [class.perm-cell--deny]="entry.row[column.field] === 'deny'"
+                            [class.perm-cell--greyed]="isGreyed(entry, column)"
+                            [attr.aria-label]="cellLabel(entry, column)"
+                            [matTooltip]="cellLabel(entry, column)"
+                            [disabled]="locked() || entry.hidden"
+                            (click)="toggleCell(entry, column)"
+                        >
+                            @if (entry.row[column.field] === 'allow') {
+                                <app-svg-icon
+                                    icon="checkbox-tick"
+                                    size="16px"
+                                />
+                            } @else if (entry.row[column.field] === 'deny') {
+                                <app-svg-icon
+                                    icon="x-tight"
+                                    size="8px"
+                                />
+                            }
+                        </button>
+                    }
+                </span>
+            }
+
+            @if (!locked()) {
+                <span class="file-row__remove">
+                    @if (row.entry; as entry) {
+                        @if (!entry.hidden) {
+                            <button
+                                type="button"
+                                class="file-row__remove-btn"
+                                [attr.aria-label]="'Remove ' + entry.name"
+                                [matTooltip]="'Remove ' + entry.name"
+                                (click)="removeRow(entry, $event)"
+                            >
+                                <app-svg-icon
+                                    icon="x"
+                                    size="24px"
+                                />
+                            </button>
+                        }
+                    }
+                </span>
+            }
+        </div>
+    } @empty {
+        <p class="file-table__empty">No files selected.</p>
+    }
+</div>

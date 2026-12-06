@@ -3,7 +3,7 @@ import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { RAG_STATUS_CONFIG, RAG_TYPE_CONFIG } from '../../../../../constants/constants';
@@ -20,7 +20,7 @@ import { GetCollectionRequest } from '../../../../../models/collection.model';
         AppSvgIconComponent,
         CollectionDropTargetDirective,
         CheckboxComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         CdkMenuTrigger,
         CdkMenu,
         CdkMenuItem,

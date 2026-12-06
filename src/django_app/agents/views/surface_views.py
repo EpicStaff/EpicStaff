@@ -3,15 +3,20 @@ from __future__ import annotations
 from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
-from rbac.access.resolver import resolve_request_permissions
-from rbac.authorship import authorship_prefetches
+from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY, authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import _OptionalOwnerEntityPermissionMixin
 from rbac.scoping.mixins import OrgScopedViewSetMixin
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.rows import _show_only_viewable_files
+from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import check_surface_write
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
@@ -31,11 +36,22 @@ from agents.services.surface_usage_service import SurfaceUsageService
 
 
 class SurfaceViewSet(
+    _OptionalOwnerEntityPermissionMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
+    """Surfaces of the active organization.
+
+    Every action passes the resource-type check on surfaces. A surface owned by an
+    agent also follows that agent (`_OptionalOwnerEntityPermissionMixin`): reading it
+    needs View on the agent, any write and a restore from the bin Edit, and a surface
+    of an agent the caller cannot view is not found, in the bin too. Giving a surface
+    an owner agent, or another one, needs Edit on that agent (the serializer's field).
+    A shared surface (no owner agent) is decided by the resource-type check alone.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.SURFACES
     rbac_action_map = {
@@ -47,6 +63,8 @@ class SurfaceViewSet(
     recycle_bin_resource_key = RecycleBinSource.SURFACE
     secret_use_check = check_surface_write
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+    owner_kind = "agent"
+    owner_path = "owner_agent"
     queryset = Surface.objects.select_related(
         "org",
         "owner_agent",
@@ -70,6 +88,13 @@ class SurfaceViewSet(
             return queryset.prefetch_related(None)
         return queryset
 
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        lock_org_checked_saves(instance.org_id)
+        # A deny the surface takes away frees what it denied to every agent using it.
+        _assert_surfaces_may_be_binned(_ceiling_for_request(self.request), [instance])
+        super().perform_destroy(instance)
+
     def get_serializer_class(self):
         if self.action in ("list", "retrieve"):
             return SurfaceReadSerializer
@@ -85,7 +110,10 @@ class SurfaceViewSet(
     @extend_schema(request=SurfaceWriteSerializer, responses=SurfaceReadSerializer)
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        lock_org_checked_saves(self.get_active_org_id())
         ctx = self.get_serializer_context()
+        # The `owner_agent` field answers a hidden agent like a missing one and needs
+        # Edit on a new owner.
         write_serializer = SurfaceWriteSerializer(data=request.data, context=ctx)
         write_serializer.is_valid(raise_exception=True)
         self.perform_create(write_serializer)
@@ -101,6 +129,10 @@ class SurfaceViewSet(
     @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
+        # Locked and re-read before it is validated or checked: the secret Use and file
+        # access checks judge the surface as the last save of it left it.
+        lock_org_checked_saves(instance.org_id)
+        instance.refresh_from_db(from_queryset=Surface.all_objects.select_for_update(of=("self",)))
         ctx = self.get_serializer_context()
         ctx["partial"] = True
 
@@ -136,11 +168,16 @@ class SurfaceViewSet(
 
         validated_ids = {s.pk for s in request_serializer.validated_data["surface_ids"]}
         surfaces_qs = self.get_queryset().filter(id__in=validated_ids)
-        surface_dicts = [
-            SurfaceReadSerializer(surface, context=ctx).data for surface in surfaces_qs
-        ]
+        # Only ids and modes are combined: the payload is rendered without names or
+        # authorship, which no one reads here.
+        surface_dicts = SurfaceReadSerializer(
+            surfaces_qs, many=True, context={**ctx, OMIT_AUTHORSHIP_CONTEXT_KEY: True}
+        ).data
 
         combined = SurfaceCombineService.combine(surface_dicts)
+        _show_only_viewable_files(
+            combined["storage_items"], EntityPermissionResolver.for_request(request)
+        )
         return Response(combined, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -155,5 +192,6 @@ class SurfaceViewSet(
     @reads_only
     def usage(self, request, pk=None):
         surface = self.get_object()
-        effective = resolve_request_permissions(request)
-        return Response(SurfaceUsageService.usage(surface=surface, effective=effective))
+        return Response(
+            SurfaceUsageService.usage(surface=surface, entity_permissions=self._owner_resolver())
+        )

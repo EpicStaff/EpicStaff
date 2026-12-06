@@ -16,6 +16,7 @@ from rbac.views.api_keys_admin import ApiKeyAdminViewSet
 from rbac.views.cross_org_base import CrossOrgAdminViewSet
 from rbac.views.memberships import MembershipAdminViewSet
 from rbac.views.organizations import OrganizationAdminViewSet
+from rbac.views.role_entity_permissions import RoleEntityPermissionsViewSet
 from rbac.views.roles import RoleAdminViewSet
 from rbac.views.users import UserAdminViewSet
 
@@ -37,7 +38,8 @@ def test_parse_org_ids_rejects_non_integer():
 # Every action each admin viewset exposes. Written out by hand so a new action
 # shows up as a failing comparison against the viewset, not as silent coverage.
 ADMIN_VIEWSET_ACTIONS = [
-    (RoleAdminViewSet, ["list", "retrieve", "create", "partial_update", "destroy"]),
+    (RoleAdminViewSet, ["list", "retrieve", "create", "duplicate", "partial_update", "destroy"]),
+    (RoleEntityPermissionsViewSet, ["list", "files"]),
     (
         MembershipAdminViewSet,
         ["list", "assignable_users", "create", "partial_update", "destroy"],

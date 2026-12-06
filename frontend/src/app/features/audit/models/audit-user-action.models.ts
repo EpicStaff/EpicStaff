@@ -20,6 +20,8 @@ export interface AuditUserAction {
     parent_id: string | null;
     parent_name: string | null;
     route: string | null;
+    // plain text lines that describe the change (e.g. a role's permission changes); absent on older records
+    details?: string[];
 }
 
 export interface UserActionSearchRequest {

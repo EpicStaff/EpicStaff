@@ -9,6 +9,7 @@ import {
     HostListener,
     inject,
     Input,
+    input,
     OnDestroy,
     Output,
     output,
@@ -17,13 +18,22 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
+import { GetGraphLightRequest } from '../../../models/graph.model';
 import { FlowMenuItemComponent } from './flow-menu-item/flow-menu-item.component';
 
 /** What each ⋮ menu item stands for; the template passes these literals, so a typo fails the build. */
-export type FlowMenuAction = 'viewSessions' | 'run' | 'rename' | 'copy' | 'export' | 'viewDetails' | 'delete';
+export type FlowMenuAction =
+    | 'viewSessions'
+    | 'run'
+    | 'rename'
+    | 'copy'
+    | 'export'
+    | 'viewDetails'
+    | 'whoHasAccess'
+    | 'delete';
 
 /** A menu item was chosen; `trigger` is the ⋮ button a dialog opened from it should close back to. */
 export interface FlowMenuSelection {
@@ -39,6 +49,7 @@ export interface FlowMenuSelection {
         FlowMenuItemComponent,
         AppSvgIconComponent,
         HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltipModule,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -46,6 +57,8 @@ export interface FlowMenuSelection {
     styleUrls: ['./flow-menu.component.scss'],
 })
 export class FlowMenuComponent implements OnDestroy {
+    /** The flow the menu acts on; a subflow row passes the subflow's actions from the flow list. */
+    public readonly flow = input.required<Pick<GetGraphLightRequest, 'entity_actions_allowed'>>();
     @Input() public isOpen = false;
     @Output() public menuToggle = new EventEmitter<boolean>();
     public readonly actionSelected = output<FlowMenuSelection>();
@@ -59,9 +72,9 @@ export class FlowMenuComponent implements OnDestroy {
     public readonly isMenuOpen = signal<boolean>(false);
     public readonly openUpwards = signal<boolean>(false);
     private closeTimeout: ReturnType<typeof setTimeout> | null = null;
-    // Approximate menu height (7 items * ~36px + paddings/divider). Used before the menu is rendered
+    // Approximate menu height (8 items * ~36px + paddings/divider). Used before the menu is rendered
     // so we can decide the open direction without a flash of mis-positioned content.
-    private static readonly ESTIMATED_MENU_HEIGHT = 276;
+    private static readonly ESTIMATED_MENU_HEIGHT = 312;
 
     constructor() {
         effect(() => {

@@ -26,6 +26,8 @@ import { ConfigService } from '../../services/config';
 import { ToastMessage, ToastService } from '../../services/notifications';
 import { activeOrgInterceptor } from './active-org.interceptor';
 import { forbiddenInterceptor } from './forbidden.interceptor';
+import { wasHandledByForbiddenInterceptor } from './forbidden-interceptor-handled.util';
+import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
 import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
@@ -87,7 +89,6 @@ describe('forbiddenInterceptor', () => {
 
     it.each([
         'built_in_model_immutable',
-        'storage_grant_denied',
         'in_use_restricted',
         'key_value_mode_denied',
         'flow_with_trigger_nodes_requires_use_permission',
@@ -105,6 +106,92 @@ describe('forbiddenInterceptor', () => {
         expect(await navigations()).toEqual([]);
     });
 
+    it.each([
+        {
+            code: 'entity_permission_denied',
+            body: {
+                message: `You can't edit the flow "Billing": your role does not have Edit on it.`,
+                denied_entities: [{ entity_type: 'flow', id: 4, name: 'Billing', action: 'update' }],
+                hidden_denied_count: 0,
+            },
+            toast: `You can't edit the flow "Billing": your role does not have Edit on it.`,
+        },
+        {
+            code: 'trigger_nodes_require_use_permission',
+            body: {
+                message: 'Creating trigger nodes requires Run on their flows.',
+                denied_entities: [
+                    { entity_type: 'flow', id: 4, name: 'Billing', action: 'use' },
+                    { entity_type: 'flow', id: null, name: 'Payroll', action: 'use' },
+                ],
+                hidden_denied_count: 2,
+            },
+            toast: `Creating trigger nodes requires Run on their flows. Not allowed: Flow "Billing", Flow "Payroll" … and 2 you can't see.`,
+        },
+    ])(
+        'shows a $code 403 with the refused items, keeps the session and fails the caller',
+        async ({ code, body, toast }) => {
+            const errors = send('/api/flows/1/');
+
+            refuse('/api/flows/1/', { status_code: 403, code, ...body });
+
+            expect(errors.map((error) => error.error.code)).toEqual([code]);
+            expect(await shownToasts()).toEqual([{ type: 'error', message: toast }]);
+            http.expectNone(PROFILE_URL);
+            expect(await navigations()).toEqual([]);
+        }
+    );
+
+    it('leaves an entity_permission_denied 403 to a caller that shows it inline', async () => {
+        const errors: HttpErrorResponse[] = [];
+        TestBed.inject(HttpClient)
+            .get('/api/flows/1/', { context: new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true) })
+            .subscribe({ error: (error: HttpErrorResponse) => errors.push(error) });
+
+        refuse('/api/flows/1/', forbidden('entity_permission_denied', `You can't edit the flow "Billing".`));
+
+        expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+        expect(await shownToasts()).toEqual([]);
+        http.expectNone(PROFILE_URL);
+    });
+
+    describe('a caller that shows some 403 codes inline', () => {
+        const INLINE = new HttpContext().set(INLINE_FORBIDDEN_CODES, new Set(['entity_permission_denied']));
+
+        function sendShowingInline(url: string): HttpErrorResponse[] {
+            const errors: HttpErrorResponse[] = [];
+            TestBed.inject(HttpClient)
+                .post(url, {}, { context: INLINE })
+                .subscribe({ error: (error: HttpErrorResponse) => errors.push(error) });
+            return errors;
+        }
+
+        it('gets a listed code with no toast and no reload, and stays the one to tell about it', async () => {
+            const errors = sendShowingInline('/api/graphs/1/save/');
+
+            refuse('/api/graphs/1/save/', forbidden('entity_permission_denied', `You can't give a machine Edit.`));
+
+            expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+            expect(wasHandledByForbiddenInterceptor(errors[0], INLINE)).toBe(false);
+            expect(await shownToasts()).toEqual([]);
+            http.expectNone(PROFILE_URL);
+        });
+
+        it('still reloads the user for any other 403, which may mean the role changed', async () => {
+            const errors = sendShowingInline('/api/graphs/1/save/');
+
+            refuse('/api/graphs/1/save/', forbidden('permission_denied', 'You do not have access to this resource.'));
+            answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
+
+            expect(errors.map((error) => error.status)).toEqual([403]);
+            expect(wasHandledByForbiddenInterceptor(errors[0], INLINE)).toBe(true);
+            expect(await shownToasts()).toEqual([
+                { type: 'error', message: 'You do not have access to this resource.' },
+            ]);
+            expect(await navigations()).toEqual(['/profile', CURRENT_PAGE]);
+        });
+    });
+
     // A request a role is never allowed to make must not reload the page, or the page re-sends it and loops.
     it('passes a 403 on a request marked SKIP_FORBIDDEN_RELOAD to the caller untouched', async () => {
         const errors = send('/api/secrets/', new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true));
@@ -117,11 +204,7 @@ describe('forbiddenInterceptor', () => {
         expect(await navigations()).toEqual([]);
     });
 
-    it.each([
-        // Flows Use may just have been revoked.
-        ['a trigger_nodes_require_use_permission', 'trigger_nodes_require_use_permission', 'Needs Flows Use.'],
-        ['a stale-permissions', 'permission_denied', 'You do not have access to this resource.'],
-    ])(
+    it.each([['a stale-permissions', 'permission_denied', 'You do not have access to this resource.']])(
         'shows %s 403 once, reloads the user, re-enters the page, then fails the caller',
         async (_case, code, message) => {
             const errors = send('/api/flows/1/');

@@ -17,16 +17,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 from src.shared.models import UserAction
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_venv_write
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.tool_lock import (
-    check_venv_write as check_venv_storage_grant_write,
-)
-from tables.services.storage_grants.tool_lock import (
-    grant_locks_for_venvs,
-    libs_lock_message,
-)
 from user_audit.recorder import record_user_action
 from user_audit.targets import TargetDescription, target_type
 
@@ -131,13 +125,15 @@ class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
 
         Changing the libraries of a venv that code declaring secrets runs in needs
         secrets:USE (`check_venv_write`), checked before anything is sent to the sandbox.
-        Likewise for the storage grants of that code. A change that leaves the libraries
-        as they are, a rename, needs neither.
+        Likewise every file action of the rows that code runs with (`PythonToolCodeLock`).
+        A change that leaves the libraries as they are, a rename, needs neither.
 
         Raises:
             Http404: No venv with this id in the active org.
             SecretUseDeniedError: The libraries change and the caller lacks secrets:USE.
                 Rendered as a 400 under `libs`.
+            MachineFileAccessDeniedError: The libraries change and the caller lacks a
+                file action of a row code in the venv runs with (403).
         """
         binding = self._get_binding_or_404(pk)
         service = self.service_class()
@@ -147,12 +143,10 @@ class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
             request.data,
             read_current_libs=lambda: service.retrieve(binding).get("libs"),
         )
-        # The libraries of a venv are part of what code run with a storage grant executes.
-        check_venv_storage_grant_write(
-            GrantActor.for_request(request),
+        # The libraries of a venv are part of what code run with file access executes.
+        PythonToolCodeLock(_ceiling_for_request(request))._assert_may_change_venv_libraries(
             binding,
             request.data,
-            org_id=self.get_active_org_id(),
             read_current_libs=lambda: service.retrieve(binding).get("libs"),
         )
         venv = service.update(binding, request.data)
@@ -204,17 +198,12 @@ class SandboxVenvBindingViewSet(OrgScopedViewSetMixin, GenericViewSet):
     ) -> dict[int, str]:
         """Why the caller cannot change the libraries of each venv, keyed by binding id.
 
-        A venv no granted code runs in, or whose grants the caller holds, has no entry.
-        The locks of all `bindings` are read in one query per code slot.
+        A venv no code with file access runs in, or whose file actions the caller holds,
+        has no entry. A fixed number of queries for all `bindings`.
         """
-        actor = GrantActor.for_request(request)
-        locks = grant_locks_for_venvs(
+        return PythonToolCodeLock(_ceiling_for_request(request))._libs_lock_reasons(
             [binding.pk for binding in bindings], org_id=self.get_active_org_id()
         )
-        messages = {
-            binding_id: libs_lock_message(actor, lock) for binding_id, lock in locks.items()
-        }
-        return {binding_id: message for binding_id, message in messages.items() if message}
 
     def _as_response(self, item: dict, binding: SandboxVenvBinding, libs_lock: str | None) -> dict:
         """Replace the upstream id with the binding's own, and add its owner.
@@ -315,6 +304,9 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
     library that the caller already had to own.
 
     An upload or a delete is recorded as an update of the library (`_record_library_change`).
+    Either one decides what a venv still to be built installs, so both are locked by the
+    file access of the code running in such a venv
+    (`CustomLibraryService._assert_may_change_versions`).
     """
 
     service_class = CustomLibraryService
@@ -336,12 +328,17 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
         Raises:
             Http404: No library with this id in the active org.
             ValidationError: The request carries no file.
+            MachineFileAccessDeniedError: Code that a venv still to install the library
+                runs has file access the caller lacks (403).
         """
         binding = self._get_library_or_404(library_pk)
         file = request.FILES.get("file")
         if file is None:
             raise ValidationError({"file": "No file was uploaded."})
         service = self.service_class()
+        service._assert_may_change_versions(
+            binding, PythonToolCodeLock(_ceiling_for_request(request))
+        )
         wheel = service.upload_wheel(binding, file)
         _record_library_change(service, binding)
         return Response(wheel, status=status.HTTP_201_CREATED)
@@ -349,6 +346,9 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
     def destroy(self, request: Request, library_pk: str, pk: str) -> Response:
         binding = self._get_library_or_404(library_pk)
         service = self.service_class()
+        service._assert_may_change_versions(
+            binding, PythonToolCodeLock(_ceiling_for_request(request))
+        )
         service.remove_wheel(binding, pk)
         _record_library_change(service, binding)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -316,7 +316,8 @@ class TestTriggerTestRunAccess:
             client_as,
             django_user_model,
             acme,
-            Permission.UPDATE | Permission.USE,
+            # Every action needs View: without it the flow is hidden.
+            Permission.READ | Permission.UPDATE | Permission.USE,
             "flows-update-use",
         )
 

@@ -1,19 +1,26 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { inject, Injectable, signal } from '@angular/core';
-import { BinnedSecret, CreateSecretRequest, Secret, SecretSelectItem } from '@shared/models';
+import { computed, inject, Injectable, signal } from '@angular/core';
+import { ActionCode, BinnedSecret, CreateSecretRequest, ResourceCode, Secret, SecretSelectItem } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import { catchError, finalize, forkJoin, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { StorageService } from '../app-storage.service';
 import { SecretsApiService } from './secrets-api.service';
 
 const TAIL_LENGTH = 4;
+/** Why a selected secret is locked in a picker: read out with it, since a disabled option takes no tooltip. */
+export const SECRET_NOT_USABLE = "You can't use this secret";
 
 @Injectable({ providedIn: 'root' })
 export class SecretsStorageService implements StorageService {
     private readonly secretsApiService = inject(SecretsApiService);
+    private readonly permissions = inject(PermissionsService);
 
     private secretsSignal = signal<Secret[]>([]);
     public readonly secrets = this.secretsSignal.asReadonly();
+    /** The secrets a new reference may name: referencing a secret needs Use on it. */
+    public readonly usableSecrets = computed(() => this.secretsSignal().filter((secret) => this.isUsable(secret)));
     public secretsLoaded = signal<boolean>(false);
     private binnedSignal = signal<BinnedSecret[]>([]);
     /** Secrets in the recycle bin: a resource can still link to one until it's purged. */
@@ -65,21 +72,32 @@ export class SecretsStorageService implements StorageService {
     }
 
     /**
-     * A secret picker's options: the live secrets, plus each selected secret that's in the recycle
-     * bin, so the field shows it instead of looking empty. A binned secret is never offered otherwise:
-     * a new link to one is refused.
+     * A secret picker's options: the live secrets the user may use (a new reference needs Use), plus each selected
+     * secret that can't be picked again, so the field shows it instead of looking empty: a live one without Use is
+     * locked, one in the recycle bin is named as binned (a new link to one is refused).
      */
     selectItems(selected: number | number[] | null | undefined): SecretSelectItem[] {
         const selectedIds = new Set(Array.isArray(selected) ? selected : selected == null ? [] : [selected]);
-        const live = this.secretsSignal().map((secret) => ({
-            name: secret.name,
-            value: secret.id,
-            tip: this.maskTail(secret.tail),
-        }));
+        const live = this.secretsSignal()
+            .filter((secret) => this.isUsable(secret) || selectedIds.has(secret.id))
+            .map((secret): SecretSelectItem => {
+                const item = { name: secret.name, value: secret.id, tip: this.maskTail(secret.tail) };
+                return this.isUsable(secret) ? item : { ...item, tip: SECRET_NOT_USABLE, icon: 'lock', disabled: true };
+            });
         const binned = this.binnedSignal()
             .filter((secret) => selectedIds.has(secret.id))
             .map((secret) => ({ name: `${secret.name} (in the recycle bin)`, value: secret.id }));
         return [...live, ...binned];
+    }
+
+    /**
+     * Whether the user may use this secret: a live one by its own actions; one in the recycle bin, whose actions
+     * are not loaded, by the role; an unknown id never.
+     */
+    canUseSecret(id: number): boolean {
+        const live = this.secretsSignal().find((secret) => secret.id === id);
+        if (live) return this.isUsable(live);
+        return this.isBinned(id) && this.permissions.can(ResourceCode.Secrets, ActionCode.Use);
     }
 
     isBinned(id: number): boolean {
@@ -104,6 +122,10 @@ export class SecretsStorageService implements StorageService {
         return this.secretsSignal()
             .filter((secret) => selected.has(secret.id))
             .map((secret) => secret.name);
+    }
+
+    private isUsable(secret: Secret): boolean {
+        return canOnEntity(secret, ActionCode.Use, this.permissions, ResourceCode.Secrets);
     }
 
     private createOrUpdateSecretInCache(updated: Secret): void {

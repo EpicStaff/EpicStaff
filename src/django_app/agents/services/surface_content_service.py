@@ -122,15 +122,17 @@ class SurfaceContentService:
 
     @staticmethod
     def copy_content(
-        source_parent, new_parent, content: SurfaceContentModels, *, org_id, actor
+        source_parent, new_parent, content: SurfaceContentModels, *, org_id, actor, file_access
     ) -> None:
         """Copy every live content row of `source_parent` onto `new_parent`.
 
         Tool and collection links are re-linked to the same rows, not cloned. Storage
         items pointing at a file outside `org_id` are skipped, so a copy never grants
-        access to another organization's file. A python tool connection is copied
-        with its name, description and settings; the copy references the secrets its
-        settings name, so `actor` is checked as for a new connection.
+        access to another organization's file, and each keeps only the flags the
+        copier may hand out (`file_access`, the copy's `_FileAccessCopy`). A python tool
+        connection is copied with its name, description and settings; the copy
+        references the secrets its settings name, so `actor` is checked as for a new
+        connection.
 
         Raises:
             SecretUseDeniedError: A copied connection's settings need secrets:USE that
@@ -164,15 +166,18 @@ class SurfaceContentService:
                 mcp_tool_id=tool.mcp_tool_id, mode=tool.mode, **new_owner
             )
 
-        for item in content.storage_item.objects.filter(
-            **source_owner, storage_file__org_id=org_id
-        ):
+        copied_rows = file_access.rows_of(
+            content.storage_item.objects.filter(
+                **source_owner, storage_file__org_id=org_id
+            ).select_related("storage_file"),
+        )
+        for storage_file_id, (_, _, can_list, can_view, can_edit, can_delete) in copied_rows:
             content.storage_item.objects.create(
-                storage_file_id=item.storage_file_id,
-                can_list=item.can_list,
-                can_view=item.can_view,
-                can_edit=item.can_edit,
-                can_delete=item.can_delete,
+                storage_file_id=storage_file_id,
+                can_list=can_list,
+                can_view=can_view,
+                can_edit=can_edit,
+                can_delete=can_delete,
                 **new_owner,
             )
 
@@ -184,6 +189,23 @@ class SurfaceContentService:
                 collection_id=knowledge.collection_id, **new_owner
             )
             SurfaceContentService._copy_knowledge_search_configs(knowledge, new_knowledge, content)
+
+    @staticmethod
+    def _entity_references(parents, content: SurfaceContentModels) -> dict[str, set[int]]:
+        """Return the items with own rules the content of `parents` references, by kind code.
+
+        What `copy_content` re-links for a copy of those surfaces; one query per kind.
+        """
+        owners = {f"{content.parent_field}__in": parents}
+        return {
+            kind_code: set(model.objects.filter(**owners).values_list(field, flat=True))
+            for kind_code, model, field in (
+                ("python_tool", content.python_tool, "python_tool_id"),
+                ("mcp_tool", content.mcp_tool, "mcp_tool_id"),
+                ("knowledge_source", content.knowledge, "collection_id"),
+                ("file", content.storage_item, "storage_file_id"),
+            )
+        }
 
     @staticmethod
     def _copy_knowledge_search_configs(

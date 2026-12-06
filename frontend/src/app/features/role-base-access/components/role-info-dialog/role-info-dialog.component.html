@@ -7,7 +7,6 @@
                 <app-button
                     leftIcon="copy"
                     type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
                     (click)="onDuplicate()"
                 >
                     Duplicate role
@@ -56,7 +55,35 @@
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [readonly]="true"
+                [resourceActionStates]="resourceActionStates()"
+                [autoGrantNewEntities]="autoGrantNewEntities"
+                [rowExpansion]="showsItems ? ruleExpansion : undefined"
             />
         }
     </div>
 </div>
+
+<!-- What an expanded row shows: the role's rules on single items of its type, read-only. -->
+<ng-template
+    #ruleExpansion
+    let-row
+>
+    @if (row.code === filesResource) {
+        <app-role-file-entity-permissions-tree
+            [roleId]="role.id"
+            [orgId]="entityOrgId"
+            [readonly]="true"
+            [actions]="entityColumns().get(row.code)!"
+            [defaultActions]="defaultActions().get(row.code)!"
+        />
+    } @else if (flatEntityKinds.get(row.code); as kinds) {
+        <app-role-entity-permissions-list
+            [roleId]="role.id"
+            [orgId]="entityOrgId"
+            [readonly]="true"
+            [entityKinds]="kinds"
+            [actions]="entityColumns().get(row.code)!"
+            [defaultActions]="defaultActions().get(row.code)!"
+        />
+    }
+</ng-template>

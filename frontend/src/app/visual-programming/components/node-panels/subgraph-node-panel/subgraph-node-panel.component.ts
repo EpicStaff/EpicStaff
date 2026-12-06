@@ -9,9 +9,13 @@ import {
     ToggleSwitchComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
+import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { canOnEntity, hiddenReferenceReason } from '@shared/utils';
 
 import { GetGraphLightRequest } from '../../../../features/flows/models/graph.model';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 // import { flowUrl } from '@shared/utils';
 import { SubGraphNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -23,6 +27,7 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 
 const MISSING_FLOW_MESSAGE = "This node's flow was deleted.";
+const CANNOT_RUN_FLOW_REASON = "You can't run this flow";
 const SEPARATE_SESSION_HELP =
     "Checked: the subflow starts in the background as its own session, and this flow continues right away. It never gets the subflow's result, only a short status: {started, session_id, error}.\n" +
     'Unchecked: this flow waits until the subflow finishes, then continues with its result.';
@@ -47,8 +52,10 @@ const SEPARATE_SESSION_HELP =
 })
 export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel> implements OnInit {
     private flowsApiService = inject(FlowsApiService);
+    private readonly permissions = inject(PermissionsService);
 
     public availableFlows = signal<GetGraphLightRequest[]>([]);
+    private readonly availableFlowsLoaded = signal(false);
     public readonly currentFlowId = input<number | null>(null);
     public readonly filteredFlows = computed(() => {
         const currentId = this.currentFlowId();
@@ -58,15 +65,38 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
         return this.availableFlows().filter((flow) => flow.id !== currentId);
     });
 
-    public readonly flowItems = computed<SelectItem[]>(() =>
-        this.filteredFlows().map((flow) => ({ name: flow.name, value: flow.id }))
-    );
+    /**
+     * The flows the node may run (adding a subflow needs Run on it), plus the node's saved flow when it is not one of
+     * them: locked and kept on save, named from the flows list (a flow the user may view but not run) or from the
+     * node's `reference_names` (one they can't see).
+     */
+    public readonly flowItems = computed<SelectItem[]>(() => {
+        const savedId = this.node().isBlocked ? null : this.node().data.id;
+        const listedSavedFlow = this.availableFlows().find((flow) => flow.id === savedId);
+        return withSavedReference(
+            this.filteredFlows()
+                .filter((flow) => canOnEntity(flow, ActionCode.Use, this.permissions, ResourceCode.Flows))
+                .map((flow) => ({ name: flow.name, value: flow.id })),
+            {
+                value: savedId,
+                name: listedSavedFlow?.name ?? this.node().referenceNames?.['subgraph'],
+                reason: listedSavedFlow ? CANNOT_RUN_FLOW_REASON : hiddenReferenceReason('flow'),
+            },
+            this.availableFlowsLoaded()
+        );
+    });
     /** Changes tab of a version preview: what a restore does to each Input List row; `null` anywhere else. */
     protected readonly inputMapRowChanges = computed(() => mapFieldRowChanges(this.panelDiff(), 'input_map'));
     /** The flows listed for the select name the subflow in the mark's tooltip; one not listed shows as `flow #id`. */
     protected readonly flowNameFormat = linkedEntityFormat(
         'flow',
-        (id) => this.availableFlows().find((flow) => flow.id === id)?.name
+        (id) => this.availableFlows().find((flow) => flow.id === id)?.name,
+        () => {
+            const canvasNode = this.panelDiff()?.currentNode;
+            return canvasNode?.type === NodeType.SUBGRAPH && this.availableFlowsLoaded()
+                ? { id: canvasNode.data.id, name: canvasNode.referenceNames?.['subgraph'] }
+                : null;
+        }
     );
 
     protected readonly separateSessionHelp = SEPARATE_SESSION_HELP;
@@ -107,6 +137,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
         this.flowsApiService.getGraphsLight().subscribe({
             next: (flows: GetGraphLightRequest[]) => {
                 this.availableFlows.set(flows);
+                this.availableFlowsLoaded.set(true);
             },
             error: (err) => console.error('Error fetching flows:', err),
         });

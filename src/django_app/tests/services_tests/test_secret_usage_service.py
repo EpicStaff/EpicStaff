@@ -610,13 +610,14 @@ class TestSummaryQueryCost:
         )
         return graph
 
-    def test_three_queries_for_a_secret_used_in_both_shapes(
+    def test_four_queries_for_a_secret_used_in_both_shapes(
         self, org, secret, django_assert_num_queries
     ):
-        """The third query is the count_for() call summary() makes to get hidden_total."""
+        """The third asks which of the flows found the caller may view; the fourth is the
+        count_for() call summary() makes to get hidden_total."""
         self._used_everywhere(org=org, secret=secret)
 
-        with django_assert_num_queries(3):
+        with django_assert_num_queries(4):
             summary = secret_usage_service.summary(
                 secret=secret, effective=_all_readable()
             )

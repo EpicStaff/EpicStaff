@@ -24,13 +24,15 @@ import {
     AuthorshipDetailsDialogService,
     AuthorshipDetailsSource,
     ConfirmationDialogService,
+    EntityAccessDialogService,
     FetchErrorStateComponent,
     IncludeExcludeTab,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
+import { ActionCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
-import { isFocusLost, movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
+import { isFocusLost, movedToRecycleBinMessage, showCopyWarnings, takeQueryParams } from '@shared/utils';
 import { map, tap } from 'rxjs/operators';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
@@ -61,6 +63,7 @@ interface Tool extends AuthorshipDetailsSource {
     labels: number[];
     is_favorite: boolean;
     updated_at?: string;
+    entity_actions_allowed?: ActionCode[];
 }
 
 /** Max chips shown in the "Last modified" strip; extras are clipped visually. */
@@ -91,6 +94,7 @@ export class ToolsListComponent implements OnInit {
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
+    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly toolsSearchService = inject(ToolsSearchService);
     private readonly labelsStorage = inject(ToolsLabelsStorageService);
     private readonly port = inject<ToolsListPort<Tool>>(TOOLS_LIST_PORT);
@@ -141,6 +145,7 @@ export class ToolsListComponent implements OnInit {
                 favorite: t.is_favorite,
                 builtIn: this.port.isBuiltIn(t),
                 copyBlockedReason: this.port.copyBlockedReason?.(t),
+                entity_actions_allowed: t.entity_actions_allowed,
                 ...toUsageVmFields(usage, t.id, showUsage),
             }));
     });
@@ -190,7 +195,7 @@ export class ToolsListComponent implements OnInit {
             }
             const meta = this.allTools()
                 .filter((t) => selected.has(t.id))
-                .map((t) => ({ id: t.id, labels: t.labels ?? [] }));
+                .map((t) => ({ id: t.id, labels: t.labels ?? [], entity_actions_allowed: t.entity_actions_allowed }));
             this.viewState.setSelectedToolsMeta(meta);
         });
     }
@@ -262,7 +267,10 @@ export class ToolsListComponent implements OnInit {
                     .copy(payload.tool.id)
                     .pipe(takeUntilDestroyed(this.destroyRef))
                     .subscribe({
-                        next: (copy) => this.addNewTool(copy),
+                        next: (copy) => {
+                            this.addNewTool(copy);
+                            showCopyWarnings(this.toastService, copy.warnings);
+                        },
                         error: (err: HttpErrorResponse) => {
                             this.handleStaleResource(err, `Failed to duplicate "${payload.tool.name}".`);
                         },
@@ -276,6 +284,16 @@ export class ToolsListComponent implements OnInit {
                 if (tool) this.authorshipDetailsDialog.open('Tool Details', tool, payload.trigger);
                 return;
             }
+            case 'who_has_access':
+                this.entityAccessDialog.open(
+                    {
+                        entityKind: this.port.kind === 'custom' ? 'python_tool' : 'mcp_tool',
+                        entityId: payload.tool.id,
+                        itemName: payload.tool.name,
+                    },
+                    payload.trigger
+                );
+                return;
             case 'show_used_places':
                 this.port
                     .getUsageDetail(payload.tool.id)
@@ -453,7 +471,13 @@ export class ToolsListComponent implements OnInit {
             destroyRef: this.destroyRef,
             toast: this.toastService,
             viewState: this.viewState,
-            applySuccess: (copies) => this.allTools.update((list) => [...copies, ...list]),
+            applySuccess: (copies) => {
+                this.allTools.update((list) => [...copies, ...list]);
+                showCopyWarnings(
+                    this.toastService,
+                    copies.flatMap((copy) => copy.warnings ?? [])
+                );
+            },
             successMessage: (n) => `Duplicated ${n} ${this.port.entityLabel}(s).`,
             failureMessage: (n) => `Failed to duplicate ${n} ${this.port.entityLabel}(s).`,
             onError: () => this.loadTools(),

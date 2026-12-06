@@ -77,7 +77,6 @@
                                 class="trigger-card__switch"
                                 [trigger]="trigger"
                                 [canSwitch]="canUpdateTriggers()"
-                                [switchCheck]="enabledSwitchCheck"
                                 (switched)="onTriggerChanged($event)"
                             />
                             <button
@@ -120,7 +119,6 @@
                                 data-test="webhook-trigger-card-edit-button"
                                 [attr.aria-label]="'Edit ' + trigger.name"
                                 matTooltip="Edit"
-                                [attr.aria-disabled]="isEditCheckPending() || null"
                                 (click)="onEdit(trigger)"
                             >
                                 <i
@@ -180,7 +178,6 @@
                     <app-webhook-legacy-url
                         [trigger]="trigger"
                         [canStop]="canUpdateTriggers()"
-                        [stopCheck]="legacyUrlStopCheck"
                         [focusAfterStop]="menuTriggerButton"
                         (stopped)="onTriggerChanged($event)"
                     />

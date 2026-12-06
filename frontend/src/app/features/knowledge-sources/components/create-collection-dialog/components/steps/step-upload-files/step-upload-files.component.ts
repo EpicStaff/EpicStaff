@@ -4,6 +4,7 @@ import {
     AfterViewInit,
     ChangeDetectionStrategy,
     Component,
+    computed,
     DestroyRef,
     effect,
     ElementRef,
@@ -19,10 +20,10 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { FileUploaderComponent, HelpTooltipComponent, ValidationErrorsComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { isFocusLost } from '@shared/utils';
+import { canOnEntity, isFocusLost } from '@shared/utils';
 import {
     catchError,
     debounceTime,
@@ -37,6 +38,7 @@ import {
     switchMap,
 } from 'rxjs';
 
+import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../services/notifications';
 import { COLLECTION_DESCRIPTION_MAX_LENGTH, FILE_TYPES } from '../../../../../constants/constants';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
@@ -65,7 +67,7 @@ interface PreviewState {
         DocumentContentEditorComponent,
         UpperCasePipe,
         ValidationErrorsComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -76,6 +78,7 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
     private documentsApiService = inject(DocumentsApiService);
     private fileListService = inject(FileListService);
     private readonly toastService = inject(ToastService);
+    private readonly permissions = inject(PermissionsService);
 
     collectionName: FormControl = new FormControl('', [
         Validators.required,
@@ -90,6 +93,10 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
     private readonly document = inject(DOCUMENT);
     private hadDocuments = false;
     collection = input.required<CreateCollectionDtoResponse>();
+    /** Uploading, removing and renaming edit the collection. */
+    protected readonly canEditCollection = computed(() =>
+        canOnEntity(this.collection(), ActionCode.Update, this.permissions, ResourceCode.KnowledgeSources)
+    );
     documents = model<DisplayedListDocument[]>([]);
     initialDocumentId = input<number | undefined>(undefined);
     selectedDocument = signal<DisplayedListDocument | null>(null);

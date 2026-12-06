@@ -271,17 +271,34 @@ def test_python_code_result_list_removed(client_super):
 
 
 @pytest.mark.django_db
-def test_python_code_result_detail_allowed_for_member_own_org(client_member, org_a):
-    PythonCodeResult.objects.create(execution_id="exec-1", stdout="ok", org=org_a)
+def test_python_code_result_detail_allowed_for_whoever_ran_it(
+    client_member, django_user_model, org_a
+):
+    PythonCodeResult.objects.create(
+        execution_id="exec-1",
+        stdout="ok",
+        org=org_a,
+        created_by=django_user_model.objects.get(email="gm@example.com"),
+    )
     resp = client_member.get("/api/python-code-result/exec-1/")
     assert resp.status_code == 200, resp.data
     assert resp.data["stdout"] == "ok"
 
 
 @pytest.mark.django_db
-def test_python_code_result_detail_allowed_for_superadmin(client_super, org_a):
-    PythonCodeResult.objects.create(execution_id="exec-1", stdout="ok", org=org_a)
-    assert client_super.get("/api/python-code-result/exec-1/").status_code == 200
+@pytest.mark.parametrize("caller", ["client_member", "client_super"])
+def test_python_code_result_of_a_run_by_someone_else_is_404(
+    request, django_user_model, org_a, caller
+):
+    client = request.getfixturevalue(caller)
+    colleague = _member(django_user_model, org_a, "colleague@example.com")
+    PythonCodeResult.objects.create(
+        execution_id="exec-1", stdout="secret output", org=org_a, created_by=colleague
+    )
+    PythonCodeResult.objects.create(execution_id="exec-2", stdout="secret output", org=org_a)
+
+    assert client.get("/api/python-code-result/exec-1/").status_code == 404
+    assert client.get("/api/python-code-result/exec-2/").status_code == 404
 
 
 @pytest.mark.django_db
@@ -310,6 +327,8 @@ def test_python_code_result_detail_denied_without_flows_read(
 
 @pytest.mark.django_db
 def test_realtime_session_items_allowed_for_member_own_org(client_member, org_a):
+    # An item follows the agent of its chat, which shares its connection key.
+    _chat(org_a)
     own = RealtimeSessionItem.objects.create(
         connection_key="k", data={"audio": "b64"}, org=org_a
     )

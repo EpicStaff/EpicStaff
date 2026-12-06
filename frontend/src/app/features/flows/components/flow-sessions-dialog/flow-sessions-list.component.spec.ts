@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@a
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { GraphSessionStatus } from '@shared/models';
+import { ActionCode, GraphSessionStatus } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
@@ -222,5 +222,50 @@ describe('FlowSessionsListComponent started-by link', () => {
 
         expect(TestBed.inject(Router).url).toBe('/graph/3/session/12');
         fixture.destroy();
+    });
+});
+
+describe('FlowSessionsListComponent actions follow the flow', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** `roleCan` answers every type-level question; the flow's own actions decide where it carries them. */
+    function render(entityActions: ActionCode[] | undefined, roleCan: boolean): HTMLElement {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => roleCan, canAny: () => roleCan } as unknown as PermissionsService,
+                },
+                {
+                    provide: DIALOG_DATA,
+                    useValue: {
+                        flow: { id: FLOW_ID, name: 'Orders', entity_actions_allowed: entityActions } as GraphDto,
+                    },
+                },
+                { provide: DialogRef, useValue: { close: () => undefined } },
+            ],
+        });
+        const fixture = TestBed.createComponent(FlowSessionsListComponent);
+        fixture.detectChanges();
+        TestBed.inject(HttpTestingController)
+            .match(() => true)
+            .forEach((request) => request.flush({ count: 1, results: [session(1)] }));
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['the flow allows Export, the role does not', [ActionCode.Read, ActionCode.Export], false, true],
+        ['the flow allows only View, the role allows everything', [ActionCode.Read], true, false],
+        ['the flow came without its actions: the role decides', undefined, true, true],
+    ])('offers Export when %s', (_case, entityActions, roleCan, offered) => {
+        const host = render(entityActions, roleCan);
+
+        expect(host.querySelector('app-action-dropdown-button') !== null).toBe(offered);
     });
 });

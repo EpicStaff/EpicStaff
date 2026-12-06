@@ -73,7 +73,10 @@ def test_run_session_with_flows_read_only_gets_403(
     response = _run(client, acme_graph)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == "permission_denied"
+    assert response.data["code"] == "entity_permission_denied"
+    assert response.data["denied_entities"] == [
+        {"entity_type": "flow", "id": acme_graph.id, "name": acme_graph.name, "action": "use"}
+    ]
     assert not Session.objects.filter(graph=acme_graph).exists()
     redis_client_mock.publish.assert_not_called()
 
@@ -143,7 +146,7 @@ def test_run_session_built_in_viewer_cannot_run(
     response = _run(client_as(viewer), acme_graph)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == "permission_denied"
+    assert response.data["code"] == "entity_permission_denied"
     assert not Session.objects.filter(graph=acme_graph).exists()
     redis_client_mock.publish.assert_not_called()
 
@@ -162,7 +165,7 @@ def test_stop_session_with_flows_read_only_gets_403(
     response = _stop(client, session)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == "permission_denied"
+    assert response.data["code"] == "entity_permission_denied"
     redis_client_mock.publish.assert_not_called()
     session.refresh_from_db()
     assert session.status == Session.SessionStatus.RUN

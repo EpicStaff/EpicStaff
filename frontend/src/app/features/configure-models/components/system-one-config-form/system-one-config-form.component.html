@@ -43,12 +43,13 @@
                             : 'The stored secret that holds your TypeSafe provider key'
                     "
                     [items]="apiKeyItems()"
+                    [hiddenValue]="hiddenApiKey()"
                     [required]="true"
                     [showSearch]="true"
                     searchPlaceholder="Search a secret..."
                 />
                 <app-binned-secret-note [selected]="form.controls.api_key_secret_id.value" />
-                @if (!form.controls.api_key_secret_id.value) {
+                @if (!form.controls.api_key_secret_id.value && !hiddenApiKey()) {
                     <app-hint-message>
                         Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                     </app-hint-message>

@@ -10,6 +10,10 @@ avoid N+1 queries.
 
 Secret redaction: any config key whose name contains 'api_key', 'secret', or
 'token' (case-insensitive) is replaced with "***".
+
+A tool answers for the conversation's owner (`_resolver`): an item the flow refers to
+that the owner cannot view (a subflow, an agent, a knowledge source, the surfaces of
+an agent) is shown by its name alone, as every response of the API shows it.
 """
 
 import json
@@ -19,7 +23,8 @@ from collections import Counter
 from agents.services.node_surface_service import NodeSurfaceService
 from django.db.models import Count, F
 from django.utils.dateparse import parse_datetime
-from src.shared.models import CombinedSurfaceData
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import (
@@ -186,7 +191,7 @@ def _serialize_classification_decision_table_rules(
 # ── public tool functions ─────────────────────────────────────────────────────
 
 
-def get_flow_overview(graph_id: int) -> dict:
+def get_flow_overview(graph_id: int, *, _resolver: EntityPermissionResolver) -> dict:
     """Return a high-level summary of the flow."""
     from tables.models.graph_models import Graph
 
@@ -211,16 +216,6 @@ def get_flow_overview(graph_id: int) -> dict:
 
     edge_count = Edge.objects.filter(graph_id=graph_id).count()
 
-    subflows = [
-        {
-            "id": sn.subgraph.pk,
-            "name": sn.subgraph.name,
-            "description": sn.subgraph.description,
-        }
-        for sn in SubGraphNode.objects.filter(graph_id=graph_id).select_related("subgraph")
-        if sn.subgraph
-    ]
-
     return {
         "id": graph.pk,
         "name": graph.name,
@@ -228,7 +223,27 @@ def get_flow_overview(graph_id: int) -> dict:
         "node_count_by_type": node_count_by_type,
         "nodes": nodes,
         "edge_count": edge_count,
-        "subflows": subflows,
+        "subflows": _subflow_summaries(graph_id, _resolver),
+    }
+
+
+def _subflow_summaries(graph_id: int, resolver: EntityPermissionResolver) -> list[dict]:
+    """The flow's subflows as `_subflow_summary` shows them to the owner of `resolver`."""
+    subflows = [
+        sn.subgraph
+        for sn in SubGraphNode.objects.filter(graph_id=graph_id).select_related("subgraph")
+        if sn.subgraph
+    ]
+    viewable_ids = resolver._viewable_ids(kind_for("flow"), [subflow.pk for subflow in subflows])
+    return [_subflow_summary(subflow, viewable_ids) for subflow in subflows]
+
+
+def _subflow_summary(subflow, viewable_ids: set[int]) -> dict:
+    """A subflow by name; its id and description only when the owner may View it."""
+    viewable = subflow.pk in viewable_ids
+    return {
+        **_shown_reference(subflow.pk, subflow.name, viewable=viewable),
+        "description": subflow.description if viewable else None,
     }
 
 
@@ -274,7 +289,7 @@ def _serialize_classification_decision_table_prompts(
     return entries
 
 
-def get_node(graph_id: int, node_id: str) -> dict:
+def get_node(graph_id: int, node_id: str, *, _resolver: EntityPermissionResolver) -> dict:
     """Resolve a node by PK and return its config.
 
     node_id is expected to be an integer string (e.g. "42").  Secrets are
@@ -316,7 +331,7 @@ def get_node(graph_id: int, node_id: str) -> dict:
             getattr(node, "post_python_code_id", None)
         )
     elif node_type in ("agent", "task"):
-        result.update(_resolve_agent_or_task_enrichment(node_type, node))
+        result.update(_resolve_agent_or_task_enrichment(node_type, node, _resolver))
 
     # Phase F (Fix 16): attach python_code summary for nodes that wrap user-authored Python.
     if node_type in ("python", "webhook_trigger"):
@@ -338,7 +353,9 @@ def get_node(graph_id: int, node_id: str) -> dict:
     return result
 
 
-def get_subflow(graph_id: int, subgraph_node_id: str) -> dict:
+def get_subflow(
+    graph_id: int, subgraph_node_id: str, *, _resolver: EntityPermissionResolver
+) -> dict:
     """Return the target subgraph's name, description, and subgraph_graph_id.
 
     Accepts either the SubGraphNode's PK (canonical) or the target
@@ -358,8 +375,10 @@ def get_subflow(graph_id: int, subgraph_node_id: str) -> dict:
     # Strict: SubGraphNode PK in this graph.
     sn = SubGraphNode.objects.select_related("subgraph").filter(pk=pk, graph_id=graph_id).first()
 
-    # Fallback: maybe the LLM passed the target subgraph's Graph PK.
-    if sn is None:
+    # Fallback: maybe the LLM passed the target subgraph's Graph PK. Only the id of a
+    # flow the owner may View is one it can know.
+    flow_kind = kind_for("flow")
+    if sn is None and _resolver._viewable_ids(flow_kind, [pk]):
         sn = (
             SubGraphNode.objects.select_related("subgraph")
             .filter(graph_id=graph_id, subgraph_id=pk)
@@ -384,12 +403,8 @@ def get_subflow(graph_id: int, subgraph_node_id: str) -> dict:
     if not sn.subgraph:
         return {"error": f"SubGraphNode {sn.pk} has no linked subgraph."}
 
-    return {
-        "id": sn.subgraph.pk,
-        "name": sn.subgraph.name,
-        "description": sn.subgraph.description,
-        "subgraph_graph_id": sn.subgraph.pk,
-    }
+    summary = _subflow_summary(sn.subgraph, _resolver._viewable_ids(flow_kind, [sn.subgraph_id]))
+    return {**summary, "subgraph_graph_id": summary["id"]}
 
 
 def get_edges_from(graph_id: int, node_id: str) -> list[dict]:
@@ -877,14 +892,15 @@ def load_skill(name: str) -> dict:
 
 
 def _resolve_knowledge_metadata(
-    knowledge_collection_ids: int | list[int] | None,
+    knowledge_collection_ids: int | list[int] | None, resolver: EntityPermissionResolver
 ) -> list[dict]:
     """Return name and document count for one or more SourceCollection ids.
 
     Accepts either a single id (int) or an iterable of ids, so a caller
     resolving several collections at once pays for one query total instead
     of one .get() + one .count() per id. Ids that don't resolve to a
-    SourceCollection are skipped. NEVER returns document content.
+    SourceCollection are skipped. NEVER returns document content. A collection the
+    owner cannot view is shown by its name alone.
     """
     if knowledge_collection_ids is None:
         return []
@@ -900,12 +916,18 @@ def _resolve_knowledge_metadata(
     collections = SourceCollection.objects.filter(pk__in=ids).annotate(
         document_count=Count("documents")
     )
+    viewable_ids = resolver._viewable_ids(kind_for("knowledge_source"), ids)
     return [
         {
-            "id": collection.pk,
-            "name": collection.collection_name,
+            **_shown_reference(
+                collection.pk,
+                collection.collection_name,
+                viewable=collection.pk in viewable_ids,
+            ),
             "description": None,  # SourceCollection has no description field
-            "document_count": collection.document_count,
+            "document_count": (
+                collection.document_count if collection.pk in viewable_ids else None
+            ),
         }
         for collection in collections
     ]
@@ -942,15 +964,20 @@ def _resolve_agent_definition(agent_definition_id: int | None):
     )
 
 
-def _serialize_agent_definition(agent_definition) -> dict | None:
+def _serialize_agent_definition(
+    agent_definition, resolver: EntityPermissionResolver
+) -> dict | None:
     """Return a summary of an AgentDefinition, or None if absent.
 
     No field here carries credential data: llm_config_summary
     (_resolve_llm_config_summary) deliberately excludes the API key at the
-    source, so there is nothing left in this shape to redact.
+    source, so there is nothing left in this shape to redact. An agent the owner
+    cannot view is shown by its name alone.
     """
     if agent_definition is None:
         return None
+    if not resolver._viewable_ids(kind_for("agent"), [agent_definition.pk]):
+        return _shown_reference(agent_definition.pk, agent_definition.name, viewable=False)
 
     return {
         "id": agent_definition.pk,
@@ -961,7 +988,9 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
     }
 
 
-def _resolve_surfaces_tools_and_knowledge(node) -> tuple[list[dict], list[dict]]:
+def _resolve_surfaces_tools_and_knowledge(
+    node, resolver: EntityPermissionResolver
+) -> tuple[list[dict], list[dict]]:
     """Resolve a node's available tools and knowledge sources as the runtime would.
 
     Delegates to NodeSurfaceService.build_combined_surface — the same
@@ -976,14 +1005,21 @@ def _resolve_surfaces_tools_and_knowledge(node) -> tuple[list[dict], list[dict]]
     runtime builds its tool pool (BaseNodePayloadService._build_tool_pool
     only includes mode == "allow") — a denied tool is not callable by this
     node, so listing it would misrepresent what the LLM can do.
+
+    The surfaces of an agent the owner cannot view are left out, as the node's
+    combine endpoint leaves them out.
     """
-    combined_surface = CombinedSurfaceData(**NodeSurfaceService.build_combined_surface(node))
+    # Read as the caller sees it: a file they cannot view has a null id, which the run's
+    # payload model (`CombinedSurfaceData`) does not take; no file is read here.
+    combined_surface = NodeSurfaceService._combined_surface_shown_to(node, resolver)
 
     allowed_python_tool_ids = [
-        entry.python_tool for entry in combined_surface.python_tools if entry.mode == "allow"
+        entry["python_tool"]
+        for entry in combined_surface["python_tools"]
+        if entry["mode"] == "allow"
     ]
     allowed_mcp_tool_ids = [
-        entry.mcp_tool for entry in combined_surface.mcp_tools if entry.mode == "allow"
+        entry["mcp_tool"] for entry in combined_surface["mcp_tools"] if entry["mode"] == "allow"
     ]
 
     tools: list[dict] = [
@@ -1000,7 +1036,7 @@ def _resolve_surfaces_tools_and_knowledge(node) -> tuple[list[dict], list[dict]]
     )
 
     knowledge_sources = _resolve_knowledge_metadata(
-        [entry.collection for entry in combined_surface.knowledge]
+        [entry["collection"] for entry in combined_surface["knowledge"]], resolver
     )
 
     return tools, knowledge_sources
@@ -1028,7 +1064,9 @@ def _resolve_agent_node_tasks(agent_node_id: int) -> list[dict]:
     ]
 
 
-def _resolve_agent_or_task_enrichment(node_type: str, node) -> dict:
+def _resolve_agent_or_task_enrichment(
+    node_type: str, node, resolver: EntityPermissionResolver
+) -> dict:
     """Build the agent_definition / tools / knowledge_sources (/ tasks) block
     shared by AgentNode and TaskNode get_node responses.
 
@@ -1039,10 +1077,10 @@ def _resolve_agent_or_task_enrichment(node_type: str, node) -> dict:
     """
     agent_definition = _resolve_agent_definition(getattr(node, "agent_definition_id", None))
 
-    tools, knowledge_sources = _resolve_surfaces_tools_and_knowledge(node)
+    tools, knowledge_sources = _resolve_surfaces_tools_and_knowledge(node, resolver)
 
     enrichment: dict = {
-        "agent_definition": _serialize_agent_definition(agent_definition),
+        "agent_definition": _serialize_agent_definition(agent_definition, resolver),
         "tools": tools,
         "knowledge_sources": knowledge_sources,
     }
@@ -1466,10 +1504,18 @@ TOOL_SPECS: list[ToolSpec] = [
 
 # Map tool name → callable(graph_id, **kwargs).
 # Kept here alongside the tool implementations it dispatches to.
+# Each is called with the flow's id, the tool's arguments and `_resolver`, the
+# conversation owner's resolver; a tool that names no other item ignores it.
 _TOOL_CALLABLES: dict[str, callable] = {
-    "get_flow_overview": lambda graph_id, **_: get_flow_overview(graph_id),
-    "get_node": lambda graph_id, node_id, **_: get_node(graph_id, node_id),
-    "get_subflow": lambda graph_id, subgraph_node_id, **_: get_subflow(graph_id, subgraph_node_id),
+    "get_flow_overview": lambda graph_id, _resolver, **_: get_flow_overview(
+        graph_id, _resolver=_resolver
+    ),
+    "get_node": lambda graph_id, node_id, _resolver, **_: get_node(
+        graph_id, node_id, _resolver=_resolver
+    ),
+    "get_subflow": lambda graph_id, subgraph_node_id, _resolver, **_: get_subflow(
+        graph_id, subgraph_node_id, _resolver=_resolver
+    ),
     "get_edges_from": lambda graph_id, node_id, **_: get_edges_from(graph_id, node_id),
     "get_edges_to": lambda graph_id, node_id, **_: get_edges_to(graph_id, node_id),
     "list_node_types": lambda graph_id, **_: list_node_types(graph_id),

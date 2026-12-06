@@ -14,6 +14,7 @@ from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.nodes.inline_surface_helpers import (
     assign_node_surface_list,
     create_inline_surface,
+    surface_reference_ids,
 )
 from tables.models import TaskNode
 
@@ -65,6 +66,12 @@ class TaskNodeStrategy(EntityImportExportStrategy):
 
         data["agent_definition"] = id_mapper.get_or_none(
             EntityType.AGENT_DEFINITION, old_agent_definition_id
+        )
+        id_mapper._note_references(
+            {
+                EntityType.AGENT_DEFINITION: [data["agent_definition"]],
+                **surface_reference_ids(inline_surface_data, id_mapper, kwargs.get("org_id")),
+            },
         )
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})

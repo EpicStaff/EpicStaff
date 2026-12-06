@@ -35,7 +35,6 @@ from tables.models.graph_models import (
     AgentNode,
     Edge,
     Graph,
-    GraphStorageFile,
     StartNode,
     StorageFile,
     SubGraphNode,
@@ -57,6 +56,7 @@ from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
+from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 from src.shared.models import (
     AgentRequest,
     AgentSpec,
@@ -731,7 +731,6 @@ class TestS3Pool:
     def test_allow_view_flag_included_with_flags_metadata(
         self, graph, task_node, surface_a, storage_file
     ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
@@ -749,12 +748,8 @@ class TestS3Pool:
         assert s3_file.metadata["flags"]["can_list"] == "unset"
 
     @pytest.mark.django_db
-    def test_all_unset_or_deny_only_excluded(
-        self, graph, task_node, surface_a, storage_file
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_edit="deny"
-        )
+    def test_all_unset_row_excluded(self, graph, task_node, surface_a, storage_file):
+        SurfaceStorageItem.objects.create(surface=surface_a, storage_file=storage_file)
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -762,6 +757,31 @@ class TestS3Pool:
 
         task_data = graph_data.task_node_list[0]
         assert task_data.s3_files == []
+
+    @pytest.mark.django_db
+    def test_a_deny_inside_an_allowed_folder_reaches_the_agent(
+        self, graph, task_node, surface_a, org
+    ):
+        """The agent is told about a deny-only row, so its manifest can mark the denied
+        folder inside an allowed one as refused, as its credentials enforce."""
+        reports, final = (
+            StorageFile.objects.create(org=org, name=path, path=path, item_type="folder")
+            for path in ("reports/", "reports/final/")
+        )
+        SurfaceStorageItem.objects.create(surface=surface_a, storage_file=reports, can_edit="allow")
+        task_node.surface_list.set([surface_a])
+        inline_surface = InlineSurface.objects.create(task_node=task_node)
+        InlineSurfaceStorageItem.objects.create(
+            inline_surface=inline_surface, storage_file=final, can_edit="deny"
+        )
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        task_data = graph_data.task_node_list[0]
+        assert {
+            s3_file.path: s3_file.metadata["flags"]["can_edit"] for s3_file in task_data.s3_files
+        } == {"reports/": "allow", "reports/final/": "deny"}
 
 
 class TestCollectionPool:
@@ -1068,32 +1088,13 @@ class TestPoolsContractCrossCheck:
 
 
 class TestStorageToolAllowedPathsScopedToSurface:
-    """storage_allowed_paths baked into a use_storage python tool must come from
-    the node's SURFACE storage items, not from every GraphStorageFile attached
-    to the graph."""
-
-    @pytest.mark.django_db
-    def test_graph_file_not_granted_by_surface_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert storage_file.path not in tool.data.python_code.storage_allowed_paths
+    """storage_allowed_paths baked into a use_storage python tool come from the node's
+    SURFACE storage items, and only those."""
 
     @pytest.mark.django_db
     def test_surface_granted_file_is_included(
         self, graph, task_node, surface_a, storage_file, storage_py_tool
     ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
@@ -1108,6 +1109,30 @@ class TestStorageToolAllowedPathsScopedToSurface:
         task_data = graph_data.task_node_list[0]
         tool = task_data.tools[0]
         assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+
+    @pytest.mark.django_db
+    def test_a_file_of_another_organization_never_reaches_the_node(
+        self, graph, task_node, surface_a, storage_file, storage_py_tool, beta
+    ):
+        foreign_file = StorageFile.objects.create(
+            org=beta, name="foreign-file", path="task-node-payload/foreign.txt"
+        )
+        for file in (storage_file, foreign_file):
+            SurfaceStorageItem.objects.create(surface=surface_a, storage_file=file, can_view="allow")
+        SurfacePythonTool.objects.create(
+            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+        )
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        task_data = graph_data.task_node_list[0]
+        assert task_data.tools[0].data.python_code.storage_allowed_paths == [
+            storage_file.path,
+            session_folder(graph),
+        ]
+        assert [s3_file.id for s3_file in task_data.s3_files] == [storage_file.pk]
 
     @pytest.mark.django_db
     def test_no_surface_storage_items_with_session_yields_session_fallback(
@@ -1165,184 +1190,3 @@ class TestStorageToolAllowedPathsScopedToSurface:
         task_data = graph_data.task_node_list[0]
         tool = task_data.tools[0]
         assert tool.data.python_code.storage_allowed_paths is None
-
-
-class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
-    """A surface may grant a StorageFile the flow never attached. The flow's
-    GraphStorageFile rows are a ceiling on top of the surface: effective set =
-    surface grants ∩ files attached to the graph."""
-
-    @pytest.mark.django_db
-    def test_surface_granted_file_not_attached_to_graph_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []
-        tool = task_data.tools[0]
-        assert storage_file.path not in (
-            tool.data.python_code.storage_allowed_paths or []
-        )
-
-    @pytest.mark.django_db
-    def test_surface_granted_file_attached_to_graph_is_included(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert [f.id for f in task_data.s3_files] == [storage_file.pk]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
-
-    @pytest.mark.django_db
-    def test_graph_id_none_skips_ceiling_surface_stays_authoritative(
-        self, task_node, surface_a, storage_file
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-
-        service = TaskNodePayloadService(ConverterService())
-        task_data = service.build_task_node_data(
-            task_node, node_name="task-node-payload", graph_id=None, session_id=None
-        )
-
-        assert [f.id for f in task_data.s3_files] == [storage_file.pk]
-
-
-class TestStorageCeilingIsPathPrefixAware:
-    """The flow ceiling must match on path, not exact StorageFile pk: a folder
-    attached to the flow covers surface-granted files nested inside it, and
-    vice versa is rejected (a surface grant broader than the flow attachment
-    does not pass the ceiling)."""
-
-    @pytest.fixture
-    def docs_folder(self, org):
-        return StorageFile.objects.create(
-            org=org, name="docs", path="docs/", item_type="folder"
-        )
-
-    @pytest.fixture
-    def docs_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="a.pdf", path="docs/a.pdf", item_type="file"
-        )
-
-    @pytest.fixture
-    def other_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="b.pdf", path="other/b.pdf", item_type="file"
-        )
-
-    @pytest.fixture
-    def near_miss_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="c.pdf", path="docsx/c.pdf", item_type="file"
-        )
-
-    @pytest.mark.django_db
-    def test_file_nested_in_attached_folder_is_included(
-        self, graph, task_node, surface_a, docs_folder, docs_file, storage_py_tool
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert [f.id for f in task_data.s3_files] == [docs_file.pk]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [docs_file.path, session_folder(graph)]
-
-    @pytest.mark.django_db
-    def test_attached_folder_granted_directly_is_included(
-        self, graph, task_node, surface_a, docs_folder
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_folder, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert [f.id for f in task_data.s3_files] == [docs_folder.pk]
-
-    @pytest.mark.django_db
-    def test_file_outside_attached_folder_is_excluded(
-        self, graph, task_node, surface_a, docs_folder, other_file
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=other_file, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []
-
-    @pytest.mark.django_db
-    def test_folder_grant_broader_than_attached_file_is_excluded(
-        self, graph, task_node, surface_a, docs_file, docs_folder
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_file)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_folder, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []
-
-    @pytest.mark.django_db
-    def test_near_miss_prefix_without_slash_boundary_is_excluded(
-        self, graph, task_node, surface_a, docs_folder, near_miss_file
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=near_miss_file, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []

@@ -47,6 +47,8 @@ describe('CollectionDropTargetDirective', () => {
     let fixture: ComponentFixture<HostComponent>;
     let storageDrag: StorageDragService;
     let granted: Set<string>;
+    /** The loaded collections by id: `entity_actions_allowed` is the user's actions on each. */
+    let loadedCollections: Map<number, { entity_actions_allowed?: ActionCode[] }>;
     let pendingImport: Subject<ImportFromStorageResponse>;
     let documentsApi: { importFromStorage: ReturnType<typeof vi.fn> };
 
@@ -68,10 +70,10 @@ describe('CollectionDropTargetDirective', () => {
 
     beforeEach(() => {
         granted = new Set([
-            `${ResourceCode.KnowledgeSources}:${ActionCode.Create}`,
-            `${ResourceCode.KnowledgeSources}:${ActionCode.Read}`,
+            `${ResourceCode.KnowledgeSources}:${ActionCode.Update}`,
             `${ResourceCode.Files}:${ActionCode.Read}`,
         ]);
+        loadedCollections = new Map();
         pendingImport = new Subject();
         documentsApi = { importFromStorage: vi.fn(() => pendingImport) };
 
@@ -84,7 +86,10 @@ describe('CollectionDropTargetDirective', () => {
                         can: (resource: ResourceCode, action: ActionCode) => granted.has(`${resource}:${action}`),
                     },
                 },
-                { provide: CollectionsStorageService, useValue: {} },
+                {
+                    provide: CollectionsStorageService,
+                    useValue: { findCollection: (id: number) => loadedCollections.get(id) },
+                },
                 { provide: CollectionsApiService, useValue: {} },
                 { provide: DocumentsApiService, useValue: documentsApi },
                 { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
@@ -127,16 +132,32 @@ describe('CollectionDropTargetDirective', () => {
         expect(documentsApi.importFromStorage).not.toHaveBeenCalled();
     });
 
-    it.each([
-        [ResourceCode.KnowledgeSources, ActionCode.Create],
-        [ResourceCode.KnowledgeSources, ActionCode.Read],
-        [ResourceCode.Files, ActionCode.Read],
-    ])('imports nothing without %s %s', (resource, action) => {
-        granted.delete(`${resource}:${action}`);
+    it('imports nothing without Files:Read', () => {
+        granted.delete(`${ResourceCode.Files}:${ActionCode.Read}`);
         startDrag();
 
         dispatch('drop');
 
         expect(documentsApi.importFromStorage).not.toHaveBeenCalled();
+    });
+
+    // Importing into a collection edits it: the collection's own actions decide, the role only for one not loaded.
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        [
+            'imports into a collection that allows Edit, whatever the role says',
+            [ActionCode.Read, ActionCode.Update],
+            false,
+            true,
+        ],
+        ['imports nothing into a collection that allows only View', [ActionCode.Read], true, false],
+        ['follows the role for a collection not loaded', undefined, false, false],
+    ])('%s', (_case, collectionActions, roleCanEdit, imported) => {
+        if (collectionActions) loadedCollections.set(3, { entity_actions_allowed: collectionActions });
+        if (!roleCanEdit) granted.delete(`${ResourceCode.KnowledgeSources}:${ActionCode.Update}`);
+        startDrag();
+
+        dispatch('drop');
+
+        expect(documentsApi.importFromStorage.mock.calls.length > 0).toBe(imported);
     });
 });

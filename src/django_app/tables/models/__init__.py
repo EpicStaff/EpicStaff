@@ -67,7 +67,6 @@ from .graph_models import (
     GraphOrganization,
     GraphOrganizationUser,
     GraphSessionMessage,
-    GraphStorageFile,
     GraphVersion,
     KeyValueNode,
     KnowledgeNode,
@@ -98,6 +97,7 @@ from .llm_models import (
     SystemOneConfig,
 )
 from .mcp_models import McpTool
+from .node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from .python_models import (
     PythonCode,
     PythonCodeResult,
@@ -201,7 +201,6 @@ __all__ = [
     "GraphOrganization",
     "GraphOrganizationUser",
     "GraphSessionMessage",
-    "GraphStorageFile",
     "GraphTag",
     "GraphVersion",
     "KeyValueNode",
@@ -214,6 +213,8 @@ __all__ = [
     "MessageType",
     "MetadataMixin",
     "NextVal",
+    "NodeStorageAccessItem",
+    "NodeStorageAccessList",
     "OpenAIRealtimeConfig",
     "Process",
     "PythonCode",

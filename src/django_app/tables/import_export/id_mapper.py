@@ -1,5 +1,20 @@
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
+from types import MappingProxyType
+
+from django.db import transaction
+from django.db.models import Model, QuerySet
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
+
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.surface_rows import _surfaces_refused_anew
+from tables.services.secrets.secret_use_service import SecretActor
 
 
 @dataclass
@@ -17,6 +32,161 @@ class EntityMapping:
 class IDMapper:
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
+        # What the importer may do on the organization's items; None for a trusted
+        # internal import, which may map the file onto any item of the organization.
+        self._entity_permissions: EntityPermissionResolver | None = None
+        # Items the flow being written references already, by kind code.
+        self._already_referenced: Mapping[str, frozenset] = MappingProxyType({})
+        # The importer as a writer of secret references, by (user, org id); see `_secret_actor_of`.
+        self._secret_actors: dict[tuple[object, int | None], SecretActor | None] = {}
+        # Ids the written rows will reference, by entity type; see `_note_references`.
+        self._noted_references: dict[str, set[int]] = defaultdict(set)
+        # True inside `_writing`, the only place an importer's rows may be written.
+        self._is_writing = False
+        # Existing surfaces judged by `_holds_file_access_of` so far, and those refused.
+        self._judged_surface_ids: set[int] = set()
+        self._refused_surface_ids: set[int] = set()
+
+    @classmethod
+    def _for_importer(
+        cls,
+        entity_permissions: EntityPermissionResolver | None,
+        *,
+        already_referenced: Mapping[str, Iterable[int]] = MappingProxyType({}),
+    ) -> "IDMapper":
+        """Return a mapper that maps the file only onto existing items the importer may view.
+
+        An item the importer cannot view is never reused or relinked: the file's entry
+        lands as it would if the item did not exist, so an import tells nothing about it.
+        An item the written flow references already is the exception (a version
+        restore): keeping a reference needs nothing, as everywhere else.
+
+        Args:
+            already_referenced: Ids the flow being written references now, by kind code.
+        """
+        id_mapper = cls()
+        id_mapper._entity_permissions = entity_permissions
+        id_mapper._already_referenced = MappingProxyType(
+            {kind_code: frozenset(ids) for kind_code, ids in already_referenced.items()}
+        )
+        return id_mapper
+
+    def _may_reuse(self, item: Model) -> bool:
+        """Whether the file may be mapped onto this existing row.
+
+        No query for a row read through `_reusable`, which carries its mask.
+        """
+        kind = kind_for_model(type(item))
+        if self._entity_permissions is None or kind is None:
+            return True
+        if item.pk in self._already_referenced.get(kind.code, ()):
+            return True
+        return self._entity_permissions.can(kind, item, Permission.READ)
+
+    def _holds_file_access_of(self, surfaces: Iterable[Model]) -> bool:
+        """Whether the importer may attach these existing surfaces anew: they give no file action it lacks.
+
+        Mapping the file onto an existing surface attaches it to what the file creates,
+        which counts as adding every row it has (spec 8.2); the rows are never exported,
+        so the importer must hold them all. A trusted internal import holds everything.
+        Each surface is judged once per import, in one query for the ones not judged yet.
+        """
+        if self._entity_permissions is None:
+            return True
+        surface_ids = {surface.pk for surface in surfaces}
+        unjudged = surface_ids - self._judged_surface_ids
+        if unjudged:
+            self._refused_surface_ids |= _surfaces_refused_anew(
+                MachineFileAccessCeiling(self._entity_permissions), unjudged
+            )
+            self._judged_surface_ids |= unjudged
+        return not surface_ids & self._refused_surface_ids
+
+    def _reusable(self, queryset: QuerySet) -> QuerySet:
+        """Narrow existing rows to those the file may be mapped onto, in the same query."""
+        kind = kind_for_model(queryset.model)
+        if self._entity_permissions is None or kind is None:
+            return queryset
+        held = self._already_referenced.get(kind.code, frozenset())
+        return self._entity_permissions.with_actions(kind, queryset).filter(
+            self._entity_permissions._viewable_or_among(held)
+        )
+
+    @contextmanager
+    def _writing(self) -> Iterator["IDMapper"]:
+        """Open the transaction an importer writes in; its references are checked before it commits.
+
+        Every import and version restore writes inside this block. On a clean exit the
+        references noted inside it are checked all at once (`_assert_may_reference_noted`)
+        while the transaction is still open, so a refusal rolls everything back. A
+        mapper of an importer refuses to note a reference outside the block
+        (`_note_references`), so no write can skip the check.
+
+        Raises:
+            EntityPermissionDeniedError: Some noted reference is refused.
+        """
+        with transaction.atomic():
+            was_writing, self._is_writing = self._is_writing, True
+            try:
+                yield self
+                self._assert_may_reference_noted()
+            finally:
+                self._is_writing = was_writing
+
+    def _note_references(self, targets: Mapping[str, Iterable[int | None]]) -> None:
+        """Remember the existing items a written row will reference, by entity type.
+
+        Checked all at once when `_writing` ends. A trusted internal import notes nothing.
+
+        Raises:
+            RuntimeError: The mapper is an importer's and no `_writing` block is open, so
+                the references would never be checked.
+        """
+        if self._entity_permissions is None:
+            return
+        if not self._is_writing:
+            raise RuntimeError(
+                "An importer's rows are written inside IDMapper._writing(), which checks "
+                "the references they hold before the transaction commits."
+            )
+        for entity_type, entity_ids in targets.items():
+            self._noted_references[entity_type].update(entity_ids)
+
+    def _assert_may_reference_noted(self) -> None:
+        """Refuse the write when a row references an existing item the importer may not reference.
+
+        One check for every row written so far, one query per kind. An item this import
+        created is the importer's own and needs nothing. One it reused or relinked is
+        one the importer may view (`_may_reuse`), so what is refused here is an item in
+        view lacking the kind's reference action, such as a subflow the importer cannot
+        run. Asks nothing again of the references it has checked.
+
+        Raises:
+            EntityPermissionDeniedError: Names every refused item; the caller's
+                transaction rolls back, so nothing of the file is stored.
+        """
+        noted, self._noted_references = self._noted_references, defaultdict(set)
+        if self._entity_permissions is None or not noted:
+            return
+        EntityReferenceGuard(self._entity_permissions).assert_may_reference(
+            {
+                _ENTITY_PERMISSION_KINDS[entity_type]: entity_ids
+                - set(self.get_created_ids(entity_type))
+                for entity_type, entity_ids in noted.items()
+            },
+            already_referenced=self._already_referenced,
+        )
+
+    def _secret_actor_of(self, user, org_id: int | None) -> "SecretActor | None":
+        """Return the importer as the actor whose secret references are checked; None without a user.
+
+        Built once per import, so the organization's secrets are read once for all the
+        rows the file creates, not once per row.
+        """
+        key = (user, org_id)
+        if key not in self._secret_actors:
+            self._secret_actors[key] = SecretActor.for_user(user, org_id)
+        return self._secret_actors[key]
 
     def map(
         self,

@@ -722,12 +722,33 @@ async def test_every_save_rechecks_the_stored_flow(client, people, django):
     assert fixed.json()["is_active"] is False  # a save never resumes; resume does
 
 
-async def test_saving_a_binding_whose_flow_was_deleted_marks_it_broken_and_pauses(client, people, django):
+@pytest.mark.parametrize("flow_unreadable", ["deleted", "hidden_from_the_caller"])
+async def test_saving_a_binding_whose_flow_the_caller_cannot_read_is_refused_and_stores_nothing(client, people, django, flow_unreadable):
+    # Django answers 404 for both, so neither is stored: one caller's "missing to me" is not the org's fact.
     binding = await _active_binding(client)
-    django.graphs.pop(5)
+    if flow_unreadable == "deleted":
+        django.graphs.pop(5)
+    else:
+        django.hidden_graphs["admin"] = {5}
+    refused = await client.patch(f"{BASE}/bindings/{binding['id']}", json={"name": "Renamed"}, headers=h("admin"))
+    assert (refused.status_code, refused.json()["code"]) == (400, "unknown_flow")
+    django.graphs[5], django.hidden_graphs = CHAT_FLOW, {}
+    stored = (await client.get(f"{BASE}/bindings/{binding['id']}", headers=h("admin"))).json()
+    assert (stored["name"], stored["is_active"], stored["broken_reason"], stored["contract_errors"]) == ("Support", True, None, [])
+
+
+async def test_an_operator_whose_role_shows_the_flow_saves_while_another_role_hides_it(client, people, django):
+    binding = await _active_binding(client)
+    django.users["hidden"] = {"active": True, "user_id": 6, "email": "f@x", "scopes": [], "org_ids": [1], "is_superadmin": False}
+    django.permissions[("hidden", 1)] = {"chats": ALL, "flows": ["read"]}
+    django.hidden_graphs["hidden"] = {5}
+    refused = await client.patch(f"{BASE}/bindings/{binding['id']}", json={"name": "Hidden"}, headers=h("hidden"))
+    assert (refused.status_code, refused.json()["code"]) == (400, "unknown_flow")
+    stored = (await client.get(f"{BASE}/bindings/{binding['id']}", headers=h("admin"))).json()
+    assert (stored["name"], stored["is_active"], stored["broken_reason"]) == ("Support", True, None)
     saved = await client.patch(f"{BASE}/bindings/{binding['id']}", json={"name": "Renamed"}, headers=h("admin"))
-    assert saved.status_code == 200 and saved.json()["name"] == "Renamed"
-    assert saved.json()["broken_reason"] == "The flow does not exist in this organization." and saved.json()["is_active"] is False
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["name"], saved.json()["is_active"], saved.json()["broken_reason"]) == ("Renamed", True, None)
 
 
 async def test_moving_a_binding_to_a_missing_flow_is_refused_and_stores_nothing(client, people):
@@ -797,14 +818,19 @@ async def test_resume_with_a_failing_flow_stores_fresh_errors_and_stays_paused(c
     assert stored["is_active"] is False and stored["contract_errors"] == refused.json()["contract_errors"]
 
 
-async def test_resume_with_a_deleted_flow_stores_the_broken_reason_and_stays_paused(client, people, django):
+@pytest.mark.parametrize("flow_unreadable", ["deleted", "hidden_from_the_caller"])
+async def test_resume_with_a_flow_the_caller_cannot_read_is_refused_and_stores_nothing(client, people, django, flow_unreadable):
     binding = await _active_binding(client)
     await client.post(f"{BASE}/bindings/{binding['id']}/pause", headers=h("admin"))
-    django.graphs.pop(5)
+    if flow_unreadable == "deleted":
+        django.graphs.pop(5)
+    else:
+        django.hidden_graphs["admin"] = {5}
     refused = await client.post(f"{BASE}/bindings/{binding['id']}/resume", headers=h("admin"))
     assert (refused.status_code, refused.json()["code"]) == (400, "unknown_flow")
+    django.graphs[5], django.hidden_graphs = CHAT_FLOW, {}
     stored = (await client.get(f"{BASE}/bindings/{binding['id']}", headers=h("admin"))).json()
-    assert stored["is_active"] is False and stored["broken_reason"] == "The flow does not exist in this organization."
+    assert (stored["is_active"], stored["broken_reason"]) == (False, None)
 
 
 async def test_pause_and_resume_are_org_scoped_and_need_update(client, people, django):

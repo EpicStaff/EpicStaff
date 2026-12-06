@@ -13,6 +13,7 @@ import {
 import { SecretsApiService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
@@ -150,6 +151,8 @@ function render(data: ModelConfigDialogData, secrets: Secret[] = []): Rendered {
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            // Secrets are offered only with Use on them; these secrets carry no own actions, so the role decides.
+            { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as ConfigService },
             { provide: DIALOG_DATA, useValue: data },
             {

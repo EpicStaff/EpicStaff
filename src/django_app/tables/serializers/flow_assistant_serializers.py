@@ -1,7 +1,12 @@
 from ai_models.models import LLMConfig
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
-from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
+from tables.models.flow_assistant_models import (
+    FlowAssistant,
+    FlowAssistantConversation,
+    FlowAssistantMessage,
+)
 
 
 class FlowAssistantSerializer(serializers.ModelSerializer):
@@ -25,7 +30,9 @@ class FlowAssistantSerializer(serializers.ModelSerializer):
     def get_system_prompt_preview(self, instance: FlowAssistant) -> str:
         from tables.services.flow_assistant import FlowAssistantService
 
-        return FlowAssistantService().build_system_prompt(instance)
+        return FlowAssistantService().build_system_prompt(
+            instance, EntityPermissionResolver.for_request(self.context["request"])
+        )
 
 
 class FlowAssistantConversationSerializer(serializers.ModelSerializer):
@@ -58,10 +65,13 @@ class FlowAssistantConversationSerializer(serializers.ModelSerializer):
 
         Builds dicts matching the legacy shape so the frontend wire format is
         unchanged. Only includes keys that are truthy — matches the original
-        JSONField behaviour where absent keys simply weren't stored.
+        JSONField behaviour where absent keys simply weren't stored. The system prompt
+        row is left out: it may describe items its owner can no longer view.
         """
         result = []
         for row in instance.message_rows.all():
+            if row.role == FlowAssistantMessage.ROLE_SYSTEM:
+                continue
             msg: dict = {"role": row.role, "content": row.content}
             if row.role == "assistant":
                 if row.tool_calls is not None:

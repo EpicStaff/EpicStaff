@@ -58,7 +58,8 @@
                             [activeColor]="activeColor"
                             [value]="selectedSecretIds()"
                             [readonly]="!canEditSecrets()"
-                            [names]="secretNames()"
+                            [names]="visibleSecretNames()"
+                            [hiddenNames]="hiddenSecretNames()"
                             [tooltipText]="secretsTooltip()"
                             [diffField]="'python_code.secret_names'"
                             (valueChange)="onSecretsChange($event)"
@@ -111,12 +112,14 @@
                     </app-diff-field-mark>
 
                     <app-diff-field-mark
-                        [diffField]="'storage_grants'"
+                        [diffField]="'storage_access_list'"
                         [diffGroup]="true"
                     >
-                        <app-storage-grants-field
-                            formControlName="storage_grants"
-                            [readonly]="isEditingBlocked()"
+                        <app-node-file-access-field
+                            formControlName="storage_access_list"
+                            [readonly]="isReadOnly()"
+                            [lockedReason]="fileAccessLockedReason()"
+                            [refusal]="fileAccessRefusal()"
                         />
                     </app-diff-field-mark>
                 </div>
@@ -139,9 +142,6 @@
                     class="code-editor-wrapper"
                 >
                     <div class="code-editor-column">
-                        @if (storageGrantLock(); as lock) {
-                            <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                        }
                         @if (codeDiff(); as code) {
                             <app-code-diff-view
                                 class="code-editor-section"

@@ -38,6 +38,19 @@ const renamedFlow: AuditUserAction = {
     route: null,
 };
 
+const changedRole: AuditUserAction = {
+    ...renamedFlow,
+    id: 'action-7',
+    number: 47,
+    actor_api_key_name: null,
+    action: 'updated',
+    target_type: 'role',
+    target_id: '5',
+    target_name: 'Support',
+    previous_name: null,
+    details: ['Flows: View → Edit', 'Flow "Payroll" <b>: no actions'],
+};
+
 function setup(canExport = true) {
     TestBed.configureTestingModule({
         providers: [
@@ -51,6 +64,8 @@ function setup(canExport = true) {
                 useValue: {
                     can: (resource: ResourceCode, action: ActionCode) =>
                         canExport || !(resource === ResourceCode.UserAudit && action === ActionCode.Export),
+                    // what the link to a role checks
+                    canInAnyOrg: () => true,
                 },
             },
         ],
@@ -258,5 +273,38 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         expect(downloads).toHaveLength(1);
         expect(downloads[0]).toMatch(/^audit_user_actions_export_\d+\.json$/);
+    });
+
+    describe('details of an action', () => {
+        function detailsToggles(root: HTMLElement): HTMLButtonElement[] {
+            return Array.from(root.querySelectorAll<HTMLButtonElement>('tbody button[aria-expanded]'));
+        }
+
+        it('lists the lines of an action as plain text once its toggle is pressed', async () => {
+            const { fixture, http, root } = setup();
+            flushSearch(http, [changedRole]);
+            await render(fixture);
+            const [toggle] = detailsToggles(root);
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(toggle.hasAttribute('aria-controls')).toBe(false);
+            expect(root.querySelectorAll('.audit-details li')).toHaveLength(0);
+
+            toggle.click();
+            await render(fixture);
+
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            const details = root.querySelector(`[id="${toggle.getAttribute('aria-controls')}"]`)!;
+            expect(Array.from(details.querySelectorAll('li')).map((line) => line.textContent?.trim())).toEqual([
+                'Flows: View → Edit',
+                'Flow "Payroll" <b>: no actions',
+            ]);
+            expect(details.querySelector('b')).toBeNull();
+
+            toggle.click();
+            await render(fixture);
+
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(root.querySelectorAll('.audit-details li')).toHaveLength(0);
+        });
     });
 });

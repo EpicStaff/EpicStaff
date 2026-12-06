@@ -6,6 +6,7 @@ import { GetLlmConfigRequest, SystemOneConfig } from '@shared/models';
 import { LlmConfigStorageService, SecretsApiService } from '@shared/services';
 import { of } from 'rxjs';
 
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { SystemOneConfigFormComponent } from './system-one-config-form.component';
 
@@ -61,6 +62,8 @@ function render(
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            // Secrets are offered only with Use on them; these secrets carry no own actions, so the role decides.
+            { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             {
                 provide: SecretsApiService,

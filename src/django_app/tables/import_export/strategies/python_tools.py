@@ -149,7 +149,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             python_code["code"], python_code["venv_id"], python_code["entrypoint"]
         )
         candidates = filter_by_name_or_renamed_copy(
-            PythonCodeTool.objects.filter(**filters, **null_filters)
+            id_mapper._reusable(PythonCodeTool.objects.filter(**filters, **null_filters))
             .filter(
                 description_q,
                 self.get_org_scope_q(org_id),

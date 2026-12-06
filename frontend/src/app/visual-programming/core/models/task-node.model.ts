@@ -63,6 +63,7 @@ export interface TaskNode extends AuthorshipFields, NodeIdentityDto, NumberedNod
     surface_list: number[];
     /** Task-local nested surface, or `null` when absent. */
     inline_surface: InlineSurface | null;
+    reference_names?: { agent_definition: string | null };
 }
 
 export interface CreateTaskNodeRequest {

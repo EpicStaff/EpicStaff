@@ -14,6 +14,9 @@
                 <app-svg-icon
                     [icon]="selectedItem()!.icon!"
                     [size]="'18px'"
+                    [attr.role]="selectedLockReason() ? 'img' : null"
+                    [attr.aria-label]="selectedLockReason()"
+                    [matTooltip]="selectedLockReason() ?? ''"
                 ></app-svg-icon>
             }
             @if (selectedItem()?.dotColor; as dotColor) {
@@ -21,6 +24,12 @@
                     class="selector__dot"
                     [style.background-color]="dotColor"
                 ></span>
+            }
+            @if (shownHiddenValue(); as hidden) {
+                <app-hidden-item-lock
+                    class="selector__hidden-lock"
+                    [kind]="hidden.kind"
+                />
             }
             {{ readonlyDisplayText() }}
         </span>
@@ -38,7 +47,9 @@
                 [ngClass]="'selector__btn--' + mod()"
                 [class.selector__btn--invalid]="invalid()"
                 [class.selector__btn--open]="open()"
-                [class.selector__btn--placeholder]="!selectedItem() && !(allowCustomValue() && selectedValue())"
+                [class.selector__btn--placeholder]="
+                    !selectedItem() && !shownHiddenValue() && !(allowCustomValue() && selectedValue())
+                "
                 [class.selector__btn--transparent]="transparent()"
                 [class.selector__btn--toolbar]="appearance() === 'toolbar'"
                 [class.selector__btn--icon-only]="showsOnlyIcon()"
@@ -56,6 +67,9 @@
                         <app-svg-icon
                             [icon]="selectedItem()!.icon!"
                             [size]="'18px'"
+                            [attr.role]="selectedLockReason() ? 'img' : null"
+                            [attr.aria-label]="selectedLockReason()"
+                            [matTooltip]="selectedLockReason() ?? ''"
                         ></app-svg-icon>
                     }
                     @if (selectedItem()?.dotColor; as dotColor) {
@@ -63,6 +77,12 @@
                             class="selector__dot"
                             [style.background-color]="dotColor"
                         ></span>
+                    }
+                    @if (shownHiddenValue(); as hidden) {
+                        <app-hidden-item-lock
+                            class="selector__hidden-lock"
+                            [kind]="hidden.kind"
+                        />
                     }
                     @if (showsOnlyIcon()) {
                         <app-svg-icon

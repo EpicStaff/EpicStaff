@@ -31,7 +31,8 @@
                     </app-button>
                     <app-button
                         type="primary"
-                        [disabled]="viewState.selectedCount() === 0"
+                        [disabled]="!selectionAllows(ActionCode.Export)"
+                        [tooltip]="exportDenialReason() ?? undefined"
                         data-selection-safe
                         (click)="confirmExport()"
                     >
@@ -201,7 +202,7 @@
                     >
                         <app-tools-bulk-actions-menu
                             [actions]="bulkActions()"
-                            [showManageLabels]="hasSelection() && canUpdateTools"
+                            [showManageLabels]="hasSelection() && canUpdateSelectedTools()"
                             [commonLabelIds]="commonSelectedLabelIds()"
                             [partialLabelIds]="partialSelectedLabelIds()"
                             (actionSelected)="onBulkAction($event)"

@@ -25,7 +25,9 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     EditButtonComponent,
+    EntityAccessDialogService,
     FetchErrorStateComponent,
+    IconButtonComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
@@ -36,12 +38,14 @@ import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import {
+    canOnEntity,
     escapeHtml,
     extractHttpErrorMessage,
     getRelativeTime,
     movedToRecycleBinMessage,
     pluralize,
     recycleBinNotice,
+    selectionDenialReason,
 } from '@shared/utils';
 import { catchError, finalize, forkJoin, map, Observable, of } from 'rxjs';
 
@@ -86,6 +90,7 @@ const KEPT_LINKS_NOTE =
         AppSvgIconComponent,
         DeleteButtonComponent,
         EditButtonComponent,
+        IconButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
         MatTooltip,
@@ -105,6 +110,7 @@ export class SecretsSectionComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly permissionsService = inject(PermissionsService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
+    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly usedByFilterSelect = viewChild.required<SelectComponent>('usedByFilterSelect');
     private readonly addSecretButton = viewChild('addSecretButton', { read: ButtonComponent });
     private readonly injector = inject(Injector);
@@ -112,17 +118,51 @@ export class SecretsSectionComponent implements OnInit {
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
     public readonly canReadSecrets = computed(() => this.permissionsService.can(ResourceCode.Secrets, ActionCode.Read));
-    public readonly canDeleteSecrets = computed(() =>
-        this.permissionsService.can(ResourceCode.Secrets, ActionCode.Delete)
+    /** The secrets the user may delete, by id: each secret's own actions decide. */
+    private readonly deletableSecretIds = computed(
+        () =>
+            new Set(
+                this.secretsStorageService
+                    .secrets()
+                    .filter((secret) =>
+                        canOnEntity(secret, ActionCode.Delete, this.permissionsService, ResourceCode.Secrets)
+                    )
+                    .map((secret) => secret.id)
+            )
     );
-    protected readonly canChangeSecretValues = computed(() =>
-        this.permissionsService.can(ResourceCode.Secrets, ActionCode.Update)
+    public readonly canDeleteSecrets = computed(() => this.deletableSecretIds().size > 0);
+    /** The secrets whose value the user may change, by id: each secret's own actions decide. */
+    private readonly valueChangeableSecretIds = computed(
+        () =>
+            new Set(
+                this.secretsStorageService
+                    .secrets()
+                    .filter((secret) =>
+                        canOnEntity(secret, ActionCode.Update, this.permissionsService, ResourceCode.Secrets)
+                    )
+                    .map((secret) => secret.id)
+            )
     );
+    /** The secrets whose "Who has access" the user may open: View on the secret and Read on roles. */
+    private readonly accessViewableSecretIds = computed(() => {
+        if (!this.permissionsService.can(ResourceCode.Roles, ActionCode.Read)) return new Set<number>();
+        return new Set(
+            this.secretsStorageService
+                .secrets()
+                .filter((secret) => canOnEntity(secret, ActionCode.Read, this.permissionsService, ResourceCode.Secrets))
+                .map((secret) => secret.id)
+        );
+    });
 
     public readonly searchTerm = linkedSignal(() => this.search() ?? '');
     public readonly usedByFilterItems = USED_BY_FILTER_ITEMS;
     public readonly usedByFilter = signal<UsedByFilter>(null);
     public readonly selectedRows = signal<TableRow[]>([]);
+    /** A bulk delete is offered when the user may delete every selected secret; the reason says why not. */
+    protected readonly deleteDenialReason = computed(() =>
+        selectionDenialReason(this.selectedRows(), (row) => this.canDeleteRow(row), 'delete')
+    );
+    protected readonly canDeleteSelection = computed(() => this.deleteDenialReason() === null);
     /** True while a bulk delete's requests are in flight: a second click must not send them again. */
     protected readonly isBulkDeleting = signal(false);
     protected readonly bulkDeleteLabel = computed(() => `Delete selected (${this.selectedRows().length})`);
@@ -176,8 +216,10 @@ export class SecretsSectionComponent implements OnInit {
             headerBadgeCount: this.usedByFilter() !== null ? this.secrets().length : 0,
         },
         { key: 'updated', label: 'UPDATED', width: '128px' },
-        ...(this.canDeleteSecrets() || this.canChangeSecretValues()
-            ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
+        ...(this.canDeleteSecrets() ||
+        this.valueChangeableSecretIds().size > 0 ||
+        this.accessViewableSecretIds().size > 0
+            ? [{ key: 'actions', label: 'ACTIONS', width: 'max-content', align: 'end' as const }]
             : []),
     ]);
 
@@ -208,6 +250,26 @@ export class SecretsSectionComponent implements OnInit {
     public onAddSecret(): void {
         this.dialog.open(AddSecretDialogComponent, {
             width: '480px',
+        });
+    }
+
+    protected canDeleteRow(row: TableRow): boolean {
+        return this.deletableSecretIds().has(row['id'] as number);
+    }
+
+    protected canChangeValueOfRow(row: TableRow): boolean {
+        return this.valueChangeableSecretIds().has(row['id'] as number);
+    }
+
+    protected canViewAccessOfRow(row: TableRow): boolean {
+        return this.accessViewableSecretIds().has(row['id'] as number);
+    }
+
+    protected onWhoHasAccess(row: TableRow): void {
+        this.entityAccessDialog.open({
+            entityKind: 'secret',
+            entityId: row['id'] as number,
+            itemName: row['name'] as string,
         });
     }
 

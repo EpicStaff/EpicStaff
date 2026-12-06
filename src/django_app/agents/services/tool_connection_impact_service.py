@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,
     InlineSurfacePythonTool,
@@ -11,7 +15,9 @@ from agents.validators.surface_validator import required_user_inputs
 
 class ToolConnectionImpactService:
     @staticmethod
-    def find_broken_connections(tool, new_variables: list[dict]) -> list[dict]:
+    def find_broken_connections(
+        tool, new_variables: list[dict], *, _resolver: EntityPermissionResolver
+    ) -> tuple[list[dict], int]:
         """Return the tool's connections that `new_variables` would leave unable to run.
 
         A connection breaks when the new variables make a user_input required that the
@@ -20,39 +26,71 @@ class ToolConnectionImpactService:
 
         Each entry names where the connection is: `surface` for a shared or owned
         surface, `flow` and `node` for a node's own surface, plus the `connection`
-        name the agent sees and the `missing_settings`.
+        name the agent sees and the `missing_settings`. Only places the caller can
+        view are named: a shared surface, a surface of an agent the caller can view, a
+        node of a flow the caller can view. The other broken connections are counted.
+
+        Returns:
+            The named broken connections, and how many more break in places the
+            caller cannot view.
         """
         newly_required = required_user_inputs(new_variables) - required_user_inputs(
             tool.variables or []
         )
         if not newly_required:
-            return []
+            return [], 0
 
         broken = []
-        rows = [
-            *SurfacePythonTool.objects.filter(python_tool=tool, mode=ToolMode.ALLOW)
-            .select_related("surface")
-            .order_by("pk"),
-            *InlineSurfacePythonTool.objects.filter(python_tool=tool, mode=ToolMode.ALLOW)
-            .select_related("inline_surface__task_node__graph")
-            .order_by("pk"),
-            *AgentInlineSurfacePythonTool.objects.filter(python_tool=tool, mode=ToolMode.ALLOW)
-            .select_related("agent_inline_surface__agent_node__graph")
-            .order_by("pk"),
-        ]
-        for row in rows:
+        hidden_count = 0
+        for row in _allowed_connections(tool, _resolver):
             missing = sorted(
                 name for name in newly_required if row.settings.get(name) in (None, "")
             )
-            if missing:
-                broken.append(
-                    {
-                        **_location(row),
-                        "connection": row.name or tool.name,
-                        "missing_settings": missing,
-                    }
-                )
-        return broken
+            if not missing:
+                continue
+            if not row.shown:
+                hidden_count += 1
+                continue
+            broken.append(
+                {**_location(row), "connection": row.name or tool.name, "missing_settings": missing}
+            )
+        return broken, hidden_count
+
+
+def _allowed_connections(tool, resolver: EntityPermissionResolver) -> list:
+    """The tool's allowed connections, each marked `shown` when the caller can view its place.
+
+    Three queries, one per kind of surface; the place is judged inside each.
+    """
+    viewable_agents = resolver.accessible(kind_for("agent"))
+    viewable_flows = resolver.accessible(kind_for("flow"))
+
+    def shown_when(condition) -> ExpressionWrapper:
+        return ExpressionWrapper(condition, output_field=BooleanField())
+
+    def in_viewable_flow(graph_path: str) -> Exists:
+        return Exists(viewable_flows.filter(pk=OuterRef(graph_path)))
+
+    allowed = {"python_tool": tool, "mode": ToolMode.ALLOW}
+    return [
+        *SurfacePythonTool.objects.filter(**allowed)
+        .select_related("surface")
+        .annotate(
+            shown=shown_when(
+                Q(surface__owner_agent__isnull=True)
+                | Exists(viewable_agents.filter(pk=OuterRef("surface__owner_agent")))
+            )
+        )
+        .order_by("pk"),
+        *InlineSurfacePythonTool.objects.filter(**allowed)
+        .select_related("inline_surface__task_node__graph")
+        .annotate(shown=shown_when(in_viewable_flow("inline_surface__task_node__graph")))
+        .order_by("pk"),
+        *AgentInlineSurfacePythonTool.objects.filter(**allowed)
+        .select_related("agent_inline_surface__agent_node__graph")
+        .annotate(shown=shown_when(in_viewable_flow("agent_inline_surface__agent_node__graph")))
+        .order_by("pk"),
+    ]
 
 
 def _location(row) -> dict:

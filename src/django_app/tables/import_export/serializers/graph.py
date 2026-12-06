@@ -1,23 +1,16 @@
 from rest_framework import serializers
 
-from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
 from tables.models import (
-    AudioTranscriptionNode,
     Condition,
     ConditionGroup,
     DecisionTableNode,
     Edge,
     EndNode,
-    FileExtractorNode,
     Graph,
-    PythonCode,
-    PythonNode,
     StartNode,
     SubGraphNode,
     TelegramTriggerNode,
     TelegramTriggerNodeField,
-    WebhookTrigger,
-    WebhookTriggerNode,
 )
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tables.models.graph_models import ScheduleTriggerNode
@@ -36,26 +29,6 @@ class BaseNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSe
 class StartNodeImportSerializer(BaseNodeImportSerializer):
     class Meta(BaseNodeImportSerializer.Meta):
         model = StartNode
-        exclude = ["created_at", "updated_at", "created_by"]
-
-
-class WebhookTriggerNodeImportSerializer(BaseNodeImportSerializer):
-    python_code = PythonCodeImportSerializer(required=False)
-    python_code_id = serializers.PrimaryKeyRelatedField(
-        queryset=PythonCode.objects.all(),
-        source="python_code",
-        write_only=True,
-    )
-    webhook_trigger_id = serializers.PrimaryKeyRelatedField(
-        queryset=WebhookTrigger.objects.all(),
-        source="webhook_trigger",
-        write_only=True,
-        allow_null=True,
-        required=False,
-    )
-
-    class Meta(BaseNodeImportSerializer.Meta):
-        model = WebhookTriggerNode
         exclude = ["created_at", "updated_at", "created_by"]
 
 
@@ -105,34 +78,9 @@ class TelegramTriggerNodeImportSerializer(BaseNodeImportSerializer):
         exclude = ["created_at", "updated_at", "created_by", "telegram_bot_api_key_secret"]
 
 
-class PythonNodeImportSerializer(BaseNodeImportSerializer):
-    python_code = PythonCodeImportSerializer(read_only=True)
-    python_code_id = serializers.PrimaryKeyRelatedField(
-        queryset=PythonCode.objects.all(),
-        source="python_code",
-        write_only=True,
-    )
-
-    class Meta(BaseNodeImportSerializer.Meta):
-        model = PythonNode
-        exclude = ["created_at", "updated_at", "created_by"]
-
-
 class EndNodeImportSerializer(BaseNodeImportSerializer):
     class Meta(BaseNodeImportSerializer.Meta):
         model = EndNode
-        exclude = ["created_at", "updated_at", "created_by"]
-
-
-class FileExtractorNodeImportSerializer(BaseNodeImportSerializer):
-    class Meta(BaseNodeImportSerializer.Meta):
-        model = FileExtractorNode
-        exclude = ["created_at", "updated_at", "created_by"]
-
-
-class AudioTranscriptionNodeImportSerializer(BaseNodeImportSerializer):
-    class Meta(BaseNodeImportSerializer.Meta):
-        model = AudioTranscriptionNode
         exclude = ["created_at", "updated_at", "created_by"]
 
 

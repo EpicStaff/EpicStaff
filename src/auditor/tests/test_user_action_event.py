@@ -39,3 +39,36 @@ def test_record_stored_before_numbering_still_reads():
     }
 
     assert UserActionEvent.model_validate(stored).public_dump()["number"] is None
+
+
+def test_event_serializes_details():
+    event = UserActionEvent(
+        id="evt-2",
+        org_id=7,
+        event_time=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc),
+        actor_user_id=42,
+        actor_email="user@example.com",
+        action=UserAction.UPDATED,
+        target_type="role",
+        details=["Default Actions for flows: + Edit, − Export", 'Flow "Refund bot": + Edit'],
+    )
+
+    assert event.model_dump(mode="json")["details"] == [
+        "Default Actions for flows: + Edit, − Export",
+        'Flow "Refund bot": + Edit',
+    ]
+    assert "details" in UserActionEvent.public_field_names()
+
+
+def test_old_event_without_details_still_parses():
+    stored = {
+        "id": "evt-old",
+        "number": 3,
+        "org_id": 7,
+        "event_time": "2026-10-30T12:00:00Z",
+        "actor_user_id": 42,
+        "actor_email": "user@example.com",
+        "action": "updated",
+    }
+
+    assert UserActionEvent.model_validate(stored).public_dump()["details"] == []

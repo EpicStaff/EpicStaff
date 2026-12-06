@@ -79,6 +79,7 @@
                 tooltipText="The stored secret used to authenticate inbound requests to this trigger."
                 [placeholder]="authSecretPlaceholder()"
                 [items]="authSecretItems()"
+                [hiddenValue]="hiddenAuthSecret()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
                 [readonly]="readonly()"
@@ -87,7 +88,7 @@
                 [selected]="form.get('auth_secret_id')?.value"
                 [readonly]="readonly()"
             />
-            @if (existingAuth()) {
+            @if (existingAuth() && !hiddenAuthSecret()) {
                 <p class="wt-hint">
                     @if (existingSecretMask(); as mask) {
                         Current secret: {{ mask }} (its value is never shown).

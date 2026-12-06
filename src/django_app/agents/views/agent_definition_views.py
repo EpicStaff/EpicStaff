@@ -5,6 +5,7 @@ from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import OrgScopedViewSetMixin
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -15,7 +16,10 @@ from tables.import_export.services.import_service import ImportSettings
 from tables.models import TransferJob
 from tables.serializers.serializers import ImportRequestSerializer
 from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.import_export_service import ViewSetImportExportService
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import (
@@ -24,6 +28,7 @@ from tables.swagger_schemas.tools_schemas import (
 )
 from tables.views.mixins import CopyActionMixin, ExportJobActionMixin, InspectActionMixin
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.role_access_mixin import RoleAccessActionMixin
 
 from agents.models import AgentDefinition
 from agents.serializers.agent_definition_serializers import (
@@ -39,15 +44,18 @@ from agents.services.agent_definition_copy_service import AgentDefinitionCopySer
     export_jobs=extend_schema(request=KnowledgeExportJobCreateSerializer),
 )
 class AgentDefinitionViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
+    entity_permission_kind = "agent"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -57,6 +65,7 @@ class AgentDefinitionViewSet(
         # Copying an agent that owns surfaces also needs surfaces CREATE, checked
         # by AgentDefinitionCopyService inside the copy's transaction.
         "copy": Permission.CREATE,
+        "role_access": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.AGENT
     copy_service_class = AgentDefinitionCopyService
@@ -83,9 +92,21 @@ class AgentDefinitionViewSet(
             return AgentDefinitionReadSerializer
         return AgentDefinitionWriteSerializer
 
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        lock_org_checked_saves(instance.org_id)
+        # The agent's owned surfaces go to the bin with it: a deny of one that a node or
+        # another agent uses frees what it denied there.
+        _assert_surfaces_may_be_binned(
+            _ceiling_for_request(self.request), instance.owned_surfaces.all(), with_agent=instance
+        )
+        super().perform_destroy(instance)
+
     @extend_schema(request=AgentDefinitionWriteSerializer, responses=AgentDefinitionReadSerializer)
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        # Its default surfaces are checked against the rows they give its chat.
+        lock_org_checked_saves(self.get_active_org_id())
         write_serializer = self.get_serializer(data=request.data)
         write_serializer.is_valid(raise_exception=True)
         self.perform_create(write_serializer)

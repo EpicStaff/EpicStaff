@@ -116,9 +116,10 @@
                                 [required]="!isLlm"
                                 [showSearch]="true"
                                 [items]="secretItems()"
+                                [hiddenValue]="hiddenSecret()"
                             />
                             <app-binned-secret-note [selected]="form.controls.api_key_secret_id.value" />
-                            @if (!form.controls.api_key_secret_id.value) {
+                            @if (!form.controls.api_key_secret_id.value && !hiddenSecret()) {
                                 <app-hint-message>
                                     Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                                 </app-hint-message>

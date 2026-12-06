@@ -8,6 +8,7 @@ from django.utils.http import content_disposition_header
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rbac.access.asserts import assert_row_org_permission
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.principals import user_api_key_org_id
 from rbac.authorship import resolve_author
 from rbac.identity.tickets import (
@@ -17,7 +18,7 @@ from rbac.identity.tickets import (
 from rbac.scoping.mixins import OrgScopedResolverMixin
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, NotFound
+from rest_framework.exceptions import MethodNotAllowed, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.exceptions import TransferJobArchiveRemovedError, TransferJobNotReadyError
@@ -34,6 +35,9 @@ from tables.services.transfer_jobs.job_service import TransferJobService
 from user_audit.read_only import reads_only
 
 TICKET_QUERY_PARAM = "ticket"
+
+# The download of an export some of whose items the caller can no longer view.
+_EXPORT_REVOKED = "You can no longer export some of the items in this archive."
 
 
 class TransferJobViewSet(OrgScopedResolverMixin, viewsets.GenericViewSet):
@@ -255,6 +259,14 @@ def _assert_downloadable(job: TransferJob, user, api_key_org_id: int | None) -> 
         definition.permission,
         not_found=NotFound(),
         api_key_org_id=api_key_org_id,
+    )
+    # And on every exported item that still exists: one deleted since does not keep its
+    # export from being downloaded, one the caller can no longer view or export does.
+    # The job is the caller's own, so its items are no secret: a hidden one is refused.
+    definition._assert_may_export(
+        definition.selected_items(user=user, org_id=job.org_id, request=job.request),
+        entity_permissions=EntityPermissionResolver.for_user(user, job.org_id),
+        not_found=PermissionDenied(_EXPORT_REVOKED),
     )
     # Checked after the right, so only a caller still allowed to export learns of it.
     if not job.archive_key:

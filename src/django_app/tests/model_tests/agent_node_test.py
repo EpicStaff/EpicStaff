@@ -24,7 +24,6 @@ from tables.models.graph_models import (
     AgentNode,
     AgentNodeTask,
     Graph,
-    GraphStorageFile,
     StorageFile,
 )
 from tables.models.mcp_models import McpTool
@@ -582,7 +581,7 @@ def test_build_agent_node_data_without_agent_definition_is_none(agent_node):
 
 
 # ---------------------------------------------------------------------------
-# 7b. s3 pool is capped by GraphStorageFile when a graph_id is supplied
+# 7b. s3 pool comes from the surface rows alone: a flow does not cap them
 # ---------------------------------------------------------------------------
 
 
@@ -594,42 +593,12 @@ def org_scoped_agent_node(db, org):
     )
 
 
-@pytest.fixture
-def docs_folder(db, org):
-    return StorageFile.objects.create(
-        org=org, name="docs", path="docs/", item_type="folder"
-    )
-
-
-@pytest.fixture
-def docs_file(db, org):
-    return StorageFile.objects.create(
-        org=org, name="a.pdf", path="docs/a.pdf", item_type="file"
-    )
-
-
-@pytest.mark.parametrize(
-    ("granted", "attached", "pass_graph_id", "expected"),
-    [
-        ("storage_file", None, True, []),
-        ("storage_file", "storage_file", True, ["storage_file"]),
-        # Without a graph there is no ceiling: the surface grant decides alone.
-        ("storage_file", None, False, ["storage_file"]),
-        # A folder attached to the flow covers the files inside it...
-        ("docs_file", "docs_folder", True, ["docs_file"]),
-        # ...but a folder grant does not widen a single attached file.
-        ("docs_folder", "docs_file", True, []),
-    ],
-    ids=["not-attached", "attached", "no-graph-no-ceiling", "file-inside-attached-folder", "folder-grant-over-attached-file"],
-)
+@pytest.mark.parametrize("pass_graph_id", [True, False], ids=["in-a-flow", "no-flow"])
 @pytest.mark.django_db
-def test_agent_files_are_capped_by_what_the_flow_has_attached(
-    org_scoped_agent_node, surface_a, storage_file, docs_folder, docs_file, granted, attached, pass_graph_id, expected
+def test_agent_files_come_from_the_surface_rows_alone(
+    org_scoped_agent_node, surface_a, storage_file, org, pass_graph_id
 ):
-    files = {"storage_file": storage_file, "docs_folder": docs_folder, "docs_file": docs_file}
-    if attached:
-        GraphStorageFile.objects.create(graph=org_scoped_agent_node.graph, storage_file=files[attached])
-    SurfaceStorageItem.objects.create(surface=surface_a, storage_file=files[granted], can_view="allow")
+    SurfaceStorageItem.objects.create(surface=surface_a, storage_file=storage_file, can_view="allow")
     org_scoped_agent_node.surface_list.set([surface_a])
 
     data = AgentNodePayloadService(ConverterService()).build_agent_node_data(
@@ -637,9 +606,10 @@ def test_agent_files_are_capped_by_what_the_flow_has_attached(
         node_name="agent-node-s3-pool #1",
         graph_id=org_scoped_agent_node.graph_id if pass_graph_id else None,
         session_id=None,
+        org_id=org.id,
     )
 
-    assert [file.id for file in data.s3_files] == [files[key].pk for key in expected]
+    assert [file.id for file in data.s3_files] == [storage_file.pk]
 
 
 # ---------------------------------------------------------------------------

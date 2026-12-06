@@ -22,9 +22,9 @@ import {
     SelectItem,
     SpinnerComponent,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { movedToRecycleBinMessage } from '@shared/utils';
+import { canOnEntity, movedToRecycleBinMessage } from '@shared/utils';
 import { filter, switchMap, throwError } from 'rxjs';
 import { catchError, finalize } from 'rxjs/operators';
 
@@ -65,6 +65,7 @@ const ALL_FILE_TYPES_ITEM: SelectItem<string | null> = { name: 'All types', valu
         AppSvgIconComponent,
         MatTooltipModule,
         HasPermissionDirective,
+        HasEntityActionDirective,
         CollectionDropTargetDirective,
         NewCollectionDropZoneComponent,
     ],
@@ -90,6 +91,15 @@ export class CollectionDetailsComponent {
     fullCollection = signal<CreateCollectionDtoResponse | null>(null);
     documents = signal<DisplayedListDocument[]>([]);
     selectedCollectionId = this.collectionsStorageService.selectedCollectionId;
+    /** Adding or removing files and RAGs edits the collection, so each needs Edit on it. */
+    protected readonly canEditCollection = computed(() =>
+        canOnEntity(
+            this.fullCollection() ?? {},
+            ActionCode.Update,
+            this.permissionsService,
+            ResourceCode.KnowledgeSources
+        )
+    );
 
     private readonly fileTypes = computed(() => collectFileTypes(this.documents()));
     /** The "Filter by type" choice; cleared once the collection has no files of that type any more. */
@@ -217,7 +227,7 @@ export class CollectionDetailsComponent {
     }
 
     onFilesDropped(files: FileList) {
-        if (!this.permissionsService.can(ResourceCode.KnowledgeSources, ActionCode.Create)) return;
+        if (!this.canEditCollection()) return;
         const collectionId = this.fullCollection()?.collection_id;
         if (!collectionId) return;
         // 1: filter duplicates by file name

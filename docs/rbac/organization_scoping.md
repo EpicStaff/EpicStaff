@@ -65,10 +65,8 @@ This rule is applied uniformly wherever such references appear, including (non-e
 - **Bulk save** (`POST /api/graphs/{pk}/save/`) enforces the same on every referenced entity — see
   `bulk_save/BULK_SAVE_API.md`.
 - **Storage / files** — every operation is scoped to the active org (files are keyed by org, gated by
-  the `FILES` permission; linking files to flows also needs `FLOWS` — see the storage reference).
-  `add-to-graph` / `graph-files` reject a graph id outside the active org
-  exactly like a missing one; cross-org file `move` / `copy` is superadmin-only. See
-  `storage/STORAGE_API_REFERENCE.md`.
+  the `FILES` permission). Nodes reach files through their file access lists, saved with the node;
+  cross-org file `move` / `copy` is superadmin-only. See `storage/STORAGE_API_REFERENCE.md`.
 
 ## Execution & platform endpoints
 

@@ -27,6 +27,12 @@ import { toVenvSelectItems } from '../../../../features/virtual-environments/uti
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
+import {
+    hiddenSecretNames,
+    pickedSecretNames,
+    visibleSecretIds,
+    withHiddenSecretIds,
+} from '../../../core/helpers/code-secret-ids.util';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { PythonNode } from '../../../core/models/python-node.model';
@@ -41,6 +47,7 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { NodeFileAccessFieldComponent } from '../shared/node-file-access-field/node-file-access-field.component';
 import { parseTestInputValues, PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     NODE_SAVING_MESSAGE,
@@ -52,7 +59,6 @@ import {
     STORED_GRAPH_OUTDATED_MESSAGE,
     StoredCodeState,
 } from '../shared/python-code-test-run/stored-python-code';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     areValidParameterNames,
     diffNames,
@@ -81,7 +87,7 @@ import { PythonTerminalComponent } from './python-terminal/python-terminal.compo
         MissingReferenceNoteComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
-        StorageGrantsFieldComponent,
+        NodeFileAccessFieldComponent,
     ],
     templateUrl: './python-node-panel.component.html',
     styleUrls: ['./python-node-panel.component.scss'],
@@ -116,17 +122,23 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
               ? 'Secrets assigned to this Python code.'
               : "Secrets already assigned to this Python code. You don't have permission to change which secrets are selected."
     );
-    /** The code reads secrets and the user lacks Secrets:Use: the code, venv and storage flag (which edits the code) are locked, the rest is not. */
+    /** The code reads secrets and the user lacks Secrets:Use: the code and venv are locked, the rest is not. */
     protected readonly isSecretCodeLocked = computed(
         () => !this.isReadOnly() && this.flowReadOnly.isSecretCodeLocked(this.node().data.secret_ids ?? [])
     );
     protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
     public readonly selectedSecretIds = signal<number[]>([]);
-    public readonly secretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
-            : (this.node().data.secret_names ?? [])
+    /** The secrets the code reads that the user can't see: the field shows them locked, the save keeps them. */
+    protected readonly hiddenSecretNames = computed(() => hiddenSecretNames(this.node().data));
+    protected readonly visibleSecretNames = computed(() =>
+        pickedSecretNames(
+            this.selectedSecretIds(),
+            this.node().data,
+            (id) => this.secretsStorageService.namesForIds([id])[0]
+        )
     );
+    /** Every secret the code reads, hidden ones last, in the order of the saved `secret_ids`. */
+    public readonly secretNames = computed(() => [...this.visibleSecretNames(), ...this.hiddenSecretNames()]);
     public readonly venvs = signal<Venv[]>([]);
     public readonly loadingVenvs = signal<boolean>(false);
     public readonly venvItems = computed<SelectItem[]>(() => [
@@ -369,7 +381,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     initializeForm(): FormGroup {
         this.codeTestRun.reset();
 
-        this.selectedSecretIds.set(this.node().data.secret_ids ?? []);
+        this.selectedSecretIds.set(visibleSecretIds(this.node().data.secret_ids));
 
         this.executionTimeout = new ExecutionTimeoutFormField(
             this.node().data.execution_timeout,
@@ -382,7 +394,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             venv: [this.node().data.venv_id ?? null],
             execution_timeout: this.executionTimeout.control,
             test_input: this.fb.array([]),
-            storage_grants: [this.node().storageGrants],
+            storage_access_list: [this.node().storageAccessList],
         });
 
         this.initializeInputMap(form);
@@ -433,7 +445,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             node_name: this.form.value.node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
-            storageGrants: this.form.get('storage_grants')?.value ?? undefined,
+            storageAccessList: this.form.get('storage_access_list')?.value ?? undefined,
             data: {
                 ...this.node().data,
                 name: this.form.value.node_name || 'Python Code',
@@ -441,7 +453,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
                 // A stored entrypoint is kept: the backend refuses changing it for code that reads secrets.
                 entrypoint: this.node().data.entrypoint || 'main',
                 venv_id: this.form.value.venv ?? null,
-                secret_ids: this.selectedSecretIds(),
+                secret_ids: withHiddenSecretIds(this.selectedSecretIds(), this.node().data.secret_ids),
                 secret_names: this.secretNames(),
                 execution_timeout: this.executionTimeout.value,
             },

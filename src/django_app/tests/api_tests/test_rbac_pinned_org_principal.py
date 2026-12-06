@@ -761,7 +761,6 @@ def test_plugin_credential_never_purges_the_storage_bin(principal, acme):
     access = StorageBinPurgeAccess.for_request(_request(principal, FakePluginKey()), acme.id)
 
     assert access.grant is None
-    assert access.names_visible is False
 
 
 class TestRowsBulkCreated:

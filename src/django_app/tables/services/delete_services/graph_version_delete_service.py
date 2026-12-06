@@ -20,9 +20,14 @@ class GraphVersionDeleteService(BaseDeleteService):
 
     GraphVersion is a soft-delete root, so `BaseDeleteService._delete_rows`
     removes its rows one at a time.
+
+    A version takes no per-item rules of its own: it follows its flow. A version of
+    a flow the caller cannot view is not found, and removing a version edits its
+    flow, so every found version needs Edit on its flow, all or nothing.
     """
 
     model = GraphVersion
+    _followed_item = ("flow", "graph")
 
     def get_deletable_queryset(self) -> models.QuerySet:
         """Versions of this org's graphs. GraphVersion has no org column."""

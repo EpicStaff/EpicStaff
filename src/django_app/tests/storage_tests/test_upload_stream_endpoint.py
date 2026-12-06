@@ -25,6 +25,7 @@ from tables.services.storage_service.path_utils import trash_batch_prefix
 from tables.services.storage_service.upload import admission as admission_module
 from tables.services.storage_service.upload import archive_upload, file_upload
 from tables.services.storage_service.upload.admission import UploadAdmission
+from tests.entity_permission_fixtures import give_rule
 from tests.storage_tests.in_memory_backend import (
     FakeS3Client,
     InMemoryStorageBackend,
@@ -275,24 +276,33 @@ async def test_an_api_key_gets_a_413_and_the_bin_stays_whole(
     assert _trash_keys(storage, org_user.org_id, batch) != []
 
 
-async def test_a_caller_without_files_read_gets_the_sizes_but_no_names(
+@sync_to_async
+def _withhold_view_on_binned(org_user, path: str) -> None:
+    give_rule(org_user.role, StorageFile.deleted_objects.get(org_id=org_user.org_id, path=path), 0)
+
+
+async def test_a_binned_file_the_caller_cannot_view_is_neither_purged_nor_named(
     org_user, storage, settings
 ):
-    await _bin_old_file(storage, org_user.org_id, "old.txt", 10)
+    """A purge takes only what its causer may view, so a hidden binned file stays in the
+    bin and the upload past the quota is refused without naming it."""
+    batch = await _bin_old_file(storage, org_user.org_id, "old.txt", 10)
     settings.ORG_STORAGE_QUOTA = 25
     settings.MAX_STREAM_UPLOAD_FILE_SIZE = None
     writer = await _org_member_with_files_bits(
-        org_user.org_id, Permission.CREATE | Permission.DELETE
+        org_user.org_id, Permission.CREATE | Permission.READ | Permission.DELETE
     )
+    await _withhold_view_on_binned(writer, "old.txt")
     token = await _token(writer)
     async with _client() as client:
         response = await _post(
             client, "filename=note.txt", token=token, org_id=org_user.org_id, body=b"y" * 20
         )
 
-    assert response.status_code == 200, response.text
-    assert response.json()["recycle_bin_purged"] == [{"name": None, "size": 10}]
-    assert await _binned_paths(org_user.org_id) == set()
+    assert response.status_code == 413, response.text
+    assert "old.txt" not in response.text
+    assert await _binned_paths(org_user.org_id) == {"old.txt"}
+    assert _trash_keys(storage, org_user.org_id, batch) != []
 
 
 # --- auth, RBAC and org scoping ---------------------------------------------------

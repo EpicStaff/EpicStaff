@@ -300,6 +300,27 @@ async def test_user_actions_search_returns_org_scoped_items():
 
 
 @pytest.mark.asyncio
+async def test_user_actions_search_returns_the_detail_lines():
+    event = _user_action("ua-1", ORG_ID, UserAction.UPDATED).model_copy(
+        update={"details": ["Apply Default Actions to new flows: off"]}
+    )
+    transport = ASGITransport(app=_user_actions_app([event]))
+    headers = auth(AUDIT=None, USER_AUDIT=["read"])
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
+        resp = await client.post("/api/audit/user_actions/search", json={})
+
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["details"] == ["Apply Default Actions to new flows: off"]
+
+
+def test_user_actions_cannot_be_filtered_by_detail_lines():
+    with pytest.raises(FilterValidationError, match="not a known filterable field"):
+        validate_filter_node(
+            USER_ACTIONS.fields, {"field": "details", "op": "contains", "value": "Export"}
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("body", "expected_numbers"),
     [

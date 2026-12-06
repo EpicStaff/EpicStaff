@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,7 +23,6 @@ from tables.graph_versioning.constants import (
     _DEPENDENCY_ENTITY_TYPES,
     _DEPENDENCY_MODELS,
     _EXCLUDED_GRAPH_SCALARS,
-    _GRANT_MODEL_BY_NODE_TYPE,
     _ORG_CHECKED_DEPENDENCY_TYPES,
     _VENV_CODE_FIELDS_BY_NODE_TYPE,
 )
@@ -47,14 +47,12 @@ from tables.models.graph_models import StartNode, TelegramTriggerNode
 from tables.models.python_models import linked_secrets_prefetch
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.versions import _add_to_snapshot
 from tables.services.persistent_variables_service import (
     PersistentVariablesService,
 )
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.capping import cap_grant_data_reporting
-from tables.services.storage_grants.errors import describe_permissions
 
 _TELEGRAM_BOT_KEY_FIELD = "telegram_bot_api_key_secret"
 
@@ -89,8 +87,13 @@ class GraphVersioningManager:
         """
         Serialize the graph's internal state (metadata, nodes, edges)
         into a JSON-serializable dict.
+
+        Unlike an export, each node also keeps its machine file access, so a restore
+        brings it back (see `machine_file_access.versions`).
         """
-        return self._graph_strategy.export_entity(graph)
+        snapshot = self._graph_strategy.export_entity(graph)
+        _add_to_snapshot(graph, snapshot["nodes"])
+        return snapshot
 
     def collect_secret_declarations(self, *, graph: Graph) -> dict:
         """Which secret names each of this graph's Python-code sites declares."""
@@ -118,26 +121,35 @@ class GraphVersioningManager:
         }
 
     def restore_secret_declarations(
-        self, *, graph: Graph, declarations: dict | None, node_mapper: IDMapper, user
+        self,
+        *,
+        graph: Graph,
+        declarations: dict | None,
+        node_mapper: IDMapper,
+        user,
+        _may_link: Callable[[Secret], bool] | None = None,
     ) -> list[dict]:
         """Re-link the declarations a snapshot recorded, warning about the rest.
 
         Restoring a version, or creating a flow from one, hands the restoring user
-        code that reads the secrets it declares, in a flow they can then edit and run.
-        So the caller needs secrets:USE to restore a version whose code declares any
-        secret, even one purged or binned since: it can come back later, and the code
-        reads it again. The restore and create-graph endpoints refuse one without it
-        before anything is written (`GraphVersionViewSet._check_secret_code_may_be_recreated`,
-        through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
-        secret is gone links nothing and is warned about. A Telegram trigger's bot token is
-        not gated: it is only ever sent to Telegram's fixed host, and editing the node
-        keeps it without the permission.
+        code that reads the secrets it declares, and triggers that send their bot
+        tokens, in a flow they can then edit and run. Each secret is asked on its own,
+        before anything is written (`_VersionReferences._assert_may_reference_secrets`):
+        Use on each one a node's code newly declares, on each one held under code the
+        restore changes, and on each bot token no trigger of the flow holds now. So a
+        person reaching here may re-link every declaration `_may_link` allows. A
+        declaration whose secret is gone, or is one `_may_link` refuses (a secret out of
+        the user's sight the flow does not hold), links nothing and is warned about alike.
 
-        A plugin's service account needs secrets:USE like anyone, and is limited further:
+        A plugin's service account needs Use like anyone, and is limited further:
         `create_graph_from_version` would make it the owner of a new node bound by name
         to a secret it never created, which it may then read by running the flow. So a
         secret a pinned principal (`user`) may not reference is dropped and warned
         about, never re-linked.
+
+        Args:
+            _may_link: Whether a secret that still exists may be linked again; every
+                one when None (an internal restore).
         """
         if not declarations:
             return []
@@ -153,6 +165,7 @@ class GraphVersioningManager:
                 recorded=declarations.get("nodes") or {},
                 node_mapper=node_mapper,
                 principal=principal,
+                may_link=_may_link,
             )
         )
         warnings.extend(
@@ -161,9 +174,24 @@ class GraphVersioningManager:
                 recorded=declarations.get("telegram") or {},
                 node_mapper=node_mapper,
                 principal=principal,
+                may_link=_may_link,
             )
         )
         return warnings
+
+    @classmethod
+    def _resolve_linkable_names(
+        cls, *, names: list[str], org_id: int, may_link: Callable[[Secret], bool] | None
+    ) -> tuple[list[Secret], list[str]]:
+        """`_resolve_names`, a secret `may_link` refuses counted among those gone."""
+        resolved, missing = cls._resolve_names(names=names, org_id=org_id)
+        if may_link is None:
+            return resolved, missing
+        refused = {secret.name for secret in resolved if not may_link(secret)}
+        return (
+            [secret for secret in resolved if secret.name not in refused],
+            [name for name in names if name in refused or name in missing],
+        )
 
     @staticmethod
     def _resolve_names(*, names: list[str], org_id: int) -> tuple[list[Secret], list[str]]:
@@ -183,7 +211,7 @@ class GraphVersioningManager:
         return resolved, missing
 
     def _restore_node_declarations(
-        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None
+        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None, may_link=None
     ) -> list[dict]:
         # Warnings carry the snapshot node id: change_old_warnings_ids maps it to the
         # restored id afterwards, or drops it when the node was not restored.
@@ -230,6 +258,7 @@ class GraphVersioningManager:
                         node_id=snapshot_node_id,
                         field=code_field,
                         principal=principal,
+                        may_link=may_link,
                     )
                 )
         return warnings
@@ -250,7 +279,7 @@ class GraphVersioningManager:
         return None
 
     def _restore_telegram_declarations(
-        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None
+        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None, may_link=None
     ) -> list[dict]:
         warnings: list[dict] = []
         for old_node_id, name in recorded.items():
@@ -273,7 +302,9 @@ class GraphVersioningManager:
                 )
                 continue
 
-            resolved, missing = self._resolve_names(names=[name], org_id=graph.org_id)
+            resolved, missing = self._resolve_linkable_names(
+                names=[name], org_id=graph.org_id, may_link=may_link
+            )
             if missing:
                 warnings.extend(
                     self._dropped(
@@ -318,9 +349,12 @@ class GraphVersioningManager:
         node_id: int,
         field: str,
         principal=None,
+        may_link=None,
     ) -> list[dict]:
         """Attach every name that still resolves and the caller may reference; warn about the rest."""
-        resolved, missing = self._resolve_names(names=names, org_id=org_id)
+        resolved, missing = self._resolve_linkable_names(
+            names=names, org_id=org_id, may_link=may_link
+        )
         allowed, denied = self._referenceable(principal, resolved, org_id=org_id)
         # Through all_objects: a binned link the version doesn't have must go too.
         python_code.secrets(manager="all_objects").set(allowed)
@@ -943,40 +977,6 @@ class GraphVersioningManager:
 
         return warnings
 
-    @staticmethod
-    def storage_grant_capped_warnings(snapshot_nodes: list[dict], actor: GrantActor) -> list[dict]:
-        """One warning per code slot whose storage boxes the actor's permissions will untick.
-
-        Creating the nodes of a snapshot caps their grant flags to what ``actor`` holds
-        (``cap_grant_data``); this reports what that drops, so the user learns which
-        boxes to re-tick. Anchored like the other node warnings: ``node_id`` is the
-        snapshot node id, for ``change_old_warnings_ids``. Run on the filtered snapshot,
-        so only nodes that are recreated are reported.
-        """
-        warnings: list[dict] = []
-        for node in snapshot_nodes:
-            node_type = node.get("node_type")
-            model = _GRANT_MODEL_BY_NODE_TYPE.get(node_type)
-            if model is None:
-                continue
-            _, dropped_slots = cap_grant_data_reporting(node, actor, model=model)
-            for dropped in dropped_slots:
-                warnings.append(
-                    {
-                        "type": "storage_grant_capped",
-                        "node_name": node.get("node_name") or node_type,
-                        "node_type": node_type,
-                        "node_id": node.get("id"),
-                        "field": dropped.code_field,
-                        "dropped_grants": [action.value for action in dropped.actions],
-                        "missing_permissions": [
-                            describe_permissions([permission])
-                            for permission in actor.missing_permissions(dropped.actions)
-                        ],
-                    }
-                )
-        return warnings
-
     def _clean_system_one_config_refs(
         self, snapshot_nodes: list[dict], allowed_config_ids: set
     ) -> list[dict]:
@@ -1249,12 +1249,23 @@ class GraphVersioningManager:
         return filtered_snapshot, warnings
 
     def apply_snapshot_to_graph(
-        self, graph: Graph, filtered_snapshot: dict, available_deps: dict, user=None
+        self,
+        graph: Graph,
+        filtered_snapshot: dict,
+        available_deps: dict,
+        user=None,
+        *,
+        _id_mapper: IDMapper | None = None,
     ) -> IDMapper:
+        """Replace the graph's content with the snapshot's.
+
+        `_id_mapper` decides which existing items the nodes may relink to by id (a
+        knowledge node's collection); without it, any item of the organization.
+        """
         self._graph_strategy.wipe_graph_children(graph)
         self._update_graph_scalars(graph, filtered_snapshot)
 
-        id_mapper = self._build_identity_id_mapper(available_deps)
+        id_mapper = self._build_identity_id_mapper(available_deps, _id_mapper or IDMapper())
 
         # The restored nodes keep the numbers the version stored, and the counter is not
         # lowered: numbers issued since the version was saved are never issued again.
@@ -1287,8 +1298,7 @@ class GraphVersioningManager:
         if update_fields:
             graph.save(update_fields=update_fields)
 
-    def _build_identity_id_mapper(self, available_deps: dict) -> IDMapper:
-        id_mapper = IDMapper()
+    def _build_identity_id_mapper(self, available_deps: dict, id_mapper: IDMapper) -> IDMapper:
         for entity_type_value, ids in available_deps.items():
             entity_type = _DEPENDENCY_ENTITY_TYPES.get(entity_type_value)
             if entity_type is None:
@@ -1315,6 +1325,7 @@ class GraphVersioningManager:
         version_name: str,
         org_id: int,
         user=None,
+        _id_mapper: IDMapper | None = None,
     ) -> tuple[Graph, IDMapper]:
         """
         Create a brand-new Graph from a filtered snapshot.
@@ -1334,7 +1345,7 @@ class GraphVersioningManager:
         snapshot_copy.pop("id", None)
         snapshot_copy.pop("uuid", None)
 
-        id_mapper = self._build_identity_id_mapper(available_deps)
+        id_mapper = self._build_identity_id_mapper(available_deps, _id_mapper or IDMapper())
 
         snapshot_copy["metadata"] = self._graph_strategy.update_metadata(
             snapshot_copy.get("metadata") or {}, id_mapper

@@ -39,13 +39,13 @@
                 (itemClick)="onActionClick($event, 'viewSessions')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                *appHasEntityAction="[flow(), ActionCode.Use, ResourceCode.Flows]"
                 data-test="flow-card-menu-run"
                 label="Run"
                 (itemClick)="onActionClick($event, 'run')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
+                *appHasEntityAction="[flow(), ActionCode.Update, ResourceCode.Flows]"
                 data-test="flow-card-menu-edit"
                 label="Edit"
                 (itemClick)="onActionClick($event, 'rename')"
@@ -57,7 +57,7 @@
                 (itemClick)="onActionClick($event, 'copy')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
+                *appHasEntityAction="[flow(), ActionCode.Export, ResourceCode.Flows]"
                 data-test="flow-card-menu-export"
                 label="Export"
                 (itemClick)="onActionClick($event, 'export')"
@@ -68,8 +68,16 @@
                 label="View details"
                 (itemClick)="onActionClick($event, 'viewDetails')"
             ></app-flow-menu-item>
+            <!-- Read-only, on a flow the user can view; the report needs Read on roles. -->
+            <ng-container *appHasPermission="[ResourceCode.Roles, ActionCode.Read]">
+                <app-flow-menu-item
+                    *appHasEntityAction="[flow(), ActionCode.Read, ResourceCode.Flows]"
+                    label="Who has access"
+                    (itemClick)="onActionClick($event, 'whoHasAccess')"
+                ></app-flow-menu-item>
+            </ng-container>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]"
+                *appHasEntityAction="[flow(), ActionCode.Delete, ResourceCode.Flows]"
                 data-test="flow-card-menu-delete"
                 label="Delete"
                 [isDelete]="true"

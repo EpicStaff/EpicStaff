@@ -6,6 +6,8 @@ export interface EmbeddingConfig extends AuthorshipFields, CatalogConfigFields {
     custom_name: string;
     model: number; // Required integer field
     api_key_secret_id: number | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { api_key_secret_id?: string | null };
     is_visible: boolean;
     extra_headers: Record<string, string>;
     /** Read-only ISO 8601 creation time; null for configs created before it was recorded. Never sent back. */
@@ -17,6 +19,8 @@ export interface GetEmbeddingConfigRequest extends AuthorshipFields, CatalogConf
     custom_name: string;
     model: number; // Required integer field
     api_key_secret_id: number | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { api_key_secret_id?: string | null };
     is_visible: boolean;
     extra_headers: Record<string, string>;
     /** Read-only ISO 8601 creation time; null for configs created before it was recorded. Never sent back. */

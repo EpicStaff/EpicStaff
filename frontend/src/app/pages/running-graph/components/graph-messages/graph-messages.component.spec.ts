@@ -13,7 +13,12 @@ const BILLING_FLOW_ID = 8;
 const ARCHIVE_FLOW_ID = 9;
 const SESSION_ID = '5';
 
-const VISIBLE_FLOWS = [{ id: GRAPH_ID, name: 'Orders' }];
+const HIDDEN_FLOW_ID = 10;
+
+const VISIBLE_FLOWS = [
+    { id: GRAPH_ID, name: 'Orders' },
+    { id: BILLING_FLOW_ID, name: 'Billing' },
+];
 
 let nextMessageId = 1;
 
@@ -142,6 +147,15 @@ describe('GraphMessagesComponent', () => {
 
         const link = element.querySelector('app-subgraph-dispatch-message a.session-link');
         expect(link?.getAttribute('href')).toBe(`/graph/${BILLING_FLOW_ID}/session/41`);
+    });
+
+    it('shows the child session of a subflow the user cannot see as plain text with a lock, not a link', () => {
+        const element = render([subgraphDispatchMessage('Notify #4 #61', HIDDEN_FLOW_ID, 42)], null);
+
+        const card = element.querySelector('app-subgraph-dispatch-message');
+        expect(card?.querySelector('a.session-link')).toBeNull();
+        expect(card?.textContent).toContain('session #42');
+        expect(card?.querySelector('app-hidden-item-lock')).not.toBeNull();
     });
 
     it('groups a dispatched subflow under the inline subflow that ran the node, not at the top level', () => {

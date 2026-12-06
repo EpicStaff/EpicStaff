@@ -1,8 +1,8 @@
 from collections import defaultdict, deque
 
-from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -21,6 +21,7 @@ from tables.import_export.preparation import prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -63,14 +64,21 @@ class ImportService:
             settings = ImportSettings()
         mark_request_handled()
 
-        id_mapper = IDMapper()
+        # The file is mapped only onto items the importer may view; a trusted internal
+        # import onto any item of the organization.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = prepare_import_data(export_data)
-        # A trigger node in the file is live once created, so the whole import needs
-        # flows:USE; refused here, before the transaction opens, so nothing is written.
-        if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(
-            export_data
+        # A trigger node in the file is live once created. Without replacing, every flow
+        # of the file is a new one, which asks Run in the Default Actions: refused here,
+        # before the transaction opens. A replacing import is decided flow by flow by
+        # `GraphStrategy` (Run on a replaced flow, the Default Actions for a new one),
+        # inside the transaction, so a refusal still writes nothing.
+        if (
+            effective_permissions is not None
+            and not settings.replace_existing
+            and TriggerNodeInspector.has_any_in_export(export_data)
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
         # A flow crew would refuse to run is refused here, before anything is written.
@@ -85,7 +93,8 @@ class ImportService:
         created_object_keys: list[str] = []
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 ordered_types = self._resolve_import_order(export_data)
 
                 for entity_type in ordered_types:
@@ -171,7 +180,7 @@ class ImportService:
 
         existing = None
         if not is_main or strategy.reuse_when_main:
-            existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+            existing = strategy._find_reusable(entity_data, id_mapper, org_id=org_id)
 
         was_created = existing is None
 
@@ -188,7 +197,7 @@ class ImportService:
         kwargs["user"] = user
 
         instance = strategy.import_entity(
-            entity_data, id_mapper, is_main, settings=settings, **kwargs
+            entity_data, id_mapper, is_main, settings=settings, reusable=existing, **kwargs
         )
         if instance is None:
             return denied
@@ -277,3 +286,10 @@ class ImportService:
             raise ValueError("Circular graph dependency detected!")
 
         return sorted_graphs
+
+
+def _entity_permissions_of(effective_permissions, org_id: int | None):
+    """The importer's actions on single items; None for a trusted internal import."""
+    if effective_permissions is None:
+        return None
+    return EntityPermissionResolver(effective_permissions, org_id)

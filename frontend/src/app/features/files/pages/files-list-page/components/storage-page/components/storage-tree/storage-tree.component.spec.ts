@@ -1,6 +1,7 @@
 import { NgZone } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { MatTooltip } from '@angular/material/tooltip';
+import { ActionCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { StorageItem } from '../../../../../../models/storage.models';
@@ -36,6 +37,16 @@ function rightClickRow(fixture: ComponentFixture<StorageTreeComponent>, path: st
     const row = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(`[data-path="${path}"]`)!;
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     fixture.detectChanges();
+}
+
+/** A drag event the component's handlers can be called with directly. */
+function fakeDragEvent(): { event: DragEvent } {
+    const dataTransfer = { dropEffect: '', effectAllowed: '', setData: vi.fn() };
+    return { event: { preventDefault: vi.fn(), stopPropagation: vi.fn(), dataTransfer } as unknown as DragEvent };
+}
+
+function click(modifiers: Partial<MouseEvent> = {}): MouseEvent {
+    return { ctrlKey: false, metaKey: false, shiftKey: false, ...modifiers } as MouseEvent;
 }
 
 function menuLabels(fixture: ComponentFixture<StorageTreeComponent>): string[] {
@@ -287,7 +298,9 @@ describe('StorageTreeComponent drag and drop', () => {
     });
 });
 
-describe('StorageTreeComponent "Add to flow" permission', () => {
+describe('StorageTreeComponent actions by the actions on each item', () => {
+    let fixture: ComponentFixture<StorageTreeComponent>;
+
     beforeEach(() => {
         // jsdom has no ResizeObserver; TooltipOnOverflowDirective needs one once rows render.
         vi.stubGlobal(
@@ -298,39 +311,135 @@ describe('StorageTreeComponent "Add to flow" permission', () => {
                 disconnect(): void {}
             }
         );
+        // The role grants every Files action: only the items' own actions differ.
+        TestBed.configureTestingModule({
+            imports: [StorageTreeComponent],
+            providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
+        });
+        fixture = TestBed.createComponent(StorageTreeComponent);
     });
 
     afterEach(() => vi.unstubAllGlobals());
 
-    // Linking a file to a flow edits the flow, so the server asks for UPDATE on flows, not CREATE on files;
-    // the dialog also lists the flows, which needs READ on them.
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function rowControls(path: string): string[] {
+        const row = host().querySelector<HTMLElement>(`.storage-tree__item[data-path="${path}"]`)!;
+        return Array.from(row.querySelectorAll('.storage-tree__hover-btn, .storage-tree__lock')).map(
+            (control) => control.getAttribute('aria-label') ?? ''
+        );
+    }
+
     it.each([
-        {
-            granted: 'read and update flows',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: true,
-        },
-        {
-            granted: 'read flows and create files',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Files}:${ActionCode.Create}`],
-            offered: false,
-        },
-        {
-            granted: 'update flows without reading them',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: false,
-        },
-    ])('offers "Add to flow" only to a user who can read and update flows ($granted)', ({ grants, offered }) => {
-        const can = (resource: ResourceCode, action: ActionCode): boolean => grants.includes(`${resource}:${action}`);
-        TestBed.configureTestingModule({
-            imports: [StorageTreeComponent],
-            providers: [{ provide: PermissionsService, useValue: { can, canAny: () => false } }],
-        });
-        const fixture = TestBed.createComponent(StorageTreeComponent);
-        fixture.componentRef.setInput('items', buildTree().tree);
+        { case: 'without Edit hides Rename', actions: [ActionCode.Read, ActionCode.Delete], rename: false },
+        { case: 'with Edit shows Rename', actions: [ActionCode.Read, ActionCode.Update], rename: true },
+    ])('a file $case', ({ actions, rename }) => {
+        const { tree, nodes } = buildTree();
+        nodes['notes'].entity_actions_allowed = actions;
+        fixture.componentRef.setInput('items', tree);
 
         rightClickRow(fixture, 'notes.txt');
 
-        expect(menuLabels(fixture).includes('Add to flow')).toBe(offered);
+        expect(menuLabels(fixture).includes('Rename')).toBe(rename);
+    });
+
+    it('disables the bulk delete while one selected item lacks Delete', () => {
+        const { tree, nodes } = buildTree();
+        nodes['q1'].entity_actions_allowed = [ActionCode.Read, ActionCode.Delete];
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.onItemClick(click(), nodes['q1']);
+        component.onItemClick(click({ ctrlKey: true }), nodes['q2']);
+
+        const deleteSelected = (): HTMLButtonElement => {
+            host().querySelector<HTMLButtonElement>('.storage-tree__toolbar-btn[aria-label="More options"]')!.click();
+            fixture.detectChanges();
+            const button = Array.from(
+                host().querySelectorAll<HTMLButtonElement>('.storage-tree__context-menu-item')
+            ).find((item) => item.textContent?.trim() === 'Delete Selected')!;
+            component.closeMoreMenu();
+            return button;
+        };
+
+        const reasonOf = (button: HTMLButtonElement): string =>
+            fixture.debugElement
+                .query((element) => element.nativeElement === button.parentElement)
+                .injector.get(MatTooltip).message;
+
+        const refused = deleteSelected();
+        expect(refused.disabled).toBe(true);
+        expect(reasonOf(refused)).toBe("You can't delete 1 of the selected items");
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read, ActionCode.Delete];
+        const allowed = deleteSelected();
+        expect(allowed.disabled).toBe(false);
+        expect(reasonOf(allowed)).toBe('');
+    });
+
+    it.each([
+        { case: 'allows Create', folderActions: [ActionCode.Read, ActionCode.Create], offered: true },
+        { case: 'does not allow Create', folderActions: [ActionCode.Read, ActionCode.Update], offered: false },
+    ])('offers "Group" on items whose folder $case', ({ folderActions, offered }) => {
+        const { tree, nodes } = buildTree();
+        nodes['reports'].entity_actions_allowed = folderActions;
+        nodes['q1'].entity_actions_allowed = [ActionCode.Read, ActionCode.Update];
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read, ActionCode.Update];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        fixture.componentInstance.onItemClick(click(), nodes['q1']);
+        fixture.componentInstance.onItemClick(click({ ctrlKey: true }), nodes['q2']);
+
+        rightClickRow(fixture, 'reports/q1.csv');
+
+        expect(menuLabels(fixture).includes('Group')).toBe(offered);
+    });
+
+    it('does not let a folder seen by name only be dragged', () => {
+        const { tree, nodes } = buildTree();
+        nodes['archive'].limited = true;
+        nodes['archive'].entity_actions_allowed = [];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+
+        const draggable = (path: string): string | null =>
+            host().querySelector(`.storage-tree__item[data-path="${path}"]`)!.getAttribute('draggable');
+        expect(draggable('archive')).toBe('false');
+        expect(draggable('notes.txt')).toBe('true');
+    });
+
+    it.each([
+        { case: 'without Edit stays where it is', actions: [ActionCode.Read], moved: false },
+        { case: 'with Edit is moved', actions: [ActionCode.Read, ActionCode.Update], moved: true },
+    ])('a file dropped on a folder $case', ({ actions, moved }) => {
+        const { tree, nodes } = buildTree();
+        nodes['notes'].entity_actions_allowed = actions;
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        const emitted: ContextActionEvent[] = [];
+        component.contextAction.subscribe((event) => emitted.push(event));
+
+        component.onDragStart(fakeDragEvent().event, nodes['notes']);
+        component.onDrop(fakeDragEvent().event, nodes['reports']);
+
+        expect(emitted.map((event) => event.action)).toEqual(moved ? ['move'] : []);
+    });
+
+    it('shows a lock and no actions on a folder seen by name only, and only "Create folder" on a drop box', () => {
+        const { tree, nodes } = buildTree();
+        nodes['archive'].limited = true;
+        nodes['archive'].entity_actions_allowed = [];
+        nodes['reports'].upload_only = true;
+        nodes['reports'].entity_actions_allowed = [ActionCode.Create];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+
+        expect(rowControls('archive')).toEqual(['Shown by name only']);
+        expect(rowControls('reports')).toEqual(['Create folder']);
+        rightClickRow(fixture, 'reports');
+        expect(menuLabels(fixture)).toEqual([]);
     });
 });

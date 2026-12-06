@@ -61,7 +61,7 @@ class DependencyCollector:
         self.registry = registry
         self.org_id = org_id
         self.collected = defaultdict(dict)
-        self._exclusions = ExcludedEntityRecorder(registry, policy, org_id)
+        self._exclusions = ExcludedEntityRecorder(policy, org_id)
         self._path: list[tuple[str, int]] = []
         self._include_knowledge = include_knowledge
 

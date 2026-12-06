@@ -16,8 +16,9 @@ import {
     TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
-import { AgentSearchConfigs, GraphSearchMethod } from '@shared/models';
+import { AgentSearchConfigs, GraphSearchMethod, NodeType } from '@shared/models';
 import { RAG_SUGGEST_API } from '@shared/services';
+import { hiddenReferenceReason } from '@shared/utils';
 import { Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
@@ -28,6 +29,7 @@ import {
 import { CollectionsApiService } from '../../../../features/knowledge-sources/services/collections-api.service';
 import { AgentsService } from '../../../../features/staff/services/staff.service';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { withSavedReference } from '../../../core/helpers/hidden-reference.util';
 import { KnowledgeRetrieverNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
@@ -85,6 +87,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
 
     readonly collections = signal<GetCollectionRequest[]>([]);
     readonly loadingCollections = signal<boolean>(false);
+    private readonly collectionsLoaded = signal(false);
     readonly rags = signal<GetCollectionRagsResponse[]>([]);
     readonly loadingRags = signal<boolean>(false);
 
@@ -112,10 +115,25 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
     });
     readonly ragTabSearchConfigs = computed<AgentSearchConfigs | null>(() => this.node().data.search_configs ?? null);
 
-    readonly collectionItems = computed<SelectItem[]>(() => [
-        { name: 'No collection', value: null },
-        ...this.collections().map((c) => ({ name: c.collection_name, value: c.collection_id })),
-    ]);
+    /** The collections the user can see, plus the node's saved collection when it is not one of them (locked, kept). */
+    readonly collectionItems = computed<SelectItem[]>(() =>
+        withSavedReference<number | null>(
+            [
+                { name: 'No collection', value: null },
+                ...this.collections().map((c) => ({ name: c.collection_name, value: c.collection_id })),
+            ],
+            {
+                value: this.node().data.source_collection,
+                name: this.node().referenceNames?.['source_collection'],
+                reason: hiddenReferenceReason('knowledge collection'),
+            },
+            this.collectionsLoaded()
+        )
+    );
+    /** The node's saved collection is one the user can't see: its RAGs can't be loaded, so they are kept as saved. */
+    private readonly savedCollectionHidden = computed(() =>
+        this.collectionItems().some((item) => item.disabled && item.value === this.node().data.source_collection)
+    );
 
     readonly ragItems = computed<SelectItem<RagChoice>[]>(() =>
         this.rags()
@@ -146,7 +164,13 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
     /** The loaded collections name a changed collection in the mark's tooltip; one not loaded: `collection #id`. */
     protected readonly collectionNameFormat = linkedEntityFormat(
         'collection',
-        (id) => this.collections().find((collection) => collection.collection_id === id)?.collection_name
+        (id) => this.collections().find((collection) => collection.collection_id === id)?.collection_name,
+        () => {
+            const canvasNode = this.panelDiff()?.currentNode;
+            return canvasNode?.type === NodeType.KNOWLEDGE_RETRIEVER && this.collectionsLoaded()
+                ? { id: canvasNode.data.source_collection, name: canvasNode.referenceNames?.['source_collection'] }
+                : null;
+        }
     );
     /**
      * A RAG has no name: the select shows its type. One the select does not list (another collection's, or one
@@ -173,6 +197,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
             .subscribe({
                 next: (list) => {
                     this.collections.set(list);
+                    this.collectionsLoaded.set(true);
                     this.loadingCollections.set(false);
                 },
                 error: () => this.loadingCollections.set(false),
@@ -234,6 +259,16 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
     protected createUpdatedNode(): KnowledgeRetrieverNodeModel {
         const node = this.node();
         const inputMap = inputMapFromRows(this.inputMapPairs.getRawValue());
+        const collectionId: number | null = this.form.value.knowledge_collection ?? null;
+        const common = {
+            ...node,
+            node_name: this.form.value.node_name,
+            input_map: inputMap,
+            output_variable_path: this.form.value.output_variable_path || null,
+        };
+        if (this.savedCollectionHidden() && collectionId === node.data.source_collection) {
+            return { ...common, data: { ...node.data, query: this.form.value.query ?? '' } };
+        }
 
         const choice: RagChoice | null = this.form.value.rag ?? null;
         const kind = this.selectedRagKind();
@@ -249,13 +284,10 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
         }
 
         return {
-            ...node,
-            node_name: this.form.value.node_name,
-            input_map: inputMap,
-            output_variable_path: this.form.value.output_variable_path || null,
+            ...common,
             data: {
                 ...node.data,
-                source_collection: this.form.value.knowledge_collection ?? null,
+                source_collection: collectionId,
                 rag_type: kind,
                 rag_id: choice?.rag_id ?? null,
                 query: this.form.value.query ?? '',

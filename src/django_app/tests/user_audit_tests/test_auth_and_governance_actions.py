@@ -10,6 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.identity.passwords.token_repository import PasswordResetTokenRepository
 from rbac.models import ApiKey, OrganizationConfig, OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 
 from user_audit import background, middleware
 from user_audit.context import user_action_context
@@ -336,6 +337,72 @@ def test_role_create_update_and_delete_record_the_role_name(
     ]
 
 
+def test_role_duplicate_records_created_for_the_copy_only(
+    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    client = client_as(admin_acme)
+    source = client.post(
+        "/api/admin/roles/", {"org_id": acme.id, "name": "Auditor", "permissions": []}, format="json"
+    )
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        copied = client.post(
+            f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "Auditor copy"}, format="json"
+        )
+
+    assert copied.status_code == status.HTTP_201_CREATED, copied.content
+    assert [(e.action, e.target_type, e.target_id, e.target_name, e.org_id) for e in sent_events] == [
+        ("created", "role", str(copied.json()["id"]), "Auditor copy", acme.id)
+    ]
+
+
+def test_refused_role_duplicate_records_nothing(
+    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    client = client_as(admin_acme)
+    source = client.post(
+        "/api/admin/roles/", {"org_id": acme.id, "name": "Auditor", "permissions": []}, format="json"
+    )
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        refused = client.post(
+            f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "auditor"}, format="json"
+        )
+
+    assert refused.json()["code"] == "role_name_conflict"
+    assert sent_events == []
+
+
+def test_role_duplicate_refused_by_the_ceiling_records_nothing(
+    client_as, admin_acme, custom_role_user, acme, sent_events, django_capture_on_commit_callbacks
+):
+    source = client_as(admin_acme).post(
+        "/api/admin/roles/",
+        {
+            "org_id": acme.id,
+            "name": "Flow cleaner",
+            "permissions": [{"resource_type": "flows", "actions": ["read", "delete"]}],
+        },
+        format="json",
+    )
+    copier = custom_role_user(
+        acme,
+        "role-copier@example.com",
+        {ResourceType.ROLES: Permission.READ | Permission.CREATE, ResourceType.FLOWS: Permission.READ},
+    )
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        refused = client_as(copier).post(
+            f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "Cleaner copy"}, format="json"
+        )
+
+    assert refused.json()["code"] == "permission_escalation_denied"
+    assert sent_events == []
+
+
 @pytest.mark.parametrize(
     "change, expected",
     [
@@ -605,3 +672,27 @@ def test_organization_rename_records_renamed_with_previous_name(
         "Acme Renamed",
         previous_name,
     )
+
+
+def test_role_update_dry_run_records_nothing(
+    request_contexts, client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    client = client_as(admin_acme)
+    created = client.post(
+        "/api/admin/roles/",
+        {"org_id": acme.id, "name": "Auditor", "description": "", "permissions": []},
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.patch(
+            f"/api/admin/roles/{created.json()['id']}/?dry_run=true",
+            {"name": "Reviewer", "description": "Reads"},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert sent_events == []
+    assert request_contexts[-1].recorded is True

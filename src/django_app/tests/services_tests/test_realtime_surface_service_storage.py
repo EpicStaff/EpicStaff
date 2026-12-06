@@ -1,11 +1,9 @@
 """
-Coverage for RealtimeSurfaceService's storage-grant resolution.
+Coverage for RealtimeSurfaceService's file access resolution.
 
-A realtime agent-definition's python tools previously always got
-storage_allowed_paths=None / storage_org_prefix=None, regardless of what the
-agent-definition's surface actually granted, because the surface's
-storage_items were never read at all. These tests pin down, through resolve():
-- which granted files count (the allow-flag inclusion rule)
+These tests pin down, through resolve():
+- which surfaces count (default surfaces of place ALL or REALTIME, plus owned surfaces)
+- which granted files reach the tool (the allow-flag inclusion rule, own org only)
 - the wiring into the resolved tool's PythonCodeToolData
 """
 
@@ -82,9 +80,9 @@ def test_storage_tool_gets_only_the_files_the_surface_allows(agent_definition, s
     (resolved,) = _resolve(agent_definition, surface, tool).tools
     python_code = resolved.data.python_code
     if expected_paths is None:
-        # Nothing usable granted: the tool is still resolved (the chat starts), with no scope at all.
+        # Nothing usable granted: the tool is still resolved (the chat starts), with no paths.
         assert (python_code.use_storage, python_code.storage_allowed_paths, python_code.storage_org_prefix) == (
-            True, [], None,
+            True, [], f"org_{org.pk}",
         )
         return
     assert python_code.storage_allowed_paths == expected_paths
@@ -103,3 +101,26 @@ def test_tool_without_storage_gets_no_storage_scope_whatever_the_surface_grants(
     assert (python_code.storage_allowed_paths, python_code.storage_org_prefix) == (None, None)
     # org_id is not gated on storage: it is always the agent-definition's own org.
     assert python_code.org_id == agent_definition.org_id
+
+
+@pytest.mark.django_db
+def test_realtime_chat_uses_default_and_owned_surfaces(agent_definition, surface, org):
+    def surface_granting(path: str, **surface_fields) -> Surface:
+        granting = Surface.objects.create(org=org, name=f"surface for {path}", instructions="", **surface_fields)
+        storage_file = StorageFile.objects.create(org=org, name=path, path=path)
+        SurfaceStorageItem.objects.create(surface=granting, storage_file=storage_file, can_view="allow")
+        return granting
+
+    for place in (SurfacePlace.ALL, SurfacePlace.REALTIME, SurfacePlace.FLOW):
+        AgentDefaultSurface.objects.create(
+            agent_definition=agent_definition, surface=surface_granting(f"{place}.txt"), place=place
+        )
+    surface_granting("owned.txt", owner_agent=agent_definition)
+
+    resolution = _resolve(agent_definition, surface, _python_tool("realtime-surfaces-py-tool", use_storage=True))
+
+    expected_paths = sorted([f"{SurfacePlace.ALL}.txt", f"{SurfacePlace.REALTIME}.txt", "owned.txt"])
+    assert [entry.path for entry in resolution.storage_access.entries] == expected_paths
+    (resolved,) = resolution.tools
+    assert resolved.data.python_code.storage_allowed_paths == expected_paths
+    assert resolved.data.python_code.storage_access_key == resolution.storage_access.key

@@ -29,7 +29,9 @@ import {
 import {
     deepEqual,
     extractHttpErrorMessage,
+    hiddenSecretOf,
     isClientError,
+    lockHiddenSecret,
     perMillionToPerToken,
     perTokenToPerMillion,
     trackPickedSecrets,
@@ -47,7 +49,7 @@ import { HintMessageComponent } from '../../hint-message/hint-message.component'
 import { collectControlIssues, Issue, IssuesPanelComponent, scrollAndFocusControl } from '../../issues-panel';
 import { KeyValueListComponent } from '../../key-value-list/key-value-list.component';
 import { SchemaFormComponent } from '../../schema-form/schema-form.component';
-import { SelectComponent, SelectItem } from '../../select/select.component';
+import { HiddenSelectValue, SelectComponent, SelectItem } from '../../select/select.component';
 
 /** The config kinds this dialog creates and edits; each has its own config table. */
 export type ModelConfigKind = Extract<ModelKind, 'llm' | 'embedding'>;
@@ -182,6 +184,8 @@ export class ModelConfigDialogComponent implements OnInit {
     );
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
+    /** The saved secret the user can't see, by name: the backend keeps it while the field is sent back null. */
+    protected readonly hiddenSecret = signal<HiddenSelectValue | null>(null);
     /**
      * Re-runs the `issues` computation on every form event. Reads from `form.events` rather than
      * `merge(valueChanges, statusChanges)` so that `TouchedChangeEvent` — fired on blur and by
@@ -547,6 +551,10 @@ export class ModelConfigDialogComponent implements OnInit {
                             output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
                         },
                     });
+                    this.hiddenSecret.set(
+                        hiddenSecretOf(config.api_key_secret_id, config.reference_names?.api_key_secret_id)
+                    );
+                    lockHiddenSecret(this.form.controls.api_key_secret_id, this.hiddenSecret());
                     this.parameters.set(config.parameters);
                     this.connection.set(config.connection);
                     this.needsReview.set(config.needs_review);

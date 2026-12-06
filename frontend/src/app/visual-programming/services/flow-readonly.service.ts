@@ -1,23 +1,47 @@
-import { computed, DestroyRef, inject, Injectable } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { isSecretCodeLocked } from '@shared/utils';
+import { SecretsStorageService } from '@shared/services';
+import { canOnEntity, isSecretCodeLocked, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Subject, throttleTime } from 'rxjs';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
-import { filesReadLockOf } from '../core/helpers/storage-grants.util';
+import { codeSecretIds } from '../core/helpers/code-secret-ids.util';
+import { hasHiddenStorageAccessRows } from '../core/helpers/node-storage-access.util';
 import { isTriggerNodeType } from '../core/helpers/trigger-node-type.util';
+import { NodeModel } from '../core/models/node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
+import { VisibleReferencesStore } from './visible-references.store';
 
 export const TRIGGER_NODES_NEED_USE_MESSAGE =
-    'Adding or changing trigger nodes (Webhook, Telegram, Schedule) needs the Use permission on flows.';
+    'Adding or changing trigger nodes (Webhook, Telegram, Schedule) needs the Run permission on this flow.';
 
-export const FILE_NODES_NEED_FILES_READ_MESSAGE = 'You need Files: Read to use this node.';
+export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
+
+/** Why nodes holding a reference to an item the user can't see were left out of a copy or a move. */
+export const HIDDEN_REFERENCES_MESSAGE = "Nodes that reference items you can't see can't be copied or moved.";
+
+/** Why nodes holding rows of files the user can't see were not moved: a copy drops the rows, a move can't. */
+export const HIDDEN_FILE_ROWS_MOVE_MESSAGE = "Nodes with access to files you can't see can't be moved.";
 
 /**
- * Whether the visual-programming editor may change the flow: not for a user with Flows:Read
- * without Flows:Update, and never inside a version preview. Trigger nodes also need Flows:Use.
+ * Says that `count` nodes were left where they are by a copy or a move into a flow (paste, extract to subflow,
+ * unpack), and why: `reason` is `SECRET_CODE_COPY_NEEDS_USE_MESSAGE`, `HIDDEN_REFERENCES_MESSAGE` or
+ * `HIDDEN_FILE_ROWS_MOVE_MESSAGE`. `notDone` says
+ * what did not happen to them ("pasted").
+ */
+export function nodesLeftMessage(count: number, notDone: string, reason: string): string {
+    return `${count} node${count > 1 ? 's were' : ' was'} not ${notDone}. ${reason}`;
+}
+
+/** What the editor knows of the open flow: the user's own actions on it. */
+type OpenFlowActions = { readonly entity_actions_allowed?: readonly ActionCode[] };
+
+/**
+ * Whether the visual-programming editor may change the flow: not without Edit on the open flow, and never inside a
+ * version preview. Trigger nodes also need Run on it. The open flow's own actions (`entity_actions_allowed`) decide;
+ * while the flow page has bound none, or the flow carries none, the role's Flows actions do.
  * Also owns the throttled messages shown when a write interaction is blocked.
  *
  * `providedIn: 'root'` for the live editor; the version preview gets its own instance through
@@ -29,23 +53,22 @@ export class FlowReadOnlyService {
 
     private readonly perms = inject(PermissionsService);
     private readonly toast = inject(ToastService);
+    private readonly secretsStorage = inject(SecretsStorageService);
+    private readonly visibleReferences = inject(VisibleReferencesStore);
     private readonly destroyRef = inject(DestroyRef);
 
-    public readonly isReadOnly = computed(
-        () => this.isPreview || !this.perms.can(ResourceCode.Flows, ActionCode.Update)
-    );
+    private readonly openFlowSource = signal<Signal<OpenFlowActions | null> | null>(null);
+
+    public readonly isReadOnly = computed(() => this.isPreview || !this.canOnOpenFlow(ActionCode.Update));
 
     /**
      * A trigger node starts flow runs on its own, so creating or changing one (its fields, but also
-     * its position) needs Flows:Use on top of an editable flow. Deleting one does not.
+     * its position) needs Run on the open flow on top of an editable flow. Deleting one does not.
      */
-    public readonly canEditTriggerNodes = computed(
-        () => !this.isReadOnly() && this.perms.can(ResourceCode.Flows, ActionCode.Use)
-    );
+    public readonly canEditTriggerNodes = computed(() => !this.isReadOnly() && this.canOnOpenFlow(ActionCode.Use));
 
     private readonly blocked$ = new Subject<void>();
     private readonly triggerNodesBlocked$ = new Subject<void>();
-    private readonly fileNodesBlocked$ = new Subject<void>();
 
     constructor() {
         this.blocked$.pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -53,40 +76,105 @@ export class FlowReadOnlyService {
                 this.toast.info('Preview mode is read-only. Exit preview to edit the flow', 3000, 'bottom-right');
                 return;
             }
-            this.toast.info('You have read-only access to this flow.');
+            this.toast.info(READ_ONLY_FLOW_MESSAGE);
         });
         this.triggerNodesBlocked$
             .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.toast.info(TRIGGER_NODES_NEED_USE_MESSAGE));
-        this.fileNodesBlocked$
-            .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.toast.info(FILE_NODES_NEED_FILES_READ_MESSAGE));
+    }
+
+    /** The flow the editor shows, as the flows page holds it; `null` when the page leaves. */
+    public bindOpenFlow(source: Signal<OpenFlowActions | null> | null): void {
+        this.openFlowSource.set(source);
     }
 
     /** Whether a node of this type may not be created or changed in this editor. */
     public isNodeTypeReadOnly(type: NodeType): boolean {
-        return (
-            this.isReadOnly() || (isTriggerNodeType(type) && !this.canEditTriggerNodes()) || this.needsFilesRead(type)
-        );
+        return this.isReadOnly() || (isTriggerNodeType(type) && !this.canEditTriggerNodes());
+    }
+
+    /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`); a secret the user can't see (`null`) locks it. */
+    public isSecretCodeLocked(secretIds: readonly (number | null)[]): boolean {
+        return isSecretCodeLocked(secretIds, (secretId) => this.secretsStorage.canUseSecret(secretId));
     }
 
     /**
-     * Whether a node of this type always reads the flow's attached files and the user lacks Files:Read, so it may
-     * neither be created nor changed. Not about the editor being read-only.
+     * Whether this node may not be copied into a flow (paste, extract to subflow, unpack): its code reads a secret the
+     * user can't see or can't use, and the backend refuses creating such code. Nodes without code never are.
      */
-    public needsFilesRead(type: NodeType): boolean {
-        return (
-            filesReadLockOf(
-                type,
-                (resource, action) => this.perms.can(resource, action),
-                () => this.perms.isActivePermissionsLoaded()
-            ) !== null
-        );
+    public isNodeCodeSecretLocked(node: NodeModel): boolean {
+        return this.isSecretCodeLocked(codeSecretIds(node));
     }
 
-    /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`). */
-    public isSecretCodeLocked(secretIds: readonly number[]): boolean {
-        return isSecretCodeLocked(secretIds, this.perms.can(ResourceCode.Secrets, ActionCode.Use));
+    /**
+     * Whether the node references an item the user can't see, which a new node can't be given (the backend refuses
+     * it on create): an agent, subflow or knowledge collection the node's `reference_names` names (an inline surface's
+     * collections by their row's) while the loaded list lacks it, or a Telegram bot key secret they can't see.
+     * A reference made in this session carries no name, so it never counts: the list may predate the item. While a list
+     * is not loaded nothing counts either; the backend still refuses a hidden reference on save. Its file rows are
+     * judged apart (`hasHiddenStorageAccessRows`): a copy drops them, a move can't.
+     */
+    public holdsHiddenReference(node: NodeModel): boolean {
+        const isHiddenNamed = (
+            kind: 'agent' | 'flow' | 'collection',
+            id: number | null | undefined,
+            name: string | null | undefined
+        ): boolean => !!name && id != null && this.visibleReferences.isHidden(kind, id);
+        switch (node.type) {
+            case NodeType.AGENT:
+            case NodeType.TASK:
+                return (
+                    isHiddenNamed('agent', node.data.agent_definition, node.referenceNames?.['agent_definition']) ||
+                    (node.data.inline_surface?.knowledge ?? []).some((item) =>
+                        isHiddenNamed('collection', item.collection, item.reference_names?.collection)
+                    )
+                );
+            case NodeType.SUBGRAPH:
+                return !node.isBlocked && isHiddenNamed('flow', node.data.id, node.referenceNames?.['subgraph']);
+            case NodeType.KNOWLEDGE_RETRIEVER:
+                return isHiddenNamed(
+                    'collection',
+                    node.data.source_collection,
+                    node.referenceNames?.['source_collection']
+                );
+            case NodeType.TELEGRAM_TRIGGER:
+                // A hidden key reads as null and is named in `reference_names`; a new node would get no key at all.
+                return (
+                    node.data.telegram_bot_api_key_secret_id === null &&
+                    !!node.referenceNames?.['telegram_bot_api_key_secret_id']
+                );
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Whether the node may not be moved into another flow (extract to subflow, unpack): it may not be copied either
+     * (`isNodeCodeSecretLocked`, `holdsHiddenReference`), or it holds a row of a file the user can't see, which a
+     * move would have to drop, silently cutting the moved node's access.
+     */
+    public isNodeMoveLocked(node: NodeModel): boolean {
+        return this.isNodeCodeSecretLocked(node) || this.holdsHiddenReference(node) || hasHiddenStorageAccessRows(node);
+    }
+
+    /**
+     * Why `nodes`, all move-locked (`isNodeMoveLocked`), were not moved (`notDone`), each under its first reason:
+     * code reading secrets the user can't use, a reference to an item they can't see, then rows of files they can't
+     * see (which a copy would drop, so only the move is refused).
+     */
+    public moveLockedMessage(nodes: readonly NodeModel[], notDone: string): string {
+        const reasonOf = (node: NodeModel): string =>
+            this.isNodeCodeSecretLocked(node)
+                ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE
+                : this.holdsHiddenReference(node)
+                  ? HIDDEN_REFERENCES_MESSAGE
+                  : HIDDEN_FILE_ROWS_MOVE_MESSAGE;
+        const reasons = nodes.map(reasonOf);
+        return [SECRET_CODE_COPY_NEEDS_USE_MESSAGE, HIDDEN_REFERENCES_MESSAGE, HIDDEN_FILE_ROWS_MOVE_MESSAGE]
+            .map((reason) => ({ reason, count: reasons.filter((nodeReason) => nodeReason === reason).length }))
+            .filter(({ count }) => count > 0)
+            .map(({ reason, count }) => nodesLeftMessage(count, notDone, reason))
+            .join(' ');
     }
 
     /** Say why a write interaction was blocked, at most once per 3 seconds. */
@@ -98,10 +186,13 @@ export class FlowReadOnlyService {
     public notifyNodeTypeBlocked(type: NodeType): void {
         if (this.isReadOnly()) {
             this.notifyBlocked();
-        } else if (this.needsFilesRead(type)) {
-            this.fileNodesBlocked$.next();
         } else if (this.isNodeTypeReadOnly(type)) {
             this.triggerNodesBlocked$.next();
         }
+    }
+
+    /** Whether the user may do `action` on the open flow; the role's Flows action while no flow is bound. */
+    public canOnOpenFlow(action: ActionCode): boolean {
+        return canOnEntity(this.openFlowSource()?.() ?? {}, action, this.perms, ResourceCode.Flows);
     }
 }

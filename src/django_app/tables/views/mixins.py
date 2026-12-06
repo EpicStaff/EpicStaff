@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import resolve_author
 from rbac.models import ApiKey
@@ -17,15 +18,20 @@ from tables.serializers.serializers import (
     BulkDeleteQuerySerializer,
     BulkDeleteRequestSerializer,
     BulkDeleteResultSerializer,
+    BulkIdsSerializer,
     InspectImportRequestSerializer,
     ToolUsageDetailSerializer,
     ToolUsageSerializer,
+    _FileAccessWarningSerializer,
 )
 from tables.serializers.transfer_job_serializers import (
     ExportJobCreatedSerializer,
     ExportJobCreateSerializer,
 )
+from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.delete_services import BaseDeleteService
+from tables.services.delete_services.base_delete_service import _ItemDeleteRule
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.tools_usage_service import ToolNotFoundError, get_tools_usage
 from tables.services.transfer_jobs.export_definitions import ExportJobDefinition
 from tables.services.transfer_jobs.job_service import TransferJobService
@@ -48,7 +54,13 @@ class CopyActionMixin:
         copy_serializer_class: Serializer for the response.
 
     Records the new copy as `copied`, the source's name as its previous name, like a
-    storage or document copy.
+    storage or document copy. The response is the copy, plus `warnings`: what the copy
+    left out (file actions the copier does not hold), empty when nothing was.
+
+    Copying needs View on the source (its lookup: a source the caller cannot view is
+    answered like a missing one) and the action map's Create on the type; Export is
+    not asked, a copy stays inside the organization. The copy is a new item, so the
+    source's own rules are not copied; the rules every new item gets are written with it.
     """
 
     copy_service_class = None
@@ -69,10 +81,10 @@ class CopyActionMixin:
             extra["org_id"] = self.get_active_org_id()
         try:
             with transaction.atomic():
-                new_instance = self.copy_service_class().copy(
+                result = self.copy_service_class().copy(
                     instance, name=name, user=request.user, **extra
                 )
-                record_copy(instance, new_instance)
+                record_copy(instance, result.instance)
         except IntegrityError:
             logger.warning(
                 "Copy of %s#%s raced on a unique constraint; client should retry.",
@@ -84,7 +96,14 @@ class CopyActionMixin:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(
-            self.copy_serializer_class(new_instance, context=self.get_serializer_context()).data,
+            {
+                **self.copy_serializer_class(
+                    result.instance, context=self.get_serializer_context()
+                ).data,
+                "warnings": _FileAccessWarningSerializer(
+                    result.dropped_file_access, many=True
+                ).data,
+            },
             status=status.HTTP_201_CREATED,
         )
 
@@ -96,38 +115,57 @@ class CopyActionMixin:
         """
 
 
+class FlowNodeSaveLockViewSetMixin:
+    """Run a flow node's update in one transaction that first locks its flow and re-reads it.
+
+    Every check of the update, the secret Use check included, then judges the node as
+    the last save of its flow left it (`lock_flow_for_node_save`), and the serializer
+    does not lock again. Place it first in the bases, before
+    `SecretUseCheckedViewSetMixin`, whose check must run under the lock.
+    """
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            lock_flow_for_node_save(serializer.instance, serializer.context)
+            super().perform_update(serializer)
+
+
 class TriggerNodeUsePermissionMixin:
-    """Require FLOWS.USE, besides the action's own bit, to create or edit a trigger node.
+    """Require Run (USE) on the node's flow, besides Edit on it, to create or edit a trigger node.
 
     For the webhook, Telegram and schedule trigger node viewsets: a trigger node
-    starts flow runs by itself. Place it after the org-scoping mixin. Reads and
-    deletes keep their usual gate.
+    starts flow runs by itself. Place it before the flow content mixin, whose check of
+    a flow named in the body it extends. Reads and deletes keep their usual gate.
 
-    `create` is checked with the other permission checks, as there is no node to
-    look up. The detail actions are checked right after the org-scoped lookup, so
-    another org's node or a missing id is a 404 before any USE 403, and the 403
-    still comes before the body is validated or anything is written or sent.
+    The detail actions are checked right after the lookup, so another org's node, a
+    node of a hidden flow or a missing id is a 404 before any Run 403, and the 403
+    still comes before the body is validated or anything is written or sent. A flow
+    named in the body (`create`, or a node moved to another flow) is checked after
+    validation, right after its Edit check: a hidden flow fails at the field like a
+    missing one.
     """
 
     use_gated_detail_actions = frozenset({"update", "partial_update", "register_webhook"})
 
-    def check_permissions(self, request):
-        super().check_permissions(request)
-        if self.action == "create":
-            trigger_node_access.assert_may_write(request.user, self.get_active_org_id())
-
     def get_object(self):
         instance = super().get_object()
         if self.action in self.use_gated_detail_actions:
-            trigger_node_access.assert_may_write(self.request.user, self.get_active_org_id())
+            trigger_node_access.assert_may_write(self.request.user, instance.graph)
         return instance
+
+    def _assert_entity_action_through_parent(self, serializer, parent_field: str) -> None:
+        super()._assert_entity_action_through_parent(serializer, parent_field)
+        trigger_node_access.assert_may_write(
+            self.request.user, serializer.validated_data[parent_field]
+        )
 
 
 class BulkDeleteActionMixin:
     """Adds a ``bulk-delete`` action and a usage-guarded ``perform_destroy``.
 
     Requires `delete_service_class` (a BaseDeleteService subclass) and
-    `"bulk_delete": Permission.DELETE` in the ViewSet's `rbac_action_map`.
+    `"bulk_delete"` in the ViewSet's `rbac_action_map`: `Permission.DELETE`, or
+    `Permission.UPDATE` for rows that are a flow's content (versions).
     Place after the org-scoping mixin, which supplies `get_active_org_id`. The
     OpenAPI schema is attached on each concrete ViewSet with
     `@extend_schema_view`, not here.
@@ -207,7 +245,44 @@ class BulkDeleteActionMixin:
             raise NotImplementedError(f"{self.__class__.__name__} must set delete_service_class.")
 
 
+class _ItemBulkDeleteToRecycleBinMixin:
+    """Moves the requested items of the view's kind to the recycle bin, under the per-item delete rule.
+
+    For a viewset of `EntityPermissionQuerysetMixin` and an org scoping mixin whose items
+    go to the recycle bin; its `bulk_delete` action answers with this. Only the
+    organization's own items are deleted: a shared built-in item, a missing or foreign id
+    and an item the caller cannot View are all left out alike, uncounted and unreported.
+    Every item found needs Delete, all or nothing (`_ItemDeleteRule`).
+    """
+
+    def _bulk_delete_to_recycle_bin(self, request) -> Response:
+        body = BulkIdsSerializer(data=request.data)
+        if not body.is_valid():
+            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        ids = body.validated_data["ids"]
+        # Each binned item records itself; a request that binned none records nothing.
+        mark_request_handled()
+        kind = kind_for(self.entity_permission_kind)
+        delete_rule = _ItemDeleteRule(self.get_entity_permission_resolver(), kind)
+
+        with transaction.atomic():
+            # Deletability is ownership: a shared built-in row belongs to no organization.
+            owned = kind.model.objects.filter(id__in=ids, org_id=self.get_active_org_id())
+            items = list(delete_rule.viewable(owned))
+            delete_rule.assert_may_delete(items)
+            for item in items:
+                move_to_recycle_bin(item, request.user)
+
+        return Response({"deleted": len(items), "ids": ids}, status=status.HTTP_200_OK)
+
+
 class ToolUsageActionsMixin:
+    """The `usage` and `usage_detail` answers of a tool viewset of `EntityPermissionQuerysetMixin`.
+
+    Only tools the caller may View are answered: a hidden tool is absent from `usage`
+    and a 404 in `usage_detail`, exactly like a missing one.
+    """
+
     MAX_USAGE_IDS = api_settings.PAGE_SIZE
 
     def _usage_response(self, request, tool_model):
@@ -230,7 +305,12 @@ class ToolUsageActionsMixin:
                 )
             ids = set(ids)
 
-        rows = get_tools_usage(self.get_active_org_id(), tool_model, ids=ids)
+        rows = get_tools_usage(
+            self.get_active_org_id(),
+            tool_model,
+            ids=ids,
+            entity_permissions=self.get_entity_permission_resolver(),
+        )
 
         if not ids and len(rows) > self.MAX_USAGE_IDS:
             return Response(
@@ -254,7 +334,7 @@ class ToolUsageActionsMixin:
         except (TypeError, ValueError) as e:
             raise NotFound(f"{not_found_name} {pk} not found.") from e
         try:
-            detail = service_fn(tool_id, org_id)
+            detail = service_fn(tool_id, org_id, self.get_entity_permission_resolver())
         except ToolNotFoundError as e:
             raise NotFound(f"{not_found_name} {pk} not found.") from e
         serializer = ToolUsageDetailSerializer(detail)

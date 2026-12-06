@@ -135,7 +135,7 @@ class TestGraphCopyTaskNode:
             mode=ToolMode.ALLOW,
         )
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
 
         assert new_graph.task_node_list.count() == 1
         new_task_node = new_graph.task_node_list.get()
@@ -169,7 +169,7 @@ class TestGraphCopyTaskNode:
             surface_knowledge=knowledge, search_limit=3
         )
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
         new_task_node = new_graph.task_node_list.get()
         new_inline_surface = new_task_node.inline_surface
 
@@ -191,7 +191,7 @@ class TestGraphCopyTaskNode:
             can_view="allow",
         )
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
         new_task_node = new_graph.task_node_list.get()
         new_inline_surface = new_task_node.inline_surface
 
@@ -206,7 +206,7 @@ class TestGraphCopyTaskNode:
             inline_surface=inline_surface, python_tool=python_tool, mode=ToolMode.ALLOW
         )
 
-        GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
 
         assert source_graph.task_node_list.count() == 1
         assert (
@@ -237,7 +237,7 @@ class TestGraphCopyAgentNode:
         )
         task_b.context_tasks.set([task_a])
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
 
         assert new_graph.agent_node_list.count() == 1
         new_agent_node = new_graph.agent_node_list.get()
@@ -282,7 +282,7 @@ class TestGraphCopyAgentNode:
             surface_knowledge=knowledge, search_limit=7
         )
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
         new_agent_node = new_graph.agent_node_list.get()
         new_inline_surface = new_agent_node.inline_surface
 
@@ -309,7 +309,7 @@ class TestGraphCopyAgentNode:
             graph=source_graph, start_node_id=agent_node.id, end_node_id=task_node.id
         )
 
-        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        new_graph = GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
 
         new_agent_node = new_graph.agent_node_list.get()
         new_task_node = new_graph.task_node_list.get()
@@ -329,7 +329,7 @@ class TestGraphCopyAgentNode:
             agent_node=agent_node, name="task-b", order=1
         ).context_tasks.set([task_a])
 
-        GraphCopyService().copy(source_graph, org_id=source_graph.org_id)
+        GraphCopyService().copy(source_graph, org_id=source_graph.org_id).instance
 
         assert source_graph.agent_node_list.count() == 1
         assert AgentNodeTask.objects.filter(agent_node=agent_node).count() == 2

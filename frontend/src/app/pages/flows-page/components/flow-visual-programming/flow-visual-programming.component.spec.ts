@@ -1,5 +1,5 @@
 import { Dialog as CdkDialog, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, inject, input, NO_ERRORS_SCHEMA, output, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -14,9 +14,12 @@ import {
     UnsavedChangesDialogService,
 } from '@shared/components';
 import { ActionCode, BulkDeleteResponse, GraphSessionStatus, NodeType, ResourceCode } from '@shared/models';
-import { LlmConfigStorageService } from '@shared/services';
+import { LlmConfigStorageService, SecretsStorageService } from '@shared/services';
+import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
+import { INLINE_FORBIDDEN_CODES } from '../../../../core/interceptors/inline-forbidden-codes.context';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantService } from '../../../../features/flow-assistant/flow-assistant.service';
@@ -67,6 +70,10 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import {
+    FlowReadOnlyService,
+    HIDDEN_REFERENCES_MESSAGE,
+} from '../../../../visual-programming/services/flow-readonly.service';
 import { FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../../visual-programming/services/node-save-errors.store';
@@ -77,6 +84,7 @@ import { mapClassificationDecisionTableNodeToModel } from '../../../../visual-pr
 import { mapGraphNoteToModel } from '../../../../visual-programming/utils/load/nodes/graph-note.mapper';
 import { mapWebhookTriggerNodeToModel } from '../../../../visual-programming/utils/load/nodes/webhook-trigger-node.mapper';
 import {
+    liveAgent,
     liveClassificationTable,
     liveGraph,
     livePython,
@@ -217,6 +225,7 @@ class ShortcutsModalStubComponent {
 class VersionHistoryStubComponent {
     readonly graphId = input<number>();
     readonly graphSaveVersion = input<number | undefined>();
+    readonly entityActionsAllowed = input<ActionCode[] | undefined>();
     readonly hasUnsavedChanges = input(false);
     readonly selectedVersionId = input<number | null>(null);
     readonly previewedVersionId = input<number | null>(null);
@@ -351,7 +360,10 @@ describe('FlowVisualProgrammingComponent', () => {
                     },
                 },
                 { provide: LlmConfigStorageService, useValue: { getAllConfigs: () => of([]) } },
-                { provide: AgentDefinitionsApiService, useValue: { refreshDefinitions: () => of([]) } },
+                {
+                    provide: AgentDefinitionsApiService,
+                    useValue: { refreshDefinitions: () => of([]), getAgentDefinitions: () => of([]) },
+                },
                 { provide: UnsavedChangesRegistry, useValue: { register: vi.fn(), unregister: vi.fn() } },
                 {
                     provide: GraphCollaborationWsService,
@@ -754,7 +766,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(copyToClipboard).not.toHaveBeenCalled();
         });
 
-        it('Alt+S and Alt+C need no Use permission, like their buttons', () => {
+        it('Alt+S and Alt+C need no Run permission, like their buttons', () => {
             canRunFlows.set(false);
 
             press(ALT_S);
@@ -987,6 +999,33 @@ describe('FlowVisualProgrammingComponent', () => {
         function showsRemoteSave(): boolean {
             return flowService.getFlowState().nodes.some((node) => node.backendId === 77);
         }
+
+        it('reads the lists of visible items again with the reload: a flow made since the open is no longer hidden', () => {
+            // The node names its subflow, as every loaded node does; flow 40 was made after the editor opened.
+            const withNewSubflow = (saveVersion: number): GraphDto =>
+                graphDto({
+                    save_version: saveVersion,
+                    subgraph_node_list: [
+                        {
+                            ...liveGraph.subgraph_node_list![0],
+                            subgraph: 40,
+                            reference_names: { subgraph: 'New flow' },
+                        },
+                    ],
+                });
+            const subflowNode = (): NodeModel => flowService.nodes().find((node) => node.type === NodeType.SUBGRAPH)!;
+            const readOnly = TestBed.inject(FlowReadOnlyService);
+            flowsApi['getGraphById'].mockReturnValue(of(withNewSubflow(1)));
+            component.refreshCurrentFlow();
+            fixture.detectChanges();
+            expect(readOnly.holdsHiddenReference(subflowNode())).toBe(true);
+
+            flowsApi['getGraphsLight'].mockReturnValue(of([{ id: 40, name: 'New flow' }]));
+            flowsApi['getGraphById'].mockReturnValue(of(withNewSubflow(2)));
+            remoteSave();
+
+            expect(readOnly.holdsHiddenReference(subflowNode())).toBe(false);
+        });
 
         it('loads a save by a plugin, never taking it for the signed-in person', () => {
             // No profile is loaded here (the current user id is undefined), the case a loose `==` would take for "me".
@@ -1404,7 +1443,222 @@ describe('FlowVisualProgrammingComponent', () => {
         });
     });
 
-    describe('trigger nodes and the Use permission on flows', () => {
+    describe('a save the backend refuses over file access', () => {
+        const ROW = {
+            storage_file: 5,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'allow',
+            can_delete: 'unset',
+        } as const;
+        const MESSAGE = 'You can\'t give a machine Edit on File "q1.csv".';
+
+        function canvasPython(): NodeModel {
+            return flowService.nodes().find((node) => node.backendId === livePython.id)!;
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [{ ...livePython, storage_access_list: [] }],
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+            flowService.updateNode({ ...canvasPython(), storageAccessList: [ROW] });
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 403,
+                            error: {
+                                code: 'entity_permission_denied',
+                                message: MESSAGE,
+                                denied_entities: [{ entity_type: 'file', id: 5, name: 'q1.csv', action: 'update' }],
+                                hidden_denied_count: 0,
+                            },
+                        })
+                )
+            );
+        });
+
+        it("shows the refusal on the list of the node that gave the access, without a toast or the interceptor's reload", () => {
+            component.onGraphSave(flowService.getFlowState());
+
+            const [, payload, context] = flowsApi['bulkSaveGraph'].mock.calls[0] as [number, unknown, HttpContext];
+            expect((payload as { python_node_list: unknown[] }).python_node_list).toEqual([
+                expect.objectContaining({ storage_access_list: [ROW] }),
+            ]);
+            expect([...context.get(INLINE_FORBIDDEN_CODES)]).toEqual(['entity_permission_denied']);
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBe(MESSAGE);
+            expect(toast['error']).not.toHaveBeenCalled();
+            expect(component.hasUnsavedChanges()).toBe(true);
+        });
+
+        it('toasts a refusal about something other than files', () => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 403,
+                            error: {
+                                code: 'entity_permission_denied',
+                                message: "You can't use the agent.",
+                                denied_entities: [{ entity_type: 'agent', id: 3, name: 'Writer', action: 'use' }],
+                                hidden_denied_count: 0,
+                            },
+                        })
+                )
+            );
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasPython().id)).toBeNull();
+            expect(toast['error']).toHaveBeenCalledWith(
+                'Failed to save flow: You can\'t use the agent. Not allowed: Agent "Writer".'
+            );
+        });
+    });
+
+    describe('a save refused over file access, with two nodes giving file access', () => {
+        const grants = (storageFile: number) =>
+            ({
+                storage_file: storageFile,
+                can_list: 'unset',
+                can_view: 'allow',
+                can_edit: 'allow',
+                can_delete: 'unset',
+            }) as const;
+        const FIRST = { ...livePython, id: 41, uuid: 'python-41', node_number: 1, node_name: 'First' };
+        const SECOND = { ...livePython, id: 42, uuid: 'python-42', node_number: 2, node_name: 'Second' };
+
+        function canvasNode(backendId: number): NodeModel {
+            return flowService.nodes().find((node) => node.backendId === backendId)!;
+        }
+
+        function refuseWith(error: Record<string, unknown>): void {
+            flowsApi['bulkSaveGraph'].mockReturnValue(
+                throwError(() => new HttpErrorResponse({ status: error['status_code'] as number, error }))
+            );
+        }
+
+        beforeEach(() => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(
+                    graphDto({
+                        start_node_list: [liveStart],
+                        python_node_list: [
+                            { ...FIRST, storage_access_list: [] },
+                            { ...SECOND, storage_access_list: [] },
+                        ],
+                    })
+                )
+            );
+            component.refreshCurrentFlow();
+            flowService.updateNode({ ...canvasNode(41), storageAccessList: [grants(5)] });
+            flowService.updateNode({ ...canvasNode(42), storageAccessList: [grants(6)] });
+        });
+
+        it('shows the refusal only on the node whose list names the refused file', () => {
+            refuseWith({
+                status_code: 403,
+                code: 'entity_permission_denied',
+                message: 'Refused.',
+                denied_entities: [{ entity_type: 'file', id: 6, name: 'q2.csv', action: 'update' }],
+                hidden_denied_count: 0,
+            });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).toBeNull();
+            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).toContain('Refused.');
+        });
+
+        it.each([
+            {
+                refusal: 'a list too long',
+                error: { status_code: 400, code: 'temporary_policy_too_large', message: 'Too many single files.' },
+            },
+            {
+                refusal: 'a file inside a granted folder (not on any list)',
+                error: {
+                    status_code: 403,
+                    code: 'entity_permission_denied',
+                    message: 'Refused.',
+                    denied_entities: [{ entity_type: 'file', id: 99, name: 'inner.csv', action: 'update' }],
+                    hidden_denied_count: 0,
+                },
+            },
+        ])('shows $refusal on every sent node with rows', ({ error }) => {
+            refuseWith(error);
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const saveErrors = TestBed.inject(NodeSaveErrorsStore);
+            expect(saveErrors.fileAccessRefusal(canvasNode(41).id)).not.toBeNull();
+            expect(saveErrors.fileAccessRefusal(canvasNode(42).id)).not.toBeNull();
+            expect(toast['error']).not.toHaveBeenCalled();
+        });
+
+        it('toasts a refusal naming only items the user cannot see, on no list', () => {
+            refuseWith({
+                status_code: 403,
+                code: 'entity_permission_denied',
+                message: "You can't do this.",
+                denied_entities: [],
+                hidden_denied_count: 2,
+            });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
+            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining("You can't do this."));
+        });
+
+        it('still tells about a failed save of a flow the page has left', () => {
+            const answer = new Subject<GraphDto>();
+            flowsApi['bulkSaveGraph'].mockReturnValue(answer);
+            component.onGraphSave(flowService.getFlowState());
+            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ id: 2, start_node_list: [liveStart] })));
+            paramMap$.next(convertToParamMap({ id: '2' }));
+            fixture.detectChanges();
+
+            answer.error(new HttpErrorResponse({ status: 500, statusText: 'Server Error' }));
+
+            expect(toast['error']).toHaveBeenCalledWith(expect.stringContaining('Failed to save flow'));
+        });
+
+        it('leaves a plain 403 to the interceptor, which reloads the permissions, and toasts nothing itself', () => {
+            refuseWith({ status_code: 403, code: 'permission_denied', message: 'You do not have access.' });
+
+            component.onGraphSave(flowService.getFlowState());
+
+            const [, , context] = flowsApi['bulkSaveGraph'].mock.calls[0] as [number, unknown, HttpContext];
+            const plainForbidden = new HttpErrorResponse({ status: 403, error: { code: 'permission_denied' } });
+            expect(wasHandledByForbiddenInterceptor(plainForbidden, context)).toBe(true);
+            expect(toast['error']).not.toHaveBeenCalled();
+            expect(TestBed.inject(NodeSaveErrorsStore).fileAccessRefusal(canvasNode(41).id)).toBeNull();
+        });
+    });
+
+    describe("the open flow's own actions", () => {
+        it('makes the editor read-only and saves nothing on a flow the user may only view, whatever the role', () => {
+            flowsApi['getGraphById'].mockReturnValue(
+                of(graphDto({ start_node_list: [liveStart], entity_actions_allowed: [ActionCode.Read] }))
+            );
+            component.refreshCurrentFlow();
+
+            component.onGraphSave(flowService.getFlowState());
+
+            expect(TestBed.inject(FlowReadOnlyService).isReadOnly()).toBe(true);
+            expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('trigger nodes and the Run permission on this flow', () => {
         const savedWebhook = liveGraph.webhook_trigger_node_list![0];
         const savedSchedule = liveGraph.schedule_trigger_node_list![0];
         let nextRouteId = 600;
@@ -1480,8 +1734,14 @@ describe('FlowVisualProgrammingComponent', () => {
 
             beforeEach(() => {
                 openFlow(parentGraph);
+                // The canvas loads the secrets the user can see; here the user may use the one the subflow's code reads.
+                vi.spyOn(TestBed.inject(SecretsStorageService), 'canUseSecret').mockImplementation(
+                    (secretId) => secretId === livePython.python_code.secrets![0].id
+                );
                 // Used by this flow only, so an allowed unpack asks nothing and deletes the subflow.
-                flowsApi['getSubflowUsage'] = vi.fn().mockReturnValue(of({ parent_flow_ids: [1] }));
+                flowsApi['getSubflowUsage'] = vi
+                    .fn()
+                    .mockReturnValue(of({ parent_flow_ids: [1], parent_flows: [{ id: 1, name: 'Current' }] }));
                 const dialogs = TestBed.inject(ConfirmationDialogService);
                 refusal = vi.spyOn(dialogs, 'confirm').mockReturnValue(of<ConfirmationResult>('close'));
                 confirmWithOptions = vi
@@ -1509,7 +1769,15 @@ describe('FlowVisualProgrammingComponent', () => {
             it('refuses a subflow with trigger nodes without Use, before asking anything, and changes nothing', () => {
                 canRunFlows.set(false);
                 // Used elsewhere too: the usage question would come next, but the refusal comes first.
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1, 77],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: 77, name: 'Other' },
+                        ],
+                    })
+                );
                 const flowBefore = flowService.getFlowState();
 
                 unpack(subflowWithTrigger);
@@ -1535,12 +1803,94 @@ describe('FlowVisualProgrammingComponent', () => {
             });
 
             it('asks about a subflow used elsewhere, and keeps it unless told to delete it', () => {
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1, 77],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: 77, name: 'Other' },
+                        ],
+                    })
+                );
 
                 unpack(subflowWithTrigger);
 
                 expect(confirmWithOptions).toHaveBeenCalledOnce();
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+            });
+
+            it('refuses a subflow whose code reads a secret the user cannot see, like a paste, and changes nothing', () => {
+                const subflowWithHiddenSecret = graphDto({
+                    ...subflowWithoutTriggers,
+                    python_node_list: [
+                        {
+                            ...livePython,
+                            graph: SUBFLOW_ID,
+                            node_name: 'Sub python',
+                            python_code: { ...livePython.python_code, secrets: [{ id: null, name: 'PAYROLL_KEY' }] },
+                        },
+                    ],
+                });
+                const flowBefore = flowService.getFlowState();
+
+                unpack(subflowWithHiddenSecret);
+
+                expect(toast['warning']).toHaveBeenCalledExactlyOnceWith(
+                    `Nothing was unpacked. 1 node was not unpacked. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+                expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
+                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                expect(flowService.getFlowState()).toEqual(flowBefore);
+                expect(toast['success']).not.toHaveBeenCalled();
+            });
+
+            it('refuses a subflow with a node whose agent the user cannot see, and changes nothing', () => {
+                const subflowWithHiddenAgent = graphDto({
+                    ...subflowWithoutTriggers,
+                    agent_node_list: [
+                        {
+                            ...liveAgent,
+                            graph: SUBFLOW_ID,
+                            agent_definition: 9,
+                            reference_names: { agent_definition: 'Payroll' },
+                        },
+                    ],
+                });
+                // The page loaded the agents the user can see with the parent flow: none, so not agent 9.
+                const flowBefore = flowService.getFlowState();
+
+                unpack(subflowWithHiddenAgent);
+
+                expect(toast['warning']).toHaveBeenCalledExactlyOnceWith(
+                    `Nothing was unpacked. 1 node was not unpacked. ${HIDDEN_REFERENCES_MESSAGE}`,
+                    6000,
+                    'bottom-right'
+                );
+                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                expect(flowService.getFlowState()).toEqual(flowBefore);
+            });
+
+            it('still asks when the only other flow using the subflow is hidden, naming it', () => {
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({
+                        parent_flow_ids: [1],
+                        parent_flows: [
+                            { id: 1, name: 'Current' },
+                            { id: null, name: 'Secret flow' },
+                        ],
+                    })
+                );
+
+                unpack(subflowWithTrigger);
+
+                expect(confirmWithOptions).toHaveBeenCalledWith(
+                    expect.objectContaining({ message: expect.stringContaining('Secret flow') })
+                );
                 expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
             });
         });
@@ -1599,7 +1949,7 @@ describe('FlowVisualProgrammingComponent', () => {
             });
         });
 
-        describe('saving without the Use permission', () => {
+        describe('saving without the Run permission', () => {
             const webhookGraph = graphDto({ webhook_trigger_node_list: [savedWebhook] });
 
             beforeEach(() => canRunFlows.set(false));
@@ -2527,7 +2877,9 @@ describe('FlowVisualProgrammingComponent', () => {
                 flowsApi['getGraphById'].mockReturnValue(of({ ...CDT_GRAPH, subgraph_node_list: [SUBGRAPH_NODE] }));
                 component.refreshCurrentFlow();
                 flowsApi['getGraphById'].mockReturnValue(of(INNER_FLOW));
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1] }));
+                flowsApi['getSubflowUsage'].mockReturnValue(
+                    of({ parent_flow_ids: [1], parent_flows: [{ id: 1, name: 'Current' }] })
+                );
             });
 
             it('changes the canvas only once an explanation save in flight has answered, then saves with its version', () => {

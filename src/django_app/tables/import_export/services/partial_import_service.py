@@ -16,9 +16,11 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.preparation import convert_to_current_version, prepare_import_data
 from tables.import_export.registry import EntityRegistry
+from tables.import_export.services.import_service import _entity_permissions_of
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
@@ -98,21 +100,25 @@ class PartialImportService:
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
-        id_mapper = IDMapper()
-        # A trigger node among the imported nodes is live once saved, so the import
-        # needs flows:USE; refused here, before the transaction opens, so nothing is
-        # written. Only the collected node entries are imported, so only they count.
+        # The file is mapped only onto items the importer may view; the pasted nodes are
+        # checked again when the flow is saved, the persisted dependencies here.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
+        # A trigger node among the imported nodes is live once saved into `graph`, so
+        # the import needs Run on it; refused here, before the transaction opens, so
+        # nothing is written. Only the collected node entries are imported, so only
+        # they count.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_node_entries(
             nodes_data
         ):
-            trigger_node_access.assert_may_recreate(effective_permissions)
+            trigger_node_access._assert_may_recreate_into(id_mapper._entity_permissions, graph)
 
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.
         created_venv_ids: list[int] = []
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 # Step 1: import non-node dependencies (LLM configs, crews, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
@@ -201,7 +207,6 @@ class PartialImportService:
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
-
         for entity_type in dep_types:
             if not self.registry.has_strategy(entity_type):
                 logger.warning(
@@ -214,7 +219,7 @@ class PartialImportService:
             strategy = self.registry.get_strategy(entity_type)
             for entity_data in export_data.get(entity_type, []):
                 old_id = entity_data["id"]
-                existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+                existing = strategy._find_reusable(entity_data, id_mapper, org_id=org_id)
                 was_created = existing is None
 
                 if was_created and effective_permissions is not None:
@@ -232,6 +237,7 @@ class PartialImportService:
                     entity_data,
                     id_mapper,
                     is_main=False,
+                    reusable=existing,
                     org_id=org_id,
                     user=user,
                     created_venv_ids=created_venv_ids,

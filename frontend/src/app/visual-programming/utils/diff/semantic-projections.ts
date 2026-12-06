@@ -1,10 +1,5 @@
-import {
-    CustomPythonCode,
-    effectiveExecutionTimeoutSeconds,
-    ExecutionTimeoutLimits,
-    NodeType,
-    SystemOneQuestion,
-} from '@shared/models';
+import type { MachineFileAccessRow } from '@shared/components';
+import { effectiveExecutionTimeoutSeconds, ExecutionTimeoutLimits, NodeType, SystemOneQuestion } from '@shared/models';
 
 import {
     DEFAULT_INITIAL_STATE,
@@ -15,9 +10,14 @@ import {
 import { findCdtSection } from '../../core/models/cdt-section.model';
 import { ComputationConfig, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
-import { AgentNodeModel, BaseNodeModel, NodeModel, NoteLinkedRegion } from '../../core/models/node.model';
+import {
+    AgentNodeModel,
+    BaseNodeModel,
+    NodeModel,
+    NodePythonCode,
+    NoteLinkedRegion,
+} from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
-import { StorageGrants } from '../../core/models/storage-grants.model';
 import { InlineSurface } from '../../core/models/task-node.model';
 import { FieldName } from './field-display';
 import {
@@ -153,7 +153,7 @@ export const SEMANTIC_PROJECTIONS = {
             node_name: nodeName(node),
             // Only here: the webhook and table load mappers drop the venv, so their models never hold one.
             python_code: { ...pythonCode(node.data, context), venv_id: node.data.venv_id ?? null },
-            storage_grants: storageGrants(node.storageGrants),
+            storage_access_list: storageAccessList(node.storageAccessList),
             ...inputOutput(node),
         }),
         ignored: { test_input: TEST_AID, ...prefixKeys('data.', PYTHON_CODE_IGNORED) },
@@ -162,7 +162,7 @@ export const SEMANTIC_PROJECTIONS = {
         project: (node, context) => ({
             node_name: nodeName(node),
             python_code: pythonCode(node.data.python_code, context),
-            storage_grants: storageGrants(node.storageGrants),
+            storage_access_list: storageAccessList(node.storageAccessList),
             webhook_trigger: node.data.webhook_trigger,
         }),
         ignored: {
@@ -223,11 +223,19 @@ export const SEMANTIC_PROJECTIONS = {
         ignored: INLINE_SURFACE_IGNORED,
     },
     [NodeType.FILE_EXTRACTOR]: {
-        project: (node) => ({ node_name: nodeName(node), ...inputOutput(node) }),
+        project: (node) => ({
+            node_name: nodeName(node),
+            ...inputOutput(node),
+            storage_access_list: storageAccessList(node.storageAccessList),
+        }),
         ignored: {},
     },
     [NodeType.AUDIO_TO_TEXT]: {
-        project: (node) => ({ node_name: nodeName(node), ...inputOutput(node) }),
+        project: (node) => ({
+            node_name: nodeName(node),
+            ...inputOutput(node),
+            storage_access_list: storageAccessList(node.storageAccessList),
+        }),
         ignored: {},
     },
     [NodeType.SUBGRAPH]: {
@@ -308,7 +316,7 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                pre_storage_grants: storageGrants(node.preStorageGrants),
+                pre_storage_access_list: storageAccessList(node.preStorageAccessList),
                 post_computation: computation(
                     table.post_computation,
                     {
@@ -318,7 +326,7 @@ export const SEMANTIC_PROJECTIONS = {
                     },
                     context
                 ),
-                post_storage_grants: storageGrants(node.postStorageGrants),
+                post_storage_access_list: storageAccessList(node.postStorageAccessList),
                 condition_groups: keyedBy(
                     comparedConditionGroups(NodeType.CLASSIFICATION_TABLE, table.condition_groups ?? []),
                     ({ key }) => key,
@@ -378,12 +386,40 @@ function nodeName(node: BaseNodeModel): string {
     return stripNodeNumberSuffix(storedText(node.node_name ?? ''));
 }
 
+const FILE_ACCESS_COLUMNS = [
+    ['can_list', 'List'],
+    ['can_view', 'View'],
+    ['can_edit', 'Edit'],
+    ['can_delete', 'Delete'],
+] as const;
+
 /**
- * What code may do with the flow's attached files. A node the server stored no grants for (a version snapshot older
- * than grants) reads as every box ticked, as the server restores it.
+ * A file access list as a map compared whole, like `input_map`: each row by its file, `#12`, to what it allows and
+ * denies: `List, View allowed; Delete denied`. A file the reader can't see has no id on either side, and a version
+ * preview gives it no name either (the backend nulls the id and adds nothing), so such rows are told apart by what
+ * they allow alone: their texts are sorted, as rows come in no set order, then numbered `Hidden file 1`, `Hidden file 2`.
+ * A node without a list (a version older than file access lists) reads as an empty list, as a restore leaves it.
  */
-function storageGrants(grants: StorageGrants | undefined): Projection {
-    return { read: grants?.read ?? true, write: grants?.write ?? true, delete: grants?.delete ?? true };
+function storageAccessList(rows: readonly MachineFileAccessRow[] | undefined): Projection {
+    const projection: Record<string, string> = Object.create(null);
+    const hiddenTexts: string[] = [];
+    for (const row of rows ?? []) {
+        if (row.storage_file === null) hiddenTexts.push(fileAccessText(row));
+        else projection[`#${row.storage_file}`] = fileAccessText(row);
+    }
+    hiddenTexts.sort().forEach((text, index) => (projection[`Hidden file ${index + 1}`] = text));
+    return projection;
+}
+
+function fileAccessText(row: MachineFileAccessRow): string {
+    const labelsOf = (state: 'allow' | 'deny'): string =>
+        FILE_ACCESS_COLUMNS.filter(([field]) => row[field] === state)
+            .map(([, label]) => label)
+            .join(', ');
+    const allowed = labelsOf('allow');
+    const denied = labelsOf('deny');
+    const parts = [allowed && `${allowed} allowed`, denied && `${denied} denied`].filter(Boolean);
+    return parts.length > 0 ? parts.join('; ') : 'Nothing set';
 }
 
 function inputOutput(node: BaseNodeModel): Projection {
@@ -432,7 +468,7 @@ function wholePixelRegion(region: NoteLinkedRegion | null | undefined): Projecti
 }
 
 /** Secrets are compared by their resolved names; on the version side, the names a restore re-links. */
-function pythonCode(code: CustomPythonCode, context: ProjectionContext): Projection {
+function pythonCode(code: NodePythonCode, context: ProjectionContext): Projection {
     return {
         code: storedText(code.code),
         entrypoint: code.entrypoint,

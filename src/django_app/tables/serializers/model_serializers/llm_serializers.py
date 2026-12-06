@@ -25,6 +25,7 @@ from tables.models.llm_models import (
     SystemOneConfig,
 )
 from tables.models.secret_models import Secret
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 
 
@@ -42,7 +43,11 @@ class RealtimeModelSerializer(AuthorSummarySerializerMixin, serializers.ModelSer
         ]
 
 
-class RealtimeConfigSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
+class RealtimeConfigSerializer(
+    ReferenceNamesSerializerMixin, AuthorSummarySerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -76,8 +81,10 @@ class RealtimeTranscriptionModelSerializer(
 
 
 class RealtimeTranscriptionConfigSerializer(
-    AuthorSummarySerializerMixin, serializers.ModelSerializer
+    ReferenceNamesSerializerMixin, AuthorSummarySerializerMixin, serializers.ModelSerializer
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -133,10 +140,13 @@ def system_one_model_error(provider: str, model_name: str | None) -> str | None:
 
 
 class SystemOneConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
+    reference_name_fields = {"api_key_secret_id": "secret"}
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",

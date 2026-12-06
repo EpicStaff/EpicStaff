@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 from ai_models.models import LLMConfig
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.scoping.entity_permission_fields import _OwnerFollowingRelatedField
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.default_surfaces import (
+    _assert_agent_default_surfaces_may_be_set,
+)
 
 from agents.models.agent_models import (
     AgentDefaultSurface,
@@ -45,7 +52,11 @@ class AgentDefaultSurfaceReadSerializer(serializers.ModelSerializer):
 
 
 class AgentDefaultSurfaceWriteSerializer(serializers.Serializer):
-    surface = OrgScopedPrimaryKeyRelatedField(queryset=Surface.objects.all())
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(), owner_kind="agent", owner_path="owner_agent"
+    )
     place = serializers.ChoiceField(choices=SurfacePlace.choices)
 
 
@@ -81,7 +92,9 @@ class InstructionListField(serializers.ListField):
         return [dict(instruction) for instruction in instruction_list]
 
 
-class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class AgentDefinitionReadSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     default_surfaces = serializers.SerializerMethodField()
     instructions = serializers.CharField(read_only=True)
     agent_definition_realtime_config_id = serializers.SerializerMethodField()
@@ -227,6 +240,13 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
         return attrs
 
+    def _assert_default_surface_file_access_may_be_set(self, instance, items) -> None:
+        # The default surfaces give the agent their file access in realtime; runs before
+        # anything is written.
+        _assert_agent_default_surfaces_may_be_set(
+            _ceiling_for_request(self.context.get("request")), instance, items
+        )
+
     def _validate_fallback_llm_config(self, attrs):
         # A partial update sends only some fields: judge the saved pair after the write.
         primary = attrs.get("llm_config", self.instance.llm_config if self.instance else None)
@@ -253,6 +273,7 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
     def create(self, validated_data):
         default_surfaces_data = validated_data.pop("default_surfaces", [])
+        self._assert_default_surface_file_access_may_be_set(None, default_surfaces_data)
 
         try:
             instance = super().create(validated_data)
@@ -268,17 +289,28 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
     def update(self, instance, validated_data):
         default_surfaces_data = validated_data.pop("default_surfaces", None)
+        with transaction.atomic():
+            if default_surfaces_data is not None:
+                # The check judges the default surfaces as the last save of the agent left
+                # them: the agent is locked and re-read first.
+                lock_org_checked_saves(instance.org_id)
+                instance.refresh_from_db(
+                    from_queryset=AgentDefinition.all_objects.select_for_update(
+                        no_key=True, of=("self",)
+                    )
+                )
+                self._assert_default_surface_file_access_may_be_set(instance, default_surfaces_data)
 
-        try:
-            instance = super().update(instance, validated_data)
-        except IntegrityError as exc:
-            # Backstop for a concurrent insert that slipped past the unique validator.
-            raise serializers.ValidationError({"name": [DUPLICATE_NAME_MESSAGE]}) from exc
+            try:
+                instance = super().update(instance, validated_data)
+            except IntegrityError as exc:
+                # Backstop for a concurrent insert that slipped past the unique validator.
+                raise serializers.ValidationError({"name": [DUPLICATE_NAME_MESSAGE]}) from exc
 
-        if default_surfaces_data is not None:
-            AgentDefinitionSurfaceService.set_default_surfaces(
-                agent_definition=instance,
-                items=default_surfaces_data,
-            )
+            if default_surfaces_data is not None:
+                AgentDefinitionSurfaceService.set_default_surfaces(
+                    agent_definition=instance,
+                    items=default_surfaces_data,
+                )
 
         return instance

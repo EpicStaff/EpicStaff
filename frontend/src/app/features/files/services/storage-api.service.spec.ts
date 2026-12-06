@@ -73,6 +73,22 @@ describe('StorageApiService', () => {
         return { response: () => response, error: () => error };
     }
 
+    describe('downloadZip', () => {
+        it('reads which files the server left out from the X-Download-Manifest header', () => {
+            let result: { blob: Blob; skipped: { count: number; names: string[] } } | undefined;
+            service.downloadZip(['docs']).subscribe((value) => (result = value));
+
+            const request = httpMock.expectOne('/api/storage/download-zip/');
+            expect(request.request.body).toEqual({ paths: ['docs'] });
+            request.flush(new Blob(['zip']), {
+                headers: { 'X-Download-Manifest': '{"skipped": {"count": 3, "names": ["docs/a.txt", "docs/b.txt"]}}' },
+            });
+
+            expect(result?.blob).toBeInstanceOf(Blob);
+            expect(result?.skipped).toEqual({ count: 3, names: ['docs/a.txt', 'docs/b.txt'] });
+        });
+    });
+
     it.each([
         { method: 'previewBlob', maxBytes: undefined, url: '/api/storage/preview/', range: null },
         { method: 'downloadBlob', maxBytes: undefined, url: '/api/storage/download/', range: null },

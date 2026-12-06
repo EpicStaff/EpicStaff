@@ -111,15 +111,18 @@ class BaseConfigStrategy(EntityImportExportStrategy):
             data={**data, **resolved_fks, **tag_overrides, "org": org_id}
         )
         serializer.is_valid(raise_exception=True)
-        self._check_secret_use(serializer.validated_data, user=kwargs.get("user"), org_id=org_id)
+        self._check_secret_use(
+            serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
+        )
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 
-    def _check_secret_use(self, data: dict, *, user, org_id: int | None) -> None:
+    def _check_secret_use(self, data: dict, actor: SecretActor | None) -> None:
         if self.secret_use_check is None:
             return
         # Import has no request to read the actor from. Without a user there is no
-        # one to hold secrets:USE, so a config with markers is denied.
-        actor = SecretActor(user=user, org_id=org_id) if user is not None else None
+        # one to hold secrets:USE, so a config with markers is denied. Each config is a
+        # write of its own: the first config refused for lacking Use ends the import,
+        # naming its secrets only.
         try:
             # Import always creates the config, so every marker and endpoint in it is new.
             self.secret_use_check(actor, None, data)
@@ -229,7 +232,13 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
         provider, model_name = self._catalog_names(data, id_mapper)
         data = self._fitted(data, provider, model_name)
         ConfigValidationService().validate_import(
-            provider, data["parameters"], data["connection"], kwargs.get("org_id")
+            provider,
+            data["parameters"],
+            data["connection"],
+            kwargs.get("org_id"),
+            # A marker naming a secret out of the importer's sight is refused like one
+            # naming no secret.
+            actor=id_mapper._secret_actor_of(kwargs.get("user"), kwargs.get("org_id")),
         )
         return super().create_entity(data, id_mapper, **kwargs)
 

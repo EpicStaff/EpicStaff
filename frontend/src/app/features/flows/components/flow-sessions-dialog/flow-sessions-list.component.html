@@ -28,6 +28,7 @@
 
             <div class="action-buttons">
                 <button
+                    *appHasEntityAction="[flow, ActionCode.Update, ResourceCode.Flows]"
                     type="button"
                     class="delete-btn"
                     [class.delete-btn--hidden]="selectedIds().size === 0"
@@ -37,7 +38,7 @@
                     Delete Selected
                 </button>
                 <app-action-dropdown-button
-                    *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
+                    *appHasEntityAction="[flow, ActionCode.Export, ResourceCode.Flows]"
                     [label]="'Export (' + (selectedIds().size === 0 ? totalCount() : selectedIds().size) + ')'"
                     [items]="exportItems"
                     [buttonWidth]="null"

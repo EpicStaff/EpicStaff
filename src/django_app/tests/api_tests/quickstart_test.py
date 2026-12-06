@@ -171,7 +171,7 @@ def test_post_quickstart_creates_configs_in_db(
 def _assert_stored_as_catalog_defaults(config, kind, provider_name, **overrides):
     service = ConfigValidationService()
     assert config.parameters == {**service.defaults(kind, provider_name, config.model.name), **overrides}
-    service.validate(kind, provider_name, config.model.name, config.parameters, config.connection, config.org_id)
+    service.validate(kind, provider_name, config.model.name, config.parameters, config.connection, config.org_id, actor=None)
 
 
 @pytest.mark.django_db
@@ -242,7 +242,7 @@ def test_quickstart_uses_the_built_in_catalog_models_and_stores_valid_configs(
     ):
         assert config.model.org_id is None
         service.validate(
-            kind, provider_name, config.model.name, config.parameters, config.connection, acme.id
+            kind, provider_name, config.model.name, config.parameters, config.connection, acme.id, actor=None
         )
 
 

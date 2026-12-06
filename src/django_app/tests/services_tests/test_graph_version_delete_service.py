@@ -12,6 +12,7 @@ from tables.models import Graph, GraphVersion
 from rbac.models import Organization, ResourceLastEdit
 from tables.services.delete_services import GraphVersionDeleteService
 from rbac.access.effective import EffectivePermissions
+from rbac.models.enums import Permission
 
 
 @pytest.fixture
@@ -29,8 +30,13 @@ def _version(org, name="v1"):
     return GraphVersion.objects.create(graph=graph, name=name, snapshot={})
 
 
-def _no_permissions():
-    return EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+def _flow_editor():
+    """Deleting a version edits its flow: View and Edit on flows, nothing else."""
+    return EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={"flows": int(Permission.READ | Permission.UPDATE)},
+    )
 
 
 @pytest.mark.django_db
@@ -39,7 +45,7 @@ def test_response_carries_empty_skipped_and_usage_like_every_sibling(org_a):
     version = _version(org_a)
 
     result = GraphVersionDeleteService(
-        org_id=org_a.id, effective=_no_permissions(), user=None
+        org_id=org_a.id, effective=_flow_editor(), user=None
     ).preview([version.id])
 
     assert result.skipped == []
@@ -64,7 +70,7 @@ def test_bulk_delete_soft_deletes_the_version_without_recording_a_deleter(
     )
 
     result = GraphVersionDeleteService(
-        org_id=org_a.id, effective=_no_permissions(), user=user
+        org_id=org_a.id, effective=_flow_editor(), user=user
     ).delete([version.id])
 
     assert result.deleted_ids == [version.id]
@@ -82,7 +88,7 @@ def test_another_orgs_version_is_not_found(org_a, org_b):
     foreign = _version(org_b)
 
     result = GraphVersionDeleteService(
-        org_id=org_a.id, effective=_no_permissions(), user=None
+        org_id=org_a.id, effective=_flow_editor(), user=None
     ).delete([foreign.id])
 
     assert result.not_found_ids == [foreign.id]

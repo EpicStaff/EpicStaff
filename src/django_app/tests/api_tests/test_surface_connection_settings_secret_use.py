@@ -11,6 +11,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.services.secrets.exceptions import SecretUseDeniedError
+from tables.services.secrets import secret_service
 from tables.services.secrets.secret_use_checks import check_task_node_write
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -30,7 +31,12 @@ def _user_client(custom_role_user, org, email, secrets_permission):
     user = custom_role_user(
         org,
         email,
-        {ResourceType.SECRETS: secrets_permission, ResourceType.SURFACES: SURFACES_CRUD},
+        {
+            ResourceType.SECRETS: secrets_permission,
+            ResourceType.SURFACES: SURFACES_CRUD,
+            # A connection names its python tool, which needs View on that tool.
+            ResourceType.TOOLS: Permission.READ,
+        },
     )
     return _client(user, org)
 
@@ -48,6 +54,12 @@ def use_client(custom_role_user, default_org):
         "connection-use@example.com",
         Permission.READ | Permission.USE,
     )
+
+
+@pytest.fixture
+def prod_db_secret(default_org):
+    # A custom role may name only a secret it can view in a marker.
+    return secret_service.create(text="prod-db-connection-uri", org=default_org, name="prod_db")
 
 
 @pytest.fixture
@@ -99,7 +111,9 @@ class TestSurfaceConnectionMarkers:
         assert "python_tools" in response.json()["message"]
         assert not Surface.objects.filter(name="marker-create").exists()
 
-    def test_creating_with_a_marker_with_use_is_allowed(self, use_client, python_tool):
+    def test_creating_with_a_marker_with_use_is_allowed(
+        self, use_client, python_tool, prod_db_secret
+    ):
         response = use_client.post(
             SURFACES_URL,
             {"name": "marker-create", "python_tools": [_connection(python_tool, MARKER_SETTINGS)]},

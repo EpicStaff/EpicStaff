@@ -9,6 +9,7 @@ from functools import partial
 
 from django.db import close_old_connections, transaction
 from django.db.models import Count, Q, QuerySet
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import ApiKey, Organization
 from rest_framework.exceptions import NotFound
 from src.shared.models import UserAction
@@ -68,13 +69,21 @@ class TransferJobService:
             api_key: The API key the request authenticated with, if any; never client input.
 
         Raises:
-            ExportEntitiesNotFoundError: An id is no item `user` may export from `org_id`.
+            ExportEntitiesNotFoundError: An id is no item `user` may export from `org_id`,
+                or one whose item (a session's flow) `user` cannot view.
+            EntityPermissionDeniedError: `user` can view every item and lacks the
+                definition's `permission` on some.
             TooManyTransferJobsError: `user` or `org_id` is at its unfinished-job limit.
         """
         request = definition.build_request(validated_data)
         selected = definition.selected_items(user=user, org_id=org_id, request=request)
         if selected.count() != len(request["ids"]):
             raise ExportEntitiesNotFoundError()
+        definition._assert_may_export(
+            selected,
+            entity_permissions=EntityPermissionResolver.for_user(user, org_id),
+            not_found=ExportEntitiesNotFoundError(),
+        )
         display_name = definition.display_name(selected, request)
 
         with transaction.atomic():
@@ -127,7 +136,13 @@ class TransferJobService:
             FlowWithTriggerNodesRequiresUsePermissionError: See `check_job_archive`.
             TooManyTransferJobsError: `user` or `org_id` is at its unfinished-job limit.
         """
-        check_job_archive(archive_path, main_entity=entity_type, user=user, org_id=org_id)
+        check_job_archive(
+            archive_path,
+            main_entity=entity_type,
+            user=user,
+            org_id=org_id,
+            replace_existing=settings is not None and settings.replace_existing,
+        )
 
         store = store if store is not None else TransferArchiveStore()
         job_id = uuid.uuid4()
