@@ -103,7 +103,7 @@
                         <span class="self-role">{{ row['roleName'] ?? '—' }}</span>
                     } @else {
                         <app-select
-                            [items]="roleItems()"
+                            [items]="memberRoleItems()"
                             [selectedValue]="row['role']"
                             (selectedValueChange)="onRoleSelected(row, $event)"
                             placeholder="Select role"

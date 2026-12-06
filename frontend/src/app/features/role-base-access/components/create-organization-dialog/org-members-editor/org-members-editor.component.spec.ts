@@ -57,21 +57,32 @@ function user(id: number): AdminCreateUserResponse {
     };
 }
 
-function member(id: number, roleId: number): AdminCreateUserResponse {
+function member(id: number, roleId: number, roleName = `role-${roleId}`): AdminCreateUserResponse {
     return {
         ...user(id),
         memberships: [
             {
                 id: membershipIdOf(id),
                 organization: { id: ORG_ID, name: 'Acme' },
-                role: { id: roleId, name: `role-${roleId}` },
+                role: { id: roleId, name: roleName },
                 joined_at: '2026-01-01T00:00:00Z',
             },
         ],
     };
 }
 
-function render(users: AdminCreateUserResponse[], mode: { isEditMode: boolean; organizationId: number | null }) {
+const ALL_BUILT_IN_ROLES = [
+    role(UserRole.SUPER_ADMIN, 'Super Admin'),
+    role(UserRole.ORG_ADMIN, 'Org Admin'),
+    role(UserRole.MEMBER, 'Member'),
+    role(UserRole.VIEWER, 'Viewer'),
+];
+
+function render(
+    users: AdminCreateUserResponse[],
+    mode: { isEditMode: boolean; organizationId: number | null },
+    assignableBuiltInRoles: GetRoleResponse[] = ALL_BUILT_IN_ROLES
+) {
     const memberships = {
         list: vi.fn(),
         create: vi.fn(() => of({})),
@@ -93,12 +104,7 @@ function render(users: AdminCreateUserResponse[], mode: { isEditMode: boolean; o
                 useValue: {
                     loadAssignableRoles: () =>
                         of({
-                            built_in_roles: [
-                                role(UserRole.SUPER_ADMIN, 'Super Admin'),
-                                role(UserRole.ORG_ADMIN, 'Org Admin'),
-                                role(UserRole.MEMBER, 'Member'),
-                                role(UserRole.VIEWER, 'Viewer'),
-                            ],
+                            built_in_roles: assignableBuiltInRoles,
                             results: [],
                             count: 0,
                             next: null,
@@ -466,5 +472,61 @@ describe('OrgMembersEditorComponent search', () => {
         search('');
         expect(selectedIds()).toEqual([SELF_ID, 2]);
         expect(tableSelectedIds()).toEqual([SELF_ID, 2]);
+    });
+});
+
+describe('OrgMembersEditorComponent member whose role is above the assignable roles', () => {
+    // The caller may grant only Member (shown as "Editor") and Viewer; user 2 already holds Org Admin.
+    const ASSIGNABLE_BELOW_ORG_ADMIN = [role(UserRole.MEMBER, 'Member'), role(UserRole.VIEWER, 'Viewer')];
+    const USERS = [user(SELF_ID), member(2, UserRole.ORG_ADMIN, 'Org Admin'), member(3, UserRole.VIEWER, 'Viewer')];
+
+    function normalizedText(element: Element): string {
+        return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
+    }
+
+    function rowRoleSelect(fixture: { nativeElement: HTMLElement }, email: string): HTMLElement {
+        const rowElement = [...fixture.nativeElement.querySelectorAll('.table-row')].find((element) =>
+            element.textContent?.includes(email)
+        )!;
+        return rowElement.querySelector('app-select') as HTMLElement;
+    }
+
+    function openOptions(fixture: { detectChanges(): void }, select: HTMLElement): HTMLButtonElement[] {
+        (select.querySelector('[data-test="select-trigger"]') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        return [...document.querySelectorAll<HTMLButtonElement>('[data-test="select-option"]')];
+    }
+
+    afterEach(() => {
+        document.querySelectorAll('.cdk-overlay-container').forEach((container) => (container.innerHTML = ''));
+    });
+
+    it('shows the role name, not its id or the placeholder, in the chip and in the row', () => {
+        const { fixture } = render(USERS, EDIT_MODE, ASSIGNABLE_BELOW_ORG_ADMIN);
+        const element = fixture.nativeElement as HTMLElement;
+
+        expect({
+            chips: [...element.querySelectorAll('.role-chip')].map(normalizedText),
+            rowRole: normalizedText(rowRoleSelect(fixture, 'user2@example.com').querySelector('.selector__text')!),
+        }).toEqual({ chips: ['Org Admin 1', 'Viewer 1'], rowRole: 'Org Admin' });
+    });
+
+    it('offers that role only as a disabled option in the row, and not in "Role for selected"', () => {
+        const { fixture } = render(USERS, EDIT_MODE, ASSIGNABLE_BELOW_ORG_ADMIN);
+        const element = fixture.nativeElement as HTMLElement;
+
+        const rowOptions = openOptions(fixture, rowRoleSelect(fixture, 'user2@example.com'));
+        const optionStates = rowOptions.map((option) => [normalizedText(option), option.disabled]);
+        expect(optionStates.sort()).toEqual([
+            ['Editor', false],
+            ['Org Admin', true],
+            ['Viewer', false],
+        ]);
+        (document.querySelector('.cdk-overlay-backdrop') as HTMLElement | null)?.click();
+        fixture.detectChanges();
+        document.querySelectorAll('.cdk-overlay-container').forEach((container) => (container.innerHTML = ''));
+
+        const bulkOptions = openOptions(fixture, element.querySelector('app-select.bulk-role-select') as HTMLElement);
+        expect(bulkOptions.map(normalizedText)).toEqual(['Editor', 'Viewer']);
     });
 });
