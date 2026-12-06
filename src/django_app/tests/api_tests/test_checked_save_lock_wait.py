@@ -143,3 +143,33 @@ def test_a_restore_asks_its_checks_under_the_org_lock(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert restore_checks_seen_under_the_lock == [True]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_bulk_restore_stops_at_the_first_lock_wait_and_fails_every_item_left(
+    admin_client, acme, org_lock_held_elsewhere, monkeypatch
+):
+    """Flows "One", "Two" and "Three" are binned; another save holds the org lock past the limit."""
+    monkeypatch.setattr(checked_save_locks, "_LOCK_WAIT_LIMIT", "200ms")
+    waits = []
+    lock = bulk_service.lock_org_checked_saves
+
+    def lock_and_count(org_id):
+        waits.append(org_id)
+        lock(org_id)
+
+    monkeypatch.setattr(bulk_service, "lock_org_checked_saves", lock_and_count)
+    flows = [Graph.objects.create(org=acme, name=name) for name in ("One", "Two", "Three")]
+    for flow in flows:
+        flow.delete()
+    org_lock_held_elsewhere(acme.pk)
+
+    response = admin_client.post(
+        f"{FLOWS_URL}recycle-bin/restore/", {"ids": [flow.pk for flow in flows]}, format="json"
+    )
+
+    assert len(waits) == 1
+    body = response.json()
+    assert sorted(failure["name"] for failure in body["failed"]) == ["One", "Three", "Two"]
+    assert body["restored"] == []
+    assert Graph.objects.filter(pk__in=[flow.pk for flow in flows]).count() == 0

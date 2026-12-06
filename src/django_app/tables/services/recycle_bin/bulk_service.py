@@ -6,7 +6,7 @@ from collections.abc import Callable
 from django.db import transaction
 from django.db.models import QuerySet
 from rest_framework.exceptions import APIException
-from tables.exceptions import NotInRecycleBinError
+from tables.exceptions import NotInRecycleBinError, OrgSaveInProgressError
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
@@ -56,7 +56,8 @@ class RecycleBinBulkService:
         """
         mark_request_handled()
         result = BulkRestoreResult()
-        for root in cls._roots(binned, ids):
+        roots = cls._roots(binned, ids)
+        for root in roots:
             try:
                 with transaction.atomic():
                     # The checks judge the item under the lock its restore takes.
@@ -66,6 +67,11 @@ class RecycleBinBulkService:
                     _assert_user_may_restore(resource, user, org_id, root)
                     restored = RestoreService.restore(root)
                 result.restored.append(restored)
+            except OrgSaveInProgressError as error:
+                # Every later item would wait out the same lock: report them all now.
+                for left in (root, *roots):
+                    result.failed.append(cls._failure(resource, left, error))
+                break
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))
         return result
