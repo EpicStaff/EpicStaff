@@ -2,9 +2,9 @@
 
 The ws ticket carries only the user, so the graph's organisation decides who may join its
 edit channel. A graph owned by another organisation has to look exactly like a missing one
-(close 4404), a member of the owning organisation without READ on flows is refused (4403),
-and a refused caller must never reach the channel: connected editors see nothing of the
-attempt and the caller never enters presence.
+(close 4404), and so does one a member of the owning organisation cannot view. A refused
+caller must never reach the channel: connected editors see nothing of the attempt and the
+caller never enters presence.
 """
 
 import pytest
@@ -33,13 +33,13 @@ def member_without_flows_read(default_org, custom_role_user):
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_connect_by_member_without_flows_read_is_forbidden(
+async def test_connect_by_member_without_flows_read_is_rejected_as_missing(
     test_graph, member_without_flows_read, make_communicator
 ):
     communicator = make_communicator(test_graph.pk, member_without_flows_read)
     connected, code = await communicator.connect()
     assert not connected
-    assert code == 4403
+    assert code == 4404
 
 
 @pytest.mark.asyncio

@@ -5,8 +5,10 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Edge, EndNode, Graph, GraphOrganization, StartNode
 from tables.models.session_models import Session
+from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.fixtures import redis_client_mock  # noqa: F401
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -38,12 +40,11 @@ def _flow(default_org, *, flag, org_paths, defaults, org_stored=None):
 
 
 @pytest.fixture
-def viewer_acme(db, django_user_model, acme, role_viewer):
-    user = django_user_model.objects.create_user(
-        email="viewer-acme-persistent@example.com", password="StrongPass123!"
+def runner_acme(custom_role_member, acme):
+    """A member of Acme who may run flows but not edit them."""
+    return custom_role_member(
+        acme, {ResourceType.FLOWS: Permission.READ | Permission.USE}, "runner-acme-persistent"
     )
-    OrganizationUser.objects.create(user=user, org=acme, role=role_viewer)
-    return user
 
 
 @pytest.fixture
@@ -86,11 +87,11 @@ def test_run_merges_org_variables_into_session(org_client, default_org, redis_cl
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_takes_declared_org_value_from_storage(
-    client_as, viewer_acme, counter_flow_acme, redis_client_mock
+def test_run_as_runner_takes_declared_org_value_from_storage(
+    client_as, runner_acme, counter_flow_acme, redis_client_mock
 ):
     variables = _run_counter_flow(
-        client_as(viewer_acme), counter_flow_acme, {"counter": 999, "topic": "news"}
+        client_as(runner_acme), counter_flow_acme, {"counter": 999, "topic": "news"}
     )
 
     assert variables["counter"] == 5
@@ -98,11 +99,11 @@ def test_run_as_viewer_takes_declared_org_value_from_storage(
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_cannot_override_through_nested_variables_wrapper(
-    client_as, viewer_acme, counter_flow_acme, redis_client_mock
+def test_run_as_runner_cannot_override_through_nested_variables_wrapper(
+    client_as, runner_acme, counter_flow_acme, redis_client_mock
 ):
     variables = _run_counter_flow(
-        client_as(viewer_acme),
+        client_as(runner_acme),
         counter_flow_acme,
         {"variables": {"variables": {"counter": 999}}},
     )
@@ -141,10 +142,10 @@ def test_sub_flow_run_with_flows_update_key_takes_declared_org_value_from_storag
 
 
 @pytest.mark.django_db
-def test_run_with_viewer_api_key_takes_declared_org_value_from_storage(
-    issue_api_key, viewer_acme, counter_flow_acme, redis_client_mock
+def test_run_with_runner_api_key_takes_declared_org_value_from_storage(
+    issue_api_key, runner_acme, counter_flow_acme, redis_client_mock
 ):
-    raw_key, _ = issue_api_key(user=viewer_acme)
+    raw_key, _ = issue_api_key(user=runner_acme)
     client = APIClient()
     client.credentials(HTTP_X_API_KEY=raw_key)
 
@@ -154,11 +155,11 @@ def test_run_with_viewer_api_key_takes_declared_org_value_from_storage(
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_with_flows_update_in_active_org_takes_stored_value(
-    client_as, viewer_acme, beta, role_member, counter_flow_acme, redis_client_mock
+def test_run_as_runner_with_flows_update_in_active_org_takes_stored_value(
+    client_as, runner_acme, beta, role_member, counter_flow_acme, redis_client_mock
 ):
-    OrganizationUser.objects.create(user=viewer_acme, org=beta, role=role_member)
-    client = client_as(viewer_acme)
+    OrganizationUser.objects.create(user=runner_acme, org=beta, role=role_member)
+    client = client_as(runner_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
 
     variables = _run_counter_flow(client, counter_flow_acme, {"counter": 999})
@@ -167,8 +168,8 @@ def test_run_as_viewer_with_flows_update_in_active_org_takes_stored_value(
 
 
 @pytest.mark.django_db
-def test_run_as_viewer_cannot_seed_unstored_declared_path_through_domain_template(
-    client_as, viewer_acme, acme, redis_client_mock
+def test_run_as_runner_cannot_seed_unstored_declared_path_through_domain_template(
+    client_as, runner_acme, acme, redis_client_mock
 ):
     graph = _flow(
         acme,
@@ -178,7 +179,7 @@ def test_run_as_viewer_cannot_seed_unstored_declared_path_through_domain_templat
         org_stored={},
     )
 
-    variables = _run_counter_flow(client_as(viewer_acme), graph, {"seed": "forged"})
+    variables = _run_counter_flow(client_as(runner_acme), graph, {"seed": "forged"})
 
     assert variables["counter"] == "{seed}"
     assert variables["seed"] == "forged"

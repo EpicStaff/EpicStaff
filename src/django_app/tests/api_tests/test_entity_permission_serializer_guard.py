@@ -69,7 +69,14 @@ def _all_serializer_classes():
             if subclass not in seen:
                 seen.add(subclass)
                 stack.append(subclass)
-    return {cls for cls in seen if not cls.__module__.startswith("tests.")}
+    return {cls for cls in seen if not _defined_in_a_test(cls)}
+
+
+def _defined_in_a_test(serializer_class) -> bool:
+    # pytest imports a test file under its bare name ("test_x") as well as under "tests.",
+    # so serializers that other test files define for themselves come in either way.
+    module = serializer_class.__module__
+    return module.startswith("tests.") or module.rpartition(".")[2].startswith("test_")
 
 
 def _kind_fields_of(serializer):

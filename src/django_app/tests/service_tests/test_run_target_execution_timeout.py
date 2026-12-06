@@ -66,8 +66,8 @@ def test_test_run_publishes_the_timeout_of_the_resolved_payload(
 ):
     real_target = CODE_RUN_TARGETS["python_node"]
 
-    def build_payload_with_other_timeout(owner, storage_path):
-        payload = real_target.build_payload(owner, storage_path)
+    def build_payload_with_other_timeout(owner, storage_path, storage_access_by_key):
+        payload = real_target.build_payload(owner, storage_path, storage_access_by_key)
         return payload.model_copy(update={"execution_timeout": 77})
 
     monkeypatch.setitem(

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from src.shared.models import (
@@ -296,7 +297,7 @@ def test_a_rule_withholding_run_on_a_flow_using_the_trigger_refuses_the_change(
     django_user_model, acme, redis_client_mock, method, route, body
 ):
     """Run on flows by default is not enough: each flow using the trigger needs it."""
-    trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+    trigger = _trigger(acme, "orders", legacy_path_route=True)
     orders, payroll = (Graph.objects.create(name=name, org=acme) for name in ("Orders", "Payroll"))
     for flow in (orders, payroll):
         WebhookTriggerNode.objects.create(
@@ -472,14 +473,16 @@ def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
         ),
         kind=WebhookTriggerAuthKind.TELEGRAM,
     )
-    return TelegramTriggerNode.objects.create(
-        node_name="bot",
-        graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
-        webhook_trigger=trigger,
-        telegram_bot_api_key_secret=secret_service.create(
-            text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
-        ),
-    )
+    # The node registers once its save commits, as a real request's save does.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return TelegramTriggerNode.objects.create(
+            node_name="bot",
+            graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
+            webhook_trigger=trigger,
+            telegram_bot_api_key_secret=secret_service.create(
+                text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
+            ),
+        )
 
 
 def _callback_url(base_url: str, trigger: WebhookTrigger) -> str:

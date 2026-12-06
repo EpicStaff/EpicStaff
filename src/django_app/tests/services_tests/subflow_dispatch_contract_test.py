@@ -41,7 +41,7 @@ def test_copying_a_flow_keeps_separate_session(parent_and_child_graphs, default_
         graph=parent, subgraph=child, node_name="sub", separate_session=separate_session
     )
 
-    copied_graph = GraphCopyService().copy(parent, org_id=default_org.id)
+    copied_graph = GraphCopyService().copy(parent, org_id=default_org.id).instance
 
     assert copied_graph.subgraph_node_list.get().separate_session is separate_session
 

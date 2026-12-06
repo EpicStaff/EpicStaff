@@ -97,8 +97,8 @@ def assert_graph_readable(user, graph_id: int, *, api_key_org_id: int | None) ->
     key) names another org.
 
     Raises:
-        GraphNotFoundError (404): no graph the caller may know about.
-        PermissionDenied (403): a member of the owning org whose role lacks READ on FLOWS.
+        GraphNotFoundError (404): no graph the caller may know about, including a flow
+            the caller cannot view: View is the action asked, so there is no 403.
     """
     owner_org_id = Graph.objects.filter(pk=graph_id).values_list("org_id", flat=True).first()
     if owner_org_id is None:

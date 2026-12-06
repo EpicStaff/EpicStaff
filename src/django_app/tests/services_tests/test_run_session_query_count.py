@@ -40,8 +40,10 @@ SECRET_NAME = "query-count-key"
 # query; if it lowers it, update the number. It includes run admission, asked
 # before anything is written and again just before the publish: two queries each
 # (the organization is active, and no plugin grant of it is inactive). It also includes the
-# savepoint (SAVEPOINT, RELEASE) the warnings are saved in after the publish.
-RUN_SESSION_QUERY_COUNT = 68
+# warning steps after the publish, each in its own savepoint (SAVEPOINT, RELEASE): loading
+# the node surfaces, the knowledge search config warnings, and the outdated knowledge
+# warnings (the flow names and the knowledge nodes of the flow and its sub-flows).
+RUN_SESSION_QUERY_COUNT = 74
 
 
 def _python_node(graph: Graph, node_name: str, secret=None) -> PythonNode:

@@ -38,6 +38,8 @@ from tables.models import (
     PythonCodeTool,
     PythonCodeToolConfig,
     PythonNode,
+    RealtimeAgentChat,
+    RealtimeAgentDefinition,
     RealtimeChannel,
     RealtimeConfig,
     RealtimeModel,
@@ -150,6 +152,22 @@ def _realtime_channel(factory: RowFactory, index: int) -> RealtimeChannel:
         account_sid=f"AC{index}",
     )
     return channel
+
+
+def _realtime_session_item(factory: RowFactory, index: int) -> RealtimeSessionItem:
+    # An item is listed only inside a chat with an agent the caller may view.
+    agent = AgentDefinition.objects.create(org=factory.org, name=f"query-count-voice-agent-{index}")
+    connection_key = f"query-count-connection-{index}"
+    RealtimeAgentChat.objects.create(
+        rt_agent_definition=RealtimeAgentDefinition.objects.create(agent_definition=agent),
+        connection_key=connection_key,
+    )
+    return RealtimeSessionItem.objects.create(
+        org=factory.org,
+        created_by=factory.author(index),
+        connection_key=connection_key,
+        data={},
+    )
 
 
 def _owned(model, name_field: str, name: str, *, edited: bool = True, **fields):
@@ -336,12 +354,7 @@ LIST_CASES = [
         ),
         unrelated_per_row="tags",
     ),
-    ListCase(
-        "realtimesessionitem",
-        _owned(
-            RealtimeSessionItem, "connection_key", "query-count-connection", edited=False, data={}
-        ),
-    ),
+    ListCase("realtimesessionitem", _realtime_session_item),
     ListCase(
         "openairealtimeconfig",
         _owned(OpenAIRealtimeConfig, "custom_name", "query-count-openai"),
