@@ -16,6 +16,7 @@ from tables.import_export.services.import_service import ImportSettings
 from tables.models import TransferJob
 from tables.serializers.serializers import ImportRequestSerializer
 from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
@@ -93,6 +94,7 @@ class AgentDefinitionViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance):
+        lock_org_checked_saves(instance.org_id)
         # The agent's owned surfaces go to the bin with it: a deny of one that a node or
         # another agent uses frees what it denied there.
         _assert_surfaces_may_be_binned(
@@ -103,6 +105,8 @@ class AgentDefinitionViewSet(
     @extend_schema(request=AgentDefinitionWriteSerializer, responses=AgentDefinitionReadSerializer)
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        # Its default surfaces are checked against the rows they give its chat.
+        lock_org_checked_saves(self.get_active_org_id())
         write_serializer = self.get_serializer(data=request.data)
         write_serializer.is_valid(raise_exception=True)
         self.perform_create(write_serializer)

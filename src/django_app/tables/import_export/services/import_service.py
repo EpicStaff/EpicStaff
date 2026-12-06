@@ -21,6 +21,7 @@ from tables.import_export.preparation import prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -93,6 +94,7 @@ class ImportService:
 
         try:
             with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 ordered_types = self._resolve_import_order(export_data)
 
                 for entity_type in ordered_types:

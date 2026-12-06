@@ -9,7 +9,7 @@ from agents.serializers.surface_serializers import (
 from django.db import transaction
 from rest_framework import serializers
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
-from tables.services.flow_node_save_lock import lock_flow_for_node_save
+from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.node_lists import (
     _prepare_node_lists,

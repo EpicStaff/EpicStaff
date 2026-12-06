@@ -8,6 +8,7 @@ from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUnique
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.default_surfaces import (
     _assert_agent_default_surfaces_may_be_set,
@@ -292,6 +293,7 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             if default_surfaces_data is not None:
                 # The check judges the default surfaces as the last save of the agent left
                 # them: the agent is locked and re-read first.
+                lock_org_checked_saves(instance.org_id)
                 instance.refresh_from_db(
                     from_queryset=AgentDefinition.all_objects.select_for_update(
                         no_key=True, of=("self",)

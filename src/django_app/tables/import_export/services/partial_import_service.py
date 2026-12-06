@@ -20,6 +20,7 @@ from tables.import_export.services.import_service import _entity_permissions_of
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
@@ -117,6 +118,7 @@ class PartialImportService:
 
         try:
             with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 # Step 1: import non-node dependencies (LLM configs, crews, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(

@@ -10,7 +10,7 @@ from tables.models import Graph, Secret
 from tables.models.base_models import BaseGlobalNode, _storage_access_list_prefetches
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
-from tables.services.flow_node_save_lock import FLOW_LOCKED_CONTEXT_KEY, lock_flow
+from tables.services.checked_save_locks import FLOW_LOCKED_CONTEXT_KEY, lock_flow
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
     EdgeListValidationResult,
@@ -103,7 +103,7 @@ class GraphBulkSaveService:
         self._request = request
         # Locked before anything is read, so every node is read and checked as the last
         # save of the flow, a single node's save included, left it.
-        lock_flow(graph.pk)
+        lock_flow(graph.pk, graph.org_id)
         expected_save_version = validated_input["save_version"]
         deleted_data = validated_input.get("deleted", {})
         all_errors: dict = {}

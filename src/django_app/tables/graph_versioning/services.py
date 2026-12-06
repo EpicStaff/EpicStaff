@@ -20,6 +20,7 @@ from tables.models import (
     PythonCode,
 )
 from tables.models.python_models import linked_secrets_prefetch
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.machine_file_access.ceiling import (
     _ceiling_for_user,
     _render_file_access_warning,
@@ -313,6 +314,7 @@ class GraphVersioningService:
         nodes attach that gives more is refused.
         """
         source_graph = version.graph
+        lock_org_checked_saves(source_graph.org_id)
         references = self._references_of(user, source_graph, into=None)
         prepared = self._prepare(version, references)
         if references is not None:
@@ -481,6 +483,7 @@ class GraphVersioningService:
           successfully and the ID is a valid database row.
         """
         graph = version.graph
+        lock_org_checked_saves(graph.org_id)
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
 
         references = self._references_of(user, graph, into=graph)

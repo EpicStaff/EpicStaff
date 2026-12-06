@@ -268,6 +268,7 @@ from tables.serializers.transfer_job_serializers import (
 )
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.services.cdt_explain.service import CdtExplainService
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.classification_decision_table_node_service import (
     ClassificationDecisionTableNodeService,
 )
@@ -566,6 +567,7 @@ class PythonCodeToolViewSet(
         # The checks below and the secret Use check must judge the tool as this save
         # finds it: an instance read before another save of it committed would let this
         # save pass on, or write back, what that save changed (its `use_storage` for one).
+        lock_org_checked_saves(serializer.instance.org_id)
         serializer.instance.refresh_from_db(
             from_queryset=PythonCodeTool.all_objects.select_for_update(of=("self",))
         )

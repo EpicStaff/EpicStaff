@@ -28,9 +28,12 @@ from tables.serializers.transfer_job_serializers import (
     ExportJobCreatedSerializer,
     ExportJobCreateSerializer,
 )
+from tables.services.checked_save_locks import (
+    lock_flow_for_node_save,
+    lock_org_checked_saves,
+)
 from tables.services.delete_services import BaseDeleteService
 from tables.services.delete_services.base_delete_service import _ItemDeleteRule
-from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.tools_usage_service import ToolNotFoundError, get_tools_usage
 from tables.services.transfer_jobs.export_definitions import ExportJobDefinition
@@ -81,6 +84,8 @@ class CopyActionMixin:
             extra["org_id"] = self.get_active_org_id()
         try:
             with transaction.atomic():
+                # A copy attaching an existing surface is checked against its rows.
+                lock_org_checked_saves(extra.get("org_id"))
                 result = self.copy_service_class().copy(
                     instance, name=name, user=request.user, **extra
                 )

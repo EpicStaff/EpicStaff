@@ -13,6 +13,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
@@ -89,6 +90,7 @@ class SurfaceViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance):
+        lock_org_checked_saves(instance.org_id)
         # A deny the surface takes away frees what it denied to every agent using it.
         _assert_surfaces_may_be_binned(_ceiling_for_request(self.request), [instance])
         super().perform_destroy(instance)
@@ -108,6 +110,7 @@ class SurfaceViewSet(
     @extend_schema(request=SurfaceWriteSerializer, responses=SurfaceReadSerializer)
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        lock_org_checked_saves(self.get_active_org_id())
         ctx = self.get_serializer_context()
         # The `owner_agent` field answers a hidden agent like a missing one and needs
         # Edit on a new owner.
@@ -128,6 +131,7 @@ class SurfaceViewSet(
         instance = self.get_object()
         # Locked and re-read before it is validated or checked: the secret Use and file
         # access checks judge the surface as the last save of it left it.
+        lock_org_checked_saves(instance.org_id)
         instance.refresh_from_db(from_queryset=Surface.all_objects.select_for_update(of=("self",)))
         ctx = self.get_serializer_context()
         ctx["partial"] = True

@@ -13,7 +13,13 @@ import time
 import pytest
 from agents.models import AgentDefinition
 from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
-from agents.models.surface_models import Surface, SurfacePythonTool, SurfaceStorageItem
+from agents.models.surface_models import (
+    InlineSurface,
+    InlineSurfaceStorageItem,
+    Surface,
+    SurfacePythonTool,
+    SurfaceStorageItem,
+)
 from django.db import connection, transaction
 from rest_framework import status
 
@@ -462,3 +468,36 @@ def test_a_code_node_save_read_before_its_secret_was_dropped_cannot_declare_it_a
     assert_use_denied(second, secret)
     code.refresh_from_db()
     assert (code.code, list(code.secrets(manager="all_objects").all())) == (OTHER_CODE, [])
+
+
+# ---- two saves of different things, each reaching the other's rows ---------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_node_attaching_a_surface_while_the_surface_gets_a_storage_tool_is_checked_with_it(
+    builder_client, acme, flow, report, storage_tool
+):
+    # The task node's own surface may edit "report.csv"; the builder may only view it.
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=report,
+        can_view=ALLOW,
+        can_edit=ALLOW,
+    )
+    shared = Surface.objects.create(org=acme, name="Tools")
+
+    # No machine uses "Tools" yet, so its storage tool is free; attaching "Tools" as read
+    # before that commits adds no row and no storage tool.
+    first, second = _second_save_meets_the_first_uncommitted(
+        lambda: builder_client.patch(
+            f"/api/surfaces/{shared.pk}/", {"python_tools": _allowed(storage_tool)}, format="json"
+        ),
+        lambda: builder_client.patch(
+            f"/api/tasknodes/{node.pk}/", {"surface_list": [shared.pk]}, format="json"
+        ),
+    )
+
+    assert first.status_code == status.HTTP_200_OK, first.content
+    assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
+    assert list(node.surface_list.all()) == []

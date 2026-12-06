@@ -12,10 +12,10 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
     ClassificationDecisionTableNodeSerializer,
     ClassificationDecisionTablePromptSerializer,
 )
+from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
-from tables.services.flow_node_save_lock import lock_flow_for_node_save
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
 

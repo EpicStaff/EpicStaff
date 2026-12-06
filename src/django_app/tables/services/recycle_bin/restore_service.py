@@ -11,6 +11,7 @@ from src.shared.models import UserAction
 from tables.exceptions import NotInRecycleBinError, RestoreConflictError
 from tables.import_export.utils import clean_base_name, slug_base
 from tables.models.base_models import SoftDeleteFields
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
@@ -57,6 +58,8 @@ class RestoreService:
         """
         resource = bin_resource_for(type(root))
         with transaction.atomic():
+            # Restoring an agent gives its chat back its surfaces' rows, checked.
+            lock_org_checked_saves(getattr(root, "org_id", None))
             cls._lock_owner(root, resource)
             stored = (
                 resource.model.all_objects.select_for_update()
