@@ -108,12 +108,11 @@
                             <app-select
                                 data-test="model-config-secret-select"
                                 formControlName="api_key_secret_id"
-                                label="Provider key"
                                 variant="boxed"
                                 placeholder="Select a secret"
-                                tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
+                                [label]="mainSecretLabel()"
+                                [tooltipText]="mainSecretHelpText()"
                                 searchPlaceholder="Search a secret..."
-                                [required]="!isLlm"
                                 [showSearch]="true"
                                 [items]="secretItems()"
                             />

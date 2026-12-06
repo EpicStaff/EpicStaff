@@ -166,9 +166,14 @@ def test_execute_forwards_extra_headers_and_connections_to_the_search():
         embedder_parameters={"dimensions": 256},
         llm_connection={"aws_region_name": "eu-west-1"},
         llm_parameters={"temperature": 0.1},
+        embedder_main_secret_argument="oci_key",
+        llm_main_secret_argument="oci_key",
     )
 
     asyncio.run(node.execute(state={}, writer=MagicMock(), execution_order=1, input_={}))
+
+    assert received["embedding_main_secret_argument"] == "oci_key"
+    assert received["llm_main_secret_argument"] == "oci_key"
 
     assert received["embedding_extra_headers"] == {"X-Emb": "emb-resolved"}
     assert received["llm_extra_headers"] == {"X-Llm": "llm-resolved"}
