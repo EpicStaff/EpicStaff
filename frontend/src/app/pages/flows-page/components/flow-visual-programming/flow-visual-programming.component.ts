@@ -69,6 +69,7 @@ import { GraphCollaborationWsService } from 'src/app/features/flows/services/gra
 import { CanComponentDeactivate } from '../../../../core/guards/unsaved-changes.guard';
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { INLINE_FORBIDDEN_CODES } from '../../../../core/interceptors/inline-forbidden-codes.context';
+import { isOrgSaveInProgress } from '../../../../core/interceptors/save-in-progress.interceptor';
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
 import { AgentDefinitionsApiService } from '../../../../features/agent-definitions/services/agent-definitions-api.service';
 import { FlowAssistantPanelComponent } from '../../../../features/flow-assistant/components/flow-assistant-panel/flow-assistant-panel.component';
@@ -1286,7 +1287,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 return of(void 0);
             }),
             catchError((err: HttpErrorResponse) => {
-                if (err.status === 409) {
+                if (isOrgSaveInProgress(err)) {
+                    // Shown by saveInProgressInterceptor; the canvas stays dirty for the next save.
+                } else if (err.status === 409) {
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
@@ -1542,7 +1545,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             }),
             map(() => void 0),
             catchError((err: HttpErrorResponse) => {
-                if (err.status === 409) {
+                if (isOrgSaveInProgress(err)) {
+                    // Shown by saveInProgressInterceptor; the canvas stays dirty for the next save.
+                } else if (err.status === 409) {
                     this.toastService.warning(
                         'This flow was modified by another user. Please refresh to see the latest changes.'
                     );

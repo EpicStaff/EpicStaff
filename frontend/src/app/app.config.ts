@@ -19,6 +19,7 @@ import { blobErrorInterceptor } from './core/interceptors/blob-error.interceptor
 import { forbiddenInterceptor } from './core/interceptors/forbidden.interceptor';
 import { networkConnectionInterceptor } from './core/interceptors/network-connection.interceptor';
 import { preflightPermissionInterceptor } from './core/interceptors/preflight-permission.interceptor';
+import { saveInProgressInterceptor } from './core/interceptors/save-in-progress.interceptor';
 import { validationErrorsInterceptor } from './core/interceptors/validation-errors.interceptor';
 import { TooltipAriaDescriber } from './core/services/tooltip-aria-describer';
 import { TooltipLastKeyboardDispatcher } from './core/services/tooltip-last-keyboard-dispatcher';
@@ -52,6 +53,7 @@ export const appConfig: ApplicationConfig = {
                 activeOrgInterceptor,
                 validationErrorsInterceptor,
                 forbiddenInterceptor,
+                saveInProgressInterceptor,
                 networkConnectionInterceptor,
                 // Last, so every interceptor above reads a body and not a Blob.
                 blobErrorInterceptor,

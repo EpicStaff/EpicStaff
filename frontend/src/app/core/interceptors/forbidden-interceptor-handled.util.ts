@@ -1,6 +1,7 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 
 import { INLINE_FORBIDDEN_CODES } from './inline-forbidden-codes.context';
+import { isOrgSaveInProgress } from './save-in-progress.interceptor';
 import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 /**
@@ -33,12 +34,14 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
 /**
  * True when forbiddenInterceptor has already told the user about this error (an error toast with the
  * server's message, then a permission refresh). The caller's own error handling must then stay quiet,
- * or the user sees the same 403 twice. Pass the request's context when it was sent with one.
+ * or the user sees the same 403 twice. Also true for the "save in progress" 409, which saveInProgressInterceptor
+ * shows. Pass the request's context when it was sent with one.
  */
 export function wasHandledByForbiddenInterceptor(
     error: unknown,
     requestContext: HttpContext = new HttpContext()
 ): boolean {
+    if (isOrgSaveInProgress(error)) return true;
     return (
         error instanceof HttpErrorResponse &&
         error.status === 403 &&
