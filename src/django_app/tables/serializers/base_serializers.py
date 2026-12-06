@@ -40,7 +40,6 @@ from tables.services.webhook_trigger_service import (
     validate_path_uniqueness,
 )
 
-
 # The secrets a trigger's render names, by their path from the trigger.
 _WEBHOOK_TRIGGER_SECRET_PATHS = (("auth", "secret"),)
 
