@@ -5,6 +5,8 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import RefreshToken
 
 
 @pytest.fixture
@@ -43,7 +45,9 @@ def test_reset_password_works_without_smtp(existing_user):
 
 
 @pytest.mark.django_db
-def test_reset_password_revokes_the_users_api_keys(existing_user, issue_api_key):
+def test_reset_password_with_revoke_api_keys_revokes_only_the_users_keys(
+    existing_user, issue_api_key
+):
     bystander = get_user_model().objects.create_user(
         email="bystander@example.com", password="OriginalPass123!"
     )
@@ -56,6 +60,7 @@ def test_reset_password_revokes_the_users_api_keys(existing_user, issue_api_key)
         "user@example.com",
         "--password",
         "BrandNewPass456!",
+        "--revoke-api-keys",
         stdout=io.StringIO(),
     )
 
@@ -65,6 +70,26 @@ def test_reset_password_revokes_the_users_api_keys(existing_user, issue_api_key)
     assert user_key.revoked_at is not None
     assert other_users_key.revoked_at is None
     assert system_key.revoked_at is None
+
+
+@pytest.mark.django_db
+def test_reset_password_keeps_the_api_keys_by_default_but_ends_sessions(
+    existing_user, issue_api_key
+):
+    RefreshToken.for_user(existing_user)
+    _, user_key = issue_api_key(user=existing_user)
+
+    call_command(
+        "reset_password",
+        "user@example.com",
+        "--password",
+        "BrandNewPass456!",
+        stdout=io.StringIO(),
+    )
+
+    user_key.refresh_from_db()
+    assert user_key.revoked_at is None
+    assert BlacklistedToken.objects.filter(token__user=existing_user).exists()
 
 
 @pytest.mark.django_db

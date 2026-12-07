@@ -515,10 +515,15 @@ class AdminPasswordResetView(APIView):
 
     @extend_schema(
         summary="Reset another user's password (superadmin)",
+        description=(
+            "Sets the user's password and revokes their sessions. Their personal "
+            "API keys are revoked only when `revoke_api_keys` is `true` "
+            "(default `false`)."
+        ),
         request=AdminPasswordResetSerializer,
         responses={
             204: OpenApiResponse(description="Password reset"),
-            400: OpenApiResponse(description="Weak password"),
+            400: OpenApiResponse(description="Weak password, or a non-boolean `revoke_api_keys`"),
             403: OpenApiResponse(description="Superadmin required"),
             404: OpenApiResponse(description="User not found"),
         },
@@ -529,6 +534,7 @@ class AdminPasswordResetView(APIView):
             request.user,
             cleaned["user_id"],
             cleaned["new_password"],
+            revoke_api_keys=cleaned["revoke_api_keys"],
         )
         record_for_user_orgs(
             action=UserAction.PASSWORD_RESET,

@@ -167,6 +167,14 @@ class PasswordResetConfirmResponseSerializer(serializers.Serializer):
 class AdminPasswordResetSerializer(serializers.Serializer):
     user_id = serializers.IntegerField(min_value=1)
     new_password = serializers.CharField(write_only=True)
+    revoke_api_keys = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Also revoke the user's personal API keys. Must be a JSON boolean. "
+            "The user's sessions are revoked either way. Defaults to false."
+        ),
+    )
 
 
 # ---- Custom TokenObtainPair (embeds email + is_superadmin claims) ----

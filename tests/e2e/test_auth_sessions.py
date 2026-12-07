@@ -4,7 +4,7 @@ A login answers with an access token in the body and the refresh token in an Htt
 (`auth.refresh` over http). Refreshing swaps the cookie for a new refresh token and blacklists
 the old one, so a refresh token works once. Setting a password (here the self-service change)
 kills everything issued before it: the access token and the refresh tokens are bound to the
-password hash, and the user's personal API keys are revoked.
+password hash. The user's personal API keys keep working.
 
 Login is throttled per IP + email, so every test that logs in more than once has an account of
 its own (`account_factory`). Refresh and logout are driven by hand with the cookie, as a
@@ -124,7 +124,7 @@ def test_login_takes_json_only(anonymous_client: ApiClient, account_factory) -> 
     assert response.status_code == 415, describe_response(response)
 
 
-def test_password_change_revokes_every_earlier_credential(
+def test_password_change_ends_earlier_sessions_and_keeps_the_api_key(
     anonymous_client: ApiClient, superadmin_client: ApiClient, org_id: int, viewer_role_id: int
 ) -> None:
     account = create_account(superadmin_client, org_id=org_id, role_id=viewer_role_id, prefix="e2e-change")
@@ -176,13 +176,13 @@ def test_password_change_revokes_every_earlier_credential(
                 after_change.close()
             assert_error(replayed, 400, "invalid_password_change_ticket")
 
-            # Everything issued before the change is dead: the access token (bound to the old
-            # password hash), the refresh token and the personal API key.
+            # Every session issued before the change is dead: the access token (bound to the old
+            # password hash) and the refresh token. The personal API key is not a session.
             assert profile_status(old_access) == UNAUTHENTICATED
             old_refresh = post_with_refresh_cookie("/api/auth/refresh/", session.refresh_cookie)
             assert old_refresh.status_code == UNAUTHENTICATED, describe_response(old_refresh)
-            old_key = key_client.get("/api/graphs/", expect=None)
-            assert old_key.status_code == UNAUTHENTICATED, describe_response(old_key)
+            kept_key = key_client.get("/api/graphs/", expect=None)
+            assert kept_key.status_code == 200, describe_response(kept_key)
 
             # What the change returned works, and so does logging in: only with the new password.
             assert profile_status(new_access) == 200

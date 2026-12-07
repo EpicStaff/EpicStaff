@@ -115,7 +115,7 @@ def test_create_key_blocks_on_an_uncommitted_password_set_and_is_then_rejected(o
         try:
             PasswordRecoveryService(
                 credential_revoker=_RevokerPausingBeforeCommit(revoked, release)
-            ).admin_reset(superadmin, owner.pk, NEW_PASSWORD)
+            ).admin_reset(superadmin, owner.pk, NEW_PASSWORD, revoke_api_keys=True)
         finally:
             connection.close()
 

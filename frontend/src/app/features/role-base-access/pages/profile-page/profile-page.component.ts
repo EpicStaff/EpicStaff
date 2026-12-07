@@ -1,16 +1,14 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterOutlet } from '@angular/router';
 import { ButtonComponent, RouteTab, RouteTabsComponent, UserAvatarComponent } from '@shared/components';
 import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { EMPTY } from 'rxjs';
-import { catchError, filter, switchMap } from 'rxjs/operators';
+import { catchError } from 'rxjs/operators';
 
 import { AuthService } from '../../../../services/auth/auth.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
-import { ToastService } from '../../../../services/notifications';
 import { PasswordChangeDialogComponent } from '../../components/password-change-dialog/password-change-dialog.component';
 import { ProfileEditDialogComponent } from '../../components/profile-edit-dialog/profile-edit-dialog.component';
 import { ProfileApiKeysStorageService } from '../../services/profile-api-keys-storage.service';
@@ -34,8 +32,6 @@ export class ProfilePageComponent implements OnInit {
     private currentUserService = inject(ProfileService);
     private authService = inject(AuthService);
     private destroyRef = inject(DestroyRef);
-    private apiKeysStorage = inject(ProfileApiKeysStorageService);
-    private toast = inject(ToastService);
 
     protected user = this.currentUserService.currentUserSignal;
     protected isLoading = signal(!this.currentUserService.currentUserSignal());
@@ -60,17 +56,7 @@ export class ProfilePageComponent implements OnInit {
     }
 
     onPasswordChange(): void {
-        this.dialog
-            .open<boolean>(PasswordChangeDialogComponent, { width: '560px' })
-            .closed.pipe(
-                filter((changed) => changed === true),
-                // The server revokes every API key on a password change; reload so the tab stops showing them as active.
-                switchMap(() => this.apiKeysStorage.refresh()),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe({
-                error: (err: HttpErrorResponse) => this.toast.error(err.error?.message ?? 'Failed to reload API keys'),
-            });
+        this.dialog.open(PasswordChangeDialogComponent, { width: '560px' });
     }
 
     onSignOut(): void {

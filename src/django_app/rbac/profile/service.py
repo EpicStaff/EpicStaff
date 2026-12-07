@@ -239,6 +239,6 @@ class UserProfileService:
             raise InvalidPasswordChangeTicketError()
         with transaction.atomic():
             self._password_writer.set(target, new_password)
-            self._credential_revoker.revoke_all_credentials_for_user(target)
+            self._credential_revoker.revoke_sessions_for_user(target)
         logger.info("profile.password_change_confirmed user_id={}", target.id)
         return TokenPair.for_user(target)

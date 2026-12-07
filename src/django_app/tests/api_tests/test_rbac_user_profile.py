@@ -718,13 +718,11 @@ def test_password_change_request_is_throttled(member_acme):
 
 @pytest.mark.usefixtures("refresh_cookie_secure")
 @pytest.mark.django_db
-def test_password_change_sets_the_password_and_replaces_the_users_sessions_and_keys(
-    member_acme, orphan_user, issue_api_key
+def test_password_change_sets_the_password_replaces_the_sessions_and_keeps_the_keys(
+    member_acme, issue_api_key
 ):
     RefreshToken.for_user(member_acme)
-    _, own_key = issue_api_key(user=member_acme)
-    _, other_users_key = issue_api_key(user=orphan_user)
-    _, system_key = issue_api_key(user=None)
+    raw_key, own_key = issue_api_key(user=member_acme)
     client = client_for(member_acme)
 
     response = client.post(CONFIRM_URL, {"ticket": _ticket(client), "new_password": "BrandNewPass456!"}, format="json")
@@ -739,10 +737,11 @@ def test_password_change_sets_the_password_and_replaces_the_users_sessions_and_k
     member_acme.refresh_from_db()
     assert member_acme.check_password("BrandNewPass456!")
     assert BlacklistedToken.objects.filter(token__user=member_acme).exists()
-    for key in (own_key, other_users_key, system_key):
-        key.refresh_from_db()
-    assert own_key.revoked_at is not None
-    assert (other_users_key.revoked_at, system_key.revoked_at) == (None, None)
+    own_key.refresh_from_db()
+    assert own_key.revoked_at is None
+    key_client = APIClient()
+    key_client.credentials(HTTP_X_API_KEY=raw_key)
+    assert key_client.get(PROFILE_URL).status_code == status.HTTP_200_OK
 
 
 @pytest.mark.django_db

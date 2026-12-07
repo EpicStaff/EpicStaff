@@ -195,7 +195,7 @@ Throttled by `LoginThrottle` (default 5/min, env `DJANGO_LOGIN_THROTTLE_RATE`). 
 { "access": "..." }
 ```
 
-The new refresh token is not in the body: it is set as the refresh cookie, keeping the remember-me choice of the cookie the request carried (see [auth_endpoints.md](auth_endpoints.md) § "Refresh cookie"). This pair is fresh and bound to the new password. Every other access and refresh token for the user — including the caller's previous access token — stops working immediately, and every personal API key they own is revoked.
+The new refresh token is not in the body: it is set as the refresh cookie, keeping the remember-me choice of the cookie the request carried (see [auth_endpoints.md](auth_endpoints.md) § "Refresh cookie"). This pair is fresh and bound to the new password. Every other access and refresh token for the user — including the caller's previous access token — stops working immediately. Their personal API keys are kept.
 
 ---
 
