@@ -16,7 +16,7 @@ from ai_models.services.connection_arguments import (
     llm_config_connection,
 )
 from loguru import logger
-from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
 from src.shared.models import (
     BaseToolData,
     CombinedSurfacePythonToolData,
@@ -142,7 +142,7 @@ class RealtimeSurfaceService:
 
         # Combining reads only the surfaces' rules, so authorship is never loaded.
         surface_dicts = [
-            SurfaceReadSerializer(surface, context={OMIT_AUTHORSHIP_CONTEXT_KEY: True}).data
+            SurfaceReadSerializer(surface, context={RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}).data
             for surface in surfaces
         ]
         return SurfaceCombineService.combine(surface_dicts)

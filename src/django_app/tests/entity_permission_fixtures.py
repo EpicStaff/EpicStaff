@@ -18,7 +18,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.models import (
     DocumentMetadata,
     Graph,
@@ -263,9 +263,9 @@ CHILD_ROUTES = {
 }
 
 
-def unrestricted_storage_access(org_id: int) -> StorageAccess:
+def unrestricted_storage_access(org_id: int) -> StoragePathAccess:
     """The storage access of code acting for the organization itself: every action, everywhere."""
-    return StorageAccess(
+    return StoragePathAccess(
         EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), org_id)
     )
 

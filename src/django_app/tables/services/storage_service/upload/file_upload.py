@@ -10,7 +10,7 @@ from src.shared.models import UserAction
 from tables.exceptions import StorageQuotaExceeded, UploadTooLarge
 from tables.models import StorageFile
 from tables.services.storage_service import get_storage_backend
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -40,7 +40,7 @@ async def upload_file(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    access: StorageAccess,
+    access: StoragePathAccess,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
@@ -77,7 +77,7 @@ async def save_stream(
     chunks,
     declared_size: int | None,
     backend,
-    access: StorageAccess,
+    access: StoragePathAccess,
     *,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
@@ -153,7 +153,7 @@ def _write_file_row(
     org_id: int,
     target: str,
     size: int,
-    access: StorageAccess,
+    access: StoragePathAccess,
     user: object | None,
     recycle_bin: StorageRecycleBinService,
     bin_purge: BinPurgeGrant | None,

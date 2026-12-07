@@ -37,7 +37,7 @@ ALLOWED = {
         "type gate first, then View on the agent (`assert_can`)",
     ("tables/views/storage_bin_purge_access.py", "StorageBinPurgeAccess.for_request",
      "can", "FILES", "DELETE"):
-        "type gate first, then each binned entry is judged by `StorageAccess.purgeable`",
+        "type gate first, then each binned entry is judged by `StoragePathAccess.purgeable`",
     ("tables/services/trigger_nodes.py", "TriggerNodeAccess.assert_may_recreate",
      "can_by_default", "FLOWS", "USE"):
         "Create: a copied or imported flow is new, so the Default Actions decide its Run",

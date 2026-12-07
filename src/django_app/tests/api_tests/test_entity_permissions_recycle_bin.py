@@ -21,7 +21,7 @@ from tables.models import Graph, PythonCode, StorageFile, WebhookTrigger
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tables.services.webhook_trigger_service import WebhookTriggerService
@@ -294,7 +294,7 @@ def file_rule_expression(request, monkeypatch):
 def bin_purgeable_by(role, org):
     """The paths of the storage bin entries a quota purge may take for a holder of `role`."""
     effective = EffectivePermissions.from_role(Role.objects.get(pk=role.pk))
-    access = StorageAccess(EntityPermissionResolver(effective, org.id))
+    access = StoragePathAccess(EntityPermissionResolver(effective, org.id))
     entries = access.purgeable(StorageRecycleBinService.top_level(org.id))
     return sorted(entries.values_list("path", flat=True))
 

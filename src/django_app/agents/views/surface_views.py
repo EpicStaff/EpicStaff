@@ -5,7 +5,7 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
-from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY, authorship_prefetches
+from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY, authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import _OptionalOwnerEntityPermissionMixin
 from rbac.scoping.mixins import OrgScopedViewSetMixin
@@ -171,7 +171,7 @@ class SurfaceViewSet(
         # Only ids and modes are combined: the payload is rendered without names or
         # authorship, which no one reads here.
         surface_dicts = SurfaceReadSerializer(
-            surfaces_qs, many=True, context={**ctx, OMIT_AUTHORSHIP_CONTEXT_KEY: True}
+            surfaces_qs, many=True, context={**ctx, RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}
         ).data
 
         combined = SurfaceCombineService.combine(surface_dicts)

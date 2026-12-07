@@ -49,7 +49,7 @@ from tables.serializers.storage_serializers import (
 )
 from tables.services.storage_service import get_storage_manager
 from tables.services.storage_service import upload as upload_service
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.dataclasses import FolderInfo
 from tables.services.storage_service.recycle_bin import ENTRY_ORDERINGS, StorageRecycleBinService
 from tables.services.storage_service.usage import _flows_using, find_storage_usage
@@ -169,8 +169,8 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         self.manager = get_storage_manager()
 
     @cached_property
-    def _access(self) -> StorageAccess:
-        return StorageAccess(EntityPermissionResolver.for_request(self.request))
+    def _access(self) -> StoragePathAccess:
+        return StoragePathAccess(EntityPermissionResolver.for_request(self.request))
 
     def _item_at(self, path: str, *, not_found: Exception, with_contents: bool = False):
         """Return the item at `path`, requiring the endpoint's action on it (`rbac_action_map`).

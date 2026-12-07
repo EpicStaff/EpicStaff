@@ -6,7 +6,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.request import Request
 from tables.services.storage_service import upload as upload_service
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.archive_unpacking.names import is_archive_name
 from tables.views.raw_asgi import (
     ClientDisconnectedError,
@@ -86,7 +86,7 @@ async def _serve_upload(scope, receive, send) -> None:
         await send_error(send, scope, exc)
 
 
-def _check_access(scope) -> tuple[Request, int, StorageAccess]:
+def _check_access(scope) -> tuple[Request, int, StoragePathAccess]:
     """Authenticate and authorize exactly as StorageAPIView would.
 
     Return the request, the org id and what the caller may do at the storage paths,

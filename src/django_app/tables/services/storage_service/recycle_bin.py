@@ -55,7 +55,7 @@ from utils.logger import logger
 
 if TYPE_CHECKING:
     # Only types here: the manager imports the quota module, which imports this one.
-    from tables.services.storage_service.access import StorageAccess
+    from tables.services.storage_service.access import StoragePathAccess
     from tables.services.storage_service.manager import StorageManager
 
 # Narrows the org's top-level bin entries to the ones a purge may take (BinPurgeGrant.purgeable).
@@ -184,7 +184,7 @@ class StorageRecycleBinService:
 
     @classmethod
     def to_entries(
-        cls, org_id: int, rows, *, access: "StorageAccess", request=None
+        cls, org_id: int, rows, *, access: "StoragePathAccess", request=None
     ) -> list[StorageRecycleBinEntry]:
         """Entries for a page of entry_rows; a folder lists what its restore brings back.
 
@@ -285,7 +285,9 @@ class StorageRecycleBinService:
         return details
 
     @classmethod
-    def contents_of(cls, org_id: int, row_id: int, *, access: "StorageAccess") -> _FolderContents:
+    def contents_of(
+        cls, org_id: int, row_id: int, *, access: "StoragePathAccess"
+    ) -> _FolderContents:
         """The rows deleted with one top-level binned folder, up to SHOW_ALL_LIMIT: the bin's "Show all".
 
         Raises:
@@ -306,7 +308,7 @@ class StorageRecycleBinService:
         org_id: int,
         folders: list[tuple[uuid.UUID, str]],
         *,
-        access: "StorageAccess",
+        access: "StoragePathAccess",
         limit: int,
     ) -> dict[tuple[uuid.UUID, str], _FolderContents]:
         """What each binned folder, as (batch, path), brings back: the rows of its batch

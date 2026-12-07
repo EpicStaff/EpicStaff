@@ -13,7 +13,7 @@ from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.exceptions import StoragePathIsFile, StorageUnavailable, UploadTooLarge
 from tables.services.storage_service import get_storage_backend
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
 )
@@ -73,13 +73,13 @@ async def upload_archive(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    access: StorageAccess,
+    access: StoragePathAccess,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
     """Unpack an uploaded archive into a new storage folder, or store it as is if not an archive.
     The target folder goes around the items the caller does not know of
-    (`StorageAccess.clear_path`) and needs Create; a file stored as is follows `check_target`.
+    (`StoragePathAccess.clear_path`) and needs Create; a file stored as is follows `check_target`.
     `user` authors the rows the upload creates and last edits them. Only a `bin_purge`
     grant lets an upload that doesn't fit purge the org's storage bin; `recycle_bin_purged`
     in the result lists the entries purged, as PurgedBinEntry."""

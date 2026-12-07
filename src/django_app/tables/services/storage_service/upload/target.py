@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import StoragePathIsFile
 from tables.models import StorageFile
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.path_utils import (
     check_new_name,
     check_path_length,
@@ -45,11 +45,11 @@ def target_path(org_id: int, path: str, filename: str, validator: FileValidator)
     return target
 
 
-def check_target(org_id: int, target: str, access: StorageAccess) -> str:
+def check_target(org_id: int, target: str, access: StoragePathAccess) -> str:
     """Early reject from StorageFile rows; return where the upload of a file goes.
 
     The upload goes around the items the caller does not know of
-    (`StorageAccess.clear_path`) and needs Create in its folder; replacing a file they
+    (`StoragePathAccess.clear_path`) and needs Create in its folder; replacing a file they
     can view needs Edit on it (`authorize_overwrite`).
 
     Raises:
@@ -80,7 +80,7 @@ def replaces_a_file(org_id: int, target: str) -> bool:
     return target in existing_files
 
 
-def authorize_overwrite(access: StorageAccess, target: str) -> None:
+def authorize_overwrite(access: StoragePathAccess, target: str) -> None:
     """Require Edit on the file an upload replaces at `target`.
 
     Raises:

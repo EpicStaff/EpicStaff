@@ -7,7 +7,7 @@ from rbac.access.principals import is_plugin_credential
 from rbac.access.resolver import PermissionResolver
 from rbac.models.api_key import ApiKey
 from rbac.models.enums import Permission, ResourceType
-from tables.services.storage_service.access import StorageAccess
+from tables.services.storage_service.access import StoragePathAccess
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
 from tables.views.recycle_bin_mixins import request_actor
 
@@ -20,7 +20,7 @@ class StorageBinPurgeAccess:
 
     A write that doesn't fit the quota purges the org's oldest bin entries only for a user
     session (`grant`), and only the entries that user holds View and Delete on, with
-    everything deleted with them (`StorageAccess.purgeable`): purging can't be undone, so
+    everything deleted with them (`StoragePathAccess.purgeable`): purging can't be undone, so
     neither a role without that Delete nor a possibly leaked API key or plugin credential
     may cause one. Anyone else gets the 413, the entries they may not purge counted as
     used. Every purged entry is one the caller can view, so the response names each.
@@ -45,7 +45,7 @@ class StorageBinPurgeAccess:
         # The resource-type gate first: without Delete on any file nothing is purgeable.
         if not permissions.can(ResourceType.FILES, Permission.DELETE):
             return cls(grant=None)
-        access = StorageAccess(EntityPermissionResolver(permissions, org_id))
+        access = StoragePathAccess(EntityPermissionResolver(permissions, org_id))
         return cls(grant=BinPurgeGrant(actor=request_actor(request), purgeable=access.purgeable))
 
     def render(self, purged: list[PurgedBinEntry]) -> list[dict]:

@@ -12,7 +12,7 @@ import pytest
 from django.conf import settings
 from rest_framework import serializers
 
-from rbac.authorship.last_edit import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.authorship.last_edit import RENDER_FOR_NO_PERSON_CONTEXT_KEY
 from rbac.authorship.serializer_mixins import LastEditFieldsSerializerMixin
 from rbac.authorship.user_summary import UserSummarySerializer
 
@@ -141,7 +141,7 @@ def test_recorded_authorship_exemptions_name_scanned_serializers():
     ids=lambda serializer_class: serializer_class.__name__,
 )
 def test_change_detection_state_keeps_the_author_id(serializer_class):
-    fields = _fields(serializer_class, {OMIT_AUTHORSHIP_CONTEXT_KEY: True})
+    fields = _fields(serializer_class, {RENDER_FOR_NO_PERSON_CONTEXT_KEY: True})
 
     assert not isinstance(fields["created_by"], UserSummarySerializer)
     assert "last_edited_by" not in fields

@@ -169,7 +169,7 @@ def _is_nullable_user_summary(property_schema: dict) -> bool:
         ("LLMConfig", ("created_by", "last_edited_by")),
         ("LLMModel", ("created_by",)),
         ("AgentNode", ("created_by", "last_edited_by")),
-        ("_StorageFileWithActions", ("last_edited_by",)),
+        ("StorageFileWithActions", ("last_edited_by",)),
         ("FileItem", ("last_edited_by",)),
     ],
 )

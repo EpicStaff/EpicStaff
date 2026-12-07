@@ -9,7 +9,7 @@ from drf_spectacular.utils import extend_schema_field
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
 from rbac.models.enums import Permission
 from rbac.scoping.entity_permission_fields import _persisted_ids
 from rest_framework import serializers
@@ -99,7 +99,7 @@ def _rendered_objects(serializer) -> list | None:
 
 def _renders_for_a_person(context) -> bool:
     """Whether a caller will read this render: not without a request, nor a change-detection state."""
-    return context.get("request") is not None and not context.get(OMIT_AUTHORSHIP_CONTEXT_KEY)
+    return context.get("request") is not None and not context.get(RENDER_FOR_NO_PERSON_CONTEXT_KEY)
 
 
 def _shown_id(
@@ -169,7 +169,7 @@ class ReferenceNamesSerializerMixin:
 
     The names of every object rendered next to this one (the rows of the same list,
     across the lists above it) are read together: one query per kind for the request.
-    Rendered without a request, or for a payload no person reads (`OMIT_AUTHORSHIP_CONTEXT_KEY`:
+    Rendered without a request, or for a payload no person reads (`RENDER_FOR_NO_PERSON_CONTEXT_KEY`:
     change-detection state, internal lookups), the field is left out.
 
     Attributes:

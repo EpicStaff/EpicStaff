@@ -486,7 +486,7 @@ class StorageFileSerializer(LastEditFieldsSerializerMixin, serializers.Serialize
     updated_at = serializers.DateTimeField(read_only=True, help_text="Row last update timestamp")
 
 
-class _StorageFileWithActionsSerializer(StorageFileSerializer):
+class StorageFileWithActionsSerializer(StorageFileSerializer):
     """Documents a row of GET /api/storage/files/: the row and the caller's actions on it."""
 
     entity_actions_allowed = _entity_actions_allowed_field()

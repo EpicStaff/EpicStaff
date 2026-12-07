@@ -6,6 +6,7 @@ from tables.serializers.storage_serializers import (
     StorageBulkDeleteSerializer,
     StorageCopySerializer,
     StorageDownloadZipSerializer,
+    StorageFileWithActionsSerializer,
     StorageFromToResponseSerializer,
     StorageInfoResponseSerializer,
     StorageListResponseSerializer,
@@ -19,7 +20,6 @@ from tables.serializers.storage_serializers import (
     StorageUploadLimitsResponseSerializer,
     StorageUsageRequestSerializer,
     StorageUsageResponseSerializer,
-    _StorageFileWithActionsSerializer,
 )
 
 _STORAGE_PATH_PARAM = OpenApiParameter(
@@ -249,7 +249,7 @@ STORAGE_FILES_BY_IDS_SWAGGER = {
         ),
     ],
     "responses": {
-        200: _StorageFileWithActionsSerializer(many=True),
+        200: StorageFileWithActionsSerializer(many=True),
         400: OpenApiResponse(description="Invalid or empty ids"),
     },
 }

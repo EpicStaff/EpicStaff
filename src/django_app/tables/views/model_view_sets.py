@@ -25,7 +25,7 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
-from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
+from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
@@ -695,7 +695,7 @@ class PythonCodeToolConfigViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     entity_permission_kind = "python_tool"
     entity_permission_root_path = "tool"
     queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
@@ -1458,7 +1458,7 @@ class PythonNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = PythonNode.objects.prefetch_related(*authorship_prefetches(), _STORAGE_ACCESS_ROWS)
     serializer_class = PythonNodeSerializer
@@ -1474,7 +1474,7 @@ class FileExtractorNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = FileExtractorNode.objects.prefetch_related(
         *authorship_prefetches(), _STORAGE_ACCESS_ROWS
@@ -1491,7 +1491,7 @@ class KnowledgeNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = KnowledgeNode.objects.select_related(
         "naive_search_config",
@@ -1525,7 +1525,7 @@ class AudioTranscriptionNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = AudioTranscriptionNode.objects.prefetch_related(
         *authorship_prefetches(), _STORAGE_ACCESS_ROWS
@@ -1544,7 +1544,7 @@ class TaskNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = {**FLOW_CONTENT_ACTION_MAP, "combine": Permission.READ}
+    rbac_action_map = {**CONTENT_FOLLOWS_ROOT_ACTION_MAP, "combine": Permission.READ}
     org_filter_path = "graph__org_id"
     queryset = TaskNode.objects.select_related("inline_surface").prefetch_related(
         *authorship_prefetches(),
@@ -1596,7 +1596,7 @@ class AgentNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = {**FLOW_CONTENT_ACTION_MAP, "combine": Permission.READ}
+    rbac_action_map = {**CONTENT_FOLLOWS_ROOT_ACTION_MAP, "combine": Permission.READ}
     org_filter_path = "graph__org_id"
     queryset = AgentNode.objects.select_related("inline_surface").prefetch_related(
         *authorship_prefetches(),
@@ -1644,7 +1644,7 @@ class AgentNodeTaskViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "agent_node__graph__org_id"
     entity_permission_kind = "flow"
     entity_permission_root_path = "agent_node__graph"
@@ -1689,7 +1689,7 @@ class EdgeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = Edge.objects.all()
     serializer_class = EdgeSerializer
@@ -1844,7 +1844,7 @@ class RealtimeAgentDefinitionViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
     # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     entity_permission_kind = "agent"
     entity_permission_root_path = "agent_definition"
     org_filter_path = "agent_definition__org_id"
@@ -1872,7 +1872,7 @@ class RealtimeAgentChatViewSet(
 
     rbac_resource_type = ResourceType.VOICE
     # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     entity_permission_kind = "agent"
     entity_permission_root_path = "rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_definition__agent_definition__org_id"
@@ -2210,7 +2210,7 @@ class ConversationRecordingViewSet(
     filterset_class = _ConversationRecordingFilter
     rbac_resource_type = ResourceType.VOICE
     # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     entity_permission_kind = "agent"
     entity_permission_root_path = "rt_agent_chat__rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_chat__rt_agent_definition__agent_definition__org_id"
@@ -2264,7 +2264,7 @@ class StartNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = StartNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = StartNodeSerializer
@@ -2279,7 +2279,7 @@ class EndNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = EndNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = EndNodeSerializer
@@ -2294,7 +2294,7 @@ class SubGraphNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = SubGraphNode.objects.prefetch_related(
         *authorship_prefetches(),
@@ -2313,7 +2313,7 @@ class DecisionTableNodeModelViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = DecisionTableNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = DecisionTableNodeSerializer
@@ -2433,7 +2433,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "export_jobs": Permission.EXPORT,
         "explain": Permission.READ,
         "explanations": Permission.UPDATE,
@@ -2729,7 +2729,7 @@ class WebhookTriggerNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = WebhookTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         *authorship_prefetches(),
@@ -2869,7 +2869,7 @@ class TelegramTriggerNodeViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "webhook_info": Permission.READ,
         "register_webhook": Permission.UPDATE,
     }
@@ -2916,7 +2916,7 @@ class ScheduleTriggerNodeViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = ScheduleTriggerNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = ScheduleTriggerNodeSerializer
@@ -2933,7 +2933,7 @@ class GraphNoteViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
-    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = GraphNote.objects.prefetch_related(*authorship_prefetches())
     serializer_class = GraphNoteSerializer

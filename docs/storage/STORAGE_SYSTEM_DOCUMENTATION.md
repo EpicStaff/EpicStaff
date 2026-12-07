@@ -233,7 +233,7 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | Archive scanning | ZIP/TAR contents inspected for executable entries without extraction |
 | Password-protected archives | Rejected at upload time before extraction begins |
 | Path traversal protection | Local backend resolves and validates paths; SDK normalizes and checks via `posixpath.normpath` |
-| Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`), then per file or folder through `StorageAccess` (role rules inherited down the folder tree; see `rbac/per_entity_permissions.md`) |
+| Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`), then per file or folder through `StoragePathAccess` (role rules inherited down the folder tree; see `rbac/per_entity_permissions.md`) |
 | SDK allowlist | Flow execution constrains file access to paths listed in `STORAGE_ALLOWED_PATHS` env var |
 
 ---

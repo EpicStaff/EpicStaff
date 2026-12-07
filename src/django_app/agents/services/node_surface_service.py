@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from django.db.models import Q
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
 from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 from src.shared.models import CombinedSurfaceData
 from tables.models.graph_models import AgentNode, TaskNode
@@ -129,7 +129,7 @@ class NodeSurfaceService:
             surfaces = node.surface_list.all()
         # Combining reads only the surfaces' rules, so authorship is never loaded.
         surface_dicts = [
-            SurfaceReadSerializer(surface, context={OMIT_AUTHORSHIP_CONTEXT_KEY: True}).data
+            SurfaceReadSerializer(surface, context={RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}).data
             for surface in surfaces
         ]
 

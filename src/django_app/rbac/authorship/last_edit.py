@@ -22,7 +22,7 @@ LAST_EDIT_TRACKER_CONTEXT_KEY = "last_edit_tracker"
 # plain id and `last_edited_by`/`last_edited_at` are left out, so rendering reads no
 # user and no last edit. Propagates to nested serializers. Used for change-detection
 # state and for payloads no person reads (surface combining, internal service lookups).
-OMIT_AUTHORSHIP_CONTEXT_KEY = "omit_authorship"
+RENDER_FOR_NO_PERSON_CONTEXT_KEY = "omit_authorship"
 
 # Keys a write changes without the resource's own state changing: timestamps,
 # authorship, the optimistic-lock hash and the graph save counter.
@@ -364,7 +364,9 @@ def _state_serializer_for(serializer: serializers.BaseSerializer) -> serializers
     state_serializer_class = getattr(serializer, "last_edit_state_serializer_class", None) or type(
         serializer
     )
-    return state_serializer_class(context={**serializer.context, OMIT_AUTHORSHIP_CONTEXT_KEY: True})
+    return state_serializer_class(
+        context={**serializer.context, RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}
+    )
 
 
 def _comparable_state(state_serializer: serializers.BaseSerializer, instance: models.Model) -> dict:

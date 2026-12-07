@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core.validators import RegexValidator
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import (
-    OMIT_AUTHORSHIP_CONTEXT_KEY,
+    RENDER_FOR_NO_PERSON_CONTEXT_KEY,
     AuthorStampingSerializerMixin,
     AuthorSummarySerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -501,7 +501,7 @@ class RealtimeChannelInternalSerializer(RealtimeChannelSerializer):
         exclude = ["created_by"]
 
     def __init__(self, *args, **kwargs):
-        kwargs["context"] = {**kwargs.get("context", {}), OMIT_AUTHORSHIP_CONTEXT_KEY: True}
+        kwargs["context"] = {**kwargs.get("context", {}), RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}
         super().__init__(*args, **kwargs)
 
 

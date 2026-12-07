@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 
 from drf_spectacular.utils import extend_schema
-from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
+from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
@@ -351,7 +351,7 @@ class DocumentViewSet(
     queryset = DocumentMetadata.objects.select_related("source_collection")
     # Not about flows only: any write to a row that belongs to an item needs Edit on it.
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "preview": Permission.READ,
         "download": Permission.EXPORT,
         "copy": Permission.UPDATE,

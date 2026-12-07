@@ -10,8 +10,8 @@ from drf_spectacular.utils import (
     extend_schema,
 )
 from rbac.access.action_map import (
+    CONTENT_FOLLOWS_ROOT_ACTION_MAP,
     DEFAULT_ACTION_MAP,
-    FLOW_CONTENT_ACTION_MAP,
     _gated_action,
 )
 from rbac.access.gates import HasOrgPermission
@@ -316,7 +316,7 @@ class NaiveRagDocumentConfigViewSet(
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
     # Also the action each request needs on the collection (`_assert_naive_rag_in_active_org`).
     rbac_action_map = {
-        **FLOW_CONTENT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "list_configs": Permission.READ,
         "bulk_update": Permission.UPDATE,
         "bulk_delete": Permission.UPDATE,

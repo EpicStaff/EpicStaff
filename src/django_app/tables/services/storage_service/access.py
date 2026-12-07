@@ -45,7 +45,7 @@ class _Appearance(NamedTuple):
 _SEEN_IN_FULL = _Appearance(viewable=True, limited=False, upload_only=False, shown=True)
 
 
-class StorageAccess:
+class StoragePathAccess:
     """What the caller may do at storage paths; the one place a storage operation asks the resolver.
 
     The endpoints' one table of actions is `StorageAPIView.rbac_action_map`: the action the

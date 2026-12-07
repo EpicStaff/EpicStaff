@@ -15,7 +15,7 @@ from rbac.models.enums import Permission
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.models import StorageFile
-from tables.services.storage_service.access import _SEEN_IN_FULL, StorageAccess, _Appearance
+from tables.services.storage_service.access import _SEEN_IN_FULL, StoragePathAccess, _Appearance
 from tables.services.storage_service.base import AbstractStorageBackend, SourceCleanupError
 from tables.services.storage_service.dataclasses import (
     BinPurgeGrant,
@@ -196,7 +196,7 @@ class StorageManager:
     IsAuthenticated + HasOrgPermission(FILES) + active-org membership, and
     superadmin-only for cross-org transfers). This manager only composes
     org-scoped keys and delegates to the backend; a method that takes a
-    `StorageAccess` shows, packs or copies only what that access allows.
+    `StoragePathAccess` shows, packs or copies only what that access allows.
 
     Mutating methods take the acting `user`, which authors the rows they create
     (see StorageFileSync); system callers omit it.
@@ -273,10 +273,12 @@ class StorageManager:
 
     # --- Single-org operations ---
 
-    def list_(self, org_id: int, prefix: str = "", *, access: StorageAccess) -> list[FileListItem]:
+    def list_(
+        self, org_id: int, prefix: str = "", *, access: StoragePathAccess
+    ) -> list[FileListItem]:
         """List the files and folders directly in `prefix`, folders first.
 
-        Only what the caller sees there (`StorageAccess.appearance`); a folder they see
+        Only what the caller sees there (`StoragePathAccess.appearance`); a folder they see
         by name only comes without its details, and `is_empty` counts only what a
         listing of the folder would show them.
         """
@@ -340,7 +342,9 @@ class StorageManager:
         return items
 
     @staticmethod
-    def _non_empty_folders(org_id: int, folder_paths: list[str], access: StorageAccess) -> set[str]:
+    def _non_empty_folders(
+        org_id: int, folder_paths: list[str], access: StoragePathAccess
+    ) -> set[str]:
         """Return the folders among `folder_paths` a listing would show something in.
 
         `access` is asked of folders the caller can view only.
@@ -552,7 +556,7 @@ class StorageManager:
         *,
         user: object | None = None,
         bin_purge: BinPurgeGrant | None = None,
-        access: StorageAccess,
+        access: StoragePathAccess,
     ) -> list[PurgedBinEntry]:
         """Copy within the org's quota; returns the bin entries purged to make room.
         Only a `bin_purge` grant lets the copy purge the org's storage bin to fit.
@@ -680,7 +684,7 @@ class StorageManager:
 
     @staticmethod
     def _viewable_inside(
-        org_id: int, source_path: str, access: StorageAccess
+        org_id: int, source_path: str, access: StoragePathAccess
     ) -> frozenset[str] | None:
         """Return, relative to the source folder, the paths of what the caller may View in it.
 
@@ -789,7 +793,7 @@ class StorageManager:
         return self._backend.exists(self._entry_key(org_id, path))
 
     def download_zip(
-        self, org_id: int, paths: list[str], *, access: StorageAccess
+        self, org_id: int, paths: list[str], *, access: StoragePathAccess
     ) -> tuple[str, Iterator[bytes], list[StorageFile]]:
         """
         Resolve the zip filename and archive entries eagerly (DB-first), then
@@ -805,7 +809,7 @@ class StorageManager:
           - Multiple paths: zip named "download.zip"; entries keep their
             full org-relative path.
 
-        A path names the file there, else the folder (`StorageAccess.items`); one the
+        A path names the file there, else the folder (`StoragePathAccess.items`); one the
         caller cannot view is missing. Only the files they may Export are packed. The
         files left out are the ones they can view; what they cannot view is neither
         packed nor named. A zip of one file needs Export on it, as its download does.
@@ -868,7 +872,7 @@ class StorageManager:
         max_depth: int | None = None,
         max_entries: int = 50_000,
         *,
-        access: StorageAccess,
+        access: StoragePathAccess,
     ) -> tuple[TreeNode, bool]:
         """Return the tree of everything below `prefix`, and whether it was cut at `max_entries`.
 
@@ -1040,7 +1044,7 @@ class StorageManager:
         limit: int = 50,
         offset: int = 0,
         *,
-        access: StorageAccess,
+        access: StoragePathAccess,
     ) -> tuple[list[dict], int]:
         """Substring search on filename within an org, with each result's author, last edit and
         the caller's actions on it.

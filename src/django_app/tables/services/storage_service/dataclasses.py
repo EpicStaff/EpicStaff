@@ -26,7 +26,7 @@ class FileListItem:
     limited: bool = False
     # A folder the caller may upload into and sees nothing inside of.
     upload_only: bool = False
-    # The codes of the caller's actions on the item (`StorageAccess._actions_allowed_at`).
+    # The codes of the caller's actions on the item (`StoragePathAccess._actions_allowed_at`).
     entity_actions_allowed: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
