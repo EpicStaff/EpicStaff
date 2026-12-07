@@ -576,8 +576,13 @@ Y_SCHEMA = {"type": "object", "properties": {"y": {"type": "integer"}}, "require
     [
         (Y_SCHEMA, '{"y": 42}', {"y": 42}),
         ({"type": "array", "items": {"type": "string"}}, '["a", "b"]', ["a", "b"]),
+        (
+            {"type": "object", "properties": {"meta": {"type": "object"}}, "required": ["meta"]},
+            '{"meta": "{\\"a\\": 1}"}',
+            {"meta": {"a": 1}},
+        ),
     ],
-    ids=["object", "non-object-schema"],
+    ids=["object", "non-object-schema", "json-encoded-nested-object"],
 )
 async def test_final_text_already_matching_the_schema_skips_enforcement(schema, final_text, expected):
     emitter = FakeEmitter()

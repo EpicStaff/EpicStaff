@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 
 from agents.models import AgentDefinition, Surface
+from ai_models.models import LLMConfig, LLMModel, Provider
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 # field, lowest accepted value, highest accepted value
@@ -99,6 +100,109 @@ class TestAgentDefinitionExecutionLimits:
         else:
             _assert_invalid(response, "default_temperature")
             assert not AgentDefinition.objects.exists()
+
+
+def _llm_config(org, custom_name, provider_name, model_name):
+    model = None
+    if model_name is not None:
+        provider = Provider.objects.get_or_create(name=provider_name)[0] if provider_name else None
+        model = LLMModel.objects.get_or_create(name=model_name, llm_provider=provider)[0]
+    return LLMConfig.objects.create(custom_name=custom_name, model=model, org=org)
+
+
+def _configs(org):
+    return {
+        "claude": _llm_config(org, "claude", "anthropic", "claude-sonnet-5-5"),
+        "gpt": _llm_config(org, "gpt", "openai", "gpt-4o"),
+        "second-gpt": _llm_config(org, "second-gpt", "openai", "gpt-4o-mini"),
+    }
+
+
+def _with_configs(fields, configs, as_ids):
+    """Replace the config names in `fields` with those configs, or their ids."""
+    return {
+        key: (configs[value].id if as_ids else configs[value]) if key.endswith("llm_config") else value
+        for key, value in fields.items()
+    }
+
+
+def _patch(client, agent, **fields):
+    return client.patch(
+        reverse("agentdefinition-detail", args=[agent.id]), fields, format="json"
+    )
+
+
+def _assert_prompt_caching(response, agent_id, expected):
+    body = response.json()
+    assert response.status_code in (200, 201), body
+    assert body["prompt_caching_enabled"] is expected
+    assert AgentDefinition.objects.get(id=agent_id).prompt_caching_enabled is expected
+
+
+@pytest.mark.django_db
+class TestAgentDefinitionPromptCaching:
+    """Caching is stored only while the primary or the fallback config takes cache markers."""
+
+    @pytest.mark.parametrize(
+        ("sent", "expected"),
+        [
+            ({"llm_config": "claude"}, True),
+            ({"llm_config": "gpt", "fallback_llm_config": "claude"}, True),
+            ({"llm_config": "gpt"}, False),
+            ({}, False),
+        ],
+        ids=["claude-primary", "claude-fallback-only", "other-model", "no-configs"],
+    )
+    def test_create_keeps_it_on_only_with_a_claude_config(self, client, acme, sent, expected):
+        configs = _configs(acme)
+
+        response = _create(client, prompt_caching_enabled=True, **_with_configs(sent, configs, as_ids=True))
+
+        _assert_prompt_caching(response, response.json()["id"], expected)
+
+    @pytest.mark.parametrize(
+        ("stored", "sent", "expected"),
+        [
+            ({"llm_config": "claude"}, {"prompt_caching_enabled": True}, True),
+            # Stored off rather than hidden, so switching back to Claude leaves it off.
+            ({"llm_config": "claude", "prompt_caching_enabled": True}, {"llm_config": "gpt"}, False),
+            (
+                {"llm_config": "gpt", "fallback_llm_config": "claude", "prompt_caching_enabled": True},
+                {"llm_config": "second-gpt"},
+                True,
+            ),
+            ({"llm_config": "gpt", "fallback_llm_config": "second-gpt"}, {"prompt_caching_enabled": True}, False),
+        ],
+        ids=[
+            "enabled-on-claude",
+            "primary-moved-off-claude",
+            "primary-changed-claude-fallback-stays",
+            "enabled-without-claude",
+        ],
+    )
+    def test_patch_keeps_it_on_only_while_a_claude_config_stays(self, client, acme, stored, sent, expected):
+        configs = _configs(acme)
+        agent = AgentDefinition.objects.create(
+            org=acme, name="caching", **_with_configs(stored, configs, as_ids=False)
+        )
+
+        response = _patch(client, agent, **_with_configs(sent, configs, as_ids=True))
+
+        _assert_prompt_caching(response, agent.id, expected)
+
+    def test_claude_config_of_another_organization_is_rejected(self, client, acme, beta):
+        gpt_config = _llm_config(acme, "gpt", "openai", "gpt-4o")
+        foreign_config = _llm_config(beta, "foreign-claude", "anthropic", "claude-sonnet-5-5")
+        agent = AgentDefinition.objects.create(org=acme, name="caching", llm_config=gpt_config)
+
+        response = _patch(
+            client, agent, llm_config=foreign_config.id, prompt_caching_enabled=True
+        )
+
+        _assert_invalid(response, "llm_config")
+        agent.refresh_from_db()
+        assert agent.llm_config_id == gpt_config.id
+        assert agent.prompt_caching_enabled is False
 
 
 @pytest.mark.django_db
