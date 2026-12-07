@@ -250,3 +250,20 @@ def test_every_known_filter_key_is_stored(acme_client, preset_type, filter_body)
 
     assert created.status_code == 201
     assert cfg["model"].objects.get(pk=created.json()["id"]).filter_body == filter_body
+
+
+@pytest.mark.parametrize(
+    "url", ["/api/tool-filter-presets/", "/api/flow-filter-presets/", "/api/audit-filter-presets/"]
+)
+@pytest.mark.parametrize("method", ["get", "post"])
+@pytest.mark.django_db
+def test_the_system_api_key_is_refused_on_every_filter_preset_endpoint(
+    api_client, env_api_key, acme, url, method
+):
+    raw_key, _key = env_api_key
+    api_client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = getattr(api_client, method)(url, {"name": "Mine", "filter_body": {}}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "permission_denied"

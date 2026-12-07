@@ -38,6 +38,7 @@ from tables.models import (
     Session,
     SourceCollection,
     StorageFile,
+    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -113,6 +114,9 @@ ROOTS = {
     "ai_models.LLMConfig": lambda organization: llm_config(organization, _unique("Weather summaries")),
     "ai_models.EmbeddingConfig": lambda organization: EmbeddingConfig.objects.create(
         org=organization, custom_name=_unique("Weather embeddings")
+    ),
+    "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
+        org=organization, custom_name=_unique("Weather decisions"), provider=SystemOneConfig.Provider.LLM
     ),
     "tables.RealtimeConfig": _realtime_config,
     "tables.RealtimeTranscriptionConfig": _transcription_config,

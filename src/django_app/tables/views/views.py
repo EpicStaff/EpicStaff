@@ -37,6 +37,7 @@ from rest_framework.views import APIView
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models import UserAction
+from storage_credentials.exceptions import StorageCredentialError
 from tables.clients import KnowledgeClient
 from tables.clients.errors import ClientResourceNotFoundError
 from tables.exceptions import (
@@ -768,6 +769,10 @@ class InitRealtimeAPIView(APIView):
                 user_id=user_id,
                 org_id=org_id,
             )
+        except StorageCredentialError:
+            # Keeps its own status and code, so a client can tell storage that is not set
+            # up for the org from a failure worth retrying.
+            raise
         except Exception as e:
             logger.exception(
                 f"Error occurred while creating realtime agent for agent_definition_id {agent_definition_id}"
