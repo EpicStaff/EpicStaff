@@ -312,6 +312,23 @@ function save(rendered: Rendered, url: string, method: 'POST' | 'PUT'): Record<s
     return request.request.body as Record<string, unknown>;
 }
 
+/** The price field a user finds by its label. */
+function priceInput(fixture: ComponentFixture<ModelConfigDialogComponent>, label: RegExp): HTMLInputElement {
+    const field = Array.from(element(fixture).querySelectorAll('app-input-number')).find((candidate) =>
+        label.test(candidate.querySelector('app-tooltip')?.textContent ?? '')
+    );
+    if (!field) throw new Error(`No price field labelled ${label}`);
+    return field.querySelector('input')!;
+}
+
+function typePrice(fixture: ComponentFixture<ModelConfigDialogComponent>, label: RegExp, text: string): void {
+    const input = priceInput(fixture, label);
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+}
+
 describe('ModelConfigDialogComponent', () => {
     it('fits the settings to a newly chosen model, lists every change, and saves the model by provider and name', () => {
         const rendered = renderEdit();
@@ -774,6 +791,30 @@ describe('ModelConfigDialogComponent', () => {
                     parameters: { dimensions: 256 },
                 })
             );
+        });
+    });
+
+    describe('cache prices', () => {
+        it('are sent per token once the input and output prices are set', () => {
+            const rendered = renderEdit();
+
+            typePrice(rendered.fixture, /^Input price/, '2.5');
+            typePrice(rendered.fixture, /^Output price/, '10');
+            expect(priceInput(rendered.fixture, /cache read/i).disabled).toBe(false);
+            expect(priceInput(rendered.fixture, /cache write/i).disabled).toBe(false);
+            typePrice(rendered.fixture, /cache read/i, '0.1');
+            typePrice(rendered.fixture, /cache write/i, '1.25');
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['cache_read_cost_per_token']).toBeCloseTo(1e-7, 15);
+            expect(body['cache_write_cost_per_token']).toBeCloseTo(1.25e-6, 15);
+        });
+
+        it('cannot be set without the input and output prices', () => {
+            const rendered = renderEdit();
+
+            expect(priceInput(rendered.fixture, /cache read/i).disabled).toBe(true);
+            expect(priceInput(rendered.fixture, /cache write/i).disabled).toBe(true);
         });
     });
 });

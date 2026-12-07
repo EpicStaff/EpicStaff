@@ -11,6 +11,7 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from ai_models.models import LLMConfig
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 PRICE_FIELDS = ("input_cost_per_token", "output_cost_per_token")
 
@@ -122,3 +123,23 @@ def test_import_with_only_one_price_is_rejected(
 
     assert "output_cost_per_token" in error.value.detail
     assert LLMConfig.objects.count() == count_before
+
+
+@pytest.mark.django_db
+def test_cache_prices_survive_export_and_import_into_another_organization(
+    export_service, strategy, llm_config_to_export, beta
+):
+    _set_prices(llm_config_to_export, 0.000001)
+    LLMConfig.objects.filter(pk=llm_config_to_export.pk).update(
+        cache_read_cost_per_token=0.0000001, cache_write_cost_per_token=0.00000125
+    )
+    export_data, config_data = _export(export_service, llm_config_to_export)
+
+    imported = strategy.create_entity(config_data, _identity_mapper(export_data), org_id=beta.id)
+
+    imported.refresh_from_db()
+    assert imported.org_id == beta.id
+    assert (
+        float(imported.cache_read_cost_per_token),
+        float(imported.cache_write_cost_per_token),
+    ) == (0.0000001, 0.00000125)

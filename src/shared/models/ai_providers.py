@@ -48,6 +48,12 @@ class LLMConfigData(BaseModel):
     output_cost_per_token: float | None = None
     """USD per completion token. Used for cost, together with input_cost_per_token,
     instead of litellm's price map; null means litellm's price map."""
+    cache_read_cost_per_token: float | None = None
+    """USD per prompt token read from the provider's cache, used with the two prices
+    above; null bills cache reads at input_cost_per_token."""
+    cache_write_cost_per_token: float | None = None
+    """USD per prompt token written to the provider's cache, used with the two prices
+    above; null bills cache writes at input_cost_per_token."""
 
     model_config = ConfigDict(from_attributes=True)
 

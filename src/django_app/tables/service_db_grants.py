@@ -110,6 +110,8 @@ KNOWLEDGE_LLM_CONFIG_COLUMNS = (
     "model_id",
     "input_cost_per_token",
     "output_cost_per_token",
+    "cache_read_cost_per_token",
+    "cache_write_cost_per_token",
 )
 KNOWLEDGE_LLM_MODEL_COLUMNS = ("id", "llm_provider_id", "name")
 KNOWLEDGE_EMBEDDING_CONFIG_COLUMNS = ("id", "custom_name", "is_visible", "model_id")

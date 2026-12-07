@@ -39,6 +39,7 @@ export interface FinishOutputTokenUsage {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cache_write_prompt_tokens?: number;
 }
 
 export interface FinishOutput {

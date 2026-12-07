@@ -13,7 +13,10 @@ from tables.models.secret_models import Secret
 from tables.serializers.utils.mixins import TagHandlingMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.validators.extra_headers_validator import validate_extra_headers
-from tables.validators.token_price_validator import validate_token_prices_set_together
+from tables.validators.token_price_validator import (
+    validate_cache_prices_need_base_prices,
+    validate_token_prices_set_together,
+)
 
 from ai_models.domain.specs import ModelKind
 from ai_models.models import LLMConfig, LLMConfigTag, LLMModel, LLMModelTag
@@ -67,12 +70,19 @@ class LLMConfigSerializer(
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # A PATCH may send one price; the other one is then the stored value.
-        validate_token_prices_set_together(
-            attrs.get("input_cost_per_token", getattr(self.instance, "input_cost_per_token", None)),
-            attrs.get(
-                "output_cost_per_token", getattr(self.instance, "output_cost_per_token", None)
-            ),
+        # A PATCH may send some prices; the others are then the stored values.
+        input_price, output_price, cache_read_price, cache_write_price = (
+            attrs.get(field, getattr(self.instance, field, None))
+            for field in (
+                "input_cost_per_token",
+                "output_cost_per_token",
+                "cache_read_cost_per_token",
+                "cache_write_cost_per_token",
+            )
+        )
+        validate_token_prices_set_together(input_price, output_price)
+        validate_cache_prices_need_base_prices(
+            input_price, output_price, cache_read_price, cache_write_price
         )
         return attrs
 

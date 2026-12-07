@@ -141,6 +141,9 @@ class AgentResolver:
             attachments=attachments,
             correlation_id=request.correlation_id,
             is_cancelled=is_cancelled,
+            org_id=request.org_id,
+            session_id=request.session_id,
+            token_budget=request.token_budget,
         )
 
         return ResolvedAgent(

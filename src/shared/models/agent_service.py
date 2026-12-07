@@ -69,6 +69,10 @@ class StopReason(StrEnum):
     TIMEOUT = "timeout"
     MAX_CONSECUTIVE_FAILURES = "max_consecutive_failures"  # tool loop stopped after N consecutive tool failures; graceful summary produced
     MAX_TOOL_CALLS_REACHED = "max_tool_calls_reached"  # tool-call budget for the run exhausted; graceful summary produced
+    # The organisation's spend limit or the session's token budget refused the next LLM
+    # call; not a failure, so the session stops instead of erroring.
+    SPEND_LIMIT_REACHED = "spend_limit_reached"
+    TOKEN_BUDGET_REACHED = "token_budget_reached"
 
 
 FAILURE_STOP_REASONS = frozenset({StopReason.LLM_ERROR, StopReason.TIMEOUT})
@@ -195,6 +199,12 @@ class AgentRequest(BaseModel):
     s3_files: list[S3FileSpec] = Field(default_factory=list)
     payload: dict = Field(default_factory=dict)
     storage_credentials: StorageCredentials | None = None
+    org_id: int | None = None
+    """Organisation the run spends for; ``None`` for requests built outside a session."""
+    session_id: int | None = None
+    """Session whose running token total each LLM call is checked against and added to."""
+    token_budget: int | None = None
+    """The session's token budget, already resolved by crew; ``None`` means no budget."""
 
 
 class ToolResult(BaseModel):
@@ -241,6 +251,10 @@ class TokenUsage(BaseModel):
     ``prompt_tokens`` and purely informational — it must NEVER be added into
     ``total_tokens``.
     """
+
+    cache_write_prompt_tokens: int = 0
+    """Prompt tokens written to the provider's cache. Like cache reads, a subset of
+    ``prompt_tokens``."""
 
     total_cost_usd: float = 0.0
     """Best-effort USD cost derived from litellm's built-in price map.

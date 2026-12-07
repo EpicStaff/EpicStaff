@@ -28,6 +28,10 @@ export interface GetLlmConfigRequest extends AuthorshipFields, CatalogConfigFiel
     input_cost_per_token: number | null;
     /** USD per token; null means the provider's published pricing. Set together with `input_cost_per_token`. */
     output_cost_per_token: number | null;
+    /** USD per cached prompt token read; null means the provider's published pricing. Needs both base prices. */
+    cache_read_cost_per_token?: number | null;
+    /** USD per prompt token written to the cache; null means the provider's published pricing. Needs both base prices. */
+    cache_write_cost_per_token?: number | null;
     tags: Tag[];
     /** Read-only ISO 8601 creation time; null for configs created before it was recorded. Never sent back. */
     created_at: string | null;
@@ -44,6 +48,8 @@ interface LlmConfigWriteFields {
     extra_headers?: Record<string, string>;
     input_cost_per_token?: number | null;
     output_cost_per_token?: number | null;
+    cache_read_cost_per_token?: number | null;
+    cache_write_cost_per_token?: number | null;
     tags?: Tag[];
 }
 

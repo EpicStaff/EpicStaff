@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import litellm
 import pytest
+from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 from litellm.types.utils import ModelResponse, Usage
 
 from src.shared.models.ai_providers import LLMConfigData, LLMData
@@ -54,30 +55,49 @@ async def test_cost_uses_the_config_prices_when_both_are_set(mock_completion):
 
 
 @pytest.mark.asyncio
-async def test_cached_prompt_tokens_are_billed_once_at_the_input_price(mock_completion):
-    # litellm's Anthropic usage: prompt_tokens already include the 40 cache reads.
-    mock_completion.return_value = make_response(
-        "anthropic/claude-3-5-sonnet-20240620",
-        Usage(
-            prompt_tokens=100,
-            completion_tokens=20,
-            total_tokens=120,
-            cache_read_input_tokens=40,
+@pytest.mark.parametrize(
+    ("cache_prices", "expected_cost"),
+    [
+        pytest.param(
+            {"cache_read_cost_per_token": 1e-7, "cache_write_cost_per_token": 1.25e-6},
+            0.000765,
+            id="both-cache-prices",
         ),
+        pytest.param({}, 0.0011, id="no-cache-prices-bill-at-input-price"),
+        pytest.param({"cache_read_cost_per_token": 1e-7}, 0.00074, id="cache-write-at-input-price"),
+    ],
+)
+async def test_config_prices_charge_cache_reads_and_writes_at_their_own_price_or_the_input_price(
+    mock_completion, cache_prices, expected_cost
+):
+    """1000 prompt tokens (500 plain, 400 cache reads, 100 cache writes) and 50 completion
+    tokens, at 1e-6 input and 2e-6 output."""
+    anthropic_usage = AnthropicConfig().calculate_usage(
+        {
+            "input_tokens": 500,
+            "output_tokens": 50,
+            "cache_read_input_tokens": 400,
+            "cache_creation_input_tokens": 100,
+        },
+        None,
+    )
+    mock_completion.return_value = make_response(
+        "anthropic/claude-3-5-sonnet-20240620", anthropic_usage
     )
     llm = LLMData(
         provider="anthropic",
         config=LLMConfigData(
             model="claude-3-5-sonnet-20240620",
-            input_cost_per_token=0.001,
-            output_cost_per_token=0.002,
+            input_cost_per_token=1e-6,
+            output_cost_per_token=2e-6,
+            **cache_prices,
         ),
     )
 
     _result, usage = await run_json_llm(prompt=PROMPT, llm=llm)
 
-    assert usage.cached_prompt_tokens == 40
-    assert usage.total_cost_usd == pytest.approx(100 * 0.001 + 20 * 0.002)
+    assert usage.cached_prompt_tokens == 400
+    assert usage.total_cost_usd == pytest.approx(expected_cost, rel=1e-9)
 
 
 @pytest.mark.asyncio
@@ -122,12 +142,21 @@ async def test_token_prices_are_not_sent_to_acompletion(mock_completion):
     llm = LLMData(
         provider="openai",
         config=LLMConfigData(
-            model=UNPRICED_MODEL, input_cost_per_token=0.001, output_cost_per_token=0.002
+            model=UNPRICED_MODEL,
+            input_cost_per_token=0.001,
+            output_cost_per_token=0.002,
+            cache_read_cost_per_token=0.0001,
+            cache_write_cost_per_token=0.00125,
         ),
     )
 
     await run_json_llm(prompt=PROMPT, llm=llm)
 
     call_kwargs = mock_completion.call_args.kwargs
-    assert "input_cost_per_token" not in call_kwargs
-    assert "output_cost_per_token" not in call_kwargs
+    for price_field in (
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_cost_per_token",
+        "cache_write_cost_per_token",
+    ):
+        assert price_field not in call_kwargs

@@ -2,7 +2,7 @@ from typing import Any
 
 from langgraph.types import StreamWriter
 from models.state import State
-from services.agent_task_service import AgentTaskService
+from services.agent_task_service import AgentTaskService, raise_if_token_budget_reached
 from services.graph.events import StopEvent
 from services.graph.nodes.agent_output_variable import agent_output_variable_value
 from services.graph.nodes.agent_stream_events import AgentStreamEventForwarder
@@ -26,6 +26,7 @@ class TaskNode(BaseNode):
         agent_task_service: AgentTaskService,
         remembered_outputs_store: RememberedOutputsStore,
         storage_credentials: StorageCredentials | None = None,
+        token_budget: int | None = None,
     ):
         super().__init__(
             session_id=session_id,
@@ -38,6 +39,7 @@ class TaskNode(BaseNode):
         self.agent_task_service = agent_task_service
         self.remembered_outputs_store = remembered_outputs_store
         self.storage_credentials = storage_credentials
+        self.token_budget = token_budget
 
     def get_output_variable_value(self, output: Any) -> Any:
         return agent_output_variable_value(output)
@@ -74,6 +76,7 @@ class TaskNode(BaseNode):
             on_event=on_agent_event,
             storage_credentials=self.storage_credentials,
         )
+        raise_if_token_budget_reached(result, self.token_budget)
 
         final_text = result.get("final_text")
         if self.task_node_data.remember_output and final_text:

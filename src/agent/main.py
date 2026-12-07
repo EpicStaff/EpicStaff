@@ -5,6 +5,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
+import redis.asyncio as aioredis
 import settings
 from app.data_loader import DataLoader
 from app.enums import RunType
@@ -227,6 +228,13 @@ async def main() -> None:
         hkdf_info=settings.SECRETS_TRANSPORT_HKDF_INFO.encode(),
     )
     llm = LiteLLMClient()
+    # The spend ledger's own connection: RedisStreamClient wraps stream operations only.
+    spend_redis = aioredis.Redis(
+        host=settings.REDIS_HOST,
+        port=settings.REDIS_PORT,
+        password=settings.REDIS_PASSWORD,
+        decode_responses=True,
+    )
     mcp_gateway = McpToolGateway(
         FastMCPClientFactory(secrets_cryptographer),
         secrets_cryptographer,
@@ -234,7 +242,9 @@ async def main() -> None:
     )
     deps = RunnerDependencies(
         resolver=AgentResolver(sandbox_client, mcp_gateway, knowledge_client),
-        loop=DefaultAgentLoop(llm, secrets_cryptographer, settings.AGENT_CONTEXT_WARNING_RATIO),
+        loop=DefaultAgentLoop(
+            llm, secrets_cryptographer, settings.AGENT_CONTEXT_WARNING_RATIO, redis=spend_redis
+        ),
     )
     factory = RunnerFactory(deps)
     factory.register(RunType.SINGLE_TASK, SingleTaskRunner)
@@ -280,6 +290,7 @@ async def main() -> None:
     )
 
     await loader.close()
+    await spend_redis.aclose()
     await client.close()
     await sandbox_client.stop()
     await knowledge_client.stop()

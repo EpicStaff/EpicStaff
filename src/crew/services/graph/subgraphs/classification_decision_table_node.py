@@ -36,6 +36,7 @@ from src.shared.models.graph_nodes import (
 from src.shared.models.sessions import TokenUsage
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.state_path import split_state_path_segments
 from src.shared.system_one.adapter import SystemOneError, evaluate
 from src.shared.system_one.json_llm import run_json_llm
@@ -145,6 +146,8 @@ class ClassificationDecisionTableNodeSubgraph:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
+        token_budget: int | None = None,
     ):
         self.node_data = node_data
         self._graph_builder = graph_builder
@@ -159,6 +162,22 @@ class ClassificationDecisionTableNodeSubgraph:
         self.storage_credentials = storage_credentials
         self.storage_credentials_by_grant = storage_credentials_by_grant or {}
         self.graph_id = graph_id
+        self.org_id = org_id
+        self.token_budget = token_budget
+
+    def _spend_scope(self) -> dict:
+        """The spend ledger arguments of this node's LLM calls.
+
+        A node built without its organisation (outside a session) checks and records nothing.
+        """
+        if self.org_id is None or self.redis_service is None:
+            return {}
+        return {
+            "redis": self.redis_service.aioredis_client,
+            "org_id": self.org_id,
+            "session_id": self.session_id,
+            "token_budget": self.token_budget,
+        }
 
     async def _publish_message(self, graph_message: GraphMessage):
         """Add a GraphMessage directly to the graph message stream.
@@ -600,7 +619,11 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypted_llm_data,
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            # A refused call stops the session; it is not this node's error.
+            raise
         except FALLBACK_TRIGGERS as primary_error:
             result, usage = await self._run_prompt_on_fallback(
                 prompt_id, prompt_config, rendered_prompt, primary_error
@@ -682,7 +705,10 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypt_llm_data(fallback_llm, self.secrets_cryptographer),
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            raise
         except Exception as fallback_error:
             logger.opt(exception=fallback_error).error(
                 "Fallback LLM call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
@@ -962,6 +988,8 @@ def main(**kwargs) -> dict:
                         public_details,
                     )
                     return await route_to_error_node(state, writer, public_details=public_details)
+                except (TokenBudgetReached, SpendLimitReached):
+                    raise
                 except Exception as e:
                     scope = batch_failure_scope or f"in condition '{group.group_name}'"
                     public_details = f"Unexpected error {scope}: {type(e).__name__}: {e}"

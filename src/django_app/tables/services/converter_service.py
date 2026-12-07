@@ -816,6 +816,8 @@ class ConverterService(metaclass=SingletonMeta):
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
             output_cost_per_token=config.output_cost_per_token,
+            cache_read_cost_per_token=config.cache_read_cost_per_token,
+            cache_write_cost_per_token=config.cache_write_cost_per_token,
         )
 
     def convert_embedding_config_to_pydantic(

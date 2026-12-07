@@ -3,25 +3,15 @@ import re
 from typing import Any
 
 import litellm
-from litellm.types.utils import CostPerToken
 from loguru import logger
 from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
-from src.shared.models.ai_providers import LLMConfigData, LLMData
+from src.shared.models.ai_providers import LLMData
 from src.shared.models.sessions import TokenUsage
+from src.shared.spend import SpendSource, acheck, arecord, custom_price_cost
 
 # litellm reports json_schema support for these providers, but their APIs reject it
 # ("This response_format type is unavailable now") and only accept json_object.
 JSON_OBJECT_ONLY_PROVIDERS = {"deepseek"}
-
-
-def custom_cost_per_token(llm_config: LLMConfigData) -> CostPerToken | None:
-    """Return the config's own token prices, or None when it does not set both."""
-    if llm_config.input_cost_per_token is None or llm_config.output_cost_per_token is None:
-        return None
-    return CostPerToken(
-        input_cost_per_token=llm_config.input_cost_per_token,
-        output_cost_per_token=llm_config.output_cost_per_token,
-    )
 
 
 def extract_first_json_object(text: str) -> Any:
@@ -50,9 +40,28 @@ def extract_first_json_object(text: str) -> Any:
 
 
 async def run_json_llm(
-    prompt: str, llm: LLMData, output_schema: dict | str | None = None
+    prompt: str,
+    llm: LLMData,
+    output_schema: dict | str | None = None,
+    *,
+    redis=None,
+    org_id: int | None = None,
+    session_id: int | None = None,
+    token_budget: int | None = None,
 ) -> tuple[Any, TokenUsage]:
-    """Call LLM via litellm and parse JSON response."""
+    """Call LLM via litellm and parse JSON response.
+
+    With ``redis`` set, the call is checked against the session's token budget before it
+    runs and its usage is added to the session total right after it.
+
+    Args:
+        redis: A ``redis.asyncio.Redis`` client for the spend ledger.
+        token_budget: Already resolved by the caller; ``None`` means no budget.
+
+    Raises:
+        TokenBudgetReached: The session's token budget refuses the call.
+        SpendLimitReached: The organisation's spend limit refuses the call.
+    """
     llm_config = llm.config
     litellm.drop_params = True
 
@@ -105,30 +114,17 @@ async def run_json_llm(
         "extra_headers": llm_config.extra_headers,
         "stream": False,
     }
+    if redis is not None:
+        await acheck(redis, org_id=org_id, session_id=session_id, token_budget=token_budget)
     resp = await litellm.acompletion(**{**params, "messages": messages})
 
-    custom_prices = custom_cost_per_token(llm_config)
-    try:
-        if custom_prices is not None:
-            # Not completion_cost: with a custom price it bills Anthropic cache reads
-            # twice, since litellm's prompt_tokens already include them. Cached
-            # prompt tokens are billed at the input price.
-            prompt_cost, completion_cost = litellm.cost_per_token(
-                model=model,
-                prompt_tokens=resp.usage.prompt_tokens,
-                completion_tokens=resp.usage.completion_tokens,
-                custom_cost_per_token=custom_prices,
-            )
-            cost = prompt_cost + completion_cost
-        else:
-            cost = litellm.completion_cost(completion_response=resp)
-    except Exception:
-        cost = 0.0  # litellm raises for models without a pricing entry — don't crash CDT
-
     cached_tokens = 0
+    cache_write_tokens = 0
     details = getattr(resp.usage, "prompt_tokens_details", None) if hasattr(resp, "usage") else None
     if details is not None:
         cached_tokens = getattr(details, "cached_tokens", 0) or 0
+        # litellm's Usage copies Anthropic's cache_creation_input_tokens here too.
+        cache_write_tokens = getattr(details, "cache_creation_tokens", 0) or 0
 
     usage = TokenUsage(
         total_tokens=getattr(resp.usage, "total_tokens", 0) if hasattr(resp, "usage") else 0,
@@ -138,8 +134,25 @@ async def run_json_llm(
         else 0,
         successful_requests=1,
         cached_prompt_tokens=cached_tokens,
-        total_cost_usd=cost,
+        cache_write_prompt_tokens=cache_write_tokens,
     )
+
+    if llm_config.input_cost_per_token is not None and llm_config.output_cost_per_token is not None:
+        cost = custom_price_cost(usage.model_dump(), llm_config.model_dump())
+    else:
+        try:
+            cost = litellm.completion_cost(completion_response=resp)
+        except Exception:
+            cost = 0.0  # litellm raises for models without a pricing entry — don't crash CDT
+    usage.total_cost_usd = cost
+    if redis is not None:
+        await arecord(
+            redis,
+            org_id=org_id,
+            usage=usage,
+            source=SpendSource.CLASSIFICATION,
+            session_id=session_id,
+        )
 
     content = resp.choices[0].message.content
     if not isinstance(content, str):

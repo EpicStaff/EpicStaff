@@ -1,10 +1,10 @@
-"""run-level token budget hard stop.
+"""GraphSessionManagerService.run_session: statuses, stops and the session's end.
 
 These tests exercise GraphSessionManagerService.run_session() directly,
 stubbing out SessionGraphBuilder.compile_from_schema() so we can control
 exactly which "custom" chunks stream through the loop -- without building a
-real langgraph state machine. This keeps the tests focused on the budget
-accounting / stop-triggering logic that lives in run_session() itself.
+real langgraph state machine. This keeps the tests focused on the status and
+stop logic that lives in run_session() itself.
 """
 
 from __future__ import annotations
@@ -29,13 +29,22 @@ from models.graph_models import FinishMessageData, GraphMessage
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
+from services.graph.nodes.agent_node import AgentNode
 from services.redis_service import RedisService
 from src.crew.services.graph import session_audit_provider
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.audit.writers.session_writer import SessionAuditWriter
-from src.shared.models import SessionData
+from src.shared.models import (
+    AgentDefinitionData,
+    AgentNodeData,
+    AgentNodeTaskData,
+    LLMConfigData,
+    LLMData,
+    SessionData,
+)
 from src.shared.models.graph_nodes import GraphData
 from src.shared.public_error import PublicErrorMessage
+from src.shared.spend import TokenBudgetReached
 from tests.graph.rebuild_counting_dict import RebuildCountingDict
 from tests.graph.recording_audit_client import RecordingAuditClient
 
@@ -194,45 +203,89 @@ async def test_session_graph_builder_receives_the_subflow_dispatch_client(servic
     assert [kwargs["subflow_dispatch_client"] for kwargs in built] == [dispatch_client]
 
 
+class _AgentServiceAnswering:
+    """Plays the agent service: every agent node run gets ``result``."""
+
+    def __init__(self, result: dict):
+        self.result = result
+
+    async def run_agent_node(self, agent_node_data, stop_event, on_event=None, storage_credentials=None):
+        return self.result
+
+
+def _agent_node_stopped_by_the_budget(session_id: int, stop_event: StopEvent):
+    node = AgentNode(
+        session_id=session_id,
+        node_name="agent_node",
+        stop_event=stop_event,
+        agent_node_data=AgentNodeData(
+            node_name="agent_node",
+            agent_definition=AgentDefinitionData(
+                id=1,
+                name="researcher",
+                instructions="Research.",
+                llm=LLMData(provider="openai", config=LLMConfigData(model="gpt-4o")),
+            ),
+            tasks=[AgentNodeTaskData(name="task_a", order=0, instructions="Write.")],
+        ),
+        agent_task_service=_AgentServiceAnswering(
+            {
+                "final_text": None,
+                "stop_reason": "token_budget_reached",
+                "token_usage": {"total_tokens": 1000},
+            }
+        ),
+    )
+    return lambda state: node.run(state, writer=lambda message: None)
+
+
+def _classification_check_refusing(session_id: int, stop_event: StopEvent):
+    # json_llm's check raises inside the classification node, before its LLM call.
+    async def run(state):
+        raise TokenBudgetReached(1000, 1000)
+
+    return run
+
+
+class _NodesThenLaterNode(FakeCompiledGraph):
+    """Runs ``first_node`` on the session state, then records that a later node ran."""
+
+    def __init__(self, first_node, later_node_runs: list):
+        super().__init__([])
+        self._first_node = first_node
+        self._later_node_runs = later_node_runs
+
+    async def astream(self, input, config, stream_mode):
+        await self._first_node(input)
+        self._later_node_runs.append("later_node")
+        yield ("values", self._final_state)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("finish_tokens", "budget", "default_budget", "expected_statuses"),
+    "first_node",
     [
-        pytest.param([100, 100], 150, None, ["run", "stop"], id="over-budget-stops"),
-        pytest.param([60], 100, None, ["run", "end"], id="under-budget-ends"),
-        pytest.param([10_000_000], None, None, ["run", "end"], id="no-budget-never-stops"),
-        # A subgraph's finish messages are re-streamed through the parent and count too.
-        pytest.param([("nested", 90), 90], 150, None, ["run", "stop"], id="subgraph-tokens-count"),
-        pytest.param([100, 100], None, 150, ["run", "stop"], id="default-budget-applies"),
-        pytest.param([100, 100], 1000, 150, ["run", "end"], id="typed-budget-wins-over-default"),
+        pytest.param(_agent_node_stopped_by_the_budget, id="agent-node-stop-reason"),
+        pytest.param(_classification_check_refusing, id="classification-check-raises"),
     ],
 )
-async def test_token_budget(
-    service, monkeypatch, finish_tokens, budget, default_budget, expected_statuses
+async def test_budget_stop_from_a_node_ends_the_session_stopped_before_the_next_node(
+    service, monkeypatch, first_node
 ):
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", default_budget
-    )
     session_id = 1
-    chunks = [
-        make_finish_chunk(session_id, total_tokens=tokens[1], subgraph_execution_ids=["exec-1"])
-        if isinstance(tokens, tuple)
-        else make_finish_chunk(session_id, total_tokens=tokens)
-        for tokens in finish_tokens
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks))
     stop_event = StopEvent()
+    later_node_runs = []
+    _patch_builder(
+        monkeypatch, _NodesThenLaterNode(first_node(session_id, stop_event), later_node_runs)
+    )
 
-    await service.run_session(_session_data(session_id, token_budget=budget), stop_event)
+    await service.run_session(_session_data(session_id, token_budget=1000), stop_event)
 
     status_calls = service.redis_service.aupdate_session_status.call_args_list
-    assert [call.kwargs["status"] for call in status_calls] == expected_statuses
-    stopped = expected_statuses[-1] == "stop"
-    assert stop_event.is_set() is stopped
-    if stopped:
-        assert stop_event.reason == status_calls[-1].kwargs["reason"] == "token budget exceeded"
-        # A stopped session has no final variables to hand over.
-        service.redis_service.aset_session_final_variables.assert_not_called()
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == "token budget exceeded"
+    assert later_node_runs == []
+    service.redis_service.aset_session_final_variables.assert_not_called()
 
 
 @pytest.mark.parametrize("token_budget", [0, -5])
@@ -248,9 +301,6 @@ def test_session_data_with_a_non_positive_token_budget_is_rejected(token_budget)
 async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, monkeypatch):
     # A flow variable named like the old reserved transport key is not a budget:
     # it must neither stop the run nor be removed.
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", None
-    )
     session_id = 2
     stream_inputs = []
 
@@ -277,44 +327,6 @@ async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, m
     assert statuses == ["run", "end"]
     assert not stop_event.is_set()
     assert stream_inputs[0]["variables"] == {"__token_budget__": 0}
-
-
-@pytest.mark.asyncio
-async def test_budget_is_per_session_not_shared(service, monkeypatch):
-    """Two sessions each with a 100-token budget: session A stays under
-    budget, session B goes over. Session A must not be affected by
-    anything B does (regression item #1: no cross-session leakage of the
-    running total, since it's a local variable in run_session())."""
-    session_a_id, session_b_id = 10, 20
-
-    chunks_a = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a))
-    stop_event_a = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a
-    )
-    assert not stop_event_a.is_set()
-
-    chunks_b = [
-        make_finish_chunk(session_b_id, total_tokens=60),
-        make_finish_chunk(session_b_id, total_tokens=60),
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_b))
-    stop_event_b = StopEvent()
-    await service.run_session(
-        _session_data(session_b_id, token_budget=100), stop_event_b
-    )
-    assert stop_event_b.is_set()
-
-    # Re-running session A's exact scenario again afterwards must still not
-    # trip -- proves B's overage never bled into a shared counter.
-    chunks_a_again = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a_again))
-    stop_event_a2 = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a2
-    )
-    assert not stop_event_a2.is_set()
 
 
 @pytest.mark.asyncio

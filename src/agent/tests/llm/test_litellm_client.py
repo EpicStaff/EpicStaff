@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import litellm
 import pytest
+from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 from app.llm.client import LLMChunk
 from app.llm.litellm_client import LiteLLMClient
 from app.llm.retry import RetryPolicy
@@ -805,26 +806,92 @@ PRICED_MODEL_CONFIG = {
 }
 
 
-async def test_usage_cost_uses_the_config_prices_when_both_are_set():
-    """An unpriced model gets its cost from the config; cached prompt tokens are
-    already inside prompt_tokens and billed once, at the input price."""
-    chunks_in = [
-        _chunk(
-            finish_reason="stop",
-            usage={
-                "prompt_tokens": 100,
-                "completion_tokens": 20,
-                "prompt_tokens_details": {"cached_tokens": 40},
-            },
+def _anthropic_cache_usage(*, input_tokens: int, cache_read: int, cache_write: int, output_tokens: int):
+    """An Anthropic API usage block, normalized by litellm's own Anthropic transformation."""
+    return AnthropicConfig().calculate_usage(
+        {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_read_input_tokens": cache_read,
+            "cache_creation_input_tokens": cache_write,
+        },
+        None,
+    )
+
+
+def _non_streamed_response(usage) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=None), finish_reason="stop")],
+        usage=usage,
+    )
+
+
+async def _usage_of_response(usage, model_config: dict) -> dict:
+    router = MagicMock()
+    router.model_list = [{"model_name": "synth-model-001"}]
+    router.acompletion = AsyncMock(return_value=_non_streamed_response(usage))
+    client = LiteLLMClient(retry=RetryPolicy(max_retries=0), pool=make_pool_with_router(router))
+
+    result = [chunk async for chunk in client.chat(MESSAGES, [], model_config, stream=False)]
+
+    (usage_chunk,) = [chunk for chunk in result if chunk.usage is not None]
+    return usage_chunk.usage
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        pytest.param(
+            _anthropic_cache_usage(input_tokens=100, cache_read=40, cache_write=60, output_tokens=20),
+            id="anthropic",
         ),
-    ]
-    pool = make_pool_with_router(make_router(chunks_in))
+        pytest.param(
+            {
+                "prompt_tokens": 200,
+                "completion_tokens": 20,
+                "total_tokens": 220,
+                "prompt_tokens_details": {"cached_tokens": 40, "cache_creation_tokens": 60},
+            },
+            id="openai-shaped-details",
+        ),
+    ],
+)
+async def test_usage_reports_cache_writes_and_prompt_tokens_include_both_cache_counts(usage):
+    reported = await _usage_of_response(usage, MODEL_CONFIG)
 
-    client = LiteLLMClient(retry=RetryPolicy(max_retries=0), pool=pool)
-    result = await collect(client, MESSAGES, [], PRICED_MODEL_CONFIG)
+    assert reported.get("cache_write_prompt_tokens") == 60
+    assert reported["cached_prompt_tokens"] == 40
+    assert reported["prompt_tokens"] == 200
 
-    usage_chunks = [c for c in result if c.usage is not None]
-    assert usage_chunks[0].usage["total_cost_usd"] == pytest.approx(100 * 0.001 + 20 * 0.002)
+
+@pytest.mark.parametrize(
+    ("cache_prices", "expected_cost"),
+    [
+        pytest.param({"cache_read_cost_per_token": 1e-7, "cache_write_cost_per_token": 1.25e-6}, 0.000765, id="both-cache-prices"),
+        pytest.param({}, 0.0011, id="no-cache-prices-bill-at-input-price"),
+        pytest.param({"cache_read_cost_per_token": 1e-7}, 0.00074, id="cache-write-at-input-price"),
+    ],
+)
+async def test_config_prices_charge_cache_reads_and_writes_at_their_own_price_or_the_input_price(
+    cache_prices, expected_cost
+):
+    """1000 prompt tokens (500 plain, 400 cache reads, 100 cache writes) and 50 completion
+    tokens, at 1e-6 input and 2e-6 output; full path from the LLM config."""
+    model_config = _model_config_from_llm_config(
+        "openai",
+        LLMConfigData(
+            model="epicstaff-test-gateway-model-without-price",
+            api_key=seal("sk-test"),
+            input_cost_per_token=1e-6,
+            output_cost_per_token=2e-6,
+            **cache_prices,
+        ),
+    )
+    usage = _anthropic_cache_usage(input_tokens=500, cache_read=400, cache_write=100, output_tokens=50)
+
+    reported = await _usage_of_response(usage, model_config)
+
+    assert reported["total_cost_usd"] == pytest.approx(expected_cost, rel=1e-9)
 
 
 async def test_usage_cost_prefers_the_config_prices_over_the_price_map():
@@ -890,10 +957,25 @@ async def test_token_prices_are_not_forwarded_to_acompletion():
     pool = make_pool_with_router(router)
 
     client = LiteLLMClient(retry=RetryPolicy(max_retries=0), pool=pool)
-    await collect(client, MESSAGES, [], {**PRICED_MODEL_CONFIG, "temperature": 0.3})
+    await collect(
+        client,
+        MESSAGES,
+        [],
+        {
+            **PRICED_MODEL_CONFIG,
+            "cache_read_cost_per_token": 1e-7,
+            "cache_write_cost_per_token": 1.25e-6,
+            "temperature": 0.3,
+        },
+    )
 
-    assert "input_cost_per_token" not in recorded_calls[0]
-    assert "output_cost_per_token" not in recorded_calls[0]
+    for price_field in (
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_cost_per_token",
+        "cache_write_cost_per_token",
+    ):
+        assert price_field not in recorded_calls[0]
     assert recorded_calls[0]["temperature"] == 0.3
 
 

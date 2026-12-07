@@ -107,6 +107,7 @@ class SubGraphNode:
             subflow_dispatch_client=self.session_graph_builder.subflow_dispatch_client,
             secrets_cryptographer=self.session_graph_builder.secrets_cryptographer,
             stop_event=self.stop_event,
+            token_budget=self.session_graph_builder.token_budget,
         )
 
     def _build_simple_graph(self) -> CompiledStateGraph:
