@@ -45,11 +45,11 @@ class ApiKeyService:
         Locks the owner row first, then re-checks that `session_token` is
         still bound to the owner's current password. Authentication read the
         row without a lock, so a password set committing in between would
-        otherwise let the new key slip past `CredentialRevocationService`,
-        whose UPDATE only sees keys that exist when it starts. A password
-        set locks the user row (password write) before the API keys
-        (revocation); this takes them in the same order, so the two cannot
-        deadlock. Membership in `org_id` and the active-key cap (per owner and
+        otherwise let the new key slip past `CredentialRevocationService`
+        (admin and CLI resets that revoke API keys), whose UPDATE only sees
+        keys that exist when it starts. A password set locks the user row
+        (password write) before the API keys (revocation); this takes them in
+        the same order, so the two cannot deadlock. Membership in `org_id` and the active-key cap (per owner and
         org) are checked under the same lock, and the membership row stays
         locked until commit, so a concurrent `remove_member` waits and then
         deletes the new key with the others.

@@ -229,21 +229,24 @@ which ids exist.
 
 ---
 
-## Password set revokes every key
+## Admin and CLI password resets can revoke every key
 
-Whenever a user's password is set — reset link
-(`POST /api/auth/password-reset/confirm/`), superadmin reset
-(`POST /api/auth/admin/password-reset/`), the `reset_password` CLI, or the
-self-service change (`POST /api/profile/password-change/confirm/`) — **all
-of that user's non-revoked `USER` keys are revoked** (`revoked_at` set to
-now), in the same transaction as the password write. Already-expired keys
-are revoked too, so their `status` becomes `"revoked"`. Keys of other users
-and the `SYSTEM` key are untouched.
+When a superadmin resets a user's password
+(`POST /api/auth/admin/password-reset/`) or an operator runs the
+`reset_password` CLI, the user's keys are **kept** by default. When the
+operator asks, **all of the user's non-revoked `USER` keys are revoked**
+(`revoked_at` set to now), in the same transaction as the password write.
+Already-expired keys are revoked too, so their `status` becomes `"revoked"`.
+Keys of other users
+and the `SYSTEM` key are untouched. The admin endpoint takes
+`revoke_api_keys: true` and the CLI takes `--revoke-api-keys` to ask for it.
+The reset link (`POST /api/auth/password-reset/confirm/`) and the self-service
+change (`POST /api/profile/password-change/confirm/`) never revoke keys.
 
-This covers keys that exist when the password is set: a key minted with a
-stolen password — possibly non-expiring — would otherwise keep working after
-the real owner resets it. Rows are kept, so the owner sees the revoked keys
-in their list and creates new ones as needed.
+Opt in when the account may be compromised: without it, a key minted with a
+stolen password — possibly non-expiring — keeps working after the reset.
+Opting in covers keys that exist when the password is set. Rows are kept, so
+the owner sees the revoked keys in their list and creates new ones as needed.
 
 No session survives to mint a replacement: every JWT is bound to the
 password it was issued under, so access and refresh tokens from before the
@@ -251,8 +254,7 @@ password set are rejected from the moment it commits (see
 [password_recovery.md](password_recovery.md) → Security invariants). Creating
 a new key needs a fresh login with the new password. The one exception is the
 self-service change: its confirm step returns a fresh token pair minted under
-the new password, so the caller who made the change stays logged in and can
-create keys with it.
+the new password, so the caller who made the change stays logged in.
 
 ---
 
@@ -390,7 +392,7 @@ What happens to `USER` keys when their owner or organization changes:
 | Organization deleted | Keys of that organization are deleted (`ApiKey.org` is `on_delete=CASCADE`). |
 | Owner account deleted | All of the owner's keys are deleted (`ApiKey.created_by` is `on_delete=CASCADE`). |
 | Owner account deactivated | Keys are kept but stop authenticating (`401`, see [Two key classes](#two-key-classes)). |
-| Password set | All of the owner's keys, in every organization, are revoked (see [below](#password-set-revokes-every-key)). |
+| Password set | Kept, except that an admin or CLI reset can revoke all of the owner's keys, in every organization (see [below](#admin-and-cli-password-resets-can-revoke-every-key)). |
 
 ---
 

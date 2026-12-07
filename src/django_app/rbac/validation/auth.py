@@ -68,15 +68,28 @@ class AuthValidationService(BaseRBACValidator):
     def validate_admin_password_reset(self, data: dict) -> dict:
         user_id = data.get("user_id")
         new_password = data.get("new_password")
+        revoke_api_keys = data.get("revoke_api_keys", False)
 
         errors: list[FieldError] = []
         errors.extend(self._validate_positive_int_field("user_id", user_id))
         errors.extend(
             self._validate_password_field(new_password, user=None, field_name="new_password")
         )
+        if not isinstance(revoke_api_keys, bool):
+            errors.append(
+                FieldError(
+                    "revoke_api_keys",
+                    self._echo("revoke_api_keys", revoke_api_keys),
+                    "Must be a boolean.",
+                )
+            )
 
         self._raise_if_any(errors)
-        return {"user_id": int(user_id), "new_password": new_password}
+        return {
+            "user_id": int(user_id),
+            "new_password": new_password,
+            "revoke_api_keys": revoke_api_keys,
+        }
 
     def validate_login(self, data: dict) -> dict:
         email = data.get("email")

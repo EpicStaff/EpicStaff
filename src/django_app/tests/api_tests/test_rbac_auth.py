@@ -783,13 +783,8 @@ def test_password_reset_confirm_happy_path(api_client, regular_user, jwt_tokens)
 
 
 @pytest.mark.django_db
-def test_password_reset_confirm_revokes_the_users_api_keys(
-    api_client, regular_user, superadmin_user, issue_api_key
-):
-    """A key minted during an account takeover must not survive the reset."""
+def test_password_reset_confirm_keeps_the_users_api_keys(api_client, regular_user, issue_api_key):
     raw_key, user_key = issue_api_key(user=regular_user)
-    _, other_users_key = issue_api_key(user=superadmin_user)
-    _, system_key = issue_api_key(user=None)
     _token, raw_token = _issue_token(regular_user)
 
     r = api_client.post(
@@ -800,13 +795,9 @@ def test_password_reset_confirm_revokes_the_users_api_keys(
 
     assert r.status_code == 200
     user_key.refresh_from_db()
-    other_users_key.refresh_from_db()
-    system_key.refresh_from_db()
-    assert user_key.revoked_at is not None
-    assert other_users_key.revoked_at is None
-    assert system_key.revoked_at is None
+    assert user_key.revoked_at is None
     api_client.credentials(HTTP_X_API_KEY=raw_key)
-    assert api_client.get("/api/profile/").status_code == 401
+    assert api_client.get("/api/profile/").status_code == 200
 
 
 def _expire(token):
@@ -891,10 +882,10 @@ def _superadmin(api_client, superadmin_user):
 
 
 @pytest.mark.django_db
-def test_admin_password_reset_sets_the_password_and_ends_the_users_sessions_and_keys(
+def test_admin_password_reset_sets_the_password_and_ends_the_users_sessions_but_not_keys(
     api_client, superadmin_user, regular_user, issue_api_key
 ):
-    _, user_key = issue_api_key(user=regular_user)
+    raw_user_key, user_key = issue_api_key(user=regular_user)
     _, other_users_key = issue_api_key(user=superadmin_user)
     _, system_key = issue_api_key(user=None)
     RefreshToken.for_user(regular_user)
@@ -911,8 +902,44 @@ def test_admin_password_reset_sets_the_password_and_ends_the_users_sessions_and_
     assert BlacklistedToken.objects.filter(token__user=regular_user).exists()
     for key in (user_key, other_users_key, system_key):
         key.refresh_from_db()
-    assert user_key.revoked_at is not None
-    assert (other_users_key.revoked_at, system_key.revoked_at) == (None, None)
+    assert (user_key.revoked_at, other_users_key.revoked_at, system_key.revoked_at) == (
+        None,
+        None,
+        None,
+    )
+    api_client.credentials(HTTP_X_API_KEY=raw_user_key)
+    assert api_client.get("/api/profile/").status_code == 200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("body", "key_revoked"),
+    [
+        ({}, False),
+        ({"revoke_api_keys": True}, True),
+        ({"revoke_api_keys": False}, False),
+    ],
+    ids=["field-omitted", "true", "false"],
+)
+def test_admin_password_reset_revokes_api_keys_as_requested(
+    api_client, superadmin_user, regular_user, issue_api_key, body, key_revoked
+):
+    raw_user_key, user_key = issue_api_key(user=regular_user)
+    RefreshToken.for_user(regular_user)
+
+    r = _superadmin(api_client, superadmin_user).post(
+        reverse("admin_password_reset"),
+        data={"user_id": regular_user.id, "new_password": "AdminSet123!", **body},
+        format="json",
+    )
+
+    assert r.status_code == 204
+    assert BlacklistedToken.objects.filter(token__user=regular_user).exists()
+    user_key.refresh_from_db()
+    assert (user_key.revoked_at is not None) is key_revoked
+    if not key_revoked:
+        api_client.credentials(HTTP_X_API_KEY=raw_user_key)
+        assert api_client.get("/api/profile/").status_code == 200
 
 
 @pytest.mark.django_db
@@ -924,8 +951,20 @@ def test_admin_password_reset_sets_the_password_and_ends_the_users_sessions_and_
         ("superadmin", {"user_id": 999_999, "new_password": "AdminSet123!"}, 404, ("code", "user_not_found")),
         ("superadmin", {"new_password": "12345"}, 400, ("field", "new_password")),
         ("superadmin", {"new_password": "abcd 1234"}, 400, ("field", "new_password")),
+        (
+            "superadmin",
+            {"new_password": "AdminSet123!", "revoke_api_keys": "no"},
+            400,
+            ("field", "revoke_api_keys"),
+        ),
+        (
+            "superadmin",
+            {"new_password": "AdminSet123!", "revoke_api_keys": "true"},
+            400,
+            ("field", "revoke_api_keys"),
+        ),
     ],
-    ids=["not-superadmin", "unknown-user", "weak-password", "password-outside-alphabet"],
+    ids=["not-superadmin", "unknown-user", "weak-password", "password-outside-alphabet", "non-boolean-revoke-flag", "string-revoke-flag"],
 )
 def test_admin_password_reset_refusals_leave_the_password_alone(
     api_client, auth_client, superadmin_user, regular_user, caller, body, status_code, check

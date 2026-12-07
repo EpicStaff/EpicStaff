@@ -24,7 +24,7 @@ View  ──▶  AuthValidationService.validate_*()  (shape + strength)
              ├── PasswordResetTokenRepository   (generate/hash, lookup, delete)
              ├── PasswordResetEmailSender       (render + send, fail-silent, never without SMTP)
              ├── PasswordWriter                 (validate against the account, set_password + save)
-             └── CredentialRevocationService    (blacklist refresh tokens, revoke API keys)
+             └── CredentialRevocationService    (blacklist refresh tokens; revoke API keys only on request)
 ```
 
 Every collaborator is injected via the orchestrator's constructor so
@@ -174,9 +174,9 @@ Body: `{ "token": "<opaque string>", "new_password": "<pw>" }`.
   is looked up, so the not-too-similar-to-email check runs at that point
   (in `PasswordWriter`), with the same 400 on `new_password`. A rejected
   password leaves the token unspent, so the same link can be retried.
-* On success: password is written, token is marked used, and **every
-  personal API key of that user is revoked** — all in one transaction.
-  Every access and refresh token issued before the change stops working
+* On success: password is written, token is marked used and the user's
+  refresh tokens are blacklisted — all in one transaction. The user's
+  personal API keys are **kept**. Every access and refresh token issued before the change stops working
   at once, because tokens are bound to the password (see Security
   invariants).
 
@@ -193,7 +193,8 @@ by a two-step flow under `/api/profile/`. See
 
 ### `POST /api/auth/admin/password-reset/` — superadmin only
 
-Body: `{ "user_id": <int>, "new_password": "<pw>" }`.
+Body: `{ "user_id": <int>, "new_password": "<pw>", "revoke_api_keys": <bool> }`;
+`revoke_api_keys` is optional, default `false`.
 
 * JWT only: any API key (including the SYSTEM key) gets 403
   (`DenyApiKeyAuth`).
@@ -202,11 +203,12 @@ Body: `{ "user_id": <int>, "new_password": "<pw>" }`.
   and the HTTP surface share one authorization path.
 * Target user not found → 404.
 * Weak password → 400 (same validators as everywhere else).
+* `revoke_api_keys` must be a boolean (otherwise 400, field error).
 * On success: writes the new password, invalidates any pending reset
-  tokens for the target, blacklists all of the target's refresh
-  tokens and revokes all of the target's personal API keys, in one
-  transaction. Returns **204**. No password is echoed — the admin supplied
-  it.
+  tokens for the target and blacklists all of the target's refresh
+  tokens, in one transaction. The target's personal API keys are kept
+  unless `revoke_api_keys` is `true`. Returns **204**. No password is
+  echoed — the admin supplied it.
 
 ## CLI fallback
 
@@ -216,7 +218,7 @@ request endpoint is disabled then (see above). Run it inside the
 `docker compose exec django_app python manage.py reset_password <email> --generate`.
 
 ```
-python manage.py reset_password <email> [--generate | --password <pw>]
+python manage.py reset_password <email> [--generate | --password <pw>] [--revoke-api-keys]
 ```
 
 * No flag → prompts twice with `getpass` and confirms.
@@ -224,6 +226,8 @@ python manage.py reset_password <email> [--generate | --password <pw>]
   history).
 * `--generate` → generates a strong random password via
   `secrets.token_urlsafe(16)` and prints it once to stdout.
+* `--revoke-api-keys` → also revoke the user's personal API keys. Without
+  it they are kept, as on the admin endpoint.
 * The new password is validated against the same
   `AUTH_PASSWORD_VALIDATORS` as every other password-setting entry point
   (min length, not-too-common, not-all-numeric, not-too-similar-to-email).
@@ -231,7 +235,8 @@ python manage.py reset_password <email> [--generate | --password <pw>]
   access to run `manage.py` is the authorization for this command.
 * Goes through `PasswordRecoveryService.cli_reset`, so the same
   post-conditions apply: password written, reset tokens invalidated,
-  refresh tokens blacklisted, personal API keys revoked.
+  refresh tokens blacklisted, personal API keys revoked only with
+  `--revoke-api-keys`.
 
 Unknown email → non-zero exit with `CommandError`.
 
@@ -301,12 +306,15 @@ without SMTP; operators use `manage.py reset_password` instead.
   Confirm: `10/hour` per **IP alone** — the only caller-supplied value on
   that request is the token itself, and keying on it would give an
   attacker a fresh bucket per guess.
-* **Credential kill on every password change.** Reset, admin reset, CLI
+* **Session kill on every password change.** Reset, admin reset, CLI
   reset (all here) and self-service change (via `UserProfileService`)
   all go through `CredentialRevocationService`, which blacklists every
-  live refresh token for the user **and** revokes every personal (`USER`)
-  API key that exists at the moment the password is set — including
-  non-expiring ones. The `SYSTEM` key is never touched. The revocation
+  live refresh token for the user. Admin reset and CLI reset also revoke
+  every personal (`USER`) API key that exists at the moment the password
+  is set — including non-expiring ones — when the operator asks
+  (`revoke_api_keys: true`, `--revoke-api-keys`). Every other path, and
+  those two by default, keep the API keys. The `SYSTEM` key is never
+  touched. The revocation
   runs inside the same transaction as the password write: either both
   commit or neither does.
 * **Every JWT is bound to the password.** With `CHECK_REVOKE_TOKEN`

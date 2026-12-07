@@ -81,40 +81,11 @@ describe('ProfilePageComponent with the API keys tab open', () => {
         });
     });
 
-    function renderedStatuses(harness: RouterTestingHarness): string[] {
-        const element: HTMLElement = harness.fixture.nativeElement;
-        return Array.from(element.querySelectorAll('app-profile-api-keys-tab app-status-badge')).map(
-            (badge) => badge.textContent?.trim() ?? ''
-        );
-    }
-
     async function openApiKeysTab(): Promise<RouterTestingHarness> {
         const harness = await RouterTestingHarness.create();
         await harness.navigateByUrl('/profile/api-keys', ProfilePageComponent);
         return harness;
     }
-
-    function clickChangePassword(harness: RouterTestingHarness): void {
-        const element: HTMLElement = harness.fixture.nativeElement;
-        const changePasswordButton = Array.from(element.querySelectorAll<HTMLElement>('app-button')).find(
-            (button) => button.textContent?.trim() === 'Change password'
-        )!;
-        changePasswordButton.querySelector('button')!.click();
-    }
-
-    // The server revokes every API key on a password change; a completed change must reload them.
-    it('shows the keys as revoked after a completed password change', async () => {
-        getMyApiKeys.mockReturnValueOnce(of([apiKey(1, ApiKeyStatus.ACTIVE)]));
-        const harness = await openApiKeysTab();
-        expect(renderedStatuses(harness)).toEqual(['Active']);
-
-        getMyApiKeys.mockReturnValueOnce(of([apiKey(1, ApiKeyStatus.REVOKED)]));
-        openDialog.mockReturnValue({ closed: of(true) });
-        clickChangePassword(harness);
-        harness.detectChanges();
-
-        expect(renderedStatuses(harness)).toEqual(['Revoked']);
-    });
 
     function createButton(harness: RouterTestingHarness): HTMLButtonElement {
         const element: HTMLElement = harness.fixture.nativeElement;

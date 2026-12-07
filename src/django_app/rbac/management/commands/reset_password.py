@@ -15,10 +15,11 @@ class Command(BaseCommand):
     help = (
         "Reset a user's password from the CLI (no-SMTP fallback). "
         "Usage: python manage.py reset_password <email> "
-        "[--generate | --password <pw>]. Without a flag, prompts twice for the "
+        "[--generate | --password <pw>] [--revoke-api-keys]. Without a flag, prompts twice for the "
         "new password via getpass. Validates strength using the same "
         "AUTH_PASSWORD_VALIDATORS the HTTP API uses. On success, blacklists all "
-        "outstanding JWT refresh tokens and revokes all personal API keys of the user."
+        "outstanding JWT refresh tokens; personal API keys are revoked only "
+        "with --revoke-api-keys."
     )
 
     _GENERATED_PASSWORD_BYTES = 16
@@ -35,6 +36,11 @@ class Command(BaseCommand):
             action="store_true",
             help="Generate a strong random password and print it once to stdout",
         )
+        parser.add_argument(
+            "--revoke-api-keys",
+            action="store_true",
+            help="Also revoke the user's personal API keys (sessions are always revoked)",
+        )
 
     def handle(self, *args, **options):
         email: str = options["email"]
@@ -46,7 +52,11 @@ class Command(BaseCommand):
         # `cli_reset` validates the password against the account it resolves
         # (including similarity to its email) before writing anything.
         try:
-            service.cli_reset(email=email, new_password=new_password)
+            service.cli_reset(
+                email=email,
+                new_password=new_password,
+                revoke_api_keys=options["revoke_api_keys"],
+            )
         except FormValidationError as exc:
             raise CommandError(
                 "Password validation failed:\n  "

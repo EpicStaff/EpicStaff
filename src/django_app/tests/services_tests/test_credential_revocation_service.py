@@ -1,8 +1,8 @@
 """CredentialRevocationService and the password-set paths that rely on it.
 
-Every place a password is set must revoke the user's refresh tokens and
-personal API keys in the same transaction as the password write, so an
-attacker who took over the account keeps no credential past the reset.
+Every place a password is set must revoke the user's refresh tokens in the
+same transaction as the password write. Personal API keys are kept on every
+path, except that the admin and CLI resets revoke them when asked.
 """
 
 from datetime import timedelta
@@ -78,14 +78,18 @@ def _assert_only_victim_keys_revoked(keys) -> None:
     assert keys["system"].revoked_at is None
 
 
-def _assert_nothing_revoked(victim, keys) -> None:
+def _assert_no_key_revoked(keys) -> None:
     for key in keys["victim_live"]:
         key.refresh_from_db()
         assert key.revoked_at is None, key.name
+
+
+def _assert_nothing_revoked(victim, keys) -> None:
+    _assert_no_key_revoked(keys)
     assert not BlacklistedToken.objects.filter(token__user=victim).exists()
 
 
-# ---- every password-set path revokes ----
+# ---- every password-set path revokes the sessions; only some revoke keys ----
 
 
 class _FailingAfterRevocation(CredentialRevocationService):
@@ -93,6 +97,10 @@ class _FailingAfterRevocation(CredentialRevocationService):
 
     def revoke_all_credentials_for_user(self, user) -> None:
         super().revoke_all_credentials_for_user(user)
+        raise RuntimeError("revocation failed")
+
+    def revoke_sessions_for_user(self, user) -> int:
+        super().revoke_sessions_for_user(user)
         raise RuntimeError("revocation failed")
 
 
@@ -103,16 +111,22 @@ def _run_confirm_reset(victim, _superadmin, revoker):
     )
 
 
-def _run_admin_reset(victim, superadmin, revoker):
-    PasswordRecoveryService(credential_revoker=revoker).admin_reset(
-        superadmin, victim.pk, NEW_PASSWORD
-    )
+def _admin_reset(revoke_api_keys):
+    def run(victim, superadmin, revoker):
+        PasswordRecoveryService(credential_revoker=revoker).admin_reset(
+            superadmin, victim.pk, NEW_PASSWORD, revoke_api_keys=revoke_api_keys
+        )
+
+    return run
 
 
-def _run_cli_reset(victim, _superadmin, revoker):
-    PasswordRecoveryService(credential_revoker=revoker).cli_reset(
-        victim.email, NEW_PASSWORD
-    )
+def _cli_reset(revoke_api_keys):
+    def run(victim, _superadmin, revoker):
+        PasswordRecoveryService(credential_revoker=revoker).cli_reset(
+            victim.email, NEW_PASSWORD, revoke_api_keys=revoke_api_keys
+        )
+
+    return run
 
 
 def _run_password_change_confirm(victim, _superadmin, revoker):
@@ -122,25 +136,31 @@ def _run_password_change_confirm(victim, _superadmin, revoker):
     )
 
 
+# (path, whether it revokes the user's API keys)
 PASSWORD_SET_PATHS = [
-    pytest.param(_run_confirm_reset, id="confirm_reset"),
-    pytest.param(_run_admin_reset, id="admin_reset"),
-    pytest.param(_run_cli_reset, id="cli_reset"),
-    pytest.param(_run_password_change_confirm, id="password_change_confirm"),
+    pytest.param(_run_confirm_reset, False, id="confirm_reset"),
+    pytest.param(_admin_reset(False), False, id="admin_reset"),
+    pytest.param(_admin_reset(True), True, id="admin_reset_revoking_keys"),
+    pytest.param(_cli_reset(False), False, id="cli_reset"),
+    pytest.param(_cli_reset(True), True, id="cli_reset_revoking_keys"),
+    pytest.param(_run_password_change_confirm, False, id="password_change_confirm"),
 ]
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("run_password_set", PASSWORD_SET_PATHS)
+@pytest.mark.parametrize("run_password_set, revokes_api_keys", PASSWORD_SET_PATHS)
 def test_password_set_revokes_only_the_users_credentials(
-    victim, bystander, keys, superadmin_user, run_password_set
+    victim, bystander, keys, superadmin_user, run_password_set, revokes_api_keys
 ):
     victim_refresh = RefreshToken.for_user(victim)
     bystander_refresh = RefreshToken.for_user(bystander)
 
     run_password_set(victim, superadmin_user, None)
 
-    _assert_only_victim_keys_revoked(keys)
+    if revokes_api_keys:
+        _assert_only_victim_keys_revoked(keys)
+    else:
+        _assert_no_key_revoked(keys)
     assert BlacklistedToken.objects.filter(token__jti=victim_refresh["jti"]).exists()
     assert not BlacklistedToken.objects.filter(
         token__jti=bystander_refresh["jti"]
@@ -184,9 +204,9 @@ def test_password_change_confirm_does_not_blacklist_the_fresh_pair(victim):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("run_password_set", PASSWORD_SET_PATHS)
+@pytest.mark.parametrize("run_password_set, _revokes_api_keys", PASSWORD_SET_PATHS)
 def test_failed_revocation_rolls_back_the_password_write(
-    victim, keys, superadmin_user, run_password_set
+    victim, keys, superadmin_user, run_password_set, _revokes_api_keys
 ):
     RefreshToken.for_user(victim)
 

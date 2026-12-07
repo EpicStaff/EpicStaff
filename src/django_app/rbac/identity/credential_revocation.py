@@ -9,14 +9,21 @@ from rbac.models import ApiKey
 
 
 class CredentialRevocationService:
-    """Revokes every long-lived credential a user holds at the moment of the call.
+    """Revokes the long-lived credentials a user holds at the moment of the call.
 
-    The single owner of "log this user out everywhere": it blacklists each
-    live, not-yet-blacklisted JWT refresh token and revokes each of the
-    user's personal (USER) API keys. Called whenever a password is set —
-    reset link, admin reset, CLI reset, self-service change — so a refresh
-    token or API key obtained with the old password stops working. Also
-    called before a user is deleted.
+    The single owner of "log this user out": `revoke_sessions_for_user`
+    blacklists each live, not-yet-blacklisted JWT refresh token, and
+    `revoke_api_keys_for_user` revokes each of the user's personal (USER) API
+    keys. `revoke_all_credentials_for_user` does both.
+
+    Which caller revokes what:
+      - Self-service password change and the reset link: sessions only. The
+        owner proved control of the account, so the API keys they set up
+        keep working.
+      - Admin reset and CLI reset: sessions, and API keys only when the
+        operator asks for it. The account may be compromised, and a key
+        minted with a stolen password would otherwise outlive the reset.
+      - User deletion: sessions and API keys.
 
     The SYSTEM key is never touched: it has no owner, so the `created_by`
     filter cannot match it.
@@ -41,6 +48,26 @@ class CredentialRevocationService:
             blacklisted_count,
             revoked_key_count,
         )
+
+    def revoke_sessions_for_user(self, user) -> int:
+        """Blacklist the user's live refresh tokens and return how many were blacklisted."""
+        blacklisted_count = self._blacklist_refresh_tokens(user)
+        logger.info(
+            "sessions.revoked_for_user user_id={} refresh_tokens={}",
+            user.id,
+            blacklisted_count,
+        )
+        return blacklisted_count
+
+    def revoke_api_keys_for_user(self, user) -> int:
+        """Revoke the user's personal API keys and return how many were revoked."""
+        revoked_key_count = self._revoke_api_keys(user)
+        logger.info(
+            "api_keys.revoked_for_user user_id={} api_keys={}",
+            user.id,
+            revoked_key_count,
+        )
+        return revoked_key_count
 
     @staticmethod
     def _blacklist_refresh_tokens(user) -> int:

@@ -52,9 +52,11 @@ class PasswordRecoveryService:
       - Tokens are single-use and time-bound; the repo filters on both
         before handing a token back.
       - Any successful password change — via reset, self-service, admin
-        reset, or CLI — blacklists every live refresh token and revokes
-        every personal API key the affected user holds at that moment, in
-        the same transaction as the password write. Every access and
+        reset, or CLI — blacklists every live refresh token the affected
+        user holds at that moment, in the same transaction as the password
+        write. Personal API keys are kept on every path; the admin and CLI
+        resets revoke them only when the operator asks
+        (`revoke_api_keys=True`). Every access and
         refresh token minted before the change is rejected through the
         password binding (`CHECK_REVOKE_TOKEN`); the blacklisting is
         defence in depth.
@@ -147,7 +149,7 @@ class PasswordRecoveryService:
             # rejected password leaves the token unspent for a retry.
             self._password_writer.set(user, new_password)
             self._token_repo.consume(token_row)
-            self._credential_revoker.revoke_all_credentials_for_user(user)
+            self._credential_revoker.revoke_sessions_for_user(user)
         logger.bind(audit=True).info(
             "PasswordRecoveryService.confirm_reset actor=reset-link target={target}",
             target=user.email,
@@ -156,38 +158,61 @@ class PasswordRecoveryService:
 
     # ---- admin flow ----
 
-    def admin_reset(self, actor, target_user_id: int, new_password: str) -> User:
-        """Set another user's password and return that user."""
+    def admin_reset(
+        self, actor, target_user_id: int, new_password: str, *, revoke_api_keys: bool = False
+    ) -> User:
+        """Set another user's password and return that user.
+
+        Args:
+            revoke_api_keys: Also revoke the target's personal API keys. The
+                target's sessions are revoked either way.
+        """
         if not getattr(actor, "is_superadmin", False):
             raise SuperadminRequiredError()
         target = self._get_user_by_id(target_user_id)
         with transaction.atomic():
             self._password_writer.set(target, new_password)
             self._token_repo.invalidate_all_for_user(target)
-            self._credential_revoker.revoke_all_credentials_for_user(target)
+            self._revoke_credentials(target, revoke_api_keys)
         logger.bind(audit=True).info(
-            "PasswordRecoveryService.admin_reset actor={actor} target={target}",
+            "PasswordRecoveryService.admin_reset actor={actor} target={target} "
+            "api_keys_revoked={revoked}",
             actor=actor.email,
             target=target.email,
+            revoked=revoke_api_keys,
         )
         return target
 
     # ---- CLI flow ----
 
-    def cli_reset(self, email: str, new_password: str) -> None:
+    def cli_reset(self, email: str, new_password: str, *, revoke_api_keys: bool = False) -> None:
+        """Set the password of the account with `email`.
+
+        Args:
+            revoke_api_keys: Also revoke the user's personal API keys. The
+                user's sessions are revoked either way.
+        """
         user = self._find_user_by_email(email)
         if user is None:
             raise UserNotFoundError()
         with transaction.atomic():
             self._password_writer.set(user, new_password)
             self._token_repo.invalidate_all_for_user(user)
-            self._credential_revoker.revoke_all_credentials_for_user(user)
+            self._revoke_credentials(user, revoke_api_keys)
         logger.bind(audit=True).info(
-            "PasswordRecoveryService.cli_reset actor=cli target={target}",
+            "PasswordRecoveryService.cli_reset actor=cli target={target} "
+            "api_keys_revoked={revoked}",
             target=user.email,
+            revoked=revoke_api_keys,
         )
 
     # ---- helpers ----
+
+    def _revoke_credentials(self, user, revoke_api_keys: bool) -> None:
+        if revoke_api_keys:
+            self._credential_revoker.revoke_all_credentials_for_user(user)
+        else:
+            self._credential_revoker.revoke_sessions_for_user(user)
 
     @staticmethod
     def _log_request_ignored_without_smtp() -> None:
