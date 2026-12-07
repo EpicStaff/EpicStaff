@@ -1102,7 +1102,7 @@ class GraphNote(
         ]
 
 
-class GraphVersion(SoftDeleteMixin):
+class GraphVersion(LastEditTrackedModel, SoftDeleteMixin):
     graph = models.ForeignKey(
         "Graph",
         on_delete=models.CASCADE,

@@ -1,9 +1,10 @@
 """Which rows a plugin's service account owns: every root it creates in an organization.
 
-An ownable root is a model of the recycle bin (`bin_resources()`) or of
-`EXTRA_OWNABLE_MODELS`. While the current request scope holds a service account, every new
-row of one in the service account's own organization is recorded as a `PluginOwnedResource`,
-on behalf of a person or not, in the transaction that created it (a rollback removes both).
+An ownable root is a model of the recycle bin (`bin_resources()`) not named in
+`NOT_OWNABLE_BIN_MODELS`, or of `EXTRA_OWNABLE_MODELS`. While the current request scope
+holds a service account, every new row of one in the service account's own organization is
+recorded as a `PluginOwnedResource`, on behalf of a person or not, in the transaction that
+created it (a rollback removes both).
 
 Deleting a root leaves its row behind as a tombstone (`existing_owned`): no delete listener is
 ever connected to an ownable model, because any listener turns off Django's column deferral
@@ -48,6 +49,11 @@ EXTRA_OWNABLE_MODELS = (
     "proxies.SandboxVenvBinding",
     "proxies.SandboxCustomLibraryBinding",
 )
+# Recycle-bin models that are not ownable roots, and why.
+NOT_OWNABLE_BIN_MODELS = {
+    "tables.GraphVersion": "a version belongs to its flow: the flow's ownership covers it "
+    "through the cascade, and child rows aren't owned",
+}
 # Rows per INSERT, so a bulk upload of many files never builds one huge statement.
 OWNERSHIP_INSERT_BATCH_SIZE = 1000
 # Rows of an ownable model that are owned. A folder is a container the organization's own
@@ -60,7 +66,11 @@ OWNED_ROWS: dict[str, Callable[[Model], bool]] = {
 @cache
 def ownable_models() -> tuple[type[Model], ...]:
     """Every ownable root model; call once the apps are loaded."""
-    bin_models = [resource.model for resource in bin_resources().values()]
+    bin_models = [
+        resource.model
+        for resource in bin_resources().values()
+        if resource.model._meta.label not in NOT_OWNABLE_BIN_MODELS
+    ]
     extra_models = [apps.get_model(label) for label in EXTRA_OWNABLE_MODELS]
     return tuple(dict.fromkeys([*bin_models, *extra_models]))
 

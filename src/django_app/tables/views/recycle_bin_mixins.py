@@ -65,7 +65,18 @@ class RecycleBinPagination(DefaultLimitOffsetPagination):
     max_limit = 100
 
 
-class RecycleBinActionsMixin:
+class RecycleBinDestroyMixin:
+    """`perform_destroy` bins the row and records the request user as who deleted it.
+
+    RecycleBinActionsMixin includes it. Use it on its own on a viewset whose bin actions
+    live on another viewset (flow versions: FlowVersionRecycleBinViewSet).
+    """
+
+    def perform_destroy(self, instance):
+        move_to_recycle_bin(instance, self.request.user)
+
+
+class RecycleBinActionsMixin(RecycleBinDestroyMixin):
     """Add the bin actions to a viewset: `recycle-bin/` (list), `<pk>/recycle-bin-contents/`
     ("Show all"), `<pk>/restore/`, `<pk>/purge/`, and the bulk `recycle-bin/restore/` and
     `recycle-bin/purge/`.
@@ -97,9 +108,6 @@ class RecycleBinActionsMixin:
         if self.action in PURGE_ACTIONS:
             return purge_permissions(permissions)
         return permissions
-
-    def perform_destroy(self, instance):
-        move_to_recycle_bin(instance, self.request.user)
 
     def _bin_resource(self) -> BinResource:
         return bin_resources()[self.recycle_bin_resource_key]

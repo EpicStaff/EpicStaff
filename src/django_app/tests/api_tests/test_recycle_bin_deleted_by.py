@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition, Surface
 from rbac.authorship import record_last_edit
+from rbac.authorship.policy import has_author_field
 from rbac.governance.authorship import AuthorshipReleaseService
 from rbac.governance.memberships import MembershipManagementService
 from rbac.models import LastEditTrackedModel, OrganizationUser, ResourceLastEdit
@@ -101,9 +102,15 @@ def _deleter_id(row) -> int | None:
 
 def _make(case, org, author=None, suffix=""):
     row = case.make(org, f"deleted-by-{case.key}{suffix}")
-    if author is not None:
+    if author is not None and has_author_field(case.model):
         case.model.all_objects.filter(pk=row.pk).update(created_by=author)
     return row
+
+
+def _expected_authorship_lines(case, author, deleter) -> list[dict]:
+    # A model with no author column (a flow version) has no "Created by" line at all.
+    created_by = [_user_line(CREATED_BY, author)] if has_author_field(case.model) else []
+    return [*created_by, _user_line(DELETED_BY, deleter)]
 
 
 def test_every_bin_resource_records_last_edits():
@@ -121,17 +128,15 @@ class TestEveryBinResource:
     ):
         row = _make(case, acme, author)
 
-        assert acme_admin_client.delete(f"{case.url}{row.pk}/").status_code == case.delete_status
+        assert acme_admin_client.delete(f"{case.rows_url}{row.pk}/").status_code == case.delete_status
 
         assert _deleter_id(row) == admin_acme.pk
-        assert _authorship_lines(_bin(acme_admin_client, case.url)[0]) == [
-            _user_line(CREATED_BY, author),
-            _user_line(DELETED_BY, admin_acme),
-        ]
+        expected = _expected_authorship_lines(case, author, admin_acme)
+        assert _bin(acme_admin_client, case.url)[0]["details"][: len(expected)] == expected
 
     def test_restore_keeps_the_deleter_as_last_editor(self, case, acme_admin_client, admin_acme, acme):
         row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
+        acme_admin_client.delete(f"{case.rows_url}{row.pk}/")
 
         assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 200
 
@@ -141,7 +146,7 @@ class TestEveryBinResource:
         self, case, acme_admin_client, admin_acme, acme
     ):
         row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
+        acme_admin_client.delete(f"{case.rows_url}{row.pk}/")
 
         response = acme_admin_client.post(
             f"{case.url}recycle-bin/restore/", {"ids": [row.pk]}, format="json"
@@ -152,7 +157,7 @@ class TestEveryBinResource:
 
     def test_purge_removes_the_record(self, case, acme_admin_client, superadmin_in_acme, acme):
         row = _make(case, acme)
-        acme_admin_client.delete(f"{case.url}{row.pk}/")
+        acme_admin_client.delete(f"{case.rows_url}{row.pk}/")
 
         assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 204
 
@@ -164,7 +169,7 @@ class TestEveryBinResource:
         selected = _make(case, acme, suffix="-selected")
         rest = _make(case, acme, suffix="-rest")
         for row in (selected, rest):
-            acme_admin_client.delete(f"{case.url}{row.pk}/")
+            acme_admin_client.delete(f"{case.rows_url}{row.pk}/")
 
         by_id = superadmin_in_acme.post(
             f"{case.url}recycle-bin/purge/", {"ids": [selected.pk]}, format="json"
@@ -184,10 +189,8 @@ class TestEveryBinResource:
         record_last_edit(row, author, edited_at=EDITED_BEFORE)
         row.delete()
 
-        assert _authorship_lines(_bin(acme_admin_client, case.url)[0]) == [
-            _user_line(CREATED_BY, None),
-            _user_line(DELETED_BY, None),
-        ]
+        expected = _expected_authorship_lines(case, None, None)
+        assert _bin(acme_admin_client, case.url)[0]["details"][: len(expected)] == expected
 
     def test_another_orgs_restore_or_purge_leaves_the_record(
         self, case, client_as, django_user_model, beta, role_org_admin, acme_admin_client, superadmin_in_acme
@@ -197,7 +200,7 @@ class TestEveryBinResource:
         )
         OrganizationUser.objects.create(user=beta_admin, org=beta, role=role_org_admin)
         row = _make(case, beta)
-        _client_in(client_as, beta_admin, beta).delete(f"{case.url}{row.pk}/")
+        _client_in(client_as, beta_admin, beta).delete(f"{case.rows_url}{row.pk}/")
 
         assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 404
         assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 404

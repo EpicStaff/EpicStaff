@@ -13,7 +13,7 @@ from operator import or_
 
 from django.db.models import Model, Q
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
-from tables.models import Secret, WebhookTrigger
+from tables.models import GraphVersion, Secret, WebhookTrigger
 from tables.models.base_models import without_internal_rows
 from tables.models.graph_models import WebhookTriggerNode
 from tables.services.secrets.linked_ids import linked_ids
@@ -74,6 +74,10 @@ class SecretCodeInspector:
         webhook trigger nodes that kept their link to it. A binned secret counts: it
         stays linked until purged and is readable again once restored. One query.
         """
+        # A version binned with its flow shares the flow's batch, but restoring it brings
+        # back only the version: no code.
+        if isinstance(root, GraphVersion):
+            return frozenset()
         code_ids_by_site = []
         batch = root.soft_delete_batch
         # A root binned before batches existed can't be restored (NotInRecycleBinError),

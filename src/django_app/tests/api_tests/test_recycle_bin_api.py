@@ -59,6 +59,7 @@ from tables.services.recycle_bin.presentation import (
 )
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service
+from tables.views.flow_version_recycle_bin_views import FlowVersionRecycleBinViewSet
 from tables.views.knowledge_views.collection_management_views import SourceCollectionViewSet
 from tables.views.model_view_sets import (
     GraphViewSet,
@@ -407,9 +408,10 @@ class TestEveryBinResource:
     def test_delete_list_restore_delete_purge(self, case, acme_admin_client, superadmin_in_acme, acme):
         name = f"Lifecycle {case.key}"
         row = case.make(acme, name)
+        row_url = f"{case.rows_url}{row.pk}/"
         detail_url = f"{case.url}{row.pk}/"
 
-        assert acme_admin_client.delete(detail_url).status_code == case.delete_status
+        assert acme_admin_client.delete(row_url).status_code == case.delete_status
         entries = _bin(acme_admin_client, case.url)
         assert [entry["id"] for entry in entries] == [row.pk]
         assert {"details", "contents", "contents_total"} <= set(entries[0])
@@ -422,10 +424,10 @@ class TestEveryBinResource:
             "renamed_from": None,
             "links_restored": case.links_restored,
         }
-        assert acme_admin_client.get(detail_url).status_code == 200
+        assert acme_admin_client.get(row_url).status_code == 200
         assert _bin(acme_admin_client, case.url) == []
 
-        assert acme_admin_client.delete(detail_url).status_code == case.delete_status
+        assert acme_admin_client.delete(row_url).status_code == case.delete_status
         purged = superadmin_in_acme.delete(f"{detail_url}purge/")
         assert purged.status_code == 204, purged.content
         assert not case.model.all_objects.filter(pk=row.pk).exists()
@@ -665,6 +667,7 @@ class TestApiKeys:
 
 WIRED_VIEWSETS = [
     (GraphViewSet, "flow"),
+    (FlowVersionRecycleBinViewSet, "flow_version"),
     (PythonCodeToolViewSet, "python_tool"),
     (McpToolViewSet, "mcp_tool"),
     (AgentDefinitionViewSet, "agent"),

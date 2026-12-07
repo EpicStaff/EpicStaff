@@ -394,7 +394,11 @@ from tables.views.mixins import (
     ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
 )
-from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.recycle_bin_mixins import (
+    RECYCLE_BIN_ACTION_MAP,
+    RecycleBinActionsMixin,
+    RecycleBinDestroyMixin,
+)
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
@@ -1122,7 +1126,14 @@ class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     ),
     bulk_delete=extend_schema(**GRAPH_VERSION_BULK_DELETE_POST),
 )
-class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, viewsets.ModelViewSet):
+class GraphVersionViewSet(
+    OrgScopedChildViewSetMixin,
+    BulkDeleteActionMixin,
+    # A DELETE records who binned the version. The bin's own actions are on
+    # FlowVersionRecycleBinViewSet: `restore` here rolls the flow back to the version.
+    RecycleBinDestroyMixin,
+    viewsets.ModelViewSet,
+):
     # Names the served model for user-action and plugin-activity records (`model_of`); never
     # queried, every action reads through its own lookup.
     queryset = GraphVersion.objects.none()

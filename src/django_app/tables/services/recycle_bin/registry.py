@@ -30,12 +30,17 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    test_recycle_bin_deleted_by.py, the "Deleted by" checks). The mixin's
    perform_destroy records who deleted the row; a destroy that bypasses it, or
    any other delete path (a bulk delete, a service), calls
-   deleting.move_to_recycle_bin instead of `delete()`.
+   deleting.move_to_recycle_bin instead of `delete()`. When the bin actions live on
+   a viewset of their own (flow versions), the viewset that reads and deletes the
+   rows gets RecycleBinDestroyMixin, so its DELETE still records the deleter.
 5. Empty order: the key in `empty_service.EMPTY_ORDER`. Caught by
    test_recycle_bin_empty.py::test_empty_names_every_bin_the_registry_has.
 6. Frontend: the key in RecycleBinSourceKey and the maps in
    frontend/src/app/features/recycle-bin/constants (source path and kind, tab).
    The TypeScript build fails on a map that misses it.
+7. Plugin ownership: registering a bin resource makes its model plugin-ownable
+   (`plugins/ownership/ownership_recorder.ownable_models()`), unless it's listed in
+   NOT_OWNABLE_BIN_MODELS there, as a row that only belongs to another root is.
 """
 
 import uuid
@@ -106,6 +111,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     from agents.models import AgentDefinition, Surface
     from tables.models import (
         Graph,
+        GraphVersion,
         KeyValueTable,
         RealtimeChannel,
         Secret,
@@ -124,6 +130,15 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     return {
         RecycleBinSource.FLOW: BinResource(
             Graph, "name", "org", ResourceType.FLOWS, before_purge=delete_flow_sessions
+        ),
+        # Version names repeat within a flow ("Before release"), so a restore never renames.
+        RecycleBinSource.FLOW_VERSION: BinResource(
+            GraphVersion,
+            "name",
+            "org",
+            ResourceType.FLOWS,
+            owner_field="graph",
+            unique_names=False,
         ),
         RecycleBinSource.PYTHON_TOOL: BinResource(
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)

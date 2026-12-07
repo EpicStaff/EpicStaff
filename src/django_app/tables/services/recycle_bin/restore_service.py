@@ -199,6 +199,9 @@ class RestoreService:
         """
         named_rows = [(resource, stored)]
         for other_resource in bin_resources().values():
+            # Never renamed, so its rows (a flow version with its snapshot) aren't loaded.
+            if not other_resource.unique_names:
+                continue
             rows = other_resource.model.all_objects.filter(soft_delete_batch=batch, active=False)
             if other_resource.model is resource.model:
                 rows = rows.exclude(pk=stored.pk)

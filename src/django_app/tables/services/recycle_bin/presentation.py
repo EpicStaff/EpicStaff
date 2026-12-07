@@ -19,6 +19,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     DecisionTableNode,
     FileExtractorNode,
+    GraphVersion,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -386,9 +387,25 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
                 DetailField("Last changed", ("updated_at",), "date"),
             ),
             extra_details=_flow_trigger_details,
-            content_sources=tuple(
-                ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
-                for model, node_type in FLOW_BIN_NODE_TYPES.items()
+            content_sources=(
+                *(
+                    ContentSource(model, "graph_id", "node_name", node_type, ResourceType.FLOWS)
+                    for model, node_type in FLOW_BIN_NODE_TYPES.items()
+                ),
+                ContentSource(
+                    GraphVersion,
+                    "graph_id",
+                    "name",
+                    RecycleBinSource.FLOW_VERSION,
+                    ResourceType.FLOWS,
+                ),
+            ),
+        ),
+        RecycleBinSource.FLOW_VERSION: BinPresentation(
+            detail_fields=(
+                DetailField("Flow", ("graph__name",), names=ResourceType.FLOWS),
+                DetailField("Description", ("description",)),
+                DetailField("Created", ("created_at",), "date"),
             ),
         ),
         # Agents have no created/updated columns.

@@ -189,6 +189,7 @@ def test_last_edits_relation_reads_the_row(acme_graph, editor):
 
 EXPECTED_TRACKED_MODEL_NAMES = {
     "Graph",
+    "GraphVersion",
     "PythonNode",
     "KnowledgeNode",
     "FileExtractorNode",

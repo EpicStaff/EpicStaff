@@ -51,6 +51,8 @@ FALLBACK_RECORDED_ROUTES = frozenset(
     {
         "DELETE api/agent-definitions/<pk>/purge/",
         "POST api/agent-definitions/<pk>/restore/",
+        "DELETE api/flow-versions-bin/<pk>/purge/",
+        "POST api/flow-versions-bin/<pk>/restore/",
         "PUT api/classification-decision-table-node/<pk>/explanations/",
         "DELETE api/graph-rag/<pk>/documents/<document_id>/",
         "POST api/graph-rag/<pk>/documents/bulk-delete/",
@@ -93,6 +95,8 @@ HOOK_RECORDED_ROUTES = frozenset(
         # PurgeService record each item; RecycleBinEmptyView purges through them.
         "POST api/agent-definitions/recycle-bin/purge/",
         "POST api/agent-definitions/recycle-bin/restore/",
+        "POST api/flow-versions-bin/recycle-bin/purge/",
+        "POST api/flow-versions-bin/recycle-bin/restore/",
         "POST api/graphs/recycle-bin/purge/",
         "POST api/graphs/recycle-bin/restore/",
         "POST api/key-value-tables/recycle-bin/purge/",

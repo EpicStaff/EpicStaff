@@ -17,7 +17,7 @@ from rbac.authorship import (
 )
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import LastEditTrackedModel, ResourceLastEdit
-from tables.models import Graph, GraphNote, Label
+from tables.models import Graph, GraphNote, GraphVersion, Label
 from tables.serializers.model_serializers.graph_serializers import (
     GraphNoteSerializer,
     GraphSerializer,
@@ -337,12 +337,14 @@ def test_change_detection_does_not_read_last_edits(note, editor):
 
 def test_graph_prefetch_lookups_cover_every_tracked_graph_relation():
     # Every tracked model hanging off Graph.graph is a node list the graph detail
-    # renders; a new one without a prefetch would query once per row.
+    # renders; a new one without a prefetch would query once per row. Versions are
+    # tracked for the recycle bin's "Deleted by", but the graph detail never renders them.
     tracked_node_relations = {
         relation.get_accessor_name()
         for relation in Graph._meta.related_objects
         if relation.field.name == "graph"
         and issubclass(relation.related_model, LastEditTrackedModel)
+        and relation.related_model is not GraphVersion
     }
 
     lookups = {
