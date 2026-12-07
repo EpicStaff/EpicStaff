@@ -244,7 +244,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config')
     );
     /**
-     * "Use Default Config" in the Default LLM select, disabled with where to set a default only while the organization
+     * "Use Default" in the Default LLM select, disabled with where to set a default only while the organization
      * is known to have none.
      */
     protected readonly defaultLlmOption = computed<DefaultConfigOption>(() => ({
@@ -255,18 +255,22 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     private readonly defaultLlmSelection = signal<LlmConfigSelection>(null);
     /**
      * The config a prompt without its own LLM runs with: the chosen Default LLM, or the organization's default while
-     * "Use Default Config" is chosen; null when there is none or that default is not known yet.
+     * "Use Default" is chosen; null when there is none or that default is not known yet.
      */
     protected readonly effectiveDefaultLlmId = computed<number | null>(() =>
         effectiveLlmConfigId(this.defaultLlmSelection(), this.orgDefaultLlmId() ?? null)
     );
     /** Id of the Default LLM label, which names its model select for screen readers. */
     protected readonly defaultLlmLabelId = inject(_IdGenerator).getId('cdt-default-llm-label-');
-    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default Config (name)". */
+    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model (config)". */
     protected readonly defaultLlmFormat = (value: unknown): string => {
         if (value !== USE_DEFAULT_CONFIG) return this.llmFormat(value);
         const defaultId = this.orgDefaultLlmId();
-        return useDefaultConfigLabel(this.llmConfigOptions().find((option) => option.id === defaultId)?.label);
+        const defaultConfig = this.llmConfigs().find((config) => config.id === defaultId);
+        return useDefaultConfigLabel({
+            modelName: defaultConfig?.modelDetails?.name,
+            configName: defaultConfig?.custom_name,
+        });
     };
     /** Changes tab of a version preview: the changed output schema of the prompt in the side editor, as a JSON diff. */
     protected readonly sideSchemaDiff = computed(() => {
@@ -558,7 +562,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             .subscribe(() => this.sidePanelService.triggerAutosave());
         this.fullLlmConfigService.getFullLLMConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
-        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
         this.defaultModelsStorage
             .loadDefaultModels()
             .pipe(

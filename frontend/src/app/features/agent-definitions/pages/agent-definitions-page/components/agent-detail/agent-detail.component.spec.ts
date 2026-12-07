@@ -397,16 +397,21 @@ describe('AgentDetailComponent default agent model', () => {
         fixture.detectChanges();
     }
 
+    /** The trigger following the default: "Use Default", then the default's names in grey. */
+    function shownDefault(trigger: HTMLElement): string[] {
+        return Array.from(trigger.querySelectorAll('.model-name, .custom-name'), (name) => name.textContent!.trim());
+    }
+
     function defaultOption(overlay: HTMLElement): HTMLButtonElement | undefined {
         return Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-            button.textContent?.includes('Use Default Config')
+            button.textContent?.includes('Use Default')
         );
     }
 
     it('preselects the default on a new agent when the defaults were loaded before it opened', () => {
         const { fixture } = render(null, true, { agentDefault: 1 });
 
-        expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Use Default Config (gpt-primary)');
+        expect(shownDefault(selectorTrigger(fixture, PRIMARY))).toEqual(['Use Default', 'gpt-primary']);
     });
 
     it('preselects the default on a new agent once the defaults arrive, without counting it as an edit', () => {
@@ -416,7 +421,7 @@ describe('AgentDetailComponent default agent model', () => {
         answerDefaultModels(1);
         fixture.detectChanges();
 
-        expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Use Default Config (gpt-primary)');
+        expect(shownDefault(selectorTrigger(fixture, PRIMARY))).toEqual(['Use Default', 'gpt-primary']);
         expect(dirty()).toBe(false);
     });
 
@@ -443,7 +448,7 @@ describe('AgentDetailComponent default agent model', () => {
             disabled: true,
             hint: 'No default Agent LLM is set. Set one in Settings > AI Models.',
         },
-    ])('offers "Use Default Config" disabled=$disabled, hint=$hint, $when', ({ answer, disabled, hint }) => {
+    ])('offers "Use Default" disabled=$disabled, hint=$hint, $when', ({ answer, disabled, hint }) => {
         const { fixture, overlay } = render(null, true);
         answer();
         fixture.detectChanges();
@@ -451,7 +456,7 @@ describe('AgentDetailComponent default agent model', () => {
         expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Select AI model');
         openSelector(fixture, PRIMARY);
         const option = defaultOption(overlay)!;
-        expect(option.textContent?.trim()).toBe('Use Default Config');
+        expect(option.textContent?.trim()).toBe('Use Default');
         expect(option.disabled).toBe(disabled);
         const hintId = option.getAttribute('aria-describedby');
         expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);

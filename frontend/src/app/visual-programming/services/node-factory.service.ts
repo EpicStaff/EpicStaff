@@ -38,7 +38,7 @@ export class NodeFactoryService {
     /**
      * Emits once the data a new node of `type` starts with is known: at once (synchronously) for most types; for a
      * classification decision table only after the organization's defaults have loaded, so whether it starts on
-     * "Use Default Config" never depends on how fast the flow page's defaults request returns.
+     * "Use Default" never depends on how fast the flow page's defaults request returns.
      * Pass the emission to `createNode`. It carries the loaded default rather than leaving `createNode` to read the
      * cache again: a newer load (the flow page forces one) can empty the cache in between.
      */

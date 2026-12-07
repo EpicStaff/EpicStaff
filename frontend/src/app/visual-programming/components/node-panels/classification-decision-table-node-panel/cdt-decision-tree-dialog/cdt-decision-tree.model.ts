@@ -101,7 +101,7 @@ export interface CdtDecisionTreeInput {
     readonly nodes: readonly CdtTreeNodeRef[];
     /**
      * The table's default LLM, and the model the explain request runs on: the organization's default already resolved
-     * when the table follows it ("Use Default Config"), as the server does not resolve it for an explanation.
+     * when the table follows it ("Use Default"), as the server does not resolve it for an explanation.
      */
     readonly defaultLlmConfig: number | null;
     /**

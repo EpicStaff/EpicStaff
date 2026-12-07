@@ -20,35 +20,42 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import {
     ActionCode,
+    defaultConfigDetail,
+    DefaultConfigNames,
     DefaultConfigOption,
     LlmConfigSelection,
     ResourceCode,
     USE_DEFAULT_CONFIG,
+    USE_DEFAULT_CONFIG_LABEL,
     useDefaultConfigLabel,
 } from '@shared/models';
 import {
     DropdownManagerService,
-    FullLLMConfig,
+    FullEmbeddingConfigService,
     FullLLMConfigService,
-    FullRealtimeConfig,
     FullRealtimeConfigService,
 } from '@shared/services';
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
-import { finalize, Observable } from 'rxjs';
+import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
 import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
-import { LlmModelItemComponent } from './llm-model-item/llm-model-item.component';
+import { LlmModelItemComponent, ModelSelectorConfig } from './llm-model-item/llm-model-item.component';
 
-export type ModelSelectorKind = 'llm' | 'realtime';
-type SelectorConfig = FullLLMConfig | FullRealtimeConfig;
+export type ModelSelectorKind = 'llm' | 'realtime' | 'embedding';
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
+
+const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
+    llm: 'Create AI model',
+    realtime: 'Create realtime model',
+    embedding: 'Create embedding model',
+};
 
 @Component({
     selector: 'app-llm-model-selector',
@@ -61,6 +68,7 @@ const PANEL_MIN_WIDTH_PX = 280;
         LlmModelItemComponent,
         HasPermissionDirective,
         MatTooltip,
+        TooltipOnOverflowDirective,
         NgTemplateOutlet,
     ],
     providers: [
@@ -95,6 +103,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                     [attr.id]="triggerLabelledBy() ? triggerId : null"
                     [attr.aria-labelledby]="triggerLabelledBy()"
                     [matTooltip]="placeholder"
+                    [matTooltipDisabled]="followsDefault()"
                     (click)="toggleDropdown($event)"
                 >
                     <ng-container *ngTemplateOutlet="selectedModel" />
@@ -173,9 +182,14 @@ const PANEL_MIN_WIDTH_PX = 280;
                                     [attr.aria-pressed]="followsDefault()"
                                     [attr.aria-describedby]="option.configId === null ? defaultHintId : null"
                                     [disabled]="option.configId === null"
+                                    [matTooltip]="defaultOptionLabel()"
+                                    appTooltipOnOverflow
                                     (click)="selectDefault()"
                                 >
-                                    {{ defaultOptionLabel() }}
+                                    {{ useDefaultLabel }}
+                                    @if (defaultOptionDetail(); as detail) {
+                                        <span class="custom-name">{{ detail }}</span>
+                                    }
                                 </button>
                                 @if (option.configId === null) {
                                     <span
@@ -191,7 +205,13 @@ const PANEL_MIN_WIDTH_PX = 280;
                         <!-- Models List -->
                         <div class="models-list">
                             @if (filteredConfigs().length === 0) {
-                                <div class="no-results">No matching models found</div>
+                                <div
+                                    class="no-results"
+                                    role="status"
+                                    data-test="llm-model-selector-empty"
+                                >
+                                    {{ emptyListMessage() }}
+                                </div>
                             }
 
                             @for (group of groupedConfigs(); track group.provider) {
@@ -232,12 +252,21 @@ const PANEL_MIN_WIDTH_PX = 280;
                 <span class="loading-spinner"></span>
             }
             @if (followsDefault() && !isLoading) {
-                <span class="model-info">
+                <span
+                    class="model-info"
+                    data-test="llm-model-selector-default-value"
+                >
+                    <!-- The trigger's own tooltip is off here, so only this one shows; the detail is what the ellipsis cuts. -->
                     <span
-                        class="model-name"
-                        data-test="llm-model-selector-default-value"
-                        >{{ defaultOptionLabel() }}</span
+                        class="model-text"
+                        [matTooltip]="defaultOptionLabel()"
+                        appTooltipOnOverflow=".custom-name"
                     >
+                        <span class="model-name">{{ useDefaultLabel }}</span>
+                        @if (defaultOptionDetail(); as detail) {
+                            <span class="custom-name">{{ detail }}</span>
+                        }
+                    </span>
                 </span>
             } @else if (selectedConfig() && !isLoading) {
                 <span class="model-info">
@@ -354,9 +383,22 @@ const PANEL_MIN_WIDTH_PX = 280;
                 flex-direction: row;
                 align-items: center;
                 gap: 6px;
+                min-width: 0;
+                overflow: hidden;
+            }
+
+            /* A flex container cannot draw an ellipsis itself, so each name cuts its own text. */
+            .model-text .model-name,
+            .model-text .custom-name {
+                min-width: 0;
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
+            }
+
+            /* The config name gives up its room first; the model name is cut only once it is gone. */
+            .model-text .custom-name {
+                flex-shrink: 1000;
             }
 
             .model-name {
@@ -557,7 +599,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     readonly excludedConfigId = input<number | null>(null);
 
     /**
-     * Offers "Use Default Config" above the configs, following the organization's default of one role; its value is
+     * Offers "Use Default" above the configs, following the organization's default of one role; its value is
      * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default; selectable without a hint while the
      * default is not known yet. Null leaves the option out.
      */
@@ -574,6 +616,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
+    private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
@@ -588,23 +631,29 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     // Self-managed spinner during the selector's own initial pool load, OR'd with the
     // external `loading` input so consumers don't need to load the data just to drive it.
     private readonly configsLoading = signal(false);
+    // The selector's own load failed. Many hosts (agent detail, node panels, voice dialogs) do not report it, so the
+    // dropdown says it while the list is still empty.
+    private readonly configsLoadFailed = signal(false);
 
     get isLoading(): boolean {
         return this.loading || this.configsLoading();
     }
 
-    public readonly configs = computed<SelectorConfig[]>(() =>
-        this.kind() === 'realtime'
-            ? this.fullRealtimeConfigService.fullRealtimeConfigs()
-            : this.fullLLMConfigService.fullLLMConfigs()
-    );
+    public readonly configs = computed<ModelSelectorConfig[]>(() => {
+        switch (this.kind()) {
+            case 'realtime':
+                return this.fullRealtimeConfigService.fullRealtimeConfigs();
+            case 'embedding':
+                return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
+            default:
+                return this.fullLLMConfigService.fullLLMConfigs();
+        }
+    });
 
-    public readonly createButtonLabel = computed<string>(() =>
-        this.kind() === 'realtime' ? 'Create realtime model' : 'Create AI model'
-    );
+    public readonly createButtonLabel = computed<string>(() => CREATE_BUTTON_LABELS[this.kind()]);
 
     public readonly groupedConfigs = computed(() => {
-        const groups = new Map<string, SelectorConfig[]>();
+        const groups = new Map<string, ModelSelectorConfig[]>();
         for (const config of this.filteredConfigs()) {
             const provider = config.providerDetails?.name || 'Other';
             groups.set(provider, [...(groups.get(provider) ?? []), config]);
@@ -612,7 +661,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         return [...groups].map(([provider, configs]) => ({ provider, configs }));
     });
 
-    public readonly selectedConfig = computed<SelectorConfig | null>(() => {
+    public readonly selectedConfig = computed<ModelSelectorConfig | null>(() => {
         const id = this.selectedConfigId();
         if (id == null || id === USE_DEFAULT_CONFIG) return null;
         return this.configs().find((c) => c.id === id) ?? null;
@@ -621,13 +670,30 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     protected readonly followsDefault = computed<boolean>(() => this.selectedConfigId() === USE_DEFAULT_CONFIG);
     protected readonly hasSelection = computed<boolean>(() => this.followsDefault() || !!this.selectedConfig());
 
-    protected readonly defaultOptionLabel = computed<string>(() => {
+    protected readonly useDefaultLabel = USE_DEFAULT_CONFIG_LABEL;
+    /**
+     * The default the "Use Default" option follows, drawn in grey after it as a config row names a config:
+     * "model (config)", or whichever name is known; null while the default is unknown.
+     */
+    protected readonly defaultOptionDetail = computed<string | null>(() =>
+        defaultConfigDetail(this.defaultConfigNames())
+    );
+    /** The whole "Use Default" text, "Use Default · model (config)", for the tooltip once the ellipsis cuts the detail. */
+    protected readonly defaultOptionLabel = computed<string>(() => useDefaultConfigLabel(this.defaultConfigNames()));
+    private readonly defaultConfigNames = computed<DefaultConfigNames>(() => {
         const defaultId = this.defaultConfigOption()?.configId ?? null;
         const defaultConfig = defaultId == null ? null : this.configs().find((config) => config.id === defaultId);
-        return useDefaultConfigLabel(defaultConfig?.custom_name || defaultConfig?.modelDetails?.name);
+        return { modelName: defaultConfig?.modelDetails?.name, configName: defaultConfig?.custom_name };
     });
 
-    public readonly filteredConfigs = computed<SelectorConfig[]>(() => {
+    /** What the dropdown says when it lists no config: the load failed, or nothing matches the search. */
+    protected readonly emptyListMessage = computed<string>(() =>
+        this.configsLoadFailed() && this.configs().length === 0
+            ? "Couldn't load models. Try again later."
+            : 'No matching models found'
+    );
+
+    public readonly filteredConfigs = computed<ModelSelectorConfig[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();
         const excludedId = this.excludedConfigId();
         const configs = this.configs().filter((config) => config.id !== excludedId);
@@ -668,15 +734,17 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     ngOnInit(): void {
-        // Load the pool matching this selector's kind. Both loaders are idempotent
+        // Load the pool matching this selector's kind. Each loader is idempotent
         // (they hydrate root storage signals), so repeated instances are cheap.
-        const load$: Observable<unknown> =
-            this.kind() === 'realtime'
-                ? this.fullRealtimeConfigService.getFullRealtimeConfigs()
-                : this.fullLLMConfigService.getFullLLMConfigs();
+        const load$: Observable<unknown> = this.loadConfigs();
         this.configsLoading.set(true);
         load$
             .pipe(
+                // A failed load leaves the list empty, and the dropdown says why (see emptyListMessage).
+                catchError(() => {
+                    this.configsLoadFailed.set(true);
+                    return EMPTY;
+                }),
                 finalize(() => this.configsLoading.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
@@ -742,7 +810,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.closeDropdown();
     }
 
-    selectConfig(config: SelectorConfig): void {
+    selectConfig(config: ModelSelectorConfig): void {
         this.selectedConfigId.set(config.id);
         this.onChange(config.id);
         this.onTouched();
@@ -760,7 +828,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.closeDropdown();
     }
 
-    getProviderIcon(config: SelectorConfig): string {
+    getProviderIcon(config: ModelSelectorConfig): string {
         if (!config || !config.providerDetails?.name) {
             return 'provider-default';
         }
@@ -772,11 +840,12 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     onCreateLlm(): void {
-        if (this.kind() === 'realtime') {
+        const kind = this.kind();
+        if (kind === 'realtime') {
             this.dialog.open(VoiceModelConfigDialogComponent, { autoFocus: false, height: '90vh', width: '600px' });
             return;
         }
-        const data: ModelConfigDialogData = { kind: 'llm' };
+        const data: ModelConfigDialogData = { kind };
         this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
     }
 
@@ -795,6 +864,17 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     setDisabledState(isDisabled: boolean): void {
         void isDisabled;
+    }
+
+    private loadConfigs(): Observable<unknown> {
+        switch (this.kind()) {
+            case 'realtime':
+                return this.fullRealtimeConfigService.getFullRealtimeConfigs();
+            case 'embedding':
+                return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
+            default:
+                return this.fullLLMConfigService.getFullLLMConfigs();
+        }
     }
 
     protected readonly ResourceCode = ResourceCode;

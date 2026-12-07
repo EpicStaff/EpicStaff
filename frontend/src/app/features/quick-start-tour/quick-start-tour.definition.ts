@@ -29,7 +29,7 @@ const RESULT_CONTENT: Record<QuickStartResultStatus, TourContent> = {
     updated: {
         title: 'One more step',
         body: [
-            'Your new provider is saved, but your default models have not changed yet.',
+            'Your new provider is saved and fills the empty default models; the ones already set have not changed.',
             [
                 { text: 'Click ' },
                 { text: 'Update default models', strong: true },

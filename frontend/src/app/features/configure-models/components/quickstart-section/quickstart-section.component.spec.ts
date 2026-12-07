@@ -1,9 +1,10 @@
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { EnvironmentProviders, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
+import { GetDefaultModelsResponse } from '@shared/models';
 import {
     DefaultModelsStorageService,
     EmbeddingConfigStorageService,
@@ -68,8 +69,13 @@ interface Rendered {
     toastError: ReturnType<typeof vi.fn>;
 }
 
-/** Everything the section needs but the quickstart API; `toastError` receives the error toasts. */
-function sectionProviders(toastError: ReturnType<typeof vi.fn>): (Provider | EnvironmentProviders)[] {
+interface ToastFake {
+    success: ReturnType<typeof vi.fn>;
+    error: ReturnType<typeof vi.fn>;
+}
+
+/** Everything the section needs but the quickstart API; `toast` receives the toasts. */
+function sectionProviders(toast: ToastFake): (Provider | EnvironmentProviders)[] {
     const configStorage = { getAllConfigs: () => of([]) };
     return [
         provideRouter([]),
@@ -90,7 +96,7 @@ function sectionProviders(toastError: ReturnType<typeof vi.fn>): (Provider | Env
         },
         { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
         { provide: PermissionsService, useValue: { canApplyQuickstart: () => true } },
-        { provide: ToastService, useValue: { success: vi.fn(), error: toastError } },
+        { provide: ToastService, useValue: toast },
     ];
 }
 
@@ -102,7 +108,7 @@ function render(
     const toastError = vi.fn();
     TestBed.configureTestingModule({
         providers: [
-            ...sectionProviders(toastError),
+            ...sectionProviders({ success: vi.fn(), error: toastError }),
             {
                 provide: QuickstartService,
                 useValue: { getQuickstart: () => of(STATUS), createQuickstart, applyQuickstart },
@@ -198,20 +204,50 @@ describe('QuickstartSectionComponent errors', () => {
     });
 });
 
-describe('QuickstartSectionComponent applying to the default models', () => {
+describe('QuickstartSectionComponent activation against the backend', () => {
     let backend: HttpTestingController;
+    let toast: ToastFake;
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
-        backend.verify();
         vi.unstubAllGlobals();
+        backend.verify();
     });
 
-    /** Renders the section against the real quickstart API, answering its status request with `status`. */
+    /** The default models the server answers an apply with. */
+    const APPLIED_DEFAULTS: GetDefaultModelsResponse = {
+        id: 1,
+        agent_llm_config: 11,
+        flow_assistant_llm_config: 11,
+        cdt_llm_config: 11,
+        embedding_config: 12,
+        voice_llm_config: null,
+        transcription_llm_config: null,
+    };
+
+    const EXISTING_QUICKSTART: GetQuickstartResponse = {
+        ...STATUS,
+        last_config: { config_name: 'openai quickstart' } as GetQuickstartResponse['last_config'],
+        is_synced: false,
+    };
+    const SYNCED_QUICKSTART: GetQuickstartResponse = { ...EXISTING_QUICKSTART, is_synced: true };
+
+    const SYNC_STATE_ANSWERS = {
+        synced: (request: TestRequest): void => request.flush(SYNCED_QUICKSTART),
+        notSynced: (request: TestRequest): void => request.flush(EXISTING_QUICKSTART),
+        unreadable: (request: TestRequest): void => request.flush('boom', { status: 500, statusText: 'Server Error' }),
+    };
+
+    /**
+     * Renders the section against the real quickstart API and default models cache, answering its status request
+     * with `status`.
+     */
     function renderAgainstBackend(status: GetQuickstartResponse): ComponentFixture<QuickstartSectionComponent> {
+        toast = { success: vi.fn(), error: vi.fn() };
         TestBed.configureTestingModule({
             providers: [
-                ...sectionProviders(vi.fn()),
+                ...sectionProviders(toast),
+                DefaultModelsStorageService,
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
@@ -225,30 +261,150 @@ describe('QuickstartSectionComponent applying to the default models', () => {
         return fixture;
     }
 
-    const EXISTING_QUICKSTART: GetQuickstartResponse = {
-        ...STATUS,
-        last_config: { config_name: 'openai quickstart' } as GetQuickstartResponse['last_config'],
-    };
+    function resultCard(fixture: ComponentFixture<QuickstartSectionComponent>): HTMLElement | null {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+            '[data-test^="quickstart-result-card-"]'
+        );
+    }
 
-    it('fills only the empty default models after the first activation', () => {
-        const fixture = renderAgainstBackend(STATUS);
+    /** The card shown: 'activated', 'updated', 'synced', or null for none. */
+    function resultCardStatus(fixture: ComponentFixture<QuickstartSectionComponent>): string | null {
+        return resultCard(fixture)?.getAttribute('data-test')?.replace('quickstart-result-card-', '') ?? null;
+    }
 
-        activate(fixture);
-        backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+    /** The result status the Quick Start tour reads from the card; null when no activation succeeded this visit. */
+    function tourStatus(fixture: ComponentFixture<QuickstartSectionComponent>): string | null {
+        return resultCard(fixture)?.getAttribute('data-quickstart-status') ?? null;
+    }
 
-        const apply = backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' });
-        expect(apply.request.body).toEqual({ overwrite: false });
-        apply.flush({});
-    });
+    it.each([
+        {
+            before: 'no quickstart yet',
+            initial: STATUS,
+            syncState: 'every default uses it',
+            answer: SYNC_STATE_ANSWERS.synced,
+            card: 'activated',
+            tour: 'activated',
+            success: 'Quickstart created successfully.',
+        },
+        {
+            before: 'no quickstart yet',
+            initial: STATUS,
+            syncState: 'some defaults use other configs',
+            answer: SYNC_STATE_ANSWERS.notSynced,
+            card: 'updated',
+            tour: 'updated',
+            success: 'Quickstart created successfully.',
+        },
+        {
+            before: 'no quickstart yet',
+            initial: STATUS,
+            syncState: 'the sync state cannot be read',
+            answer: SYNC_STATE_ANSWERS.unreadable,
+            card: 'updated',
+            tour: 'updated',
+            success: 'Quickstart created successfully.',
+        },
+        {
+            before: 'an existing quickstart',
+            initial: EXISTING_QUICKSTART,
+            syncState: 'every default uses it',
+            answer: SYNC_STATE_ANSWERS.synced,
+            card: 'synced',
+            tour: 'activated',
+            success: 'Quickstart updated.',
+        },
+        {
+            before: 'an existing quickstart',
+            initial: SYNCED_QUICKSTART,
+            syncState: 'some defaults use other configs',
+            answer: SYNC_STATE_ANSWERS.notSynced,
+            card: 'updated',
+            tour: 'updated',
+            success: 'Quickstart updated.',
+        },
+        {
+            before: 'an existing quickstart',
+            initial: SYNCED_QUICKSTART,
+            syncState: 'the sync state cannot be read',
+            answer: SYNC_STATE_ANSWERS.unreadable,
+            card: 'updated',
+            tour: 'updated',
+            success: 'Quickstart updated.',
+        },
+    ])(
+        'activating with $before fills only the empty defaults and shows the $card card when $syncState',
+        ({ initial, answer, card, tour, success }) => {
+            const fixture = renderAgainstBackend(initial);
 
-    it('does not touch the default models when a quickstart already exists', () => {
-        const fixture = renderAgainstBackend(EXISTING_QUICKSTART);
+            activate(fixture);
+            backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+            const apply = backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' });
+            expect(apply.request.body).toEqual({ overwrite: false });
+            apply.flush(APPLIED_DEFAULTS);
+            answer(backend.expectOne({ method: 'GET', url: '/api/quickstart/' }));
+            fixture.detectChanges();
 
-        activate(fixture);
-        backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+            expect(resultCardStatus(fixture)).toBe(card);
+            expect(tourStatus(fixture)).toBe(tour);
+            expect(toast.success).toHaveBeenCalledWith(success);
+            expect(toast.error).not.toHaveBeenCalled();
+            expect(bannerText(fixture)).toBe('');
+            expect(TestBed.inject(DefaultModelsStorageService).defaultModels()).toEqual(APPLIED_DEFAULTS);
+        }
+    );
 
-        backend.expectNone('/api/quickstart/apply/');
-    });
+    it.each([
+        {
+            failing: 'create',
+            initial: SYNCED_QUICKSTART,
+            card: 'synced',
+            run: (): void => {
+                backend
+                    .expectOne({ method: 'POST', url: '/api/quickstart/' })
+                    .flush('boom', { status: 500, statusText: 'Server Error' });
+            },
+        },
+        {
+            failing: 'apply',
+            initial: STATUS,
+            card: 'updated',
+            run: (): void => {
+                backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+                backend
+                    .expectOne({ method: 'POST', url: '/api/quickstart/apply/' })
+                    .flush('boom', { status: 500, statusText: 'Server Error' });
+            },
+        },
+        {
+            failing: 'apply',
+            initial: SYNCED_QUICKSTART,
+            card: 'updated',
+            run: (): void => {
+                backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+                backend
+                    .expectOne({ method: 'POST', url: '/api/quickstart/apply/' })
+                    .flush('boom', { status: 500, statusText: 'Server Error' });
+            },
+        },
+    ])(
+        'after a failed $failing it shows the $card card, reads the default models again and reports it',
+        ({ initial, card, run }) => {
+            const fixture = renderAgainstBackend(initial);
+            const defaultModels = TestBed.inject(DefaultModelsStorageService);
+            defaultModels.updateModelsInStorage(APPLIED_DEFAULTS);
+
+            activate(fixture);
+            run();
+            fixture.detectChanges();
+
+            expect(resultCardStatus(fixture)).toBe(card);
+            expect(tourStatus(fixture)).toBeNull();
+            expect(defaultModels.isDefaultModelsLoaded()).toBe(false);
+            expect(toast.error).toHaveBeenCalledWith('Failed to create/apply quickstart.');
+            expect(toast.success).not.toHaveBeenCalled();
+        }
+    );
 
     it('replaces the assigned default models on Update default models', () => {
         const fixture = renderAgainstBackend(EXISTING_QUICKSTART);

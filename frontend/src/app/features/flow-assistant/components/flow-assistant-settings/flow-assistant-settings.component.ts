@@ -44,7 +44,7 @@ export class FlowAssistantSettingsComponent implements OnInit {
         () => this.defaultModelsStorage.isDefaultModelsLoaded() && this.defaultConfigId() == null
     );
     /**
-     * "Use Default Config" can't be picked while the organization has no default. A config saved that way keeps the
+     * "Use Default" can't be picked while the organization has no default. A config saved that way keeps the
      * option enabled, so the select still shows it as the value (a select may skip a disabled option when it renders),
      * and going back to what is saved changes nothing.
      */
@@ -54,7 +54,7 @@ export class FlowAssistantSettingsComponent implements OnInit {
     protected readonly defaultOptionLabel = computed<string>(() => {
         const defaultId = this.defaultConfigId();
         const defaultConfig = this.llmConfigs().find((config) => config.id === defaultId);
-        return useDefaultConfigLabel(defaultConfig?.custom_name);
+        return useDefaultConfigLabel({ modelName: defaultConfig?.model_name, configName: defaultConfig?.custom_name });
     });
     /** The save button's label, and its tooltip with it. */
     protected readonly saveLabel = computed(() => (this.isSaving() ? 'Saving…' : 'Save'));
@@ -74,7 +74,7 @@ export class FlowAssistantSettingsComponent implements OnInit {
 
     ngOnInit(): void {
         this.loadLlmConfigs();
-        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
         this.defaultModelsStorage
             .loadDefaultModels()
             .pipe(

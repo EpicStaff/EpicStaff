@@ -20,7 +20,7 @@ import { newNodeStorageGrants } from './storage-grants.util';
  * - condition_groups, default_next_node, next_error_node are carried verbatim.
  * - CDT-only fields (prompts, pre/post_computation, fallback_llm_config,
  *   route_variable_name) are initialised to safe empty defaults.
- * - The Default LLM is that of any new table: "Use Default Config" when the
+ * - The Default LLM is that of any new table: "Use Default" when the
  *   organization has a default (`orgDefaultLlmConfigId`), none otherwise.
  * - Ports are regenerated for the new node id.
  * - Each condition group is auto-assigned a unique route_code (preserved if

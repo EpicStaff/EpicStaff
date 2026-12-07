@@ -94,7 +94,7 @@ not take and connection fields its provider does not declare are dropped, values
 are, and required connection fields are not demanded. A connection marker must sit in a secret
 field and name a secret of the importing organization (`ConfigValidationService.validate_import`).
 
-**"Use Default Config" across organizations.** An agent definition or a Classification Decision
+**"Use Default" across organizations.** An agent definition or a Classification Decision
 Table node with `use_default_llm_config` on runs on its organization's current default of its role
 (`DefaultModels`), and the organization an import targets may have none. The rules live in one
 module, `import_export/default_model_choices.py`:

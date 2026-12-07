@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { UpdateDefaultModelsRequest } from '@shared/models';
-import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
-import { catchError, EMPTY, forkJoin } from 'rxjs';
+import { DefaultModelsStorageService } from '@shared/services';
+import { catchError, EMPTY } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
@@ -18,7 +18,6 @@ import { DefaultLlmsCardComponent } from '../default-llms-card/default-llms-card
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DefaultLlmsSectionComponent implements OnInit {
-    private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly defaultModelsStorageService = inject(DefaultModelsStorageService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly toast = inject(ToastService);
@@ -27,9 +26,7 @@ export class DefaultLlmsSectionComponent implements OnInit {
     public readonly defaultModels = this.defaultModelsStorageService.defaultModels;
 
     ngOnInit(): void {
-        forkJoin([this.llmConfigStorageService.getAllConfigs(), this.defaultModelsStorageService.loadDefaultModels()])
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe();
+        this.defaultModelsStorageService.loadDefaultModels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
     public getSelectedConfigId(card: DefaultLlmsCard): number | null {

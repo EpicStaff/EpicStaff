@@ -1,6 +1,7 @@
 // Pins the collection wizard's step logic (in-flight guard, indexing confirmation) at the unit layer, and which
 // container the Configure step renders (graph tabbed view or plain) at the component layer through the DOM.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, input, model, signal } from '@angular/core';
@@ -303,7 +304,6 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
     })
     class StepSelectRagStubComponent {
         readonly collection = input<unknown>();
-        readonly preselectDefaultEmbedder = input<boolean>(false);
         readonly selectedRag = model<RagType | null>(null);
         readonly selectedEmbedder = model<number | null>(null);
         readonly selectedLLM = model<number | null>(null);
@@ -452,8 +452,8 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
         }
 
         /**
-         * Opens "Select RAG" and serves its model lists, and the defaults (naming the "Large embedder") if the step asks
-         * for them. Returns how many times it asked.
+         * Opens "Select RAG" and serves its embedding list, and the defaults (naming the "Large embedder") if the step
+         * asks for them. Returns how many times it asked.
          */
         function openSelectRag(): number {
             clickButton('Add file');
@@ -461,11 +461,15 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
             const backend = TestBed.inject(HttpTestingController);
             backend.expectOne({ method: 'GET', url: '/api/embedding-configs/?limit=1000' }).flush(
                 page([
-                    { id: 5, custom_name: 'Small embedder' },
-                    { id: DEFAULT_EMBEDDER_ID, custom_name: 'Large embedder' },
+                    { id: 5, custom_name: 'Small embedder', model_name: 'text-embedding-3-small', provider: 'openai' },
+                    {
+                        id: DEFAULT_EMBEDDER_ID,
+                        custom_name: 'Large embedder',
+                        model_name: 'text-embedding-3-large',
+                        provider: 'openai',
+                    },
                 ])
             );
-            backend.expectOne((request) => request.url === '/api/llm-configs/').flush(page([]));
             const defaultsRequests = backend.match({ method: 'GET', url: '/api/default-models/' });
             for (const request of defaultsRequests) {
                 request.flush({
@@ -482,20 +486,60 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
             return defaultsRequests.length;
         }
 
-        function embedderText(): string {
-            return (fixture.nativeElement as HTMLElement)
-                .querySelector('[data-test="create-collection-embedder-select"] .selector__text')!
-                .textContent!.trim();
+        function embedderTrigger(): HTMLButtonElement {
+            return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+                '[data-test="create-collection-embedder-select"] button'
+            )!;
+        }
+
+        /** Lets the Embedder's form control write its value (ngModel writes it asynchronously), then renders. */
+        async function settle(): Promise<void> {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+        }
+
+        function nextButton(): HTMLButtonElement {
+            return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+                (candidate) => candidate.textContent?.trim() === 'Next'
+            )!;
         }
 
         it.each([
-            ['a new collection asks for the defaults and preselects', false, 1, 'Large embedder'],
-            ['an existing collection does not ask for the defaults and leaves it empty', true, 0, 'Select option'],
-        ])('the wizard of %s the default embedder', (_wizard, isUpdate, defaultsRequests, shown) => {
-            render(GRAPH_RAG_ID, { isUpdate, realSelectRagStep: true });
+            ['a new collection', false],
+            ['"Update RAG in Collection"', true],
+        ])(
+            'the wizard of %s asks for the defaults once and preselects the default embedder',
+            async (_wizard, isUpdate) => {
+                render(GRAPH_RAG_ID, { isUpdate, realSelectRagStep: true });
 
-            expect(openSelectRag()).toBe(defaultsRequests);
-            expect(embedderText()).toBe(shown);
+                expect(openSelectRag()).toBe(1);
+                await settle();
+                expect(embedderTrigger().textContent!.replace(/\s+/g, ' ').trim()).toBe(
+                    'text-embedding-3-large (Large embedder)'
+                );
+            }
+        );
+
+        it('disables Next once the user clears the preselected embedder', async () => {
+            render(GRAPH_RAG_ID, { realSelectRagStep: true });
+            openSelectRag();
+            (fixture.nativeElement as HTMLElement)
+                .querySelector<HTMLElement>('[data-test="create-collection-rag-type-naive"]')!
+                .click();
+            await settle();
+            expect(nextButton().disabled).toBe(false);
+
+            embedderTrigger().click();
+            fixture.detectChanges();
+            const clear = Array.from(
+                TestBed.inject(OverlayContainer).getContainerElement().querySelectorAll('button')
+            ).find((candidate) => candidate.textContent?.trim() === 'Clear');
+            expect(clear, 'button "Clear"').toBeDefined();
+            clear!.click();
+            await settle();
+
+            expect(nextButton().disabled).toBe(true);
         });
     });
 

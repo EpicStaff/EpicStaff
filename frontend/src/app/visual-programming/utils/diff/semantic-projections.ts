@@ -339,7 +339,7 @@ export const SEMANTIC_PROJECTIONS = {
                     (promptKey) => promptKey,
                     (promptKey) => promptProjection(prompts[promptKey])
                 ),
-                // One value for what the panel shows as one choice: a config id, "Use Default Config" or none. The
+                // One value for what the panel shows as one choice: a config id, "Use Default" or none. The
                 // default itself is the organization's, resolved by the server; it is not part of the flow.
                 default_llm_config: toLlmConfigSelection({
                     llm_config: table.default_llm_config ?? null,

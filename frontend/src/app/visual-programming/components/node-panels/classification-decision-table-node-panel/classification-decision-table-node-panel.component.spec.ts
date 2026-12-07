@@ -1105,9 +1105,11 @@ describe('ClassificationDecisionTableNodePanelComponent — the prompts and the 
     });
     const VERSION_MODEL = 7;
     const ORG_DEFAULT = 6;
+    const UNNAMED_ORG_DEFAULT = 8;
     const LLM_CONFIGS = [
         { id: VERSION_MODEL, custom_name: 'Version model', modelDetails: { name: 'gpt-4o' } },
         { id: ORG_DEFAULT, custom_name: 'Org default model', modelDetails: { name: 'claude-sonnet' } },
+        { id: UNNAMED_ORG_DEFAULT, custom_name: '', modelDetails: { name: 'llama-3' } },
     ] as FullLLMConfig[];
 
     const defaultLlmChange: FieldChange = {
@@ -1335,26 +1337,43 @@ describe('ClassificationDecisionTableNodePanelComponent — the prompts and the 
             case: 'a version on the default, the canvas on a config',
             version: { default_llm_config: null, use_default_llm_config: true },
             change: { current: VERSION_MODEL, version: 'use-default' },
-            shown: 'Use Default Config (Org default model)',
+            orgDefault: ORG_DEFAULT,
+            shown: 'Use Default claude-sonnet (Org default model)',
             description: 'Current canvas: Version model',
         },
         {
             case: 'a version on a config, the canvas on the default',
             version: { default_llm_config: VERSION_MODEL, use_default_llm_config: false },
             change: { current: 'use-default', version: VERSION_MODEL },
+            orgDefault: ORG_DEFAULT,
             shown: 'gpt-4o (Version model)',
-            description: 'Current canvas: Use Default Config (Org default model)',
+            description: 'Current canvas: Use Default · claude-sonnet (Org default model)',
         },
-    ])('marks the Default LLM select a restore changes: $case', ({ version, change, shown, description }) => {
-        const root = open({ status: 'changed', fields: [{ ...defaultLlmChange, ...change }] }, version);
-        answerDefaultModels({ cdt_llm_config: ORG_DEFAULT });
-        fixture.detectChanges();
+        {
+            case: 'the canvas on a default config without a name',
+            version: { default_llm_config: VERSION_MODEL, use_default_llm_config: false },
+            change: { current: 'use-default', version: VERSION_MODEL },
+            orgDefault: UNNAMED_ORG_DEFAULT,
+            shown: 'gpt-4o (Version model)',
+            description: 'Current canvas: Use Default · llama-3',
+        },
+    ])(
+        'marks the Default LLM select a restore changes: $case',
+        ({ version, change, orgDefault, shown, description }) => {
+            const root = open({ status: 'changed', fields: [{ ...defaultLlmChange, ...change }] }, version);
+            answerDefaultModels({ cdt_llm_config: orgDefault });
+            fixture.detectChanges();
 
-        const mark = defaultLlmMark(root);
-        expect(mark.classList).toContain('diff-field-mark--shown');
-        expect(mark.querySelector('.selected-model')?.textContent?.trim()).toBe(shown);
-        expect(descriptionOf(mark)).toBe(description);
-    });
+            const mark = defaultLlmMark(root);
+            expect(mark.classList).toContain('diff-field-mark--shown');
+            const shownNames = Array.from(
+                mark.querySelectorAll('.selected-model .model-name, .selected-model .custom-name'),
+                (name) => name.textContent?.trim()
+            );
+            expect(shownNames.join(' ')).toBe(shown);
+            expect(descriptionOf(mark)).toBe(description);
+        }
+    );
 });
 
 describe('ClassificationDecisionTableNodePanelComponent — the Default LLM select', () => {
@@ -1362,7 +1381,8 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
     const ORG_DEFAULT = 6;
 
     function llmConfig(id: number, name: string): FullLLMConfig {
-        return { id, custom_name: name, modelDetails: { name }, providerDetails: null } as FullLLMConfig;
+        const modelName = name.toLowerCase().replaceAll(' ', '-');
+        return { id, custom_name: name, modelDetails: { name: modelName }, providerDetails: null } as FullLLMConfig;
     }
 
     const LLM_CONFIGS = [llmConfig(TRIAGE_MODEL, 'Triage model'), llmConfig(ORG_DEFAULT, 'Org default model')];
@@ -1412,7 +1432,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
         fixture.detectChanges();
     }
 
-    function pick(root: HTMLElement, choice: 'Triage model' | 'Use Default Config' | 'Clear'): void {
+    function pick(root: HTMLElement, choice: 'Triage model' | 'Use Default' | 'Clear'): void {
         openSelect(root);
         const target =
             choice === 'Triage model'
@@ -1433,7 +1453,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
             saved: { default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
         },
         {
-            choice: 'Use Default Config' as const,
+            choice: 'Use Default' as const,
             from: { default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
             saved: { default_llm_config: null, use_default_llm_config: true },
         },
@@ -1453,7 +1473,10 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
     it("shows a table on the default by the organization's default model", () => {
         const root = open({ default_llm_config: null, use_default_llm_config: true }, ORG_DEFAULT);
 
-        expect(trigger(root).textContent?.trim()).toBe('Use Default Config (Org default model)');
+        const shownNames = Array.from(trigger(root).querySelectorAll('.model-name, .custom-name'), (name) =>
+            name.textContent?.trim()
+        );
+        expect(shownNames).toEqual(['Use Default', 'org-default-model (Org default model)']);
     });
 
     it.each([
@@ -1465,15 +1488,15 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
             disabled: true,
             hint: 'No default Classification Decision Table LLM is set. Set one in Settings > AI Models.',
         },
-    ])('offers "Use Default Config" disabled=$disabled, hint=$hint, $when', ({ orgDefault, disabled, hint }) => {
+    ])('offers "Use Default" disabled=$disabled, hint=$hint, $when', ({ orgDefault, disabled, hint }) => {
         const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, orgDefault);
 
         openSelect(root);
 
         const option = Array.from(overlay().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-            button.textContent?.trim().startsWith('Use Default Config')
+            button.textContent?.trim().startsWith('Use Default')
         )!;
-        expect(option.textContent?.trim()).toBe('Use Default Config');
+        expect(option.textContent?.trim()).toBe('Use Default');
         expect(option.disabled).toBe(disabled);
         const hintId = option.getAttribute('aria-describedby');
         expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);
@@ -1488,7 +1511,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
             ).defaultLlmId();
         expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
 
-        pick(root, 'Use Default Config');
+        pick(root, 'Use Default');
         expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
 
         // The panel switches to another table: it follows that table's Default LLM control, not the first one's.
@@ -1504,7 +1527,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
         fixture.detectChanges();
         expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
 
-        pick(root, 'Use Default Config');
+        pick(root, 'Use Default');
         expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
     });
 

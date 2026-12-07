@@ -12,9 +12,9 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { HelpTooltipComponent, LlmModelSelectorComponent, SelectComponent, SelectItem } from '@shared/components';
-import { EmbeddingConfig } from '@shared/models';
-import { DefaultModelsStorageService, EmbeddingConfigsService, LLMConfigService } from '@shared/services';
+import { HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
+import { LlmConfigSelection } from '@shared/models';
+import { DefaultModelsStorageService, EmbeddingConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
@@ -28,19 +28,11 @@ import { RagTypeComponent } from './rag-type/rag-type.component';
     selector: 'app-step-select-rag',
     templateUrl: './step-select-rag.component.html',
     styleUrls: ['./step-select-rag.component.scss'],
-    imports: [RagTypeComponent, SelectComponent, HelpTooltipComponent, LlmModelSelectorComponent, FormsModule],
+    imports: [RagTypeComponent, HelpTooltipComponent, LlmModelSelectorComponent, FormsModule],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StepSelectRagComponent implements OnInit {
     collection = input.required<CreateCollectionDtoResponse>();
-    /**
-     * Fills an empty Embedder with the organization's default embedding model configuration. Only the wizard of a new
-     * collection asks for it; the "Update RAG in Collection" wizard of an existing one leaves the Embedder empty.
-     */
-    preselectDefaultEmbedder = input<boolean>(false);
-
-    embeddingConfigs = signal<SelectItem[]>([]);
-    llmModels = signal<SelectItem[]>([]);
 
     selectedRag = model<RagType | null>(null);
     selectedEmbedder = model<number | null>(null);
@@ -54,52 +46,60 @@ export class StepSelectRagComponent implements OnInit {
     private readonly defaultEmbedderId = signal<number | null | undefined>(undefined);
 
     /**
-     * Waits for both the embedding configs and the reloaded defaults, whichever arrives last. The Embedder has no empty
-     * option, so once it holds a value the user (or an earlier preselect) chose it, and it is left alone. A default that
-     * is not in the list (deleted since) is not preselected.
+     * Ids of the embedding configs in this step's own forced reload: `null` until it answers. The Embedder selector
+     * shows the shared list, which an earlier page may have filled before a config was deleted, and which changes again
+     * whenever a config is created from the selector or fetched or updated elsewhere. The default is checked against
+     * this reload only, so none of those changes re-runs the preselect.
+     */
+    private readonly reloadedEmbeddingConfigIds = signal<ReadonlySet<number> | null>(null);
+
+    /**
+     * Fills an empty Embedder with the organization's default embedding model configuration: both wizards, of a new
+     * collection and "Update RAG in Collection", create a new RAG that starts without one.
+     * Reads only this step's own two answers, the reloaded config ids and the reloaded defaults, so it fills the
+     * Embedder at most once, when the later of them arrives, and only if the Embedder is still empty then. After that
+     * the Embedder is the user's: a Clear stays empty. A default that is not in the reloaded list (deleted since) is
+     * not preselected.
      */
     private readonly preselectDefaultEmbedderEffect = effect(() => {
-        if (!this.preselectDefaultEmbedder()) return;
         const defaultEmbedderId = this.defaultEmbedderId();
+        const reloadedConfigIds = this.reloadedEmbeddingConfigIds();
         if (defaultEmbedderId === undefined || defaultEmbedderId === null) return;
-        if (!this.embeddingConfigs().some((item) => item.value === defaultEmbedderId)) return;
+        if (reloadedConfigIds === null || !reloadedConfigIds.has(defaultEmbedderId)) return;
         if (untracked(this.selectedEmbedder) !== null) return;
         this.selectedEmbedder.set(defaultEmbedderId);
     });
 
     private destroyRef = inject(DestroyRef);
-    private embeddingConfigService = inject(EmbeddingConfigsService);
     private toastService = inject(ToastService);
-    private llmConfigService = inject(LLMConfigService);
+    private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
 
     ngOnInit() {
-        this.getEmbeddingConfigs();
-        this.getLLMConfigs();
+        // Forces a fresh list; the selector reuses this request or the cache, so no second request is sent.
+        this.reloadEmbeddingConfigs();
         // The step is rebuilt each time the user goes back to it; an Embedder already chosen needs no default.
-        if (this.preselectDefaultEmbedder() && this.selectedEmbedder() === null) this.loadDefaultModels();
+        if (this.selectedEmbedder() === null) this.loadDefaultModels();
     }
 
-    private getEmbeddingConfigs() {
-        this.embeddingConfigService
-            .getEmbeddingConfigs()
-            .pipe(
-                takeUntilDestroyed(this.destroyRef),
-                map((configs) => {
-                    return configs.map((embedConfig: EmbeddingConfig) => ({
-                        name: embedConfig.custom_name,
-                        value: embedConfig.id,
-                    }));
-                })
-            )
+    public onSelectRag(rag: Rag): void {
+        if (rag.disabled) return;
+
+        this.selectedRag.set(rag.value);
+    }
+
+    /** No "Use Default" option is offered here, so the selection is a config id, or null once cleared. */
+    public onSelectEmbedder(selection: LlmConfigSelection): void {
+        this.selectedEmbedder.set(typeof selection === 'number' ? selection : null);
+    }
+
+    private reloadEmbeddingConfigs(): void {
+        this.embeddingConfigStorage
+            .getAllConfigs(true)
+            .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (configs: SelectItem[]) => {
-                    this.embeddingConfigs.set(configs);
-                },
-                error: (error) => {
-                    this.toastService.error('Failed to load embedding model configurations.');
-                    console.error('Error loading embedding configs:', error);
-                },
+                next: (configs) => this.reloadedEmbeddingConfigIds.set(new Set(configs.map((config) => config.id))),
+                error: () => this.toastService.error('Failed to load embedding model configurations.'),
             });
     }
 
@@ -113,35 +113,6 @@ export class StepSelectRagComponent implements OnInit {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((defaultEmbedderId) => this.defaultEmbedderId.set(defaultEmbedderId));
-    }
-
-    private getLLMConfigs() {
-        this.llmConfigService
-            .getAllConfigsLLM()
-            .pipe(
-                takeUntilDestroyed(this.destroyRef),
-                map((configs) => {
-                    return configs.map((config) => ({
-                        name: config.custom_name,
-                        value: config.id,
-                    }));
-                })
-            )
-            .subscribe({
-                next: (models: SelectItem[]) => {
-                    this.llmModels.set(models);
-                },
-                error: (error) => {
-                    this.toastService.error('Failed to load AI models.');
-                    console.error('Error loading LLM Models:', error);
-                },
-            });
-    }
-
-    public onSelectRag(rag: Rag): void {
-        if (rag.disabled) return;
-
-        this.selectedRag.set(rag.value);
     }
 
     protected readonly RAG_TYPES = RAG_TYPES;

@@ -2,7 +2,10 @@
 export const USE_DEFAULT_CONFIG = 'use-default';
 
 /** Visible name of the option that follows the organization's default config. */
-export const USE_DEFAULT_CONFIG_LABEL = 'Use Default Config';
+export const USE_DEFAULT_CONFIG_LABEL = 'Use Default';
+
+/** Separates "Use Default" from the default's names where the text can't be styled apart. */
+const DEFAULT_CONFIG_DETAIL_SEPARATOR = ' · ';
 
 /**
  * The value of a model select that may follow the organization's default: a config id, the default
@@ -43,9 +46,32 @@ export function effectiveLlmConfigId(selection: LlmConfigSelection, defaultConfi
     return selection === USE_DEFAULT_CONFIG ? defaultConfigId : selection;
 }
 
-/** "Use Default Config (name)", or just "Use Default Config" while the default's name is unknown. */
-export function useDefaultConfigLabel(defaultConfigName: string | null | undefined): string {
-    return defaultConfigName ? `${USE_DEFAULT_CONFIG_LABEL} (${defaultConfigName})` : USE_DEFAULT_CONFIG_LABEL;
+/** How a "Use Default" option names the default: the model it runs first, the config's own name second. */
+export interface DefaultConfigNames {
+    /** The default config's model; missing while unknown. */
+    modelName?: string | null;
+    /** The default config's own name (`custom_name`); missing while unknown. */
+    configName?: string | null;
+}
+
+/**
+ * The default's names as a config row shows them: "model (config)", only the name that is known, or null while
+ * neither is. A select that can style text draws it in grey after "Use Default" (see `app-llm-model-selector`).
+ */
+export function defaultConfigDetail(names?: DefaultConfigNames | null): string | null {
+    const modelName = names?.modelName || null;
+    const configName = names?.configName || null;
+    if (modelName && configName) return `${modelName} (${configName})`;
+    return modelName ?? configName;
+}
+
+/**
+ * The "Use Default" option as plain text, for a native option or a tooltip: "Use Default · model (config)", or
+ * just "Use Default" while the default is unknown.
+ */
+export function useDefaultConfigLabel(names?: DefaultConfigNames | null): string {
+    const detail = defaultConfigDetail(names);
+    return detail ? `${USE_DEFAULT_CONFIG_LABEL}${DEFAULT_CONFIG_DETAIL_SEPARATOR}${detail}` : USE_DEFAULT_CONFIG_LABEL;
 }
 
 /** Where to set a default, shown while the organization has none for the role, e.g. `noDefaultConfigHint('Agent')`. */

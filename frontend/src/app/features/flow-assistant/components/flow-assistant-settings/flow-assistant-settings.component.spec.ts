@@ -12,13 +12,13 @@ import { FlowAssistantConfig } from '../../models/flow-assistant.model';
 import { FlowAssistantSettingsComponent } from './flow-assistant-settings.component';
 
 /*
- * The Flow Assistant's model select offers "Use Default Config", which runs with the organization's default Flow
+ * The Flow Assistant's model select offers "Use Default", which runs with the organization's default Flow
  * Assistant model. The default models come from the backend through `HttpTestingController`.
  */
 
 const LLM_CONFIGS = [
-    { id: 4, custom_name: 'Claude assistant' },
-    { id: 5, custom_name: 'GPT writer' },
+    { id: 4, custom_name: 'Claude assistant', model_name: 'claude-sonnet-4' },
+    { id: 5, custom_name: 'GPT writer', model_name: 'gpt-4.1' },
 ] as GetLlmConfigRequest[];
 
 function defaultModels(flowAssistantDefault: number | null): GetDefaultModelsResponse {
@@ -69,11 +69,11 @@ function modelSelect(fixture: ComponentFixture<FlowAssistantSettingsComponent>):
 const NO_DEFAULT_HINT = 'No default Flow Assistant LLM is set. Set one in Settings > AI Models.';
 
 describe('FlowAssistantSettingsComponent default model option', () => {
-    it("offers the organization's default by name", () => {
+    it("offers the organization's default by its model and name", () => {
         const fixture = render(5, 4);
 
         const option = modelSelect(fixture).options[0];
-        expect(option.textContent?.trim()).toBe('Use Default Config (Claude assistant)');
+        expect(option.textContent?.trim()).toBe('Use Default · claude-sonnet-4 (Claude assistant)');
         expect(option.disabled).toBe(false);
         expect(fixture.nativeElement.textContent).not.toContain(NO_DEFAULT_HINT);
     });
@@ -82,7 +82,7 @@ describe('FlowAssistantSettingsComponent default model option', () => {
         const fixture = render(5, null);
 
         const option = modelSelect(fixture).options[0];
-        expect(option.textContent?.trim()).toBe('Use Default Config');
+        expect(option.textContent?.trim()).toBe('Use Default');
         expect(option.disabled).toBe(true);
         expect(fixture.nativeElement.textContent).toContain(NO_DEFAULT_HINT);
     });
@@ -91,7 +91,7 @@ describe('FlowAssistantSettingsComponent default model option', () => {
         const fixture = render(null, null);
 
         const selected = modelSelect(fixture).selectedOptions[0];
-        expect(selected.textContent?.trim()).toBe('Use Default Config');
+        expect(selected.textContent?.trim()).toBe('Use Default');
         expect(selected.disabled).toBe(false);
         expect(fixture.nativeElement.textContent).toContain(NO_DEFAULT_HINT);
     });

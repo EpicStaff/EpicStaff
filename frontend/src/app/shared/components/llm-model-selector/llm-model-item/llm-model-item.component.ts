@@ -1,8 +1,11 @@
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { FullLLMConfig, FullRealtimeConfig } from '@shared/services';
+import { FullEmbeddingConfig, FullLLMConfig, FullRealtimeConfig } from '@shared/services';
 
 import { TooltipOnOverflowDirective } from '../../../directives/tooltip-on-overflow.directive';
+
+/** A config the model selector offers, of any of the kinds it can pick from. */
+export type ModelSelectorConfig = FullLLMConfig | FullRealtimeConfig | FullEmbeddingConfig;
 
 @Component({
     selector: 'app-llm-model-item',
@@ -87,10 +90,10 @@ import { TooltipOnOverflowDirective } from '../../../directives/tooltip-on-overf
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LlmModelItemComponent {
-    @Input() config!: FullLLMConfig | FullRealtimeConfig;
+    @Input() config!: ModelSelectorConfig;
     @Input() isSelected: boolean = false;
 
-    @Output() selected = new EventEmitter<FullLLMConfig | FullRealtimeConfig>();
+    @Output() selected = new EventEmitter<ModelSelectorConfig>();
 
     onSelect(): void {
         this.selected.emit(this.config);

@@ -199,7 +199,7 @@ export class AgentDetailComponent implements OnInit {
         () => this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
     );
 
-    /** "Use Default Config" for the primary model; whether there is a default is unknown until the defaults load. */
+    /** "Use Default" for the primary model; whether there is a default is unknown until the defaults load. */
     protected readonly agentDefaultOption = computed<DefaultConfigOption>(() => ({
         configId: this.defaultModelsStorage.isDefaultModelsLoaded() ? this.agentDefaultConfigId() : undefined,
         unavailableHint: noDefaultConfigHint('Agent'),
@@ -229,7 +229,7 @@ export class AgentDetailComponent implements OnInit {
 
     private seededKey: string | null = null;
 
-    /** The draft "Use Default Config" was preselected on, so a draft is preselected once and a user's pick stays. */
+    /** The draft "Use Default" was preselected on, so a draft is preselected once and a user's pick stays. */
     private defaultPreselectedKey: string | null = null;
 
     private readonly agentNameInput = viewChild<ElementRef<HTMLInputElement>>('agentNameInput');
@@ -333,8 +333,8 @@ export class AgentDetailComponent implements OnInit {
     ngOnInit(): void {
         // The LLM data (configs/models/providers) is loaded by the embedded
         // app-llm-model-selector itself, which also shows its own loading spinner — so no
-        // redundant load here. The organization's defaults decide the "Use Default Config" option.
-        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        // redundant load here. The organization's defaults decide the "Use Default" option.
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
         this.defaultModelsStorage
             .loadDefaultModels()
             .pipe(

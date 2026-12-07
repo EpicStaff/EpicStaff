@@ -1,4 +1,4 @@
-"""Carry "Use Default Config" across organizations through an export file.
+"""Carry "Use Default" across organizations through an export file.
 
 An agent or a Classification Decision Table node with `use_default_llm_config` on runs
 on its organization's current default of its role. The organization the file is imported
