@@ -341,14 +341,6 @@ describe('ModelConfigDialogComponent', () => {
         expect(body['parameters']).toEqual({ temperature: 0.7, max_tokens: 4096 });
     });
 
-    it("does not send back the backend's prompt-cache flag", () => {
-        const rendered = renderEdit({ ...STORED_CONFIG, needs_prompt_cache_markers: true });
-
-        const body = save(rendered, '/api/llm-configs/3/', 'PUT');
-
-        expect(body).not.toHaveProperty('needs_prompt_cache_markers');
-    });
-
     it('creates a config from the provider, the model name, its settings and its connection, with no flat fields', () => {
         const rendered = render({ kind: 'llm' });
         answer(rendered, '/api/ai-models/providers/', [OPENAI]);

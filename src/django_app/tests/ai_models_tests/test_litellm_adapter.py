@@ -82,34 +82,26 @@ def test_reasoning_levels_come_from_litellm(entries):
 
 
 @pytest.mark.parametrize(
-    ("provider", "name"),
+    ("provider", "name", "takes_sampling"),
     [
-        ("anthropic", "claude-sonnet-5-5"),
-        ("bedrock", "us.anthropic.claude-sonnet-5-5"),
-        ("vertex_ai", "vertex_ai/claude-opus-5-5"),
-        ("bedrock", "us.openai.gpt-5.6-sol"),
+        ("anthropic", "claude-sonnet-5-5", False),
+        ("bedrock", "us.anthropic.claude-sonnet-5-5", False),
+        ("vertex_ai", "vertex_ai/claude-opus-5-5", False),
+        ("bedrock", "us.openai.gpt-5.6-sol", False),
+        ("anthropic", "claude-sonnet-4-6", True),
+        # Marked `supports_sampling_params: false`, but LiteLLM still sends sampling to it.
+        ("gemini", "gemini/gemini-3.5-flash-lite", True),
+        ("vertex_ai", "vertex_ai/gemini-3.8-flash", True),
     ],
 )
-def test_a_model_litellm_refuses_sampling_for_takes_no_sampling_setting(adapter, entries, provider, name):
+def test_sampling_settings_are_offered_only_where_litellm_sends_them(
+    adapter, entries, provider, name, takes_sampling
+):
     names = set(adapter.llm_parameters(entries[ModelKind.LLM][(provider, name)]))
 
-    assert not names & {"temperature", "top_p", "top_k"}
+    sampling = names & {"temperature", "top_p", "top_k"}
+    assert {"temperature", "top_p"} <= sampling if takes_sampling else not sampling
     assert "max_tokens" in names
-
-
-@pytest.mark.parametrize(
-    ("provider", "name"),
-    [
-        ("anthropic", "claude-sonnet-4-6"),
-        # Marked `supports_sampling_params: false`, but LiteLLM still sends sampling to it.
-        ("gemini", "gemini/gemini-3.5-flash-lite"),
-        ("vertex_ai", "vertex_ai/gemini-3.8-flash"),
-    ],
-)
-def test_a_model_litellm_sends_sampling_to_keeps_its_sampling_settings(adapter, entries, provider, name):
-    names = adapter.llm_parameters(entries[ModelKind.LLM][(provider, name)])
-
-    assert {"temperature", "top_p"} <= set(names)
 
 
 def test_embedding_parameters_without_a_litellm_config_class_are_none(adapter):

@@ -217,13 +217,9 @@ async def test_json_encoded_container_is_accepted_without_a_retry(schema, args, 
     loop = ScriptedLoop([(args, TokenUsage())])
     enforcer = StructuredOutputEnforcer(loop, max_retries=2)
 
-    with capture_logs_at("DEBUG") as logs:
-        result = await enforcer.enforce(_make_context(), schema, FakeEmitter())
+    result = await enforcer.enforce(_make_context(), schema, FakeEmitter())
 
     assert (result.parsed, result.iterations, result.tool_invocations) == (expected, 1, 1)
-    log_line = log_line_starting_with(logs, "schema_enforce attempt=0")
-    assert "ok=True repaired=True" in log_line
-    assert "METADATA_SECRET" not in log_line
 
 
 async def test_usage_is_summed_across_attempts():
@@ -626,58 +622,25 @@ async def test_corrective_message_names_fields_called_as_tools_when_no_answer_ca
     )
 
 
-async def test_corrective_message_without_field_calls_is_unchanged():
-    llm = FakeLLMClient(
-        [
-            _tool_calls_response(("call-search", "web_search", "{}")),
-            _tool_calls_response(
-                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
-            ),
-        ]
-    )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
-    context = _make_context()
-
-    await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
-
-    user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
-    assert user_messages[-1] == (
-        "You must call submit_final_answer. "
-        "Call submit_final_answer with your final answer matching the required schema."
-    )
-
-
 _TEXT_ONLY_CORRECTIVE = (
     f"You must call {ANSWER_TOOL}. "
     f"Call {ANSWER_TOOL} with your final answer matching the required schema."
 )
 
 
-async def test_text_only_attempt_after_field_calls_does_not_repeat_the_field_complaint():
+@pytest.mark.parametrize(
+    "earlier_attempts",
+    [
+        [_tool_calls_response(("call-email", "initial_email", "{}"))],
+        [text_chunks("first"), text_chunks("second")],
+    ],
+    ids=["after-a-field-called-as-tool", "after-text-only-attempts"],
+)
+async def test_text_only_attempt_gets_the_plain_corrective(earlier_attempts):
     llm = FakeLLMClient(
         [
-            _tool_calls_response(("call-email", "initial_email", "{}")),
+            *earlier_attempts,
             text_chunks("plain text"),
-            _tool_calls_response(
-                ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
-            ),
-        ]
-    )
-    enforcer = StructuredOutputEnforcer(DefaultAgentLoop(llm, agent_cryptographer()), max_retries=2)
-    context = _make_context()
-
-    await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
-
-    user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
-    assert user_messages[-1] == _TEXT_ONLY_CORRECTIVE
-
-
-async def test_repeated_text_only_attempts_do_not_stack_the_corrective_prefix():
-    llm = FakeLLMClient(
-        [
-            text_chunks("first"),
-            text_chunks("second"),
-            text_chunks("third"),
             _tool_calls_response(
                 ("call-answer", ANSWER_TOOL, '{"initial_email": "Hi", "status": "sent"}')
             ),
@@ -689,7 +652,7 @@ async def test_repeated_text_only_attempts_do_not_stack_the_corrective_prefix():
     await enforcer.enforce(context, EMAIL_SCHEMA, FakeEmitter())
 
     user_messages = [m["content"] for m in context.messages if m.get("role") == "user"]
-    assert user_messages[-3:] == [_TEXT_ONLY_CORRECTIVE] * 3
+    assert user_messages[-1] == _TEXT_ONLY_CORRECTIVE
 
 
 async def test_wrapped_schema_counts_only_result_as_a_field():

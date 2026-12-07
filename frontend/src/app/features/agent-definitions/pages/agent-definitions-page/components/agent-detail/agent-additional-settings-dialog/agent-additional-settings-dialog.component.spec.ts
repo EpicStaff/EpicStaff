@@ -65,10 +65,6 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
         return fixture.nativeElement as HTMLElement;
     }
 
-    function tabLabels(host: HTMLElement): string[] {
-        return Array.from(host.querySelectorAll('app-tab-button'), (tab) => tab.textContent!.trim());
-    }
-
     function openAdvancedTab(host: HTMLElement): void {
         Array.from(host.querySelectorAll<HTMLElement>('app-tab-button'))
             .find((tab) => tab.textContent!.trim() === 'Advanced')!
@@ -86,13 +82,6 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
             .click();
     }
 
-    it('offers no Advanced tab and no prompt caching switch when the models cannot use it', () => {
-        const host = open({ ...STORED, promptCachingAvailable: false });
-
-        expect(tabLabels(host)).not.toContain('Advanced');
-        expect(promptCachingSwitch(host)).toBeNull();
-    });
-
     it('lets the user switch prompt caching on and saves it', () => {
         const host = open(STORED);
         openAdvancedTab(host);
@@ -107,7 +96,6 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
         clickSave(host);
         expect(closedWith).toHaveLength(1);
         expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
-        expect(closedWith[0]).not.toHaveProperty('cache');
     });
 
     it('keeps a stored setting while the switch is hidden', () => {

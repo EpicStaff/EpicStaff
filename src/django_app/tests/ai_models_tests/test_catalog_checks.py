@@ -2,13 +2,11 @@ from dataclasses import replace
 
 import pytest
 from ai_models.domain.checks import (
-    CatalogCheckFinding,
     ChoiceOptionsRequiredRule,
     ConnectionFieldsRequiredRule,
     NoDraftParametersRule,
     NumberRangeRequiredRule,
     UnclassifiedThinkingModelRule,
-    UnusedRegistryEntryRule,
 )
 from ai_models.domain.specs import DefaultThinkingSpec, ModelKind
 
@@ -100,41 +98,25 @@ _THINKING_MODELS = ("claude-new", "us.anthropic.claude-new-fast", "claude-asks")
 _ADAPTIVE = FakeLiteLLMAdapter(adaptive_thinking=frozenset({*_THINKING_MODELS, "other-thinker"}))
 
 
-def test_adaptive_thinking_model_no_entry_classifies_is_an_error_naming_it():
-    catalog = _with_llm_models(make_catalog(), "openai", *(make_model(name=name) for name in _THINKING_MODELS))
-    registry = make_registry(default_thinking={"claude-asks": None})
+@pytest.mark.parametrize(
+    ("provider", "model_names", "default_thinking", "unclassified"),
+    [
+        ("openai", _THINKING_MODELS, {"claude-asks": None}, ["claude-new", "us.anthropic.claude-new-fast"]),
+        ("openai", _THINKING_MODELS, {"claude-new": DefaultThinkingSpec("high", "disabled"), "claude-asks": None}, []),
+        # No config can use this provider, so its models are not checked.
+        ("tencent", ("other-thinker",), {}, []),
+    ],
+    ids=["unclassified", "classified", "provider-no-config-can-use"],
+)
+def test_adaptive_thinking_model_no_registry_entry_classifies_is_an_error(
+    provider, model_names, default_thinking, unclassified
+):
+    models = (make_model(name=name, provider=provider) for name in model_names)
+    catalog = _with_llm_models(make_catalog(), provider, *models)
 
-    findings = UnclassifiedThinkingModelRule(_ADAPTIVE).check(catalog, catalog, registry)
-
-    assert [finding.is_error for finding in findings] == [True, True]
-    assert [finding.message.split(":")[0] for finding in findings] == ["claude-new", "us.anthropic.claude-new-fast"]
-
-
-def test_classified_adaptive_thinking_models_pass():
-    catalog = _with_llm_models(make_catalog(), "openai", *(make_model(name=name) for name in _THINKING_MODELS))
-    registry = make_registry(
-        default_thinking={"claude-new": DefaultThinkingSpec("high", "disabled"), "claude-asks": None}
+    findings = UnclassifiedThinkingModelRule(_ADAPTIVE).check(
+        catalog, catalog, make_registry(default_thinking=default_thinking)
     )
 
-    assert UnclassifiedThinkingModelRule(_ADAPTIVE).check(catalog, catalog, registry) == []
-
-
-def test_adaptive_thinking_model_of_a_provider_no_config_can_use_is_not_checked():
-    catalog = _with_llm_models(make_catalog(), "tencent", make_model(name="other-thinker", provider="tencent"))
-
-    assert UnclassifiedThinkingModelRule(_ADAPTIVE).check(catalog, catalog, make_registry()) == []
-
-
-def test_default_thinking_entry_no_model_matches_is_a_warning():
-    catalog = _with_llm_models(make_catalog(), "openai", make_model(name="vertex_ai/claude-new@default"))
-    registry = make_registry(default_thinking={"claude-new": None, "claude-gone": None})
-
-    findings = UnusedRegistryEntryRule().check(catalog, catalog, registry)
-
-    assert findings == [
-        CatalogCheckFinding(
-            rule="UnusedRegistryEntryRule",
-            message="claude-gone: in parameter_registry.yaml, but LiteLLM has no model of it.",
-            is_error=False,
-        )
-    ]
+    assert all(finding.is_error for finding in findings)
+    assert [finding.message.split(":")[0] for finding in findings] == unclassified

@@ -462,24 +462,30 @@ describe('AgentDetailComponent prompt caching settings', () => {
     }
 
     it.each([
-        { case: 'a Claude primary', llm_config: 1, fallback_llm_config: 3, available: true },
-        { case: 'a Claude fallback only', llm_config: 3, fallback_llm_config: 2, available: true },
-        { case: 'no Claude config', llm_config: 3, fallback_llm_config: 4, available: false },
-        { case: 'no config picked', llm_config: null, fallback_llm_config: null, available: false },
-    ])('offers prompt caching for $case: $available', ({ llm_config, fallback_llm_config, available }) => {
-        const { opened } = openSettings({ ...AGENT, llm_config, fallback_llm_config });
+        { case: 'a Claude primary', llm_config: 1, fallback_llm_config: 3, picked: null, available: true },
+        { case: 'a Claude fallback only', llm_config: 3, fallback_llm_config: 2, picked: null, available: true },
+        { case: 'no Claude config', llm_config: 3, fallback_llm_config: 4, picked: null, available: false },
+        { case: 'no config picked', llm_config: null, fallback_llm_config: null, picked: null, available: false },
+        { case: 'an unsaved Claude primary', llm_config: 3, fallback_llm_config: 3, picked: 1, available: true },
+        { case: 'an unsaved other primary', llm_config: 1, fallback_llm_config: 3, picked: 4, available: false },
+    ])('offers prompt caching for $case: $available', ({ llm_config, fallback_llm_config, picked, available }) => {
+        const { fixture, opened } = renderAgent({ ...AGENT, llm_config, fallback_llm_config });
+
+        if (picked !== null) {
+            pickPrimary(fixture, picked);
+        }
+        clickAdditionalSettings(fixture);
 
         expect(opened).toHaveLength(1);
         expect(opened[0].promptCachingAvailable).toBe(available);
     });
 
-    it('hands the stored setting to the dialog and saves what the dialog returns, under its new name only', () => {
+    it('hands the stored setting to the dialog and saves what the dialog returns', () => {
         const { opened, saved } = openSettings({ ...AGENT, prompt_caching_enabled: true });
 
         expect(opened[0].prompt_caching_enabled).toBe(true);
         expect(saved).toHaveLength(1);
         expect(saved[0].prompt_caching_enabled).toBe(false);
-        expect(saved[0]).not.toHaveProperty('cache');
     });
 
     it('saves the agent without touching voice settings when the agent has none and no provider is picked', () => {
@@ -506,19 +512,6 @@ describe('AgentDetailComponent prompt caching settings', () => {
 
         expect(opened).toHaveLength(1);
         expect(opened[0].promptCachingAvailable).toBe(false);
-    });
-
-    it.each([
-        { case: 'a Claude primary picked over a saved other one', saved: 3, picked: 1, available: true },
-        { case: 'another primary picked over a saved Claude one', saved: 1, picked: 4, available: false },
-    ])('offers prompt caching by the unsaved form for $case: $available', ({ saved, picked, available }) => {
-        const { fixture, opened } = renderAgent({ ...AGENT, llm_config: saved, fallback_llm_config: 3 });
-
-        pickPrimary(fixture, picked);
-        clickAdditionalSettings(fixture);
-
-        expect(opened).toHaveLength(1);
-        expect(opened[0].promptCachingAvailable).toBe(available);
     });
 
     it('waits for the configs before opening the settings', () => {

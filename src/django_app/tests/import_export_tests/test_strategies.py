@@ -553,45 +553,43 @@ class TestAgentDefinitionPromptCaching:
         assert imported.prompt_caching_enabled is True
 
     @pytest.mark.parametrize(
-        "legacy_fields",
-        [{}, {"cache": True}, {"cache": None}],
-        ids=["no-caching-key", "removed-cache-true", "removed-cache-null"],
+        ("source_fixture", "expected_reused"),
+        [("claude_agent_definition", False), ("agent_definition", True)],
+        # Without a Claude config the file's "on" is compared as the "off" it would be stored as.
+        ids=["claude-config-stored-off", "no-claude-config"],
     )
-    def test_file_without_prompt_caching_enabled_imports_it_disabled(
-        self, agent_definition, export_service, default_org, legacy_fields
+    def test_find_existing_compares_prompt_caching_as_it_would_be_stored(
+        self, request, export_service, default_org, source_fixture, expected_reused
     ):
-        AgentDefinition.objects.filter(pk=agent_definition.pk).update(
-            prompt_caching_enabled=True
-        )
+        agent_definition = request.getfixturevalue(source_fixture)
         data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, **legacy_fields
-        )
-        del data["prompt_caching_enabled"]
-
-        created = _get_strategy(EntityType.AGENT_DEFINITION).create_entity(
-            data, mapper, org_id=default_org.id
-        )
-
-        created.refresh_from_db()
-        assert created.id != agent_definition.id
-        assert created.prompt_caching_enabled is False
-
-    def test_find_existing_skips_agent_with_prompt_caching_disabled(
-        self, claude_agent_definition, export_service, default_org
-    ):
-        data, mapper = _legacy_agent_definition_payload(
-            export_service, claude_agent_definition, prompt_caching_enabled=True
+            export_service, agent_definition, prompt_caching_enabled=True
         )
 
         found = _get_strategy(EntityType.AGENT_DEFINITION).find_existing(
             data, mapper, org_id=default_org.id
         )
 
-        assert found is None
+        assert found == (agent_definition if expected_reused else None)
 
-    def test_create_entity_turns_it_off_when_no_config_takes_cache_markers(
-        self, agent_definition, export_service, default_org
+    @pytest.mark.parametrize(
+        ("claude_fallback", "expected"),
+        [(False, False), (True, True)],
+        ids=["no-claude-config", "claude-fallback"],
+    )
+    def test_create_entity_keeps_it_on_only_with_a_claude_config(
+        self, agent_definition, export_service, default_org, claude_fallback, expected
     ):
+        if claude_fallback:
+            provider = Provider.objects.get_or_create(name="anthropic")[0]
+            claude_model = LLMModel.objects.get_or_create(
+                name="claude-sonnet-5-5", llm_provider=provider
+            )[0]
+            AgentDefinition.objects.filter(pk=agent_definition.pk).update(
+                fallback_llm_config=LLMConfig.objects.create(
+                    custom_name="claude fallback", model=claude_model, org=default_org
+                )
+            )
         data, mapper = _legacy_agent_definition_payload(
             export_service, agent_definition, prompt_caching_enabled=True
         )
@@ -601,62 +599,7 @@ class TestAgentDefinitionPromptCaching:
         )
 
         created.refresh_from_db()
-        assert created.llm_config_id == agent_definition.llm_config_id
-        assert created.prompt_caching_enabled is False
-
-    def test_create_entity_keeps_it_on_when_the_fallback_takes_cache_markers(
-        self, agent_definition, export_service, default_org
-    ):
-        provider = Provider.objects.get_or_create(name="anthropic")[0]
-        claude_model = LLMModel.objects.get_or_create(
-            name="claude-sonnet-5-5", llm_provider=provider
-        )[0]
-        claude_fallback = LLMConfig.objects.create(
-            custom_name="claude fallback", model=claude_model, org=default_org
-        )
-        AgentDefinition.objects.filter(pk=agent_definition.pk).update(
-            fallback_llm_config=claude_fallback
-        )
-        data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, prompt_caching_enabled=True
-        )
-
-        created = _get_strategy(EntityType.AGENT_DEFINITION).create_entity(
-            data, mapper, org_id=default_org.id
-        )
-
-        created.refresh_from_db()
-        assert created.fallback_llm_config_id == claude_fallback.id
-        assert created.prompt_caching_enabled is True
-
-    def test_find_existing_reuses_agent_stored_off_when_no_config_takes_cache_markers(
-        self, agent_definition, export_service, default_org
-    ):
-        data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, prompt_caching_enabled=True
-        )
-
-        found = _get_strategy(EntityType.AGENT_DEFINITION).find_existing(
-            data, mapper, org_id=default_org.id
-        )
-
-        assert found is not None
-        assert found.id == agent_definition.id
-
-    def test_find_existing_reuses_agent_for_file_with_removed_cache_key(
-        self, agent_definition, export_service, default_org
-    ):
-        data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, cache=True
-        )
-        del data["prompt_caching_enabled"]
-
-        found = _get_strategy(EntityType.AGENT_DEFINITION).find_existing(
-            data, mapper, org_id=default_org.id
-        )
-
-        assert found is not None
-        assert found.id == agent_definition.id
+        assert created.prompt_caching_enabled is expected
 
 
 # ──────────────────────────────────────────

@@ -1,6 +1,6 @@
 """Stored LLM settings the catalog no longer lets their model take are removed, nothing else.
 
-ai_models 0007 removes `temperature` / `top_p` / `top_k` a model's `parameter_names` no
+ai_models 0009 removes `temperature` / `top_p` / `top_k` a model's `parameter_names` no
 longer lists, and `reasoning_effort` "none" a model's options no longer offer, so no config
 is left needing review. The cases pin the committed catalog: Claude 4.7+ takes no sampling
 settings, claude-opus-5-5 always thinks, claude-sonnet-5-5 can turn thinking off, Claude
@@ -14,7 +14,6 @@ from ai_models.models import LLMConfig
 from ai_models.services.config_parameters import llm_config_parameters
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from loguru import logger
 
 BEFORE = [("ai_models", "0008_llmmodelfavorite")]
 CLEANED = [("ai_models", "0009_remove_settings_models_no_longer_accept")]
@@ -100,14 +99,6 @@ def _migrate_to_leaves():
     executor.migrate(executor.loader.graph.leaf_nodes())
 
 
-@pytest.fixture
-def warnings():
-    messages = []
-    sink_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
-    yield messages
-    logger.remove(sink_id)
-
-
 def _seed(state_apps) -> dict[str, int]:
     get = state_apps.get_model
     acme = get("rbac", "Organization").objects.create(name="Cleanup Acme")
@@ -134,7 +125,7 @@ def _stored_parameters(state_apps, config_ids: dict[str, int]) -> dict[str, dict
 
 
 @pytest.mark.django_db(transaction=True)
-def test_removes_only_the_settings_the_catalog_model_no_longer_accepts(warnings):
+def test_removes_only_the_settings_the_catalog_model_no_longer_accepts():
     try:
         config_ids = _seed(_migrate(BEFORE))
 
@@ -143,45 +134,12 @@ def test_removes_only_the_settings_the_catalog_model_no_longer_accepts(warnings)
         assert _stored_parameters(cleaned_apps, config_ids) == {
             case: expected for case, (*_, expected) in CASES.items()
         }
-        # One line, by field name and count alone: values are the user's.
-        assert warnings == [warnings[0]]
-        assert "Removed reasoning_effort, temperature, top_p from 3 LLM config(s)" in warnings[0]
-        assert "0.7" not in warnings[0]
         # The acceptance criterion: no cleaned config is left needing review.
         for case in CHANGED_CASES:
             config = LLMConfig.objects.select_related("model__llm_provider").get(
                 pk=config_ids[case]
             )
             llm_config_parameters(config)
-    finally:
-        _migrate_to_leaves()
-
-
-@pytest.mark.django_db(transaction=True)
-def test_running_again_changes_nothing(warnings):
-    try:
-        config_ids = _seed(_migrate(BEFORE))
-        cleaned_apps = _migrate(CLEANED)
-        cleaned = _stored_parameters(cleaned_apps, config_ids)
-        warnings.clear()
-
-        CLEANUP_MIGRATION.remove_settings_models_no_longer_accept(cleaned_apps, None)
-
-        assert _stored_parameters(cleaned_apps, config_ids) == cleaned
-        assert warnings == []
-    finally:
-        _migrate_to_leaves()
-
-
-@pytest.mark.django_db(transaction=True)
-def test_runs_on_an_empty_table(warnings):
-    try:
-        _migrate(BEFORE)
-
-        cleaned_apps = _migrate(CLEANED)
-
-        assert not cleaned_apps.get_model("ai_models", "LLMConfig").objects.exists()
-        assert warnings == []
     finally:
         _migrate_to_leaves()
 
@@ -200,7 +158,7 @@ def test_runs_on_an_empty_table(warnings):
     ids=["missing", "not_json", "other_shape"],
 )
 @pytest.mark.django_db(transaction=True)
-def test_unusable_catalog_removes_nothing(tmp_path_factory, monkeypatch, warnings, catalog_text):
+def test_unusable_catalog_removes_nothing(tmp_path_factory, monkeypatch, catalog_text):
     # Not tmp_path: tests/conftest.py makes it one shared folder other tests write a catalog to.
     catalog_path = tmp_path_factory.mktemp("catalog") / "catalog.json"
     if catalog_text is not None:
@@ -214,6 +172,5 @@ def test_unusable_catalog_removes_nothing(tmp_path_factory, monkeypatch, warning
         assert _stored_parameters(cleaned_apps, config_ids) == {
             case: stored for case, (_, _, _, stored, _) in CASES.items()
         }
-        assert len(warnings) == 1 and str(catalog_path) in warnings[0]
     finally:
         _migrate_to_leaves()

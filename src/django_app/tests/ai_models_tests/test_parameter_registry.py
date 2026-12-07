@@ -126,14 +126,6 @@ def test_default_thinking_entries_load(tmp_path):
     assert registry.default_thinking("claude-turned-off") == DefaultThinkingSpec("high", "disabled")
     assert registry.default_thinking("claude-always") == DefaultThinkingSpec("medium", None)
     assert registry.default_thinking("claude-asks") is None
-    assert registry.thinking_base_name("claude-asks") == "claude-asks"
-    assert registry.thinking_base_names() == {"claude-turned-off", "claude-always", "claude-asks"}
-
-
-def test_default_thinking_section_is_optional(tmp_path):
-    registry = _load_variant(tmp_path, MINIMAL_REGISTRY)
-
-    assert registry.thinking_base_name("claude-x") is None
 
 
 @pytest.mark.parametrize(

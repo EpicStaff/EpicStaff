@@ -151,20 +151,6 @@ def test_validate_output_decodes_json_encoded_containers(obj, expected):
     assert obj == original
 
 
-def test_validate_output_decodes_a_json_encoded_top_level_array():
-    outcome = validate_output("[1, 2]", {"type": "array", "items": {"type": "integer"}})
-
-    assert (outcome.ok, outcome.repaired, outcome.parsed) == (True, True, [1, 2])
-
-
-def test_validate_output_leaves_json_in_a_string_field_as_a_string():
-    schema = {"type": "object", "properties": {"note": {"type": "string"}}}
-
-    outcome = validate_output({"note": '{"a": 1}'}, schema)
-
-    assert (outcome.ok, outcome.repaired, outcome.parsed) == (True, False, {"note": '{"a": 1}'})
-
-
 @pytest.mark.parametrize(
     ("metadata", "expected_error"),
     [

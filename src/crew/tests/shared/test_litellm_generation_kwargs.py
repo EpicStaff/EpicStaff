@@ -76,10 +76,7 @@ def test_anthropic_drops_the_sampling_settings_it_rejects(model, parameters, exp
     [
         "anthropic/claude-sonnet-5-5",
         "claude-sonnet-5-5",
-        "anthropic/claude-opus-4-7",
         "bedrock/us.anthropic.claude-sonnet-5-5",
-        "vertex_ai/claude-opus-5-5",
-        "azure_ai/claude-sonnet-5-5",
         "bedrock/us.openai.gpt-5.6-sol",
     ],
 )

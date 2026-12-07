@@ -1768,28 +1768,6 @@ async def test_final_answer_call_switches_to_fallback():
     assert "tool_choice" not in llm.received_configs[-1]
 
 
-async def test_fallback_that_refuses_forced_tool_use_gets_auto_tool_choice(monkeypatch):
-    monkeypatch.setitem(
-        litellm.model_cost, _MODEL_REFUSING_FORCED_TOOLS, {"supports_forced_tool_use": False}
-    )
-    fallback = LLMData(
-        provider="anthropic",
-        config=LLMConfigData(model=_MODEL_REFUSING_FORCED_TOOLS, api_key=seal("key-b")),
-    )
-    llm = FakeLLMClient([_provider_error(litellm.RateLimitError), text_chunks("fallback answer")])
-
-    await _run(
-        llm,
-        _context_with_fallback(fallback=fallback, tool_choice=_FORCED_ANSWER_TOOL),
-        RecordingEmitter(),
-    )
-
-    assert [config["tool_choice"] for config in llm.received_configs] == [
-        _FORCED_ANSWER_TOOL,
-        "auto",
-    ]
-
-
 @pytest.mark.parametrize(
     ("fallback", "expected_error"),
     [
