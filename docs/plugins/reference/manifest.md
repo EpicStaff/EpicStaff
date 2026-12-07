@@ -287,7 +287,8 @@ gradients and fills are lost. Draw an icon that reads as one shape, on a transpa
 #### App menu errors
 
 An upload or an approval of a package with a bad menu is answered `400 invalid_plugin`, and `epicstaff-plugin
-validate`, `pack`, `sign` and `verify` print the same problems as `loc: message` lines:
+validate`, `pack`, `sign` and `verify` print the same problems, grouped by file (with `--json`,
+with the same `loc`):
 
 | `loc` | Message |
 |---|---|
@@ -490,8 +491,8 @@ plugin=<id> version=<version> contents_sha256=<SHA-256 of CONTENTS.json, lower-c
 ## Errors
 
 An upload that breaks a rule is answered `400` with code `invalid_plugin` and one entry per
-problem in `errors`. `epicstaff-plugin validate` prints the same problems as `loc: message`
-lines.
+problem in `errors`. `epicstaff-plugin validate --json` answers with the same problems, each
+with its `loc`; without `--json` it prints them grouped by file.
 
 ```json
 {

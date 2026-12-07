@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+from epicstaff_plugin.cli.human import key_values
 from epicstaff_plugin.cli.output import (
     PACKAGE_INVALID,
     SIGNATURE_INVALID,
@@ -43,7 +44,7 @@ def verify(package_path: Path, trusted_key_entries: list[str], output: Output) -
             "the package breaks the package rules",
             PACKAGE_INVALID,
             problems=error.problems,
-            heading=INVALID,
+            subject=f"{package_path} is {INVALID}",
         ) from None
     manifest = package.manifest
     try:
@@ -51,17 +52,21 @@ def verify(package_path: Path, trusted_key_entries: list[str], output: Output) -
             package.contents, manifest.id, manifest.version, package.signature, trusted_keys
         )
     except InvalidPackageSignatureError as error:
+        style = output.style
         raise RefusedError(
             str(error),
             SIGNATURE_INVALID,
-            heading=INVALID,
-            lines=[f"key id: {error.key_id}", f"reason: {error}"],
+            heading=style.failed(INVALID),
+            lines=key_values([("key id", error.key_id or "none"), ("reason", str(error))], style),
             details={"key_id": error.key_id},
         ) from None
-    output.line(verdict.trust)
-    output.line(f"key id: {verdict.key_id or 'none (unsigned)'}")
+    style = output.style
+    trusted = verdict.trust == "trusted"
+    output.line(style.ok(verdict.trust) if trusted else style.attention(verdict.trust))
+    pairs = [("key id", verdict.key_id or "none (unsigned)")]
     if verdict.key_name:
-        output.line(f"key name: {verdict.key_name}")
+        pairs.append(("key name", verdict.key_name))
+    output.lines(key_values(pairs, style))
     return {
         "path": str(package_path),
         "id": manifest.id,

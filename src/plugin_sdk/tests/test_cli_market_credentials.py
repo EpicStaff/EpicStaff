@@ -154,7 +154,7 @@ def test_login_signs_in_with_password_and_code_and_keeps_the_session_privately(
     market.answer("POST", "/session/two-factor", httpx.Response(201, json=SIGN_IN))
     terminal.answers = [PASSWORD, CODE]
 
-    assert main(["market", "login", "--market", ORIGIN, "--email", ACCOUNT["email"], "--label", "laptop", "--json"]) == 0
+    assert main(["market", "login", "--market", ORIGIN, "--email", ACCOUNT["email"], "--label", "laptop"]) == 0
 
     assert terminal.prompts == ["Password: ", "Code from your authenticator app: "]
     assert [json.loads(request.read()) for request in market.requests] == [
@@ -162,7 +162,7 @@ def test_login_signs_in_with_password_and_code_and_keeps_the_session_privately(
         {"challenge": "ch-1", "code": CODE},
     ]
     output = capsys.readouterr()
-    assert json.loads(output.out)["data"]["kind"] == "cli_session"
+    assert "kind: cli_session" in output.out
     assert SESSION not in output.out + output.err
     assert PASSWORD not in output.out + output.err
     profile = json.loads(credentials_file.read_text())["markets"][ORIGIN]["profiles"]["default"]

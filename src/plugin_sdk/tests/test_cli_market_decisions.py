@@ -49,16 +49,17 @@ def test_a_decision_from_a_cli_session_sends_the_password_and_code_typed_at_the_
     _as(monkeypatch, SESSION)
     terminal.answers = [PASSWORD, f" {CODE} "]
 
-    assert main([*APPROVE, "--json"]) == 0
+    assert main(APPROVE) == 0
 
     assert terminal.prompts == ["Password: ", "Code from your authenticator app: "]
     assert json.loads(market.requests[0].read()) == {"confirm": {"password": PASSWORD, "code": CODE}}
     output = capsys.readouterr()
-    assert json.loads(output.out) == {"ok": True, "data": {"state": "published"}}
+    assert output.out == "state: published\n"
     assert PASSWORD not in output.out + output.err
 
 
-@pytest.mark.parametrize("how", ["--no-input", "no terminal"])
+# With --json alone nothing is asked either, though a terminal is there: an agent never waits.
+@pytest.mark.parametrize("how", ["--no-input", "no terminal", "--json"])
 def test_a_decision_nobody_can_confirm_is_exit_6_with_the_command_and_sends_nothing(fake, monkeypatch, how, capsys):
     market, terminal, _ = fake
     _as(monkeypatch, SESSION)
@@ -72,6 +73,7 @@ def test_a_decision_nobody_can_confirm_is_exit_6_with_the_command_and_sends_noth
     assert envelope["error"]["code"] == "human_confirmation_required"
     assert envelope["error"]["details"]["command"] == "epicstaff-plugin " + " ".join(APPROVE)
     assert market.requests == []
+    assert terminal.prompts == []
 
 
 def test_a_route_the_market_confirms_asks_once_and_sends_again(fake, monkeypatch, capsys):
@@ -135,7 +137,12 @@ def test_a_token_s_request_becomes_a_pending_action_and_exits_0_without_wait(fak
 
     output = capsys.readouterr()
     assert json.loads(output.out)["data"] == PENDING
-    assert f"pending action {PENDING_ID}" in output.err
+    assert json.loads(output.err) == {
+        "event": "pending_action_created",
+        "id": PENDING_ID,
+        "summary": PENDING["pending_action"]["summary"],
+        "expires_at": PENDING["pending_action"]["expires_at"],
+    }
     assert len(market.requests) == 1
     assert clock.pauses == []
 

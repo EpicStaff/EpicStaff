@@ -46,6 +46,7 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "sign in to a market service with your e-mail, password and code (a CLI session for "
         "hours), or keep an API token for it",
         login,
+        data=("market", "profile", "kind", "file", "account", "session or whoami"),
     )
     login_command.add_argument(
         "--email", help="your account's e-mail address (default: asked at the terminal)"
@@ -78,6 +79,7 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "logout",
         "end the CLI session on the market and forget it here; a token is only forgotten",
         logout,
+        data=("market", "forgotten: [{profile, kind, ended_on_market}]"),
     )
     logout_command.add_argument(
         "--all", action="store_true", help="every profile kept for the market"
@@ -95,6 +97,7 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "list the markets and profiles kept on this machine, without their secrets (no network)",
         profiles,
         market=False,
+        data=("the markets and profiles kept, never a secret",),
     )
 
 
@@ -121,6 +124,8 @@ def login(call: Call) -> Any:
     call.output.note(f"kept in {path}")
     if token_in_environment():
         call.output.note(f"note: {TOKEN_ENVIRONMENT_VARIABLE} is set, and is used instead")
+    profile_option = f" --profile {name}" if arguments.profile else ""
+    call.output.hint(f"epicstaff-plugin market whoami --market {origin}{profile_option}")
     return {"market": origin, "profile": name, "kind": profile.kind, "file": str(path), **identity}
 
 

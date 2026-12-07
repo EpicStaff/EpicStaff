@@ -6,7 +6,7 @@ from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import read_package_file
 from epicstaff_plugin.problems import PackageProblemsError
 from epicstaff_plugin.requirements_lock import backend_lock_problems, lock_line, parse_requirements_lock
-from package_helpers import sample_files, write_archive
+from package_helpers import sample_files, write_archive, problem_text
 
 HASH_A = "a" * 64
 HASH_B = "b" * 64
@@ -240,7 +240,7 @@ def test_validating_a_source_without_the_sdk_pin_passes_with_a_note(plugin_sourc
 
     assert main(["validate", str(source), "--spa-dir", str(spa)]) == 0
     assert (
-        "note: backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel"
+        "! backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel"
         in capsys.readouterr().out
     )
 
@@ -248,5 +248,5 @@ def test_validating_a_source_without_the_sdk_pin_passes_with_a_note(plugin_sourc
 def test_validating_a_source_with_a_bad_lock_fails(plugin_source, capsys):
     source, spa = _backend_source(plugin_source, b"uvicorn>=0.52\n")
 
-    assert main(["validate", str(source), "--spa-dir", str(spa)]) == 1
-    assert "package.backend/requirements.lock: line 1: uvicorn must be pinned" in capsys.readouterr().out
+    assert main(["validate", str(source), "--spa-dir", str(spa), "--json"]) == 1
+    assert "package.backend/requirements.lock: line 1: uvicorn must be pinned" in problem_text(capsys)

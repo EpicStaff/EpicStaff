@@ -11,6 +11,7 @@ import pytest
 from epicstaff_plugin.cli import backend_wheels
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import read_package_file
+from package_helpers import problem_text
 
 def _wheel_file_name(name, version, platform):
     tag = "py3-none-any" if platform == "any" else f"cp313-cp313-{platform}"
@@ -333,9 +334,9 @@ def test_wheels_the_source_ships_are_checked_too(backend_source, fake_pip, tmp_p
     )
     (source / "backend" / "wheels" / "pyjwt-2.13.0-py3-none-any.whl").write_bytes(b"not a zip")
 
-    assert _pack(source, spa, tmp_path / "weather.esplugin") == 1
+    assert _pack(source, spa, tmp_path / "weather.esplugin", "--json") == 1
 
-    out = capsys.readouterr().out
+    out = problem_text(capsys)
     assert "does not pin h11>=0.8, which uvicorn-0.52.3-py3-none-any.whl requires" in out
     assert "package.backend/wheels/pyjwt-2.13.0-py3-none-any.whl: cannot be read: File is not a zip file" in out
 
@@ -388,8 +389,8 @@ def test_wheels_need_a_backend(plugin_source, tmp_path, capsys):
     sdk_directory = tmp_path / "sdk"
     sdk_directory.mkdir()
 
-    assert _pack(source, spa, tmp_path / "weather.esplugin", "--local-wheel", str(_sdk_wheel(sdk_directory))) == 1
-    assert "manifest.backend: is missing, but wheels were asked for" in capsys.readouterr().out
+    assert _pack(source, spa, tmp_path / "weather.esplugin", "--local-wheel", str(_sdk_wheel(sdk_directory)), "--json") == 1
+    assert "manifest.backend: is missing, but wheels were asked for" in problem_text(capsys)
 
 
 def test_the_requirements_the_lock_is_compiled_from_stay_in_the_source(backend_source, tmp_path):

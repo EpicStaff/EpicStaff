@@ -118,7 +118,10 @@ def market_add(
         raise UsageError(str(error)) from None
     except PackageProblemsError as error:
         raise RefusedError(
-            "the package breaks the package rules", PACKAGE_INVALID, problems=error.problems
+            "the package breaks the package rules",
+            PACKAGE_INVALID,
+            problems=error.problems,
+            subject=str(package_path),
         ) from None
     except MarketFileError as error:
         raise _file_refused(error) from None
@@ -320,7 +323,7 @@ def market_check(directory: Path, public_key_text: str | None, output: Output) -
             "the market folder breaks a rule",
             MARKET_INVALID,
             problems=result.problems,
-            heading="invalid",
+            subject=f"{directory} is invalid",
         )
     if result.market is None or result.index is None or result.revocations is None:
         raise AssertionError("a market that passed the check has all three files")
@@ -328,7 +331,8 @@ def market_check(directory: Path, public_key_text: str | None, output: Output) -
         raise AssertionError("a market that passed the check has a signing key")
     versions = sum(len(plugin.versions) for plugin in result.index.plugins)
     output.line(
-        f"valid: market {result.market.name!r}, index sequence {result.index.sequence} "
+        output.style.ok("valid: ")
+        + f"market {result.market.name!r}, index sequence {result.index.sequence} "
         f"({len(result.index.plugins)} plugins, {versions} versions), "
         f"revocations sequence {result.revocations.sequence}"
     )
@@ -382,6 +386,7 @@ def _file_refused(error: MarketFileError) -> RefusedError:
         MARKET_INVALID,
         problems=error.problems or [Problem("market", error.message)],
         details={"reason": error.code, "key_id": error.key_id},
+        subject="the market folder",
     )
 
 

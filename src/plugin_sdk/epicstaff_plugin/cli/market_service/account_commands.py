@@ -9,11 +9,14 @@ import argparse
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from epicstaff_plugin.cli.command_info import ALWAYS, SOMETIMES
+from epicstaff_plugin.cli.market_service import columns
 from epicstaff_plugin.cli.market_service.call import Call, Done, group, leaf
 from epicstaff_plugin.cli.market_service.client import MarketClient, MarketError, segment
 from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.output import EXIT_INVALID, UsageError
+from epicstaff_plugin.cli.prompts import SECRET, prompted
 
 WHY_PASSWORD = "a password is typed by a person"
 WHY_TWO_FACTOR = "two-factor sign-in is set up by a person, and its secret is shown only to them"
@@ -34,16 +37,27 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "setup",
         "set up a new account from its one-time setup link, choosing its password",
         setup_account,
+        person=ALWAYS,
     )
-    setup.add_argument(
-        "link",
-        nargs="?",
-        metavar="LINK",
-        help="the setup link (https://<market>/setup#<token>) or its token; asked at the "
-        "terminal when left out, which keeps it out of your shell history",
+    prompted(
+        setup.add_argument(
+            "link",
+            nargs="?",
+            metavar="LINK",
+            help="the setup link (https://<market>/setup#<token>) or its token; asked at the "
+            "terminal when left out, which keeps it out of your shell history",
+        ),
+        "Setup link",
+        SECRET,
     )
 
-    leaf(account, "password", "change your password (asked at the terminal)", change_password)
+    leaf(
+        account,
+        "password",
+        "change your password (asked at the terminal)",
+        change_password,
+        person=ALWAYS,
+    )
 
     name = group(account, "name", "your display name", dest="name_command")
     name_set = leaf(name, "set", "change your display name (developers)", set_display_name)
@@ -56,11 +70,18 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "enable",
         "turn two-factor sign-in on: shows the secret and recovery codes on the terminal only",
         two_factor_enable,
+        person=ALWAYS,
     )
-    leaf(two_factor, "disable", "turn two-factor sign-in off", two_factor_disable)
+    leaf(two_factor, "disable", "turn two-factor sign-in off", two_factor_disable, person=ALWAYS)
 
     sessions = group(account, "sessions", "your CLI sessions", dest="sessions_command")
-    leaf(sessions, "list", "list your active CLI sessions", sessions_list)
+    leaf(
+        sessions,
+        "list",
+        "list your active CLI sessions",
+        sessions_list,
+        columns=columns.SESSIONS,
+    )
     end = leaf(sessions, "end", "end one CLI session, or all of them", sessions_end)
     which = end.add_mutually_exclusive_group(required=True)
     which.add_argument("session_id", nargs="?", metavar="ID", help="the session to end")
@@ -73,7 +94,12 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         dest="pending_command",
     )
     pending_list = leaf(
-        pending, "list", "list your pending actions", pending_list_command, paged=True
+        pending,
+        "list",
+        "list your pending actions",
+        pending_list_command,
+        paged=True,
+        columns=columns.PENDING_ACTIONS,
     )
     pending_list.add_argument(
         "--status",
@@ -91,7 +117,9 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         ("reject", "reject a pending action: nothing runs", pending_reject),
         ("cancel", "cancel a pending action (its owner, or the token that asked)", pending_cancel),
     ):
-        command = leaf(pending, name, help_text, handler)
+        command = leaf(
+            pending, name, help_text, handler, person=ALWAYS if name == "approve" else SOMETIMES
+        )
         command.add_argument("action_id", metavar="ID", help="the pending action's id")
 
 

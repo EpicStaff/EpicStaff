@@ -19,6 +19,7 @@ from epicstaff_plugin.cli.market_service.call import Call, group, leaf, read_tex
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.release_views import add_out_options
 from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.prompts import FILE, prompted
 
 MEDIA_KINDS = ("icon", "screenshot")
 MEDIA_TYPES = {
@@ -65,12 +66,16 @@ def register(
         plugin(leaf(listing, "show", "show the Store page: published, draft, in review", show))
         plugin(leaf(listing, "history", "list the page's revisions", history, paged=True))
     draft = revisioned(leaf(listing, "draft", "save the page's draft from a JSON file", save_draft))
-    draft.add_argument(
-        "--file",
-        type=Path,
-        required=True,
-        metavar="FILE",
-        help="JSON file holding the draft's content, as `show` prints it under draft",
+    prompted(
+        draft.add_argument(
+            "--file",
+            type=Path,
+            required=True,
+            metavar="FILE",
+            help="JSON file holding the draft's content, as `show` prints it under draft",
+        ),
+        "Draft file (JSON)",
+        FILE,
     )
     revisioned(leaf(listing, "discard", "discard the page's draft", discard))
     revisioned(leaf(listing, "submit", "submit the draft for review", submit))
@@ -89,8 +94,15 @@ def register(
 
     media = group(listing, "media", "the page's images", dest="media_command")
     add = plugin(leaf(media, "add", "upload an icon or a screenshot", add_media))
-    add.add_argument("file", type=Path, metavar="FILE", help="PNG, JPEG, WebP or SVG image")
-    add.add_argument("--kind", choices=MEDIA_KINDS, required=True, help="what the image is")
+    prompted(
+        add.add_argument("file", type=Path, metavar="FILE", help="PNG, JPEG, WebP or SVG image"),
+        "Image file (PNG, JPEG, WebP or SVG)",
+        FILE,
+    )
+    prompted(
+        add.add_argument("--kind", choices=MEDIA_KINDS, required=True, help="what the image is"),
+        "Image kind",
+    )
     get = plugin(leaf(media, "get", "save an image of the page", get_media))
     get.add_argument("sha256", metavar="SHA256", help="the image's SHA-256, as `show` lists it")
     add_out_options(get, required=True)

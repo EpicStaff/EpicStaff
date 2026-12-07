@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from epicstaff_plugin.cli.market_service import columns
 from epicstaff_plugin.cli.market_service.call import Call, Done, leaf
 from epicstaff_plugin.cli.market_service.client import segment
 from epicstaff_plugin.cli.market_service.render import shown, shown_text
@@ -44,7 +45,14 @@ def register(group: argparse._SubParsersAction, prefix: str, noun: str) -> None:
         "--follow", action="store_true", help="keep reading until the build log is finished"
     )
     findings_command = release_argument(
-        leaf(group, "findings", f"list the findings of a {noun}'s checks", findings, paged=True)
+        leaf(
+            group,
+            "findings",
+            f"list the findings of a {noun}'s checks",
+            findings,
+            paged=True,
+            columns=columns.FINDINGS,
+        )
     )
     findings_command.add_argument("--kind", choices=FINDING_KINDS, help="one check's findings")
     findings_command.add_argument(

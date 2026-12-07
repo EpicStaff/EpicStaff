@@ -19,15 +19,16 @@ epicstaff-plugin keygen --out ~/keys/acme-market
 ```
 
 ```
-key id: 41B1052724E3F245
-fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
-secret key: /home/you/keys/acme-market.key (unencrypted; keep it private)
-public key: /home/you/keys/acme-market.pub
-PLUGINS_TRUSTED_SIGNING_KEYS entry: acme-market:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+✓ created a signing key pair
+  key id       41B1052724E3F245
+  fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+  secret key   /home/you/keys/acme-market.key (unencrypted; keep it private)
+  public key   /home/you/keys/acme-market.pub
+  trust entry  acme-market:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
 Note the key id and the fingerprint: operators compare them with what EpicStaff shows when they
-add your market. The last line is for trusting the key on direct uploads; a market does not need
+add your market. The `trust entry` line is for trusting the key on direct uploads; a market does not need
 it. Anyone holding the secret key can publish in your market's name, so keep it off machines you
 do not control ([Keys](../explanation/trust-and-signing.md#keys)).
 
@@ -136,7 +137,7 @@ epicstaff-plugin market check acme-market
 ```
 
 ```
-valid: market 'Acme plugins', index sequence 2 (1 plugins, 1 versions), revocations sequence 1
+✓ valid: market 'Acme plugins', index sequence 2 (1 plugins, 1 versions), revocations sequence 1
 key id: 41B1052724E3F245
 fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 ```
@@ -150,7 +151,8 @@ list than the folder holds is a problem too, since that index was signed before 
 revocations. An index entry this SDK cannot read is a problem here, though EpicStaff would only
 skip it ([Versioning](../reference/market-protocol.md#versioning)). Give
 `--public-key` with your public key to check against that key alone, as a deployment that pinned
-it does. A problem is printed as a `loc: message` line, and the command exits `1`.
+it does. The problems are printed grouped by file, and the command exits `1`; with `--json`
+each is in `error.details.problems` with its `loc`.
 
 ## 6. Publish the folder
 

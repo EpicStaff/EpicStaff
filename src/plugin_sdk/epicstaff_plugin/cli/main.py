@@ -6,7 +6,9 @@ start), 2 usage error, 3 (`--wait` only) the outcome is unknown. The market serv
 permitted, 6 a person must confirm and 7 try later (`market_service.render`).
 
 Every command takes `--json` (or `EPICSTAFF_PLUGIN_OUTPUT=json`): one JSON document on standard
-output, a command line the parser refuses included (`output`).
+output, a command line the parser refuses included (`output`), and progress events on standard
+error (`events`). Run at a terminal without a value it requires, a command asks for it
+(`prompts`); `describe` tells an agent all of this from the parser itself (`describe`).
 """
 
 import argparse
@@ -18,6 +20,8 @@ from typing import Any, NoReturn
 
 from epicstaff_plugin.cli import market_service
 from epicstaff_plugin.cli.backend_wheels import DEFAULT_PLATFORMS
+from epicstaff_plugin.cli.command_info import describe_as
+from epicstaff_plugin.cli.describe import describe
 from epicstaff_plugin.cli.development import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -42,15 +46,32 @@ from epicstaff_plugin.cli.market import (
 )
 from epicstaff_plugin.cli.output import (
     EXIT_USAGE,
+    INTERRUPTED,
     JSON_OPTION,
+    CommandError,
     Output,
-    add_json_option,
+    add_output_options,
     json_output_requested,
     print_json,
     run_command,
     usage_envelope,
 )
 from epicstaff_plugin.cli.pack import pack
+from epicstaff_plugin.cli.prompts import (
+    DIRECTORY,
+    FILE,
+    NEW_PATH,
+    PATH,
+    TEXT,
+    Prompter,
+    fill_missing,
+    only_package_here,
+    package_file_for,
+    plugin_source_here,
+    prompted,
+    prompting_allowed_for,
+    relax_required,
+)
 from epicstaff_plugin.cli.schema import schema
 from epicstaff_plugin.cli.sign import sign
 from epicstaff_plugin.cli.validate import validate
@@ -76,6 +97,9 @@ class CommandLineParser(argparse.ArgumentParser):
 
     def __init__(self, *args: Any, json_errors: bool = False, **kwargs: Any):
         self.json_errors = json_errors
+        # Whether to ask is decided from the words of the command line before it is parsed
+        # (`prompting_allowed_for`), so `--no-in` must not pass for `--no-input`.
+        kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
     def add_subparsers(self, **kwargs: Any) -> argparse._SubParsersAction:
@@ -105,14 +129,44 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     validate_command = commands.add_parser(
         "validate", help="check a plugin source directory or a built .esplugin package"
     )
-    validate_command.add_argument("target", type=Path, help="source directory or .esplugin file")
+    describe_as(validate_command, data=("kind", "path", "id", "version", "signed", "warnings"))
+    prompted(
+        validate_command.add_argument(
+            "target", type=Path, help="source directory or .esplugin file"
+        ),
+        "Package path (folder or .esplugin)",
+        PATH,
+        default=plugin_source_here,
+    )
     validate_command.add_argument(
         "--spa-dir", type=Path, help="the built single-page app to check with a source directory"
     )
-    add_json_option(validate_command)
+    add_output_options(validate_command)
 
     pack_command = commands.add_parser("pack", help="build a deterministic .esplugin package")
-    pack_command.add_argument("source", type=Path, help="plugin source directory")
+    describe_as(
+        pack_command,
+        network=True,  # --download-wheels runs pip download.
+        data=(
+            "path",
+            "id",
+            "version",
+            "files",
+            "size",
+            "sha256",
+            "signed",
+            "key_id",
+            "spa_lock",
+            "notice",
+            "warnings",
+        ),
+    )
+    prompted(
+        pack_command.add_argument("source", type=Path, help="plugin source directory"),
+        "Plugin source folder",
+        DIRECTORY,
+        default=plugin_source_here,
+    )
     pack_command.add_argument("--spa-dir", type=Path, help="the built single-page app")
     pack_command.add_argument(
         "--spa-lock",
@@ -126,7 +180,12 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     pack_command.add_argument(
         "--key", type=Path, help="unencrypted minisign secret key to sign with"
     )
-    pack_command.add_argument("--out", type=Path, required=True, help="package file to write")
+    prompted(
+        pack_command.add_argument("--out", type=Path, required=True, help="package file to write"),
+        "Package file to write",
+        NEW_PATH,
+        default=package_file_for("source"),
+    )
     pack_command.add_argument(
         "--download-wheels",
         action="store_true",
@@ -152,25 +211,62 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         metavar="WHEEL",
         help="a wheel no index has (such as a local epicstaff-plugin build) to add and pin; repeat for more",
     )
-    add_json_option(pack_command)
+    add_output_options(pack_command)
 
     keygen_command = commands.add_parser("keygen", help="create a signing key pair")
-    keygen_command.add_argument(
-        "--out", type=Path, required=True, help="path prefix; writes <prefix>.key and <prefix>.pub"
+    describe_as(
+        keygen_command,
+        data=(
+            "key_id",
+            "fingerprint",
+            "public_key",
+            "secret_key_path",
+            "public_key_path",
+            "trusted_keys_entry",
+        ),
     )
-    add_json_option(keygen_command)
+    prompted(
+        keygen_command.add_argument(
+            "--out",
+            type=Path,
+            required=True,
+            help="path prefix; writes <prefix>.key and <prefix>.pub",
+        ),
+        "Key file prefix (writes <prefix>.key and <prefix>.pub)",
+        NEW_PATH,
+    )
+    add_output_options(keygen_command)
 
     sign_command = commands.add_parser("sign", help="add or replace a package's signature")
-    sign_command.add_argument("package", type=Path, help=".esplugin file")
-    sign_command.add_argument(
-        "--key", type=Path, required=True, help="unencrypted minisign secret key"
+    describe_as(sign_command, data=("path", "id", "version", "key_id", "fingerprint"))
+    prompted(
+        sign_command.add_argument("package", type=Path, help=".esplugin file"),
+        "Package file (.esplugin)",
+        FILE,
+        default=only_package_here,
     )
-    add_json_option(sign_command)
+    prompted(
+        sign_command.add_argument(
+            "--key", type=Path, required=True, help="unencrypted minisign secret key"
+        ),
+        "Secret key file",
+        FILE,
+    )
+    add_output_options(sign_command)
 
     verify_command = commands.add_parser(
         "verify", help="say whether a package installs as trusted or untrusted"
     )
-    verify_command.add_argument("package", type=Path, help=".esplugin file")
+    describe_as(
+        verify_command,
+        data=("path", "id", "version", "trust", "signature", "key_id", "key_name"),
+    )
+    prompted(
+        verify_command.add_argument("package", type=Path, help=".esplugin file"),
+        "Package file (.esplugin)",
+        FILE,
+        default=only_package_here,
+    )
     verify_command.add_argument(
         "--trusted-key",
         action="append",
@@ -178,11 +274,16 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         metavar="NAME:PUBLIC_KEY",
         help="a key to trust, as in PLUGINS_TRUSTED_SIGNING_KEYS; repeat for more",
     )
-    add_json_option(verify_command)
+    add_output_options(verify_command)
 
     schema_command = commands.add_parser("schema", help="write the manifest JSON Schema")
-    schema_command.add_argument("--out", type=Path, required=True, help="file to write")
-    add_json_option(schema_command)
+    describe_as(schema_command, data=("path", "schema"))
+    prompted(
+        schema_command.add_argument("--out", type=Path, required=True, help="file to write"),
+        "Schema file to write",
+        NEW_PATH,
+    )
+    add_output_options(schema_command)
 
     _add_market_commands(commands)
 
@@ -190,13 +291,37 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         "dev",
         help="serve a plugin's backend from its source, for EpicStaff's plugin development mode",
     )
-    dev_command.add_argument("source", type=Path, help="plugin source directory")
-    dev_command.add_argument(
-        "--runtime-file",
-        type=Path,
-        required=True,
-        metavar="FILE",
-        help="the development runtime file downloaded from EpicStaff; keep it outside the source",
+    describe_as(
+        dev_command,
+        data=(
+            "id",
+            "name",
+            "version",
+            "installed_version",
+            "backend_url",
+            "plugin_url",
+            "reload",
+            "database",
+            "warnings",
+        ),
+    )
+    prompted(
+        dev_command.add_argument("source", type=Path, help="plugin source directory"),
+        "Plugin source folder",
+        DIRECTORY,
+        default=plugin_source_here,
+    )
+    prompted(
+        dev_command.add_argument(
+            "--runtime-file",
+            type=Path,
+            required=True,
+            metavar="FILE",
+            help="the development runtime file downloaded from EpicStaff; keep it outside the "
+            "source",
+        ),
+        "Runtime file (downloaded from EpicStaff)",
+        FILE,
     )
     dev_command.add_argument(
         "--port",
@@ -228,7 +353,34 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         action="store_true",
         help="apply database/migrations/ to the --database-url database before starting",
     )
-    add_json_option(dev_command)
+    add_output_options(dev_command)
+
+    describe_command = commands.add_parser(
+        "describe",
+        help="describe every command, its arguments, exit codes, error codes and events, for "
+        "an agent (--json), or print the guide for agents (--guide)",
+    )
+    describe_as(
+        describe_command,
+        data=(
+            "program",
+            "version",
+            "format",
+            "output",
+            "prompts",
+            "exit_codes",
+            "error_codes",
+            "market_error_codes",
+            "warning_codes",
+            "events",
+            "commands",
+            "with --guide: guide",
+        ),
+    )
+    describe_command.add_argument(
+        "--guide", action="store_true", help="print the guide for agents that drive this tool"
+    )
+    add_output_options(describe_command)
     return parser
 
 
@@ -247,11 +399,24 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     init_command = market_commands.add_parser(
         "init", help="create a market folder signed with your key"
     )
-    init_command.add_argument("directory", type=Path, help="the market folder (made if missing)")
+    describe_as(init_command, data=("directory", "name", "access", "key"))
+    prompted(
+        init_command.add_argument(
+            "directory", type=Path, help="the market folder (made if missing)"
+        ),
+        "Market folder (made if missing)",
+        NEW_PATH,
+    )
     init_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
     )
-    init_command.add_argument("--name", required=True, help="the market's name, shown in EpicStaff")
+    prompted(
+        init_command.add_argument(
+            "--name", required=True, help="the market's name, shown in EpicStaff"
+        ),
+        "Market name (shown in EpicStaff)",
+        TEXT,
+    )
     init_command.add_argument("--description", help="one paragraph about the market")
     init_command.add_argument("--homepage", help="https:// address of the market's web page")
     init_command.add_argument("--contact", help="an e-mail address or URL to reach the market")
@@ -261,13 +426,32 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         default="public",
         help="token: the market's host asks for a read token (default: public)",
     )
-    add_json_option(init_command)
+    add_output_options(init_command)
 
     add_command = market_commands.add_parser(
         "add", help="publish a package in the market, re-signed with the market's key"
     )
-    add_command.add_argument("directory", type=Path, help="the market folder")
-    add_command.add_argument("package", type=Path, help=".esplugin file to publish")
+    describe_as(
+        add_command,
+        data=(
+            "directory",
+            "id",
+            "version",
+            "channel",
+            "package_path",
+            "sha256",
+            "size",
+            "index_sequence",
+            "key",
+        ),
+    )
+    _market_folder(add_command)
+    prompted(
+        add_command.add_argument("package", type=Path, help=".esplugin file to publish"),
+        "Package file (.esplugin)",
+        FILE,
+        default=only_package_here,
+    )
     add_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
     )
@@ -318,7 +502,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
-    add_json_option(add_command)
+    add_output_options(add_command)
 
     _add_listing_command(market_commands)
     _add_revoke_command(market_commands)
@@ -328,28 +512,44 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     check_command = market_commands.add_parser(
         "check", help="check a market folder as EpicStaff would, packages and images included"
     )
-    check_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(
+        check_command,
+        data=(
+            "directory",
+            "name",
+            "index_sequence",
+            "plugins",
+            "versions",
+            "revocations_sequence",
+            "key",
+            "rotating",
+            "notes",
+        ),
+    )
+    _market_folder(check_command)
     check_command.add_argument(
         "--public-key",
         metavar="PUBLIC_KEY",
         help="the market key (RW...) EpicStaff pinned; without it, the key market.json lists",
     )
-    add_json_option(check_command)
+    add_output_options(check_command)
 
     schema_command = market_commands.add_parser(
         "schema", help="write the JSON Schemas of the market files"
     )
+    describe_as(schema_command, data=("directory", "schemas"))
     schema_command.add_argument(
         "--out-dir", type=Path, required=True, help="directory to write the three schemas to"
     )
-    add_json_option(schema_command)
+    add_output_options(schema_command)
 
 
 def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) -> None:
     set_access_command = market_commands.add_parser(
         "set-access", help="say in market.json whether the market's host asks for a read token"
     )
-    set_access_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(set_access_command, data=("directory", "name", "access", "key"))
+    _market_folder(set_access_command)
     set_access_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
     )
@@ -359,32 +559,41 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         required=True,
         help="token: the market's host asks for a read token; public: it does not",
     )
-    add_json_option(set_access_command)
+    add_output_options(set_access_command)
 
     rotate_command = market_commands.add_parser(
         "rotate-key",
         help="announce a new signing key, endorsed by the current one, before switching to it",
     )
-    rotate_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(rotate_command, data=("directory", "retiring", "new", "next_command"))
+    _market_folder(rotate_command)
     rotate_command.add_argument(
         "--key",
         type=Path,
         required=True,
         help="unencrypted minisign secret key the market signs with now",
     )
-    rotate_command.add_argument(
-        "--new-public-key",
-        required=True,
-        metavar="PUBLIC_KEY",
-        help="the new key's public key (RW...), as its .pub file's last line",
+    prompted(
+        rotate_command.add_argument(
+            "--new-public-key",
+            required=True,
+            metavar="PUBLIC_KEY",
+            help="the new key's public key (RW...), as its .pub file's last line",
+        ),
+        "New public key (RW..., the .pub file's last line)",
+        TEXT,
     )
-    add_json_option(rotate_command)
+    add_output_options(rotate_command)
 
     finish_command = market_commands.add_parser(
         "finish-rotation",
         help="switch to the announced key: re-sign packages and files with it, drop the old key",
     )
-    finish_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(
+        finish_command,
+        data=("directory", "key", "retired", "resigned_packages", "index_sequence"),
+    )
+    _market_folder(finish_command)
     finish_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the new key"
     )
@@ -395,7 +604,7 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
-    add_json_option(finish_command)
+    add_output_options(finish_command)
 
 
 def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
@@ -403,7 +612,8 @@ def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
         "listing",
         help="set what the store shows about a listed plugin: description, links and images",
     )
-    listing_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(listing_command, data=("directory", "id", "index_sequence", "copied_images", "key"))
+    _market_folder(listing_command)
     listing_command.add_argument("plugin", help="the id of the listed plugin")
     listing_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
@@ -465,7 +675,7 @@ def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
-    add_json_option(listing_command)
+    add_output_options(listing_command)
 
 
 def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
@@ -474,7 +684,20 @@ def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
         help="pull back versions of a plugin: EpicStaff refuses to install them and warns where "
         "they are installed",
     )
-    revoke_command.add_argument("directory", type=Path, help="the market folder")
+    describe_as(
+        revoke_command,
+        data=(
+            "directory",
+            "id",
+            "versions",
+            "all_versions",
+            "revocations_sequence",
+            "index_sequence",
+            "notes",
+            "key",
+        ),
+    )
+    _market_folder(revoke_command)
     revoke_command.add_argument("plugin", help="the id of the plugin")
     revoke_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
@@ -490,10 +713,14 @@ def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
     versions.add_argument(
         "--all-versions", action="store_true", help="revoke every version of the plugin"
     )
-    revoke_command.add_argument(
-        "--reason",
-        required=True,
-        help="why, in plain text of at most 200 characters, shown to every Superadmin affected",
+    prompted(
+        revoke_command.add_argument(
+            "--reason",
+            required=True,
+            help="why, in plain text of at most 200 characters, shown to every Superadmin affected",
+        ),
+        "Reason (at most 200 characters, shown to every Superadmin affected)",
+        TEXT,
     )
     revoke_command.add_argument(
         "--replacement",
@@ -507,7 +734,15 @@ def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
-    add_json_option(revoke_command)
+    add_output_options(revoke_command)
+
+
+def _market_folder(command: argparse.ArgumentParser) -> None:
+    prompted(
+        command.add_argument("directory", type=Path, help="the market folder"),
+        "Market folder",
+        DIRECTORY,
+    )
 
 
 def _revocation_request(arguments: argparse.Namespace) -> RevocationRequest:
@@ -634,6 +869,8 @@ def _handler(arguments: argparse.Namespace) -> Handler:
             return lambda output: schema(arguments.out, output)
         case "market":
             return _market_handler(arguments)
+        case "describe":
+            return lambda output: describe(build_parser(), arguments.guide, output)
         case "dev":
             return lambda output: develop(
                 arguments.source,
@@ -656,7 +893,17 @@ def main(argv: list[str] | None = None) -> int:
     """
     command_line = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser(json_errors=json_output_requested(_json_option_given(command_line)))
+    asking = prompting_allowed_for(command_line)
+    if asking:
+        relax_required(parser, command_line)
     arguments = parser.parse_args(command_line)
+    if asking:
+        try:
+            fill_missing(parser, arguments, Prompter())
+        except KeyboardInterrupt:
+            return Output(json_mode=False).failure(
+                CommandError("stopped", code=INTERRUPTED.name, exit_code=INTERRUPTED.exit_code)
+            )
     # What a person runs to repeat this command (a market service command that needs one).
     arguments.command_line = command_line
     if arguments.command == "market" and market_service.handles(arguments):

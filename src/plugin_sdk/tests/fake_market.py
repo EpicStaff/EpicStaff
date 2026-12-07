@@ -17,9 +17,9 @@ from types import SimpleNamespace
 
 import httpx
 
+from epicstaff_plugin.cli import prompts as prompts_module
 from epicstaff_plugin.cli.market_service import call as call_module
 from epicstaff_plugin.cli.market_service import client as client_module
-from epicstaff_plugin.cli.market_service import confirm as confirm_module
 from epicstaff_plugin.cli.market_service import uploads as uploads_module
 
 ORIGIN = "https://market.example.com"
@@ -90,7 +90,7 @@ class FakeTerminal:
         self.prompts = []
         self.present = True
 
-    def read(self, prompt, *, echo):
+    def read(self, prompt, *, echo, paths=False):
         if not self.present or not self.answers:
             return None
         self.prompts.append(prompt)
@@ -114,11 +114,16 @@ class FakeClock:
 
 
 def install(monkeypatch):
-    """Put a fake market, a fake terminal and a fake clock in place; returns the three."""
+    """Put a fake market, a fake terminal and a fake clock in place; returns the three.
+
+    The fake terminal is a person at an interactive terminal, so a command may ask them (no `CI`,
+    standard input a terminal); `terminal.present = False` takes the terminal away."""
     market, terminal, clock = FakeMarket(), FakeTerminal(), FakeClock()
     monkeypatch.setattr(client_module, "_create_transport", lambda: httpx.MockTransport(market.handle))
-    monkeypatch.setattr(confirm_module, "_read_posix_terminal", terminal.read)
-    monkeypatch.setattr(confirm_module, "_open_terminal", terminal.open)
+    monkeypatch.setattr(prompts_module, "read_answer", terminal.read)
+    monkeypatch.setattr(prompts_module, "open_terminal", terminal.open)
+    monkeypatch.setattr(prompts_module, "stdin_is_terminal", lambda: True)
+    monkeypatch.delenv("CI", raising=False)
     # Looked up at each call, so a test may replace `clock.sleep`.
     fake_time = SimpleNamespace(sleep=lambda seconds: clock.sleep(seconds), monotonic=lambda: clock.monotonic())
     monkeypatch.setattr(call_module, "time", fake_time)

@@ -11,6 +11,7 @@ import jsonschema
 import pytest
 
 from conftest import ICON_SVG, REPO_ROOT
+from package_helpers import problem_text
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.market_signing import index_trusted_comment, revocations_trusted_comment, sign_market_file
 from epicstaff_plugin.package_layout import read_package_file
@@ -205,7 +206,7 @@ def test_a_refused_add_writes_nothing(market, package, market_key, options, mess
     if message:
         assert message in captured.err
     else:
-        assert captured.out.startswith("index.plugins[0].summary: ")
+        assert "\nindex.plugins[0].summary: " in captured.out
 
 
 def test_an_invalid_package_writes_nothing(market, market_key, tmp_path, capsys):
@@ -216,7 +217,7 @@ def test_an_invalid_package_writes_nothing(market, market_key, tmp_path, capsys)
     assert _add(market, broken, market_key[0]) == 1
 
     assert _snapshot(market) == before
-    assert capsys.readouterr().out == "package: is not a zip archive\n"
+    assert capsys.readouterr().out.endswith("\npackage: is not a zip archive\n")
 
 
 def test_a_key_that_is_not_the_market_s_writes_nothing(market, package, tmp_path, capsys):
@@ -264,7 +265,7 @@ def test_add_labels_the_source_with_its_visibility_and_check_passes(market, pack
     }
     capsys.readouterr()
     assert main(["market", "check", str(market)]) == 0
-    assert capsys.readouterr().out.startswith("valid: ")
+    assert capsys.readouterr().out.startswith("✓ valid: ")
 
 
 def test_a_source_visibility_other_than_public_or_private_is_refused_by_the_parser(market, package, market_key, capsys):
@@ -307,7 +308,7 @@ def test_check_passes_on_a_published_market_and_names_its_key(market, package, m
     assert main(["market", "check", str(market)]) == 0
 
     assert capsys.readouterr().out.splitlines() == [
-        "valid: market 'Acme market', index sequence 2 (1 plugins, 1 versions), revocations sequence 1",
+        "✓ valid: market 'Acme market', index sequence 2 (1 plugins, 1 versions), revocations sequence 1",
         f"key id: {market_key[1].display_id}",
         f"fingerprint: {market_key[1].fingerprint}",
     ]
@@ -332,11 +333,10 @@ def test_check_fails_after_one_byte_of_a_file_is_flipped(market, package, market
     path.write_bytes(bytes(data))
     capsys.readouterr()
 
-    assert main(["market", "check", str(market)]) == 1
+    assert main(["market", "check", str(market), "--json"]) == 1
 
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "invalid"
-    assert any(line.startswith(f"{loc}: ") for line in lines[1:])
+    lines = problem_text(capsys).splitlines()
+    assert any(line.startswith(f"{loc}: ") for line in lines)
 
 
 def test_check_fails_when_a_listed_package_is_missing(market, package, market_key, capsys):
@@ -404,11 +404,10 @@ def test_check_reports_a_file_of_another_market_protocol(market, market_key, kin
     (market / f"{kind}.json.minisig").write_text(sign(raw, secret_key, trusted_comment=comment, untrusted_comment="newer sdk"))
     capsys.readouterr()
 
-    assert main(["market", "check", str(market)]) == 1
+    assert main(["market", "check", str(market), "--json"]) == 1
 
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "invalid"
-    assert f"{kind}.protocol: is 2; this reader supports protocol 1 only" in lines[1:]
+    lines = problem_text(capsys).splitlines()
+    assert f"{kind}.protocol: is 2; this reader supports protocol 1 only" in lines
 
 
 def _list_a_plugin_for_a_newer_epicstaff(market, market_key):
@@ -433,11 +432,10 @@ def test_check_fails_on_an_index_entry_epicstaff_would_skip(market, package, mar
     _list_a_plugin_for_a_newer_epicstaff(market, market_key)
     capsys.readouterr()
 
-    assert main(["market", "check", str(market)]) == 1
+    assert main(["market", "check", str(market), "--json"]) == 1
 
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "invalid"
-    assert [line.split(": ")[0] for line in lines[1:]] == ["index.plugins[1].versions[0].platform.hook_api"]
+    lines = problem_text(capsys).splitlines()
+    assert [line.split(": ")[0] for line in lines] == ["index.plugins[1].versions[0].platform.hook_api"]
 
 
 def test_add_refuses_an_index_with_an_entry_epicstaff_would_skip_and_writes_nothing(
@@ -489,7 +487,7 @@ def test_add_refuses_a_manifest_with_more_access_declarations_than_a_market_list
         assert exit_code == 0
     else:
         assert exit_code == 1
-        assert "manifest.access: declares 101 resource types; a market lists at most 100" in capsys.readouterr().out
+        assert "manifest.json\n  access: declares 101 resource types; a market lists at most 100" in capsys.readouterr().out
         assert _snapshot(market) == before
 
 
@@ -551,10 +549,9 @@ def test_check_refuses_revocations_older_than_the_index_names(market, package, m
     _revocations_copied_back_under_a_newer_index(market, package, market_key)
     capsys.readouterr()
 
-    assert main(["market", "check", str(market)]) == 1
+    assert main(["market", "check", str(market), "--json"]) == 1
 
-    assert capsys.readouterr().out.splitlines() == [
-        "invalid",
+    assert problem_text(capsys).splitlines() == [
         "index.revocations_sequence: index.json names revocations sequence 2, but revocations.json is sequence 1: "
         "EpicStaff refuses this revocations.json as rolled back. Copy in the revocations.json the index names",
     ]
@@ -564,10 +561,9 @@ def test_check_reports_an_index_signed_before_the_current_revocations(market, ma
     _publish_revocations(market, market_key, 2)
     capsys.readouterr()
 
-    assert main(["market", "check", str(market)]) == 1
+    assert main(["market", "check", str(market), "--json"]) == 1
 
-    assert capsys.readouterr().out.splitlines() == [
-        "invalid",
+    assert problem_text(capsys).splitlines() == [
         "index.revocations_sequence: is 1, but revocations.json is sequence 2: the index was signed before the "
         "current revocations. Publish an index that names the current revocations.json",
     ]
@@ -772,7 +768,7 @@ def test_a_listing_the_index_refuses_writes_nothing_not_even_its_images(listed, 
     exit_code = _listing(listed, market_key[0], *[option.format(images=images["icon.svg"].parent) for option in options])
 
     assert exit_code == 1
-    assert capsys.readouterr().out.startswith(f"{loc}: ")
+    assert f"\n{loc}: " in capsys.readouterr().out
     assert _snapshot(listed) == before
 
 
@@ -841,9 +837,9 @@ def test_check_reports_an_image_that_does_not_match_the_index(listed, market_key
     damage(listed / path)
     capsys.readouterr()
 
-    assert main(["market", "check", str(listed)]) == 1
+    assert main(["market", "check", str(listed), "--json"]) == 1
 
-    assert capsys.readouterr().out.splitlines() == ["invalid", f"{path}: {problem}"]
+    assert problem_text(capsys).splitlines() == [f"{path}: {problem}"]
 
 
 @pytest.mark.parametrize(
@@ -872,9 +868,9 @@ def test_check_reports_an_image_that_breaks_a_format_rule_even_when_the_index_li
     (listed / "index.json.minisig").write_text(sign_market_file("index", raw, secret_key))
     capsys.readouterr()
 
-    assert main(["market", "check", str(listed)]) == 1
+    assert main(["market", "check", str(listed), "--json"]) == 1
 
-    assert capsys.readouterr().out.splitlines() == ["invalid", f"{path}: {problem}"]
+    assert problem_text(capsys).splitlines() == [f"{path}: {problem}"]
 
 
 def test_check_refuses_an_image_reference_epicstaff_would_drop(listed, market_key, capsys):
@@ -890,11 +886,10 @@ def test_check_refuses_an_image_reference_epicstaff_would_drop(listed, market_ke
     (listed / "index.json.minisig").write_text(signature)
     capsys.readouterr()
 
-    assert main(["market", "check", str(listed)]) == 1
+    assert main(["market", "check", str(listed), "--json"]) == 1
 
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "invalid"
-    assert [line.split(": ")[0] for line in lines[1:]] == ["index.plugins[0].screenshots[0]"]
+    lines = problem_text(capsys).splitlines()
+    assert [line.split(": ")[0] for line in lines] == ["index.plugins[0].screenshots[0]"]
 
 
 DECLARED_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
@@ -940,7 +935,7 @@ def test_add_states_who_built_the_package_and_check_and_the_schema_accept_it(
     jsonschema.Draft202012Validator(schema).validate(_index(market))
     capsys.readouterr()
     assert main(["market", "check", str(market)]) == 0
-    assert capsys.readouterr().out.startswith("valid: ")
+    assert capsys.readouterr().out.startswith("✓ valid: ")
 
 
 @pytest.mark.parametrize(
@@ -1007,7 +1002,7 @@ def test_a_declared_source_the_index_refuses_is_reported_and_writes_nothing(mark
 
     assert _add(market, package, market_key[0], *options) == 1
 
-    assert capsys.readouterr().out.startswith("index.plugins[0].versions[0].build.declared_source.repository: ")
+    assert "\nindex.plugins[0].versions[0].build.declared_source.repository: " in capsys.readouterr().out
     assert _snapshot(market) == before
 
 

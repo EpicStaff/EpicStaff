@@ -21,7 +21,7 @@ import subprocess
 import sys
 import zipfile
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from email.message import Message
 from email.parser import BytesHeaderParser
@@ -195,8 +195,11 @@ def with_backend_wheels(
     download: bool,
     platforms: Sequence[str],
     local_wheels: Sequence[LocalWheel],
+    emit: Callable[..., None] = lambda event, **fields: None,
 ) -> PackageSource:
     """Return `source` with the backend's wheels added and the local ones pinned in its lock.
+
+    `emit` reports each platform's download as a `phase_started` and `phase_finished` event.
 
     Downloads go to `work_directory`, as does the packaged lock: the source's lock with a
     `<name>==<version> --hash=sha256:<hex>` line appended for each local wheel. The source
@@ -237,7 +240,9 @@ def with_backend_wheels(
     wheels: dict[str, Path] = {}
     if download:
         skipped = {wheel.name for wheel in local_wheels}
-        wheels.update(_download(lock, python, platforms, work_directory / "downloads", skipped))
+        wheels.update(
+            _download(lock, python, platforms, work_directory / "downloads", skipped, emit)
+        )
     wheels.update({wheel.path.name: wheel.path for wheel in local_wheels})
 
     files = [file for file in source.files if file.path != BACKEND_REQUIREMENTS]
@@ -439,6 +444,7 @@ def _download(
     platforms: Iterable[str],
     directory: Path,
     skipped: set[str],
+    emit: Callable[..., None],
 ) -> dict[str, Path]:
     if importlib.util.find_spec("pip") is None:
         raise UsageError("--download-wheels runs pip, which is not installed for this Python")
@@ -454,6 +460,7 @@ def _download(
         ]
         if not lines:
             continue
+        emit("phase_started", phase="download_wheels", platform=platform, requirements=len(lines))
         platform_directory = directory / platform
         platform_directory.mkdir(parents=True)
         requirements_file = directory / f"{platform}.txt"
@@ -466,13 +473,15 @@ def _download(
             raise PackageProblemsError(
                 [Problem(_LOCK_LOC, f"pip could not download every wheel for {platform}")]
             )
-        for wheel in sorted(platform_directory.glob("*.whl")):
+        downloaded = sorted(platform_directory.glob("*.whl"))
+        for wheel in downloaded:
             digest = _file_sha256(wheel)
             if digests.setdefault(wheel.name, digest) != digest:
                 raise PackageProblemsError(
                     [Problem(_LOCK_LOC, f"pip downloaded two different files named {wheel.name}")]
                 )
             wheels.setdefault(wheel.name, wheel)
+        emit("phase_finished", phase="download_wheels", platform=platform, wheels=len(downloaded))
     return wheels
 
 

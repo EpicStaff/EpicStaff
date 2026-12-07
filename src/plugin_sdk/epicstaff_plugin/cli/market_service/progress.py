@@ -6,7 +6,9 @@ package streams up, then, with `--wait`, one timeline line of the build's steps.
     ✓ Uploaded ─── ✓ Verifying ─── ⠹ Checking 2m 10s ─── ○ Ready
 
 It is shown only on standard error when that is a terminal, without `--json` or `--no-input`,
-and `TERM` is not `dumb`; otherwise the command prints its plain lines, exactly as before.
+and `TERM` is not `dumb`; otherwise the command prints its plain lines. With `--json` the same
+sources (the bytes read for the request, each state the market answers with) become events
+instead: `upload_progress` (`UploadEvents`) and `build_state` (`status_display`).
 `NO_COLOR` turns the colours off, and a terminal that is not UTF-8 gets ASCII symbols. The line
 is redrawn in place from a background thread, about ten times a second, with the cursor hidden;
 the cursor is shown again however the display ends.
@@ -21,6 +23,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import BinaryIO, Protocol, Self, TextIO
+
+from epicstaff_plugin.cli.events import UPLOAD_PROGRESS_SECONDS
 
 FRAME_SECONDS = 0.1
 HIDE_CURSOR = "\x1b[?25l"
@@ -425,6 +429,52 @@ class UploadProgress:
         )
 
 
+class UploadEvents:
+    """The upload's progress as `upload_progress` events: the first read, then at most every
+    `UPLOAD_PROGRESS_SECONDS`, and the last byte."""
+
+    def __init__(
+        self,
+        emit: Callable[..., None],
+        total: int,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._emit = emit
+        self._total = total
+        self._clock = clock
+        self._last: float | None = None
+        self._sent = -1
+
+    def reader(self, file: BinaryIO) -> CountingReader:
+        return CountingReader(file, self._read_up_to)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        pass
+
+    def _read_up_to(self, position: int) -> None:
+        sent = min(position, self._total)
+        now = self._clock()
+        if sent == self._sent:
+            return
+        if (
+            sent < self._total
+            and self._last is not None
+            and now - self._last < UPLOAD_PROGRESS_SECONDS
+        ):
+            return
+        self._last = now
+        self._sent = sent
+        self._emit("upload_progress", sent=sent, total=self._total)
+
+
 class StatusDisplay(Protocol):
     def changed(self, state: str, failure_code: str | None = None) -> None: ...
 
@@ -434,12 +484,19 @@ class StatusDisplay(Protocol):
         """The wait ended before the build's step did."""
 
 
-class _PlainStatus:
-    def __init__(self, note: Callable[[str], None]):
+class _EventStatus:
+    """Each change as a `build_state` event: a `state: <state>` line for a person, a JSON line
+    with `--json`."""
+
+    def __init__(self, release_id: str, emit: Callable[..., None], note: Callable[[str], None]):
+        self._release_id = release_id
+        self._emit = emit
         self._note = note
 
     def changed(self, state: str, failure_code: str | None = None) -> None:
-        self._note(f"state: {state}")
+        self._emit(
+            "build_state", release_id=self._release_id, state=state, failure_code=failure_code
+        )
 
     def note(self, message: str) -> None:
         self._note(message)
@@ -485,11 +542,16 @@ def status_display(
     state: str,
     note: Callable[[str], None],
     clock: Callable[[], float] = time.monotonic,
+    *,
+    release_id: str = "",
+    emit: Callable[..., None] | None = None,
 ) -> Iterator[StatusDisplay]:
-    """How `--wait` shows the build's state: the live timeline, or a `state: <state>` note at
-    each change when `terminal` is None."""
+    """How `--wait` shows the build's state: the live timeline, or a `build_state` event at each
+    change when `terminal` is None (`state: <state>` for a person)."""
     if terminal is None:
-        yield _PlainStatus(note)
+        if emit is None:
+            raise AssertionError("a display without a terminal reports through events")
+        yield _EventStatus(release_id, emit, note)
         return
     live = _LiveStatus(terminal, state, clock)
     with live.line:

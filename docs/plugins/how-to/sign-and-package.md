@@ -27,7 +27,7 @@ directly. The examples below use the short form. Use the EpicStaff version your 
 [Get the tools](../README.md#get-the-tools) has the details.
 
 Every command exits with `0` when it succeeds, `1` when the package or source breaks a rule
-(the problems are printed as `loc: message` lines), and `2` when it was called wrongly. The
+(the problems are printed grouped by file), and `2` when it was called wrongly. The
 [command-line reference](../reference/cli.md) lists every option and output.
 
 ## Lay out the source
@@ -60,16 +60,21 @@ epicstaff-plugin validate weather --spa-dir weather/spa/dist
 ```
 
 ```
-valid: weather 0.7.0 (source)
+✓ weather 0.7.0 is valid (source)
+Next: epicstaff-plugin pack weather --spa-dir weather/spa/dist --out weather-0.7.0.esplugin --key <secret key>
 ```
 
 Without `--spa-dir` the app is not checked. For a backend, `validate` checks the lock too, and
 notes when it does not pin `epicstaff-plugin` yet (`pack --local-wheel` adds it). A problem looks
-like this:
+like this, grouped by file (with `--json`, each problem's `loc` is `manifest.id`,
+`package.spa/passwd`):
 
 ```
-manifest.id: 'admin' is reserved
-package.spa/passwd: is a symbolic link
+✗ weather 0.7.0 — 2 problems
+manifest.json
+  id: 'admin' is reserved
+spa/passwd
+  is a symbolic link
 ```
 
 Rules about EpicStaff's own permission catalog (which `access` resource types and actions exist)
@@ -85,10 +90,12 @@ epicstaff-plugin keygen --out ~/keys/acme-plugins
 ```
 
 ```
-key id: 41B1052724E3F245
-secret key: /home/you/keys/acme-plugins.key (unencrypted; keep it private)
-public key: /home/you/keys/acme-plugins.pub
-PLUGINS_TRUSTED_SIGNING_KEYS entry: acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+✓ created a signing key pair
+  key id       41B1052724E3F245
+  fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+  secret key   /home/you/keys/acme-plugins.key (unencrypted; keep it private)
+  public key   /home/you/keys/acme-plugins.pub
+  trust entry  acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
 The secret key is written readable by you only, and `keygen` never overwrites a key. The files
@@ -96,7 +103,7 @@ are minisign keys, so `minisign -G` works as well. `epicstaff-plugin` reads only
 secret keys; to keep yours password-protected, create it with `minisign -G` and sign with
 `minisign` (step 4).
 
-Give the last line to the operators of every deployment that should trust your plugins; they add
+Give the `trust entry` line to the operators of every deployment that should trust your plugins; they add
 it to `PLUGINS_TRUSTED_SIGNING_KEYS` (see [Enable the plugin platform](../operator/enable-plugins.md)).
 The name before the colon is only a label; they may choose their own.
 
@@ -271,13 +278,13 @@ epicstaff-plugin verify weather-0.7.0.esplugin \
 ```
 
 ```
-trusted
-key id: 41B1052724E3F245
-key name: acme-plugins
+✓ trusted
+  key id    41B1052724E3F245
+  key name  acme-plugins
 ```
 
-Without `--trusted-key` (or with keys that do not include yours) it prints `untrusted` and your
-key id: the package installs, with an Untrusted warning. `invalid` means the signature does not
+Without `--trusted-key` (or with keys that do not include yours) it prints `! untrusted` and your
+key id: the package installs, with an Untrusted warning. `✗ invalid` means the signature does not
 belong to this package; EpicStaff refuses such an upload.
 
 ## 6. Hand it over

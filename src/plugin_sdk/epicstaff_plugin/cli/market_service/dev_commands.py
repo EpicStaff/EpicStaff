@@ -11,9 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+from epicstaff_plugin.cli.command_info import ALWAYS, describe_as
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.market_key_proof import market_key_proof
-from epicstaff_plugin.cli.market_service import listing_commands, release_views, uploads
+from epicstaff_plugin.cli.market_service import columns, listing_commands, release_views, uploads
 from epicstaff_plugin.cli.market_service.call import (
     DEFAULT_WAIT_MINUTES,
     Call,
@@ -33,10 +34,11 @@ from epicstaff_plugin.cli.market_service.profiles import (
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.output import (
     UsageError,
-    add_json_option,
+    add_output_options,
     json_output_requested,
     run_command,
 )
+from epicstaff_plugin.cli.prompts import FILE, TEXT, only_package_here, prompted
 from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
 
 DEVELOPER_SCOPES = (
@@ -85,11 +87,36 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     register_id.add_argument("plugin", metavar="ID", help="the manifest's id")
 
     releases = group(dev, "releases", "your releases across plugins", dest="releases_command")
-    releases_list = leaf(releases, "list", "list your releases", releases_list_command, paged=True)
+    releases_list = leaf(
+        releases,
+        "list",
+        "list your releases",
+        releases_list_command,
+        paged=True,
+        columns=columns.RELEASES,
+    )
     releases_list.add_argument("--state", choices=BUILD_STATES, help="only this state")
 
-    upload = leaf(dev, "upload", "upload a package you built and signed as a build", uploads.upload)
-    upload.add_argument("package", type=Path, metavar="PACKAGE", help="the signed .esplugin file")
+    upload = leaf(
+        dev,
+        "upload",
+        "upload a package you built and signed as a build",
+        uploads.upload,
+        data=(
+            "release_id",
+            "state",
+            "status_url",
+            "with --wait: the build's status (state, failure, checks, review, published_at)",
+        ),
+    )
+    prompted(
+        upload.add_argument(
+            "package", type=Path, metavar="PACKAGE", help="the signed .esplugin file"
+        ),
+        "Package file (.esplugin)",
+        FILE,
+        default=only_package_here,
+    )
     upload.add_argument(
         "--repository",
         metavar="URL",
@@ -111,7 +138,14 @@ def register(market_commands: argparse._SubParsersAction) -> None:
 
     builds = group(dev, "builds", "your builds: read, follow, submit", dest="builds_command")
     builds_list = _plugin(
-        leaf(builds, "list", "list a plugin's builds", builds_list_command, paged=True)
+        leaf(
+            builds,
+            "list",
+            "list a plugin's builds",
+            builds_list_command,
+            paged=True,
+            columns=columns.BUILDS,
+        )
     )
     builds_list.add_argument("--state", choices=BUILD_STATES, help="only this state")
     release_views.register(builds, RELEASES, "build")
@@ -134,9 +168,15 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "list your signing keys",
         lambda call: call.list("/developer/keys"),
         paged=True,
+        columns=columns.KEYS,
     )
     key_uploads = leaf(
-        keys, "uploads", "list the uploads a key signed", key_uploads_command, paged=True
+        keys,
+        "uploads",
+        "list the uploads a key signed",
+        key_uploads_command,
+        paged=True,
+        columns=columns.UPLOADS,
     )
     key_uploads.add_argument("key_id", metavar="ID", help="the key's id")
     key_register = leaf(
@@ -145,17 +185,30 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "register a public key: asks the market for a challenge, signs it with your secret key "
         "and confirms with your password and code",
         keys_register,
+        person=ALWAYS,
     )
-    key_register.add_argument(
-        "--key", type=Path, required=True, help="unencrypted minisign secret key to register"
+    prompted(
+        key_register.add_argument(
+            "--key", type=Path, required=True, help="unencrypted minisign secret key to register"
+        ),
+        "Secret key file",
+        FILE,
     )
-    key_register.add_argument(
-        "--purpose",
-        choices=KEY_PURPOSES,
-        required=True,
-        help="production keys sign builds you submit; development keys are refused for uploads",
+    prompted(
+        key_register.add_argument(
+            "--purpose",
+            choices=KEY_PURPOSES,
+            required=True,
+            help="production keys sign builds you submit; development keys are refused for uploads",
+        ),
+        "Purpose",
+        default="production",
     )
-    key_register.add_argument("--label", required=True, help="the key's name in your key list")
+    prompted(
+        key_register.add_argument("--label", required=True, help="the key's name in your key list"),
+        "Label (the key's name in your key list)",
+        TEXT,
+    )
     key_proof = keys.add_parser(
         "proof",
         help="sign a market's key-proof challenge offline, to paste into the console",
@@ -173,7 +226,10 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         metavar="TEXT",
         help="the challenge itself, or - to read it from standard input",
     )
-    add_json_option(key_proof)
+    add_output_options(key_proof)
+    describe_as(
+        key_proof, data=("proof", "origin", "developer", "key_id", "fingerprint", "public_key")
+    )
     key_proof.set_defaults(offline_handler=key_proof_offline)
     key_revoke = leaf(keys, "revoke", "revoke one of your signing keys", key_revoke_command)
     key_revoke.add_argument("key_id", metavar="ID", help="the key's id")
@@ -186,12 +242,14 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         "list your tokens (never their secrets)",
         lambda call: call.list("/developer/tokens"),
         paged=True,
+        columns=columns.DEVELOPER_TOKENS,
     )
     token_create = leaf(
         tokens,
         "create",
         "create a developer API token, confirmed with your password and code; shown once",
         tokens_create,
+        person=ALWAYS,
     )
     add_token_options(token_create, DEVELOPER_SCOPES, MAX_TOKEN_DAYS)
     token_create.add_argument(
@@ -214,8 +272,12 @@ def register(market_commands: argparse._SubParsersAction) -> None:
 def add_token_options(
     parser: argparse.ArgumentParser, scopes: tuple[str, ...], max_days: int
 ) -> None:
-    parser.add_argument(
-        "--label", required=True, help="the token's name, such as the machine it is for"
+    prompted(
+        parser.add_argument(
+            "--label", required=True, help="the token's name, such as the machine it is for"
+        ),
+        "Label (such as the machine the token is for)",
+        TEXT,
     )
     parser.add_argument(
         "--days",
@@ -270,7 +332,12 @@ def builds_list_command(call: Call) -> Any:
 
 def build_action(call: Call) -> Any:
     release = segment(call.arguments.release_id)
-    return call.send("POST", f"{RELEASES}/{release}/{call.arguments.build_action}")
+    answer = call.send("POST", f"{RELEASES}/{release}/{call.arguments.build_action}")
+    if call.arguments.build_action == "submit":
+        call.output.hint(
+            uploads.market_command(call, f"market dev builds status {call.arguments.release_id}")
+        )
+    return answer
 
 
 def key_proof_offline(arguments: argparse.Namespace) -> int:

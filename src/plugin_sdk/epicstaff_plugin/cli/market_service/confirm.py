@@ -9,20 +9,21 @@ same rule on its side; this is not what makes it hold.
 What must not land in an agent's transcript (a new two-factor secret, recovery codes) is written
 to the terminal too, never to standard output.
 
-`--no-input` means never ask: a command that would ask exits 6 at once.
+Nothing is asked where nothing may be (`prompts.prompting_allowed`: `--no-input`, `--json`, `CI`,
+standard input that is not a terminal): a command that would ask exits 6 at once, so an agent never
+waits for a prompt. The questions are read with the same primitives as every other prompt
+(`prompts.read_answer`); Ctrl-C or Ctrl-D at one stops the command (`interrupted`).
 """
 
-import io
-import os
 import shlex
 import sys
 from collections.abc import Sequence
-from typing import Any, TextIO
+from typing import Any
 
+from epicstaff_plugin.cli import prompts
 from epicstaff_plugin.cli.market_service.render import HUMAN_CONFIRMATION_REQUIRED
 from epicstaff_plugin.cli.output import EXIT_HUMAN_REQUIRED, CommandError
 
-MAX_ANSWER_LENGTH = 1024
 _HIDDEN_FLAGS = frozenset({"--json", "--no-input"})
 _TOKEN_FLAGS = frozenset({"--wait"})
 _VALUED_TOKEN_FLAGS = frozenset({"--profile", "--wait-timeout"})
@@ -31,9 +32,14 @@ _VALUED_TOKEN_FLAGS = frozenset({"--profile", "--wait-timeout"})
 class Terminal:
     """The person at this machine's terminal, if there is one and asking is allowed."""
 
-    def __init__(self, *, no_input: bool, argv: Sequence[str] | None = None):
-        self._no_input = no_input
+    def __init__(self, *, allowed: bool, argv: Sequence[str] | None = None):
+        self._allowed = allowed
         self._argv = list(sys.argv[1:] if argv is None else argv)
+
+    @property
+    def allowed(self) -> bool:
+        """Whether a person may be asked at all (`prompts.prompting_allowed`)."""
+        return self._allowed
 
     def command_line(self, *, for_another_credential: bool = False) -> str:
         """The command a person runs to do this themselves: this one, without `--json` and
@@ -66,9 +72,9 @@ class Terminal:
 
     def require(self, why: str) -> None:
         """Exit 6 now, before anything is sent, when nobody can be asked."""
-        if self._no_input:
+        if not self._allowed:
             raise self.needed(why)
-        stream = _open_terminal()
+        stream = prompts.open_terminal()
         if stream is None:
             raise self.needed(why)
         stream.close()
@@ -110,9 +116,9 @@ class Terminal:
 
     def show(self, text: str, *, why: str) -> None:
         """Write text for the person's eyes only: to the terminal, never to standard output."""
-        if self._no_input:
+        if not self._allowed:
             raise self.needed(why)
-        stream = _open_terminal()
+        stream = prompts.open_terminal()
         if stream is None:
             raise self.needed(why)
         with stream:
@@ -120,85 +126,9 @@ class Terminal:
             stream.flush()
 
     def _read(self, prompt: str, *, echo: bool, why: str) -> str:
-        if self._no_input:
+        if not self._allowed:
             raise self.needed(why)
-        if os.name == "nt":
-            answer = _read_windows_console(prompt, echo=echo)
-        else:
-            answer = _read_posix_terminal(prompt, echo=echo)
+        answer = prompts.read_answer(prompt, echo=echo)
         if answer is None:
             raise self.needed(why)
         return answer
-
-
-def _open_terminal() -> TextIO | None:
-    path = "CONOUT$" if os.name == "nt" else "/dev/tty"
-    try:
-        return open(path, "w", encoding="utf-8")  # the caller closes it
-    except OSError:
-        return None
-
-
-def _read_posix_terminal(prompt: str, *, echo: bool) -> str | None:
-    """Read one line from `/dev/tty`, echo off unless `echo`; None when there is no terminal."""
-    import termios
-
-    try:
-        descriptor = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
-    except OSError:
-        return None
-    # A terminal cannot seek, so it is opened unbuffered and wrapped for text, as `getpass` does;
-    # `open(descriptor, "r+")` would need a seekable file.
-    terminal = io.FileIO(descriptor, "r+")
-    with io.TextIOWrapper(
-        terminal, encoding="utf-8", errors="replace", line_buffering=True
-    ) as stream:
-        stream.write(prompt)
-        stream.flush()
-        previous = None
-        if not echo:
-            try:
-                previous = termios.tcgetattr(descriptor)
-                hidden = list(previous)
-                hidden[3] &= ~termios.ECHO
-                termios.tcsetattr(descriptor, termios.TCSAFLUSH, hidden)
-            except termios.error:
-                return None
-        try:
-            line = stream.readline(MAX_ANSWER_LENGTH + 1)
-        except KeyboardInterrupt:
-            stream.write("\n")
-            raise
-        finally:
-            if previous is not None:
-                termios.tcsetattr(descriptor, termios.TCSAFLUSH, previous)
-        if not echo:
-            stream.write("\n")
-            stream.flush()
-    return line.rstrip("\r\n")
-
-
-def _read_windows_console(prompt: str, *, echo: bool) -> str | None:
-    """Read one line from the console's keyboard, echo off unless `echo`."""
-    import msvcrt
-
-    stream = _open_terminal()
-    if stream is None:
-        return None
-    with stream:
-        stream.write(prompt)
-        stream.flush()
-        characters: list[str] = []
-        while len(characters) <= MAX_ANSWER_LENGTH:
-            character = msvcrt.getwche() if echo else msvcrt.getwch()  # type: ignore[attr-defined]
-            if character in "\r\n":
-                break
-            if character == "\x03":
-                raise KeyboardInterrupt
-            if character == "\b":
-                if characters:
-                    characters.pop()
-                continue
-            characters.append(character)
-        stream.write("\n")
-    return "".join(characters)

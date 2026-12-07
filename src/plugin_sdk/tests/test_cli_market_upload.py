@@ -134,7 +134,7 @@ def test_an_invalid_package_is_refused_before_anything_is_sent(fake, tmp_path, c
 
     assert _upload(broken) == 1
 
-    assert capsys.readouterr().out == "invalid\npackage: is not a zip archive\n"
+    assert capsys.readouterr().out == f"✗ {broken} — 1 problem\npackage: is not a zip archive\n"
     assert fake[0].requests == []
 
 
@@ -159,7 +159,7 @@ def test_a_signature_that_does_not_name_the_package_is_refused_before_anything_i
 
     assert _upload(moved) == 1
 
-    assert capsys.readouterr().out.startswith("reason: the signature's trusted comment does not name")
+    assert capsys.readouterr().out.startswith("✗ the signature does not belong to it: the signature's trusted comment does not name")
     assert fake[0].requests == []
 
 
@@ -257,7 +257,7 @@ def test_market_text_is_shown_without_control_characters(fake, package, capsys):
             [_status("checking"), _status("ready")],
             0,
             [5, 10],
-            ["state: ready", f"Ready to submit: epicstaff-plugin market dev builds submit {RELEASE_ID}"],
+            ["state: ready"],
         ),
         (
             [_status("checking"), _status("checking"), _status("in_review", review={"reasons": ["first_release"]})],
@@ -449,7 +449,7 @@ def test_without_a_terminal_the_verdict_only_follows_today_s_lines(fake, package
     lines = output.err.splitlines()
     assert lines[0].startswith(PLAIN_READY[0])
     assert lines[1:] == PLAIN_READY[1:] + VERDICT
-    assert output.out.splitlines()[-1] == f"Ready to submit: epicstaff-plugin market dev builds submit {RELEASE_ID}"
+    assert output.out.splitlines()[-1] == "state: ready"
 
 
 def test_with_json_there_is_no_verdict_and_no_detail_read(fake, package, capsys):
@@ -461,6 +461,33 @@ def test_with_json_there_is_no_verdict_and_no_detail_read(fake, package, capsys)
     assert json.loads(output.out)["data"]["state"] == "ready"
     assert "Ready to submit ·" not in output.err
     assert [request.url.path for request in fake[0].requests] == ["/api/cli/uploads", f"/api/cli{STATUS_PATH}"]
+
+
+def test_with_json_the_upload_and_the_wait_are_events_on_standard_error(fake, package, capsys):
+    fake[0].answer("GET", STATUS_PATH, _status("checking"), _status("checking"), _status("ready"))
+
+    assert _upload(package, "--wait", "--json") == 0
+
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["state"] == "ready"
+    events = [event for event in map(json.loads, output.err.splitlines()) if event["event"] != "note"]
+    names = [event["event"] for event in events]
+    assert names[0] == "upload_started" and events[0]["size"] == package.stat().st_size
+    assert "upload_progress" in names
+    assert names[names.index("uploaded") :] == ["uploaded", "build_state", "build_state", "build_verdict"]
+    assert [event["state"] for event in events if event["event"] == "build_state"] == ["checking", "ready"]
+    assert events[-1] == {"event": "build_verdict", "release_id": RELEASE_ID, "state": "ready"}
+
+
+def test_with_json_a_wait_that_runs_out_is_a_wait_stopped_event(fake, package, capsys):
+    fake[0].answer("GET", STATUS_PATH, *[_status("checking")] * 20)
+
+    assert _upload(package, "--wait", "--wait-timeout", "1", "--json") == 3
+
+    output = capsys.readouterr()
+    assert json.loads(output.out)["error"]["code"] == "outcome_unknown"
+    names = [json.loads(line)["event"] for line in output.err.splitlines()]
+    assert "wait_stopped" in names and "build_verdict" not in names
 
 
 def test_on_a_terminal_the_upload_and_the_wait_are_drawn_live_and_the_package_is_sent_unchanged(fake, package, monkeypatch, capsys):

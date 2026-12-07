@@ -9,7 +9,11 @@ standard output and nothing else:
                             "details" | null}, "exit_code": n}
 
 `status` and `retry_after` are set only by a market service command, from the market's answer.
-The format never changes on its own: a pipe or a file does not switch to JSON.
+The format never changes on its own: a pipe or a file does not switch to JSON. With it, whatever
+this tool writes to standard error is one JSON event per line (`events`).
+
+Without it, a person reads the result on standard output and notes on standard error, styled by
+`human`: marks, colour on a terminal, problems grouped by file, and the next command to run.
 """
 
 import contextlib
@@ -21,6 +25,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from epicstaff_plugin.cli.events import Events
+from epicstaff_plugin.cli.human import Style, next_step, problem_lines, shown, style_for
 from epicstaff_plugin.problems import Problem
 
 EXIT_OK = 0
@@ -38,8 +44,20 @@ EXIT_HUMAN_REQUIRED = 6
 # The market could not be reached, failed (5xx), or asked to slow down (429).
 EXIT_TRY_LATER = 7
 
+EXIT_CODES: tuple[tuple[int, str], ...] = (
+    (EXIT_OK, "ok; verify also for an untrusted package, dev when stopped"),
+    (EXIT_INVALID, "refused: the input breaks a rule, the market refused, or dev could not start"),
+    (EXIT_USAGE, "called wrongly: a bad or missing option or value, an unreadable file"),
+    (EXIT_OUTCOME_UNKNOWN, "stopped before the outcome was known: --wait ran out, or Ctrl-C"),
+    (EXIT_SIGN_IN, "market service: sign in again, or give another token"),
+    (EXIT_NOT_PERMITTED, "market service: the credential may not do this"),
+    (EXIT_HUMAN_REQUIRED, "a person must run error.details.command at a terminal"),
+    (EXIT_TRY_LATER, "market service: unreachable, a 5xx or a 429; retry after error.retry_after"),
+)
+
 OUTPUT_ENVIRONMENT_VARIABLE = "EPICSTAFF_PLUGIN_OUTPUT"
 JSON_OPTION = "--json"
+NO_INPUT_OPTION = "--no-input"
 _JSON_OUTPUT = "json"
 
 
@@ -110,19 +128,49 @@ RUNTIME_FILE_READABLE_BY_OTHERS = "runtime_file_readable_by_others"
 DOCKER_BRIDGE_HOST = "docker_bridge_host"
 
 
+@dataclass(frozen=True)
+class WarningCode:
+    name: str
+    command: str
+    meaning: str
+
+
+WARNING_CODES: tuple[WarningCode, ...] = (
+    WarningCode(SPA_NOT_CHECKED, "validate", "the source has an app and no --spa-dir was given"),
+    WarningCode(SDK_NOT_PINNED, "validate", "backend/requirements.lock does not pin the SDK yet"),
+    WarningCode(SPA_LOCK_MISSING, "pack", "no package-lock.json for the app; a market blocks it"),
+    WarningCode(SOURCE_VERSION_DIFFERS, "dev", "the source's version is not the installed one"),
+    WarningCode(PUBLIC_PATHS_DIFFER, "dev", "the source's public paths are not the installed ones"),
+    WarningCode(
+        ROW_LEVEL_SECURITY_NOT_FORCED, "dev", "row-level security does not apply to some tables"
+    ),
+    WarningCode(LOCK_DIFFERS, "dev", "this environment differs from the backend's lock"),
+    WarningCode(API_NOT_ON_THIS_MACHINE, "dev", "the runtime file's API address is elsewhere"),
+    WarningCode(RUNTIME_FILE_NOT_IGNORED, "dev", "git could commit the runtime file"),
+    WarningCode(RUNTIME_FILE_READABLE_BY_OTHERS, "dev", "other users may read the runtime file"),
+    WarningCode(DOCKER_BRIDGE_HOST, "dev", "on Linux: listen on the Docker bridge with --host"),
+)
+
+
 def json_output_requested(json_option: bool = False) -> bool:
     """Whether the command prints the JSON document: `--json`, or the environment variable."""
     value = os.environ.get(OUTPUT_ENVIRONMENT_VARIABLE, "")
     return json_option or value.strip().lower() == _JSON_OUTPUT
 
 
-def add_json_option(parser: Any) -> None:
-    """The `--json` option every command takes."""
+def add_output_options(parser: Any) -> None:
+    """The `--json` and `--no-input` options every command takes."""
     parser.add_argument(
         JSON_OPTION,
         action="store_true",
         help='print one JSON document: {"ok": true, "data": ...} or {"ok": false, "error": ...} '
-        f"(also {OUTPUT_ENVIRONMENT_VARIABLE}=json)",
+        f"(also {OUTPUT_ENVIRONMENT_VARIABLE}=json); progress events go to standard error",
+    )
+    parser.add_argument(
+        NO_INPUT_OPTION,
+        action="store_true",
+        help="never ask at the terminal: a value left out is a usage error (exit 2), and what "
+        "only a person may type exits 6",
     )
 
 
@@ -134,7 +182,8 @@ def problem_data(problem: Problem) -> dict[str, str]:
 class UsageError(Exception):
     """The command was called wrongly: a missing file, an existing output, a bad key.
 
-    `problems` are what a person reads before the error: the files that made it wrong.
+    `problems` are what a person reads before the error: the files that made it wrong, under
+    `✗ <subject> — N problems` (`subject`: what they are in, such as the source's directory).
     """
 
     def __init__(
@@ -143,9 +192,11 @@ class UsageError(Exception):
         *,
         error_code: ErrorCode = USAGE,
         problems: Iterable[Problem] = (),
+        subject: str | None = None,
     ):
         self.error_code = error_code
         self.problems = tuple(problems)
+        self.subject = subject
         super().__init__(message)
 
     def command_error(self) -> "CommandError":
@@ -158,7 +209,8 @@ class UsageError(Exception):
         )
 
     def print_for_person(self) -> None:
-        print_problems(self.problems)
+        if self.problems:
+            print_problems(self.subject or "invalid", self.problems)
         print_error(str(self))
 
 
@@ -196,21 +248,22 @@ class CommandError(Exception):
         }
 
     def print_for_person(self) -> None:
-        print(f"epicstaff-plugin: {self.code}: {self}", file=sys.stderr)
+        print(f"epicstaff-plugin: {self.code}: {shown(str(self))}", file=sys.stderr)
         if self.retry_after:
             unit = " seconds" if self.retry_after.isdigit() else ""
-            print(f"try again after {self.retry_after}{unit}", file=sys.stderr)
+            print(f"try again after {shown(self.retry_after)}{unit}", file=sys.stderr)
         command = self.details.get("command") if isinstance(self.details, dict) else None
         if isinstance(command, str):
-            print(f"a person runs: {command}", file=sys.stderr)
+            print(f"a person runs: {shown(command)}", file=sys.stderr)
 
 
 class RefusedError(CommandError):
     """A command that works on this machine found something wrong (exit 1).
 
-    A person reads `heading`, then `lines`, then one `loc: message` line per problem, on standard
-    output; with none of them, the message as an error on standard error. `silent`: a person
-    has read why already (a server's own log), so nothing more is printed for them.
+    A person reads `heading`, then `lines`, then the problems grouped by file under
+    `✗ <subject> — N problems`, on standard output; with none of them, the message as an error on
+    standard error. `silent`: a person has read why already (a server's own log), so nothing more
+    is printed for them.
     """
 
     def __init__(
@@ -223,10 +276,12 @@ class RefusedError(CommandError):
         lines: Iterable[str] = (),
         details: dict[str, Any] | None = None,
         silent: bool = False,
+        subject: str | None = None,
     ):
         self.problems = tuple(problems)
         self.silent = silent
         self.heading = heading
+        self.subject = subject
         self.lines = tuple(lines)
         data = dict(details or {})
         if self.problems:
@@ -245,7 +300,8 @@ class RefusedError(CommandError):
             print(self.heading)
         for line in self.lines:
             print(line)
-        print_problems(self.problems)
+        if self.problems:
+            print_problems(self.subject or "invalid", self.problems)
         if self.heading is None and not self.lines and not self.problems:
             print_error(str(self))
 
@@ -256,24 +312,67 @@ class Output:
     def __init__(self, *, json_mode: bool):
         self.json_mode = json_mode
         self.warnings: list[dict[str, str]] = []
+        self.events = Events(json_mode=json_mode)
+        self._hint: str | None = None
+        self._style: Style | None = None
+        self._note_style: Style | None = None
+
+    @property
+    def style(self) -> Style:
+        """How standard output shows text."""
+        if self._style is None:
+            self._style = style_for(sys.stdout)
+        return self._style
+
+    @property
+    def note_style(self) -> Style:
+        """How standard error shows text."""
+        if self._note_style is None:
+            self._note_style = style_for(sys.stderr)
+        return self._note_style
 
     def note(self, message: str) -> None:
-        """A line for a person, on standard error: never part of the result."""
-        print(message, file=sys.stderr)
+        """A line for a person, on standard error: never part of the result. With `--json`, a
+        `note` event."""
+        if self.json_mode:
+            self.events.emit("note", message=message)
+        else:
+            print(message, file=sys.stderr)
+
+    def emit(self, event: str, **fields: Any) -> None:
+        """An event of a long command (`events`)."""
+        self.events.emit(event, **fields)
 
     def line(self, message: str = "") -> None:
         """A line of the result for a person; nothing with `--json`."""
         if not self.json_mode:
             print(message)
 
+    def lines(self, messages: Iterable[str]) -> None:
+        for message in messages:
+            self.line(message)
+
+    def hint(self, command: str) -> None:
+        """The command to run next: `Next: <command>` on standard error after the result, for a
+        person only, when the command succeeds."""
+        self._hint = command
+
+    def print_hint(self) -> None:
+        if self._hint is not None and not self.json_mode:
+            sys.stdout.flush()
+            print(next_step(self._hint, self.note_style), file=sys.stderr)
+        self._hint = None
+
     def warn(self, code: str, message: str, *, label: str | None = "warning") -> None:
-        """What did not stop the command: a `<label>: <message>` line for a person (the message
-        alone without a label), an entry of `data.warnings` (or of a failure's
-        `details.warnings`) with `--json`."""
+        """What did not stop the command: a `! <message>` line for a person (a warning marked
+        strongly, a note faintly; the message alone without a label), an entry of
+        `data.warnings` (or of a failure's `details.warnings`) with `--json`."""
         if self.json_mode:
             self.warnings.append({"code": code, "message": message})
+        elif label is None:
+            print(message)
         else:
-            print(f"{label}: {message}" if label else message)
+            print(self.style.attention(message, strong=label == "warning"))
 
     @contextlib.contextmanager
     def standard_output_reserved(self) -> Iterator[None]:
@@ -284,7 +383,7 @@ class Output:
             yield
             return
         with contextlib.ExitStack() as stack:
-            stack.enter_context(_descriptor_redirected())
+            stack.enter_context(descriptor_redirected())
             stack.enter_context(contextlib.redirect_stdout(sys.stderr))
             yield
 
@@ -293,8 +392,10 @@ class Output:
         command that printed its lines as it went gives none)."""
         if self.json_mode:
             print_json({"ok": True, "data": data})
-        elif human is not None:
+            return
+        if human is not None:
             human(data)
+        self.print_hint()
 
     def failure(self, error: CommandError) -> int:
         if self.json_mode:
@@ -343,13 +444,14 @@ def run_command(handler: Callable[[Output], Any], *, json_mode: bool) -> int:
     return EXIT_OK
 
 
-def print_problems(problems: Iterable[Problem]) -> None:
-    for problem in problems:
-        print(f"{problem.loc}: {problem.message}")
+def print_problems(subject: str, problems: Iterable[Problem]) -> None:
+    """`✗ <subject> — N problems` and the problems grouped by file, on standard output."""
+    for line in problem_lines(subject, tuple(problems), style_for(sys.stdout)):
+        print(line)
 
 
 def print_error(message: str) -> None:
-    print(f"epicstaff-plugin: error: {message}", file=sys.stderr)
+    print(f"epicstaff-plugin: error: {shown(message)}", file=sys.stderr)
 
 
 def print_json(document: dict[str, Any]) -> None:
@@ -372,7 +474,7 @@ def _with_warnings(error: CommandError, warnings: list[dict[str, str]]) -> Comma
 
 
 @contextlib.contextmanager
-def _descriptor_redirected() -> Iterator[None]:
+def descriptor_redirected() -> Iterator[None]:
     """Point file descriptor 1 at standard error, the one a child process inherits."""
     saved: int | None = None
     try:

@@ -25,6 +25,7 @@ from epicstaff_plugin.contracts import runtime as runtime_contract
 from epicstaff_plugin.contracts.runtime import LISTEN_FD_ENVIRONMENT_VARIABLE, PORT_ENVIRONMENT_VARIABLE
 from epicstaff_plugin.testing import ContextSigner, service_account_key, write_runtime_file
 from fake_postgres import FakeConnection
+from package_helpers import assert_declared_data
 
 ACME_KEY = service_account_key()
 COBALT_KEY = service_account_key()
@@ -174,7 +175,7 @@ def test_a_runtime_file_copied_into_the_backend_is_refused_by_name(source, runti
 
     captured = capsys.readouterr()
     assert (
-        "package.backend/weather-development-runtime.json: holds an EpicStaff key or runtime file; never package it"
+        "backend/weather-development-runtime.json\n  holds an EpicStaff key or runtime file; never package it"
         in captured.out
     )
     assert "keep it outside your plugin's source" in captured.err
@@ -258,7 +259,7 @@ def test_an_entrypoint_whose_module_is_missing_fails(source, runtime_file, serve
     (source / "backend" / "src" / "weather_plugin" / "app.py").unlink()
 
     assert _dev(source, runtime_file) == 1
-    assert "manifest.backend.entrypoint: names a module that is neither backend/src/weather_plugin/app.py" in capsys.readouterr().out
+    assert "manifest.json\n  backend.entrypoint: names a module that is neither backend/src/weather_plugin/app.py" in capsys.readouterr().out
 
 
 def test_a_lock_this_environment_does_not_satisfy_names_what_to_install(source, runtime_file, served, capsys):
@@ -489,7 +490,7 @@ def test_a_source_version_that_differs_from_the_installed_one_is_noted(source, r
 
     assert _dev(source, runtime_file) == 0
 
-    assert "note: the source is 9.0.0, EpicStaff runs 0.7.0: the installed version's manifest applies" in capsys.readouterr().out
+    assert "! the source is 9.0.0, EpicStaff runs 0.7.0: the installed version's manifest applies" in capsys.readouterr().out
 
 
 def test_public_paths_that_differ_from_the_installed_ones_are_noted(source, runtime_file, manifest, served, capsys):
@@ -498,7 +499,7 @@ def test_public_paths_that_differ_from_the_installed_ones_are_noted(source, runt
 
     assert _dev(source, runtime_file) == 0
 
-    assert "note: the source's public paths differ from the installed version's" in capsys.readouterr().out
+    assert "! the source's public paths differ from the installed version's" in capsys.readouterr().out
 
 
 def test_a_runtime_file_readable_by_others_is_warned_about(source, runtime_file, served, capsys):
@@ -506,7 +507,7 @@ def test_a_runtime_file_readable_by_others_is_warned_about(source, runtime_file,
 
     assert _dev(source, runtime_file) == 0
 
-    assert f"warning: {runtime_file.resolve()} is readable by other users of this machine" in capsys.readouterr().out
+    assert f"! {runtime_file.resolve()} is readable by other users of this machine" in capsys.readouterr().out
 
 
 def test_a_runtime_file_whose_api_is_not_on_this_machine_is_warned_about(source, runtime_file, served, capsys):
@@ -517,7 +518,7 @@ def test_a_runtime_file_whose_api_is_not_on_this_machine_is_warned_about(source,
     assert _dev(source, runtime_file) == 0
 
     assert (
-        "warning: the runtime file's EpicStaff API address http://epicstaff-api:8081/api/ is not on this machine"
+        "! the runtime file's EpicStaff API address http://epicstaff-api:8081/api/ is not on this machine"
         in capsys.readouterr().out
     )
 
@@ -546,7 +547,7 @@ def test_an_environment_that_differs_from_the_lock_is_noted(source, runtime_file
     assert _dev(source, runtime_file) == 0
 
     installed = importlib.metadata.version("uvicorn")
-    assert f"note: this environment differs from backend/requirements.lock: uvicorn {installed} (lock 0.0.1)" in capsys.readouterr().out
+    assert f"! this environment differs from backend/requirements.lock: uvicorn {installed} (lock 0.0.1)" in capsys.readouterr().out
 
 
 def test_nothing_secret_is_printed_on_a_full_start(source, runtime_file, database, served, capsys):
@@ -563,7 +564,7 @@ def test_owned_tables_whose_policies_do_not_apply_here_are_warned_about(source, 
     assert _dev(source, runtime_file, "--database-url", DATABASE_URL, "--apply-migrations") == 0
 
     assert (
-        "warning: weather_app owns these tables and they do not FORCE ROW LEVEL SECURITY, so their row-level "
+        "! weather_app owns these tables and they do not FORCE ROW LEVEL SECURITY, so their row-level "
         "security policies do not apply to this backend; on EpicStaff they do: weather.saved_places, "
         "weather.popup_results"
     ) in capsys.readouterr().out
@@ -589,7 +590,7 @@ def test_a_runtime_file_in_a_git_work_tree_that_does_not_ignore_it_is_warned_abo
     assert _dev(source, runtime_file) == 0
 
     output = capsys.readouterr().out
-    warning = f"warning: {runtime_file.resolve()} is in the git work tree {tmp_path.resolve()} and no ignore rule covers it"
+    warning = f"! {runtime_file.resolve()} is in the git work tree {tmp_path.resolve()} and no ignore rule covers it"
     assert output.count(warning) == 1
 
 
@@ -639,8 +640,11 @@ def test_dev_json_prints_one_document_once_stopped_and_sends_the_backend_s_outpu
 
     captured = capfd.readouterr()
     data = json.loads(captured.out)["data"]
+    assert_declared_data("dev", data)
     assert (data["id"], data["backend_url"]) == ("weather", "http://127.0.0.1:9001")
-    assert "Backend: http://127.0.0.1:9001" in captured.err
+    events = [json.loads(line) for line in captured.err.splitlines() if line.startswith('{"event"')]
+    assert events[0]["event"] == "backend_starting"
+    assert events[0]["backend_url"] == "http://127.0.0.1:9001"
     assert "GET /health" in captured.err
     assert "weather backend says hello" in captured.err
     _assert_no_secret(captured)

@@ -1,8 +1,10 @@
 """`epicstaff-plugin sign`: add or replace the signature of a built package."""
 
+import shlex
 from pathlib import Path
 from typing import Any
 
+from epicstaff_plugin.cli.human import key_values
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import PACKAGE_INVALID, Output, RefusedError, UsageError
 from epicstaff_plugin.package_layout import read_package_file
@@ -26,7 +28,10 @@ def sign(package_path: Path, key_path: Path, output: Output) -> dict[str, Any]:
         package = read_package_file(package_path, ignore_signature=True)
     except PackageProblemsError as error:
         raise RefusedError(
-            "the package breaks the package rules", PACKAGE_INVALID, problems=error.problems
+            "the package breaks the package rules",
+            PACKAGE_INVALID,
+            problems=error.problems,
+            subject=str(package_path),
         ) from None
     manifest = package.manifest
     signature = sign_package(package.contents, manifest.id, manifest.version, secret_key)
@@ -35,7 +40,19 @@ def sign(package_path: Path, key_path: Path, output: Output) -> dict[str, Any]:
     except OSError as error:
         raise UsageError(f"cannot write {package_path}: {error.strerror or error}") from None
     public_key = secret_key.public_key
-    output.line(f"signed {package_path} with key {public_key.display_id}")
+    style = output.style
+    output.line(style.ok(f"signed {manifest.id} {manifest.version}"))
+    output.lines(
+        key_values(
+            [
+                ("file", str(package_path)),
+                ("key id", public_key.display_id),
+                ("fingerprint", public_key.fingerprint),
+            ],
+            style,
+        )
+    )
+    output.hint(f"epicstaff-plugin market dev upload {shlex.quote(str(package_path))} --wait")
     return {
         "path": str(package_path),
         "id": manifest.id,

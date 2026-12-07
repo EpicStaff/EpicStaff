@@ -15,6 +15,7 @@ from epicstaff_plugin.cli import validate as validate_command
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.cli.output import ERROR_CODES
 from epicstaff_plugin.testing import service_account_key
+from package_helpers import assert_declared_data
 
 OUTPUT_VARIABLE = "EPICSTAFF_PLUGIN_OUTPUT"
 
@@ -32,6 +33,7 @@ def test_validate_prints_its_summary_and_warnings_as_one_document(plugin_source,
     document = json.loads(captured.out)
     assert document["ok"] is True
     assert (document["data"]["kind"], document["data"]["id"]) == ("source", "weather")
+    assert_declared_data("validate", document["data"])
     assert [warning["code"] for warning in document["data"]["warnings"]] == ["spa_not_checked"]
     assert captured.err == ""
 

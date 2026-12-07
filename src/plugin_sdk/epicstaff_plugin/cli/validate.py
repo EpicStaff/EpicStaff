@@ -1,5 +1,6 @@
 """`epicstaff-plugin validate`: check a plugin source directory or a built package."""
 
+import shlex
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -39,9 +40,19 @@ def _validate_package(path: Path, output: Output) -> dict[str, Any]:
     try:
         package = read_package_file(path)
     except PackageProblemsError as error:
-        raise _invalid(error.problems) from None
-    signature = "present" if package.signature else "absent"
-    output.line(f"valid: {package.manifest.id} {package.manifest.version} (signature {signature})")
+        raise _invalid(error.problems, str(path)) from None
+    manifest = package.manifest
+    signed = package.signature is not None
+    output.line(
+        output.style.ok(
+            f"{manifest.id} {manifest.version} is valid (package, {'signed' if signed else 'unsigned'})"
+        )
+    )
+    quoted = shlex.quote(str(path))
+    if signed:
+        output.hint(f"epicstaff-plugin market dev upload {quoted}")
+    else:
+        output.hint(f"epicstaff-plugin sign {quoted} --key <secret key>")
     return _summary("package", path, package.manifest, output, package.signature is not None)
 
 
@@ -49,11 +60,12 @@ def _validate_source(directory: Path, spa_directory: Path | None, output: Output
     try:
         source = collect_source(directory, spa_directory)
     except PackageProblemsError as error:
-        raise _invalid(error.problems) from None
+        raise _invalid(error.problems, str(directory)) from None
+    manifest = source.manifest
     # The SDK wheel may be added by `pack --local-wheel`; a built package must pin it.
     problems = source.problems(source.describe(), require_sdk_pin=False)
     if problems:
-        raise _invalid(problems)
+        raise _invalid(problems, f"{manifest.id} {manifest.version}")
     if source.manifest.spa is not None and not source.includes_spa:
         output.warn(
             SPA_NOT_CHECKED,
@@ -67,8 +79,13 @@ def _validate_source(directory: Path, spa_directory: Path | None, output: Output
             "pack with --local-wheel <epicstaff-plugin wheel> to add it",
             label="note",
         )
-    output.line(f"valid: {source.manifest.id} {source.manifest.version} (source)")
-    return _summary("source", directory, source.manifest, output, None)
+    output.line(output.style.ok(f"{manifest.id} {manifest.version} is valid (source)"))
+    pack = ["epicstaff-plugin", "pack", str(directory)]
+    if spa_directory is not None:
+        pack += ["--spa-dir", str(spa_directory)]
+    pack += ["--out", f"{manifest.id}-{manifest.version}.esplugin"]
+    output.hint(shlex.join(pack) + " --key <secret key>")
+    return _summary("source", directory, manifest, output, None)
 
 
 def _summary(
@@ -85,8 +102,10 @@ def _summary(
     }
 
 
-def _invalid(problems: Iterable[Problem]) -> RefusedError:
-    return RefusedError("the plugin breaks the package rules", PACKAGE_INVALID, problems=problems)
+def _invalid(problems: Iterable[Problem], subject: str) -> RefusedError:
+    return RefusedError(
+        "the plugin breaks the package rules", PACKAGE_INVALID, problems=problems, subject=subject
+    )
 
 
 def _pins_sdk(source: PackageSource) -> bool:

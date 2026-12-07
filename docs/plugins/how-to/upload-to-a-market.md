@@ -174,8 +174,9 @@ the build's steps, with the time spent in the current one:
 ✓ Uploaded ─── ✓ Verifying ─── ⠹ Checking 2m 10s ─── ○ Ready
 ```
 
-In a pipe, in CI, with `--json` or `--no-input` (and with `TERM=dumb`) the command prints plain
-lines instead, as below. `NO_COLOR` turns the colours off; a terminal that is not UTF-8 gets
+In a pipe, in CI or with `--no-input` (and with `TERM=dumb`) the command prints plain lines
+instead, as below; with `--json` standard error carries the same progress as
+[events](../reference/cli.md#progress-events). `NO_COLOR` turns the colours off; a terminal that is not UTF-8 gets
 ASCII symbols. Either way, a decided build ends with the same status lines, then its verdict:
 
 ```
@@ -187,7 +188,6 @@ state: ready
 release: 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 plugin: weather 0.7.0
 state: ready
-Ready to submit: epicstaff-plugin market dev builds submit 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 checks: pass
 ✓ Ready to submit · checks passed under check policy v2
   Findings: 0 blocking · 23 reported  (static analysis 17 · licences 6)

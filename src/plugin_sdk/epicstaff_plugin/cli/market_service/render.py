@@ -4,9 +4,10 @@ With `--json` a command prints the envelope every command prints (`epicstaff_plu
 its `data` the market's JSON, unchanged, and a refusal's `status`, `retry_after` and `details`
 taken from the market's answer.
 
-Without it, the data is printed for a person on standard output and notes go to standard error.
-Text the market answered with is printed without its control characters, so an answer cannot
-drive the terminal.
+Without it, the data is printed for a person on standard output and notes go to standard error:
+a list of objects as a table with a `3 builds · page 1 of 2` footer, anything else as `key: value`
+lines. Text the market answered with is printed without its control characters (`human.shown`),
+so an answer cannot drive the terminal.
 
 Exit codes:
 
@@ -24,18 +25,26 @@ Exit codes:
     7 try later: unreachable, 5xx, 429
 """
 
-import unicodedata
+import math
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
+from epicstaff_plugin.cli.human import Style, cell, shown, shown_text, table
+from epicstaff_plugin.cli.market_service.columns import Column
 from epicstaff_plugin.cli.output import (
     EXIT_HUMAN_REQUIRED,
     EXIT_INVALID,
     EXIT_NOT_PERMITTED,
+    EXIT_OUTCOME_UNKNOWN,
     EXIT_SIGN_IN,
     EXIT_TRY_LATER,
+    EXIT_USAGE,
+    ErrorCode,
 )
 
-MAX_SHOWN_TEXT_LENGTH = 500
+__all__ = ["shown", "shown_text"]
+
 HUMAN_CODES = frozenset({"human_decision_required", "confirmation_required"})
 NOT_PERMITTED_CODES = frozenset(
     {
@@ -49,6 +58,58 @@ NOT_PERMITTED_CODES = frozenset(
 )
 HUMAN_CONFIRMATION_REQUIRED = "human_confirmation_required"
 """The code of exit 6 when this tool, not the market, needed a person at a terminal."""
+
+MARKET_SERVICE_ERROR_CODES: tuple[ErrorCode, ...] = (
+    ErrorCode("not_signed_in", EXIT_SIGN_IN, "nothing is kept for the market: market login"),
+    ErrorCode("unreachable", EXIT_TRY_LATER, "the market could not be reached"),
+    ErrorCode("try_later", EXIT_TRY_LATER, "the market could not finish: run it again later"),
+    ErrorCode("redirect", EXIT_INVALID, "the market redirected; give its own address"),
+    ErrorCode("answer_invalid", EXIT_INVALID, "an answer from the market this tool cannot use"),
+    ErrorCode("answer_not_json", EXIT_INVALID, "the market's answer is not JSON"),
+    ErrorCode("answer_too_large", EXIT_INVALID, "the market's answer is too large"),
+    ErrorCode("download_too_large", EXIT_INVALID, "a download is larger than this tool accepts"),
+    ErrorCode("cannot_write", EXIT_USAGE, "a download cannot be written where --out says"),
+    ErrorCode("challenge_mismatch", EXIT_INVALID, "the key-proof challenge names another market"),
+    ErrorCode(
+        HUMAN_CONFIRMATION_REQUIRED,
+        EXIT_HUMAN_REQUIRED,
+        "a person must run details.command at a terminal",
+    ),
+    ErrorCode("outcome_unknown", EXIT_OUTCOME_UNKNOWN, "--wait ended before a decision"),
+    ErrorCode("build_failed", EXIT_INVALID, "--wait: the build failed its checks"),
+    ErrorCode("build_rejected", EXIT_INVALID, "--wait: the build was rejected"),
+    *(
+        ErrorCode(f"pending_action_{status}", EXIT_INVALID, f"--wait: the pending action {meaning}")
+        for status, meaning in (
+            ("rejected", "was rejected"),
+            ("failed", "failed when it ran"),
+            ("cancelled", "was cancelled"),
+            ("expired", "expired"),
+            ("approved", "was approved, but its run answered other than 2xx"),
+        )
+    ),
+    *(
+        ErrorCode(code, EXIT_HUMAN_REQUIRED, "the market asks for a person")
+        for code in sorted(HUMAN_CODES)
+    ),
+    *(
+        ErrorCode(code, EXIT_NOT_PERMITTED, "the credential may not do this")
+        for code in sorted(NOT_PERMITTED_CODES)
+    ),
+)
+"""The codes a market service command sets itself, and the market's codes whose exit code is
+fixed. Any other code of the market is passed on as it is: 4 after a 401, 7 after a 5xx or 429,
+else 1."""
+
+
+@dataclass(frozen=True)
+class Listing:
+    """What a person reads under a list: what it lists, which page of it, and its columns."""
+
+    noun: str | None = None
+    page: int | None = None
+    every_page: bool = False
+    columns: tuple[Column, ...] | None = None
 
 
 def exit_code_for(code: str | None, status: int | None, *, unreachable: bool = False) -> int:
@@ -68,10 +129,93 @@ def exit_code_for(code: str | None, status: int | None, *, unreachable: bool = F
     return EXIT_INVALID
 
 
-def print_human(data: Any) -> None:
-    """Print the market's JSON for a person: `key: value` lines, nested ones indented."""
+def print_human(data: Any, listing: Listing | None = None, style: Style | None = None) -> None:
+    """Print the market's JSON for a person: a list of objects as a table (with `style`), anything
+    else as `key: value` lines, nested ones indented."""
+    if style is not None:
+        rows = _rows(data)
+        if rows is not None:
+            for line in listing_lines(data, rows, listing or Listing(), style):
+                print(line)
+            return
     for line in human_lines(data):
         print(line)
+
+
+def _rows(data: Any) -> list[dict[str, Any]] | None:
+    results = data.get("results") if isinstance(data, dict) else data
+    if isinstance(results, list) and all(isinstance(item, dict) for item in results):
+        return results
+    return None
+
+
+def listing_lines(
+    data: Any, rows: list[dict[str, Any]], listing: Listing, style: Style
+) -> list[str]:
+    """A table of the list command's columns (or, without, of the rows' plain fields) and a
+    footer."""
+    lines = []
+    if rows:
+        if listing.columns:
+            now = datetime.now().astimezone()
+            columns = listing.columns
+            lines.extend(
+                table(
+                    [column.header for column in columns],
+                    [[column.text(row, style, now) for column in columns] for row in rows],
+                    style,
+                    whole=[index for index, column in enumerate(columns) if column.whole],
+                    narrow=[index for index, column in enumerate(columns) if column.free],
+                )
+            )
+        else:
+            lines.extend(_plain_table(rows, style))
+    lines.append(style.dim(_footer(data, rows, listing, style)))
+    return lines
+
+
+def _plain_table(rows: list[dict[str, Any]], style: Style) -> list[str]:
+    """The fallback: every field that is a plain value or a list of them, in the order found."""
+    fields: list[str] = []
+    for row in rows:
+        for key, value in row.items():
+            plain = not isinstance(value, dict | list) or all(
+                not isinstance(item, dict | list) for item in value
+            )
+            if key not in fields and plain:
+                fields.append(key)
+    if not fields:
+        return []
+    return table(
+        [shown(name) for name in fields],
+        [[cell(row.get(name)) for name in fields] for row in rows],
+        style,
+    )
+
+
+def _footer(data: Any, rows: list[dict[str, Any]], listing: Listing, style: Style) -> str:
+    total = data.get("count", data.get("total")) if isinstance(data, dict) else None
+    if not isinstance(total, int) or isinstance(total, bool):
+        total = len(rows)
+    noun = listing.noun or "items"
+    text = f"{total} {_singular(noun) if total == 1 else noun}"
+    if listing.every_page or not isinstance(data, dict) or "results" not in data:
+        return text
+    page = listing.page or 1
+    if page == 1:
+        pages = math.ceil(total / len(rows)) if rows and total > len(rows) else 1
+        return f"{text} {style.marks.separator} page 1 of {pages}"
+    return f"{text} {style.marks.separator} page {page}"
+
+
+def _singular(noun: str) -> str:
+    words = noun.split(" ")
+    last = words[-1]
+    if last.endswith("ies"):
+        last = last[:-3] + "y"
+    elif last.endswith("s"):
+        last = last[:-1]
+    return " ".join([*words[:-1], last])
 
 
 def human_lines(data: Any, indent: str = "") -> list[str]:
@@ -116,27 +260,3 @@ def _scalar(value: Any) -> str:
     if isinstance(value, str):
         return shown(value)
     return shown(str(value))
-
-
-def shown(value: Any) -> str:
-    """Text from the market as it may be printed: no control characters, a bounded length."""
-    if not isinstance(value, str):
-        return ""
-    printable = "".join(
-        character if not unicodedata.category(character).startswith("C") else " "
-        for character in value
-    ).strip()
-    if len(printable) > MAX_SHOWN_TEXT_LENGTH:
-        printable = printable[: MAX_SHOWN_TEXT_LENGTH - 1] + "\N{HORIZONTAL ELLIPSIS}"
-    return printable
-
-
-def shown_text(value: str) -> str:
-    """A whole text file from the market as it may be printed: line breaks and tabs kept, every
-    other control character replaced, no length bound."""
-    return "".join(
-        character
-        if character in "\n\t" or not unicodedata.category(character).startswith("C")
-        else "\N{REPLACEMENT CHARACTER}"
-        for character in value
-    )

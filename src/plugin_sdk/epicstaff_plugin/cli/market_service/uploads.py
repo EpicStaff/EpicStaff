@@ -16,8 +16,9 @@ with its verdict (`verdict.py`), which reads the build's detail once for the che
 the findings per check.
 
 On an interactive terminal the upload shows a byte bar and `--wait` one timeline line of the
-build's steps (`progress.py`); with `--json`, `--no-input`, a pipe or `TERM=dumb` the lines are
-plain, as they always were.
+build's steps (`progress.py`); with `--no-input`, a pipe or `TERM=dumb` the lines are plain. With
+`--json` the same progress is events on standard error: `upload_started`, `upload_progress`,
+`uploaded`, then with `--wait` `build_state` at each change and `build_verdict` or `wait_stopped`.
 """
 
 import contextlib
@@ -48,6 +49,7 @@ from epicstaff_plugin.cli.output import (
     EXIT_OK,
     EXIT_OUTCOME_UNKNOWN,
     UsageError,
+    print_problems,
 )
 from epicstaff_plugin.contracts.market import DeclaredSource
 from epicstaff_plugin.package_layout import SPA_LOCK_PATH, read_package_file
@@ -83,9 +85,8 @@ def upload(call: Call) -> Any:
         package = read_package_file(package_path)
     except PackageProblemsError as error:
         problems = [{"loc": problem.loc, "message": problem.message} for problem in error.problems]
-        call.output.line("invalid")
-        for problem in problems:
-            call.output.line(f"{problem['loc']}: {problem['message']}")
+        if not call.output.json_mode:
+            print_problems(str(package_path), error.problems)
         raise Done(
             {"problems": problems},
             EXIT_INVALID,
@@ -104,7 +105,7 @@ def upload(call: Call) -> Any:
             package.contents, manifest.id, manifest.version, package.signature, []
         )
     except (InvalidPackageSignatureError, SignatureFormatError) as error:
-        call.output.line(f"reason: {error}")
+        call.output.line(call.output.style.failed(f"the signature does not belong to it: {error}"))
         raise Done(
             {"reason": str(error)},
             EXIT_INVALID,
@@ -135,11 +136,15 @@ def upload(call: Call) -> Any:
             declared = json.dumps(declared_source.model_dump(mode="json")).encode("utf-8")
             parts.append(("declared_source", (None, declared, "application/json")))
         package_file: Any = files.enter_context(package_path.open("rb"))
+        size = package_path.stat().st_size
+        shown_progress: progress.UploadProgress | progress.UploadEvents | None = None
         if terminal is not None:
-            shown_progress = files.enter_context(
-                progress.UploadProgress(terminal, package_path.stat().st_size)
-            )
-            package_file = shown_progress.reader(package_file)
+            shown_progress = progress.UploadProgress(terminal, size)
+        elif call.output.json_mode:
+            call.output.emit("upload_started", file=str(package_path), size=size)
+            shown_progress = progress.UploadEvents(call.output.emit, size, clock=time.monotonic)
+        if shown_progress is not None:
+            package_file = files.enter_context(shown_progress).reader(package_file)
         parts.append(("package", (package_path.name, package_file, "application/octet-stream")))
         answer = call.client.upload_multipart(UPLOADS_PATH, parts).data
     identifier = answer.get("release_id") if isinstance(answer, dict) else None
@@ -148,11 +153,19 @@ def upload(call: Call) -> Any:
             "the market answered with a release id this tool cannot use", code="answer_invalid"
         )
     state = shown(answer.get("state"))
-    call.output.note(
-        f"uploaded {manifest.id} {manifest.version}: release {identifier}, state {state}"
-    )
-    call.output.note(f"status: {call.client.url(f'{UPLOADS_PATH}/{segment(identifier)}')}")
+    status_url = call.client.url(f"{UPLOADS_PATH}/{segment(identifier)}")
+    if call.output.json_mode:
+        # The market's value as it answered: an event is JSON, escaped, never a terminal's text.
+        call.output.emit(
+            "uploaded", release_id=identifier, state=answer.get("state"), status_url=status_url
+        )
+    else:
+        call.output.note(
+            f"uploaded {manifest.id} {manifest.version}: release {identifier}, state {state}"
+        )
+        call.output.note(f"status: {status_url}")
     if not arguments.wait:
+        call.output.hint(market_command(call, f"market dev builds status {identifier}"))
         return answer
     return _wait(call, identifier, state, arguments.wait_timeout, terminal)
 
@@ -161,6 +174,8 @@ def status(call: Call) -> Any:
     identifier = release_id(call.arguments.release_id)
     answer = _status(call, identifier)
     _print_status(call, answer)
+    if answer.get("state") == "ready":
+        call.output.hint(market_command(call, f"market dev builds submit {identifier}"))
     raise Done(answer, EXIT_OK, printed=not call.output.json_mode)
 
 
@@ -185,13 +200,19 @@ class _Waited:
 def _wait(
     call: Call, identifier: str, state: str, minutes: int, terminal: LiveTerminal | None
 ) -> Any:
-    with progress.status_display(terminal, state, call.output.note) as display:
+    with progress.status_display(
+        terminal, state, call.output.note, release_id=identifier, emit=call.output.emit
+    ) as display:
         waited = _follow(call, identifier, state, minutes, display)
     answer, state = waited.answer, waited.state
     if waited.stopped is not None:
+        if call.output.json_mode:
+            call.output.emit("wait_stopped", reason=waited.stopped)
         if waited.unknown_state:
             _print_status(call, answer)
         _outcome_unknown(call, identifier, answer, waited.stopped)
+    if call.output.json_mode:
+        call.output.emit("build_verdict", release_id=identifier, state=state)
     _print_status(call, answer)
     _print_verdict(call, identifier, answer, terminal)
     if state in REFUSED_STATES:
@@ -277,12 +298,16 @@ def _print_verdict(
         call.output.note(progress.colored(segments, color=color))
 
 
+def market_command(call: Call, command: str) -> str:
+    """`epicstaff-plugin <command>` for the market this call talks to."""
+    allow_http = " --allow-http" if call.origin.startswith("http://") else ""
+    return f"epicstaff-plugin {command} --market {call.origin}{allow_http}"
+
+
 def _outcome_unknown(call: Call, identifier: str, answer: dict[str, Any], reason: str) -> None:
     call.output.note(f"{reason}; the upload was accepted and goes on")
-    allow_http = " --allow-http" if call.origin.startswith("http://") else ""
     call.output.note(
-        "see where it is with: epicstaff-plugin market dev builds status "
-        f"{identifier} --market {call.origin}{allow_http}"
+        f"see where it is with: {market_command(call, f'market dev builds status {identifier}')}"
     )
     raise Done(
         answer,
@@ -300,11 +325,6 @@ def _print_status(call: Call, answer: dict[str, Any]) -> None:
         line(f"plugin: {plugin} {shown(answer.get('version'))}".rstrip())
     state = shown(answer.get("state"))
     line(f"state: {state}")
-    if state == "ready":
-        line(
-            "Ready to submit: epicstaff-plugin market dev builds submit "
-            f"{shown(answer.get('release_id'))}"
-        )
     failure = answer.get("failure")
     if isinstance(failure, dict):
         code = shown(failure.get("code")) or "unknown"

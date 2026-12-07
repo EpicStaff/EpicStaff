@@ -23,7 +23,7 @@ from epicstaff_plugin.package_layout import (
     layout_problems,
 )
 from epicstaff_plugin.package_source import collect_source
-from package_helpers import contents_for, write_archive
+from package_helpers import contents_for, write_archive, problem_text
 
 SAMPLE = REPO_ROOT / "plugin-samples" / "weather"
 SAMPLE_VERSION = json.loads((SAMPLE / "manifest.json").read_text())["version"]
@@ -63,15 +63,15 @@ def test_migrations_up_to_the_cap_are_valid(database_source, capsys):
     _fill_migrations_to(source, MAX_MIGRATIONS_TOTAL_BYTES)
 
     assert main(["validate", str(source), "--spa-dir", str(spa)]) == 0
-    assert f"valid: weather {SAMPLE_VERSION} (source)" in capsys.readouterr().out
+    assert f"weather {SAMPLE_VERSION} is valid (source)" in capsys.readouterr().out
 
 
 def test_validate_refuses_migrations_over_the_cap(database_source, capsys):
     source, spa = database_source
     _fill_migrations_to(source, MAX_MIGRATIONS_TOTAL_BYTES + 1)
 
-    assert main(["validate", str(source), "--spa-dir", str(spa)]) == 1
-    assert CAP_PROBLEM in capsys.readouterr().out
+    assert main(["validate", str(source), "--spa-dir", str(spa), "--json"]) == 1
+    assert CAP_PROBLEM in problem_text(capsys)
 
 
 def test_pack_refuses_migrations_over_the_cap_and_writes_nothing(database_source, tmp_path, capsys):
@@ -83,8 +83,8 @@ def test_pack_refuses_migrations_over_the_cap_and_writes_nothing(database_source
 
     _fill_migrations_to(source, MAX_MIGRATIONS_TOTAL_BYTES + 1)
 
-    assert main(["pack", str(source), "--spa-dir", str(spa), "--out", str(output)]) == 1
-    assert CAP_PROBLEM in capsys.readouterr().out
+    assert main(["pack", str(source), "--spa-dir", str(spa), "--out", str(output), "--json"]) == 1
+    assert CAP_PROBLEM in problem_text(capsys)
     assert not output.exists()
 
 
@@ -98,8 +98,8 @@ def test_validate_refuses_a_package_whose_migrations_are_over_the_cap(database_s
     _fill_migrations_to(source, MAX_MIGRATIONS_TOTAL_BYTES + 1)
     package = write_archive(tmp_path / "weather.esplugin", _package_files(source, spa))
 
-    assert main(["validate", str(package)]) == 1
-    assert CAP_PROBLEM in capsys.readouterr().out
+    assert main(["validate", str(package), "--json"]) == 1
+    assert CAP_PROBLEM in problem_text(capsys)
 
 
 # --- The file name of each migration ---
@@ -183,8 +183,8 @@ def test_validate_refuses_a_package_with_a_migration_name_of_256_characters(data
     files[f"{MIGRATIONS_DIRECTORY}{name}"] = b"SELECT 1;\n"
     package = write_archive(tmp_path / "weather.esplugin", files, contents=contents_for(files, version=SAMPLE_VERSION))
 
-    assert main(["validate", str(package)]) == 1
-    output = capsys.readouterr().out
+    assert main(["validate", str(package), "--json"]) == 1
+    output = problem_text(capsys)
     assert _name_problem(name) in output
     assert output.count("package.") == 1
 
@@ -193,8 +193,8 @@ def test_two_migrations_with_one_number_are_refused(database_source, capsys):
     source, spa = database_source
     (source / "database" / "migrations" / "001_again.sql").write_text("SELECT 1;\n")
 
-    assert main(["validate", str(source), "--spa-dir", str(spa)]) == 1
+    assert main(["validate", str(source), "--spa-dir", str(spa), "--json"]) == 1
     assert (
         f"package.{MIGRATIONS_DIRECTORY}001_weather.sql: has the same number as {MIGRATIONS_DIRECTORY}001_again.sql"
-        in capsys.readouterr().out
+        in problem_text(capsys)
     )

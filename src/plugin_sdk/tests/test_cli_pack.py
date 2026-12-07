@@ -8,7 +8,7 @@ from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import icon_media_type_of, read_package_file
 from epicstaff_plugin.signing import SecretKey, SignatureFile
 from epicstaff_plugin.testing import service_account_key, write_runtime_file
-from package_helpers import MENU_ICON_PNG, MENU_ICON_SVG, add_menu
+from package_helpers import MENU_ICON_PNG, MENU_ICON_SVG, add_menu, problem_text
 
 
 def _pack(source, spa, output, *extra):
@@ -117,8 +117,8 @@ def test_a_menu_icon_missing_from_the_source_writes_no_package(plugin_source, tm
     add_menu(source, {}, named=["icons/overview.svg"])
     output = tmp_path / "weather.esplugin"
 
-    assert _pack(source, spa, output) == 1
-    assert "manifest.spa.navigation[0].icon: names icons/overview.svg, which is not in the package" in capsys.readouterr().out
+    assert _pack(source, spa, output, "--json") == 1
+    assert "manifest.spa.navigation[0].icon: names icons/overview.svg, which is not in the package" in problem_text(capsys)
     assert not output.exists()
 
 
@@ -152,8 +152,8 @@ def test_a_manifest_with_an_spa_needs_the_spa_directory(plugin_source, tmp_path,
     source, _ = plugin_source
     output = tmp_path / "weather.esplugin"
 
-    assert main(["pack", str(source), "--out", str(output)]) == 1
-    assert "manifest.spa: pass the built single-page app with --spa-dir" in capsys.readouterr().out
+    assert main(["pack", str(source), "--out", str(output), "--json"]) == 1
+    assert "manifest.spa: pass the built single-page app with --spa-dir" in problem_text(capsys)
     assert not output.exists()
 
 
@@ -172,11 +172,8 @@ def test_a_large_file_that_compresses_too_well_is_caught_after_writing(plugin_so
     (spa / "zeros.bin").write_bytes(bytes(2 * 1024 * 1024))
     output = tmp_path / "weather.esplugin"
 
-    assert _pack(source, spa, output) == 1
-    assert (
-        "package.spa/zeros.bin: is larger than 1048576 bytes and expands more than 100 times"
-        in capsys.readouterr().out
-    )
+    assert _pack(source, spa, output, "--json") == 1
+    assert "package.spa/zeros.bin: is larger than 1048576 bytes and expands more than 100 times" in problem_text(capsys)
     assert not output.exists()
 
 
@@ -196,7 +193,7 @@ def test_a_key_in_the_page_writes_no_package_and_is_never_printed(plugin_source,
     assert _pack(source, spa, output) == 1
 
     printed = capsys.readouterr()
-    assert "package.spa/assets/config.js: holds an EpicStaff key or runtime file; never package it" in printed.out
+    assert "spa/assets/config.js\n  holds an EpicStaff key or runtime file; never package it" in printed.out
     assert key not in printed.out + printed.err
     assert not output.exists()
 
@@ -209,7 +206,7 @@ def test_a_runtime_file_in_the_page_writes_no_package(plugin_source, tmp_path, s
     assert _pack(source, spa, output) == 1
 
     printed = capsys.readouterr().out
-    assert "package.spa/runtime.json: holds an EpicStaff key or runtime file; never package it" in printed
+    assert "spa/runtime.json\n  holds an EpicStaff key or runtime file; never package it" in printed
     assert "s3cret-value" not in printed
     assert not output.exists()
 
@@ -273,7 +270,7 @@ def test_without_spa_lock_the_lock_is_found_in_the_source_then_beside_the_build(
         found = archive.read("locks/spa/package-lock.json") if "locks/spa/package-lock.json" in names else None
     assert found == packed
     printed = capsys.readouterr().out
-    assert ("warning: no package-lock.json for the single-page app was found" in printed) is (packed is None)
+    assert ("no package-lock.json for the single-page app was found" in printed) is (packed is None)
 
 
 @pytest.mark.parametrize(
@@ -297,8 +294,8 @@ def test_a_spa_lock_that_cannot_be_packed_writes_no_package(
         options = []
     output = tmp_path / "weather.esplugin"
 
-    exit_code = main(["pack", str(source), *options, "--spa-lock", str(tmp_path / lock_name), "--out", str(output)])
+    exit_code = main(["pack", str(source), *options, "--spa-lock", str(tmp_path / lock_name), "--out", str(output), "--json"])
 
     assert exit_code == 1
-    assert problem in capsys.readouterr().out
+    assert problem in problem_text(capsys)
     assert not output.exists()

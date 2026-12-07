@@ -8,6 +8,7 @@ from conftest import MINISIGN_FIXTURES
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import read_package_file
 from epicstaff_plugin.signing import PublicKey
+from package_helpers import assert_declared_data
 
 
 @pytest.fixture
@@ -38,9 +39,9 @@ def test_keygen_writes_a_private_secret_key_and_prints_the_trusted_key_entry(tmp
     output = capsys.readouterr().out
     public_key = PublicKey.from_text((tmp_path / "release.pub").read_text())
     assert stat.S_IMODE((tmp_path / "release.key").stat().st_mode) == 0o600
-    assert f"key id: {public_key.display_id}" in output
-    assert f"fingerprint: {public_key.fingerprint}" in output
-    assert f"PLUGINS_TRUSTED_SIGNING_KEYS entry: release:{public_key.to_text()}" in output
+    assert f"key id       {public_key.display_id}" in output
+    assert f"fingerprint  {public_key.fingerprint}" in output
+    assert f"trust entry  release:{public_key.to_text()} (a PLUGINS_TRUSTED_SIGNING_KEYS entry)" in output
 
 
 def test_keygen_never_overwrites_a_key(key_prefix, capsys):
@@ -59,8 +60,8 @@ def test_sign_then_verify_with_the_key_listed_is_trusted(unsigned_package, key_p
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert "trusted" in lines
-    assert "key name: release" in lines
+    assert "✓ trusted" in lines
+    assert "  key name  release" in lines
 
 
 def test_verify_without_the_key_listed_is_untrusted_and_shows_the_key_id(unsigned_package, key_prefix, capsys):
@@ -71,12 +72,12 @@ def test_verify_without_the_key_listed_is_untrusted_and_shows_the_key_id(unsigne
     assert main(["verify", str(unsigned_package)]) == 0
 
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:2] == ["untrusted", f"key id: {key_id}"]
+    assert lines[:2] == ["! untrusted", f"  key id  {key_id}"]
 
 
 def test_verify_of_an_unsigned_package_is_untrusted(unsigned_package, capsys):
     assert main(["verify", str(unsigned_package)]) == 0
-    assert capsys.readouterr().out.splitlines()[:2] == ["untrusted", "key id: none (unsigned)"]
+    assert capsys.readouterr().out.splitlines()[:2] == ["! untrusted", "  key id  none (unsigned)"]
 
 
 def test_sign_replaces_an_existing_signature(unsigned_package, key_prefix, tmp_path, capsys):
@@ -88,7 +89,7 @@ def test_sign_replaces_an_existing_signature(unsigned_package, key_prefix, tmp_p
 
     capsys.readouterr()
     main(["verify", str(unsigned_package), "--trusted-key", _trusted_entry(other_prefix, "other")])
-    assert "key name: other" in capsys.readouterr().out
+    assert "  key name  other" in capsys.readouterr().out
     with zipfile.ZipFile(unsigned_package) as archive:
         assert archive.namelist().count("CONTENTS.json.minisig") == 1
 
@@ -116,7 +117,7 @@ def test_a_package_signed_by_the_minisign_tool_verifies(unsigned_package, capsys
     capsys.readouterr()
 
     assert main(["verify", str(unsigned_package), "--trusted-key", entry]) == 0
-    assert "trusted" in capsys.readouterr().out.splitlines()
+    assert "✓ trusted" in capsys.readouterr().out.splitlines()
 
 
 def test_verify_reports_a_signature_that_does_not_belong_to_the_package(unsigned_package, key_prefix, capsys):
@@ -130,7 +131,7 @@ def test_verify_reports_a_signature_that_does_not_belong_to_the_package(unsigned
     capsys.readouterr()
 
     assert main(["verify", str(unsigned_package), "--trusted-key", _trusted_entry(key_prefix)]) == 1
-    assert capsys.readouterr().out.splitlines()[0] == "invalid"
+    assert capsys.readouterr().out.splitlines()[0] == "✗ invalid"
 
 
 def test_verify_refuses_a_malformed_trusted_key(unsigned_package, capsys):
@@ -156,14 +157,18 @@ def test_keygen_sign_and_verify_json_give_the_key_and_the_trust_and_never_the_se
     assert main(["keygen", "--out", str(prefix), "--json"]) == 0
     out = capsys.readouterr().out
     keygen = json.loads(out)["data"]
+    assert_declared_data("keygen", keygen)
     assert keygen["key_id"] == PublicKey.from_text(prefix.with_suffix(".pub").read_text()).display_id
     assert prefix.with_suffix(".key").read_text().splitlines()[-1] not in out
 
     assert main(["sign", str(unsigned_package), "--key", f"{prefix}.key", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["key_id"] == keygen["key_id"]
+    signed = json.loads(capsys.readouterr().out)["data"]
+    assert signed["key_id"] == keygen["key_id"]
+    assert_declared_data("sign", signed)
 
     assert main(["verify", str(unsigned_package), "--trusted-key", keygen["trusted_keys_entry"], "--json"]) == 0
     verified = json.loads(capsys.readouterr().out)["data"]
+    assert_declared_data("verify", verified)
     assert (verified["trust"], verified["key_id"], verified["key_name"]) == ("trusted", keygen["key_id"], "release")
 
 

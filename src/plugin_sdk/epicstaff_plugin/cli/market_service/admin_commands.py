@@ -13,7 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from epicstaff_plugin.cli.market_service import listing_commands, release_views
+from epicstaff_plugin.cli.command_info import ALWAYS
+from epicstaff_plugin.cli.market_service import columns, listing_commands, release_views
 from epicstaff_plugin.cli.market_service.call import (
     Call,
     group,
@@ -25,6 +26,7 @@ from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.dev_commands import add_token_options, create_token
 from epicstaff_plugin.cli.market_service.release_views import add_out_options
 from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.prompts import FILE, prompted
 
 ADMIN_SCOPES = (
     "plugins:read",
@@ -144,7 +146,12 @@ def _releases(admin: argparse._SubParsersAction) -> None:
         admin, "releases", "the review queue and every release", dest="releases_command"
     )
     listed = leaf(
-        releases, "list", "list releases, the review queue first", releases_list, paged=True
+        releases,
+        "list",
+        "list releases, the review queue first",
+        releases_list,
+        paged=True,
+        columns=columns.RELEASES,
     )
     listed.add_argument("--state", metavar="STATE", help="only this state, such as in_review")
     release_views.register(releases, "/releases", "release")
@@ -252,7 +259,14 @@ def _revoke_release_body(call: Call) -> dict[str, Any]:
 
 def _developers(admin: argparse._SubParsersAction) -> None:
     developers = group(admin, "developers", "developer accounts", dest="developers_command")
-    listed = leaf(developers, "list", "list developers", developers_list, paged=True)
+    listed = leaf(
+        developers,
+        "list",
+        "list developers",
+        developers_list,
+        paged=True,
+        columns=columns.DEVELOPERS,
+    )
     listed.add_argument(
         "--status", metavar="STATUS", help="only this status, such as active or blocked"
     )
@@ -270,6 +284,7 @@ def _developers(admin: argparse._SubParsersAction) -> None:
         "list the uploads a developer's key signed",
         developer_key_uploads,
         paged=True,
+        columns=columns.UPLOADS,
     )
     uploads.add_argument("developer_id", metavar="DEVELOPER", help="the developer id")
     uploads.add_argument("key_id", metavar="KEY", help="the key id")
@@ -326,23 +341,27 @@ def _developers(admin: argparse._SubParsersAction) -> None:
     _required_reason(unban)
     unban.set_defaults(decision_body=lambda call: {"reason": call.arguments.reason})
 
-    for name, path, help_text in (
+    for name, path, help_text, credential, metavar, credential_help in (
         (
             "revoke-key",
             "/developers/{developer_id}/keys/{key_id}/revoke",
             "revoke a developer's signing key",
+            "key_id",
+            "KEY",
+            "the key's id",
         ),
         (
             "revoke-token",
-            "/developers/{developer_id}/tokens/{key_id}/revoke",
+            "/developers/{developer_id}/tokens/{token_id}/revoke",
             "revoke a developer's API token",
+            "token_id",
+            "TOKEN",
+            "the token's id",
         ),
     ):
         command = _decision(developers, name, help_text, path)
         command.add_argument("developer_id", metavar="DEVELOPER", help="the developer id")
-        command.add_argument(
-            "key_id", metavar="KEY" if name == "revoke-key" else "TOKEN", help="its id"
-        )
+        command.add_argument(credential, metavar=metavar, help=credential_help)
         _optional_reason(command)
         command.set_defaults(decision_body=_reason_body)
 
@@ -386,7 +405,12 @@ def _moderation(admin: argparse._SubParsersAction) -> None:
         admin, "moderation", "the moderation log and revocations", dest="moderation_command"
     )
     log = leaf(
-        moderation, "log", "list moderation decisions, newest first", moderation_log, paged=True
+        moderation,
+        "log",
+        "list moderation decisions, newest first",
+        moderation_log,
+        paged=True,
+        columns=columns.MODERATION_LOG,
     )
     log.add_argument("--kind", metavar="KIND", help="only this kind of decision")
     leaf(
@@ -412,6 +436,7 @@ def _plugins(admin: argparse._SubParsersAction) -> None:
         "list the registered plugin ids",
         lambda call: call.list("/plugins"),
         paged=True,
+        columns=columns.PLUGIN_IDS,
     )
     standing = leaf(plugins, "standing", "show a plugin's blocks and revocations", plugin_standing)
     standing.add_argument("plugin", metavar="PLUGIN", help="the plugin id")
@@ -452,7 +477,13 @@ def plugin_standing(call: Call) -> Any:
 
 def _admins(admin: argparse._SubParsersAction) -> None:
     admins = group(admin, "admins", "the market's administrators", dest="admins_command")
-    leaf(admins, "list", "list administrators", lambda call: call.get("/admins"))
+    leaf(
+        admins,
+        "list",
+        "list administrators",
+        lambda call: call.get("/admins"),
+        columns=columns.ADMINISTRATORS,
+    )
     history = leaf(admins, "history", "list an administrator's account events", admin_history)
     history.add_argument("admin_id", metavar="ID", help="the administrator's id")
 
@@ -563,6 +594,7 @@ def _check_exceptions(admin: argparse._SubParsersAction) -> None:
         "list check exceptions",
         lambda call: call.list("/check-exceptions"),
         paged=True,
+        columns=columns.CHECK_EXCEPTIONS,
     )
     add = _decision(
         exceptions, "add", "allow one finding of a release's checks", "/check-exceptions"
@@ -602,12 +634,16 @@ def _review_policy(admin: argparse._SubParsersAction) -> None:
     change = _decision(
         policy, "set", "change the review policy from a JSON file", "/review-policy", "PUT"
     )
-    change.add_argument(
-        "--file",
-        type=Path,
-        required=True,
-        metavar="FILE",
-        help='JSON file: {"rules": {...}, "blocked_licences": [...]}, as `show` prints them',
+    prompted(
+        change.add_argument(
+            "--file",
+            type=Path,
+            required=True,
+            metavar="FILE",
+            help='JSON file: {"rules": {...}, "blocked_licences": [...]}, as `show` prints them',
+        ),
+        "Review policy file (JSON)",
+        FILE,
     )
     _required_reason(change, "why, kept with the new version")
     change.add_argument(
@@ -661,6 +697,7 @@ def _market(admin: argparse._SubParsersAction) -> None:
         "list",
         "list read tokens (labels and tails only)",
         lambda call: call.get("/market/read-tokens"),
+        columns=columns.READ_TOKENS,
     )
     create = _decision(
         read_tokens, "create", "create a read token; shown once", "/market/read-tokens"
@@ -695,12 +732,14 @@ def _tokens(admin: argparse._SubParsersAction) -> None:
         "list",
         "list your admin tokens (never their secrets)",
         lambda call: call.get("/admin-tokens"),
+        columns=columns.ADMIN_TOKENS,
     )
     create = leaf(
         tokens,
         "create",
         "create an admin API token, confirmed with your password and code; shown once",
         admin_token_create,
+        person=ALWAYS,
     )
     add_token_options(create, ADMIN_SCOPES, MAX_ADMIN_TOKEN_DAYS)
     revoke = leaf(tokens, "revoke", "revoke one of your admin tokens", admin_token_revoke)

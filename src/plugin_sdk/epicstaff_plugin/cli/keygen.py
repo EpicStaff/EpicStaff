@@ -2,9 +2,11 @@
 
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
+from epicstaff_plugin.cli.human import key_values
 from epicstaff_plugin.cli.output import FILE_EXISTS, Output, UsageError
 from epicstaff_plugin.signing import generate_secret_key
 
@@ -43,11 +45,24 @@ def keygen(prefix: Path, output: Output) -> dict[str, Any]:
         except OSError as error:
             raise UsageError(f"cannot write {path}: {error.strerror or error}") from None
     trusted_keys_entry = f"{_key_name(prefix)}:{public_key.to_text()}"
-    output.line(f"key id: {public_key.display_id}")
-    output.line(f"fingerprint: {public_key.fingerprint}")
-    output.line(f"secret key: {secret_path} (unencrypted; keep it private)")
-    output.line(f"public key: {public_path}")
-    output.line(f"PLUGINS_TRUSTED_SIGNING_KEYS entry: {trusted_keys_entry}")
+    style = output.style
+    output.line(style.ok("created a signing key pair"))
+    output.lines(
+        key_values(
+            [
+                ("key id", public_key.display_id),
+                ("fingerprint", public_key.fingerprint),
+                ("secret key", f"{secret_path} (unencrypted; keep it private)"),
+                ("public key", str(public_path)),
+                ("trust entry", f"{trusted_keys_entry} (a PLUGINS_TRUSTED_SIGNING_KEYS entry)"),
+            ],
+            style,
+        )
+    )
+    output.hint(
+        f"epicstaff-plugin market dev keys register --key {shlex.quote(str(secret_path))} "
+        f"--purpose production --label {shlex.quote(_key_name(prefix))}"
+    )
     return {
         "key_id": public_key.display_id,
         "fingerprint": public_key.fingerprint,

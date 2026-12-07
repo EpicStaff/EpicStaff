@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import shlex
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,6 +15,7 @@ from epicstaff_plugin.cli.backend_wheels import (
     read_local_wheel,
     with_backend_wheels,
 )
+from epicstaff_plugin.cli.human import key_values, short_digest, size_text
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import (
     PACKAGE_INVALID,
@@ -50,6 +52,9 @@ def pack(
 ) -> dict[str, Any]:
     """Build the package; what was written, the `data` of `--json`.
 
+    Each step is a `phase_started` and `phase_finished` event: check_source, download_wheels (per
+    platform), write_package, read_back.
+
     Raises:
         RefusedError: The source breaks a rule, pip could not download a wheel, or the written
             package does not read back (`package_invalid`, with every problem). No package is
@@ -69,8 +74,11 @@ def pack(
     output.line(OPEN_CODE_NOTICE)
     # Downloaded wheels and the packaged lock live here until the package is written.
     with tempfile.TemporaryDirectory(prefix="epicstaff-plugin-pack-") as work_directory:
+        subject = str(source_directory)
         try:
+            output.emit("phase_started", phase="check_source")
             source = collect_source(source_directory, spa_directory, spa_lock)
+            subject = f"{source.manifest.id} {source.manifest.version}"
             if source.manifest.spa is not None and not source.includes_spa:
                 raise PackageProblemsError(
                     [
@@ -80,6 +88,7 @@ def pack(
                     ]
                 )
             _report_spa_lock(source, output)
+            output.emit("phase_finished", phase="check_source")
             if download_wheels or local_wheels:
                 source = with_backend_wheels(
                     source,
@@ -87,11 +96,12 @@ def pack(
                     download=download_wheels,
                     platforms=target_platforms,
                     local_wheels=local_wheels,
+                    emit=output.emit,
                 )
             if problems := packed_requirement_problems(source, target_platforms):
                 raise PackageProblemsError(problems)
         except PackageProblemsError as error:
-            raise _invalid(error.problems) from None
+            raise _invalid(error.problems, subject) from None
         return _write(source, secret_key, output_path, output)
 
 
@@ -112,11 +122,13 @@ def _report_spa_lock(source: PackageSource, output: Output) -> None:
 def _write(
     source: PackageSource, secret_key: SecretKey | None, output_path: Path, output: Output
 ) -> dict[str, Any]:
+    manifest = source.manifest
+    subject = f"{manifest.id} {manifest.version}"
+    output.emit("phase_started", phase="write_package")
     described = source.describe()
     if problems := source.problems(described):
-        raise _invalid(problems)
+        raise _invalid(problems, subject)
 
-    manifest = source.manifest
     contents = build_contents(manifest.id, manifest.version, described.values())
     entries = [_file_entry(file.path, file.source) for file in source.files]
     entries.append(_bytes_entry(CONTENTS_FILE_NAME, contents))
@@ -127,21 +139,20 @@ def _write(
         write_package(output_path, entries)
     except OSError as error:
         raise UsageError(f"cannot write {output_path}: {error.strerror or error}") from None
+    output.emit("phase_finished", phase="write_package", files=len(described))
 
     # Read back with the same rules EpicStaff applies, so a file that changed while packing,
     # or one that compresses too well, is caught here rather than at upload.
+    output.emit("phase_started", phase="read_back")
     try:
         read_package_file(output_path)
     except PackageProblemsError as error:
         output_path.unlink(missing_ok=True)
-        raise _invalid(error.problems) from None
+        raise _invalid(error.problems, subject) from None
+    output.emit("phase_finished", phase="read_back")
     key_id = secret_key.public_key.display_id if secret_key else None
-    signed = f"signed with key {key_id}" if key_id else "unsigned"
-    output.line(
-        f"packed {output_path} ({manifest.id} {manifest.version}, {len(described)} files, {signed})"
-    )
     lock = source.file(SPA_LOCK_PATH)
-    return {
+    data = {
         "path": str(output_path),
         "id": manifest.id,
         "version": manifest.version,
@@ -154,10 +165,34 @@ def _write(
         "notice": OPEN_CODE_NOTICE,
         "warnings": output.warnings,
     }
+    _show_packed(data, output)
+    return data
 
 
-def _invalid(problems: Sequence[Problem]) -> RefusedError:
-    return RefusedError("the package was not written", PACKAGE_INVALID, problems=problems)
+def _show_packed(data: dict[str, Any], output: Output) -> None:
+    style = output.style
+    output.line(style.ok(f"packed {data['id']} {data['version']}"))
+    pairs = [
+        ("file", data["path"]),
+        ("size", size_text(data["size"])),
+        ("files", str(data["files"])),
+        ("sha256", short_digest(data["sha256"], style)),
+        ("signed", f"key {data['key_id']}" if data["signed"] else "no (unsigned)"),
+    ]
+    if data["spa_lock"] is not None:
+        pairs.append(("spa lock", data["spa_lock"]))
+    output.lines(key_values(pairs, style))
+    package = shlex.quote(data["path"])
+    if data["signed"]:
+        output.hint(f"epicstaff-plugin market dev upload {package} --wait")
+    else:
+        output.hint(f"epicstaff-plugin sign {package} --key <secret key>")
+
+
+def _invalid(problems: Sequence[Problem], subject: str) -> RefusedError:
+    return RefusedError(
+        "the package was not written", PACKAGE_INVALID, problems=problems, subject=subject
+    )
 
 
 def _sha256(path: Path) -> str:

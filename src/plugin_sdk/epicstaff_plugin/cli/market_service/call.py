@@ -20,7 +20,10 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from epicstaff_plugin.cli import prompts
+from epicstaff_plugin.cli.command_info import MARKET_ANSWER, NEVER, SOMETIMES, describe_as
 from epicstaff_plugin.cli.market_service.client import Answer, MarketClient, MarketError, segment
+from epicstaff_plugin.cli.market_service.columns import Column
 from epicstaff_plugin.cli.market_service.confirm import Terminal
 from epicstaff_plugin.cli.market_service.profiles import (
     TOKEN_ENVIRONMENT_VARIABLE,
@@ -31,7 +34,7 @@ from epicstaff_plugin.cli.market_service.profiles import (
     profile_name,
     resolve_market,
 )
-from epicstaff_plugin.cli.market_service.render import print_human, shown
+from epicstaff_plugin.cli.market_service.render import Listing, print_human, shown
 from epicstaff_plugin.cli.output import (
     EXIT_INVALID,
     EXIT_NOT_PERMITTED,
@@ -41,7 +44,7 @@ from epicstaff_plugin.cli.output import (
     CommandError,
     Output,
     UsageError,
-    add_json_option,
+    add_output_options,
     json_output_requested,
 )
 
@@ -126,15 +129,25 @@ def leaf(
     human_only: bool = False,
     paged: bool = False,
     market: bool = True,
+    person: str = SOMETIMES,
+    data: tuple[str, ...] = MARKET_ANSWER,
+    columns: tuple[Column, ...] | None = None,
 ) -> argparse.ArgumentParser:
     """A command that talks to a market service, with the common options.
 
     `human_only`: it may become a pending action (`--wait`, `--wait-timeout`).
-    `paged`: it lists (`--page`, `--all`). `market`: it takes `--market`, `--profile` and
-    `--no-input` (only `market profiles` does not).
+    `paged`: it lists (`--page`, `--all`). `market`: it takes `--market`, `--allow-http` and
+    `--profile` (only `market profiles` does not). `person` and `data`: what `describe` says
+    (`command_info`). `columns`: what a person reads of a list (`columns`); without, every plain
+    field.
     """
     parser = parent.add_parser(name, help=help_text, description=help_text)
     parser.set_defaults(**{HANDLER_DEFAULT: handler})
+    describe_as(parser, data=data, network=market, person=person if market else NEVER)
+    listed = getattr(parent, "_prog_prefix", "").rsplit(" ", 1)[-1] if name == "list" else name
+    parser.set_defaults(
+        result_noun=_NOUNS.get(listed, listed.replace("-", " ")), result_columns=columns
+    )
     if market:
         parser.add_argument(
             "--market",
@@ -154,12 +167,7 @@ def leaf(
             help="the kept credential to use (default: EPICSTAFF_MARKET_PROFILE, then the "
             "market's default profile)",
         )
-        parser.add_argument(
-            "--no-input",
-            action="store_true",
-            help="never ask at the terminal: a command that needs a person exits 6",
-        )
-    add_json_option(parser)
+    add_output_options(parser)
     if paged:
         pages = parser.add_mutually_exclusive_group()
         pages.add_argument("--page", type=positive_number, metavar="N", help="the page to show")
@@ -180,6 +188,19 @@ def leaf(
     return parser
 
 
+_NOUNS = {
+    "pending": "pending actions",
+    "history": "entries",
+    "log": "entries",
+    "queue": "pages",
+    "plugin-ids": "plugin ids",
+    "key-uploads": "uploads",
+    "check-exceptions": "check exceptions",
+    "read-tokens": "read tokens",
+    "admins": "administrators",
+}
+
+
 def is_market_service_command(arguments: argparse.Namespace) -> bool:
     return getattr(arguments, HANDLER_DEFAULT, None) is not None
 
@@ -188,6 +209,16 @@ def run(arguments: argparse.Namespace) -> int:
     """Run a market service command and return its exit code."""
     output = Output(json_mode=json_output_requested(getattr(arguments, "json", False)))
     call = Call(arguments, output)
+    listing = Listing(
+        noun=getattr(arguments, "result_noun", None),
+        page=getattr(arguments, "page", None),
+        every_page=getattr(arguments, "all", False),
+        columns=getattr(arguments, "result_columns", None),
+    )
+
+    def human(data: Any) -> None:
+        print_human(data, listing, output.style)
+
     try:
         try:
             with output.standard_output_reserved():
@@ -197,7 +228,9 @@ def run(arguments: argparse.Namespace) -> int:
     except Done as done:
         if done.exit_code == EXIT_OK or not output.json_mode:
             if not done.printed:
-                output.success(done.data, human=print_human)
+                output.success(done.data, human=human)
+            elif done.exit_code == EXIT_OK:
+                output.print_hint()
             if done.exit_code != EXIT_OK:
                 output.note(f"epicstaff-plugin: {done.code}: {done.message}")
             return done.exit_code
@@ -212,7 +245,7 @@ def run(arguments: argparse.Namespace) -> int:
         return output.failure(
             CommandError("stopped", code="interrupted", exit_code=EXIT_OUTCOME_UNKNOWN)
         )
-    output.success(data, human=print_human)
+    output.success(data, human=human)
     return EXIT_OK
 
 
@@ -223,7 +256,9 @@ class Call:
         self.arguments = arguments
         self.output = output
         self.terminal = Terminal(
-            no_input=getattr(arguments, "no_input", False),
+            allowed=prompts.prompting_allowed(
+                no_input=getattr(arguments, "no_input", False), json_mode=output.json_mode
+            ),
             argv=getattr(arguments, "command_line", None),
         )
         self._origin: str | None = None
@@ -247,12 +282,29 @@ class Call:
             except CredentialsError as error:
                 raise UsageError(str(error)) from None
             if origin is None:
+                origin = self._asked_market()
+            if origin is None:
                 raise UsageError(
                     "which market? Give --market <url>, set EPICSTAFF_MARKET_URL, or log in "
                     "with `epicstaff-plugin market login --market <url>`"
                 )
             self._origin = origin
         return self._origin
+
+    def _asked_market(self) -> str | None:
+        """The market a person types when none is named or kept; None when nobody can be asked."""
+        if not self.terminal.allowed:
+            return None
+        while True:
+            answer = prompts.read_answer("Market address (https://...): ", echo=True)
+            if answer is None:
+                return None
+            try:
+                return resolve_market(
+                    answer.strip(), allow_http=getattr(self.arguments, "allow_http", False)
+                )
+            except ValueError as error:
+                self.output.note(f"  {error}")
 
     @property
     def credential(self) -> FoundCredential:
@@ -363,11 +415,19 @@ class Call:
         if answer.status != 202 or not isinstance(pending, dict):
             return answer.data
         identifier = pending.get("id")
-        self.output.note(
-            f"pending action {shown(identifier)}: {shown(pending.get('summary'))}; its owner "
-            "approves it in the console or with `epicstaff-plugin market account pending "
-            f"approve {shown(identifier)}`; expires {shown(pending.get('expires_at'))}"
-        )
+        if self.output.json_mode:
+            self.output.emit(
+                "pending_action_created",
+                id=identifier,
+                summary=pending.get("summary"),
+                expires_at=pending.get("expires_at"),
+            )
+        else:
+            self.output.note(
+                f"pending action {shown(identifier)}: {shown(pending.get('summary'))}; its owner "
+                "approves it in the console or with `epicstaff-plugin market account pending "
+                f"approve {shown(identifier)}`; expires {shown(pending.get('expires_at'))}"
+            )
         if not getattr(self.arguments, "wait", False) or not isinstance(identifier, str):
             return answer.data
         return self.follow_pending(identifier, self.arguments.wait_timeout)
@@ -379,6 +439,7 @@ class Call:
         delay = FIRST_POLL_SECONDS
         unreachable_reads = 0
         action: Any = None
+        last_status: Any = PENDING
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -415,6 +476,9 @@ class Call:
                 unreachable_reads = 0
                 status = action.get("status") if isinstance(action, dict) else None
                 result = action.get("result") if isinstance(action, dict) else None
+                if status != last_status:
+                    last_status = status
+                    self.output.emit("pending_action_status", id=identifier, status=status)
                 # Approved, but the action it holds has not run yet: its result comes next.
                 if status == PENDING or (status == "approved" and result is None):
                     continue

@@ -22,9 +22,11 @@ import ipaddress
 import os
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +90,7 @@ DEFAULT_DATABASE_CONNECTIONS = 5
 APP_FACTORY = "epicstaff_plugin.serve:create_app"
 PYTHON_PATH_ENVIRONMENT_VARIABLE = "PYTHONPATH"
 GIT_TIMEOUT_SECONDS = 5
+READY_PROBE_SECONDS = 0.2
 KEEP_OUTSIDE_SOURCE = "keep it outside your plugin's source: it holds keys and secret settings"
 # Variables the backend must not inherit: `serve` would use the socket instead of binding, and
 # the database variables come only from --database-url.
@@ -165,6 +168,7 @@ def develop(
         raise UsageError(
             f"a file of the source holds an EpicStaff key or runtime file: {KEEP_OUTSIDE_SOURCE}",
             problems=secret_problems,
+            subject=str(source_directory),
         )
     runtime_path = runtime_file.resolve()
     if runtime_path.is_relative_to(source_directory.resolve()):
@@ -254,8 +258,13 @@ def develop(
     }
     if reload:
         settings["reload_dirs"] = [str(backend_source)]
+    backend_url = f"http://{_shown_host(host)}:{port}"
+    plugin_url = f"{runtime.epicstaff_public_url.rstrip('/')}/plugins/{manifest.id}"
     try:
-        with _termination_as_interrupt():
+        with (
+            _termination_as_interrupt(),
+            _readiness_reported(output, host, port, backend_url, plugin_url),
+        ):
             uvicorn.run(APP_FACTORY, **settings)
     except KeyboardInterrupt:
         # Without reload, uvicorn raises the signal again once it has shut down: a stop.
@@ -273,8 +282,8 @@ def develop(
         "name": manifest.name,
         "version": manifest.version,
         "installed_version": runtime.plugin.version,
-        "backend_url": f"http://{_shown_host(host)}:{port}",
-        "plugin_url": f"{runtime.epicstaff_public_url.rstrip('/')}/plugins/{manifest.id}",
+        "backend_url": backend_url,
+        "plugin_url": plugin_url,
         "reload": reload,
         "database": _database_data(database),
         "warnings": output.warnings,
@@ -359,8 +368,9 @@ def print_start_text(
     """Print once, before it starts, where to point EpicStaff and how this backend differs from
     the plugin node. Never a key, a secret setting or a database password.
 
-    With `--json` it all goes to standard error at once, so the address and the warnings are
-    there while the backend runs, and the notes, warnings and hints are also `data.warnings`.
+    With `--json` it is events on standard error instead, so the address and the warnings are
+    there while the backend runs: `backend_starting`, then a `warning` for each note, warning and
+    hint, which are also `data.warnings` at the end.
 
     Args:
         unignored_in: The git work tree the runtime file is in when no ignore rule covers it.
@@ -369,15 +379,22 @@ def print_start_text(
     epicstaff = runtime.epicstaff_public_url.rstrip("/")
 
     def show(line: str) -> None:
-        if output.json_mode:
-            output.note(line)
-        else:
-            output.line(line)
+        output.line(line)
 
     def notice(code: str, label: str | None, message: str) -> None:
         output.warn(code, message, label=label)
         if output.json_mode:
-            output.note(f"{label}: {message}" if label else message)
+            output.emit("warning", code=code, message=message)
+
+    if output.json_mode:
+        output.emit(
+            "backend_starting",
+            id=manifest.id,
+            version=manifest.version,
+            installed_version=installed,
+            backend_url=f"http://{_shown_host(host)}:{port}",
+            plugin_url=f"{epicstaff}/plugins/{manifest.id}",
+        )
 
     show(f"{manifest.name} ({manifest.id}) {manifest.version} from {source_directory}")
     show(f"Installed in EpicStaff: {installed}")
@@ -532,6 +549,46 @@ def _termination_as_interrupt() -> Iterator[None]:
 
 def _interrupt(signal_number: int, frame: object) -> None:
     raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def _readiness_reported(
+    output: Output, host: str, port: int, backend_url: str, plugin_url: str
+) -> Iterator[None]:
+    """With `--json`, a `backend_ready` event once the backend's port accepts connections, from
+    a thread that asks every `READY_PROBE_SECONDS` while the block runs."""
+    if not output.json_mode:
+        yield
+        return
+    stopped = threading.Event()
+    address = _probe_address(host)
+
+    def probe() -> None:
+        while not stopped.wait(READY_PROBE_SECONDS):
+            try:
+                with socket.create_connection((address, port), timeout=READY_PROBE_SECONDS):
+                    pass
+            except OSError:
+                continue
+            output.emit("backend_ready", backend_url=backend_url, plugin_url=plugin_url)
+            return
+
+    thread = threading.Thread(target=probe, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
+
+
+def _probe_address(host: str) -> str:
+    """Where to connect to reach a server listening on `host`: this machine for any address."""
+    if host in ("0.0.0.0", ""):
+        return "127.0.0.1"
+    if host == "::":
+        return "::1"
+    return host
 
 
 def _shown_host(host: str) -> str:

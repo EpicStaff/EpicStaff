@@ -56,7 +56,28 @@ Every command takes `--json` and prints exactly one document:
 `{"ok": false, "error": {"code", "message", "status", "retry_after", "details"}, "exit_code": n}`.
 Set `EPICSTAFF_PLUGIN_OUTPUT=json` in the agent's environment to get it from every command,
 `validate`, `pack` and the other local commands included, without adding `--json` to each
-([JSON output](../reference/cli.md#json-output)). `market whoami --json` lists the credential's `capabilities`, which is what the agent may call.
+([JSON output](../reference/cli.md#json-output)). `market whoami --json` lists the credential's
+`capabilities`, which is what the agent may call.
+
+Let the agent learn the tool from the tool itself, so what it knows matches the version it runs:
+
+```bash
+epicstaff-plugin describe --guide
+epicstaff-plugin describe --json
+```
+
+`describe --guide` prints the guide for agents shipped with the tool: always `--json --no-input`,
+what each exit code asks of it, and what only a person may do. Put it in the agent's
+instructions, or have the agent run it first. `describe --json` lists every command with its
+arguments (required or not, kind, choices, default), whether it uses the network or may need a
+person, the fields of its `data`, and every exit code, error code and event
+([`describe`](../reference/cli.md#epicstaff-plugin-describe)).
+
+While a long command works, standard error carries its progress as one JSON object per line,
+such as `{"event":"build_state","release_id":"...","state":"checking","failure_code":null}`:
+the upload, each state of the build under `--wait`, the verdict, a pending action's status
+([Progress events](../reference/cli.md#progress-events)). Standard output stays the one result
+document; skip standard error lines that are not such objects.
 
 | Exit | The agent should |
 |---|---|
@@ -69,8 +90,11 @@ Set `EPICSTAFF_PLUGIN_OUTPUT=json` in the agent's environment to get it from eve
 | `6` | Hand `error.details.command` to you: a person runs it at a terminal |
 | `7` | Retry after `error.retry_after` seconds, or later |
 
-Pass `--no-input` so a command never waits for a prompt nobody answers: a command that would ask
-exits `6` at once. Without a terminal the result is the same.
+Pass `--no-input` too. At a terminal the tool asks for a required value left out; with
+`--no-input`, `--json`, `EPICSTAFF_PLUGIN_OUTPUT=json`, a non-empty `CI` or a standard input that
+is not a terminal it never asks and nothing waits: a value left out is exit `2` at once, and a
+password or code only a person gives is exit `6`
+([Asking for a value left out](../reference/cli.md#asking-for-a-value-left-out)).
 
 ## Hand decisions to a person
 

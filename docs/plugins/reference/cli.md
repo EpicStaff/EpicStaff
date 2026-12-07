@@ -43,6 +43,7 @@ own virtual environment, where your backend's lock is installed
 | [`market dev ...`](#market-service-commands) | A developer's plugins, uploads and builds, signing keys, tokens and Store pages on a market service |
 | [`market admin ...`](#market-service-commands) | An administrator's reviews, moderation, developers, administrators, Store pages, policy, market access and tokens |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
+| [`describe`](#epicstaff-plugin-describe) | Describes every command for an agent, or prints the guide for agents |
 
 ## Exit codes and output
 
@@ -53,20 +54,70 @@ Every command exits with:
 | `0` | It succeeded. `verify` also exits `0` for an Untrusted package; `dev` when you stop it |
 | `1` | The source or package breaks a rule, or `dev` could not start |
 | `2` | It was called wrongly: a missing file, a bad option, an output that already exists |
-| `3` | `--wait` only: the wait ended before a decision ([`market dev upload`](#epicstaff-plugin-market-dev-upload), a [pending action](#pending-actions)) |
+| `3` | The outcome is not known: a `--wait` ended before a decision ([`market dev upload`](#epicstaff-plugin-market-dev-upload), a [pending action](#pending-actions)), or Ctrl-C (or Ctrl-D at a question) stopped it |
 | `4`–`7` | The market service commands only: sign in, not permitted, a person must confirm, try later ([Exit codes of the market service commands](#exit-codes-of-the-market-service-commands)) |
 
-A rule a package breaks is printed on standard output as one `loc: message` line per problem,
-with the same `loc` EpicStaff's upload answers with ([Manifest and package
-format](manifest.md#errors)):
+The rules a source or package breaks are printed on standard output, grouped by the file they
+are about, under a heading that counts them:
 
 ```
-manifest.id: 'admin' is reserved
-package.spa/passwd: is a symbolic link
+✗ weather 0.7.0 — 2 problems
+manifest.json
+  id: 'admin' is reserved
+spa/passwd
+  is a symbolic link
 ```
 
-A wrong call is printed on standard error as `epicstaff-plugin: error: <message>`. Every command
-takes `--help`.
+With `--json` each problem keeps the `loc` EpicStaff's upload answers with, such as
+`manifest.id` or `package.spa/passwd` ([Manifest and package format](manifest.md#errors)): read
+that, not the text. A wrong call is printed on standard error as
+`epicstaff-plugin: error: <message>`. Every command takes `--help`.
+
+### Asking for a value left out
+
+At a terminal, a command asks for a required value you left out instead of failing, one question
+at a time, in the order the command declares them, on standard error. `pack` alone, in a folder
+that is not a plugin's, asks:
+
+```
+Plugin source folder: plugin-samples/weather
+Package file to write [weather-0.7.0.esplugin]:
+```
+
+- A default is shown in brackets; Enter takes it. `validate`, `pack`, `sign`, `verify` and
+  `market dev upload` default to the current folder when it holds a `manifest.json`, or to its
+  only `.esplugin` file. A choice lists its values: `Purpose [production/development] (production)`.
+- Tab completes a path, and `~` is your home folder.
+- An answer that does not fit (a file that does not exist, a value not among the choices, a
+  number out of range) is asked again, with the reason.
+- A secret, such as a password, a two-factor code or a setup link, is read from the terminal
+  itself (`/dev/tty`, or the console on Windows) and is not shown as you type.
+- Ctrl-C, or Ctrl-D at a question, stops it: `interrupted`, exit `3`.
+
+Nothing is ever asked with `--no-input`, `--json` or `EPICSTAFF_PLUGIN_OUTPUT=json`, when the
+`CI` variable is set to anything but empty, or when standard input is not a terminal (a pipe, a
+file, `< /dev/null`). A value left out is then a usage error, exit `2`, at once, and nothing waits
+for input. A password or a code, which only a person gives, is
+[`human_confirmation_required`](#human-only-actions-and-confirmations), exit `6`, instead.
+Options that exclude each other, such as `market revoke`'s `--version` and `--all-versions`, are
+never asked for: give one.
+
+### Output for a person
+
+Without `--json`, output is written for a person and its wording may change; a script reads
+`--json` instead.
+
+- `✓` starts a success, `✗` a failure and `!` something worth a look (`! untrusted`, a warning).
+  A result's details follow as an aligned block (`pack`, `keygen`, `sign`, `verify`). Where the
+  terminal's encoding cannot write them, they are `+`, `x` and `!`.
+- After a success, `Next:` on standard error names the command you most likely run next, such as
+  `Next: epicstaff-plugin market dev upload weather-0.7.0.esplugin --wait`. It never appears with
+  `--json`.
+- Colour is used only when the output is a terminal and `NO_COLOR` is unset or empty; `TERM=dumb`
+  turns it off, and `FORCE_COLOR` (anything but `0`) turns it on for a pipe. A table is cut to the
+  terminal's width; a pipe gets it whole.
+- Text that comes from a package or a market, a problem's message and place included, is printed
+  without its control characters, so it cannot drive your terminal.
 
 ### JSON output
 
@@ -88,10 +139,12 @@ by itself: piping the output or writing it to a file still prints for a person.
   added. `status` and `retry_after` are set only by a [market service
   command](#output-and---json), from the market's answer. `details` holds what the code's row
   below names, or `null`.
-- The `warning:` and `note:` lines of `validate`, `pack` and `dev` that ask for a look are
-  `data.warnings`, a list of `{"code", "message"}`, and `details.warnings` when the command
-  fails after one. `pack`'s `note: packing <file> as …` is `data.spa_lock`; the notes of
-  `market revoke` and `market check` are `data.notes`, a list of strings.
+- The `!` lines of `validate`, `pack` and `dev` that ask for a look are `data.warnings`, a list
+  of `{"code", "message"}`, and `details.warnings` when the command fails after one. `pack`'s
+  `note: packing <file> as …` is `data.spa_lock`; the notes of `market revoke` and
+  `market check` are `data.notes`, a list of strings.
+- Nothing is ever asked at the terminal ([Asking for a value left out](#asking-for-a-value-left-out)).
+- Standard error carries [progress events](#progress-events), one JSON object per line.
 - A rule a package breaks is a problem, `{"loc", "code", "message"}`: `loc` as above, `code`
   `secret_found` for a file that holds an EpicStaff key or a runtime file (remove the file from
   the source; never quote it) and `invalid` for every other rule.
@@ -132,15 +185,48 @@ epicstaff-plugin validate plugin-samples/weather --spa-dir plugin-samples/weathe
 EPICSTAFF_PLUGIN_OUTPUT=json epicstaff-plugin verify weather-0.7.0.esplugin
 ```
 
+### Progress events
+
+With `--json`, a long command reports its progress on standard error, one JSON object per line,
+each with an `event` field, while standard output stays the one result document. Without
+`--json` the same progress is printed for a person. Lines that are not such objects come from
+other programs (`pip`, uvicorn, your backend): skip them. Event names and fields are stable; new
+ones may be added. [`describe --json`](#epicstaff-plugin-describe) lists them.
+
+| `event` | Fields | Command | When |
+|---|---|---|---|
+| `note` | `message` | any | A line a person reads without `--json`: what the command did or does next |
+| `phase_started` | `phase`; `platform`, `requirements` for `download_wheels` | `pack` | A step began: `check_source`, `download_wheels` (once per platform, with `--download-wheels`), `write_package`, `read_back` |
+| `phase_finished` | `phase`; `platform`, `wheels` for `download_wheels`; `files` for `write_package` | `pack` | The step ended |
+| `upload_started` | `file`, `size` (bytes) | `market dev upload` | The package starts streaming |
+| `upload_progress` | `sent`, `total` (bytes) | `market dev upload` | At most every half second, and once at the end |
+| `uploaded` | `release_id`, `state`, `status_url` | `market dev upload` | The market accepted the upload as a build |
+| `build_state` | `release_id`, `state`, `failure_code` | `market dev upload --wait` | The build's state changed (`verifying`, `checking`, `ready`, `in_review`, `failed`, ...) |
+| `build_verdict` | `release_id`, `state` | `market dev upload --wait` | The build reached a state you or a person decide from |
+| `wait_stopped` | `reason` | `market dev upload --wait` | The wait ended before a decision (exit `3`): the time ran out, or the market stopped answering |
+| `pending_action_created` | `id`, `summary`, `expires_at` | a market command a token's `request` scope turns into a [pending action](#pending-actions) | The market keeps it for the token's owner to approve |
+| `pending_action_status` | `id`, `status` | the same, with `--wait` | The pending action's status changed |
+| `backend_starting` | `id`, `version`, `installed_version`, `backend_url`, `plugin_url` | `dev` | The checks passed and uvicorn is starting |
+| `warning` | `code`, `message` | `dev` | What needs a look while the backend runs; the same entries are `data.warnings` at the end |
+| `backend_ready` | `backend_url`, `plugin_url` | `dev` | The backend's port accepts connections |
+
+```
+{"event":"phase_started","phase":"check_source"}
+{"event":"phase_finished","phase":"check_source"}
+{"event":"phase_started","phase":"write_package"}
+{"event":"phase_finished","phase":"write_package","files":26}
+```
+
 ## `epicstaff-plugin validate`
 
-Usage: `epicstaff-plugin validate <target> [--spa-dir <directory>] [--json]`
+Usage: `epicstaff-plugin validate <target> [--spa-dir <directory>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<target>` | A plugin source directory, or a built `.esplugin` file |
 | `--spa-dir <directory>` | The built single-page app, checked with a source directory. Not allowed with a package (exit `2`) |
 | `--json` | Print one [JSON document](#json-output); `data`: `kind` (`source` or `package`), `path`, `id`, `version`, `signed` (a package's; `null` for a source), `warnings` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin validate plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist
@@ -154,14 +240,15 @@ runtime file is refused ([Keep secrets out of a package](../how-to/sign-and-pack
 
 | Output | When |
 |---|---|
-| `valid: <id> <version> (source)` | A source directory passed |
-| `valid: <id> <version> (signature present)` or `(signature absent)` | A package passed. Whether the signature is trusted is `verify`'s question |
-| `note: the single-page app was not checked; pass the built app with --spa-dir` | A source with an `spa` section, without `--spa-dir` |
-| `note: backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel <epicstaff-plugin wheel> to add it` | A source whose lock does not pin the SDK yet. A package must pin it |
+| `✓ <id> <version> is valid (source)` | A source directory passed |
+| `✓ <id> <version> is valid (package, signed)` or `(package, unsigned)` | A package passed. Whether the signature is trusted is `verify`'s question |
+| `! the single-page app was not checked; pass the built app with --spa-dir` | A source with an `spa` section, without `--spa-dir` |
+| `! backend/requirements.lock does not pin epicstaff-plugin; pack with --local-wheel <epicstaff-plugin wheel> to add it` | A source whose lock does not pin the SDK yet. A package must pin it |
+| `✗ <target> — <n> problems`, then the problems by file | It breaks a rule, exit `1` |
 
 ## `epicstaff-plugin pack`
 
-Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--spa-lock <file>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]... [--json]`
+Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--spa-lock <file>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]... [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -174,6 +261,7 @@ Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--s
 | `--platform <tag>` | A Linux wheel platform to download for; repeat for more. Only with `--download-wheels`. Default: `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`, the platforms EpicStaff's plugin node runs on |
 | `--local-wheel <wheel>` | A wheel no index has, such as the SDK wheel, added to `backend/wheels/` and pinned in the **packaged** lock. Repeat for more |
 | `--json` | Print one [JSON document](#json-output); `data`: `path`, `id`, `version`, `files`, `size` (bytes), `sha256` (of the package file), `signed`, `key_id` (`null` unsigned), `spa_lock` (the lock file packed, or `null`), `notice` (the open-code notice), `warnings` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --key ~/keys/acme-plugins.key --out weather-0.7.0.esplugin
@@ -183,9 +271,21 @@ It prints the [open-code notice](../README.md#before-you-start) first, then vali
 writes `CONTENTS.json`, signs it when `--key` is given, writes the package, and reads it back
 with the rules EpicStaff applies. For a plugin with an app it says which lock it packed
 (`note: packing <file> as locks/spa/package-lock.json`) or warns that it found none. On success
-it prints
-`packed <file> (<id> <version>, <n> files, unsigned)` or `(…, signed with key <key id>)`. A
-problem at any step is printed as `loc: message` lines, exit `1`, and no package is left behind.
+it prints:
+
+```
+✓ packed weather 0.7.0
+  file      weather-0.7.0.esplugin
+  size      337.4 KB
+  files     26
+  sha256    840b5f5c4bd9…66e5
+  signed    key 20C86926A572DBAD
+  spa lock  plugin-samples/weather/spa/package-lock.json
+Next: epicstaff-plugin market dev upload weather-0.7.0.esplugin --wait
+```
+
+`signed` is `no` for an unsigned package. A problem at any step is printed grouped by file
+([Exit codes and output](#exit-codes-and-output)), exit `1`, and no package is left behind.
 
 The package is deterministic, it copies `backend/` and `database/` as it finds them apart from
 `__pycache__`, `.DS_Store` and `backend/requirements.in`, and it never writes into the source:
@@ -193,26 +293,28 @@ The package is deterministic, it copies `backend/` and `database/` as it finds t
 
 ## `epicstaff-plugin keygen`
 
-Usage: `epicstaff-plugin keygen --out <prefix> [--json]`
+Usage: `epicstaff-plugin keygen --out <prefix> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `--out <prefix>` | Required. Writes `<prefix>.key`, the secret key, readable by you only, and `<prefix>.pub`, the public key. Exit `2` when either file exists: `keygen` never overwrites a key |
 | `--json` | Print one [JSON document](#json-output); `data`: `key_id`, `fingerprint`, `public_key`, `secret_key_path`, `public_key_path`, `trusted_keys_entry`; never the secret key. An existing file is `file_exists` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin keygen --out ~/keys/acme-plugins
 ```
 
 ```
-key id: 41B1052724E3F245
-fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
-secret key: /home/you/keys/acme-plugins.key (unencrypted; keep it private)
-public key: /home/you/keys/acme-plugins.pub
-PLUGINS_TRUSTED_SIGNING_KEYS entry: acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+✓ created a signing key pair
+  key id       41B1052724E3F245
+  fingerprint  SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+  secret key   /home/you/keys/acme-plugins.key (unencrypted; keep it private)
+  public key   /home/you/keys/acme-plugins.pub
+  trust entry  acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ (a PLUGINS_TRUSTED_SIGNING_KEYS entry)
 ```
 
-The files are minisign keys. The name in the last line is the prefix's file name, with any
+The files are minisign keys. The name in the `trust entry` line is the prefix's file name, with any
 character but letters, digits, `.`, `_` and `-` turned into `-`, at most 64 characters; it is
 only a label, and operators may choose their own.
 
@@ -222,32 +324,34 @@ your key, give them both ([Keys](../explanation/trust-and-signing.md#keys)).
 
 ## `epicstaff-plugin sign`
 
-Usage: `epicstaff-plugin sign <package> --key <secret key> [--json]`
+Usage: `epicstaff-plugin sign <package> --key <secret key> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<package>` | A built `.esplugin` file |
 | `--key <secret key>` | Required. An unencrypted minisign secret key |
 | `--json` | Print one [JSON document](#json-output); `data`: `path`, `id`, `version`, `key_id`, `fingerprint` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin sign weather-0.7.0.esplugin --key ~/keys/acme-plugins.key
 ```
 
 It replaces the package's signature, if it has one, in place, and prints
-`signed <package> with key <key id>`. A package that breaks a rule, its old signature aside, is
-refused with `loc: message` lines, exit `1`. To sign with a password-protected key, use
+`✓ signed <id> <version>` with the file, key id and fingerprint. A package that breaks a rule, its
+old signature aside, is refused with its problems grouped by file, exit `1`. To sign with a password-protected key, use
 minisign itself: [Sign or re-sign](../how-to/sign-and-package.md#4-sign-or-re-sign).
 
 ## `epicstaff-plugin verify`
 
-Usage: `epicstaff-plugin verify <package> [--trusted-key <name>:<public key>]... [--json]`
+Usage: `epicstaff-plugin verify <package> [--trusted-key <name>:<public key>]... [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<package>` | A built `.esplugin` file |
 | `--trusted-key <name>:<public key>` | A key to trust, as an entry of `PLUGINS_TRUSTED_SIGNING_KEYS`; repeat for more. A malformed entry is exit `2` |
 | `--json` | Print one [JSON document](#json-output); `data`: `path`, `id`, `version`, `trust` (`trusted` or `untrusted`), `signature` (`valid`, `absent` or `unknown_key`), `key_id`, `key_name` (`null` when none). An invalid package is `package_invalid`, an invalid signature `signature_invalid` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
@@ -255,22 +359,23 @@ epicstaff-plugin verify weather-0.7.0.esplugin --trusted-key acme-plugins:RWRF8u
 
 | Output | Exit | Meaning |
 |---|---|---|
-| `trusted`, `key id: <key id>`, `key name: <name>` | `0` | Signed with one of the keys, and the signature verifies |
-| `untrusted`, `key id: <key id>` | `0` | Signed with a key not given; EpicStaff installs it with an Untrusted warning |
-| `untrusted`, `key id: none (unsigned)` | `0` | Not signed |
-| `invalid`, `key id: <key id>`, `reason: <reason>` | `1` | The signature does not belong to this package; EpicStaff refuses it |
-| `invalid`, then `loc: message` lines | `1` | The package breaks a rule |
+| `✓ trusted`, then `key id`, `key name` | `0` | Signed with one of the keys, and the signature verifies |
+| `! untrusted`, then `key id` | `0` | Signed with a key not given; EpicStaff installs it with an Untrusted warning |
+| `! untrusted`, then `key id  none (unsigned)` | `0` | Not signed |
+| `✗ invalid`, then `key id`, `reason` | `1` | The signature does not belong to this package; EpicStaff refuses it |
+| `✗ <package> — <n> problems`, then the problems by file | `1` | The package breaks a rule |
 
 [Trust and signing](../explanation/trust-and-signing.md) explains each result.
 
 ## `epicstaff-plugin schema`
 
-Usage: `epicstaff-plugin schema --out <file> [--json]`
+Usage: `epicstaff-plugin schema --out <file> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `--out <file>` | Required. Where to write the manifest's JSON Schema. Exit `2` when it cannot be written |
 | `--json` | Print one [JSON document](#json-output); `data`: `path`, `schema` (the manifest's JSON Schema itself) |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 uv run --frozen --project src/plugin_sdk epicstaff-plugin schema --out docs/plugins/reference/manifest.schema.json
@@ -280,7 +385,7 @@ It prints `wrote <file>`. [`manifest.schema.json`](manifest.schema.json) is gene
 
 ## `epicstaff-plugin market init`
 
-Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>] [--access public|token] [--json]`
+Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>] [--access public|token] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -292,6 +397,7 @@ Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name
 | `--contact <address>` | An e-mail address or URL to reach the market's operator |
 | `--access public` or `--access token` | Whether the market's host asks for a read token (`market.json`'s `access`). Default `public`. The host enforces it, not the files: see [Make the market private](../how-to/publish-a-market.md#make-the-market-private). Change it later with [`market set-access`](#epicstaff-plugin-market-set-access) |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `name`, `access`, `key` (`{"key_id", "fingerprint"}`) |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
@@ -305,7 +411,7 @@ refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
 
 ## `epicstaff-plugin market add`
 
-Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--built-by market|developer] [--declared-repository <url> --declared-commit <commit>] [--valid-for-days <days>] [--json]`
+Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--built-by market|developer] [--declared-repository <url> --declared-commit <commit>] [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -323,6 +429,7 @@ Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--
 | `--declared-repository <url>`, `--declared-commit <commit>` | The `https://` repository and commit the developer says they built from, written as `build.declared_source`. Both together, and only with `--built-by developer` (exit `2` otherwise). Published, and shown as declared by the developer, not verified |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `id`, `version`, `channel`, `package_path`, `sha256`, `size`, `index_sequence`, `key` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --channel beta --valid-for-days 14
@@ -347,7 +454,7 @@ resource types, or options the index refuses, are `loc: message` lines, exit `1`
 
 ## `epicstaff-plugin market listing`
 
-Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> [--summary <text>] [--description <file>] [--data-disclosure <file>] [--category <slug>]... [--tag <slug>]... [--homepage <url>] [--support-url <url>] [--privacy-policy-url <url>] [--repository <url>] [--icon <file>] [--screenshot <file> [<caption>]]... [--clear <field>]... [--valid-for-days <days>] [--json]`
+Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> [--summary <text>] [--description <file>] [--data-disclosure <file>] [--category <slug>]... [--tag <slug>]... [--homepage <url>] [--support-url <url>] [--privacy-policy-url <url>] [--repository <url>] [--icon <file>] [--screenshot <file> [<caption>]]... [--clear <field>]... [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -365,6 +472,7 @@ Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> 
 | `--clear <field>` | Removes a field from the listing, repeated for each: `description`, `data_disclosure`, `categories`, `tags`, `homepage`, `support_url`, `privacy_policy_url`, `repository`, `icon` or `screenshots`. A field both given and cleared is exit `2` |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `id`, `index_sequence`, `copied_images`, `key` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --category productivity --icon icon.svg --screenshot forecast.png "The week ahead" --screenshot radar.webp
@@ -389,7 +497,7 @@ printed as `loc: message` lines, exit `1`.
 
 ## `epicstaff-plugin market revoke`
 
-Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (--version <version>... | --all-versions) --reason <text> [--replacement <version>] [--valid-for-days <days>] [--json]`
+Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (--version <version>... | --all-versions) --reason <text> [--replacement <version>] [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -402,6 +510,7 @@ Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (
 | `--replacement <version>` | A stable version of the plugin this market lists, and does not revoke, to update to instead. Not with `--all-versions` (exit `2`) |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `id`, `versions`, `all_versions`, `revocations_sequence`, `index_sequence`, `notes`, `key` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
@@ -430,7 +539,7 @@ lines, exit `1`.
 
 ## `epicstaff-plugin market set-access`
 
-Usage: `epicstaff-plugin market set-access <directory> --key <secret key> --access public|token [--json]`
+Usage: `epicstaff-plugin market set-access <directory> --key <secret key> --access public|token [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -438,6 +547,7 @@ Usage: `epicstaff-plugin market set-access <directory> --key <secret key> --acce
 | `--key <secret key>` | Required. A key that may publish in the market, as for [`market add`](#epicstaff-plugin-market-add) (exit `2` otherwise) |
 | `--access public` or `--access token` | Required. `token` says that the market's host asks for a read token on every request but images; `public` that it does not |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `name`, `access`, `key` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market set-access acme-market --key ~/keys/acme-market.key --access token
@@ -450,7 +560,7 @@ asks for the token ([Make the market private](../how-to/publish-a-market.md#make
 
 ## `epicstaff-plugin market rotate-key`
 
-Usage: `epicstaff-plugin market rotate-key <directory> --key <secret key> --new-public-key <public key> [--json]`
+Usage: `epicstaff-plugin market rotate-key <directory> --key <secret key> --new-public-key <public key> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -458,6 +568,7 @@ Usage: `epicstaff-plugin market rotate-key <directory> --key <secret key> --new-
 | `--key <secret key>` | Required. The key the market signs with now: an active signing key (exit `2` otherwise) |
 | `--new-public-key <public key>` | Required. The new key's public key in its one-line form (`RW…`, the last line of its `.pub` file). Its secret key is not needed until [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation). A malformed key is exit `2` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `retiring` and `new` (each `{"key_id", "fingerprint"}`), `next_command` (the `finish-rotation` to run once confirmed) |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
@@ -480,7 +591,7 @@ rotation.
 
 ## `epicstaff-plugin market finish-rotation`
 
-Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [--valid-for-days <days>] [--json]`
+Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [--valid-for-days <days>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
@@ -488,6 +599,7 @@ Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [
 | `--key <secret key>` | Required. The new key's secret key: the key `market.json` lists as `active` during the rotation (exit `2` otherwise) |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `key`, `retired` (keys), `resigned_packages`, `index_sequence` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market finish-rotation acme-market --key ~/keys/acme-market-2.key
@@ -523,13 +635,14 @@ Copy the folder to the host only after a run that ended with exit `0`.
 
 ## `epicstaff-plugin market check`
 
-Usage: `epicstaff-plugin market check <directory> [--public-key <public key>] [--json]`
+Usage: `epicstaff-plugin market check <directory> [--public-key <public key>] [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder |
 | `--public-key <public key>` | The market key EpicStaff pinned, in its one-line form (`RW…`). Without it, `market.json` must verify with a key it lists itself. A malformed key is exit `2` |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `name`, `index_sequence`, `plugins`, `versions`, `revocations_sequence`, `key`, `rotating` (`{"retiring": [keys], "new": [keys]}` or `null`), `notes`. A failed check is `market_invalid`, each problem in `details.problems` |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
@@ -548,17 +661,18 @@ than the folder's `revocations.json`: it was signed before the current revocatio
 
 | Output | Exit | Meaning |
 |---|---|---|
-| `valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json`. While the market rotates its key, a line `rotating: retiring key <key id> (<fingerprint>), new key <key id> (<fingerprint>)` follows, and a `note: <text>` line for an index or `revocations.json` signed with a key other than the retiring one: valid, but an EpicStaff that has not confirmed that key refuses the market until it does |
+| `✓ valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json`. While the market rotates its key, a line `rotating: retiring key <key id> (<fingerprint>), new key <key id> (<fingerprint>)` follows, and a `note: <text>` line for an index or `revocations.json` signed with a key other than the retiring one: valid, but an EpicStaff that has not confirmed that key refuses the market until it does |
 | `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
 
 ## `epicstaff-plugin market schema`
 
-Usage: `epicstaff-plugin market schema --out-dir <directory> [--json]`
+Usage: `epicstaff-plugin market schema --out-dir <directory> [--json] [--no-input]`
 
 | Argument | Meaning |
 |---|---|
 | `--out-dir <directory>` | Required. Where to write `market.schema.json`, `index.schema.json` and `revocations.schema.json`; made if missing. Exit `2` when it cannot be written |
 | `--json` | Print one [JSON document](#json-output); `data`: `directory`, `schemas` (file name to schema) |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 ```bash
 uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema --out-dir docs/plugins/reference/market
@@ -566,6 +680,50 @@ uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema --out-di
 
 It prints `wrote <file>` for each. The [published schemas](market-protocol.md) are generated this
 way.
+
+## `epicstaff-plugin describe`
+
+Usage: `epicstaff-plugin describe [--guide] [--json] [--no-input]`
+
+Describes every command for an agent, from the version you run: its arguments are read from the
+parser itself; what it prints in `data`, whether it uses the network or may need a person, and
+its events are declared beside each command. No network.
+
+| Argument | Meaning |
+|---|---|
+| `--guide` | Print the guide for agents shipped with this tool instead: how to call it, read its output and exit codes, and what only a person may do. With `--json`, `data`: `guide` (its Markdown text) |
+| `--json` | Print one [JSON document](#json-output); `data` is the description below |
+| `--no-input` | Accepted like every command's; `describe` never asks |
+
+Without `--json` it prints one row per command (whether it uses the network, whether it may need
+a person, its required arguments) and the exit codes. With `--json`, `data` holds:
+
+| Field | What it holds |
+|---|---|
+| `program`, `version`, `format` | This tool, its version, and the description's format, `1`. Fields may be added without a new format |
+| `output` | The shape of the result document and of the [events](#progress-events) |
+| `prompts` | When a value left out is [asked for](#asking-for-a-value-left-out), and when it is a usage error instead |
+| `exit_codes` | `{"exit_code", "meaning"}` for `0`–`7` |
+| `error_codes` | `{"code", "exit_code", "meaning"}`: the codes of the [commands that work on this machine](#json-output) |
+| `market_error_codes` | The same for this tool's codes of the [market service commands](#output-and---json); a market may answer with codes of its own |
+| `warning_codes` | `{"code", "command", "meaning"}`: the `data.warnings` codes |
+| `events` | `{"event", "fields", "commands", "meaning"}` for each [event](#progress-events) |
+| `commands` | One entry per command, below |
+
+A command is `{"command", "usage", "help", "arguments", "network", "needs_person", "events",
+"data"}`: `command` such as `market dev upload`; `usage` its usage line; `network` whether it may
+use the network; `needs_person` `never`, `sometimes` (it may exit `6`: a market may ask for a
+person's confirmation, or a token's request may need one) or `always` (only a person can run it:
+it asks for a password, a code or a secret at the terminal); `events` the events it may report;
+`data` the fields of its `--json` `data`. Each argument is `{"name", "flags", "positional",
+"required", "kind", "multiple", "choices", "default", "help", "prompt", "secret"}`: `kind` is
+`flag`, `path`, `file`, `directory`, `new_path`, `choice`, `number`, `text` or `secret`; `prompt`
+the question asked when it is left out, or `null`.
+
+```bash
+epicstaff-plugin describe --json
+epicstaff-plugin describe --guide
+```
 
 ## Market service commands
 
@@ -602,7 +760,7 @@ Every market service command but `profiles` and `dev keys proof` takes:
 | `--allow-http` | Accept an `http://` address on `localhost` or `127.0.0.1`, for a market in development |
 | `--profile <name>` | The kept credential to use. Default: `EPICSTAFF_MARKET_PROFILE`, then the market's default profile |
 | `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_PLUGIN_OUTPUT=json` does the same |
-| `--no-input` | Never ask at the terminal: a command that would ask exits `6` at once |
+| `--no-input` | Never ask at the terminal: a value left out is a usage error (exit `2`), a password or code a person must give exits `6`, at once. Also implied by `--json`, a non-empty `CI` and a standard input that is not a terminal ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 A command that lists takes `--page <n>` or `--all` (every page, as one `{"count", "results"}`).
 A command that may become a [pending action](#pending-actions) takes `--wait` and
@@ -675,9 +833,23 @@ is never printed, and log records of `httpx` and `httpcore` have every `esm_` se
 
 ### Output and `--json`
 
-Without `--json`, the market's answer is printed for a person on standard output as `key: value`
-lines, nested ones indented, and notes go to standard error. Text from the market is printed
-without its control characters, so an answer cannot drive the terminal.
+Without `--json`, the market's answer is printed for a person on standard output: a list as a
+table, anything else as `key: value` lines, nested ones indented; notes and the `Next:` command
+go to standard error ([Output for a person](#output-for-a-person)). Text from the market is
+printed without its control characters, so an answer cannot drive the terminal.
+
+```
+VERSION  STATE      UPLOADED     CHECKS      RELEASE ID
+0.7.0    ready      today 14:02  ✓ 6/6       0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+0.6.0    failed     Dec 1 18:40  ✗ 2 failed  c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f
+2 builds · page 1 of 1
+```
+
+Each list shows the columns a person needs, its times short and in local time (`today 14:02`,
+`Dec 3 18:40`, `Nov 18 2025` for another year), and `CHECKS` as the check kinds that passed, or
+how many failed. An id is never cut: on a narrow terminal free text narrows first, then columns
+other than the id are left out. The footer says how many there are and which page this is:
+`--page` for the next one, `--all` for every page. `--json` has every field.
 
 With `--json`, a command prints exactly one JSON document on standard output (characters
 outside ASCII escaped):
@@ -694,6 +866,9 @@ outside ASCII escaped):
 was approved but its run answered other than 2xx, exit `1`), `build_failed`,
 `build_rejected`, `package_invalid`, `signature_invalid`. A wrong option is the `usage` document,
 exit `2` ([JSON output](#json-output)). `EPICSTAFF_PLUGIN_OUTPUT=json` stands for `--json`.
+[`describe --json`](#epicstaff-plugin-describe) lists this tool's codes as `market_error_codes`,
+with their exit codes; the market may answer with others. Upload, `--wait` and pending actions
+report [progress events](#progress-events) on standard error.
 
 Nothing secret is printed, apart from: a token just created (once, unless `--save-as`), a setup
 link just issued, and read tokens just created. A new two-factor secret and recovery codes go to
@@ -807,11 +982,11 @@ Prints the account, the credential (kind, label, scopes, plugin restriction, exp
 
 ## `epicstaff-plugin market profiles`
 
-Usage: `epicstaff-plugin market profiles [--json]`
+Usage: `epicstaff-plugin market profiles [--json] [--no-input]`
 
 List the markets and profiles kept on this machine, without their secrets (no network).
 
-Also takes `--json` ([Output](#output-and---json)).
+Also takes `--json` ([Output](#output-and---json)) and `--no-input`.
 
 **Who:** Nothing is sent: it works on this machine only.
 
@@ -1295,7 +1470,7 @@ Asks the market for a key-proof challenge, checks that it names this market, sig
 
 ## `epicstaff-plugin market dev keys proof`
 
-Usage: `epicstaff-plugin market dev keys proof --key <key> [--challenge-file <file>] [--challenge <text>] [--json]`
+Usage: `epicstaff-plugin market dev keys proof --key <key> [--challenge-file <file>] [--challenge <text>] [--json] [--no-input]`
 
 Sign a market's key-proof challenge offline, to paste into the console.
 
@@ -1305,6 +1480,7 @@ Sign a market's key-proof challenge offline, to paste into the console.
 | `--challenge-file <file>` | File holding the market's challenge |
 | `--challenge <text>` | The challenge itself, or - to read it from standard input |
 | `--json` | Print one [JSON document](#json-output); `data`: `proof`, `origin`, `developer`, `key_id`, `fingerprint`, `public_key`; nothing is printed on standard error |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 **Who:** Nothing is sent: it works on this machine only.
 
@@ -2596,7 +2772,7 @@ Also takes [common options](#common-options) `--market`, `--allow-http`, `--prof
 
 ## `epicstaff-plugin dev`
 
-Usage: `epicstaff-plugin dev <source> --runtime-file <file> [--port <port>] [--host <address>] [--no-reload] [--database-url <url>] [--apply-migrations] [--json]`
+Usage: `epicstaff-plugin dev <source> --runtime-file <file> [--port <port>] [--host <address>] [--no-reload] [--database-url <url>] [--apply-migrations] [--json] [--no-input]`
 
 Runs your plugin's backend from its source, on your machine, for an EpicStaff whose plugin
 development mode is on. A SuperAdmin then points the installed plugin at it, and EpicStaff sends
@@ -2611,14 +2787,15 @@ epicstaff-plugin dev plugin-samples/weather --runtime-file ~/weather-dev/weather
 
 | Argument | Meaning |
 |---|---|
-| `<source>` | The plugin source directory, with a manifest that has a `backend` section (exit `2` otherwise). A source that breaks the package rules, or whose entrypoint module is not under `backend/src`, is exit `1`, with `loc: message` lines. The source is scanned for secrets as `pack` scans a package: a file that holds an EpicStaff key or a runtime file is exit `2` |
+| `<source>` | The plugin source directory, with a manifest that has a `backend` section (exit `2` otherwise). A source that breaks the package rules, or whose entrypoint module is not under `backend/src`, is exit `1`, with its problems grouped by file. The source is scanned for secrets as `pack` scans a package: a file that holds an EpicStaff key or a runtime file is exit `2` |
 | `--runtime-file <file>` | Required. The development runtime file a SuperAdmin downloaded from the plugin's Development tab. It must lie outside `<source>`, also after following symbolic links (exit `2`: "keep it outside your plugin's source: it holds keys and secret settings"), and be for this plugin: its `plugin.identifier` must be the manifest's `id` (exit `2`). One that cannot be read as a runtime file is exit `1` |
 | `--port <port>` | Where the backend listens, 1024–65535. Default `8001` |
 | `--host <address>` | The address it listens on: an IP address or `localhost`. Default `127.0.0.1` |
 | `--no-reload` | Turn reloading off. By default the backend restarts whenever a file under `<source>/backend/src` changes |
 | `--database-url <url>` | A `postgresql://` URL (exit `2` for anything else) of a local database for the backend ([A local database](#a-local-database)). Only for a manifest with a `database` section (exit `2` otherwise). Without it the backend gets no database variables |
 | `--apply-migrations` | Apply the plugin's migrations to that database before starting. Needs `--database-url` (exit `2` otherwise) |
-| `--json` | Print one [JSON document](#json-output); `data`: `id`, `name`, `version`, `installed_version`, `backend_url`, `plugin_url`, `reload`, `database` (`url` with its password masked, `login_role`, `migrations_applied`, `migrations_already_applied`, `exempt_tables`; `null` without `--database-url`), `warnings`. It is printed once the backend stops, by Ctrl-C or SIGTERM; the start text goes to standard error at once, as do uvicorn's log and your backend's output |
+| `--json` | Print one [JSON document](#json-output); `data`: `id`, `name`, `version`, `installed_version`, `backend_url`, `plugin_url`, `reload`, `database` (`url` with its password masked, `login_role`, `migrations_applied`, `migrations_already_applied`, `exempt_tables`; `null` without `--database-url`), `warnings`. It is printed once the backend stops, by Ctrl-C or SIGTERM. Standard error carries `backend_starting`, a `warning` per warning and `backend_ready` as [events](#progress-events), with uvicorn's log and your backend's output |
+| `--no-input` | Never ask for a value left out: it is then a usage error, exit `2` ([Asking for a value left out](#asking-for-a-value-left-out)) |
 
 | Exit | When |
 |---|---|
@@ -2674,8 +2851,8 @@ How this backend differs from the plugin node:
   - public paths, settings, access and permissions are the installed version's
 ```
 
-When they apply, it adds a note under `Installed in EpicStaff` when the source's version is not
-the installed one, and at the end: a note when the source's public paths differ from the installed
+When they apply, it adds a `!` line under `Installed in EpicStaff` when the source's version is not
+the installed one, and at the end, each a `!` line: a note when the source's public paths differ from the installed
 version's, or the environment's packages from the lock's; a warning when the login role owns
 tables that do not FORCE ROW LEVEL SECURITY, so their policies do not apply to this backend
 though they do on EpicStaff (it names the tables); a warning when the runtime file's EpicStaff
