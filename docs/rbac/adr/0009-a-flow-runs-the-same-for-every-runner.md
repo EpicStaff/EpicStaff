@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, security review
 ---
 
 # The Run rule: a flow runs the same for every runner

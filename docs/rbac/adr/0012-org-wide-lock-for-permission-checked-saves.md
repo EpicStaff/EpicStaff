@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, database review, security review, frontend code review
 ---
 
 # One organization-wide lock for permission-checked saves, 10 s wait, then 409

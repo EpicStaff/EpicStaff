@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, database review, security review, frontend code review
 ---
 
 # File rules are inherited down the folder tree

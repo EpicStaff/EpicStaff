@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, security review, frontend code review
 ---
 
 # A hidden item answers 404; references show its name only

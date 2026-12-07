@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, database review, security review, frontend code review
 ---
 
 # Machine file access lists replace flow attachments, with a delegation ceiling at save time

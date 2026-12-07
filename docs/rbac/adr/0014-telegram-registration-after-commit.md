@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: security review, backend code review
 ---
 
 # Telegram trigger registration runs after the save commits

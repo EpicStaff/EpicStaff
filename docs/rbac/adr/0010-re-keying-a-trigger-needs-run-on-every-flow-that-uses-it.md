@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: backend code review, security review, frontend code review
 ---
 
 # Re-keying a trigger needs Run on every flow that uses it

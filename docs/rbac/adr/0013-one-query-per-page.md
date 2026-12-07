@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
-consulted: database review, backend code review
 ---
 
 # Performance: per-item access is computed in the database, one query per page
