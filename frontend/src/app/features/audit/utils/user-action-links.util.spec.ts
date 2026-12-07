@@ -250,12 +250,13 @@ describe('userActionTargetUrl of a target moved to the recycle bin', () => {
         ['secret', 'OPENAI_KEY', '/recycle-bin/secrets?search=OPENAI_KEY'],
         ['voice channel', 'Support line', '/recycle-bin/voice-channels?search=Support%20line'],
         ['webhook trigger', 'orders-in', '/recycle-bin/webhook-triggers?search=orders-in'],
+        ['flow version', 'Before launch', '/recycle-bin/flow-versions?search=Before%20launch'],
         ['flow', null, '/recycle-bin/flows'],
     ])('links a binned %s named %s to its tab', (type, name, expected) => {
         expect(userActionTargetUrl(binned(type, name), openEverything)).toBe(expected);
     });
 
-    it.each(['python code node', 'LLM config', 'flow version', 'python code tool', 'source collection'])(
+    it.each(['python code node', 'LLM config', 'python code tool', 'source collection'])(
         'links no binned %s: no tab lists it',
         (type) => {
             expect(userActionTargetUrl(binned(type, 'Parse'), openEverything)).toBeNull();

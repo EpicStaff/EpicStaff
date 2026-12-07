@@ -21,6 +21,7 @@ function binItem(source: RecycleBinSourceKey, id: number): RecycleBinItem {
         details: [],
         contents: [],
         contentsTotal: 0,
+        ownerInBin: false,
         hiddenContentsCount: 0,
     };
 }

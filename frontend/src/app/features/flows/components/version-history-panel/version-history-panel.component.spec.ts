@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
@@ -10,6 +11,7 @@ import { map, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { GraphVersionDto } from '../../models/graph.model';
 import { CreateGraphWarningsService } from '../../services/create-graph-warnings.service';
 import { FlowsApiService } from '../../services/flows-api.service';
@@ -51,6 +53,8 @@ describe('VersionHistoryPanelComponent', () => {
         warning: ReturnType<typeof vi.fn>;
     };
     let confirmationDialog: { confirm: ReturnType<typeof vi.fn> };
+    /** Every group list the panel asked BulkDeleteService to delete. */
+    let deleteRuns: BulkDeleteGroup[][];
     let previewed: GraphVersionDto[];
     let deleted: GraphVersionDto[];
     /** Read when a panel is created; every other action is always granted. */
@@ -78,12 +82,14 @@ describe('VersionHistoryPanelComponent', () => {
         // Only the OK-only trigger-node refusal opens it; its result is never read.
         confirmationDialog = { confirm: vi.fn() };
         // Stands in for the preview + confirmation dialog as if the user confirmed: runs the panel's own delete target.
+        deleteRuns = [];
         const bulkDelete = {
-            run: vi.fn((groups: BulkDeleteGroup[]) =>
-                groups[0].target
+            run: vi.fn((groups: BulkDeleteGroup[]) => {
+                deleteRuns.push(groups);
+                return groups[0].target
                     .bulkDelete(groups[0].items.map((item) => item.id))
-                    .pipe(map((response) => [{ group: groups[0], response }]))
-            ),
+                    .pipe(map((response) => [{ group: groups[0], response }]));
+            }),
         };
 
         TestBed.configureTestingModule({
@@ -106,6 +112,7 @@ describe('VersionHistoryPanelComponent', () => {
                 },
                 { provide: ToastService, useValue: toast as unknown as ToastService },
                 { provide: Router, useValue: { navigate } as unknown as Router },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(14) } },
                 {
                     provide: CreateGraphWarningsService,
                     useValue: { setPending: vi.fn() } as unknown as CreateGraphWarningsService,
@@ -366,6 +373,34 @@ describe('VersionHistoryPanelComponent', () => {
         expect(flowsApi.bulkDeleteGraphVersions).toHaveBeenCalledWith([2]);
         expect(deleted).toEqual([VERSIONS[1]]);
         expect(cards().length).toBe(1);
+    });
+
+    describe('deleting moves versions to the recycle bin', () => {
+        // A group with `recycleBin` makes the delete dialog say the items move to the bin and for how long,
+        // instead of "This can't be undone." (pinned in the bulk delete dialog spec).
+        it('from the card menu, with the retention the settings name', () => {
+            openMenuAndClick(1, 'Delete');
+
+            expect(deleteRuns).toHaveLength(1);
+            expect(deleteRuns[0][0].items).toEqual([{ id: 2, name: 'Second' }]);
+            expect(deleteRuns[0][0].recycleBin).toEqual({ retentionDays: 14 });
+        });
+
+        it('from the selection footer, with the retention the settings name', () => {
+            component.enterSelectMode();
+            component.toggleSelectAll();
+            fixture.detectChanges();
+
+            fixture.nativeElement.querySelector('.footer-delete-button button').click();
+            fixture.detectChanges();
+
+            expect(deleteRuns).toHaveLength(1);
+            expect(deleteRuns[0][0].items).toEqual([
+                { id: 1, name: 'First' },
+                { id: 2, name: 'Second' },
+            ]);
+            expect(deleteRuns[0][0].recycleBin).toEqual({ retentionDays: 14 });
+        });
     });
 
     it('toggles the card instead of requesting a preview while selecting', () => {

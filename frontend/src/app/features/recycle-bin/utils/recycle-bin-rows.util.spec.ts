@@ -15,6 +15,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         contents: [],
         hiddenContentsCount: 0,
         contentsTotal: 0,
+        ownerInBin: false,
         ...overrides,
     };
 }

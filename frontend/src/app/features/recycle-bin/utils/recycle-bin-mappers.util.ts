@@ -127,5 +127,6 @@ function baseItem(source: RecycleBinSourceKey, kind: string, entry: GetRecycleBi
         contents: toContents(source, entry.contents),
         hiddenContentsCount: hiddenContentsCount(entry.hidden_contents),
         contentsTotal: entry.contents_total,
+        ownerInBin: entry.owner_in_bin,
     };
 }

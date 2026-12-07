@@ -18,6 +18,7 @@ function entry(id: number, deletedAt: string): GetRecycleBinEntryResponse {
         contents: [],
         hidden_contents: [],
         contents_total: 0,
+        owner_in_bin: false,
     };
 }
 

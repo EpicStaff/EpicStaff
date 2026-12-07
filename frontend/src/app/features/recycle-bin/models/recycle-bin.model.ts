@@ -3,6 +3,7 @@ import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 
 export type RecycleBinTabKey =
     | 'flows'
+    | 'flow-versions'
     | 'agents'
     | 'surfaces'
     | 'tools'
@@ -16,6 +17,7 @@ export type RecycleBinTabKey =
 /** One backend bin endpoint family; every one has a paged list and `{ids}` bulk bodies. */
 export type RecycleBinSourceKey =
     | 'flow'
+    | 'flow_version'
     | 'agent'
     | 'surface'
     | 'python_tool'
@@ -99,7 +101,8 @@ export type RecycleBinDetailFormat = 'text' | 'date' | 'size' | 'notice' | 'user
 
 /**
  * One line of basic info. Every field of the tab is sent, in a fixed order, and long text whole; every tab
- * starts with "Created by" and "Deleted by".
+ * starts with "Created by" and "Deleted by", except one whose items record no author (flow versions), which
+ * starts with "Deleted by" only.
  */
 export type GetRecycleBinDetailResponse =
     | {
@@ -127,10 +130,13 @@ export interface GetRecycleBinEntryResponse {
     hidden_contents: GetRecycleBinHiddenContentsResponse[];
     /** Every content, hidden ones included. */
     contents_total: number;
+    /** The item's owner is in the bin too (a surface's agent, a version's flow); false for items without one. */
+    owner_in_bin: boolean;
 }
 
 /** Content kinds of the non-flow sources. */
 export type RecycleBinContentKind =
+    | 'flow_version'
     | 'surface'
     | 'python_tool'
     | 'mcp_tool'
@@ -187,6 +193,8 @@ export interface RecycleBinItem {
      * `hiddenContentsCount` when the list was capped.
      */
     contentsTotal: number;
+    /** The owner is in the bin too, so the item comes back without it (a version: as a new flow). */
+    ownerInBin: boolean;
 }
 
 /** A detail with its value already in the type its format needs; the table formats it for display. */

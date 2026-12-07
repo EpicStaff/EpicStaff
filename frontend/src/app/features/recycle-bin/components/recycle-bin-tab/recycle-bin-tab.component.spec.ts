@@ -954,6 +954,32 @@ describe('RecycleBinTabComponent', () => {
         httpTesting.expectOne(listUrl(`${API_URL}key-value-tables/recycle-bin/`)).flush(page([]));
     });
 
+    it('loads the Flow versions tab from the version bin and restores through it with the Flows permission', () => {
+        grant(ResourceCode.Flows, ActionCode.Create);
+        // Set as a plain string: the tab is reached by its route key.
+        const flowVersionsTab: string = 'flow-versions';
+        fixture = TestBed.createComponent(RecycleBinTabComponent);
+        fixture.componentRef.setInput('recycleBinTab', flowVersionsTab);
+        fixture.detectChanges();
+        const element = fixture.nativeElement as HTMLElement;
+        httpTesting
+            .expectOne(listUrl(`${API_URL}flow-versions-bin/recycle-bin/`))
+            .flush(page([entry(8, 'v3 before refactor')]));
+        fixture.detectChanges();
+
+        click(element, ROW_RESTORE);
+        const restore = httpTesting.expectOne({
+            method: 'POST',
+            url: `${API_URL}flow-versions-bin/recycle-bin/restore/`,
+        });
+        expect(restore.request.body).toEqual({ ids: [8] });
+        restore.flush({
+            restored: [{ id: 8, name: 'v3 before refactor', renamed_from: null, links_restored: true }],
+            failed: [],
+        });
+        httpTesting.expectOne(listUrl(`${API_URL}flow-versions-bin/recycle-bin/`)).flush(page([]));
+    });
+
     it('expands an agent row to the surfaces its restore brings back', () => {
         grant(ResourceCode.Agents);
         const element = open('agents');

@@ -42,6 +42,7 @@ import { Subscription } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { GraphVersionDto } from '../../models/graph.model';
 import { CreateGraphWarningsService } from '../../services/create-graph-warnings.service';
 import { FlowsApiService } from '../../services/flows-api.service';
@@ -98,6 +99,7 @@ export class VersionHistoryPanelComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private bulkDeleteService = inject(BulkDeleteService);
     private readonly usePermissionRefusal = inject(UsePermissionRefusalService);
+    private readonly recycleBinSettings = inject(RecycleBinSettingsService);
 
     private readonly bulkDeleteTarget: BulkDeleteTarget = {
         previewBulkDelete: (ids) => this.flowApiService.bulkDeleteGraphVersions(ids, { dryRun: true }),
@@ -393,7 +395,12 @@ export class VersionHistoryPanelComponent implements OnInit {
     }
 
     private buildDeleteGroup(items: BulkDeleteItem[]): BulkDeleteGroup {
-        return { target: this.bulkDeleteTarget, label: VERSION_BULK_DELETE_LABEL, items };
+        return {
+            target: this.bulkDeleteTarget,
+            label: VERSION_BULK_DELETE_LABEL,
+            items,
+            recycleBin: { retentionDays: this.recycleBinSettings.retentionDays() },
+        };
     }
 
     /** Single place both `enterSelectMode` and `cancelSelectMode`/delete-completion go through,

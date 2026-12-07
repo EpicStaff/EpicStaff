@@ -9,7 +9,7 @@ import {
 } from './recycle-bin-mappers.util';
 
 function entry(overrides: Partial<GetRecycleBinEntryResponse> = {}): GetRecycleBinEntryResponse {
-    return {
+    const response = {
         id: 3,
         name: 'Writer',
         deleted_at: '2026-10-01T10:00:00Z',
@@ -18,8 +18,10 @@ function entry(overrides: Partial<GetRecycleBinEntryResponse> = {}): GetRecycleB
         contents: [],
         hidden_contents: [],
         contents_total: 0,
+        owner_in_bin: false,
         ...overrides,
     };
+    return response;
 }
 
 describe('recycle bin mappers', () => {
@@ -37,7 +39,15 @@ describe('recycle bin mappers', () => {
             contents: [],
             hiddenContentsCount: 0,
             contentsTotal: 0,
+            ownerInBin: false,
         });
+    });
+
+    it.each([true, false])('says whether the owner is in the bin too (owner_in_bin %s)', (ownerInBin) => {
+        // A surface whose agent is binned (or a flow version whose flow is) comes back without its owner.
+        const ownerState = { owner_in_bin: ownerInBin };
+        const item = toRecycleBinItem('surface', entry({ name: 'Support chat', ...ownerState }));
+        expect(item).toMatchObject({ ownerInBin });
     });
 
     it.each<[RecycleBinResourceSourceKey, string, string]>([

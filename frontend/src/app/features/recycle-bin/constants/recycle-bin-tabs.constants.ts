@@ -15,6 +15,13 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         pluralNoun: 'flows',
         countColumn: { label: 'Nodes' },
     },
+    'flow-versions': {
+        key: 'flow-versions',
+        label: 'Flow versions',
+        resource: ResourceCode.Flows,
+        sources: ['flow_version'],
+        pluralNoun: 'flow versions',
+    },
     agents: {
         key: 'agents',
         label: 'Agents',

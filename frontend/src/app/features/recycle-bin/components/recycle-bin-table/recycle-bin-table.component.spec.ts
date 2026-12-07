@@ -31,6 +31,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         contents: [],
         hiddenContentsCount: 0,
         contentsTotal: 0,
+        ownerInBin: false,
         ...overrides,
     };
 }
@@ -405,6 +406,23 @@ describe('RecycleBinTableComponent', () => {
         // The sprite icon the agents page draws surfaces with, not a font icon.
         expect(list?.querySelector('.flow-node-list__svg-icon')).not.toBeNull();
         expect(list?.querySelector('i')).toBeNull();
+    });
+
+    it('names the flow versions a flow brings back by a readable kind', () => {
+        const flow = binItem({
+            key: 'flow-2',
+            id: 2,
+            source: 'flow',
+            name: 'Lead Router',
+            kind: 'Flow',
+            contents: [{ name: 'v3 before refactor', nodeType: 'flow_version' }],
+            contentsTotal: 1,
+        });
+        const element = renderOpen({ items: [flow] });
+
+        const list = element.querySelector('.flow-node-list');
+        expect(list?.querySelector('.flow-node-list__node-name')?.textContent?.trim()).toBe('v3 before refactor');
+        expect(list?.querySelector('.flow-node-list__node-type')?.textContent?.trim()).toBe('Flow version');
     });
 
     it('makes a row with details but no contents expandable (a tool)', () => {
