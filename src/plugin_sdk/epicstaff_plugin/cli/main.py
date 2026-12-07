@@ -4,12 +4,17 @@ Exit codes: 0 ok (for `dev`: stopped), 1 validation failed or refused (for `dev`
 start), 2 usage error, 3 (`--wait` only) the outcome is unknown. The market service commands
 (`market login|logout|whoami|profiles|account|dev|admin`) add 4 sign in needed, 5 not
 permitted, 6 a person must confirm and 7 try later (`market_service.render`).
+
+Every command takes `--json` (or `EPICSTAFF_PLUGIN_OUTPUT=json`): one JSON document on standard
+output, a command line the parser refuses included (`output`).
 """
 
 import argparse
+import functools
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from epicstaff_plugin.cli import market_service
 from epicstaff_plugin.cli.backend_wheels import DEFAULT_PLATFORMS
@@ -35,7 +40,16 @@ from epicstaff_plugin.cli.market import (
     screenshots,
     valid_for_days,
 )
-from epicstaff_plugin.cli.output import EXIT_USAGE, UsageError, print_error
+from epicstaff_plugin.cli.output import (
+    EXIT_USAGE,
+    JSON_OPTION,
+    Output,
+    add_json_option,
+    json_output_requested,
+    print_json,
+    run_command,
+    usage_envelope,
+)
 from epicstaff_plugin.cli.pack import pack
 from epicstaff_plugin.cli.schema import schema
 from epicstaff_plugin.cli.sign import sign
@@ -56,8 +70,30 @@ from epicstaff_plugin.market_folder import (
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class CommandLineParser(argparse.ArgumentParser):
+    """argparse's parser, which with `json_errors` answers a command line it refuses with the
+    JSON document instead of its usage text; every subcommand's parser is one too."""
+
+    def __init__(self, *args: Any, json_errors: bool = False, **kwargs: Any):
+        self.json_errors = json_errors
+        super().__init__(*args, **kwargs)
+
+    def add_subparsers(self, **kwargs: Any) -> argparse._SubParsersAction:
+        kwargs.setdefault(
+            "parser_class", functools.partial(CommandLineParser, json_errors=self.json_errors)
+        )
+        return super().add_subparsers(**kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        if not self.json_errors:
+            super().error(message)
+        print_json(usage_envelope(message, self.format_usage().strip()))
+        self.exit(EXIT_USAGE)
+
+
+def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
+    parser = CommandLineParser(
+        json_errors=json_errors,
         prog="epicstaff-plugin",
         description=(
             "Validate, package and sign EpicStaff plugins, run a backend for development, "
@@ -73,6 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate_command.add_argument(
         "--spa-dir", type=Path, help="the built single-page app to check with a source directory"
     )
+    add_json_option(validate_command)
 
     pack_command = commands.add_parser("pack", help="build a deterministic .esplugin package")
     pack_command.add_argument("source", type=Path, help="plugin source directory")
@@ -115,17 +152,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="WHEEL",
         help="a wheel no index has (such as a local epicstaff-plugin build) to add and pin; repeat for more",
     )
+    add_json_option(pack_command)
 
     keygen_command = commands.add_parser("keygen", help="create a signing key pair")
     keygen_command.add_argument(
         "--out", type=Path, required=True, help="path prefix; writes <prefix>.key and <prefix>.pub"
     )
+    add_json_option(keygen_command)
 
     sign_command = commands.add_parser("sign", help="add or replace a package's signature")
     sign_command.add_argument("package", type=Path, help=".esplugin file")
     sign_command.add_argument(
         "--key", type=Path, required=True, help="unencrypted minisign secret key"
     )
+    add_json_option(sign_command)
 
     verify_command = commands.add_parser(
         "verify", help="say whether a package installs as trusted or untrusted"
@@ -138,9 +178,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME:PUBLIC_KEY",
         help="a key to trust, as in PLUGINS_TRUSTED_SIGNING_KEYS; repeat for more",
     )
+    add_json_option(verify_command)
 
     schema_command = commands.add_parser("schema", help="write the manifest JSON Schema")
     schema_command.add_argument("--out", type=Path, required=True, help="file to write")
+    add_json_option(schema_command)
 
     _add_market_commands(commands)
 
@@ -186,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="apply database/migrations/ to the --database-url database before starting",
     )
+    add_json_option(dev_command)
     return parser
 
 
@@ -218,6 +261,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         default="public",
         help="token: the market's host asks for a read token (default: public)",
     )
+    add_json_option(init_command)
 
     add_command = market_commands.add_parser(
         "add", help="publish a package in the market, re-signed with the market's key"
@@ -274,6 +318,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
+    add_json_option(add_command)
 
     _add_listing_command(market_commands)
     _add_revoke_command(market_commands)
@@ -289,6 +334,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         metavar="PUBLIC_KEY",
         help="the market key (RW...) EpicStaff pinned; without it, the key market.json lists",
     )
+    add_json_option(check_command)
 
     schema_command = market_commands.add_parser(
         "schema", help="write the JSON Schemas of the market files"
@@ -296,6 +342,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     schema_command.add_argument(
         "--out-dir", type=Path, required=True, help="directory to write the three schemas to"
     )
+    add_json_option(schema_command)
 
 
 def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) -> None:
@@ -312,6 +359,7 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         required=True,
         help="token: the market's host asks for a read token; public: it does not",
     )
+    add_json_option(set_access_command)
 
     rotate_command = market_commands.add_parser(
         "rotate-key",
@@ -330,6 +378,7 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         metavar="PUBLIC_KEY",
         help="the new key's public key (RW...), as its .pub file's last line",
     )
+    add_json_option(rotate_command)
 
     finish_command = market_commands.add_parser(
         "finish-rotation",
@@ -346,6 +395,7 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
+    add_json_option(finish_command)
 
 
 def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
@@ -415,6 +465,7 @@ def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
+    add_json_option(listing_command)
 
 
 def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
@@ -456,6 +507,7 @@ def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
+    add_json_option(revoke_command)
 
 
 def _revocation_request(arguments: argparse.Namespace) -> RevocationRequest:
@@ -486,24 +538,23 @@ def _listing_details(arguments: argparse.Namespace) -> ListingDetails:
     )
 
 
-def _run_market(arguments: argparse.Namespace) -> int:
-    if market_service.handles(arguments):
-        return market_service.run(arguments)
+Handler = Callable[[Output], Any]
+
+
+def _market_handler(arguments: argparse.Namespace) -> Handler:
+    """The market folder command parsed into `arguments`."""
     match arguments.market_command:
         case "init":
-            return market_init(
-                arguments.directory,
-                arguments.key,
-                MarketMetadata(
-                    name=arguments.name,
-                    description=arguments.description,
-                    homepage=arguments.homepage,
-                    contact=arguments.contact,
-                    access=arguments.access,
-                ),
+            metadata = MarketMetadata(
+                name=arguments.name,
+                description=arguments.description,
+                homepage=arguments.homepage,
+                contact=arguments.contact,
+                access=arguments.access,
             )
+            return lambda output: market_init(arguments.directory, arguments.key, metadata, output)
         case "add":
-            return market_add(
+            return lambda output: market_add(
                 arguments.directory,
                 arguments.package,
                 arguments.key,
@@ -518,80 +569,112 @@ def _run_market(arguments: argparse.Namespace) -> int:
                 declared_repository=arguments.declared_repository,
                 declared_commit=arguments.declared_commit,
                 valid_for_days=arguments.valid_for_days,
+                output=output,
             )
         case "listing":
-            return market_listing(
+            # Read inside the command: an unreadable file is the command's usage error.
+            return lambda output: market_listing(
                 arguments.directory,
                 arguments.plugin,
                 arguments.key,
                 _listing_details(arguments),
+                output,
             )
         case "revoke":
-            return market_revoke(
+            return lambda output: market_revoke(
                 arguments.directory,
                 arguments.plugin,
                 arguments.key,
                 _revocation_request(arguments),
+                output,
             )
         case "set-access":
-            return market_set_access(arguments.directory, arguments.key, arguments.access)
+            return lambda output: market_set_access(
+                arguments.directory, arguments.key, arguments.access, output
+            )
         case "rotate-key":
-            return market_rotate_key(arguments.directory, arguments.key, arguments.new_public_key)
+            return lambda output: market_rotate_key(
+                arguments.directory, arguments.key, arguments.new_public_key, output
+            )
         case "finish-rotation":
-            return market_finish_rotation(
-                arguments.directory, arguments.key, arguments.valid_for_days
+            return lambda output: market_finish_rotation(
+                arguments.directory, arguments.key, arguments.valid_for_days, output
             )
         case "check":
-            return market_check(arguments.directory, arguments.public_key)
+            return lambda output: market_check(arguments.directory, arguments.public_key, output)
         case "schema":
-            return market_schema(arguments.out_dir)
+            return lambda output: market_schema(arguments.out_dir, output)
     raise AssertionError(f"unhandled market command {arguments.market_command}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run one command and return its exit code (argparse exits with 2 on bad usage itself)."""
-    arguments = build_parser().parse_args(argv)
-    # What a person runs to repeat this command (a market service command that needs one).
-    arguments.command_line = list(sys.argv[1:] if argv is None else argv)
-    try:
-        match arguments.command:
-            case "validate":
-                return validate(arguments.target, arguments.spa_dir)
-            case "pack":
-                return pack(
-                    arguments.source,
-                    arguments.spa_dir,
-                    arguments.key,
-                    arguments.out,
-                    download_wheels=arguments.download_wheels,
-                    platforms=arguments.platforms,
-                    local_wheel_paths=arguments.local_wheels,
-                    spa_lock=arguments.spa_lock,
-                )
-            case "keygen":
-                return keygen(arguments.out)
-            case "sign":
-                return sign(arguments.package, arguments.key)
-            case "verify":
-                return verify(arguments.package, arguments.trusted_key)
-            case "schema":
-                return schema(arguments.out)
-            case "market":
-                return _run_market(arguments)
-            case "dev":
-                return develop(
-                    arguments.source,
-                    arguments.runtime_file,
-                    port=arguments.port,
-                    host=arguments.host,
-                    reload=arguments.reload,
-                    database_url=arguments.database_url,
-                    apply_migrations=arguments.apply_migrations,
-                )
-    except UsageError as error:
-        print_error(str(error))
-        return EXIT_USAGE
+def _handler(arguments: argparse.Namespace) -> Handler:
+    """The command, other than a market service command, parsed into `arguments`."""
+    match arguments.command:
+        case "validate":
+            return lambda output: validate(arguments.target, arguments.spa_dir, output)
+        case "pack":
+            return lambda output: pack(
+                arguments.source,
+                arguments.spa_dir,
+                arguments.key,
+                arguments.out,
+                download_wheels=arguments.download_wheels,
+                platforms=arguments.platforms,
+                local_wheel_paths=arguments.local_wheels,
+                spa_lock=arguments.spa_lock,
+                output=output,
+            )
+        case "keygen":
+            return lambda output: keygen(arguments.out, output)
+        case "sign":
+            return lambda output: sign(arguments.package, arguments.key, output)
+        case "verify":
+            return lambda output: verify(arguments.package, arguments.trusted_key, output)
+        case "schema":
+            return lambda output: schema(arguments.out, output)
+        case "market":
+            return _market_handler(arguments)
+        case "dev":
+            return lambda output: develop(
+                arguments.source,
+                arguments.runtime_file,
+                port=arguments.port,
+                host=arguments.host,
+                reload=arguments.reload,
+                database_url=arguments.database_url,
+                apply_migrations=arguments.apply_migrations,
+                output=output,
+            )
     raise AssertionError(f"unhandled command {arguments.command}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one command and return its exit code.
+
+    A command line the parser refuses exits with 2 (`SystemExit`), as argparse does, after its
+    usage text on standard error or, with `--json`, the JSON document on standard output.
+    """
+    command_line = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser(json_errors=json_output_requested(_json_option_given(command_line)))
+    arguments = parser.parse_args(command_line)
+    # What a person runs to repeat this command (a market service command that needs one).
+    arguments.command_line = command_line
+    if arguments.command == "market" and market_service.handles(arguments):
+        return market_service.run(arguments)
+    return run_command(
+        _handler(arguments), json_mode=json_output_requested(getattr(arguments, "json", False))
+    )
+
+
+def _json_option_given(command_line: Sequence[str]) -> bool:
+    """Whether `--json` is on a command line the parser has not read yet: an option before
+    `--`, after which every word is a value."""
+    for word in command_line:
+        if word == "--":
+            return False
+        if word == JSON_OPTION:
+            return True
+    return False
 
 
 def run() -> NoReturn:

@@ -31,8 +31,8 @@ from urllib.parse import quote
 import httpx
 
 from epicstaff_plugin.cli.market_service.profiles import Secret
-from epicstaff_plugin.cli.market_service.render import CommandError, exit_code_for, shown
-from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_TRY_LATER, EXIT_USAGE
+from epicstaff_plugin.cli.market_service.render import exit_code_for, shown
+from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_TRY_LATER, EXIT_USAGE, CommandError
 
 API_ROOT = "/api/cli"
 MAX_ANSWER_BYTES = 4 * 1024 * 1024

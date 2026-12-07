@@ -19,8 +19,8 @@ import sys
 from collections.abc import Sequence
 from typing import Any, TextIO
 
-from epicstaff_plugin.cli.market_service.render import HUMAN_CONFIRMATION_REQUIRED, CommandError
-from epicstaff_plugin.cli.output import EXIT_HUMAN_REQUIRED
+from epicstaff_plugin.cli.market_service.render import HUMAN_CONFIRMATION_REQUIRED
+from epicstaff_plugin.cli.output import EXIT_HUMAN_REQUIRED, CommandError
 
 MAX_ANSWER_LENGTH = 1024
 _HIDDEN_FLAGS = frozenset({"--json", "--no-input"})

@@ -415,3 +415,31 @@ def test_a_secret_object_never_shows_its_value():
 
     assert SESSION not in repr(secret) + str(secret) + f"{secret}" + repr([secret])
     assert secret.reveal() == SESSION
+
+
+# --- the JSON document -----------------------------------------------------------------------------
+
+
+def test_a_refusal_is_the_same_document_with_json_or_the_output_variable(fake, monkeypatch, capsys):
+    refusal = error(403, "scope_missing", "Needs a scope.", details={"scope": "builds:read"})
+    fake[0].answer("GET", "/whoami", refusal, refusal)
+    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
+
+    assert _whoami("--json") == 5
+    with_option = capsys.readouterr().out
+    monkeypatch.setenv("EPICSTAFF_PLUGIN_OUTPUT", "json")
+    assert _whoami() == 5
+    with_variable = capsys.readouterr().out
+
+    assert with_option == with_variable
+    assert json.loads(with_option) == {
+        "ok": False,
+        "error": {
+            "code": "scope_missing",
+            "message": "Needs a scope.",
+            "status": 403,
+            "retry_after": None,
+            "details": {"scope": "builds:read"},
+        },
+        "exit_code": 5,
+    }

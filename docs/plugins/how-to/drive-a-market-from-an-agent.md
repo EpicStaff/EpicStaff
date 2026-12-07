@@ -54,7 +54,9 @@ cannot register a new id.
 Every command takes `--json` and prints exactly one document:
 `{"ok": true, "data": ...}` with the market's answer unchanged, or
 `{"ok": false, "error": {"code", "message", "status", "retry_after", "details"}, "exit_code": n}`.
-`market whoami --json` lists the credential's `capabilities`, which is what the agent may call.
+Set `EPICSTAFF_PLUGIN_OUTPUT=json` in the agent's environment to get it from every command,
+`validate`, `pack` and the other local commands included, without adding `--json` to each
+([JSON output](../reference/cli.md#json-output)). `market whoami --json` lists the credential's `capabilities`, which is what the agent may call.
 
 | Exit | The agent should |
 |---|---|

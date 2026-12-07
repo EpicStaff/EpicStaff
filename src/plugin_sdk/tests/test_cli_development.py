@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -618,3 +619,54 @@ def test_the_development_module_uses_the_sdk_constants_not_its_own_names():
 
     for literal in ('"EPICSTAFF_', '"DATABASE_URL"', '"PORT"'):
         assert literal not in text
+
+
+# --json
+
+
+def test_dev_json_prints_one_document_once_stopped_and_sends_the_backend_s_output_to_standard_error(
+    source, runtime_file, process, monkeypatch, capfd
+):
+    def run(app, **settings):
+        # The access log and a backend's print reach standard output, in this process or in the
+        # reloading worker that inherits its descriptors.
+        print("INFO: 127.0.0.1 - GET /health 200")
+        os.write(1, b"weather backend says hello\n")
+
+    monkeypatch.setattr(uvicorn, "run", run)
+
+    assert _dev(source, runtime_file, "--port", "9001", "--json") == 0
+
+    captured = capfd.readouterr()
+    data = json.loads(captured.out)["data"]
+    assert (data["id"], data["backend_url"]) == ("weather", "http://127.0.0.1:9001")
+    assert "Backend: http://127.0.0.1:9001" in captured.err
+    assert "GET /health" in captured.err
+    assert "weather backend says hello" in captured.err
+    _assert_no_secret(captured)
+
+
+def test_dev_json_that_cannot_start_is_start_failed(source, tmp_path, served, capsys):
+    assert _dev(source, tmp_path / "missing.json", "--json") == 1
+
+    document = json.loads(capsys.readouterr().out)
+    assert (document["error"]["code"], document["exit_code"]) == ("start_failed", 1)
+
+
+@pytest.mark.parametrize("stop", ["ctrl-c", "sigterm"])
+def test_dev_json_stopped_by_a_signal_uvicorn_raises_again_still_prints_its_document(
+    source, runtime_file, process, monkeypatch, capsys, stop
+):
+    def run(app, **settings):
+        # uvicorn without reload raises the signal it caught again once it has shut down.
+        if stop == "ctrl-c":
+            raise KeyboardInterrupt
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    before = signal.getsignal(signal.SIGTERM)
+
+    assert _dev(source, runtime_file, "--no-reload", "--json") == 0
+
+    assert json.loads(capsys.readouterr().out)["data"]["id"] == "weather"
+    assert signal.getsignal(signal.SIGTERM) is before

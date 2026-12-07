@@ -1,3 +1,4 @@
+import json
 import stat
 import zipfile
 
@@ -135,3 +136,51 @@ def test_verify_reports_a_signature_that_does_not_belong_to_the_package(unsigned
 def test_verify_refuses_a_malformed_trusted_key(unsigned_package, capsys):
     assert main(["verify", str(unsigned_package), "--trusted-key", "no-colon"]) == 2
     assert "--trusted-key entry 1" in capsys.readouterr().err
+
+
+# --json
+
+
+def _tamper_with_the_signature(package):
+    with zipfile.ZipFile(package) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["CONTENTS.json.minisig"] = files["CONTENTS.json.minisig"].replace(b"version=0.1.0", b"version=0.2.0")
+    with zipfile.ZipFile(package, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+
+
+def test_keygen_sign_and_verify_json_give_the_key_and_the_trust_and_never_the_secret_key(unsigned_package, tmp_path, capsys):
+    prefix = tmp_path / "release"
+
+    assert main(["keygen", "--out", str(prefix), "--json"]) == 0
+    out = capsys.readouterr().out
+    keygen = json.loads(out)["data"]
+    assert keygen["key_id"] == PublicKey.from_text(prefix.with_suffix(".pub").read_text()).display_id
+    assert prefix.with_suffix(".key").read_text().splitlines()[-1] not in out
+
+    assert main(["sign", str(unsigned_package), "--key", f"{prefix}.key", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["key_id"] == keygen["key_id"]
+
+    assert main(["verify", str(unsigned_package), "--trusted-key", keygen["trusted_keys_entry"], "--json"]) == 0
+    verified = json.loads(capsys.readouterr().out)["data"]
+    assert (verified["trust"], verified["key_id"], verified["key_name"]) == ("trusted", keygen["key_id"], "release")
+
+
+def test_keygen_json_refuses_an_existing_key_as_file_exists(key_prefix, capsys):
+    assert main(["keygen", "--out", str(key_prefix), "--json"]) == 2
+
+    document = json.loads(capsys.readouterr().out)
+    assert (document["error"]["code"], document["exit_code"]) == ("file_exists", 2)
+
+
+def test_verify_json_reports_a_signature_that_does_not_belong_as_signature_invalid(unsigned_package, key_prefix, capsys):
+    main(["sign", str(unsigned_package), "--key", f"{key_prefix}.key"])
+    _tamper_with_the_signature(unsigned_package)
+    capsys.readouterr()
+
+    assert main(["verify", str(unsigned_package), "--trusted-key", _trusted_entry(key_prefix), "--json"]) == 1
+
+    document = json.loads(capsys.readouterr().out)
+    assert (document["ok"], document["error"]["code"], document["exit_code"]) == (False, "signature_invalid", 1)
+    assert document["error"]["details"]["key_id"] == PublicKey.from_text(key_prefix.with_suffix(".pub").read_text()).display_id

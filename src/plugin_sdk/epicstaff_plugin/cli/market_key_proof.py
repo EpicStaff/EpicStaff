@@ -5,14 +5,15 @@ does the challenge, the proof and the registration in one step.)
 The proof is printed on standard output, to paste into the market's console with the public
 key. What it binds (the market, your developer id and the key) goes to standard error, so read
 it before you paste: a challenge naming another developer id would register your key to that
-account.
+account. With `--json`, all of it is the one JSON document on standard output.
 """
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from epicstaff_plugin.cli.keys import read_secret_key
-from epicstaff_plugin.cli.output import EXIT_OK, UsageError
+from epicstaff_plugin.cli.output import Output, UsageError
 from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
 
 # A challenge is one line of about 200 characters; this bounds what is read for it.
@@ -20,7 +21,9 @@ MAX_CHALLENGE_BYTES = 4096
 STANDARD_INPUT = "-"
 
 
-def market_key_proof(key_path: Path, challenge_file: Path | None, challenge: str | None) -> int:
+def market_key_proof(
+    key_path: Path, challenge_file: Path | None, challenge: str | None, output: Output
+) -> dict[str, Any]:
     challenge_text = _challenge_text(challenge_file, challenge)
     try:
         parsed = parse_key_proof_challenge(challenge_text)
@@ -28,19 +31,28 @@ def market_key_proof(key_path: Path, challenge_file: Path | None, challenge: str
         raise UsageError(f"the challenge: {error}") from None
     secret_key = read_secret_key(key_path)
     public_key = secret_key.public_key
-    sys.stdout.write(sign_key_proof(parsed, secret_key))
-    print(
+    proof = sign_key_proof(parsed, secret_key)
+    data = {
+        "proof": proof,
+        "origin": parsed.origin,
+        "developer": parsed.developer,
+        "key_id": public_key.display_id,
+        "fingerprint": public_key.fingerprint,
+        "public_key": public_key.to_text(),
+    }
+    if output.json_mode:
+        return data
+    sys.stdout.write(proof)
+    output.note(
         f"signed the key proof for developer {parsed.developer} at {parsed.origin} with key "
-        f"{public_key.display_id} ({public_key.fingerprint})",
-        file=sys.stderr,
+        f"{public_key.display_id} ({public_key.fingerprint})"
     )
-    print(f"public key: {public_key.to_text()}", file=sys.stderr)
-    print(
+    output.note(f"public key: {public_key.to_text()}")
+    output.note(
         "Paste the public key and the proof above into the market's console. Check that the "
-        "market and developer id are yours first.",
-        file=sys.stderr,
+        "market and developer id are yours first."
     )
-    return EXIT_OK
+    return data
 
 
 def _challenge_text(challenge_file: Path | None, challenge: str | None) -> str:

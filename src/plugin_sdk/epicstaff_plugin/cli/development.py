@@ -16,16 +16,19 @@ dependencies (uvicorn, its web framework, its database driver) are not the SDK's
 """
 
 import argparse
+import contextlib
 import importlib.metadata
 import ipaddress
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from packaging.markers import default_environment
@@ -37,7 +40,20 @@ from epicstaff_plugin.cli.development_database import (
     DevelopmentDatabaseError,
     MigrationRun,
 )
-from epicstaff_plugin.cli.output import EXIT_OK, UsageError, print_error, print_problems
+from epicstaff_plugin.cli.output import (
+    API_NOT_ON_THIS_MACHINE,
+    DOCKER_BRIDGE_HOST,
+    LOCK_DIFFERS,
+    PUBLIC_PATHS_DIFFER,
+    ROW_LEVEL_SECURITY_NOT_FORCED,
+    RUNTIME_FILE_NOT_IGNORED,
+    RUNTIME_FILE_READABLE_BY_OTHERS,
+    SOURCE_VERSION_DIFFERS,
+    START_FAILED,
+    Output,
+    RefusedError,
+    UsageError,
+)
 from epicstaff_plugin.contracts.manifest import MANIFEST_FILE_NAME, PluginManifest
 from epicstaff_plugin.contracts.runtime import (
     DATABASE_CONNECTIONS_ENVIRONMENT_VARIABLE,
@@ -71,7 +87,6 @@ MAX_PORT = 65535
 DEFAULT_DATABASE_CONNECTIONS = 5
 APP_FACTORY = "epicstaff_plugin.serve:create_app"
 PYTHON_PATH_ENVIRONMENT_VARIABLE = "PYTHONPATH"
-EXIT_START_FAILED = 1
 GIT_TIMEOUT_SECONDS = 5
 KEEP_OUTSIDE_SOURCE = "keep it outside your plugin's source: it holds keys and secret settings"
 # Variables the backend must not inherit: `serve` would use the socket instead of binding, and
@@ -130,24 +145,26 @@ def develop(
     reload: bool = True,
     database_url: str | None = None,
     apply_migrations: bool = False,
-) -> int:
-    """Check everything `dev` needs, then serve the backend until stopped; return the exit code.
+    output: Output,
+) -> dict[str, Any]:
+    """Check everything `dev` needs, then serve the backend until stopped; what it served, the
+    `data` of `--json`, printed once it stops.
 
     Raises:
+        RefusedError: It could not start (`start_failed`): the source or runtime file is invalid, the
+            lock is not installed here, the database is unsuitable, or uvicorn could not serve.
         UsageError: The command was called wrongly (exit 2): no plugin source or no backend, a
             runtime file inside the source or for another plugin, a key or runtime file in the
             source, or database options that do not fit the manifest.
     """
     source = _plugin_source(source_directory)
-    if source is None:
-        return EXIT_START_FAILED
     manifest = source.manifest
     if manifest.backend is None:
         raise UsageError(f"{manifest.id}'s manifest has no backend section; dev serves a backend")
     if secret_problems := source.secret_problems():
-        print_problems(secret_problems)
         raise UsageError(
-            f"a file of the source holds an EpicStaff key or runtime file: {KEEP_OUTSIDE_SOURCE}"
+            f"a file of the source holds an EpicStaff key or runtime file: {KEEP_OUTSIDE_SOURCE}",
+            problems=secret_problems,
         )
     runtime_path = runtime_file.resolve()
     if runtime_path.is_relative_to(source_directory.resolve()):
@@ -159,42 +176,41 @@ def develop(
     try:
         runtime = RuntimeConfig.load(runtime_path).document
     except RuntimeConfigError as error:
-        print_error(str(error))
-        return EXIT_START_FAILED
+        raise RefusedError(str(error), START_FAILED) from None
     if runtime.plugin.identifier != manifest.id:
         raise UsageError(
             f"--runtime-file is for the plugin {runtime.plugin.identifier}, not {manifest.id}: "
             f"download it from Plugins → {manifest.name} → Development"
         )
     if problems := _entrypoint_problems(source):
-        print_problems(problems)
-        return EXIT_START_FAILED
+        raise _source_refused(problems)
     try:
         lock = parse_requirements_lock(_lock_file(source).read_bytes())
     except PackageProblemsError as error:
-        print_problems(error.problems)
-        return EXIT_START_FAILED
+        raise _source_refused(error.problems) from None
     missing, differing = lock_differences(lock)
     if missing:
-        print_error(
+        raise RefusedError(
             f"install the backend's lock in this environment ({BACKEND_REQUIREMENTS}); "
-            f"not installed: {', '.join(missing)}"
+            f"not installed: {', '.join(missing)}",
+            START_FAILED,
+            details={"not_installed": missing},
         )
-        return EXIT_START_FAILED
     # Imported here: uvicorn is a dependency of the plugin's lock, not of the SDK.
     try:
         import uvicorn
     except ImportError:
-        print_error("uvicorn is not installed: install the backend's lock in this environment")
-        return EXIT_START_FAILED
+        raise RefusedError(
+            "uvicorn is not installed: install the backend's lock in this environment",
+            START_FAILED,
+        ) from None
 
     database = None
     if url is not None:
         try:
             database = _prepare_database(url, source, apply_migrations)
         except DevelopmentDatabaseError as error:
-            print_error(str(error))
-            return EXIT_START_FAILED
+            raise RefusedError(str(error), START_FAILED) from None
 
     backend_source = (source_directory / BACKEND_SOURCE_DIRECTORY).resolve()
     _replace_environment(
@@ -211,7 +227,8 @@ def develop(
     # For a run without reload, which imports the plugin in this process; a reloading run's
     # worker process starts with this path too.
     sys.path.insert(0, str(backend_source))
-    for line in start_text(
+    print_start_text(
+        output,
         manifest,
         runtime,
         source_directory=source_directory,
@@ -221,8 +238,7 @@ def develop(
         database=database,
         lock_differences=differing,
         unignored_in=unignored_git_work_tree(runtime_path),
-    ):
-        print(line)
+    )
     sys.stdout.flush()
 
     settings: dict[str, object] = {
@@ -239,12 +255,30 @@ def develop(
     if reload:
         settings["reload_dirs"] = [str(backend_source)]
     try:
-        uvicorn.run(APP_FACTORY, **settings)
+        with _termination_as_interrupt():
+            uvicorn.run(APP_FACTORY, **settings)
+    except KeyboardInterrupt:
+        # Without reload, uvicorn raises the signal again once it has shut down: a stop.
+        pass
     except SystemExit as stopped:
         # uvicorn exits by itself when it cannot start (the port is taken, the app does not
         # import); a reloading run instead waits for the next change.
-        return EXIT_OK if stopped.code in (None, 0) else EXIT_START_FAILED
-    return EXIT_OK
+        if stopped.code not in (None, 0):
+            # uvicorn's own log has said why.
+            raise RefusedError(
+                f"uvicorn stopped with exit code {stopped.code}", START_FAILED, silent=True
+            ) from None
+    return {
+        "id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "installed_version": runtime.plugin.version,
+        "backend_url": f"http://{_shown_host(host)}:{port}",
+        "plugin_url": f"{runtime.epicstaff_public_url.rstrip('/')}/plugins/{manifest.id}",
+        "reload": reload,
+        "database": _database_data(database),
+        "warnings": output.warnings,
+    }
 
 
 def development_environment(
@@ -309,7 +343,8 @@ def lock_differences(lock: RequirementsLock) -> tuple[list[str], list[LockDiffer
     return missing, differing
 
 
-def start_text(
+def print_start_text(
+    output: Output,
     manifest: PluginManifest,
     runtime: RuntimeFile,
     *,
@@ -320,26 +355,42 @@ def start_text(
     database: DatabaseState | None,
     lock_differences: list[LockDifference],
     unignored_in: Path | None,
-) -> list[str]:
-    """What `dev` prints once before it starts: where to point EpicStaff, and how this differs
-    from the plugin node. Never a key, a secret setting or a database password.
+) -> None:
+    """Print once, before it starts, where to point EpicStaff and how this backend differs from
+    the plugin node. Never a key, a secret setting or a database password.
+
+    With `--json` it all goes to standard error at once, so the address and the warnings are
+    there while the backend runs, and the notes, warnings and hints are also `data.warnings`.
 
     Args:
         unignored_in: The git work tree the runtime file is in when no ignore rule covers it.
     """
     installed = runtime.plugin.version
-    shown_host = f"[{host}]" if ":" in host else host
     epicstaff = runtime.epicstaff_public_url.rstrip("/")
-    lines = [f"{manifest.name} ({manifest.id}) {manifest.version} from {source_directory}"]
-    lines.append(f"Installed in EpicStaff: {installed}")
+
+    def show(line: str) -> None:
+        if output.json_mode:
+            output.note(line)
+        else:
+            output.line(line)
+
+    def notice(code: str, label: str | None, message: str) -> None:
+        output.warn(code, message, label=label)
+        if output.json_mode:
+            output.note(f"{label}: {message}" if label else message)
+
+    show(f"{manifest.name} ({manifest.id}) {manifest.version} from {source_directory}")
+    show(f"Installed in EpicStaff: {installed}")
     if manifest.version != installed:
-        lines.append(
-            f"note: the source is {manifest.version}, EpicStaff runs {installed}: the installed "
-            "version's manifest applies"
+        notice(
+            SOURCE_VERSION_DIFFERS,
+            "note",
+            f"the source is {manifest.version}, EpicStaff runs {installed}: the installed "
+            "version's manifest applies",
         )
-    lines.append(f"Backend: http://{shown_host}:{port}")
-    lines.append(_database_line(manifest, database))
-    lines += [
+    show(f"Backend: http://{_shown_host(host)}:{port}")
+    show(_database_line(manifest, database))
+    for line in [
         "",
         f"In EpicStaff: Plugins → {manifest.name} → Development → Backend port {port} → Save",
         f"Then open {epicstaff}/plugins/{manifest.id}",
@@ -356,48 +407,62 @@ def start_text(
         + (" (its login role also owns the tables)" if database else ""),
         "  - hooks run on the installed version",
         "  - public paths, settings, access and permissions are the installed version's",
-    ]
+    ]:
+        show(line)
     if manifest.public_paths != runtime.public_paths:
-        lines.append(
-            "note: the source's public paths differ from the installed version's; the gateway "
-            "applies the installed ones"
+        notice(
+            PUBLIC_PATHS_DIFFER,
+            "note",
+            "the source's public paths differ from the installed version's; the gateway "
+            "applies the installed ones",
         )
     if database is not None and database.exempt_tables:
-        lines.append(
-            f"warning: {database.login_role} owns these tables and they do not FORCE ROW LEVEL "
+        notice(
+            ROW_LEVEL_SECURITY_NOT_FORCED,
+            "warning",
+            f"{database.login_role} owns these tables and they do not FORCE ROW LEVEL "
             "SECURITY, so their row-level security policies do not apply to this backend; on "
-            f"EpicStaff they do: {', '.join(database.exempt_tables)}"
+            f"EpicStaff they do: {', '.join(database.exempt_tables)}",
         )
     if lock_differences:
-        lines.append(
-            f"note: this environment differs from {BACKEND_REQUIREMENTS}: "
+        notice(
+            LOCK_DIFFERS,
+            "note",
+            f"this environment differs from {BACKEND_REQUIREMENTS}: "
             + ", ".join(
                 f"{difference.name} {difference.installed} (lock {difference.locked})"
                 for difference in lock_differences
-            )
+            ),
         )
     if not _is_loopback_url(runtime.epicstaff_api_url):
-        lines.append(
-            f"warning: the runtime file's EpicStaff API address {runtime.epicstaff_api_url} is not "
+        notice(
+            API_NOT_ON_THIS_MACHINE,
+            "warning",
+            f"the runtime file's EpicStaff API address {runtime.epicstaff_api_url} is not "
             f"on this machine; download the development runtime file from Plugins → "
-            f"{manifest.name} → Development"
+            f"{manifest.name} → Development",
         )
     if unignored_in is not None:
-        lines.append(
-            f"warning: {runtime_file} is in the git work tree {unignored_in} and no ignore rule "
-            f"covers it, so it could be committed: add it to .gitignore or {KEEP_OUTSIDE_SOURCE}"
+        notice(
+            RUNTIME_FILE_NOT_IGNORED,
+            "warning",
+            f"{runtime_file} is in the git work tree {unignored_in} and no ignore rule "
+            f"covers it, so it could be committed: add it to .gitignore or {KEEP_OUTSIDE_SOURCE}",
         )
     if os.name == "posix" and runtime_file.stat().st_mode & (stat.S_IRGRP | stat.S_IROTH):
-        lines.append(
-            f"warning: {runtime_file} is readable by other users of this machine; "
-            f"restrict it with chmod 600 {runtime_file}"
+        notice(
+            RUNTIME_FILE_READABLE_BY_OTHERS,
+            "warning",
+            f"{runtime_file} is readable by other users of this machine; "
+            f"restrict it with chmod 600 {runtime_file}",
         )
     if sys.platform.startswith("linux"):
-        lines.append(
+        notice(
+            DOCKER_BRIDGE_HOST,
+            None,
             "On Linux, EpicStaff's containers reach this machine at the Docker bridge address: "
-            "listen there with --host (for example --host 172.17.0.1)"
+            "listen there with --host (for example --host 172.17.0.1)",
         )
-    return lines
 
 
 def unignored_git_work_tree(path: Path) -> Path | None:
@@ -433,7 +498,7 @@ def unignored_git_work_tree(path: Path) -> Path | None:
     return Path(top.stdout.strip()) if covered.returncode == 1 else None
 
 
-def _plugin_source(source_directory: Path) -> PackageSource | None:
+def _plugin_source(source_directory: Path) -> PackageSource:
     if not (source_directory / MANIFEST_FILE_NAME).is_file():
         raise UsageError(
             f"{source_directory} is not a plugin source directory: it has no {MANIFEST_FILE_NAME}"
@@ -441,8 +506,50 @@ def _plugin_source(source_directory: Path) -> PackageSource | None:
     try:
         return collect_source(source_directory, None)
     except PackageProblemsError as error:
-        print_problems(error.problems)
+        raise _source_refused(error.problems) from None
+
+
+def _source_refused(problems: Iterable[Problem]) -> RefusedError:
+    return RefusedError("the source breaks the package rules", START_FAILED, problems=problems)
+
+
+@contextlib.contextmanager
+def _termination_as_interrupt() -> Iterator[None]:
+    """Turn SIGTERM into KeyboardInterrupt for the block, so a stop by SIGTERM ends like Ctrl-C:
+    with exit 0 and, with `--json`, the document. The previous handler comes back afterwards."""
+    try:
+        previous = signal.signal(signal.SIGTERM, _interrupt)
+    except ValueError:
+        # Not the main thread: signals cannot be handled here, so leave them as they are.
+        yield
+        return
+    try:
+        yield
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _interrupt(signal_number: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _shown_host(host: str) -> str:
+    return f"[{host}]" if ":" in host else host
+
+
+def _database_data(database: DatabaseState | None) -> dict[str, Any] | None:
+    """The database for `--json`: its URL with the password masked, never the password."""
+    if database is None:
         return None
+    run = database.migrations
+    return {
+        "url": database.url.shown,
+        "login_role": database.login_role,
+        "migrations_applied": list(run.applied) if run is not None else None,
+        "migrations_already_applied": run.already_applied if run is not None else None,
+        "exempt_tables": list(database.exempt_tables),
+    }
 
 
 def _database_url(

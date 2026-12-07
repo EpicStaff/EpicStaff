@@ -141,7 +141,9 @@ def _escape_unprintable(text: str) -> str:
 
 def _printable_problems(problems: Iterable[Problem]) -> tuple[Problem, ...]:
     return tuple(
-        Problem(_escape_unprintable(problem.loc), _escape_unprintable(problem.message))
+        Problem(
+            _escape_unprintable(problem.loc), _escape_unprintable(problem.message), problem.code
+        )
         for problem in problems
     )
 

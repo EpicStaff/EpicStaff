@@ -45,6 +45,7 @@ from epicstaff_plugin.problems import (
     CONTENTS_LOC,
     MANIFEST_LOC,
     PACKAGE_LOC,
+    PROBLEM_SECRET_FOUND,
     SIGNATURE_LOC,
     PackageProblemsError,
     Problem,
@@ -501,7 +502,7 @@ def secret_problem(path: str, head: bytes, *, complete: bool) -> Problem | None:
     if not is_scanned_for_secrets(path):
         return None
     if _SERVICE_ACCOUNT_KEY.search(head) or (complete and _is_runtime_file_document(head)):
-        return Problem(archive_file_loc(path), SECRET_PROBLEM)
+        return Problem(archive_file_loc(path), SECRET_PROBLEM, PROBLEM_SECRET_FOUND)
     return None
 
 

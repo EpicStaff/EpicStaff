@@ -1294,7 +1294,10 @@ def _package_problems(
     try:
         package = read_package_file(path)
     except PackageProblemsError as error:
-        return [Problem(f"{loc}:{problem.loc}", problem.message) for problem in error.problems]
+        return [
+            Problem(f"{loc}:{problem.loc}", problem.message, problem.code)
+            for problem in error.problems
+        ]
     if (package.manifest.id, package.manifest.version) != (plugin_id, version):
         return [
             Problem(

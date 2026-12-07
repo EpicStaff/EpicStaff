@@ -2,11 +2,19 @@
 folder."""
 
 import argparse
+import json
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from epicstaff_plugin.cli.keys import read_secret_key
-from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print_problems
+from epicstaff_plugin.cli.output import (
+    MARKET_INVALID,
+    PACKAGE_INVALID,
+    Output,
+    RefusedError,
+    UsageError,
+)
 from epicstaff_plugin.contracts.market import (
     BuildOrigin,
     Channel,
@@ -51,18 +59,23 @@ def market_init(
     directory: Path,
     key_path: Path,
     metadata: MarketMetadata,
-) -> int:
+    output: Output,
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     try:
         market = initialise(directory, secret_key, metadata)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
-    print(f"initialised market {market.name!r} in {directory}")
-    _print_key(secret_key.public_key)
-    return EXIT_OK
+        raise _file_refused(error) from None
+    output.line(f"initialised market {market.name!r} in {directory}")
+    _show_key(output, secret_key.public_key)
+    return {
+        "directory": str(directory),
+        "name": market.name,
+        "access": market.access,
+        "key": _key_data(secret_key.public_key),
+    }
 
 
 def market_add(
@@ -81,7 +94,8 @@ def market_add(
     declared_repository: str | None,
     declared_commit: str | None,
     valid_for_days: int,
-) -> int:
+    output: Output,
+) -> dict[str, Any]:
     if not package_path.is_file():
         raise UsageError(f"{package_path} is not a file")
     secret_key = read_secret_key(key_path)
@@ -103,17 +117,27 @@ def market_add(
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except PackageProblemsError as error:
-        print_problems(error.problems)
-        return EXIT_INVALID
+        raise RefusedError(
+            "the package breaks the package rules", PACKAGE_INVALID, problems=error.problems
+        ) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
-    print(
+        raise _file_refused(error) from None
+    output.line(
         f"added {added.plugin_id} {added.version} as {added.package_path} "
         f"(index sequence {added.index_sequence})"
     )
-    _print_key(secret_key.public_key)
-    return EXIT_OK
+    _show_key(output, secret_key.public_key)
+    return {
+        "directory": str(directory),
+        "id": added.plugin_id,
+        "version": added.version,
+        "channel": channel,
+        "package_path": added.package_path,
+        "sha256": added.sha256,
+        "size": added.size,
+        "index_sequence": added.index_sequence,
+        "key": _key_data(secret_key.public_key),
+    }
 
 
 def market_listing(
@@ -121,20 +145,28 @@ def market_listing(
     plugin_id: str,
     key_path: Path,
     details: ListingDetails,
-) -> int:
+    output: Output,
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     try:
         updated = set_listing(directory, plugin_id, secret_key, details)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
+        raise _file_refused(error) from None
     for path in updated.copied_images:
-        print(f"copied {path}")
-    print(f"updated the listing of {updated.plugin_id} (index sequence {updated.index_sequence})")
-    _print_key(secret_key.public_key)
-    return EXIT_OK
+        output.line(f"copied {path}")
+    output.line(
+        f"updated the listing of {updated.plugin_id} (index sequence {updated.index_sequence})"
+    )
+    _show_key(output, secret_key.public_key)
+    return {
+        "directory": str(directory),
+        "id": updated.plugin_id,
+        "index_sequence": updated.index_sequence,
+        "copied_images": list(updated.copied_images),
+        "key": _key_data(secret_key.public_key),
+    }
 
 
 def market_revoke(
@@ -142,44 +174,61 @@ def market_revoke(
     plugin_id: str,
     key_path: Path,
     request: RevocationRequest,
-) -> int:
+    output: Output,
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     try:
         published = revoke(directory, plugin_id, secret_key, request)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
+        raise _file_refused(error) from None
     if published.all_versions:
         revoked = f"every version of {published.plugin_id}"
     else:
         revoked = f"{published.plugin_id} {', '.join(published.versions)}"
-    print(
+    output.line(
         f"revoked {revoked} (revocations sequence {published.revocations_sequence}, "
         f"index sequence {published.index_sequence})"
     )
     for note in published.notes:
-        print(f"note: {note}")
-    _print_key(secret_key.public_key)
-    return EXIT_OK
+        output.line(f"note: {note}")
+    _show_key(output, secret_key.public_key)
+    return {
+        "directory": str(directory),
+        "id": published.plugin_id,
+        "versions": list(published.versions),
+        "all_versions": published.all_versions,
+        "revocations_sequence": published.revocations_sequence,
+        "index_sequence": published.index_sequence,
+        "notes": list(published.notes),
+        "key": _key_data(secret_key.public_key),
+    }
 
 
-def market_set_access(directory: Path, key_path: Path, access: MarketAccess) -> int:
+def market_set_access(
+    directory: Path, key_path: Path, access: MarketAccess, output: Output
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     try:
         market = set_access(directory, secret_key, access)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
-    print(f"market {market.name!r} access: {market.access}")
-    _print_key(secret_key.public_key)
-    return EXIT_OK
+        raise _file_refused(error) from None
+    output.line(f"market {market.name!r} access: {market.access}")
+    _show_key(output, secret_key.public_key)
+    return {
+        "directory": str(directory),
+        "name": market.name,
+        "access": market.access,
+        "key": _key_data(secret_key.public_key),
+    }
 
 
-def market_rotate_key(directory: Path, key_path: Path, new_public_key_text: str) -> int:
+def market_rotate_key(
+    directory: Path, key_path: Path, new_public_key_text: str, output: Output
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     new_public_key = _public_key_option("--new-public-key", new_public_key_text)
     try:
@@ -187,42 +236,53 @@ def market_rotate_key(directory: Path, key_path: Path, new_public_key_text: str)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
-    print(
+        raise _file_refused(error) from None
+    finish_command = f"epicstaff-plugin market finish-rotation {directory} --key <new secret key>"
+    output.line(
         f"announced key {rotation.new.display_id} as the market's new key, "
         f"replacing key {rotation.retiring.display_id}"
     )
-    print(f"retiring key id: {rotation.retiring.display_id}")
-    print(f"retiring fingerprint: {rotation.retiring.fingerprint}")
-    print(f"new key id: {rotation.new.display_id}")
-    print(f"new fingerprint: {rotation.new.fingerprint}")
-    print(
+    output.line(f"retiring key id: {rotation.retiring.display_id}")
+    output.line(f"retiring fingerprint: {rotation.retiring.fingerprint}")
+    output.line(f"new key id: {rotation.new.display_id}")
+    output.line(f"new fingerprint: {rotation.new.fingerprint}")
+    output.line(
         "Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this "
         "market, through a channel other than the market. Keep publishing with the retiring key; "
-        "when they have confirmed it, run "
-        f"`epicstaff-plugin market finish-rotation {directory} --key <new secret key>`."
+        f"when they have confirmed it, run `{finish_command}`."
     )
-    return EXIT_OK
+    return {
+        "directory": str(directory),
+        "retiring": _key_data(rotation.retiring),
+        "new": _key_data(rotation.new),
+        "next_command": finish_command,
+    }
 
 
-def market_finish_rotation(directory: Path, key_path: Path, valid_for_days: int) -> int:
+def market_finish_rotation(
+    directory: Path, key_path: Path, valid_for_days: int, output: Output
+) -> dict[str, Any]:
     secret_key = read_secret_key(key_path)
     try:
         finished = finish_rotation(directory, secret_key, valid_for_days)
     except MarketFolderError as error:
         raise UsageError(str(error)) from None
     except MarketFileError as error:
-        _print_file_error(error)
-        return EXIT_INVALID
-    print(
+        raise _file_refused(error) from None
+    output.line(
         f"finished the rotation to key {finished.new.display_id}: re-signed "
         f"{len(finished.resigned_packages)} packages (index sequence {finished.index_sequence})"
     )
     for retired in finished.retired:
-        print(f"retired key id: {retired.display_id}")
-    _print_key(finished.new)
-    return EXIT_OK
+        output.line(f"retired key id: {retired.display_id}")
+    _show_key(output, finished.new)
+    return {
+        "directory": str(directory),
+        "key": _key_data(finished.new),
+        "retired": [_key_data(key) for key in finished.retired],
+        "resigned_packages": list(finished.resigned_packages),
+        "index_sequence": finished.index_sequence,
+    }
 
 
 def screenshots(values: list[list[str]] | None) -> tuple[Screenshot, ...]:
@@ -248,7 +308,7 @@ def read_markdown(path: Path | None, what: str) -> str | None:
         raise UsageError(f"cannot read the {what} {path}: {error}") from None
 
 
-def market_check(directory: Path, public_key_text: str | None) -> int:
+def market_check(directory: Path, public_key_text: str | None, output: Output) -> dict[str, Any]:
     if not directory.is_dir():
         raise UsageError(f"{directory} is not a directory")
     public_key = None
@@ -256,45 +316,73 @@ def market_check(directory: Path, public_key_text: str | None) -> int:
         public_key = _public_key_option("--public-key", public_key_text)
     result = check(directory, public_key)
     if not result.ok:
-        print("invalid")
-        print_problems(result.problems)
-        return EXIT_INVALID
+        raise RefusedError(
+            "the market folder breaks a rule",
+            MARKET_INVALID,
+            problems=result.problems,
+            heading="invalid",
+        )
     if result.market is None or result.index is None or result.revocations is None:
         raise AssertionError("a market that passed the check has all three files")
     if result.signed_by is None:
         raise AssertionError("a market that passed the check has a signing key")
     versions = sum(len(plugin.versions) for plugin in result.index.plugins)
-    print(
+    output.line(
         f"valid: market {result.market.name!r}, index sequence {result.index.sequence} "
         f"({len(result.index.plugins)} plugins, {versions} versions), "
         f"revocations sequence {result.revocations.sequence}"
     )
-    _print_key(result.signed_by)
+    _show_key(output, result.signed_by)
+    rotating = None
     if result.retiring_keys:
         new_keys = [
             key.parsed_public_key for key in result.market.signing_keys if key.status == "active"
         ]
-        print(
+        output.line(
             f"rotating: retiring {_keys_shown(result.retiring_keys)}, new {_keys_shown(new_keys)}"
         )
+        rotating = {
+            "retiring": [_key_data(key) for key in result.retiring_keys],
+            "new": [_key_data(key) for key in new_keys],
+        }
     for note in result.notes:
-        print(f"note: {note}")
-    return EXIT_OK
+        output.line(f"note: {note}")
+    return {
+        "directory": str(directory),
+        "name": result.market.name,
+        "index_sequence": result.index.sequence,
+        "plugins": len(result.index.plugins),
+        "versions": versions,
+        "revocations_sequence": result.revocations.sequence,
+        "key": _key_data(result.signed_by),
+        "rotating": rotating,
+        "notes": list(result.notes),
+    }
 
 
-def market_schema(output_directory: Path) -> int:
+def market_schema(output_directory: Path, output: Output) -> dict[str, Any]:
+    schemas = render_market_json_schemas()
     try:
         output_directory.mkdir(parents=True, exist_ok=True)
-        for name, text in render_market_json_schemas().items():
+        for name, text in schemas.items():
             (output_directory / name).write_text(text, encoding="utf-8")
-            print(f"wrote {output_directory / name}")
+            output.line(f"wrote {output_directory / name}")
     except OSError as error:
         raise UsageError(f"cannot write to {output_directory}: {error}") from None
-    return EXIT_OK
+    return {
+        "directory": str(output_directory),
+        "schemas": {name: json.loads(text) for name, text in schemas.items()},
+    }
 
 
-def _print_file_error(error: MarketFileError) -> None:
-    print_problems(error.problems or [Problem("market", error.message)])
+def _file_refused(error: MarketFileError) -> RefusedError:
+    """`details.reason` is why the market file was refused (`MarketFileErrorCode`)."""
+    return RefusedError(
+        error.message,
+        MARKET_INVALID,
+        problems=error.problems or [Problem("market", error.message)],
+        details={"reason": error.code, "key_id": error.key_id},
+    )
 
 
 def _public_key_option(option: str, text: str) -> PublicKey:
@@ -308,6 +396,10 @@ def _keys_shown(keys: Iterable[PublicKey]) -> str:
     return ", ".join(f"key {key.display_id} ({key.fingerprint})" for key in keys)
 
 
-def _print_key(public_key: PublicKey) -> None:
-    print(f"key id: {public_key.display_id}")
-    print(f"fingerprint: {public_key.fingerprint}")
+def _show_key(output: Output, public_key: PublicKey) -> None:
+    output.line(f"key id: {public_key.display_id}")
+    output.line(f"fingerprint: {public_key.fingerprint}")
+
+
+def _key_data(public_key: PublicKey) -> dict[str, str]:
+    return {"key_id": public_key.display_id, "fingerprint": public_key.fingerprint}

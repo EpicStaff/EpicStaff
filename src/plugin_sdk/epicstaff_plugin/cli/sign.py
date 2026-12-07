@@ -1,26 +1,45 @@
 """`epicstaff-plugin sign`: add or replace the signature of a built package."""
 
 from pathlib import Path
+from typing import Any
 
 from epicstaff_plugin.cli.keys import read_secret_key
-from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print_problems
+from epicstaff_plugin.cli.output import PACKAGE_INVALID, Output, RefusedError, UsageError
 from epicstaff_plugin.package_layout import read_package_file
 from epicstaff_plugin.package_writer import write_signed_copy
 from epicstaff_plugin.problems import PackageProblemsError
 from epicstaff_plugin.signing import sign_package
 
 
-def sign(package_path: Path, key_path: Path) -> int:
+def sign(package_path: Path, key_path: Path, output: Output) -> dict[str, Any]:
+    """Sign the package in place; the package and the key, the `data` of `--json`.
+
+    Raises:
+        RefusedError: The package breaks a rule, its old signature aside (`package_invalid`).
+        UsageError: The package is not a file, the key cannot be read, or the signed package
+            cannot be written.
+    """
     if not package_path.is_file():
         raise UsageError(f"{package_path} is not a file")
     secret_key = read_secret_key(key_path)
     try:
         package = read_package_file(package_path, ignore_signature=True)
     except PackageProblemsError as error:
-        print_problems(error.problems)
-        return EXIT_INVALID
+        raise RefusedError(
+            "the package breaks the package rules", PACKAGE_INVALID, problems=error.problems
+        ) from None
     manifest = package.manifest
     signature = sign_package(package.contents, manifest.id, manifest.version, secret_key)
-    write_signed_copy(package_path, package, signature, package_path)
-    print(f"signed {package_path} with key {secret_key.public_key.display_id}")
-    return EXIT_OK
+    try:
+        write_signed_copy(package_path, package, signature, package_path)
+    except OSError as error:
+        raise UsageError(f"cannot write {package_path}: {error.strerror or error}") from None
+    public_key = secret_key.public_key
+    output.line(f"signed {package_path} with key {public_key.display_id}")
+    return {
+        "path": str(package_path),
+        "id": manifest.id,
+        "version": manifest.version,
+        "key_id": public_key.display_id,
+        "fingerprint": public_key.fingerprint,
+    }

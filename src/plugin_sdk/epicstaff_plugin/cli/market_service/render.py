@@ -1,10 +1,8 @@
-"""What a market service command prints, and the exit code it ends with.
+"""How a market service command shows the market's answer, and the exit code it ends with.
 
-With `--json` a command prints exactly one JSON document on standard output:
-
-    {"ok": true, "data": <the market's JSON, unchanged>}
-    {"ok": false, "error": {"code", "message", "status" | null, "retry_after" | null,
-                            "details" | null}, "exit_code": n}
+With `--json` a command prints the envelope every command prints (`epicstaff_plugin.cli.output`),
+its `data` the market's JSON, unchanged, and a refusal's `status`, `retry_after` and `details`
+taken from the market's answer.
 
 Without it, the data is printed for a person on standard output and notes go to standard error.
 Text the market answered with is printed without its control characters, so an answer cannot
@@ -26,8 +24,6 @@ Exit codes:
     7 try later: unreachable, 5xx, 429
 """
 
-import json
-import sys
 import unicodedata
 from typing import Any
 
@@ -55,40 +51,6 @@ HUMAN_CONFIRMATION_REQUIRED = "human_confirmation_required"
 """The code of exit 6 when this tool, not the market, needed a person at a terminal."""
 
 
-class CommandError(Exception):
-    """A command ended without its result: the market refused, or something stood in the way."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        code: str,
-        exit_code: int,
-        status: int | None = None,
-        retry_after: str | None = None,
-        details: Any = None,
-    ):
-        self.code = code
-        self.exit_code = exit_code
-        self.status = status
-        self.retry_after = retry_after
-        self.details = details
-        super().__init__(message)
-
-    def envelope(self) -> dict[str, Any]:
-        return {
-            "ok": False,
-            "error": {
-                "code": self.code,
-                "message": str(self),
-                "status": self.status,
-                "retry_after": self.retry_after,
-                "details": self.details,
-            },
-            "exit_code": self.exit_code,
-        }
-
-
 def exit_code_for(code: str | None, status: int | None, *, unreachable: bool = False) -> int:
     """The exit code of a refusal or failure the market answered with (or none at all).
 
@@ -104,42 +66,6 @@ def exit_code_for(code: str | None, status: int | None, *, unreachable: bool = F
     if code in NOT_PERMITTED_CODES:
         return EXIT_NOT_PERMITTED
     return EXIT_INVALID
-
-
-class Output:
-    """Where a command's result and notes go, for a person or, with `--json`, a program."""
-
-    def __init__(self, *, json_mode: bool):
-        self.json_mode = json_mode
-
-    def note(self, message: str) -> None:
-        """A line for a person, on standard error: never part of the result."""
-        print(message, file=sys.stderr)
-
-    def line(self, message: str) -> None:
-        """A line of the result for a person; nothing with `--json`."""
-        if not self.json_mode:
-            print(message)
-
-    def success(self, data: Any, *, human: bool = True) -> None:
-        """Print the result: the envelope with `--json`, else `data` for a person."""
-        if self.json_mode:
-            _print_json({"ok": True, "data": data})
-        elif human:
-            print_human(data)
-
-    def failure(self, error: CommandError) -> int:
-        if self.json_mode:
-            _print_json(error.envelope())
-        else:
-            print(f"epicstaff-plugin: {error.code}: {error}", file=sys.stderr)
-            if error.retry_after:
-                unit = " seconds" if error.retry_after.isdigit() else ""
-                print(f"try again after {error.retry_after}{unit}", file=sys.stderr)
-            command = error.details.get("command") if isinstance(error.details, dict) else None
-            if isinstance(command, str):
-                print(f"a person runs: {command}", file=sys.stderr)
-        return error.exit_code
 
 
 def print_human(data: Any) -> None:
@@ -214,9 +140,3 @@ def shown_text(value: str) -> str:
         else "\N{REPLACEMENT CHARACTER}"
         for character in value
     )
-
-
-def _print_json(document: dict[str, Any]) -> None:
-    # ensure_ascii: a control or bidirectional character the market sent is escaped, never
-    # printed as is.
-    print(json.dumps(document, ensure_ascii=True, indent=2))

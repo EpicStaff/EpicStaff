@@ -31,15 +31,18 @@ from epicstaff_plugin.cli.market_service.profiles import (
     profile_name,
     resolve_market,
 )
-from epicstaff_plugin.cli.market_service.render import CommandError, Output, shown
+from epicstaff_plugin.cli.market_service.render import print_human, shown
 from epicstaff_plugin.cli.output import (
     EXIT_INVALID,
     EXIT_NOT_PERMITTED,
     EXIT_OK,
     EXIT_OUTCOME_UNKNOWN,
     EXIT_SIGN_IN,
-    EXIT_USAGE,
+    CommandError,
+    Output,
     UsageError,
+    add_json_option,
+    json_output_requested,
 )
 
 Handler = Callable[["Call"], Any]
@@ -156,11 +159,7 @@ def leaf(
             action="store_true",
             help="never ask at the terminal: a command that needs a person exits 6",
         )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help='print one JSON document: {"ok": true, "data": ...} or {"ok": false, "error": ...}',
-    )
+    add_json_option(parser)
     if paged:
         pages = parser.add_mutually_exclusive_group()
         pages.add_argument("--page", type=positive_number, metavar="N", help="the page to show")
@@ -187,17 +186,18 @@ def is_market_service_command(arguments: argparse.Namespace) -> bool:
 
 def run(arguments: argparse.Namespace) -> int:
     """Run a market service command and return its exit code."""
-    output = Output(json_mode=getattr(arguments, "json", False))
+    output = Output(json_mode=json_output_requested(getattr(arguments, "json", False)))
     call = Call(arguments, output)
     try:
         try:
-            data = getattr(arguments, HANDLER_DEFAULT)(call)
+            with output.standard_output_reserved():
+                data = getattr(arguments, HANDLER_DEFAULT)(call)
         finally:
             call.close()
     except Done as done:
         if done.exit_code == EXIT_OK or not output.json_mode:
             if not done.printed:
-                output.success(done.data)
+                output.success(done.data, human=print_human)
             if done.exit_code != EXIT_OK:
                 output.note(f"epicstaff-plugin: {done.code}: {done.message}")
             return done.exit_code
@@ -207,12 +207,12 @@ def run(arguments: argparse.Namespace) -> int:
     except CommandError as error:
         return output.failure(error)
     except UsageError as error:
-        return output.failure(CommandError(str(error), code="usage", exit_code=EXIT_USAGE))
+        return output.failure(error.command_error())
     except KeyboardInterrupt:
         return output.failure(
             CommandError("stopped", code="interrupted", exit_code=EXIT_OUTCOME_UNKNOWN)
         )
-    output.success(data)
+    output.success(data, human=print_human)
     return EXIT_OK
 
 

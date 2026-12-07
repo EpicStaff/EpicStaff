@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -426,3 +427,38 @@ def test_pip_is_given_every_older_manylinux_tag_the_node_runs(backend_source, fa
 )
 def test_compatible_platforms(platform, expected):
     assert backend_wheels.compatible_platforms(platform) == expected
+
+
+def test_pack_json_is_the_only_thing_on_standard_output_even_when_pip_writes_there(backend_source, monkeypatch, tmp_path, capfd):
+    source, spa, sdk_wheel = backend_source
+    pip = FakePip()
+    run = subprocess.run
+
+    def noisy_pip(command, check):
+        # A real child process, writing to the standard output it inherits, as pip does.
+        run([sys.executable, "-c", "print('Collecting pydantic-core')"], check=True)
+        return pip(command, check)
+
+    monkeypatch.setattr(backend_wheels.subprocess, "run", noisy_pip)
+    output = tmp_path / "weather.esplugin"
+
+    assert _pack(source, spa, output, "--download-wheels", "--local-wheel", str(sdk_wheel), "--json") == 0
+
+    captured = capfd.readouterr()
+    data = json.loads(captured.out)["data"]
+    assert (data["path"], data["size"]) == (str(output), output.stat().st_size)
+    assert data["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    assert [warning["code"] for warning in data["warnings"]] == ["spa_lock_missing"]
+    assert "Collecting pydantic-core" in captured.err
+
+
+def test_pack_json_failure_keeps_the_warnings_given_before_it(backend_source, monkeypatch, tmp_path, capsys):
+    source, spa, sdk_wheel = backend_source
+    monkeypatch.setattr(backend_wheels.subprocess, "run", FakePip(returncode=1))
+
+    assert _pack(source, spa, tmp_path / "weather.esplugin", "--download-wheels", "--local-wheel", str(sdk_wheel), "--json") == 1
+
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "package_invalid"
+    assert [warning["code"] for warning in error["details"]["warnings"]] == ["spa_lock_missing"]
+    assert error["details"]["problems"][0]["message"] == "pip could not download every wheel for manylinux_2_28_x86_64"

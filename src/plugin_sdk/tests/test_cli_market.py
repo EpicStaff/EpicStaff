@@ -1016,3 +1016,21 @@ def test_a_builder_other_than_market_or_developer_is_refused_by_the_parser(marke
         _add(market, package, market_key[0], "--built-by", "ci")
 
     assert exited.value.code == 2
+
+
+# --json
+
+
+def test_check_json_of_a_tampered_market_is_market_invalid_with_each_problem(market, package, market_key, capsys):
+    _add(market, package, market_key[0])
+    path = market / "index.json"
+    data = bytearray(path.read_bytes())
+    data[data.index(b"Acme")] ^= 0x01
+    path.write_bytes(bytes(data))
+    capsys.readouterr()
+
+    assert main(["market", "check", str(market), "--json"]) == 1
+
+    document = json.loads(capsys.readouterr().out)
+    assert (document["error"]["code"], document["exit_code"]) == ("market_invalid", 1)
+    assert "index.json.minisig" in [problem["loc"] for problem in document["error"]["details"]["problems"]]

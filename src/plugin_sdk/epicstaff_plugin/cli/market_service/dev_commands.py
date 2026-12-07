@@ -31,7 +31,12 @@ from epicstaff_plugin.cli.market_service.profiles import (
     store_profile,
 )
 from epicstaff_plugin.cli.market_service.render import shown
-from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.output import (
+    UsageError,
+    add_json_option,
+    json_output_requested,
+    run_command,
+)
 from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
 
 DEVELOPER_SCOPES = (
@@ -168,11 +173,8 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         metavar="TEXT",
         help="the challenge itself, or - to read it from standard input",
     )
-    key_proof.set_defaults(
-        offline_handler=lambda arguments: market_key_proof(
-            arguments.key, arguments.challenge_file, arguments.challenge
-        )
-    )
+    add_json_option(key_proof)
+    key_proof.set_defaults(offline_handler=key_proof_offline)
     key_revoke = leaf(keys, "revoke", "revoke one of your signing keys", key_revoke_command)
     key_revoke.add_argument("key_id", metavar="ID", help="the key's id")
     key_revoke.add_argument("--reason", help="why, kept with the revocation")
@@ -269,6 +271,16 @@ def builds_list_command(call: Call) -> Any:
 def build_action(call: Call) -> Any:
     release = segment(call.arguments.release_id)
     return call.send("POST", f"{RELEASES}/{release}/{call.arguments.build_action}")
+
+
+def key_proof_offline(arguments: argparse.Namespace) -> int:
+    """`market dev keys proof`: works on this machine alone, so it is not a market `Call`."""
+    return run_command(
+        lambda output: market_key_proof(
+            arguments.key, arguments.challenge_file, arguments.challenge, output
+        ),
+        json_mode=json_output_requested(arguments.json),
+    )
 
 
 def key_uploads_command(call: Call) -> Any:
