@@ -117,7 +117,7 @@ class MachineFileAccessCeiling:
 
         Each machine is judged on its own rows (a deny of one never hides what another
         allows); what every machine newly gives is checked in one set of queries, so the
-        refusal names everything once.
+        refusal tells each item once.
 
         Args:
             meets_unseen_allows: The rows are one list among others its machines combine

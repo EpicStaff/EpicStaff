@@ -755,8 +755,8 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         Raises:
             NotInRecycleBinError: an id isn't an entry of the org's bin the caller can view.
             EntityPermissionDeniedError: the caller may not create in a folder an entry
-                comes back to; names every such folder they can view, and nothing is
-                restored.
+                comes back to; names such folders they can view (at most
+                `NAMED_DENIED_LIMIT`), and nothing is restored.
         """
         viewable = self._viewable_bin_entries(org_id)
         if entry_ids is not None:

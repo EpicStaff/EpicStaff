@@ -17,6 +17,7 @@ from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules, _StoredPath
 from rbac.access.entity_permissions.errors import (
+    NAMED_DENIED_LIMIT,
     DeniedEntity,
     EntityPermissionDeniedError,
     _denied_entities,
@@ -26,11 +27,6 @@ from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.models.enums import Permission
 from rbac.scoping.fields import resolve_active_org_id
-
-# A refusal over items the caller reached through something else (what lies inside a
-# folder, the flows using a trigger) names at most this many of the ones they can view,
-# and counts the rest: "… and N more".
-NAMED_DENIED_LIMIT = 20
 
 
 class RefusedItems(NamedTuple):
@@ -252,7 +248,8 @@ class EntityPermissionResolver:
             not_found: An id is missing, out of reach, not viewable by the principal
                 or not written as a primary key; the last is refused without a query.
             EntityPermissionDeniedError: Every item is viewable and some lack `action`;
-                names them all, in the order they were asked for.
+                names the first `NAMED_DENIED_LIMIT` of them, in the order they were
+                asked for, and counts the rest.
         """
         requested_ids = _PrimaryKeys(kind.model).read(entity_ids, not_found=not_found)
         viewable_rows = (
@@ -302,7 +299,8 @@ class EntityPermissionResolver:
 
         One query when every item holds `action`. A refusal names at most
         `NAMED_DENIED_LIMIT` viewable items, by name, and counts the rest in the
-        database: one more query, however many items there are.
+        database: one more query, however many items there are. It reads no more names
+        than the refusal shows.
 
         Args:
             items: Rows of `kind.model` without `entity_permissions_mask`, or their

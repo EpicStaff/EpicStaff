@@ -209,7 +209,7 @@ class _VersionFileAccess:
         code or steering fields the restore changes, needs every action it allows; any
         other list, and the rows a task or agent node gives its agent, need only what
         they newly make reachable. What the restore removes needs nothing. One refusal
-        names everything.
+        tells everything.
 
         Raises:
             MachineFileAccessDeniedError: The restorer lacks an action; the restore is refused.

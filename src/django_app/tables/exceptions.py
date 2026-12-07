@@ -82,8 +82,9 @@ class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
     )
     default_code = "trigger_nodes_require_use_permission"
 
-    def _wording(self, denied, hidden_denied_count: int) -> str:
-        return f"{self.default_detail} {super()._wording(denied, hidden_denied_count)}"
+    def _wording(self, denied, hidden_denied_count: int, more_denied_count: int) -> str:
+        items = super()._wording(denied, hidden_denied_count, more_denied_count)
+        return f"{self.default_detail} {items}"
 
 
 class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):

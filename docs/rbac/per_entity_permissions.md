@@ -176,7 +176,7 @@ If you can see an item but lack the action, the request is refused with a messag
 
 Messages about Run on flows say **Use**, because that is the column name: `You can't use the flow "Refund bot": your role does not have Use on it.` It means you lack Run on that flow.
 
-When an action reaches many items (everything inside a folder, every flow that uses a trigger), the message names **at most 20** items you can see. The rest are counted at the end:
+A refusal names **at most 20** items you can see, whether you named the items (a bulk delete) or the action reached them (everything inside a folder, every flow that uses a trigger). The rest are counted at the end:
 
 - "… and 3 more." — 3 more items you can see.
 - "It also affects 2 items you can't see." — 2 items you cannot see. They are only counted, never named. If nothing could be named, the sentence is "You can't do this: it affects 2 items you can't see."

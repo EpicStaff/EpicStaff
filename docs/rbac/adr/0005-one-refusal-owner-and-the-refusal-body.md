@@ -49,13 +49,14 @@ Body (403, code `entity_permission_denied`; the project envelope carries the sen
 - `denied_entities[].entity_type` is the kind code (`flow`, `python_tool`, `file` …), because python and MCP tools share one resource type with separate id spaces. `action` is the action code. Only actions an item rule may hold are named; Create on a flat kind is refused all the same and named nowhere.
 - `hidden_denied_count`: refused items the caller cannot view or cannot reach (another organization, the recycle bin, a missing id) — fail closed.
 - `more_denied_count`: refused viewable items past the cap.
+- The cap: every refusal names at most **20** items (`NAMED_DENIED_LIMIT`), whatever the request; `EntityPermissionDeniedError` applies it, so no caller can forget it. An item refused several actions counts once. An item past the cap that the caller cannot view (a refused reference names one without its id) is counted in `hidden_denied_count`, never in `more_denied_count`.
 
 Two shapes of request:
 
 | Request | Hidden item | Viewable items without the action |
 |---|---|---|
-| Items the caller **named by id** (`assert_can`: open, save, delete, bulk delete, export selection) | 404 for the whole request, before anything else | every one named, in the order asked |
-| Items **reached through something else** (`assert_can_on_every`, `refused_files`, the machine file ceiling: what lies inside a folder, the flows using a trigger or a secret, the collections sharing a document) | counted in `hidden_denied_count` | at most **20** named (`NAMED_DENIED_LIMIT`), ordered by name; the rest counted in `more_denied_count` |
+| Items the caller **named by id** (`assert_can`: open, save, delete, bulk delete, export selection) | 404 for the whole request, before anything else | the first 20 named, in the order asked; the rest counted in `more_denied_count` |
+| Items **reached through something else** (`assert_can_on_every`, `refused_files`, the machine file ceiling: what lies inside a folder, the flows using a trigger or a secret, the collections sharing a document) | counted in `hidden_denied_count` | the first 20 named, ordered by name (only those are read); the rest counted in `more_denied_count` |
 
 Sentences (`_DenialWording`):
 

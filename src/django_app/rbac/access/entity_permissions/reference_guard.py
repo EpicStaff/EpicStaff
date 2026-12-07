@@ -23,8 +23,9 @@ class EntityReferenceGuard:
     so a write that keeps it keeps working after access to the target was lost.
 
     For writes whose ids do not come from the caller: an import reusing an item it found,
-    a version restore. Every refused item is named, the ones the caller cannot view too,
-    as the referrer shows their names anyway (references show names). Where the caller
+    a version restore. Refused items are named, the ones the caller cannot view too, as
+    the referrer shows their names anyway (references show names); like every refusal,
+    up to `NAMED_DENIED_LIMIT` of them. Where the caller
     types the ids, use `EntityPermissionRelatedField`, which answers a hidden item like a
     missing one.
     """
@@ -50,7 +51,7 @@ class EntityReferenceGuard:
 
         Raises:
             EntityPermissionDeniedError: Some newly referenced items lack an action;
-                names every one of them.
+                names up to `NAMED_DENIED_LIMIT` of them and counts the rest.
         """
         denied = self._denied(references, already_referenced)
         if denied:
@@ -68,8 +69,8 @@ class EntityReferenceGuard:
             references: Ids the source references, by kind code.
 
         Raises:
-            EntityPermissionDeniedError: Names every item the copy may not reference,
-                in the words of a refused copy.
+            EntityPermissionDeniedError: Names up to `NAMED_DENIED_LIMIT` items the copy
+                may not reference and counts the rest, in the words of a refused copy.
         """
         denied = self._denied(references, MappingProxyType({}))
         if denied:

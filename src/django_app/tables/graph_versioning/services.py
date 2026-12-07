@@ -193,8 +193,8 @@ class _VersionReferences:
             restored_nodes: The snapshot's nodes the restore writes.
 
         Raises:
-            EntityPermissionDeniedError: Names every secret refused; one out of the
-                user's sight (held by the flow, under code the restore changes)
+            EntityPermissionDeniedError: Names the secrets refused (at most
+                `NAMED_DENIED_LIMIT`); one out of the user's sight (held by the flow, under code the restore changes)
                 without its id.
         """
         declarations = declarations or {}
@@ -258,7 +258,8 @@ class _VersionReferences:
         """Refuse the write when a new dependency in view lacks its kind's reference action.
 
         Raises:
-            EntityPermissionDeniedError: Names every refused item.
+            EntityPermissionDeniedError: Names the refused items (at most
+                `NAMED_DENIED_LIMIT`).
         """
         EntityReferenceGuard(self._resolver).assert_may_reference(
             {kind: available.get(type_value, ()) for type_value, kind in _DEPENDENCY_KINDS.items()},

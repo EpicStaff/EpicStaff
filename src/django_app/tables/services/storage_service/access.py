@@ -122,7 +122,8 @@ class StorageAccess:
     def require_create_in(self, *folder_paths: str) -> None:
         """Require Create in every folder at `folder_paths`, stored or not; "" is the root.
 
-        All or nothing: one refusal names every refused folder the caller can view.
+        All or nothing: one refusal names the refused folders the caller can view (up
+        to `NAMED_DENIED_LIMIT`, then counts them).
 
         Raises:
             EntityPermissionDeniedError: The caller may not put anything into one of

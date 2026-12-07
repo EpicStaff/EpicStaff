@@ -162,7 +162,8 @@ class IDMapper:
         run. Asks nothing again of the references it has checked.
 
         Raises:
-            EntityPermissionDeniedError: Names every refused item; the caller's
+            EntityPermissionDeniedError: Names the refused items (at most
+                `NAMED_DENIED_LIMIT`); the caller's
                 transaction rolls back, so nothing of the file is stored.
         """
         noted, self._noted_references = self._noted_references, defaultdict(set)

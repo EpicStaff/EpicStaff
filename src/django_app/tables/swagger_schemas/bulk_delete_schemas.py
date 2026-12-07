@@ -186,7 +186,8 @@ def _flow_action_403(model_name: str, action: str) -> OpenApiResponse:
             f"The caller lacks `{action}` on the `flows` resource type in the active org, "
             f"or can view the flow of a requested `{model_name}` but lacks `{action}` on "
             "it. In the second case nothing is deleted, the dry run included, and the "
-            "body names every such flow in `denied_entities`."
+            "body names such flows in `denied_entities` (at most 20) and counts the rest in "
+            "`more_denied_count`."
         ),
     )
 

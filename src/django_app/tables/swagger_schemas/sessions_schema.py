@@ -594,7 +594,8 @@ SESSION_BULK_DELETE_POST = {
             description=(
                 "The caller lacks `delete` on the `flows` resource type in the active org, or can view "
                 "the flow of a requested session but lacks `delete` on it. In the second case nothing is "
-                "deleted and the body names every such flow in `denied_entities`."
+                "deleted; the body names such flows in `denied_entities` (at most 20) and counts "
+                "the rest in `more_denied_count`."
             ),
         ),
     },

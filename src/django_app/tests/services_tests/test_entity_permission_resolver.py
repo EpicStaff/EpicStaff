@@ -470,6 +470,23 @@ def test_assert_can_lists_every_denied_item(
     assert str(error.value.detail) == 'You can\'t delete 2 flows: "B", "A".'
 
 
+@pytest.mark.django_db
+def test_assert_can_names_twenty_requested_items_and_counts_the_rest(acme, support_resolver):
+    flows = [Graph.objects.create(name=f"Flow {number:02}", org=acme) for number in range(25)]
+    # Asked in reverse: the refusal names the first twenty asked for.
+    asked = [flow.id for flow in reversed(flows)]
+
+    with pytest.raises(EntityPermissionDeniedError) as error:
+        support_resolver.assert_can(FLOW, asked, DELETE, not_found=NotFound())
+
+    body = error.value.extra_response_data
+    assert [entity["name"] for entity in body["denied_entities"]] == [
+        f"Flow {number:02}" for number in range(24, 4, -1)
+    ]
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)
+    assert str(error.value.detail).endswith('"Flow 05". … and 5 more.')
+
+
 # ---- assert_can_on_every: the refusal over items reached through something else ----
 
 
@@ -720,6 +737,32 @@ def test_denial_says_which_items_and_which_action(denied, hidden_denied_count, e
 
     assert str(error.detail) == expected
     assert error.extra_response_data["hidden_denied_count"] == hidden_denied_count
+
+
+@pytest.mark.parametrize(
+    ("named_items", "hidden_items", "expected_counts"),
+    [(20, 0, (0, 0)), (21, 0, (1, 0)), (20, 2, (0, 2)), (19, 2, (0, 1))],
+    ids=["at-the-limit", "one-past", "hidden-past-the-limit", "hidden-across-the-limit"],
+)
+def test_denial_names_at_most_twenty_items_and_counts_hidden_ones_as_hidden(
+    named_items, hidden_items, expected_counts
+):
+    # Each viewable item is refused two actions: an item counts once, however many.
+    denied = [
+        DeniedEntity(entity_type="flow", id=number, name=f"Flow {number}", action=action)
+        for number in range(named_items)
+        for action in ("update", "delete")
+    ] + [
+        DeniedEntity(entity_type="agent", id=None, name=f"Agent {number}", action="read")
+        for number in range(hidden_items)
+    ]
+
+    body = EntityPermissionDeniedError(denied=denied).extra_response_data
+
+    assert len({(entity["entity_type"], entity["name"]) for entity in body["denied_entities"]}) == min(
+        named_items + hidden_items, 20
+    )
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == expected_counts
 
 
 # ---- action codes ----

@@ -145,7 +145,7 @@ class _FileAccessCopy:
 
         Raises:
             _AttachedSurfacesCopyDeniedError: A surface gives an action the copier lacks;
-                names every such surface, and their files each once.
+                names every such surface, and tells their files each once.
         """
         surfaces = list(surfaces)
         unjudged = {surface.pk for surface in surfaces} - self._judged_surface_ids
