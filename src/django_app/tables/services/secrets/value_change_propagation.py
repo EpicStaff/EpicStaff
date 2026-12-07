@@ -1,6 +1,6 @@
 """Hand a secret's changed value to the integrations that hold it between runs.
 
-The tunnel registry is re-pushed by the Secret post_save signal; these are the rest.
+The trigger registry is re-pushed by the Secret post_save signal; these are the rest.
 """
 
 from django.db.models import Q
@@ -34,7 +34,7 @@ def push_changed_value(secret_id: int) -> None:
     the key belongs to, so the webhook is set again; a failure is logged, and the record
     `forget_telegram_registrations` cleared makes the next registration retry. The
     realtime service caches a Twilio channel's auth token, so its cache entry is dropped.
-    Run after commit, after the tunnel registry's re-push, so the webhook service already
+    Run after commit, after the trigger registry's re-push, so the webhook service already
     holds the new value when Telegram starts sending it.
     """
     # Deferred: both services import the secrets package, which imports this module.

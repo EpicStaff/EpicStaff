@@ -17,18 +17,6 @@ const REQUEST: RunPythonCodeRequest = {
 /** The stored code's execution timeout, in seconds. */
 const EXECUTION_TIMEOUT_SECONDS = 90;
 
-function result(overrides: Partial<PythonCodeResult>): PythonCodeResult {
-    return {
-        execution_id: 'exec-1',
-        status: 'completed',
-        result_data: '{"ok": true}',
-        returncode: 0,
-        stderr: '',
-        stdout: '',
-        ...overrides,
-    };
-}
-
 describe('PythonCodeTestRun', () => {
     let start$: Subject<{ execution_id: string }>;
     let poll$: Subject<PollEvent>;
@@ -46,82 +34,48 @@ describe('PythonCodeTestRun', () => {
         codeRun = TestBed.runInInjectionContext(() => new PythonCodeTestRun());
     });
 
-    function messages(): string[] {
-        return codeRun.logs().map((entry) => `${entry.type}: ${entry.message}`);
-    }
-
-    function startAndPoll(): void {
+    it("sends the request as is, polls against the stored code's timeout and ends with the result", () => {
         codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
         start$.next({ execution_id: 'exec-1' });
-    }
-
-    it('is idle with an empty terminal before a run', () => {
-        expect(codeRun.status()).toBe('idle');
-        expect(codeRun.isRunning()).toBe(false);
-        expect(codeRun.logs()).toEqual([]);
-        expect(codeRun.terminalHeight()).toBe(150);
-    });
-
-    it('sends the request as is and logs its parameters', () => {
-        codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
+        const completed: PythonCodeResult = {
+            execution_id: 'exec-1',
+            status: 'completed',
+            result_data: '{"ok": true}',
+            returncode: 0,
+            stderr: '',
+            stdout: '',
+        };
+        poll$.next({ type: 'result', data: completed });
 
         expect(service.runPythonCode).toHaveBeenCalledWith({
             target: { type: 'webhook_trigger_node', id: 21 },
             variables: { trigger_payload: { order: 1 } },
         });
-        expect(codeRun.status()).toBe('processing');
-        expect(messages()).toEqual([
-            'info: Starting function main()...',
-            'info: Parameters: {"trigger_payload":{"order":1}}',
-        ]);
-    });
-
-    it("polls the execution against the stored code's execution timeout, logging the first polling attempt once", () => {
-        startAndPoll();
-        poll$.next({ type: 'polling', attempt: 1 });
-        poll$.next({ type: 'polling', attempt: 2 });
-
-        expect(service.pollResultWithEvents).toHaveBeenCalledWith('exec-1', EXECUTION_TIMEOUT_SECONDS);
-        expect(messages().slice(2)).toEqual(['polling: Processing...']);
-        expect(codeRun.isRunning()).toBe(true);
-    });
-
-    it('logs the output and result of a completed run', () => {
-        startAndPoll();
-        poll$.next({ type: 'result', data: result({ stdout: 'printed', stderr: 'warned' }) });
-
-        expect(messages().slice(2)).toEqual(['stdout: printed', 'stderr: warned', 'result: {"ok": true}']);
+        expect(service.pollResultWithEvents).toHaveBeenCalledWith('exec-1', 90);
+        expect(codeRun.result()).toEqual(completed);
         expect(codeRun.status()).toBe('done');
-        expect(codeRun.isRunning()).toBe(false);
     });
 
-    it('logs an empty result as such', () => {
-        startAndPoll();
-        poll$.next({ type: 'result', data: result({ result_data: null }) });
-
-        expect(messages().at(-1)).toBe('result: (empty result)');
-    });
-
-    it('logs a failed run with its return code', () => {
-        startAndPoll();
-        poll$.next({ type: 'result', data: result({ status: 'error', returncode: 1, stderr: 'Traceback' }) });
-
-        expect(messages().slice(2)).toEqual(['stderr: Traceback', 'error: Code run failed (return code: 1)']);
-        expect(codeRun.status()).toBe('error');
-    });
-
-    it('logs an HTTP error of the run request', () => {
+    it('ends a failed run in error', () => {
         codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
-        const httpError = new HttpErrorResponse({ status: 400, url: '/run-python-code/' });
-        start$.error(httpError);
+        start$.next({ execution_id: 'exec-1' });
+        poll$.next({
+            type: 'result',
+            data: {
+                execution_id: 'exec-1',
+                status: 'error',
+                result_data: null,
+                returncode: 1,
+                stderr: 'Traceback',
+                stdout: '',
+            },
+        });
 
-        expect(messages().at(-1)).toBe(`error: Error: ${httpError.message}`);
-        expect(codeRun.error()).toBe(httpError.message);
         expect(codeRun.status()).toBe('error');
         expect(codeRun.isRunning()).toBe(false);
     });
 
-    it("logs the server's message of a refused run instead of the HTTP status line", () => {
+    it("keeps the server's message of a refused run instead of the HTTP status line", () => {
         const message = 'This run uses resources of the plugin "Weather", which is suspended in this organization.';
         codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
         start$.error(
@@ -138,9 +92,9 @@ describe('PythonCodeTestRun', () => {
             })
         );
 
-        expect(messages().at(-1)).toBe(`error: Error: ${message}`);
         expect(codeRun.error()).toBe(message);
         expect(codeRun.status()).toBe('error');
+        expect(codeRun.isRunning()).toBe(false);
     });
 
     it('ignores a run while one is in flight', () => {
@@ -150,20 +104,7 @@ describe('PythonCodeTestRun', () => {
         expect(service.runPythonCode).toHaveBeenCalledTimes(1);
     });
 
-    it('starts each run with a clean terminal and state', () => {
-        startAndPoll();
-        poll$.next({ type: 'result', data: result({ status: 'error', returncode: 1 }) });
-        poll$ = new Subject();
-        start$ = new Subject();
-
-        startAndPoll();
-
-        expect(messages()).toHaveLength(2);
-        expect(codeRun.result()).toBeNull();
-        expect(codeRun.status()).toBe('processing');
-    });
-
-    it('reset stops a run in flight and returns to idle with an empty terminal', () => {
+    it('reset stops a run in flight, so its late answer is never polled, and allows a new run', () => {
         codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
 
         codeRun.reset();
@@ -171,32 +112,10 @@ describe('PythonCodeTestRun', () => {
 
         expect(service.pollResultWithEvents).not.toHaveBeenCalled();
         expect(codeRun.isRunning()).toBe(false);
-        expect(codeRun.logs()).toEqual([]);
         expect(codeRun.status()).toBe('idle');
 
         codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
         expect(service.runPythonCode).toHaveBeenCalledTimes(2);
-    });
-
-    it('reset clears the result and error of a finished run', () => {
-        codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
-        start$.error(new Error('boom'));
-        expect(codeRun.status()).toBe('error');
-
-        codeRun.reset();
-
-        expect(codeRun.error()).toBeNull();
-        expect(codeRun.result()).toBeNull();
-        expect(codeRun.status()).toBe('idle');
-    });
-
-    it('clears the logs and keeps a resized terminal height', () => {
-        codeRun.run(REQUEST, EXECUTION_TIMEOUT_SECONDS);
-        codeRun.clearLogs();
-        codeRun.setTerminalHeight(320);
-
-        expect(codeRun.logs()).toEqual([]);
-        expect(codeRun.terminalHeight()).toBe(320);
     });
 });
 

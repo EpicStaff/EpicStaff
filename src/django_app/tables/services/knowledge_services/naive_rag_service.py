@@ -9,6 +9,7 @@ from tables.constants.knowledge_constants import (
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_CHUNK_STRATEGY,
+    DOCUMENT_CONTENT_CHANGED_REASON,
     FILE_TYPE_SPECIFIC_STRATEGIES,
     MAX_CHUNK_OVERLAP,
     MAX_CHUNK_REGEX_LENGTH,
@@ -770,6 +771,85 @@ class NaiveRagService:
         }
 
     @staticmethod
+    def mark_documents_content_changed(document_ids: list[int]) -> None:
+        """Outdate the indexed configs of documents whose content changed, and drop their previews.
+
+        A config whose document holds again the content it was indexed from is no longer
+        outdated by the change, and is up to date again when nothing else outdated it.
+        Configs never indexed keep their status: the next run indexes them anyway. The
+        previews go for every config of these documents, because the indexer reuses a
+        stored preview while the chunking settings are unchanged and would embed the
+        old text.
+        """
+        configs = NaiveRagDocumentConfig.objects.filter(document_id__in=document_ids)
+        NaiveRagPreviewChunk.objects.filter(naive_rag_document_config__in=configs).delete()
+
+        code, detail = DOCUMENT_CONTENT_CHANGED_REASON
+        status = NaiveRagDocumentConfig.NaiveRagDocumentStatus
+        affected_rag_ids = set()
+        for config in configs.filter(status__in=[status.COMPLETED, status.OUTDATED]).select_related(
+            "document__document_content"
+        ):
+            if _holds_indexed_content(config.document, config.indexed_content_hash):
+                if code not in config.outdated_reasons:
+                    continue
+                config.outdated_reasons.pop(code)
+                if not config.outdated_reasons:
+                    config.status = status.COMPLETED
+            else:
+                config.status = status.OUTDATED
+                config.add_outdated_reason(code, detail)
+            config.save(update_fields=["status", "outdated_reasons"])
+            affected_rag_ids.add(config.naive_rag_id)
+
+        for rag in NaiveRag.objects.filter(naive_rag_id__in=affected_rag_ids):
+            still_changed = any(
+                code in reasons
+                for reasons in rag.naive_rag_configs.values_list("outdated_reasons", flat=True)
+            )
+            if still_changed:
+                rag.add_outdated_reason(code, detail)
+            else:
+                rag.outdated_reasons.pop(code, None)
+            rag.update_rag_status()
+            rag.save(update_fields=["outdated_reasons", "rag_status"])
+
+    @staticmethod
+    def lock_rags_of_documents(document_ids: list[int]) -> None:
+        """Lock the naive RAGs that index these documents until the transaction ends.
+
+        knowledge_new claims a run's documents under the same row lock, so once this
+        returns a run has either recorded its documents in `indexing_document_config_ids`
+        or waits for this transaction to finish.
+        """
+        rag_ids = NaiveRagDocumentConfig.objects.filter(document_id__in=document_ids).values(
+            "naive_rag_id"
+        )
+        list(
+            NaiveRag.objects.select_for_update()
+            .filter(pk__in=rag_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+    @staticmethod
+    def indexing_collection_names(document_ids: list[int]) -> set[str]:
+        """Return the names of the collections whose naive RAG is indexing one of these documents now.
+
+        A document counts from the moment a run takes it, not only while it is being
+        processed: the run reads each file later, one by one.
+        """
+        configs = NaiveRagDocumentConfig.objects.filter(
+            document_id__in=document_ids
+        ).select_related("naive_rag__base_rag_type__source_collection")
+        return {
+            config.naive_rag.base_rag_type.source_collection.collection_name
+            for config in configs
+            if config.status == NaiveRagDocumentConfig.NaiveRagDocumentStatus.PROCESSING
+            or config.naive_rag_document_id in config.naive_rag.indexing_document_config_ids
+        }
+
+    @staticmethod
     def sync_rag_status_after_config_removal(rag: NaiveRag) -> None:
         updated_fields = set()
         has_outdated = (
@@ -976,3 +1056,13 @@ class NaiveRagService:
         chunks_by_id = {c.preview_chunk_id: c for c in chunks}
 
         return [chunks_by_id[i] for i in unique_ids if i in chunks_by_id]
+
+
+def _holds_indexed_content(document, indexed_content_hash: str | None) -> bool:
+    """Whether `document` holds the content an index recorded it was built from."""
+    content = document.document_content
+    return (
+        indexed_content_hash is not None
+        and content is not None
+        and content.content_hash == indexed_content_hash
+    )

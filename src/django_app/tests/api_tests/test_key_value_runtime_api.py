@@ -161,6 +161,34 @@ def test_node_in_subgraph_is_accessible(system_client, default_org, table):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("dispatched_depth", [1, 2])
+def test_table_of_a_flow_the_session_only_dispatches_is_404(
+    system_client, default_org, table, dispatched_depth
+):
+    # A dispatched flow runs in a session of its own, so its tables are not this session's.
+    parent = Graph.objects.create(name="Parent", org=default_org)
+    inline = Graph.objects.create(name="Inline", org=default_org)
+    dispatched = Graph.objects.create(name="Dispatched", org=default_org)
+    SubGraphNode.objects.create(graph=parent, node_name="inline", subgraph=inline)
+    dispatcher = parent if dispatched_depth == 1 else inline
+    SubGraphNode.objects.create(
+        graph=dispatcher, node_name="dispatch", subgraph=dispatched, separate_session=True
+    )
+    KeyValueNode.objects.create(graph=dispatched, node_name="p", key_value_table=table)
+    session = Session.objects.create(graph=parent, status=Session.SessionStatus.RUN)
+
+    response = system_client.post(_url(session.id, table.id, "write"), {"entries": {"k": 1}}, format="json")
+
+    assert response.status_code == 404
+    assert not KeyValueTableEntry.objects.filter(table=table).exists()
+    dispatched_session = Session.objects.create(graph=dispatched, status=Session.SessionStatus.RUN)
+    own = system_client.post(
+        _url(dispatched_session.id, table.id, "write"), {"entries": {"k": 1}}, format="json"
+    )
+    assert own.status_code == 200, own.content
+
+
+@pytest.mark.django_db
 def test_cyclic_subgraph_references_terminate(system_client, default_org, table):
     parent = Graph.objects.create(name="Parent", org=default_org)
     child = Graph.objects.create(name="Child", org=default_org)

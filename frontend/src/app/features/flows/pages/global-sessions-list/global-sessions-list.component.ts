@@ -33,6 +33,7 @@ import { TransferJobsService } from '../../../../core/services/transfer-jobs.ser
 import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { FlowSessionsTableComponent } from '../../components/flow-sessions-dialog/flow-sessions-table.component';
+import { SessionRef } from '../../components/flow-sessions-dialog/trigger-display.constants';
 import { GetGraphLightRequest } from '../../models/graph.model';
 import { FlowsApiService } from '../../services/flows-api.service';
 import {
@@ -203,6 +204,11 @@ export class GlobalSessionsListComponent {
             this.router.navigate(['/graph', session.graph_id, 'session', sessionId]);
         }
     }
+
+    public onViewStartingSession(session: SessionRef): void {
+        this.router.navigate(['/graph', session.graphId, 'session', session.sessionId]);
+    }
+
     public onIsErrorCauseChange(): void {
         this.isErrorCauseFilter.update((v) => !v);
         this.currentPage.set(1);

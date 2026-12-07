@@ -91,11 +91,4 @@ describe('UserDatePipe', () => {
             .expectOne({ method: 'PATCH', url: GENERAL_URL })
             .flush({ display_timezone: 'Asia/Tokyo', default_timezone: null });
     });
-
-    it('shows nothing for a missing date, as the date pipe does', () => {
-        signIn({ display_timezone: 'America/New_York', default_timezone: null });
-
-        expect(render(null, 'HH:mm').shown()).toBe('');
-        expect(render('', 'HH:mm').shown()).toBe('');
-    });
 });

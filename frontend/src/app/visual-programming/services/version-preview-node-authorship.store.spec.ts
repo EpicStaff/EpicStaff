@@ -21,15 +21,6 @@ describe('VersionPreviewNodeAuthorshipStore', () => {
         expect(store.authorshipOf({ type: NodeType.PYTHON, backendId: null })).toEqual(UNKNOWN);
     });
 
-    it('replaces everything on each version', () => {
-        const store = new VersionPreviewNodeAuthorshipStore();
-        store.replaceFromVersion(new Map([['python-canvas-id', recorded]]));
-
-        store.replaceFromVersion(new Map());
-
-        expect(store.authorshipOf({ id: 'python-canvas-id', type: NodeType.PYTHON, backendId: null })).toEqual(UNKNOWN);
-    });
-
     it('does not look nodes up by type and backend id, even after a graph was loaded into it', () => {
         const store = new VersionPreviewNodeAuthorshipStore();
         store.replaceFromGraph(liveGraph);

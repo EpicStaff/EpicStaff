@@ -21,7 +21,7 @@
     />
     @if (selectedExistingTrigger()?.live_url) {
         @if (isSelectedExistingOffline()) {
-            <!-- A direct trigger keeps its address while offline; it answers 404 until the trigger is back on. -->
+            <!-- An offline trigger keeps its address; it answers 404 until the trigger is back on. -->
             <p class="wt-hint wt-hint--with-tag">
                 <span>URL: {{ selectedExistingTrigger()!.live_url }}</span>
                 <app-webhook-trigger-offline-tag />
@@ -29,12 +29,6 @@
         } @else {
             <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
         }
-    } @else if (isSelectedExistingOffline()) {
-        <!-- An offline ngrok trigger has no URL: its tunnel is closed. -->
-        <p class="wt-hint wt-hint--with-tag">
-            <span>URL:</span>
-            <app-webhook-trigger-offline-tag />
-        </p>
     }
     <!-- Shown only: the trigger is managed under Settings > Webhook Triggers, where its old URL can be stopped. -->
     @if (selectedExistingTrigger(); as trigger) {
@@ -49,117 +43,64 @@
             label="Webhook Path"
             formControlName="path"
             placeholder="e.g. my-webhook"
-            [required]="pathRequired()"
+            [required]="true"
             [activeColor]="activeColor()"
             [readonly]="readonly()"
         ></app-custom-input>
 
+        <p
+            class="wt-hint"
+            data-test="webhook-trigger-live-url"
+        >
+            Requests reach this trigger on this server's public address.
+        </p>
+
         <app-select
-            label="Provider"
-            tooltipText="How requests reach this webhook: through an ngrok tunnel, or directly on this server's public address."
-            formControlName="provider_type"
-            [required]="providerRequired()"
-            [items]="providerItems"
+            label="Auth Strategy"
+            [required]="true"
+            tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header."
+            formControlName="auth_kind"
+            [items]="authKindItems"
+            [locked]="authKindLocked()"
             [readonly]="readonly()"
         />
-
-        @if (providerType() === 'direct') {
-            <p class="wt-hint">Requests reach this trigger on this server's public address. No tunnel is needed.</p>
+        @if (authKindLocked() && !readonly()) {
+            <p class="wt-hint">The auth strategy of an existing trigger cannot be changed.</p>
         }
 
-        @if (providerType() === 'ngrok') {
-            <app-custom-input
-                label="Tunnel Name"
-                formControlName="ngrok_name"
-                placeholder="e.g. my-tunnel"
-                [required]="true"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
+        @if (authKindValue() === 'webhook' || authKindValue() === 'telegram') {
             <app-select
-                formControlName="ngrok_auth_token_secret_id"
-                label="Ngrok Auth Token"
+                formControlName="auth_secret_id"
+                label="Auth Secret"
                 variant="boxed"
-                tooltipText="The stored secret holding this tunnel's ngrok auth token"
-                placeholder="Select a secret"
-                [required]="true"
-                [items]="secretItems()"
+                tooltipText="The stored secret used to authenticate inbound requests to this trigger."
+                [placeholder]="authSecretPlaceholder()"
+                [items]="authSecretItems()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
                 [readonly]="readonly()"
             />
             <app-binned-secret-note
-                [selected]="form.get('ngrok_auth_token_secret_id')?.value"
+                [selected]="form.get('auth_secret_id')?.value"
                 [readonly]="readonly()"
             />
-            <app-custom-input
-                label="Custom Domain"
-                formControlName="ngrok_domain"
-                placeholder="(optional) myapp.ngrok.io"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-            <app-select
-                label="Region"
-                formControlName="ngrok_region"
-                [items]="regionItems"
-                [readonly]="readonly()"
-            />
-        }
-
-        @if (showAuth()) {
-            <app-select
-                label="Auth Strategy"
-                [required]="true"
-                tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header, and Twilio is verified via its own X-Twilio-Signature header."
-                formControlName="auth_kind"
-                [items]="authKindItems"
-                [locked]="authKindLocked()"
-                [readonly]="readonly()"
-            />
-            @if (authKindLocked() && !readonly()) {
-                <p class="wt-hint">The auth strategy of an existing trigger cannot be changed.</p>
-            }
-
-            @if (authKindValue() === 'webhook' || authKindValue() === 'telegram') {
-                <app-select
-                    formControlName="auth_secret_id"
-                    label="Auth Secret"
-                    variant="boxed"
-                    tooltipText="The stored secret used to authenticate inbound requests to this trigger."
-                    [placeholder]="authSecretPlaceholder()"
-                    [items]="authSecretItems()"
-                    [showSearch]="true"
-                    searchPlaceholder="Search a secret..."
-                    [readonly]="readonly()"
-                />
-                <app-binned-secret-note
-                    [selected]="form.get('auth_secret_id')?.value"
-                    [readonly]="readonly()"
-                />
-                @if (existingAuth()) {
-                    <p class="wt-hint">
-                        @if (existingSecretMask(); as mask) {
-                            Current secret: {{ mask }} (its value is never shown).
-                            @if (!readonly()) {
-                                @if (authSecretIdValue() == null) {
-                                    Leave Auth Secret empty to keep it, or choose a secret to replace it.
-                                } @else {
-                                    Choose a different secret only to replace it.
-                                }
-                            }
-                        } @else {
-                            No secret is set for this trigger yet.
-                            @if (!readonly()) {
-                                Choose one to set it.
+            @if (existingAuth()) {
+                <p class="wt-hint">
+                    @if (existingSecretMask(); as mask) {
+                        Current secret: {{ mask }} (its value is never shown).
+                        @if (!readonly()) {
+                            @if (authSecretIdValue() == null) {
+                                Leave Auth Secret empty to keep it, or choose a secret to replace it.
+                            } @else {
+                                Choose a different secret only to replace it.
                             }
                         }
-                    </p>
-                }
-            } @else if (authKindValue() === 'twilio') {
-                <p class="wt-hint">
-                    No secret needed — this reserves the trigger for a Twilio channel; its auth token is filled in
-                    automatically when a Twilio channel is linked to it.
+                    } @else {
+                        No secret is set for this trigger yet.
+                        @if (!readonly()) {
+                            Choose one to set it.
+                        }
+                    }
                 </p>
             }
         }
@@ -172,7 +113,7 @@
                 } @else {
                     <app-toggle-switch
                         label="Online"
-                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts; an ngrok trigger's tunnel is closed."
+                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts."
                         formControlName="is_enabled"
                     />
                     @if (!isEnabledValue()) {

@@ -30,26 +30,13 @@ class Settings:
     REDIS_PASSWORD: str = env.str("REDIS_PASSWORD")
 
     # --- Channels ---
-    REDIS_TUNNEL_CONFIG_CHANNEL: str = env.str(
-        "REDIS_TUNNEL_CONFIG_CHANNEL", "REDIS_TUNNEL_CONFIG_CHANNEL"
-    )
     REQUEST_WEBHOOK_UPDATE_CHANNEL: str = env.str(
         "REQUEST_WEBHOOK_UPDATE_CHANNEL", "REQUEST_WEBHOOK_UPDATE_CHANNEL"
     )
     WEBHOOK_MESSAGE_CHANNEL: str = env.str("WEBHOOK_MESSAGE_CHANNEL", "webhooks")
 
-    # --- Tunnel behaviour ---
-    TUNNEL_URLS_HASH_KEY: str = env.str("TUNNEL_URLS_HASH_KEY", "tunnel_urls")
-
     # --- Upstream targets ---
     REALTIME_URL: str = env.str("REALTIME_URL", "http://realtime:8050")
-    # nginx's webhook tunnel listener, which serves only /webhooks/ and /voice/. Never port 80:
-    # an ngrok tunnel publishes its target, and 80 is all of EpicStaff (src/nginx/templates/
-    # default.conf.template; src/nginx/tests/check_templates.sh checks the two ports agree).
-    # webhook-proxy is nginx's name on webhook-network alone (src/docker-compose.yaml): the
-    # listener is there only, and believes the X-Forwarded-For of that network only.
-    NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "webhook-proxy")
-    NGROK_TARGET_PORT: int = env.int("NGROK_TARGET_PORT", 8083)
     # The host name of the only proxy whose X-Real-IP names a webhook's sender (nginx).
     # Resolved at use time: a container's address changes when it restarts. `none` trusts
     # no proxy, so every `list` trigger refuses every request.

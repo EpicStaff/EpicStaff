@@ -13,7 +13,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 
 from fastapi import Request
 from loguru import logger
-from src.shared.models import BaseTunnelConfigData
+from src.shared.models import WebhookTriggerConfigData
 
 IPAddress = IPv4Address | IPv6Address
 HostLookup = Callable[[str], Awaitable[Iterable[str]]]
@@ -155,7 +155,7 @@ def forwarded_sender(request: Request) -> IPAddress | None:
     return parse_address(request.headers.get("X-Real-IP"))
 
 
-def is_sender_allowed(config: BaseTunnelConfigData, sender: IPAddress | None) -> bool:
+def is_sender_allowed(config: WebhookTriggerConfigData, sender: IPAddress | None) -> bool:
     """Return whether the trigger accepts the sender. An unknown sender passes only `any`."""
     if config.source_mode == "any":
         return True

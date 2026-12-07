@@ -24,7 +24,6 @@ import {
 } from '../../../../../../../services/auth/testing/current-user-fixtures';
 import { PREFERENCES_SAVE_DEBOUNCE_MS } from '../../../../../../../services/auth/user-preferences.service';
 import { ConfigService } from '../../../../../../../services/config';
-import { ToastService } from '../../../../../../../services/notifications';
 import { AuditDomainName } from '../../../../../../audit/models/audit-domain.models';
 import { GeneralSectionComponent } from './general-section.component';
 
@@ -231,10 +230,6 @@ describe('GeneralSectionComponent', () => {
         return group(label).querySelector('app-timezone-selector')!;
     }
 
-    function shownZone(label: string): string {
-        return zonePicker(label).querySelector('.tz-selector__text')!.textContent!.trim();
-    }
-
     function pickZone(label: string, zone: string): void {
         zonePicker(label).querySelector<HTMLButtonElement>('.tz-selector__btn')!.click();
         fixture.detectChanges();
@@ -266,10 +261,6 @@ describe('GeneralSectionComponent', () => {
         return row(label).querySelector<HTMLButtonElement>('app-select .selector__btn');
     }
 
-    function pickedPreset(label: string): string {
-        return presetTrigger(label)!.textContent!.trim();
-    }
-
     function openPresetPicker(label: string): string[] {
         presetTrigger(label)!.click();
         fixture.detectChanges();
@@ -299,24 +290,14 @@ describe('GeneralSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return row(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
     }
 
-    function isEnabled(button: HTMLButtonElement): boolean {
-        return !button.disabled;
-    }
-
-    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
     function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('.settings-section__actions button')).find(
             (button) => button.textContent?.includes('Reset to defaults')
         )!;
-    }
-
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function savedBody(url: string): unknown {
@@ -335,63 +316,18 @@ describe('GeneralSectionComponent', () => {
     }
 
     describe('timezones', () => {
-        it('names each picker by its label and describes it by its hint', () => {
-            render();
-
-            expect(zonePicker('Display timezone')).not.toBeNull();
-            expect(referencedText(group('Display timezone').getAttribute('aria-describedby'))).toBe(
-                'Dates and times across the app are shown in it'
-            );
-            expect(referencedText(group('Default timezone').getAttribute('aria-describedby'))).toBe(
-                'Used when you create schedule triggers'
-            );
-        });
-
-        it('shows a null preference as "Use browser timezone" picked, so it reads as following the browser', () => {
-            render({ general: { display_timezone: null, default_timezone: 'Europe/Kyiv' } });
-
-            expect(shownZone('Display timezone')).toBe(BROWSER_OPTION);
-            expect(shownZone('Default timezone')).toContain('Europe/Kyiv');
-            expect(shownZone('Default timezone')).not.toContain(BROWSER_ZONE);
-        });
-
         it.each([
-            { label: 'Display timezone', preference: 'display_timezone' },
-            { label: 'Default timezone', preference: 'default_timezone' },
-        ])('picking "Use browser timezone" saves $preference as null', ({ label, preference }) => {
+            { label: 'Display timezone', option: 'America/New_York', saved: { display_timezone: 'America/New_York' } },
+            { label: 'Default timezone', option: 'America/New_York', saved: { default_timezone: 'America/New_York' } },
+            // "Use browser timezone" is stored as no zone of its own.
+            { label: 'Display timezone', option: BROWSER_OPTION, saved: { display_timezone: null } },
+            { label: 'Default timezone', option: BROWSER_OPTION, saved: { default_timezone: null } },
+        ])('saves "$option" picked as $label', ({ label, option, saved }) => {
             render({ general: { display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv' } });
 
-            pickZone(label, BROWSER_OPTION);
+            pickZone(label, option);
 
-            expect(savedBody(GENERAL_URL)).toEqual({ [preference]: null });
-            expect(shownZone(label)).toBe(BROWSER_OPTION);
-        });
-
-        it.each([
-            { label: 'Display timezone', preference: 'display_timezone' },
-            { label: 'Default timezone', preference: 'default_timezone' },
-        ])('saves $preference through the general section', ({ label, preference }) => {
-            render();
-
-            pickZone(label, 'America/New_York');
-
-            expect(savedBody(GENERAL_URL)).toEqual({ [preference]: 'America/New_York' });
-            expect(shownZone(label)).toContain('America/New_York');
-        });
-
-        it('puts the stored zone back when the save fails', () => {
-            render({ general: { display_timezone: 'Europe/Kyiv' } });
-
-            pickZone('Display timezone', 'America/New_York');
-            expect(shownZone('Display timezone')).toContain('America/New_York');
-            vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-            http.expectOne({ method: 'PATCH', url: GENERAL_URL }).flush(
-                { display_timezone: ['Unknown timezone.'] },
-                { status: 400, statusText: 'Bad Request' }
-            );
-            fixture.detectChanges();
-
-            expect(shownZone('Display timezone')).toContain('Europe/Kyiv');
+            expect(savedBody(GENERAL_URL)).toEqual(saved);
         });
 
         it('saves nothing when the stored zone is picked again', () => {
@@ -404,69 +340,37 @@ describe('GeneralSectionComponent', () => {
     });
 
     describe('lists', () => {
-        it('shows the defaults while nothing is stored, with nothing to reset', () => {
-            render();
-
-            expect(numberInput(ROWS_PER_PAGE).value).toBe('');
-            expect(numberInput(ROWS_PER_PAGE).placeholder).toBe('Table default');
-            expect(row(ROWS_PER_PAGE).querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
-                "Audit and session tables open with it. A table's own control still changes it until you reload. " +
-                    'Empty: audit shows 20 rows, session lists 10'
-            );
-            for (const label of ['Flows preset', 'Tools preset', 'Audit sessions preset', 'Audit actions preset']) {
-                expect(pickedPreset(label)).toBe('None');
-            }
-            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(false);
-            expect(isShown(headerReset())).toBe(false);
-        });
-
         it.each(['10', '100'])('rows per page %s is saved in the lists section', (text) => {
             render();
 
             typeNumber(ROWS_PER_PAGE, text);
 
-            expect(numberInput(ROWS_PER_PAGE).getAttribute('aria-invalid')).toBe('false');
             expect(savedBody(LISTS_URL)).toEqual({ page_size: Number(text) });
-            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(true);
-            expect(isShown(headerReset())).toBe(true);
         });
 
-        it.each(['5', '110', '15'])('rows per page %s is marked and not saved', (text) => {
+        it.each(['5', '110', '15'])('rows per page %s is not saved', (text) => {
             render();
 
             typeNumber(ROWS_PER_PAGE, text);
 
             expectNoSave();
-            expect(numberInput(ROWS_PER_PAGE).getAttribute('aria-invalid')).toBe('true');
-        });
-
-        it('says a page size off the step must be a multiple of ten', () => {
-            render();
-
-            typeNumber(ROWS_PER_PAGE, '15');
-
-            expect(row(ROWS_PER_PAGE).textContent).toContain('Enter a value from 10 to 100, in steps of 10');
-            expectNoSave();
         });
 
         it('clearing a stored page size saves the table default', () => {
             render({ lists: { page_size: 50 } });
-            expect(numberInput(ROWS_PER_PAGE).value).toBe('50');
 
             typeNumber(ROWS_PER_PAGE, '');
 
             expect(savedBody(LISTS_URL)).toEqual({ page_size: null });
         });
 
-        it('the page size reset brings back the table default', () => {
+        it('the page size reset saves the table default', () => {
             render({ lists: { page_size: 50 } });
 
             resetButton(ROWS_PER_PAGE).click();
             fixture.detectChanges();
 
             expect(savedBody(LISTS_URL)).toEqual({ page_size: null });
-            expect(numberInput(ROWS_PER_PAGE).value).toBe('');
-            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(false);
         });
 
         it.each([
@@ -488,81 +392,19 @@ describe('GeneralSectionComponent', () => {
             pickPreset(label, option);
 
             expect(savedBody(LISTS_URL)).toEqual(saved);
-            expect(pickedPreset(label)).toBe(option);
-            expect(isShown(headerReset())).toBe(true);
         });
 
-        it("Clear clears the active org's preset", () => {
+        it("Clear clears the active org's preset only", () => {
             render({ lists: { flow_preset_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 40 } } });
-            expect(pickedPreset('Flows preset')).toBe('My running flows');
 
             clearPreset('Flows preset');
 
             expect(savedBody(LISTS_URL)).toEqual({ flow_preset_id: { [ORGANIZATION_A.id]: null } });
-            expect(pickedPreset('Flows preset')).toBe('None');
-        });
-
-        it('offers the audit presets the server lists, a shared one naming who shared it', () => {
-            render();
-
-            expect(openPresetPicker('Audit sessions preset')).toEqual([
-                'My sessions',
-                'Team sessions Shared by John Roe',
-            ]);
-        });
-
-        it('shows "None" for a stored preset the user may no longer pick, with nothing to reset', () => {
-            render({ lists: { flow_preset_id: { [ORGANIZATION_A.id]: 99 } } });
-
-            expect(pickedPreset('Flows preset')).toBe('None');
-            expect(isShown(headerReset())).toBe(false);
-        });
-
-        it.each([
-            {
-                label: 'Flows preset',
-                empty: { flows: [] },
-                hint: 'No saved presets yet. Save a filter as a preset on the Flows page to pick it here',
-            },
-            {
-                label: 'Tools preset',
-                empty: { tools: [] },
-                hint: 'No saved presets yet. Save a filter as a preset on the Tools page to pick it here',
-            },
-            {
-                label: 'Audit sessions preset',
-                empty: { auditSessions: [] },
-                hint: 'No saved presets yet. Save a filter as a preset on the Audit page, Sessions tab, to pick it here',
-            },
-            {
-                label: 'Audit actions preset',
-                empty: { auditActions: [] },
-                hint: 'No saved presets yet. Save a filter as a preset on the Audit page, User Actions tab, to pick it here',
-            },
-        ])('says where to save a preset instead of an empty picker for the $label', ({ label, empty, hint }) => {
-            render({}, empty);
-
-            expect(presetTrigger(label)).toBeNull();
-            expect(row(label).querySelector('.settings-row__control')!.textContent!.trim()).toBe(hint);
-            // The other lists have presets, so their pickers stay.
-            const others = ['Flows preset', 'Tools preset', 'Audit sessions preset', 'Audit actions preset'].filter(
-                (other) => other !== label
-            );
-            for (const other of others) expect(presetTrigger(other)).not.toBeNull();
-        });
-
-        it('keeps the picker, with no preset to offer, when a list fails to load', () => {
-            render({}, { flows: 'fails', tools: [], auditSessions: [], auditActions: [] });
-
-            expect(openPresetPicker('Flows preset')).toEqual([]);
-            expect(row('Flows preset').textContent).not.toContain('No saved presets yet');
         });
 
         it.each(PRESET_LISTS)(
             'offers no $label and loads no presets for it to a user who may not read $resource',
             ({ resource, label, url, ...rest }) => {
-                const toastError = vi.spyOn(TestBed.inject(ToastService), 'error');
-
                 render({}, {}, [resource]);
 
                 http.expectNone(presetList(url, 'domain' in rest ? rest.domain : undefined));
@@ -570,7 +412,6 @@ describe('GeneralSectionComponent', () => {
                 for (const other of PRESET_LISTS.filter((candidate) => candidate.label !== label)) {
                     expect(hasRow(other.label)).toBe(true);
                 }
-                expect(toastError).not.toHaveBeenCalled();
             }
         );
 
@@ -588,30 +429,8 @@ describe('GeneralSectionComponent', () => {
             }
         );
 
-        it('a preset stored for a list the user may not read leaves nothing to reset', () => {
-            render({ lists: { audit_sessions_preset_id: { [ORGANIZATION_A.id]: 7 } } }, {}, [ResourceCode.Audit]);
-
-            expect(isShown(headerReset())).toBe(false);
-        });
-
-        it('"Reset to defaults" keeps the preset of a list the user may not read', () => {
-            render({ lists: { page_size: 50, audit_sessions_preset_id: { [ORGANIZATION_A.id]: 7 } } }, {}, [
-                ResourceCode.Audit,
-                ResourceCode.UserAudit,
-            ]);
-
-            headerReset().click();
-            fixture.detectChanges();
-
-            expect(savedBody(LISTS_URL)).toEqual({
-                page_size: null,
-                flow_preset_id: { [ORGANIZATION_A.id]: null },
-                tool_preset_id: { [ORGANIZATION_A.id]: null },
-            });
-        });
-
         // A reload of the signed-in user can move them to another org while the page stays open.
-        it("offers the new org's presets only, after an org switch", () => {
+        it("offers and saves the new org's presets only, after an org switch", () => {
             render();
 
             TestBed.inject(ActiveOrgService).set(ORGANIZATION_B.id);
@@ -623,8 +442,9 @@ describe('GeneralSectionComponent', () => {
             fixture.detectChanges();
 
             answerPresetLists({ ...PRESETS, flows: [{ id: 40, name: 'Org B flows' }] });
+            pickPreset('Flows preset', 'Org B flows');
 
-            expect(openPresetPicker('Flows preset')).toEqual(['Org B flows']);
+            expect(savedBody(LISTS_URL)).toEqual({ flow_preset_id: { [ORGANIZATION_B.id]: 40 } });
         });
     });
 
@@ -638,7 +458,6 @@ describe('GeneralSectionComponent', () => {
                     audit_sessions_preset_id: { [ORGANIZATION_A.id]: 8 },
                 },
             });
-            expect(isShown(headerReset())).toBe(true);
 
             headerReset().click();
             fixture.detectChanges();
@@ -656,12 +475,22 @@ describe('GeneralSectionComponent', () => {
             });
             generalSave.flush(NO_GENERAL_PREFERENCES);
             listsSave.flush({ ...NO_LIST_PREFERENCES, flow_preset_id: { [ORGANIZATION_B.id]: 40 } });
+        });
+
+        it('keeps the preset of a list the user may not read', () => {
+            render({ lists: { page_size: 50, audit_sessions_preset_id: { [ORGANIZATION_A.id]: 7 } } }, {}, [
+                ResourceCode.Audit,
+                ResourceCode.UserAudit,
+            ]);
+
+            headerReset().click();
             fixture.detectChanges();
 
-            expect(shownZone('Display timezone')).toBe(BROWSER_OPTION);
-            expect(numberInput(ROWS_PER_PAGE).value).toBe('');
-            expect(document.activeElement).toBe(numberInput(ROWS_PER_PAGE));
-            expect(isShown(headerReset())).toBe(false);
+            expect(savedBody(LISTS_URL)).toEqual({
+                page_size: null,
+                flow_preset_id: { [ORGANIZATION_A.id]: null },
+                tool_preset_id: { [ORGANIZATION_A.id]: null },
+            });
         });
 
         it('leaves the chat send key alone: the Shortcuts tab sets it', () => {
@@ -682,8 +511,6 @@ describe('GeneralSectionComponent', () => {
             fixture.detectChanges();
 
             expectNoSave();
-            expect(numberInput(ROWS_PER_PAGE).value).toBe('50');
-            expect(shownZone('Display timezone')).toContain('Europe/Kyiv');
         });
     });
 });

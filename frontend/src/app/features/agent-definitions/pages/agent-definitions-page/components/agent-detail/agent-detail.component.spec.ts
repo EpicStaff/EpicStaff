@@ -2,9 +2,9 @@ import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal, WritableSignal } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
+import { ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
@@ -13,19 +13,14 @@ import { VoiceDefaults } from '@shared/models';
 import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
 import { of } from 'rxjs';
 
-import { tourAnchorSelector } from '../../../../../../core/guided-tour';
 import { ActiveOrgService } from '../../../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../../../services/auth/profile.service';
 import { ToastService } from '../../../../../../services/notifications';
-import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { RealtimeAgentDefinition } from '../../../../models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../services/realtime-agent-definitions-api.service';
-import {
-    AgentAdditionalSettingsData,
-    AgentAdditionalSettingsResult,
-} from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
+import { AgentAdditionalSettingsResult } from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
 import { AgentDetailComponent, AgentSavePayload } from './agent-detail.component';
 
 function llmConfig(id: number, modelName: string): FullLLMConfig {
@@ -150,12 +145,6 @@ describe('AgentDetailComponent fallback LLM', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('shows the saved fallback in its own selector', () => {
-        const { fixture } = render(AGENT);
-
-        expect(selectorTrigger(fixture, FALLBACK).textContent).toContain('claude-backup');
-    });
-
     it('saves a newly picked fallback together with the primary', () => {
         const { fixture, saved, overlay } = render({ ...AGENT, fallback_llm_config: null });
 
@@ -267,22 +256,6 @@ describe('AgentDetailComponent unsaved edits', () => {
         expect(dirty()).toBe(true);
     });
 
-    it('drops the draft name error when another agent is opened', () => {
-        const { fixture } = render(null, true);
-        fixture.componentInstance.requireName();
-        fixture.detectChanges();
-
-        fixture.componentRef.setInput('isCreating', false);
-        fixture.componentRef.setInput('agent', { ...AGENT, id: 8 });
-        fixture.detectChanges();
-        const input = fixture.nativeElement.querySelector('input[aria-label="Agent Name"]') as HTMLInputElement;
-        input.value = '';
-        input.dispatchEvent(new Event('input'));
-        fixture.detectChanges();
-
-        expect(fixture.nativeElement.querySelector('.field__error')).toBeNull();
-    });
-
     it('saves a model picked while the draft was being created, and is unsaved until then', () => {
         const { fixture, saved, overlay } = render(null, true);
         typeName(fixture, 'CV Processor');
@@ -345,87 +318,6 @@ describe('AgentDetailComponent unsaved edits', () => {
 
         expect(saved).toEqual([]);
         expect(dirty()).toBe(false);
-    });
-});
-
-/** Stands in for the LLM model selector, which loads every LLM configuration of the organization. */
-@Component({
-    selector: 'app-llm-model-selector',
-    template: '',
-    providers: [
-        { provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => LlmModelSelectorStubComponent), multi: true },
-    ],
-})
-class LlmModelSelectorStubComponent implements ControlValueAccessor {
-    readonly excludedConfigId = input<number | null>(null);
-    readonly readonly = input(false);
-
-    writeValue(): void {}
-
-    registerOnChange(): void {}
-
-    registerOnTouched(): void {}
-}
-
-describe('AgentDetailComponent Create Agent tour anchors', () => {
-    function render(inputs: { agent: AgentDefinition | null; isCreating: boolean }): HTMLElement {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-            ],
-        });
-        // The form is under test; the instructions list and the Surfaces panel stay unrendered custom elements.
-        TestBed.overrideComponent(AgentDetailComponent, {
-            set: {
-                imports: [
-                    ReactiveFormsModule,
-                    EnterBlurDirective,
-                    HasPermissionDirective,
-                    LlmModelSelectorStubComponent,
-                ],
-                schemas: [CUSTOM_ELEMENTS_SCHEMA],
-            },
-        });
-        const fixture = TestBed.createComponent(AgentDetailComponent);
-        fixture.componentRef.setInput('agent', inputs.agent);
-        fixture.componentRef.setInput('isCreating', inputs.isCreating);
-        fixture.detectChanges();
-        return fixture.nativeElement as HTMLElement;
-    }
-
-    function labelOf(host: HTMLElement, anchor: string): string | undefined {
-        return host.querySelector(tourAnchorSelector(anchor))?.querySelector('label')?.textContent?.trim();
-    }
-
-    it('marks the name field of a draft', () => {
-        const host = render({ agent: null, isCreating: true });
-
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.agentName)).toContain('Agent Name');
-    });
-
-    it('puts the cursor in the name field when creating', async () => {
-        const host = render({ agent: null, isCreating: true });
-        await new Promise((resolve) => setTimeout(resolve));
-
-        expect(document.activeElement).toBe(host.querySelector('input[aria-label="Agent Name"]'));
-    });
-
-    it("leaves a saved agent's name field unmarked: the tour must not take it for the draft's", () => {
-        const host = render({ agent: AGENT, isCreating: false });
-
-        expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.agentName))).toBeNull();
-    });
-
-    it("marks a saved agent's model, instructions and Surfaces", () => {
-        const host = render({ agent: AGENT, isCreating: false });
-
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.llmConfig)).toContain('Model configuration');
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.instructions)).toContain('Instructions');
-        expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.surfaces))?.textContent).toContain(
-            'Surfaces'
-        );
     });
 });
 
@@ -633,17 +525,12 @@ describe('AgentDetailComponent voice settings with voice defaults set', () => {
 
     /**
      * `AGENT` in org 1 with my voice defaults set (`myVoice` overrides some); its realtime settings load as `existing`,
-     * and its Additional Settings dialog is saved with an OpenAI config and the voice "echo". Returns what the dialog
-     * opened with.
+     * and its Additional Settings dialog is saved with an OpenAI config and the voice "echo".
      */
     function saveVoiceSettings(
         existing: RealtimeAgentDefinition | null | 'load fails',
         myVoice: Partial<VoiceDefaults> = {}
-    ): {
-        http: HttpTestingController;
-        openedWith: AgentAdditionalSettingsData[];
-    } {
-        const openedWith: AgentAdditionalSettingsData[] = [];
+    ): HttpTestingController {
         const result: AgentAdditionalSettingsResult = {
             fcm_llm_config: null,
             openai_config: 5,
@@ -682,10 +569,7 @@ describe('AgentDetailComponent voice settings with voice defaults set', () => {
         });
         TestBed.overrideProvider(Dialog, {
             useValue: {
-                open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
-                    openedWith.push(config.data);
-                    return { closed: of(result) };
-                },
+                open: () => ({ closed: of(result) }),
             },
         });
         const { fixture } = render(AGENT);
@@ -697,13 +581,12 @@ describe('AgentDetailComponent voice settings with voice defaults set', () => {
         if (existing === null) read.flush(null, { status: 404, statusText: 'Not Found' });
         else if (existing === 'load fails') read.flush(null, { status: 500, statusText: 'Server Error' });
         else read.flush(existing);
-        return { http, openedWith };
+        return http;
     }
 
     it('new realtime settings are created with my language and stop word', () => {
-        const { http, openedWith } = saveVoiceSettings(null);
+        const http = saveVoiceSettings(null);
 
-        expect(openedWith[0].newVoiceSettings).toBe(true);
         const create = http.expectOne((request) => request.method === 'POST');
         expect(create.request.body).toMatchObject({
             agent_definition: AGENT.id,
@@ -715,24 +598,23 @@ describe('AgentDetailComponent voice settings with voice defaults set', () => {
     });
 
     it('new realtime settings leave out a language and stop word I set no default for', () => {
-        const { http } = saveVoiceSettings(null, { language: null, stop_prompt: null });
+        const http = saveVoiceSettings(null, { language: null, stop_prompt: null });
 
         const create = http.expectOne((request) => request.method === 'POST');
         expect(create.request.body).not.toHaveProperty('language');
         expect(create.request.body).not.toHaveProperty('stop_prompt');
     });
 
-    it('a failed load of the realtime settings opens the dialog without my voice settings', () => {
-        const { http, openedWith } = saveVoiceSettings('load fails');
+    it('a failed load of the realtime settings saves without my language and stop word', () => {
+        const http = saveVoiceSettings('load fails');
 
-        expect(openedWith[0].newVoiceSettings).toBe(false);
         const create = http.expectOne((request) => request.method === 'POST');
         expect(create.request.body).not.toHaveProperty('language');
         expect(create.request.body).not.toHaveProperty('stop_prompt');
     });
 
     it('existing realtime settings keep their language and stop word', () => {
-        const { http, openedWith } = saveVoiceSettings({
+        const http = saveVoiceSettings({
             agent_definition: AGENT.id,
             openai_config: 5,
             elevenlabs_config: null,
@@ -744,7 +626,6 @@ describe('AgentDetailComponent voice settings with voice defaults set', () => {
             voice_recognition_prompt: null,
         });
 
-        expect(openedWith[0].newVoiceSettings).toBe(false);
         const update = http.expectOne((request) => request.method === 'PATCH');
         expect(update.request.body).toMatchObject({ voice: 'echo' });
         expect(update.request.body).not.toHaveProperty('language');

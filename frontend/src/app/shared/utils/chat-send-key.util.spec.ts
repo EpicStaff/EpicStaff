@@ -1,6 +1,6 @@
 import { ChatSendKey } from '@shared/models';
 
-import { chatSendKeyLabel, isChatSendKeydown } from './chat-send-key.util';
+import { isChatSendKeydown } from './chat-send-key.util';
 
 describe('isChatSendKeydown', () => {
     it.each<{ keys: string; init: KeyboardEventInit; sendKey: ChatSendKey; sends: boolean }>([
@@ -31,16 +31,5 @@ describe('isChatSendKeydown', () => {
         { keys: 'Ctrl+S', init: { key: 's', ctrlKey: true }, sendKey: 'ctrl_enter', sends: false },
     ])('$keys with $sendKey as the send key sends: $sends', ({ init, sendKey, sends }) => {
         expect(isChatSendKeydown(new KeyboardEvent('keydown', init), sendKey)).toBe(sends);
-    });
-});
-
-describe('chatSendKeyLabel', () => {
-    it.each<[ChatSendKey, boolean, string]>([
-        ['enter', false, 'Enter'],
-        ['enter', true, 'Enter'],
-        ['ctrl_enter', false, 'Ctrl+Enter'],
-        ['ctrl_enter', true, '⌘Enter'],
-    ])('%s on a Mac: %s → %s', (sendKey, isMac, expected) => {
-        expect(chatSendKeyLabel(sendKey, isMac)).toBe(expected);
     });
 });

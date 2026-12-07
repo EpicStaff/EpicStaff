@@ -1,12 +1,14 @@
 import { AuthorshipFields } from '../authorship.model';
-import { WebhookTriggerModel } from '../webhook-trigger/webhook-trigger.model';
 
 export interface TwilioChannel {
     channel: number;
     account_sid: string;
     auth_token_secret_id: number | null;
     phone_number: string | null;
-    webhook_trigger: WebhookTriggerModel | null;
+    /** Read-only: the address Twilio calls for this channel; null while the server has no public base URL. */
+    readonly voice_url: string | null;
+    /** Read-only: why Twilio cannot reach `voice_url` (the same for every channel on this server); null when it can. */
+    readonly voice_url_error: string | null;
 }
 
 export interface RealtimeChannel extends AuthorshipFields {
@@ -42,7 +44,6 @@ export interface CreateTwilioChannelRequest {
     account_sid: string;
     auth_token_secret_id: number | null;
     phone_number?: string | null;
-    webhook_trigger?: number | null;
 }
 
 export interface UpdateTwilioChannelRequest {
@@ -50,5 +51,4 @@ export interface UpdateTwilioChannelRequest {
     account_sid?: string;
     auth_token_secret_id?: number | null;
     phone_number?: string | null;
-    webhook_trigger?: number | null;
 }

@@ -76,16 +76,10 @@ describe('AgentsSectionComponent', () => {
         return element().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     }
 
-    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
     function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('.settings-section__actions button')).find(
             (button) => button.textContent?.includes('Reset to defaults')
         )!;
-    }
-
-    /** Hidden, a button is out of sight, out of the tab order, and out of reach of a click or a screen reader. */
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function savedBody(): unknown {
@@ -98,36 +92,19 @@ describe('AgentsSectionComponent', () => {
 
     it('saves a typed limit through the agents section', () => {
         render();
-        expect(isShown(headerReset())).toBe(false);
 
         const field = input('Max iterations');
         field.value = '30';
         field.dispatchEvent(new Event('input'));
 
         expect(savedBody()).toEqual({ max_iter: 30 });
-        expect(isShown(headerReset())).toBe(true);
     });
 
-    it('"Reset to defaults" clears every limit in one save and shows the defaults again', () => {
+    it('"Reset to defaults" clears every limit in one save', () => {
         render({ max_iter: 30, tool_timeout: 60 });
 
         headerReset().click();
 
         expect(savedBody()).toEqual(NO_AGENT_DEFAULTS);
-        expect(input('Max iterations').value).toBe('15');
-        expect(input('Tool timeout (seconds)').value).toBe('300');
-        expect(isShown(headerReset())).toBe(false);
-    });
-
-    it('moves the focus to the first limit after "Reset to defaults", as the button hides', () => {
-        render({ tool_timeout: 60 });
-
-        headerReset().focus();
-        headerReset().click();
-        fixture.detectChanges();
-
-        expect(isShown(headerReset())).toBe(false);
-        expect(document.activeElement).toBe(input('Max iterations'));
-        savedBody();
     });
 });

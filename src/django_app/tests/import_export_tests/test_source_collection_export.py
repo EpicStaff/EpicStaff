@@ -143,6 +143,7 @@ def test_entry_points_only_at_files_that_travel(strategy, collection, embedding_
             "id": graph_document.graph_rag_document_id,
             "document": stored.document_id,
             "status": "new",
+            "indexed_content_hash": None,
         }
     ]
     assert graphs[unindexed_graph.graph_rag_id]["artifacts_path"] is None

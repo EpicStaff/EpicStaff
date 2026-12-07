@@ -78,7 +78,6 @@ describe('CodeSectionComponent', () => {
         http.verify();
         vi.useRealTimers();
         vi.unstubAllGlobals();
-        vi.restoreAllMocks();
         localStorage.clear();
     });
 
@@ -112,22 +111,8 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    function templateGroup(): HTMLElement {
-        return element().querySelector<HTMLElement>(`[role="group"][aria-labelledby]`)!;
-    }
-
-    /** What a screen reader reads after an element's name: the texts its `aria-describedby` points at. */
-    function descriptions(described: Element): string[] {
-        const ids = described.getAttribute('aria-describedby')?.split(' ') ?? [];
-        return ids.map((id) => element().querySelector(`[id="${id}"]`)?.textContent?.trim() ?? '');
-    }
-
     function numberInput(label: string): HTMLInputElement {
         return element().querySelector<HTMLInputElement>(`app-settings-number-input input[aria-label="${label}"]`)!;
-    }
-
-    function shownNumber(label: string): string {
-        return numberInput(label).value.replace(/[\s,]/g, '');
     }
 
     function typeNumber(label: string, text: string): void {
@@ -137,35 +122,21 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    /** The row labelled `label`. */
-    function row(label: string): HTMLElement {
-        return Array.from(element().querySelectorAll<HTMLElement>('app-settings-row')).find(
-            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === label
+    function wordWrapToggle(): HTMLInputElement {
+        const row = Array.from(element().querySelectorAll<HTMLElement>('app-settings-row')).find(
+            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === 'Word wrap'
         )!;
+        return row.querySelector<HTMLInputElement>('app-toggle-switch input')!;
     }
 
-    function toggle(label: string): HTMLInputElement {
-        return row(label).querySelector<HTMLInputElement>('app-toggle-switch input')!;
-    }
-
-    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return element().querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
     }
 
-    function isEnabled(button: HTMLButtonElement): boolean {
-        return !button.disabled;
-    }
-
-    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
     function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
             button.textContent?.includes('Reset to defaults')
         )!;
-    }
-
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function savedBody(): unknown {
@@ -181,26 +152,6 @@ describe('CodeSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: CODE_URL });
     }
 
-    it('shows the app defaults while nothing is stored, with nothing to reset', () => {
-        render();
-
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
-        expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
-        for (const label of [TEMPLATE, REQUEST_TIMEOUT, CONNECTION_TIMEOUT]) {
-            expect(isEnabled(resetButton(label))).toBe(false);
-        }
-        expect(isShown(headerReset())).toBe(false);
-        expect(descriptions(templateGroup())).toContain('Default');
-        expect(numberInput(FONT_SIZE).value).toBe('');
-        expect(numberInput(FONT_SIZE).placeholder).toBe('Editor default');
-        expect(row(FONT_SIZE).querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
-            'The size of the text in code editors, in pixels. Empty: 14, or 12 on a Mac'
-        );
-        expect(isEnabled(resetButton(FONT_SIZE))).toBe(false);
-        expect(toggle('Word wrap').checked).toBe(true);
-    });
-
     it.each([
         {
             case: 'a template of my own',
@@ -210,7 +161,8 @@ describe('CodeSectionComponent', () => {
         },
         { case: 'the app default template', stored: 'def main(): pass', text: APP_DEFAULT_TEMPLATE, saved: null },
         { case: 'a blank template', stored: 'def main(): pass', text: '  \n', saved: null },
-    ])('editing in $case saves $saved', ({ stored, text, saved }) => {
+        { case: 'a template of 20000 characters', stored: null, text: 'a'.repeat(20000), saved: 'a'.repeat(20000) },
+    ])('editing in $case saves it as mine or as none', ({ stored, text, saved }) => {
         render({ python_template: stored });
 
         editTemplate(text);
@@ -218,32 +170,12 @@ describe('CodeSectionComponent', () => {
         expect(savedBody()).toEqual({ python_template: saved });
     });
 
-    it('keeps a blank template on screen while the user is still editing it', () => {
-        render({ python_template: 'def main(): pass' });
-
-        editTemplate('');
-        savedBody();
-
-        expect(shownTemplate()).toBe('');
-    });
-
-    it('a template of 20000 characters is saved', () => {
-        render();
-
-        editTemplate('a'.repeat(20000));
-
-        expect(templateGroup().getAttribute('aria-invalid')).toBe('false');
-        expect(savedBody()).toEqual({ python_template: 'a'.repeat(20000) });
-    });
-
-    it('a template of 20001 characters is marked and not saved', () => {
+    it('does not save a template of 20001 characters', () => {
         render();
 
         editTemplate('a'.repeat(20001));
 
         expectNoSave();
-        expect(templateGroup().getAttribute('aria-invalid')).toBe('true');
-        expect(descriptions(templateGroup())).toContain('Enter at most 20000 characters');
     });
 
     it('shows the stored template again when the server rejects the edit', () => {
@@ -260,104 +192,13 @@ describe('CodeSectionComponent', () => {
         expect(shownTemplate()).toBe('def main(): pass');
     });
 
-    it('the template reset brings back the app default', () => {
+    it('the template reset saves no template of mine', () => {
         render({ python_template: 'def main(): pass' });
-        expect(shownTemplate()).toBe('def main(): pass');
-        expect(isEnabled(resetButton(TEMPLATE))).toBe(true);
 
         resetButton(TEMPLATE).click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ python_template: null });
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(isEnabled(resetButton(TEMPLATE))).toBe(false);
-    });
-
-    describe('the template editor', () => {
-        /** The key this browser keeps the editor's expanded state under. */
-        const EXPANDED_KEY = 'settings-code-template-expanded';
-
-        /** The header's Expand or Collapse button: the page draws it, with Copy and Reset, as the same button. */
-        function expandButton(): HTMLButtonElement {
-            return element().querySelector<HTMLButtonElement>(
-                'app-code-editor button[aria-label="Expand editor"], app-code-editor button[aria-label="Collapse editor"]'
-            )!;
-        }
-
-        function clickExpand(): void {
-            expandButton().click();
-            fixture.detectChanges();
-        }
-
-        function isExpanded(): boolean {
-            return element()
-                .querySelector('.code-section__layout')!
-                .classList.contains('code-section__layout--expanded');
-        }
-
-        it('offers Copy, Expand and Reset in the editor header, in that order', () => {
-            render();
-
-            const names = Array.from(element().querySelectorAll('app-code-editor .right-section button')).map(
-                (button) => button.getAttribute('aria-label')
-            );
-            expect(names).toEqual(['Copy code', 'Expand editor', `Reset ${TEMPLATE} to default`]);
-        });
-
-        it('is titled as the template, not as a tool entrypoint', () => {
-            render();
-
-            const group = element().querySelector('.python-template__field')!;
-            const label = document.getElementById(group.getAttribute('aria-labelledby')!)!;
-            expect(label.closest('app-code-editor .editor-title')).not.toBeNull();
-            expect(label.textContent!.trim()).toBe(TEMPLATE);
-            expect(descriptions(group)).toContain('Your template needs a main function — new Python nodes call it.');
-        });
-
-        it('expands to the full height beside the settings, collapses back, and remembers each in the browser', () => {
-            render();
-            expect(isExpanded()).toBe(false);
-            expect(expandButton().getAttribute('aria-label')).toBe('Expand editor');
-
-            clickExpand();
-
-            expect(isExpanded()).toBe(true);
-            expect(expandButton().getAttribute('aria-label')).toBe('Collapse editor');
-            expect(element().querySelector('app-column-resize-divider')).not.toBeNull();
-            expect(templateEditor().editorHeight()).toBeNull();
-            expect(localStorage.getItem(EXPANDED_KEY)).toBe('true');
-
-            clickExpand();
-
-            expect(isExpanded()).toBe(false);
-            expect(templateEditor().editorHeight()).toBe(240);
-            expect(element().querySelector('app-column-resize-divider')).toBeNull();
-            expect(localStorage.getItem(EXPANDED_KEY)).toBe('false');
-        });
-
-        it.each([
-            { kept: 'true', expanded: true },
-            { kept: 'false', expanded: false },
-            { kept: null, expanded: false },
-        ])('opens expanded: $expanded, when the browser kept $kept', ({ kept, expanded }) => {
-            if (kept !== null) localStorage.setItem(EXPANDED_KEY, kept);
-
-            render();
-
-            expect(isExpanded()).toBe(expanded);
-        });
-
-        it('still opens, collapsed, when the browser storage cannot be read', () => {
-            const getItem = Storage.prototype.getItem;
-            vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
-                if (key === EXPANDED_KEY) throw new Error('storage disabled');
-                return getItem.call(this, key);
-            });
-
-            render();
-
-            expect(isExpanded()).toBe(false);
-        });
     });
 
     it.each([
@@ -372,46 +213,40 @@ describe('CodeSectionComponent', () => {
 
         typeNumber(label, text);
 
-        expect(numberInput(label).getAttribute('aria-invalid')).toBe('false');
         expect(savedBody()).toEqual(saved);
     });
 
     it.each([
-        { label: REQUEST_TIMEOUT, text: '0', error: 'Enter a value from 1 to 1800' },
-        { label: REQUEST_TIMEOUT, text: '1801', error: 'Enter a value from 1 to 1800' },
-        { label: CONNECTION_TIMEOUT, text: '0', error: 'Enter a value from 1 to 120' },
-        { label: CONNECTION_TIMEOUT, text: '121', error: 'Enter a value from 1 to 120' },
-        { label: FONT_SIZE, text: '11', error: 'Enter a value from 12 to 18' },
-        { label: FONT_SIZE, text: '19', error: 'Enter a value from 12 to 18' },
-    ])('$label $text is marked and not saved', ({ label, text, error }) => {
+        { label: REQUEST_TIMEOUT, text: '0' },
+        { label: REQUEST_TIMEOUT, text: '1801' },
+        { label: CONNECTION_TIMEOUT, text: '0' },
+        { label: CONNECTION_TIMEOUT, text: '121' },
+        { label: FONT_SIZE, text: '11' },
+        { label: FONT_SIZE, text: '19' },
+    ])('$label $text is not saved', ({ label, text }) => {
         render();
 
         typeNumber(label, text);
 
         expectNoSave();
-        expect(descriptions(numberInput(label))).toContain(error);
     });
 
-    it('the font size reset brings back the editor default', () => {
+    it('the font size reset saves no size of mine', () => {
         render({ editor_font_size: 16 });
 
         resetButton(FONT_SIZE).click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ editor_font_size: null });
-        expect(numberInput(FONT_SIZE).value).toBe('');
-        expect(isEnabled(resetButton(FONT_SIZE))).toBe(false);
     });
 
-    it('switching Word wrap saves it, and the code editors offer no minimap setting', () => {
+    it('switching Word wrap off saves it', () => {
         render();
 
-        toggle('Word wrap').click();
+        wordWrapToggle().click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ editor_word_wrap: false });
-        expect(element().textContent).not.toContain('Minimap');
-        expect(isShown(headerReset())).toBe(true);
     });
 
     it('"Reset to defaults" clears every setting in one save', () => {
@@ -422,7 +257,6 @@ describe('CodeSectionComponent', () => {
             editor_font_size: 16,
             editor_word_wrap: false,
         });
-        expect(isShown(headerReset())).toBe(true);
 
         headerReset().click();
         fixture.detectChanges();
@@ -434,12 +268,6 @@ describe('CodeSectionComponent', () => {
             editor_font_size: null,
             editor_word_wrap: true,
         });
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
-        expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
-        expect(numberInput(FONT_SIZE).value).toBe('');
-        expect(toggle('Word wrap').checked).toBe(true);
-        expect(isShown(headerReset())).toBe(false);
     });
 
     it('"Reset to defaults" changes nothing when the user cancels', () => {

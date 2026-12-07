@@ -1,40 +1,63 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
 import { SaveVersionDialogComponent } from './save-version-dialog.component';
 
+// jsdom has no ResizeObserver; app-button's collapse directive only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
 describe('SaveVersionDialogComponent', () => {
-    let component: SaveVersionDialogComponent;
+    let fixture: ComponentFixture<SaveVersionDialogComponent>;
     let close: ReturnType<typeof vi.fn>;
+    let keydownEvents: Subject<KeyboardEvent>;
 
     beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         close = vi.fn();
+        keydownEvents = new Subject<KeyboardEvent>();
         TestBed.configureTestingModule({
             imports: [SaveVersionDialogComponent],
             providers: [
-                { provide: DialogRef, useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } },
+                { provide: DialogRef, useValue: { close, keydownEvents } },
                 { provide: DIALOG_DATA, useValue: null },
             ],
         });
-        // The form logic is under test; rendering needs ResizeObserver, which jsdom lacks.
-        component = TestBed.createComponent(SaveVersionDialogComponent).componentInstance;
+        fixture = TestBed.createComponent(SaveVersionDialogComponent);
+        fixture.detectChanges();
     });
 
-    it('does not create a version whose name is only spaces', () => {
-        component.form.controls.name.setValue('   ');
+    afterEach(() => vi.unstubAllGlobals());
 
-        component.onSubmit();
+    const root = (): HTMLElement => fixture.nativeElement as HTMLElement;
+    const createButton = (): HTMLButtonElement =>
+        Array.from(root().querySelectorAll<HTMLButtonElement>('app-button button')).find(
+            (button) => button.textContent?.trim() === 'Create'
+        )!;
 
-        expect(component.form.controls.name.hasError('whitespace')).toBe(true);
+    function type(selector: string, value: string): void {
+        const field = root().querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+        field.value = value;
+        field.dispatchEvent(new Event('input'));
+        field.dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+    }
+
+    it('blocks a version whose name is only spaces and creates one with the trimmed name and description', () => {
+        type('#versionName', '   ');
+
+        expect(createButton().disabled).toBe(true);
+        keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
         expect(close).not.toHaveBeenCalled();
-    });
 
-    it('creates a version with the trimmed name', () => {
-        component.form.controls.name.setValue('  Release 1  ');
+        type('#versionName', '  Release 1  ');
+        type('#versionDescription', '  First cut  ');
+        createButton().click();
 
-        component.onSubmit();
-
-        expect(close).toHaveBeenCalledWith({ name: 'Release 1', description: '' });
+        expect(close).toHaveBeenCalledExactlyOnceWith({ name: 'Release 1', description: 'First cut' });
     });
 });

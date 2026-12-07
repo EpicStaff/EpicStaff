@@ -282,7 +282,7 @@ class TestSummary:
 
     def test_a_category_with_no_items_is_omitted(self, org, secret):
         """Emitting only non-empty categories is also why the frontend's
-        ngrok_config and voice_twilio never appear: nothing produces hits."""
+        voice_twilio never appears: nothing produces hits."""
         McpTool.objects.create(
             name="only tool",
             transport="https://example.com/sse",

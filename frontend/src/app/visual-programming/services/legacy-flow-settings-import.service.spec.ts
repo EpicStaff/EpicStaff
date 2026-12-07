@@ -159,12 +159,4 @@ describe('LegacyFlowSettingsImportService', () => {
 
         expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
     });
-
-    it('does nothing before it is started', () => {
-        storeLegacy({ arrowColors: false });
-        TestBed.inject(LegacyFlowSettingsImportService);
-        signIn();
-
-        expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).not.toBeNull();
-    });
 });

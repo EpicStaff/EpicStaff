@@ -7,11 +7,9 @@ from rbac.models import Organization
 from tables.models import Secret
 from tables.models.graph_models import Graph, WebhookTriggerNode
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
+    WebhookTriggerAuth,
+    WebhookTriggerAuthKind,
 )
 from tables.services.secrets import secret_service
 from tables.services.secrets.usage_sources import (
@@ -23,11 +21,9 @@ from tables.services.secrets.usage_sources import (
 pytestmark = pytest.mark.django_db
 
 
-def _ngrok_source():
-    """The NgrokWebhookConfig usage source, found by model rather than position."""
-    return next(
-        source for source in USAGE_SOURCES if source.model is NgrokWebhookConfig
-    )
+def _trigger_auth_source():
+    """The WebhookTriggerAuth usage source, found by model rather than position."""
+    return next(source for source in USAGE_SOURCES if source.model is WebhookTriggerAuth)
 
 
 def _llm_source():
@@ -39,29 +35,27 @@ def _llm_source():
 
 @pytest.fixture
 def secret(default_org):
-    return secret_service.create(text="ngrok-token", org=default_org, name="NGROK")
+    return secret_service.create(text="trigger-auth-secret", org=default_org, name="HOOK_KEY")
 
 
-@pytest.fixture
-def orphan_ngrok(default_org, secret):
-    """An ngrok config whose trigger no flow node and no channel references."""
-    trigger = WebhookTrigger.objects.create(
-        path="orphan", provider_type=ProviderType.NGROK, org=default_org
-    )
-    return NgrokWebhookConfig.objects.create(
-        name="orphan-cfg", trigger=trigger, auth_token_secret=secret
+def _trigger_with_auth(org, path, secret) -> WebhookTriggerAuth:
+    trigger = WebhookTrigger.objects.create(path=path, org=org)
+    return WebhookTriggerAuth.objects.create(
+        trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=secret
     )
 
 
 @pytest.fixture
-def referenced_ngrok(default_org, secret):
-    """An ngrok config whose trigger a live flow node references."""
-    trigger = WebhookTrigger.objects.create(
-        path="referenced", provider_type=ProviderType.NGROK, org=default_org
-    )
-    config = NgrokWebhookConfig.objects.create(
-        name="referenced-cfg", trigger=trigger, auth_token_secret=secret
-    )
+def orphan_trigger_auth(default_org, secret):
+    """A trigger auth whose trigger no flow node and no channel references."""
+    return _trigger_with_auth(default_org, "orphan", secret)
+
+
+@pytest.fixture
+def referenced_trigger_auth(default_org, secret):
+    """A trigger auth whose trigger a live flow node references."""
+    auth = _trigger_with_auth(default_org, "referenced", secret)
+    trigger = auth.trigger
     graph = Graph.objects.create(name="g", org=default_org)
     from tables.models.python_models import PythonCode
 
@@ -71,7 +65,7 @@ def referenced_ngrok(default_org, secret):
         webhook_trigger=trigger,
         python_code=PythonCode.objects.create(code=""),
     )
-    return config
+    return auth
 
 
 def test_static_source_readable_when_type_held():
@@ -92,7 +86,7 @@ def test_static_source_never_readable_without_type():
 
 def test_webhook_source_always_readable_with_llm_configs():
     """llm_configs reaches the trigger's own endpoint, so no row check is needed."""
-    source = _ngrok_source()
+    source = _trigger_auth_source()
 
     result = source.readability(readable_types=frozenset({"llm_configs"}), org_id=1)
 
@@ -100,7 +94,7 @@ def test_webhook_source_always_readable_with_llm_configs():
 
 
 def test_webhook_source_never_readable_without_any_path():
-    source = _ngrok_source()
+    source = _trigger_auth_source()
 
     result = source.readability(readable_types=frozenset({"tools"}), org_id=1)
 
@@ -117,34 +111,34 @@ def _is_readable_map(*, source, org_id, secret_ids, readable_types):
 
 
 def test_orphaned_trigger_is_hidden_from_flows_reader(
-    default_org, secret, orphan_ngrok
+    default_org, secret, orphan_trigger_auth
 ):
     """No flow references it, so flows:READ grants no route to it."""
     result = _is_readable_map(
-        source=_ngrok_source(),
+        source=_trigger_auth_source(),
         org_id=default_org.id,
         secret_ids={secret.pk},
         readable_types=frozenset({"flows"}),
     )
 
-    assert result == {"channels:ngrok_webhook_config:orphan-cfg": False}
+    assert result == {"channels:webhook_trigger_auth:orphan": False}
 
 
 def test_referenced_trigger_is_readable_by_flows_reader(
-    default_org, secret, referenced_ngrok
+    default_org, secret, referenced_trigger_auth
 ):
     result = _is_readable_map(
-        source=_ngrok_source(),
+        source=_trigger_auth_source(),
         org_id=default_org.id,
         secret_ids={secret.pk},
         readable_types=frozenset({"flows"}),
     )
 
-    assert result == {"channels:ngrok_webhook_config:referenced-cfg": True}
+    assert result == {"channels:webhook_trigger_auth:referenced": True}
 
 
 def test_soft_deleted_node_does_not_grant_visibility(
-    default_org, secret, referenced_ngrok
+    default_org, secret, referenced_trigger_auth
 ):
     """A related join ignores managers, so the active filter must be explicit."""
     WebhookTriggerNode.all_objects.update(
@@ -152,72 +146,29 @@ def test_soft_deleted_node_does_not_grant_visibility(
     )
 
     result = _is_readable_map(
-        source=_ngrok_source(),
+        source=_trigger_auth_source(),
         org_id=default_org.id,
         secret_ids={secret.pk},
         readable_types=frozenset({"flows"}),
     )
 
-    assert result == {"channels:ngrok_webhook_config:referenced-cfg": False}
+    assert result == {"channels:webhook_trigger_auth:referenced": False}
 
 
 def test_referencing_node_in_another_org_does_not_grant_visibility(
-    default_org, secret, referenced_ngrok
+    default_org, secret, referenced_trigger_auth
 ):
     other = Organization.objects.create(name="other")
     Graph.objects.filter(name="g").update(org=other)
 
     result = _is_readable_map(
-        source=_ngrok_source(),
+        source=_trigger_auth_source(),
         org_id=default_org.id,
         secret_ids={secret.pk},
         readable_types=frozenset({"flows"}),
     )
 
-    assert result == {"channels:ngrok_webhook_config:referenced-cfg": False}
-
-
-@pytest.fixture
-def twilio_referenced_ngrok(default_org, secret):
-    """An ngrok config whose trigger only a Twilio channel references."""
-    trigger = WebhookTrigger.objects.create(
-        path="voiceline", provider_type=ProviderType.NGROK, org=default_org
-    )
-    config = NgrokWebhookConfig.objects.create(
-        name="voice-cfg", trigger=trigger, auth_token_secret=secret
-    )
-    channel = RealtimeChannel.objects.create(name="Voice line", org=default_org)
-    TwilioChannel.objects.create(
-        channel=channel,
-        account_sid="AC_test",
-        auth_token_secret=secret,
-        webhook_trigger=trigger,
-    )
-    return config
-
-
-def test_twilio_reference_grants_voice_but_not_flows(
-    default_org, secret, twilio_referenced_ngrok
-):
-    """The voice conditional path is independent of the two flow paths."""
-    source = _ngrok_source()
-    key = "channels:ngrok_webhook_config:voice-cfg"
-
-    with_voice = _is_readable_map(
-        source=source,
-        org_id=default_org.id,
-        secret_ids={secret.pk},
-        readable_types=frozenset({"voice"}),
-    )
-    with_flows = _is_readable_map(
-        source=source,
-        org_id=default_org.id,
-        secret_ids={secret.pk},
-        readable_types=frozenset({"flows"}),
-    )
-
-    assert with_voice[key] is True
-    assert with_flows[key] is False
+    assert result == {"channels:webhook_trigger_auth:referenced": False}
 
 
 def _effective(*, readable_types):
@@ -296,7 +247,7 @@ def test_unused_secret_reports_zero_on_both(default_org, secret):
 
 
 def test_sum_equals_unfiltered_total(
-    default_org, secret, llm_config, referenced_ngrok, orphan_ngrok
+    default_org, secret, llm_config, referenced_trigger_auth, orphan_trigger_auth
 ):
     """readable + hidden must equal the distinct-key count for every role, because the FE's delete warning is that sum."""
     from tables.services.secrets import secret_usage_service
@@ -324,37 +275,6 @@ def test_sum_equals_unfiltered_total(
             secret_ids={secret.pk},
         )[secret.pk]
         assert counts.readable + counts.hidden == total, readable_types
-
-
-def test_name_collision_counts_once_as_readable(default_org, secret):
-    """Two ngrok configs sharing a name share one usage_key; readable wins."""
-    from tables.models.python_models import PythonCode
-    from tables.services.secrets import secret_usage_service
-
-    for path, referenced in [("a", True), ("b", False)]:
-        trigger = WebhookTrigger.objects.create(
-            path=path, provider_type=ProviderType.NGROK, org=default_org
-        )
-        NgrokWebhookConfig.objects.create(
-            name="shared", trigger=trigger, auth_token_secret=secret
-        )
-        if referenced:
-            graph = Graph.objects.create(name=f"g-{path}", org=default_org)
-            WebhookTriggerNode.objects.create(
-                node_name="n",
-                graph=graph,
-                webhook_trigger=trigger,
-                python_code=PythonCode.objects.create(code=""),
-            )
-
-    counts = secret_usage_service.counts(
-        org_id=default_org.id,
-        effective=_effective(readable_types={"flows"}),
-        secret_ids={secret.pk},
-    )[secret.pk]
-
-    assert counts.readable == 1
-    assert counts.hidden == 0
 
 
 def test_counts_issues_one_statement(default_org, secret, llm_config):
@@ -407,8 +327,8 @@ def test_summary_lists_readable_categories(default_org, secret, llm_config):
     assert result["hidden_total"] == 0
 
 
-def test_summary_does_not_name_an_orphaned_ngrok_to_flows_reader(
-    default_org, secret, orphan_ngrok
+def test_summary_does_not_name_an_orphaned_trigger_to_flows_reader(
+    default_org, secret, orphan_trigger_auth
 ):
     """The disclosure this design exists to prevent."""
     from tables.services.secrets import secret_usage_service
@@ -422,12 +342,12 @@ def test_summary_does_not_name_an_orphaned_ngrok_to_flows_reader(
         for category in result["categories"]
         for item in category["items"]
     ]
-    assert "orphan-cfg" not in names
+    assert "orphan" not in names
     assert result["hidden_total"] == 1
 
 
 def test_summary_readable_total_matches_counts(
-    default_org, secret, llm_config, referenced_ngrok
+    default_org, secret, llm_config, referenced_trigger_auth
 ):
     """The listed-item count and the readable key count must not drift apart."""
     from tables.services.secrets import secret_usage_service

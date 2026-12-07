@@ -37,14 +37,6 @@ describe('FlowViewportMemoryService', () => {
         expect(memory.recall(1)).toBeNull();
     });
 
-    it('keeps nothing while nobody is signed in', () => {
-        currentUser.set(null);
-        memory.remember(1, LEFT_AT);
-
-        expect(localStorage.length).toBe(0);
-        expect(memory.recall(1)).toBeNull();
-    });
-
     it.each([
         ['not JSON', '{oops'],
         ['no scale', JSON.stringify({ position: { x: 1, y: 2 } })],

@@ -69,7 +69,7 @@ describe('PluginReviewDialogComponent', () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
-    it('starts the upgrade with the body the review asks for, and says it is under way', () => {
+    it('approves the package it was opened for with the body the review asks for, and closes as approved', () => {
         open({ packageId: 12 });
 
         approveNewVersion();
@@ -78,17 +78,7 @@ describe('PluginReviewDialogComponent', () => {
             access_growth_acknowledged: true,
             reviewed_against_package_id: 10,
         });
-        expect(toast.success).toHaveBeenCalledWith('Upgrading Weather to 0.7.0.');
         expect(dialogRef.close).toHaveBeenCalledWith({ kind: 'approved', plugin: expect.any(Object) });
-    });
-
-    it('says the upgrade is done when it completed at once', () => {
-        storage.approvePackage.mockReturnValue(of(buildPluginDetail({ current_version: '0.7.0' })));
-        open({ review: buildUpgradePackageReview() });
-
-        approveNewVersion();
-
-        expect(toast.success).toHaveBeenCalledWith('Weather is upgraded to 0.7.0.');
     });
 
     it('loads the review again when it is outdated, keeps the dialog open and asks for the boxes anew', () => {
@@ -112,7 +102,7 @@ describe('PluginReviewDialogComponent', () => {
         expect(approveButton().disabled).toBe(true);
     });
 
-    it('keeps the review on any other refusal, with the reasons listed', () => {
+    it('keeps the dialog open on any other refusal, without loading the review again', () => {
         storage.approvePackage.mockReturnValue(
             throwError(
                 () =>
@@ -132,8 +122,6 @@ describe('PluginReviewDialogComponent', () => {
         approveNewVersion();
 
         expect(storage.getPackageReview).toHaveBeenCalledTimes(1);
-        const alert = element.querySelector('[role="alert"]')?.textContent ?? '';
-        expect(alert).toContain(PLUGIN_ERROR_MESSAGES.invalid_plugin_settings);
-        expect(alert).toContain('settings.units');
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });

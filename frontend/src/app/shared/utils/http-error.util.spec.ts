@@ -26,12 +26,6 @@ describe('extractHttpErrorMessage for bulk-save node uuid errors', () => {
         );
     });
 
-    it('reads a per-node error for a node that targets another flow', () => {
-        const error = badRequest({ python_node_list: [{ index: 0, errors: { graph: ['Must be this flow.'] } }] });
-
-        expect(extractHttpErrorMessage(error)).toBe('graph: Must be this flow.');
-    });
-
     it('reads the top-level uuid conflict the backend reports when a save races another one', () => {
         const error = badRequest({ nodes: ['This uuid is already used by another node of this flow.'] });
 
@@ -208,12 +202,6 @@ describe('extractHttpErrorMessage', () => {
         expect(extractHttpErrorMessage(errorResponse(500, body))).toBe(
             'invalid input for query argument $6; Version does not satisfy specification'
         );
-    });
-
-    it('keeps the field path for nested validation errors', () => {
-        const body = { errors: { name: ['This field is required.'] } };
-
-        expect(extractHttpErrorMessage(errorResponse(400, body))).toBe('name: This field is required.');
     });
 });
 

@@ -92,7 +92,7 @@ def _model_config(provider: str, llm_config: LLMConfigData) -> dict:
     context = AgentContext(
         agent=agent, attachments=[], correlation_id="c", is_cancelled=never_cancelled
     )
-    return _build_model_config(context, agent_cryptographer())
+    return _build_model_config(context, agent_cryptographer(), lambda value: None)
 
 
 @pytest.mark.parametrize(

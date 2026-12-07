@@ -25,8 +25,10 @@ import { Subject, takeUntil } from 'rxjs';
 import { FlowSessionsListComponent } from '../../../../features/flows/components/flow-sessions-dialog/flow-sessions-list.component';
 import {
     getSessionRunType,
+    getStartedByFlowLink,
     getTriggerDisplay,
     SESSION_RUN_TYPE_LABELS,
+    StartedByFlowLink,
     TriggerDisplay,
 } from '../../../../features/flows/components/flow-sessions-dialog/trigger-display.constants';
 import { GraphDto } from '../../../../features/flows/models/graph.model';
@@ -92,6 +94,10 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
         const trigger = this.currentSession?.trigger;
         if (!trigger) return { label: 'Unknown', icon: null, color: null };
         return getTriggerDisplay(trigger.trigger_type);
+    }
+
+    get startedByLink(): StartedByFlowLink | null {
+        return getStartedByFlowLink(this.currentSession?.trigger);
     }
 
     /** Empty until the current session is loaded, so the row does not flash "Live" for a test run. */
