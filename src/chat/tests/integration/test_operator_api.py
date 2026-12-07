@@ -1614,10 +1614,15 @@ async def test_the_desks_names_follow_the_same_rules_as_an_alias(client, people,
     assert joined.status_code == 200 and joined.json()[field] == "\U0001f469\u200d\U0001f4bb Team"
 
 
-async def test_a_desk_name_that_cannot_be_the_bots_name_needs_one_given(client, people):
-    refused = await client.post(f"{BASE}/bindings", json={**NEW_BINDING, "name": "Sales\u202e"}, headers=h("admin"))
-    assert (refused.status_code, first_error(refused)["code"]) == (400, "validation_error") and "bot_display_name" in first_error(refused)["detail"]
-    created = await client.post(f"{BASE}/bindings", json={**NEW_BINDING, "name": "Sales\u202e", "bot_display_name": "Sales"}, headers=h("admin"))
+async def test_a_desk_name_that_cannot_be_the_bots_name_is_refused_on_the_bot_name_field_until_one_is_given(client, people):
+    # Without a bot name the bot takes the desk name; a zero width space can't be shown to visitors.
+    refused = await client.post(f"{BASE}/bindings", json={**NEW_BINDING, "name": "Sales\u200b"}, headers=h("admin"))
+    assert refused.status_code == 400
+    [item] = error_items(refused)
+    assert (item["code"], item["attr"], item["context"]) == ("validation_error", "bot_display_name", None)
+    assert "U+200B" in item["detail"]
+    assert (await client.get(f"{BASE}/bindings", headers=h("admin"))).json() == []
+    created = await client.post(f"{BASE}/bindings", json={**NEW_BINDING, "name": "Sales\u200b", "bot_display_name": "Sales"}, headers=h("admin"))
     assert created.status_code == 201 and created.json()["bot_display_name"] == "Sales"
 
 

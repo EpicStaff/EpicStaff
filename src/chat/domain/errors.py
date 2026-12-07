@@ -10,6 +10,7 @@ __all__ = [
     "ClaimedByOtherError",
     "ContractFailedError",
     "ConversationClosedError",
+    "DeskNameUnusableAsBotNameError",
     "DurationAboveCapError",
     "FlowForbiddenError",
     "FlowNotFoundError",
@@ -227,6 +228,19 @@ class BudgetAboveCapError(ChatError):
 
     def __init__(self, field: str, cap: int):
         super().__init__(f"`{field}` cannot exceed {cap} on this deployment.", field=field, max=cap)
+
+
+class DeskNameUnusableAsBotNameError(ChatError):
+    """The bot takes the desk name when no bot name is given, and this desk name can't be shown to visitors."""
+
+    # `validation_error` on `bot_display_name`, so the desk dialog shows it under the bot name.
+    code, status_code = "validation_error", 400
+
+    def __init__(self, reason: str):
+        super().__init__(
+            f"The desk name becomes the bot's name, which visitors see: {reason} Enter a bot name.",
+            field="bot_display_name",
+        )
 
 
 class NullFieldsError(ChatError):

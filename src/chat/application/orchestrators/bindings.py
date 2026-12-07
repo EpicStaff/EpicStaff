@@ -11,6 +11,7 @@ from domain.errors import (
     AliasReservedError,
     BotNameTakenError,
     ContractFailedError,
+    DeskNameUnusableAsBotNameError,
     FlowNotFoundError,
     NotFoundError,
     NullFieldsError,
@@ -24,7 +25,6 @@ from domain.public_name import (
     public_name_key,
     same_public_name,
 )
-from litestar.exceptions import ClientException
 from loguru import logger
 from src.shared.models import UserAction
 
@@ -94,17 +94,16 @@ def bot_name_from(desk_name: str) -> str | None:
     """The bot's name when none is given: the desk name, cut to a public name's length.
 
     Raises:
-        ClientException: The desk name has a character a name shown to visitors cannot have.
+        DeskNameUnusableAsBotNameError: The desk name has a character a name shown to visitors
+            cannot have.
     """
     try:
         return normalize_public_name(
             unicodedata.normalize("NFC", desk_name)[:PUBLIC_NAME_MAX_LENGTH]
         )
     except ValueError as error:
-        raise ClientException(
-            f"The desk name becomes the bot's name, which visitors see: {error} "
-            "Set bot_display_name."
-        ) from error
+        # The reason is one of public_name's own fixed sentences, never input or library text.
+        raise DeskNameUnusableAsBotNameError(str(error)) from error
 
 
 def new_public_key() -> str:
@@ -232,6 +231,8 @@ class BindingOrchestrator:
             DurationAboveCapError: An inactivity duration is above the configured cap.
             UnknownFlowError: The graph is not in this org (or does not exist).
             FlowForbiddenError: The caller lacks flows:read.
+            DeskNameUnusableAsBotNameError: No bot name is given and the desk name can't be shown
+                to visitors.
         """
         values = self._limits.with_defaults(values)
         self._limits.check(values)
