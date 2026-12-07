@@ -329,13 +329,26 @@ async def test_an_org_the_caller_is_not_in_is_refused(
     await _no_job_left(backend, temp_files)
 
 
-async def test_an_anonymous_upload_is_refused(acme, backend, enqueued, temp_files):
+# nginx routes a doubled slash to the import-job location and forwards it as sent: the upload
+# app must answer it, not Django's handler (which would spool the body and answer 404).
+@pytest.mark.parametrize(
+    "path",
+    [
+        FLOWS,
+        "/api//graphs/import-jobs/",
+        "/api//source-collections/import-jobs/",
+        "/api//agent-definitions/import-jobs/",
+    ],
+)
+async def test_an_anonymous_upload_is_refused_by_the_upload_app(
+    acme, backend, enqueued, temp_files, path
+):
     from django_app.asgi import application
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application), base_url="http://test"
     ) as client:
-        response = await client.post(FLOWS, content=b"PK\x03\x04")
+        response = await client.post(path, content=b"PK\x03\x04")
 
     assert response.status_code == 401, response.text
     await _no_job_left(backend, temp_files)

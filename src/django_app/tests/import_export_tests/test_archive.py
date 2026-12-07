@@ -45,6 +45,12 @@ def _member_with_mode(name: str, file_mode: int) -> zipfile.ZipInfo:
     return info
 
 
+def _member_compressed_with(name: str, method: int) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name)
+    info.compress_type = method
+    return info
+
+
 # --- detect_file_kind -------------------------------------------------------------------
 
 
@@ -107,6 +113,9 @@ ENVELOPE = {ENVELOPE_MEMBER: "{}"}
         pytest.param({**ENVELOPE, "knowledge\\..\\..\\outside": "x"}, [], id="backslash escape"),
         pytest.param({**ENVELOPE, "knowledge/./documents/1": "x"}, [], id="dot segment"),
         pytest.param(ENVELOPE, [_member_with_mode("link", 0o120777)], id="symlink"),
+        # zipfile inflates bzip2 and LZMA with no output limit: a tiny member can fill memory.
+        pytest.param(ENVELOPE, [_member_compressed_with("a", zipfile.ZIP_BZIP2)], id="bzip2"),
+        pytest.param(ENVELOPE, [_member_compressed_with("a", zipfile.ZIP_LZMA)], id="lzma"),
         pytest.param({"knowledge/documents/1": "x"}, [], id="no export.json"),
         pytest.param(
             {**ENVELOPE, **{f"knowledge/documents/{i}": "x" for i in range(MAX_ENTRIES)}},

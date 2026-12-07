@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="user-dialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="submitDisabled()"
 >
@@ -15,6 +16,7 @@
             </app-button>
             <app-button
                 type="primary"
+                data-test="user-dialog-save-button"
                 [disabled]="saveBlocked()"
                 [ariaDisabled]="isSubmitting()"
                 (click)="onSubmit()"

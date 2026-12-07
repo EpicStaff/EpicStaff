@@ -50,6 +50,7 @@
                 <!-- The dialog opens with the focus here, its first field. -->
                 <app-custom-input
                     [autofocus]="true"
+                    data-test="user-dialog-email-input"
                     [id]="'user-details-email'"
                     (blur)="trimEmail()"
                     placeholder="Enter user email..."
@@ -74,6 +75,7 @@
                 </label>
 
                 <app-custom-input
+                    data-test="user-dialog-password-input"
                     [id]="'user-details-password'"
                     type="password"
                     [placeholder]="editMode() ? 'Leave blank to keep current...' : 'Enter user password...'"

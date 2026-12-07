@@ -58,6 +58,13 @@ def _deflate64_zip() -> bytes:
     return bytes(raw)
 
 
+def _zip_compressed_with(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        archive.writestr("a.txt", b"data")
+    return buffer.getvalue()
+
+
 # --- plain files ---
 
 
@@ -309,10 +316,22 @@ async def test_upload_archive_rejects_a_bad_path_before_reading_the_body(org, fa
         ("broken.zip", _damaged_member_zip()),
         ("x.tar.gz", _long_name_bomb_tgz()),
         ("d64.zip", _deflate64_zip()),
+        # zipfile inflates bzip2 and LZMA with no output limit, so one read can hold gigabytes
+        ("bz.zip", _zip_compressed_with(zipfile.ZIP_BZIP2)),
+        ("xz.zip", _zip_compressed_with(zipfile.ZIP_LZMA)),
         ("slip.zip", zip_bytes({"fine.txt": b"ok", "../evil.txt": b"evil"})),
         ("abs.zip", zip_bytes({"fine.txt": b"ok", "/etc/passwd": b"evil"})),
     ],
-    ids=["encrypted", "damaged", "tar-header-bomb", "deflate64", "zip-slip", "absolute"],
+    ids=[
+        "encrypted",
+        "damaged",
+        "tar-header-bomb",
+        "deflate64",
+        "bzip2",
+        "lzma",
+        "zip-slip",
+        "absolute",
+    ],
 )
 async def test_a_hostile_or_damaged_archive_answers_400_and_writes_nothing(
     org, fake_backend, filename, body

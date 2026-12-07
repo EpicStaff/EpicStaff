@@ -107,15 +107,7 @@ def _tar_with_member_type(member_type: bytes) -> bytes:
     return _tar_of([(tarfile.TarInfo("ok.txt"), b"x"), (_typed("odd", member_type), None)])
 
 
-@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
-def test_inspect_accepts_a_zip_in_a_less_common_supported_method(method):
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
-        archive.writestr("a.txt", "data" * 100)
-    assert _inspect(buffer.getvalue(), "ok.zip") == []
-
-
-# Encrypted, damaged, deflate64, zip-slip in a ZIP and tar header bombs are pinned at
+# Encrypted, damaged, deflate64, bzip2, LZMA, zip-slip in a ZIP and tar header bombs are pinned at
 # the upload service (test_upload_stream_service); links and entry caps at the
 # validator (test_archive_listing_is_bounded).
 @pytest.mark.parametrize(

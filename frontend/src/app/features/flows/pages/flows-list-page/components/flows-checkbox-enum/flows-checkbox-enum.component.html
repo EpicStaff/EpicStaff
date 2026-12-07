@@ -21,7 +21,10 @@
     [class.checkbox-enum__list--scrollable]="searchable()"
 >
     @for (option of filteredOptions(); track option.value) {
-        <label class="checkbox-enum__option">
+        <label
+            class="checkbox-enum__option"
+            data-test="flows-filter-option"
+        >
             <app-checkbox
                 [checked]="isSelected(option.value)"
                 [ariaLabel]="option.label"

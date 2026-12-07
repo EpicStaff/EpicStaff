@@ -47,21 +47,22 @@ def test_providers_list_shape_and_recommended_first(viewer_client):
     providers = viewer_client.get(PROVIDERS, {"kind": "llm"}).json()
 
     openai = next(provider for provider in providers if provider["name"] == "openai")
+    # The secret's label and help text are form wording: only their presence is pinned.
+    label, help_text = openai.pop("main_secret_label"), openai.pop("main_secret_help_text")
+    assert label and help_text
     assert openai == {"name": "openai", "label": "OpenAI", "recommended": True, "custom_models": True}
     recommended = [provider["recommended"] for provider in providers]
     assert recommended == sorted(recommended, reverse=True)
 
 
-def test_embedding_lists_exactly_the_runtime_providers(viewer_client):
+def test_embedding_lists_only_providers_that_run_embeddings(viewer_client):
     providers = viewer_client.get(PROVIDERS, {"kind": "embedding"}).json()
 
-    assert {provider["name"] for provider in providers} == {
-        "openai",
-        "gemini",
-        "cohere",
-        "mistral",
-        "together_ai",
-    }
+    names = {provider["name"] for provider in providers}
+    # openai runs both kinds, voyage only embeddings.
+    assert {"openai", "voyage"} <= names
+    # LLM-only providers; novita even has embedding models in the catalog.
+    assert not names & {"anthropic", "groq", "novita"}
 
 
 def test_models_are_searchable(viewer_client):
@@ -99,7 +100,7 @@ def test_schemas_for_an_unknown_model_return_the_common_list(viewer_client):
 
 
 def test_provider_rows_filter_by_kind_through_the_catalog(viewer_client):
-    for name in ("openai", "google_ai", "voyage", "anthropic", "elevenlabs"):
+    for name in ("openai", "google_ai", "voyage", "anthropic", "novita", "elevenlabs"):
         Provider.objects.create(name=name)
 
     def names(model_type):
@@ -108,9 +109,9 @@ def test_provider_rows_filter_by_kind_through_the_catalog(viewer_client):
         return {row["name"] for row in body.get("results", body)}
 
     # A row stored under an alias (google_ai for gemini) is one of the catalog's providers;
-    # voyage has embedding models but does not run embedding.
-    assert names("embedding") == {"openai", "google_ai"}
-    assert names("llm") == {"openai", "google_ai", "anthropic"}
+    # voyage runs only embeddings, and novita has embedding models but runs only LLMs.
+    assert names("embedding") == {"openai", "google_ai", "voyage"}
+    assert names("llm") == {"openai", "google_ai", "anthropic", "novita"}
 
 
 def _custom_model(model_class, org, provider_name, name, **fields):

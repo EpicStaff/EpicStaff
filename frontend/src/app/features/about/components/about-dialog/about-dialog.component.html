@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="about-dialog"
     (appEnterSubmit)="copy()"
 >
     <div class="dialog__header">
@@ -11,6 +12,7 @@
         </h2>
         <app-icon-button
             class="dialog__close"
+            data-test="about-dialog-close-button"
             icon="x"
             size="2rem"
             ariaLabel="Close"
@@ -21,7 +23,11 @@
 
     <div class="dialog__body">
         <div class="build">
-            <span class="build__label text-h4">{{ shortLabel() }}</span>
+            <span
+                class="build__label text-h4"
+                data-test="about-dialog-build-label"
+                >{{ shortLabel() }}</span
+            >
             @if (kind(); as kind) {
                 <span
                     class="build__kind badge text-body-small"
@@ -33,7 +39,12 @@
 
         <dl class="details">
             <dt class="details__label text-body-medium">Branch</dt>
-            <dd class="details__value text-body">{{ branch() }}</dd>
+            <dd
+                class="details__value text-body"
+                data-test="about-dialog-branch"
+            >
+                {{ branch() }}
+            </dd>
 
             <dt class="details__label text-body-medium">Frontend commit</dt>
             <dd class="details__value text-body">
@@ -46,6 +57,7 @@
             <dt class="details__label text-body-medium">Backend commit</dt>
             <dd
                 class="details__value text-body"
+                data-test="about-dialog-backend-commit"
                 [class.details__value--warning]="isMismatch()"
             >
                 <ng-container
@@ -55,7 +67,12 @@
             </dd>
 
             <dt class="details__label text-body-medium">Import/export format</dt>
-            <dd class="details__value text-body">{{ importVersion() }}</dd>
+            <dd
+                class="details__value text-body"
+                data-test="about-dialog-import-version"
+            >
+                {{ importVersion() }}
+            </dd>
         </dl>
 
         @if (isMismatch()) {
@@ -80,10 +97,14 @@
             </h3>
             <ul class="features__list">
                 @for (feature of features(); track feature.label) {
-                    <li class="feature">
+                    <li
+                        class="feature"
+                        data-test="about-dialog-feature"
+                    >
                         <span class="feature__label text-body">{{ feature.label }}</span>
                         <span
                             class="feature__state badge text-body-small"
+                            data-test="about-dialog-feature-state"
                             [class.badge--on]="feature.enabled"
                             [class.badge--off]="!feature.enabled"
                             >{{ feature.enabled ? 'On' : 'Off' }}</span

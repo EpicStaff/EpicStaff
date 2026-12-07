@@ -59,6 +59,40 @@ async def _post(client, query, *, token=None, org_id=None, body=b"x", headers=No
     )
 
 
+async def _call_application(path: str):
+    """POST `path` through the whole ASGI application, spelled exactly as given: httpx
+    would resolve a `/./` segment before sending, and a proxy forwards it untouched."""
+    from django_app.asgi import application
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"filename=a.txt",
+        "headers": [(b"host", b"test")],
+        "client": ("127.0.0.1", 50000),
+        "server": ("test", 80),
+    }
+    sent = []
+
+    async def _send(message):
+        sent.append(message)
+
+    await application(
+        scope,
+        _receive_from({"type": "http.request", "body": b"x", "more_body": False}),
+        _send,
+    )
+    start = next(message for message in sent if message["type"] == "http.response.start")
+    response_headers = {name.decode().lower(): value.decode() for name, value in start["headers"]}
+    return start["status"], response_headers, _status_and_body(sent)[1]
+
+
 @pytest.fixture
 def storage(monkeypatch, fake_backend):
     """The in-memory store every upload in the test goes to."""
@@ -298,16 +332,28 @@ async def test_a_caller_without_files_read_gets_the_sizes_but_no_names(
 # --- auth, RBAC and org scoping ---------------------------------------------------
 
 
-async def test_an_anonymous_upload_is_a_401_in_the_error_envelope():
+# Every spelling nginx routes to the upload location must reach the upload app: one that
+# missed it would reach Django's handler, which spools the body to disk before answering 404.
+@pytest.mark.parametrize(
+    "path",
+    [
+        UPLOAD_STREAM_PATH,
+        "/api/storage//upload/stream",
+        "/api/storage/upload/./stream",
+        "//api/storage/upload/stream",
+        "/api/storage/x/../upload/stream",
+    ],
+    ids=["canonical", "doubled-slash", "dot-segment", "leading-doubled-slash", "parent-segment"],
+)
+async def test_an_anonymous_upload_is_a_401_in_the_error_envelope(path):
+    status_code, headers, body = await _call_application(path)
+
     # every DRF view renders {status_code, code, message}; this one must match or
     # the frontend needs a second error parser just for it
-    async with _client() as client:
-        response = await _post(client, "filename=a.txt")
-
-    assert response.status_code == 401
-    assert set(response.json()) == {"status_code", "code", "message"}
-    assert response.json()["status_code"] == 401
-    assert response.headers["www-authenticate"] == "Bearer"
+    assert status_code == 401
+    assert set(body) == {"status_code", "code", "message"}
+    assert body["status_code"] == 401
+    assert headers["www-authenticate"] == "Bearer"
 
 
 async def test_a_viewer_without_files_create_is_denied(viewer_org_user):
