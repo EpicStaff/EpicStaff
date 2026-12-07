@@ -94,6 +94,8 @@ TAG_MAP = [
     ("api/storage", "Storage"),
     ("api/recycle-bin", "Recycle Bin"),
     ("api/audit", "Audit"),
+    # Internal endpoint the chat service writes user actions to
+    ("api/internal/user-actions", "Audit"),
     ("api/quickstart", "Quickstart"),
     ("api/key-value-tables", "Key Value Tables"),
     ("api/key-value-table-entries", "Key Value Tables"),
