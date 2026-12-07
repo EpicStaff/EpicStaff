@@ -5,6 +5,7 @@ import type { TourDefinition } from '../../core/guided-tour';
 import { TOUR_PROGRESS_STORE } from '../../core/guided-tour';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
+import { CreateFlowTourActions } from './create-flow-tour-actions.service';
 import { CREATE_FLOW_TOUR_ANCHORS } from './create-flow-tour-anchors';
 
 export const CREATE_FLOW_TOUR_KEY = 'create-flow';
@@ -27,6 +28,7 @@ const TARGET_WAIT_MS = 1500;
 export function createCreateFlowTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
     const tourProgressStore = inject(TOUR_PROGRESS_STORE);
+    const tourActions = inject(CreateFlowTourActions);
 
     return {
         key: CREATE_FLOW_TOUR_KEY,
@@ -77,16 +79,32 @@ export function createCreateFlowTour(): TourDefinition {
                 content: {
                     title: 'Create a flow',
                     body: [
-                        'Click Create flow. A dialog asks for a name; once you submit it, your new flow opens in the editor automatically.',
+                        'Click Create flow to open the dialog. You give the flow a name there; once you submit it, the new flow opens in the editor.',
                     ],
                 },
-                // The click opens the Create flow dialog, which the user may still cancel. Advancing on the click
-                // would show the editor-welcome step while the user is still on the list. Instead, wait for a
-                // target that only exists in the editor — the Run button in the flow header.
-                advance: { kind: 'anchor-appears', anchor: CREATE_FLOW_TOUR_ANCHORS.runButton },
-                buttons: { next: false },
+                // Advance once the dialog is open — the tour-side Next proxies to the Create flow button's click.
+                advance: { kind: 'anchor-appears', anchor: CREATE_FLOW_TOUR_ANCHORS.createFlowDialog },
+                buttons: { next: { label: 'Next', clicksTarget: true } },
                 // routeScope would end the tour on any sibling tab (/flows/my vs /flows/templates) because the
                 // engine matches the path exactly. The Create flow button is the same across tabs, so leave it open.
+                showProgress: true,
+            },
+            {
+                id: 'create-flow-dialog',
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.createFlowDialog,
+                    side: 'right',
+                    waitMs: TARGET_WAIT_MS,
+                },
+                content: {
+                    title: 'Name your flow',
+                    body: [
+                        'Give the flow a name, then press Create. Labels and the description are optional — you can edit them later.',
+                    ],
+                },
+                advance: { kind: 'anchor-appears', anchor: CREATE_FLOW_TOUR_ANCHORS.runButton },
+                back: { toStep: 'create-flow', onPress: () => tourActions.closeCreateFlowDialog() },
+                buttons: { next: false },
                 showProgress: true,
             },
             {
@@ -104,7 +122,12 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'domain',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.domainButton, side: 'bottom', waitMs: TARGET_WAIT_MS },
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.domainButton,
+                    side: 'bottom',
+                    waitMs: TARGET_WAIT_MS,
+                    interactive: false,
+                },
                 content: {
                     title: 'Set up your inputs',
                     body: ['Domain opens a dialog where you define the variables your flow reads and writes.'],
@@ -113,7 +136,7 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'flow-settings',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.flowSettingsButton, side: 'bottom' },
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.flowSettingsButton, side: 'bottom', interactive: false },
                 content: {
                     title: 'Flow settings',
                     body: [
@@ -124,7 +147,7 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'save',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.saveButton, side: 'bottom' },
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.saveButton, side: 'bottom', interactive: false },
                 content: {
                     title: 'Save and version your flow',
                     body: [
@@ -136,7 +159,7 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'save-status',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.saveStatus, side: 'bottom' },
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.saveStatus, side: 'bottom', interactive: false },
                 content: {
                     title: 'Save status',
                     body: [
@@ -147,7 +170,12 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'run',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.runButton, side: 'bottom', waitMs: TARGET_WAIT_MS },
+                target: {
+                    anchor: CREATE_FLOW_TOUR_ANCHORS.runButton,
+                    side: 'bottom',
+                    waitMs: TARGET_WAIT_MS,
+                    interactive: false,
+                },
                 content: {
                     title: 'Run your flow',
                     body: [
@@ -158,7 +186,7 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'sessions',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.sessionsButton, side: 'bottom' },
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.sessionsButton, side: 'bottom', interactive: false },
                 content: {
                     title: 'Sessions',
                     body: [
@@ -169,7 +197,7 @@ export function createCreateFlowTour(): TourDefinition {
             },
             {
                 id: 'back-to-list',
-                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.backToList, side: 'bottom' },
+                target: { anchor: CREATE_FLOW_TOUR_ANCHORS.backToList, side: 'bottom', interactive: false },
                 content: { title: 'Back to your flows', body: ['Use this arrow to return to the flows list.'] },
                 showProgress: true,
             },

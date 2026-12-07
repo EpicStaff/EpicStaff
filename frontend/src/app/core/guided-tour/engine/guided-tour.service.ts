@@ -97,6 +97,15 @@ export class GuidedTourService {
         this.session()?.run()?.requestBack();
     }
 
+    /**
+     * Advances the active tour as if its current step's advance had fired. No-op when no tour is running or the step is
+     * not yet shown. Used by facades that drive the tour from app-level signals (e.g. a dialog submitting before its
+     * follow-up anchor rendered).
+     */
+    next(): void {
+        this.session()?.run()?.requestNext();
+    }
+
     /** Ends the active tour without saving it as completed, e.g. when the app shell goes away on sign-out. */
     stop(): void {
         const session = this.session();

@@ -6,6 +6,7 @@
 export const CREATE_FLOW_TOUR_ANCHORS = {
     sidenavFlows: 'flow-tour-sidenav-flows',
     createFlow: 'flow-tour-create',
+    createFlowDialog: 'flow-tour-create-flow-dialog',
     domainButton: 'flow-tour-domain',
     flowSettingsButton: 'flow-tour-settings',
     saveButton: 'flow-tour-save',

@@ -13,6 +13,8 @@ import { EnterSubmitDirective, ServerErrorsDirective, ServerErrorsRef } from '@s
 import { of, Subscription } from 'rxjs';
 import { finalize, map, switchMap } from 'rxjs/operators';
 
+import { CreateFlowTourActions } from '../../../create-flow-tour/create-flow-tour-actions.service';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../create-flow-tour/create-flow-tour-anchors';
 import { CreateGraphDtoRequest, GraphDto } from '../../models/graph.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 
@@ -46,17 +48,21 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
     public selectedIcon: string | null = null;
     public isSubmitting = false;
     public readonly nameErrorsRef = new ServerErrorsRef();
+    protected readonly CREATE_FLOW_TOUR_ANCHORS = CREATE_FLOW_TOUR_ANCHORS;
 
     private flowsStorageService = inject(FlowsStorageService);
+    private tourActions = inject(CreateFlowTourActions);
 
     @ViewChild(LabelDropdownComponent)
     private labelDropdown?: LabelDropdownComponent;
     private keydownSubscription?: Subscription;
+    private unregisterTourDialog?: () => void;
 
     constructor(
         public dialogRef: DialogRef<GraphDto | undefined>,
         @Inject(DIALOG_DATA) public data: FlowDialogData
     ) {
+        this.unregisterTourDialog = this.tourActions.registerCreateFlowDialog(() => this.dialogRef.close());
         this.flowForm = new FormGroup({
             name: new FormControl('', [Validators.required]),
             description: new FormControl(''),
@@ -99,6 +105,7 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.keydownSubscription?.unsubscribe();
+        this.unregisterTourDialog?.();
     }
 
     onSubmit(): void {
@@ -176,6 +183,7 @@ export class CreateFlowDialogComponent implements OnInit, OnDestroy {
             )
             .subscribe({
                 next: (newFlow: GraphDto) => {
+                    this.tourActions.notifyCreateFlowSubmitting();
                     this.dialogRef.close(newFlow);
                 },
                 error: (err: HttpErrorResponse) => this.setNameError(err, trimmedName, 'create'),

@@ -108,6 +108,18 @@ export class TourRun {
         }
     }
 
+    /**
+     * Advances the step as if its own advance had fired. Used by code outside the engine (e.g. a facade reacting to a
+     * dialog submission the step is spotlighting) when the natural advance would arrive too late or not at all. No-op
+     * while the current step is still waiting for its target or a dialog to close, so the move is always from the step
+     * the user sees.
+     */
+    requestNext(): void {
+        if (this.isStepShown) {
+            this.moveOn();
+        }
+    }
+
     private get currentStep(): TourStep {
         return this.tour.steps[this.stepIndex];
     }
