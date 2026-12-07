@@ -12,6 +12,7 @@ from rbac.access.entity_permissions.errors import (
     _denial_body,
     _DenialWording,
     _denied_entities,
+    _within_named_limit,
 )
 from rbac.access.entity_permissions.kinds import _NARROWED_ROW_COUNT, EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS, _has_auto_grant
@@ -320,7 +321,8 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
     """Return the refusal, naming the items the actor can view and counting the others.
 
     Every refusal of the ceiling has this one shape: a refusal that is about no single
-    item carries the same two keys, empty.
+    item carries the same keys, empty. Like every refusal about items, it names at most
+    `NAMED_DENIED_LIMIT` of them and counts the rest in `more_denied_count`.
     """
     denied = [
         entry
@@ -328,13 +330,14 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
         if excess.viewable
         for entry in _denied_entities(excess.kind, excess.entity_id, excess.name, excess.actions)
     ]
-    hidden_count = sum(excess.count for excess in excesses if not excess.viewable)
+    named, more_count, hidden_left_out = _within_named_limit(denied)
+    hidden_count = hidden_left_out + sum(excess.count for excess in excesses if not excess.viewable)
     sentences = [
         PermissionEscalationError.default_detail,
-        _DenialWording(denied, hidden_count).text(),
+        _DenialWording(named, hidden_count, more_count).text(),
     ]
     error = PermissionEscalationError(detail=" ".join(filter(None, sentences)))
-    error.extra_response_data = _denial_body(denied, hidden_count)
+    error.extra_response_data = _denial_body(named, hidden_count, more_count)
     return error
 
 

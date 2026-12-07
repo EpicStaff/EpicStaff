@@ -29,7 +29,7 @@ Decisions behind item rules on flows, agents, tools, knowledge sources, secrets,
 | A save references a hidden item | `400`, "not found" on that field | 0004, 0006 |
 | A save references a viewable item without the reference action (View; Use for a secret; Run for a subflow) | `403 entity_permission_denied` naming it | 0006 |
 | A copy, create-from-version or version restore would reference an item the actor cannot reference | `403 entity_permission_denied`, "Can't copy: …" | 0006 |
-| A role save or an assignment gives more than the caller holds | `403 permission_escalation_denied` (with `denied_entities`, `hidden_denied_count`) | 0007 |
+| A role save or an assignment gives more than the caller holds | `403 permission_escalation_denied` (with `denied_entities` (at most 20), `hidden_denied_count`, `more_denied_count`) | 0007 |
 | A role save breaks validation: an action without View, an action a rule cannot hold, a hidden or missing item in `entity_permission_changes` ("Not found."), more than 5000 changes, the new-items key on a type without it | `400`, one field error per entry | 0001, 0002 |
 | A machine file access row the saver does not hold | `403 entity_permission_denied` | 0008 |
 | A machine file access list too long for one storage credential | `400 temporary_policy_too_large`, "Too many single files — grant their folder instead" (at save; at run start for a combination of lists) | 0008 |

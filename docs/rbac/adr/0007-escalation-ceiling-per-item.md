@@ -50,7 +50,7 @@ Duplicating a role (`POST /api/admin/roles/{id}/duplicate/`): runs in the backen
 - The ceiling judges the copy as a whole (a new role gains everything). A name clash answers `400 role_name_conflict`.
 - The audit records "Copied from role "<name>"" and "Copied N own rules (M hidden from the saver)".
 
-The comparison runs only at the rule points of both sides plus the defaults: one query per type. Superadmin bypasses. A refusal is `403 permission_escalation_denied` and always carries `denied_entities` and `hidden_denied_count` (empty when it is about no single item).
+The comparison runs only at the rule points of both sides plus the defaults: one query per type. Superadmin bypasses. A refusal is `403 permission_escalation_denied` and always carries `denied_entities`, `hidden_denied_count` and `more_denied_count` (empty when it is about no single item). Like every refusal it names at most 20 items the caller can view and counts the rest in `more_denied_count` (ADR-0005).
 
 In the role editor, a cell the saver cannot turn on is greyed (only while it is unticked: removing is always allowed). A per-item row's `editable_actions` is the caller's own actions on the item, within what a rule there may hold.
 

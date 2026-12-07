@@ -255,6 +255,30 @@ def test_cannot_widen_default_when_one_reached_flow_is_beyond_the_saver(
 
 
 @pytest.mark.django_db
+def test_widening_default_over_twenty_five_flows_beyond_the_saver_names_twenty(editor, acme):
+    flows = [Graph.objects.create(name=f"Flow {number:02}", org=acme) for number in range(25)]
+    saver = custom_role(
+        acme,
+        "Role manager",
+        {"flows": READ | UPDATE},
+        rules=[(FLOW, flow, READ) for flow in flows],
+    )
+    support = custom_role(acme, "Support", {"flows": READ})
+
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(
+            role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
+        )
+
+    body = raised.value.extra_response_data
+    assert len(body["denied_entities"]) == 20
+    assert {entity["action"] for entity in body["denied_entities"]} == {"update"}
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (5, 0)
+    assert str(raised.value.detail).endswith("… and 5 more.")
+    assert default_actions_of(support) == {"flows": READ}
+
+
+@pytest.mark.django_db
 def test_widening_default_is_refused_for_a_reached_flow_the_saver_cannot_see(
     editor, acme, refund_bot, payroll
 ):

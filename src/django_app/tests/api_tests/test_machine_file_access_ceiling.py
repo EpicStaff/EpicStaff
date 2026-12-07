@@ -250,6 +250,38 @@ def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
 
 
 @pytest.mark.django_db
+def test_a_folder_refused_itself_and_for_its_contents_is_counted_once(
+    django_user_model, acme, flow
+):
+    # The saver may edit and create files by default. Inside "docs/" 20 files are view-only
+    # to them; "zz/" is view-only and holds a file hidden from them. So "zz" is refused
+    # edit itself and view for what it holds, past the 20 files that are named.
+    role = _role(acme, "Docs editor", READ | CREATE | UPDATE)
+    docs, *inside_docs = store(acme, "docs/", *[f"docs/a{number:02}.csv" for number in range(20)])
+    for storage_file in inside_docs:
+        give_rule(role, storage_file, READ)
+    archive, sealed = store(acme, "zz/", "zz/sealed.csv")
+    give_rule(role, archive, READ)
+    give_rule(role, sealed, 0)
+    client = client_of(_member(django_user_model, acme, role, "docs@example.com"), acme)
+
+    response = _create_python_node(
+        client,
+        flow,
+        _row(docs, can_edit=ALLOW),
+        _row(archive, can_view=ALLOW, can_edit=ALLOW),
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert {entity["id"] for entity in body["denied_entities"]} == {
+        storage_file.pk for storage_file in inside_docs
+    }
+    # "docs" and "zz" are the two more items; the hidden "sealed.csv" is counted apart.
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (2, 1)
+
+
+@pytest.mark.django_db
 def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_one(
     editor_client, editor_role, acme, flow
 ):

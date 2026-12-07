@@ -765,6 +765,24 @@ def test_denial_names_at_most_twenty_items_and_counts_hidden_ones_as_hidden(
     assert (body["more_denied_count"], body["hidden_denied_count"]) == expected_counts
 
 
+def test_denial_counts_two_hidden_items_of_one_name_as_two():
+    # 19 viewable flows, then two hidden secrets both named "API key", each refused View
+    # and Use: 21 items, so the second secret is left out and counted as hidden.
+    denied = [
+        DeniedEntity(entity_type="flow", id=number, name=f"Flow {number}", action="update")
+        for number in range(19)
+    ] + [
+        DeniedEntity(entity_type="secret", id=None, name="API key", action=action)
+        for _ in range(2)
+        for action in ("read", "use")
+    ]
+
+    body = EntityPermissionDeniedError(denied=denied).extra_response_data
+
+    assert [entity["action"] for entity in body["denied_entities"][19:]] == ["read", "use"]
+    assert (body["more_denied_count"], body["hidden_denied_count"]) == (0, 1)
+
+
 # ---- action codes ----
 
 

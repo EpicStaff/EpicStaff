@@ -86,11 +86,12 @@ class MachineFileAccessDeniedError(EntityPermissionDeniedError):
         more_denied_count: int = 0,
     ):
         # Kept as given, before the named limit, so refusals of several machines can be
-        # told as one.
+        # told as one. The response carries the counts the limit leaves
+        # (`extra_response_data`), which may be larger.
         self.denied = list(denied)
         self.denied_inside = list(denied_inside or ())
-        self.hidden_denied_count = hidden_denied_count
-        self.more_denied_count = more_denied_count
+        self.given_hidden_denied_count = hidden_denied_count
+        self.given_more_denied_count = more_denied_count
         super().__init__(
             denied=[*self.denied, *self.denied_inside],
             hidden_denied_count=hidden_denied_count,
@@ -125,8 +126,8 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.hidden_denied_count,
-            more_denied_count=refusal.more_denied_count,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(
@@ -155,8 +156,8 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
         super().__init__(
             denied=refusal.denied,
             denied_inside=refusal.denied_inside,
-            hidden_denied_count=refusal.hidden_denied_count,
-            more_denied_count=refusal.more_denied_count,
+            hidden_denied_count=refusal.given_hidden_denied_count,
+            more_denied_count=refusal.given_more_denied_count,
         )
 
     def _wording(

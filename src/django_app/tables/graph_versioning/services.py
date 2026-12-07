@@ -194,8 +194,8 @@ class _VersionReferences:
 
         Raises:
             EntityPermissionDeniedError: Names the secrets refused (at most
-                `NAMED_DENIED_LIMIT`); one out of the user's sight (held by the flow, under code the restore changes)
-                without its id.
+                `NAMED_DENIED_LIMIT`); one out of the user's sight (held by the flow,
+                under code the restore changes) without its id.
         """
         declarations = declarations or {}
         nodes_by_id = {node["id"]: node for node in restored_nodes}

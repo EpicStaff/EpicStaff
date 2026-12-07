@@ -22,6 +22,9 @@ from rbac.models.enums import Permission
 # the caller can view, "N items you can't see" for the others.
 NAMED_DENIED_LIMIT = 20
 
+# The code of View, the first action `_denied_entities` names on an item.
+_VIEW_ACTION_CODE = "read"
+
 
 @dataclass(frozen=True)
 class DeniedEntity:
@@ -133,25 +136,50 @@ def _denied_entities(
     ]
 
 
+def _item_keys(denied: Sequence[DeniedEntity]) -> list[tuple]:
+    """Return one key per entry, the same for every entry of one item.
+
+    An item named with its id is keyed by it. One named without it (the caller cannot
+    view it) is keyed by its position: `_denied_entities` names an item's actions side by
+    side, View first, and leaves the id out exactly when View is refused, so an entry
+    without an id starts a new item when it names View or follows another item. Two
+    hidden items of one kind and name are then two items.
+    """
+    keys: list[tuple] = []
+    hidden_items = 0
+    previous = None
+    for entity in denied:
+        if entity.id is not None:
+            keys.append((entity.entity_type, entity.id, entity.name))
+        else:
+            same_item_as_previous = (
+                previous is not None
+                and previous.id is None
+                and (previous.entity_type, previous.name) == (entity.entity_type, entity.name)
+            )
+            if entity.action == _VIEW_ACTION_CODE or not same_item_as_previous:
+                hidden_items += 1
+            keys.append((entity.entity_type, None, hidden_items))
+        previous = entity
+    return keys
+
+
 def _within_named_limit(denied: Sequence[DeniedEntity]) -> tuple[list[DeniedEntity], int, int]:
     """Keep the entries of the first `NAMED_DENIED_LIMIT` items and count the items left out.
 
-    An item refused several actions has one entry per action and counts once. A left-out
-    item named without its id is one the caller cannot view: it counts as hidden, never
-    as "more".
+    The one cap of every refusal about items. An item refused several actions has one
+    entry per action and counts once. A left-out item named without its id is one the
+    caller cannot view: it counts as hidden, never as "more".
 
     Returns:
         (the entries kept, in their order; the viewable items left out; the hidden ones).
     """
-    item_keys = list(
-        dict.fromkeys((entity.entity_type, entity.id, entity.name) for entity in denied)
-    )
-    named_keys = set(item_keys[:NAMED_DENIED_LIMIT])
-    left_out = item_keys[NAMED_DENIED_LIMIT:]
+    keys = _item_keys(denied)
+    items = list(dict.fromkeys(keys))
+    named_items = set(items[:NAMED_DENIED_LIMIT])
+    left_out = items[NAMED_DENIED_LIMIT:]
     hidden_left_out = sum(1 for _, entity_id, _ in left_out if entity_id is None)
-    named = [
-        entity for entity in denied if (entity.entity_type, entity.id, entity.name) in named_keys
-    ]
+    named = [entity for entity, key in zip(denied, keys, strict=True) if key in named_items]
     return named, len(left_out) - hidden_left_out, hidden_left_out
 
 

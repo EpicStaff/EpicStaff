@@ -335,6 +335,10 @@ class MachineFileAccessCeiling:
         otherwise, like a file of the list itself, up to `NAMED_DENIED_LIMIT` named; the
         folder is named with the action its contents lack.
         """
+        folders_inside = self._folders_lacking_inside(shortfalls)
+        # A folder named for its contents may be refused by `refused_files` as well (it
+        # lacks an action itself, or a folder around it needs one of it). It is then told
+        # once: the error's named limit counts it if it is left out.
         refused = self._resolver.refused_files(
             missing_at={
                 path: shortfall.missing
@@ -346,10 +350,11 @@ class MachineFileAccessCeiling:
                 for path, shortfall in shortfalls.items()
                 if shortfall.missing_inside
             },
+            named_elsewhere={folder.id for folder in folders_inside},
         )
         return MachineFileAccessDeniedError(
             denied=refused.denied,
-            denied_inside=self._folders_lacking_inside(shortfalls),
+            denied_inside=folders_inside,
             hidden_denied_count=refused.hidden_denied_count,
             more_denied_count=refused.more_denied_count,
         )

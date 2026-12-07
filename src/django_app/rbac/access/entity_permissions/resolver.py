@@ -1,6 +1,6 @@
 """What one principal may do on single items of an organization."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from functools import cached_property, reduce
 from itertools import starmap
 from operator import or_
@@ -339,6 +339,7 @@ class EntityPermissionResolver:
         lacking: Q,
         missing_of: Callable[[Model], int],
         expected: tuple[Q | None, int] | None = None,
+        named_elsewhere: Collection[int] = (),
     ) -> RefusedItems | None:
         """Return what a refusal tells about the `lacking` among `rows`, or None when none lacks.
 
@@ -351,12 +352,23 @@ class EntityPermissionResolver:
             expected: (the filter for the rows asked for, None for all of `rows`; how many
                 were asked for): those not found among `rows` are refused, and counted
                 as hidden.
+            named_elsewhere: Ids of rows the refusal names by other means: never counted
+                in `more_denied_count`.
         """
         viewable_lacking = lacking & Q(self.holding(Permission.READ))
         counts = rows.aggregate(
             lacking=Count("pk", filter=lacking),
             viewable=Count("pk", filter=viewable_lacking),
             **({"found": Count("pk", filter=expected[0])} if expected else {}),
+            **(
+                {
+                    "named_elsewhere": Count(
+                        "pk", filter=viewable_lacking & Q(pk__in=list(named_elsewhere))
+                    )
+                }
+                if named_elsewhere
+                else {}
+            ),
         )
         not_found = expected[1] - counts["found"] if expected else 0
         if not counts["lacking"] and not not_found:
@@ -368,6 +380,9 @@ class EntityPermissionResolver:
                 .order_by(kind.name_field, "pk")
                 .only("pk", kind.name_field, *kind._rule_item_fields)[:NAMED_DENIED_LIMIT]
             )
+        unnamed_here_but_elsewhere = counts.get("named_elsewhere", 0) - sum(
+            row.pk in named_elsewhere for row in named
+        )
         return RefusedItems(
             denied=[
                 entry
@@ -376,7 +391,7 @@ class EntityPermissionResolver:
                     kind, row.pk, getattr(row, kind.name_field), missing_of(row), item=row
                 )
             ],
-            more_denied_count=counts["viewable"] - len(named),
+            more_denied_count=counts["viewable"] - len(named) - unnamed_here_but_elsewhere,
             hidden_denied_count=counts["lacking"] - counts["viewable"] + not_found,
         )
 
@@ -480,6 +495,7 @@ class EntityPermissionResolver:
         *,
         missing_at: Mapping[str, int],
         needed_inside: Mapping[str, tuple[int, int]],
+        named_elsewhere: Collection[int] = (),
     ) -> RefusedItems:
         """Return what a refusal tells about stored files and folders that lack actions.
 
@@ -489,6 +505,10 @@ class EntityPermissionResolver:
         item is told once, however many of the paths reach it; a path of `missing_at`
         with nothing stored at it is counted as hidden. Names at most
         `NAMED_DENIED_LIMIT` viewable items, by name; two queries at most.
+
+        Args:
+            named_elsewhere: Ids of items the same refusal names by other means. One of
+                them left unnamed here is not counted in `more_denied_count` either.
 
         Raises:
             ValueError: A folder path starts with "/".
@@ -520,6 +540,7 @@ class EntityPermissionResolver:
             lacking=lacking,
             missing_of=missing_of,
             expected=(at_paths, len(missing_at)) if missing_at else None,
+            named_elsewhere=named_elsewhere,
         )
         return refused or _NOTHING_REFUSED
 
