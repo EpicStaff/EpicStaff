@@ -45,7 +45,6 @@ Chosen: **option 3** (`tables/services/checked_save_locks.py`, `lock_org_checked
 - Good, because every cross-scope race is closed by one rule with one lock order.
 - Bad, because permission-checked saves in one organization run one at a time. A long import or version restore makes other such saves in that organization answer 409 after 10 s.
 - Bad, because pages other than the flow editor (agents, tools, import, copy, restore) may show their own generic error next to the warning (follow-up).
-- Neutral: the code marks the ceiling (`ponytail:` comment): switch to per-machine keys if throughput ever matters.
 
 ## Pros and Cons of the Options
 

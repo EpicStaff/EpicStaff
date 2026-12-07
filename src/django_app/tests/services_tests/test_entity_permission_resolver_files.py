@@ -832,7 +832,7 @@ PRINCIPALS_WITHOUT_RULES = {
     "built-in-role": lambda built_in_role: EffectivePermissions(
         is_superadmin=False, role=built_in_role, by_resource={"files": int(READ | UPDATE)}
     ),
-    # A plugin's service account or the system API key.
+    # The system API key.
     "no-role": lambda built_in_role: EffectivePermissions(
         is_superadmin=False, role=None, by_resource={"files": int(READ | CREATE | USE)}
     ),

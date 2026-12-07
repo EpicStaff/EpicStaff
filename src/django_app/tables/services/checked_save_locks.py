@@ -48,8 +48,8 @@ def lock_org_checked_saves(org_id: int | None) -> None:
         return
     if not connection.in_atomic_block:
         raise RuntimeError("lock_org_checked_saves() must run inside transaction.atomic().")
-    # ponytail: one lock per organization, so every permission-checked save of an
-    # organization waits for the one before it; keys per machine if throughput matters.
+    # One lock per organization: every permission-checked save of an organization waits
+    # for the one before it.
     with connection.cursor() as cursor:
         cursor.execute("SELECT set_config('lock_timeout', %s, true)", [_LOCK_WAIT_LIMIT])
         try:
