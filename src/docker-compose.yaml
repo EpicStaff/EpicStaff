@@ -459,7 +459,7 @@ services:
     mem_limit: ${REDIS_MEMORY:?}
     pids_limit: 1024
     cpus: ${REDIS_CPUS:?}
-    image: redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
+    image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
     container_name: ${INSTANCE_PREFIX?}redis
     logging: *bounded-logs
     restart: unless-stopped
@@ -630,7 +630,7 @@ services:
   storage:
     mem_limit: 256m
     pids_limit: 512
-    image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: ${INSTANCE_PREFIX?}storage
     environment:
       RUSTFS_ACCESS_KEY: ${STORAGE_USER:?}
@@ -769,7 +769,7 @@ services:
   epicstaff-nginx:
     mem_limit: 128m
     pids_limit: 256
-    image: nginx:1.31.9@sha256:08f354a3b44c422021a5c0f5efb3e27f8f90236b5447d3bac4053f5f50ab6760
+    image: nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e
     container_name: ${INSTANCE_PREFIX?}epicstaff-nginx
     # Long syntax: `docker compose config --no-interpolate` (src/nginx/tests/check_templates.sh)
     # still shows each container port, which it cannot read out of "${VAR}:80".
@@ -929,7 +929,7 @@ services:
     mem_limit: 128m
     pids_limit: 64
     container_name: ${INSTANCE_PREFIX?}mailpit
-    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
     profiles: ["dev"]
     ports:
       - "1025:1025"   # SMTP
