@@ -96,10 +96,10 @@
                         </div>
                         <label class="toolbar__selected-only text-body">
                             <app-checkbox
-                                [checked]="showSelectedOnly()"
-                                (changed)="setShowSelectedOnly($event)"
+                                [checked]="hidesUnselectedProviders()"
+                                (changed)="setHidesUnselectedProviders($event)"
                             />
-                            Show selected only
+                            Hide providers with no selected models
                         </label>
                         <!-- Enter in the search field does not save the editor. -->
                         <app-search
@@ -130,20 +130,20 @@
                                     >
                                         <app-svg-icon
                                             class="group__chevron"
-                                            [icon]="group.expanded ? 'chevron-up' : 'chevron-down'"
-                                            size="16px"
+                                            [icon]="group.expanded ? 'chevron-down' : 'chevron-right'"
+                                            size="14px"
                                         />
                                         <app-svg-icon
                                             class="group__icon"
                                             [class.group__icon--tinted]="group.isTinted"
                                             [icon]="group.icon"
-                                            size="20px"
+                                            size="14px"
                                         />
-                                        <span class="group__label text-body-medium">{{ group.label }}</span>
+                                        <span class="group__label">{{ group.label }}</span>
                                         @if (group.matchLabel) {
-                                            <span class="group__matches text-body-small">{{ group.matchLabel }}</span>
+                                            <span class="group__matches">{{ group.matchLabel }}</span>
                                         }
-                                        <span class="group__count text-body-small">
+                                        <span class="group__count">
                                             <span class="group__count-value">{{ group.selected | number }}</span>
                                             of {{ group.total | number }}
                                         </span>

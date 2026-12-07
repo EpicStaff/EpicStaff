@@ -1,3 +1,5 @@
+@use '../../../../../styles/accordion';
+
 // The chrome matches Edit Organization (create-organization-dialog), which this editor opens on top of.
 .dialog {
     height: 100%;
@@ -119,20 +121,22 @@
     }
 }
 
+// One frame around every provider group, as the Role Information permissions table draws its groups. It takes its
+// content's height and scrolls once that is more than the picker has left; the scroll clips the headers and the
+// tint to the rounded corners.
 .groups {
-    flex: 1;
+    flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    // room for the group headers' shadow
-    padding-bottom: 12px;
+    @include accordion.frame;
 
     &__empty {
         display: flex;
         flex-direction: column;
         gap: 4px;
+        padding: 16px;
         color: var(--color-ks-transparent-text-60);
     }
 }
@@ -140,18 +144,17 @@
 .group {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    @include accordion.divider;
 
+    // the group header look of the Role Information permissions table, on the row around the provider box and the
+    // toggle; it lights up while either has the keyboard focus, as the table's header button does
     &__header {
         flex: none;
-        height: 40px;
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        padding: 0 16px;
-        background-color: var(--color-ks-line);
-        border-radius: 10px;
-        box-shadow: var(--shadow-raised);
+        @include accordion.header;
+
+        &:has(:focus-visible) {
+            background: var(--transparent-white-8);
+        }
     }
 
     &__toggle {
@@ -160,17 +163,18 @@
         height: 100%;
         display: flex;
         align-items: center;
-        gap: 16px;
+        gap: 8px;
         padding: 0;
         border: none;
         background: transparent;
-        color: var(--color-text-primary);
+        color: inherit;
+        font: inherit;
         text-align: left;
         cursor: pointer;
     }
 
     &__chevron {
-        color: var(--color-ks-transparent-text-60);
+        @include accordion.chevron;
     }
 
     &__icon {
@@ -190,9 +194,12 @@
         white-space: nowrap;
     }
 
-    &__matches,
+    &__matches {
+        color: var(--text-secondary-60);
+    }
+
     &__count {
-        color: var(--color-ks-transparent-text-60);
+        @include accordion.count;
     }
 
     &__count-value {
@@ -204,8 +211,7 @@
         // three columns, fewer once a column would be narrower than 240px (1px off a third absorbs rounding)
         grid-template-columns: repeat(auto-fill, minmax(max(240px, calc(100% / 3 - 1px)), 1fr));
         padding: 4px 0;
-        border: 1px solid var(--color-divider-subtle);
-        border-radius: 10px;
+        @include accordion.body;
     }
 }
 

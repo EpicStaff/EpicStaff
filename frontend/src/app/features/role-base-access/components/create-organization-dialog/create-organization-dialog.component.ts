@@ -14,6 +14,7 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
+    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
     CustomInputComponent,
@@ -83,6 +84,7 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
     styleUrls: ['./create-organization-dialog.component.scss'],
     imports: [
         AllowedModelsSectionComponent,
+        AppSvgIconComponent,
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
@@ -129,6 +131,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     readonly retentionUnit = signal<RetentionUnit>(splitRetentionDays(this.savedRetentionDays).unit);
     readonly retentionAmount = signal(splitRetentionDays(this.savedRetentionDays).amount);
     protected readonly auditVisibilityLabelId = `${this.retentionLabelIdPrefix}-audit-visibility`;
+    protected readonly additionalSettingsId = `${this.retentionLabelIdPrefix}-additional-settings`;
+    protected readonly isAdditionalSettingsExpanded = signal(false);
     readonly retentionUnitItems: SelectItem<RetentionUnit>[] = [
         { name: 'Unlimited', value: 'unlimited' },
         { name: 'Years', value: 'years' },
@@ -203,6 +207,10 @@ export class CreateOrganizationDialogComponent implements OnInit {
         if (amount !== null) {
             this.retentionAmount.set(amount);
         }
+    }
+
+    protected toggleAdditionalSettings(): void {
+        this.isAdditionalSettingsExpanded.update((isExpanded) => !isExpanded);
     }
 
     onCancel(): void {
@@ -296,6 +304,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
                     fieldErrors.length > 0 && fieldErrors.every((error) => error.field in this.retentionForm.controls);
                 if (isShownInline) {
                     this.retentionErrorsRef.setErrors(fieldErrors);
+                    // the errors sit under the retention selects, which the user may have collapsed
+                    this.isAdditionalSettingsExpanded.set(true);
                     return EMPTY;
                 }
                 return throwError(() => err);

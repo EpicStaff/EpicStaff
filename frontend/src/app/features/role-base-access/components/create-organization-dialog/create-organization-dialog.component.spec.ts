@@ -173,6 +173,14 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         settle();
     }
 
+    function additionalSettingsToggle(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.additional-settings__toggle')!;
+    }
+
+    function additionalSettingsExpanded(): string | null {
+        return additionalSettingsToggle().getAttribute('aria-expanded');
+    }
+
     function retentionColumn(label: string): HTMLElement {
         return Array.from(element.querySelectorAll<HTMLElement>('.data-retention__column')).find(
             (column) => column.querySelector('.data-retention__column-label')?.textContent?.trim() === label
@@ -207,6 +215,18 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.expectOne({ method: 'PATCH', url: ORGANIZATION_URL }).flush(ORGANIZATION);
         settle();
     }
+
+    it('opens and closes the additional settings, collapsed at first', () => {
+        expect(additionalSettingsExpanded()).toBe('false');
+
+        additionalSettingsToggle().click();
+        settle();
+        expect(additionalSettingsExpanded()).toBe('true');
+
+        additionalSettingsToggle().click();
+        settle();
+        expect(additionalSettingsExpanded()).toBe('false');
+    });
 
     it('saves the organization, then the retention, then commits the members, and closes', () => {
         chooseRetention('Sessions', '1 year');
@@ -247,9 +267,10 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(saveIsBlocked()).toBe(false);
     });
 
-    it('shows retention field errors inline under their select, without a toast', () => {
+    it('shows retention field errors inline under their select, opening the collapsed settings, without a toast', () => {
         chooseRetention('Sessions', '1 year');
         removeMember();
+        expect(additionalSettingsExpanded()).toBe('false');
 
         clickSave();
         flushOrganizationUpdate();
@@ -262,6 +283,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(retentionColumn('Sessions').querySelector('app-validation-errors')?.textContent).toContain(
             'Exceeds the instance maximum.'
         );
+        expect(additionalSettingsExpanded()).toBe('true');
         expect(toast.error).not.toHaveBeenCalled();
         expectNoMembersRequest();
         expect(dialogRef.close).not.toHaveBeenCalled();

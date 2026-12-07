@@ -149,7 +149,7 @@ describe('AllowedModelsEditorComponent', () => {
         settle();
     }
 
-    function clickSelectedOnly(): void {
+    function clickHideUnselectedProviders(): void {
         element.querySelector<HTMLInputElement>('.toolbar__selected-only input')!.click();
         settle();
     }
@@ -306,29 +306,48 @@ describe('AllowedModelsEditorComponent', () => {
         expect(modelNames()).toEqual(['wider']);
     });
 
-    it('shows only the ticked models with "Show selected only"', () => {
-        render('granted');
-        toggleGroup('OpenAI');
+    describe('"Hide providers with no selected models"', () => {
+        // OpenAI has one of its two models ticked; Anthropic has none.
+        const OPENAI_ONLY: OrganizationModelPolicy = {
+            ...POLICY,
+            granted_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
+            enabled_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
+        };
 
-        clickSelectedOnly();
+        it('hides a provider with no ticked model and shows every model of one with a tick', () => {
+            render('granted', { policy: OPENAI_ONLY });
 
-        expect(modelNames()).toEqual(['gpt-large']);
-    });
+            clickHideUnselectedProviders();
+            toggleGroup('OpenAI');
 
-    it('keeps a model unticked under "Show selected only" in view until the filter is switched on again', () => {
-        render('granted');
-        toggleGroup('OpenAI');
-        clickSelectedOnly();
+            expect(groupLabels()).toEqual(['OpenAI']);
+            expect(modelNames()).toEqual(['gpt-large', 'gpt-small']);
+        });
 
-        clickModel('gpt-large');
+        it('searches only the providers it keeps, unticked models included', () => {
+            render('granted', { policy: OPENAI_ONLY });
+            clickHideUnselectedProviders();
 
-        expect(modelNames()).toEqual(['gpt-large']);
-        expect(modelBox('gpt-large').checked).toBe(false);
+            search('small');
 
-        clickSelectedOnly();
-        clickSelectedOnly();
+            expect(groupLabels()).toEqual(['OpenAI']);
+            expect(modelNames()).toEqual(['gpt-small']);
+        });
 
-        expect(modelNames()).toEqual([]);
+        it('keeps a provider whose last tick is removed in view until the filter is switched on again', () => {
+            render('granted');
+            clickHideUnselectedProviders();
+            toggleGroup('OpenAI');
+
+            clickModel('gpt-large');
+
+            expect(groupLabels()).toEqual(['OpenAI', 'Anthropic']);
+
+            clickHideUnselectedProviders();
+            clickHideUnselectedProviders();
+
+            expect(groupLabels()).toEqual(['Anthropic']);
+        });
     });
 
     it('warns how many enabled models the granted models being saved would remove', () => {

@@ -70,7 +70,7 @@ interface ProviderGroup {
     models: ModelRow[];
 }
 
-/** A provider and those of its models the search and the "Show selected only" filter keep. */
+/** A provider the "Hide providers with no selected models" filter keeps, and those of its models the search keeps. */
 interface ProviderMatch {
     provider: ModelPolicyProvider;
     models: string[];
@@ -138,11 +138,11 @@ export class AllowedModelsEditorComponent implements OnInit {
     );
     private readonly normalizedSearchTerm = computed(() => this.appliedSearchTerm().trim().toLowerCase());
     /**
-     * The ticks when "Show selected only" was switched on, null while it is off: a model unticked under the filter
-     * stays in view until the filter is switched on again.
+     * The ticks when "Hide providers with no selected models" was switched on, null while it is off: a provider whose
+     * models are all unticked under the filter stays in view until the filter is switched on again.
      */
     private readonly selectedSnapshot = signal<Record<ModelPolicyKind, AllowedModelsSelection> | null>(null);
-    protected readonly showSelectedOnly = computed(() => this.selectedSnapshot() !== null);
+    protected readonly hidesUnselectedProviders = computed(() => this.selectedSnapshot() !== null);
     /** `kind:provider` of the groups the user opened. */
     private readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
     /** `kind:provider` of the groups the user closed among those the search opened; a new term opens them again. */
@@ -175,7 +175,10 @@ export class AllowedModelsEditorComponent implements OnInit {
             ? `When off, this organization can use every ${noun} model in the catalog, including models added later.`
             : `When off, this organization can use every granted ${noun} model.`;
     });
-    /** The providers of the active kind with a model the search and the filter keep. */
+    /**
+     * The providers of the active kind the filter keeps (those with a model ticked in its snapshot) and the search
+     * matched, each with all its models the search keeps, ticked or not.
+     */
     private readonly matches = computed<ProviderMatch[]>(() => {
         this.selectionVersion();
         const kinds = this.kinds();
@@ -185,14 +188,11 @@ export class AllowedModelsEditorComponent implements OnInit {
         const snapshot = this.selectedSnapshot()?.[kind] ?? null;
 
         return kinds[kind].providers.flatMap((provider) => {
+            if (snapshot && snapshot.providerCount(provider.provider) === 0) return [];
             const providerMatches =
                 provider.label.toLowerCase().includes(term) || provider.provider.toLowerCase().includes(term);
-            const models = provider.models.filter(
-                (model) =>
-                    (providerMatches || model.toLowerCase().includes(term)) &&
-                    (!snapshot || snapshot.isSelected(provider.provider, model))
-            );
-            return models.length === 0 && (term || snapshot) ? [] : [{ provider, models }];
+            const models = provider.models.filter((model) => providerMatches || model.toLowerCase().includes(term));
+            return models.length === 0 && term ? [] : [{ provider, models }];
         });
     });
     /** A narrow enough search opens every group it found something in; a broader one leaves them to the user. */
@@ -372,7 +372,7 @@ export class AllowedModelsEditorComponent implements OnInit {
         this.selectionVersion.update((version) => version + 1);
     }
 
-    protected setShowSelectedOnly(on: boolean): void {
+    protected setHidesUnselectedProviders(on: boolean): void {
         const kinds = this.kinds();
         this.selectedSnapshot.set(
             on && kinds ? { llm: kinds.llm.selection.copy(), embedding: kinds.embedding.selection.copy() } : null
