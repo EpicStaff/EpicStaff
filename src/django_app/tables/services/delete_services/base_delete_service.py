@@ -29,14 +29,16 @@ class _ItemDeleteRule:
     """Which requested rows a caller may delete: the one rule of every bulk delete.
 
     A row of the kind is an item and needs Delete. A row that belongs to an item (a
-    session of a flow, a document of a knowledge source) follows it through
+    version of a flow, a document of a knowledge source) follows it through
     `root_path`, one link from the row to its item: removing the row edits the item, so
-    it needs Edit on the item. A row whose item the caller cannot View is left out, like
-    a missing or foreign id, so the endpoint answers for it in its own words for "not
-    found". Every row found must pass, all or nothing.
+    it needs Edit on the item, unless `root_action` says otherwise. A row whose item the
+    caller cannot View is left out, like a missing or foreign id, so the endpoint answers
+    for it in its own words for "not found". Every row found must pass, all or nothing.
 
     Args:
         root_path: The row's link to its item, e.g. "graph"; None for rows of the kind.
+        root_action: The action removing a row needs on its item: Edit, or Delete for a
+            flow's sessions. Read only with `root_path`.
     """
 
     def __init__(
@@ -45,10 +47,12 @@ class _ItemDeleteRule:
         kind: EntityPermissionKind,
         *,
         root_path: str | None = None,
+        root_action: Permission = Permission.UPDATE,
     ):
         self._entity_permissions = entity_permissions
         self._kind = kind
         self._root_path = root_path
+        self._root_action = root_action
 
     def viewable(self, queryset: models.QuerySet) -> models.QuerySet:
         """Narrow `queryset` to the rows the caller may View, or whose item it may View."""
@@ -69,7 +73,7 @@ class _ItemDeleteRule:
             item_ids, action = {row.pk for row in found}, Permission.DELETE
         else:
             item_ids = {_item_id_of(row, self._root_path) for row in found}
-            action = Permission.UPDATE
+            action = self._root_action
         if item_ids:
             self._entity_permissions.assert_can(self._kind, item_ids, action, not_found=NotFound())
 

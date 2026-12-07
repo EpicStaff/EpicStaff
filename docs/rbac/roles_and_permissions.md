@@ -1211,7 +1211,7 @@ Referencing another item needs the action that referencing that kind of item req
 
 | Write or read | Needed before | Needs now |
 |---|---|---|
-| Delete a flow's session or version | Delete on flows | Edit on flows |
+| Delete a flow's version | Delete on flows | Edit on flows |
 | Save a version of a flow | Create on flows | Edit on that flow |
 | Create or delete the realtime part of an agent | Create / Delete on agents | Edit on agents |
 | Create or delete a tool configuration | Create / Delete on tools | Edit on tools |
@@ -1257,14 +1257,14 @@ Every added action comes with View on its type, because every action requires Vi
 role with no row for a type gets one that holds only the added actions. Each rule looks
 only at what the role held before the upgrade, so an action the migration adds does not
 lead to further additions. For example, a role that could only delete flows gains Edit on
-flows for session deletes. It does not gain what editing a flow references needs (Run on
+flows for version deletes. It does not gain what editing a flow references needs (Run on
 flows, View on agents and the rest), because it could not edit flows before.
 
 **This grants more than strictly needed, on purpose.** The affected roles are custom
 roles that hold any of the actions in the left column. An added action is a Default
 Action, so it applies to every item of its type that has no own rule, not only to the
-items the old action was used on. For example, a role that could only delete flow
-sessions can now edit every flow. A role that could edit flows can now run every flow,
+items the old action was used on. For example, a role that could only delete flows can
+now edit every flow. A role that could edit flows can now run every flow,
 because a flow used as a subflow needs Run. A role that could only delete voice chats
 can now edit every agent. Administrators who want a role narrower can remove the actions
 afterwards. The migration never removes an action and does not change own rules on

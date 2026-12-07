@@ -184,8 +184,8 @@ def test_built_in_role_is_not_touched(migrator):
 
 
 def test_rules_are_decided_on_the_actions_held_before_the_upgrade(migrator):
-    # The Edit added for session deletes does not count as Edit held for the reference rule.
-    migrator.create_role("Session deleter", {"flows": VIEW | DELETE})
+    # The Edit added for version deletes does not count as Edit held for the reference rule.
+    migrator.create_role("Version deleter", {"flows": VIEW | DELETE})
 
     assert migrator.migrate() == _both_columns({"flows": VIEW | DELETE | EDIT})
 

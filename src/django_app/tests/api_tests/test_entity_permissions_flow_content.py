@@ -3,8 +3,8 @@
 The custom role "Support" may View flows by default. An own rule gives it View, Edit and
 Run on the flow "Refund bot"; the flow "Order status" has no rule, so it is view-only;
 an own rule with no actions hides the flow "Payroll". A child of a flow follows it:
-reading needs View on the flow, any write Edit, and a child of a hidden flow answers
-exactly like a missing one.
+reading needs View on the flow, any write Edit (deleting a run Delete), and a child of a
+hidden flow answers exactly like a missing one.
 """
 
 import re
@@ -42,7 +42,7 @@ from tests.entity_permission_fixtures import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-READ, UPDATE, USE = Permission.READ, Permission.UPDATE, Permission.USE
+READ, UPDATE, DELETE, USE = Permission.READ, Permission.UPDATE, Permission.DELETE, Permission.USE
 FLOWS = ResourceType.FLOWS.value
 MISSING_ID = 999_999
 
@@ -260,20 +260,55 @@ def test_collab_websocket_refuses_a_hidden_flow(support_user, flows):
         assert_graph_readable(support_user, flows.payroll.id, api_key_org_id=None)
 
 
+@pytest.fixture
+def run_of_a_deletable_flow(acme, support_user):
+    """A finished run of the flow "Old runs", on which Support holds View and Delete, not Edit."""
+    deletable = Graph.objects.create(name="Old runs", org=acme)
+    give_rule(OrganizationUser.objects.get(user=support_user).role, deletable, READ | DELETE)
+    return Session.objects.create(graph=deletable, status=Session.SessionStatus.END)
+
+
 @pytest.mark.django_db
-def test_session_bulk_delete_with_a_view_only_flow_deletes_nothing(support_client, flows):
+def test_session_bulk_delete_needs_delete_not_edit_on_the_flow(
+    support_client, flows, run_of_a_deletable_flow
+):
     editable_run = Session.objects.create(graph=flows.refund_bot, status=Session.SessionStatus.END)
     view_only_run = Session.objects.create(
         graph=flows.order_status, status=Session.SessionStatus.END
     )
+    asked = [run_of_a_deletable_flow.id, editable_run.id, view_only_run.id]
 
-    response = support_client.post(
-        "/api/sessions/bulk_delete/", {"ids": [editable_run.id, view_only_run.id]}, format="json"
+    refused = support_client.post("/api/sessions/bulk_delete/", {"ids": asked}, format="json")
+    deleted = support_client.post(
+        "/api/sessions/bulk_delete/", {"ids": [run_of_a_deletable_flow.id]}, format="json"
     )
 
-    assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied_update_of(flows.order_status)
-    assert Session.objects.filter(id__in=[editable_run.id, view_only_run.id]).count() == 2
+    assert refused.status_code == 403, refused.content
+    assert {entity["name"] for entity in refused.json()["denied_entities"]} == {
+        "Refund bot",
+        "Order status",
+    }
+    assert {entity["action"] for entity in refused.json()["denied_entities"]} == {"delete"}
+    assert deleted.status_code == 200, deleted.content
+    assert deleted.json()["deleted"] == 1
+    assert set(Session.objects.values_list("id", flat=True)) == {editable_run.id, view_only_run.id}
+
+
+@pytest.mark.django_db
+def test_session_delete_needs_delete_not_edit_on_the_flow(
+    support_client, flows, run_of_a_deletable_flow
+):
+    editable_run = Session.objects.create(graph=flows.refund_bot, status=Session.SessionStatus.END)
+
+    refused = support_client.delete(f"/api/sessions/{editable_run.id}/")
+    deleted = support_client.delete(f"/api/sessions/{run_of_a_deletable_flow.id}/")
+
+    assert refused.status_code == 403, refused.content
+    assert refused.json()["denied_entities"] == [
+        {"entity_type": "flow", "id": flows.refund_bot.id, "name": "Refund bot", "action": "delete"}
+    ]
+    assert deleted.status_code == 204, deleted.content
+    assert set(Session.objects.values_list("id", flat=True)) == {editable_run.id}
 
 
 @pytest.mark.django_db

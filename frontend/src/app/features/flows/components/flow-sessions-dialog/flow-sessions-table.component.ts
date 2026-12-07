@@ -303,7 +303,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 class="arrow-icon"
                                             />
                                         </button>
-                                        <!-- Stopping and deleting act on the session's flow; rows of many flows ask the role. -->
+                                        <!-- Stopping needs Use on the session's flow, deleting needs Delete; rows of many flows ask the role. -->
                                         @if (canStop(session.status)) {
                                             <app-stop-button
                                                 *appHasEntityAction="[flow ?? {}, ActionCode.Use, ResourceCode.Flows]"
@@ -313,7 +313,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                             />
                                         }
                                         <ng-container
-                                            *appHasEntityAction="[flow ?? {}, ActionCode.Update, ResourceCode.Flows]"
+                                            *appHasEntityAction="[flow ?? {}, ActionCode.Delete, ResourceCode.Flows]"
                                         >
                                             @if (!canStop(session.status)) {
                                                 <app-icon-button
@@ -425,10 +425,10 @@ export class FlowSessionsTableComponent implements OnChanges {
         this.cdr.markForCheck();
     }
 
-    /** Selected sessions are exported (Export on the flow) or deleted (Update on the flow: a session is its content). */
+    /** Selected sessions are exported (Export on the flow) or deleted (Delete on the flow). */
     public canSelectSessions(): boolean {
         const flow = this.flow ?? {};
-        return [ActionCode.Export, ActionCode.Update].some((action) =>
+        return [ActionCode.Export, ActionCode.Delete].some((action) =>
             canOnEntity(flow, action, this.perms, ResourceCode.Flows)
         );
     }

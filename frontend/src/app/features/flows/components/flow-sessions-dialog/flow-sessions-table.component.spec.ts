@@ -63,7 +63,7 @@ describe('FlowSessionsTableComponent per-session actions', () => {
         return fixture.nativeElement as HTMLElement;
     }
 
-    const { Read, Update, Use, Export } = ActionCode;
+    const { Read, Update, Delete, Use, Export } = ActionCode;
 
     it.each<[string, ActionCode[], ActionCode[] | undefined, number]>([
         ["offers Stop on the flow's sessions when the flow allows Run, though the role doesn't", [], [Read, Use], 1],
@@ -77,10 +77,11 @@ describe('FlowSessionsTableComponent per-session actions', () => {
     });
 
     it.each<[string, ActionCode[], ActionCode[] | undefined, boolean]>([
-        ['selects to delete with Edit on the flow, though the role has neither', [], [Read, Update], true],
+        ['selects to delete with Delete on the flow, though the role has neither', [], [Read, Delete], true],
         ['selects to export with Export on the flow', [], [Read, Export], true],
-        ["doesn't select when the flow allows neither, though the role allows both", [Update, Export], [Read], false],
-        ['asks the role on rows of many flows', [Update], undefined, true],
+        ["doesn't select when the flow allows neither, though the role allows both", [Delete, Export], [Read], false],
+        ['asks the role on rows of many flows', [Delete], undefined, true],
+        ["doesn't select with only Edit on the flow, since deleting needs Delete", [], [Read, Update], false],
     ])('%s', (_case, roleActions, flowActions, selectable) => {
         const host = renderRunningSession(roleActions, flowActions);
         expect(host.querySelector('#select-all-checkbox') !== null).toBe(selectable);

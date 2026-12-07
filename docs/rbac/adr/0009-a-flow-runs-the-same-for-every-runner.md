@@ -41,7 +41,7 @@ Who may do what with a flow's runs:
 | Test-run from a trigger node (`POST /api/run-session/test/`) | Edit and Run on the flow |
 | Stop a run | Run on the flow |
 | View a run, stream it, read its updates | View on the flow |
-| Delete a run session | Edit on the flow |
+| Delete a run session | Delete on the flow |
 | Run code a trigger node owns (`POST /api/run-python-code/`) | Edit and Run on the flow |
 | Read a Python code result (`/api/python-code-result/{id}/`) | being the user who started that run |
 

@@ -210,18 +210,17 @@ class SessionViewSet(
 
     Sessions are executions of a flow, so they are scoped as children of the
     graph (FLOWS) and follow it: a session of a flow the caller cannot view is not
-    found. View/status -> READ on the flow, export_jobs -> EXPORT, delete -> UPDATE on
-    the flow (a session is the flow's content).
+    found. View/status -> READ on the flow, export_jobs -> EXPORT, delete (one or
+    many) -> DELETE on the flow.
     """
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
-        "destroy": Permission.UPDATE,
         "export_jobs": Permission.EXPORT,
         "statuses": Permission.READ,
-        "bulk_delete": Permission.UPDATE,
+        "bulk_delete": Permission.DELETE,
         "get_session_warnings": Permission.READ,
         "output_files": Permission.READ,
     }
@@ -333,11 +332,12 @@ class SessionViewSet(
         # Each deleted session records itself; a request that deleted none records nothing.
         mark_request_handled()
         # A session follows its flow: one of a flow the caller cannot view is skipped like
-        # a missing one, and deleting one edits its flow's content, all or nothing.
+        # a missing one, and deleting one needs Delete on its flow, all or nothing.
         delete_rule = _ItemDeleteRule(
             self.get_entity_permission_resolver(),
             kind_for(self.entity_permission_kind),
             root_path=self.entity_permission_root_path,
+            root_action=Permission.DELETE,
         )
         with transaction.atomic():
             owned_sessions = list(

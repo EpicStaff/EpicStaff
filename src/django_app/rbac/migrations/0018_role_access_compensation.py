@@ -3,8 +3,8 @@
 From this release, several writes need a different action, or an action on a further
 resource type, than before:
 
-- Deleting a flow's session or version needs Edit on flows (was Delete). Saving a version
-  of a flow needs Edit on it (was Create on flows).
+- Deleting a flow's version needs Edit on flows (was Delete). Saving a version of a flow
+  needs Edit on it (was Create on flows). Deleting a flow's session still needs Delete.
 - The realtime part of an agent, a tool configuration, and the documents, RAGs and
   configurations of a knowledge source need Edit on their type to create or delete
   (was Create or Delete).
@@ -86,7 +86,7 @@ class _Rule:
 
 
 _RULES = (
-    # Deleting a session or a version; saving a version.
+    # Deleting a version; saving a version.
     _Rule({"flows": _DELETE}, {"flows": _UPDATE}),
     _Rule({"flows": _CREATE}, {"flows": _UPDATE}),
     # The realtime part of an agent; a tool configuration; documents, RAGs, configurations.

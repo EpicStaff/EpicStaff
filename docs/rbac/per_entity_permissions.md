@@ -87,7 +87,7 @@ Item rules exist for six kinds of items: flows, agents, tools (Python and MCP), 
 
 | Kind | View | Edit | Delete | Export | Use / Run |
 |---|---|---|---|---|---|
-| Flow | open it, see its runs, versions and assistant chat | change nodes, save, restore or delete versions, delete runs | delete the flow | export it | **Run**: start and stop runs, add or change trigger nodes |
+| Flow | open it, see its runs, versions and assistant chat | change nodes, save, restore or delete versions | delete the flow and its runs | export it | **Run**: start and stop runs, add or change trigger nodes |
 | Agent | open it, chat with it | change it, its realtime part and the surfaces it owns (surfaces also need the Surfaces permission) | delete it | export it | — |
 | Tool (Python or MCP) | open it | change it and its configurations | delete it | export it | — |
 | Knowledge source | open, preview, search | add, change or remove documents; create or re-index a RAG | delete it, with its documents | export or download documents | — |
@@ -95,7 +95,7 @@ Item rules exist for six kinds of items: flows, agents, tools (Python and MCP), 
 | File or folder | open, preview, search | rename, move, replace by upload | delete | download | — |
 
 - **Create** stays a Default Action for the whole type: an item rule cannot give it. Files are the exception: Create is set per folder.
-- Content of an item follows the item: nodes, runs and versions follow their flow; documents follow their knowledge source; configurations follow their tool. Reading content needs View on the item; changing it needs Edit on the item.
+- Content of an item follows the item: nodes, runs and versions follow their flow; documents follow their knowledge source; configurations follow their tool. Reading content needs View on the item; changing it needs Edit on the item. Deleting a flow's runs needs Delete on the flow.
 - Built-in tools are shared by every organization. They cannot have item rules, and nobody can delete them.
 
 ## 4. Files and folders
@@ -277,7 +277,7 @@ Example: you have View on `/finance/`, but the folder `/finance/payroll/` inside
 | Stop a run | Run |
 | See runs and their output | View |
 | Test-run from a trigger node | Edit and Run |
-| Delete a run | Edit |
+| Delete a run | Delete |
 
 Shared variables are values a flow keeps from one run to the next. Without Edit, the run still starts, but values you send for those variables are ignored: the run uses the stored values.
 
@@ -382,7 +382,7 @@ If an agent node combines several lists that are each fine but too long together
 
 - Every role has "Apply Default Actions to new …" on, and no item rules.
 - Every action now needs View. Roles that had an action without View got View.
-- Some actions moved: changing the content of an item (runs, versions, documents, tool configurations, the realtime part of an agent) needs **Edit** on it, not Create or Delete. Adding a reference needs View on the item. To keep every **custom** role working, the upgrade added actions to custom roles (built-in roles were not changed by this step). For example:
+- Some actions moved: changing the content of an item (versions, documents, tool configurations, the realtime part of an agent) needs **Edit** on it, not Create or Delete. Adding a reference needs View on the item. To keep every **custom** role working, the upgrade added actions to custom roles (built-in roles were not changed by this step). For example:
   - A role that could edit or create flows can now run every flow, and view every agent, tool, knowledge source and file.
   - A role that could delete or create flows can now edit flows.
   - A role with Edit on files now also has Create on files (moving and renaming into a folder needs Create there).
