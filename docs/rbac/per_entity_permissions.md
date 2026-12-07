@@ -232,6 +232,8 @@ Each machine has **one file access list**: the files and folders it may touch. E
 
 Each switch is **allow**, **deny** or not set. A folder row covers everything inside. **Deny wins** over allow.
 
+**Known limit: a deny on a folder hides its content, not its file names in a deep listing.** Example: the agent Accountant may List and View `/contracts/`, and its list denies View on `/contracts/hr/`. When Accountant lists `/contracts/` with all its subfolders, it still sees the name `hr/salaries.pdf`, but it cannot open the file. A plain listing of `/contracts/hr/` is refused. The storage server's permission format causes this. **What to do:** if the file names themselves are sensitive, move the folder outside the folders the machine may list.
+
 Where you find the list:
 
 - **Agent**: on its **surface** (the agent's settings page for what it may use). The agent gets these files in every flow that uses it.
