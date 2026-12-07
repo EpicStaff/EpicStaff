@@ -119,6 +119,8 @@ def _provider_from_dict(name: str, fields: dict) -> ProviderSpec:
         },
         aliases=tuple(fields["aliases"]),
         main_secret_argument=fields["main_secret_argument"],
+        main_secret_label=fields["main_secret_label"],
+        main_secret_help_text=fields["main_secret_help_text"],
     )
 
 

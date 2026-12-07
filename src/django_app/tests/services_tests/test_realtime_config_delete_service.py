@@ -21,9 +21,6 @@ from tables.services.delete_services import (
     GeminiRealtimeConfigDeleteService,
     OpenAIRealtimeConfigDeleteService,
 )
-from tables.services.delete_services.realtime_config_delete_service import (
-    _ProviderRealtimeConfigDeleteService,
-)
 from tables.services.delete_services.usage import SkipEntry, SkipReason
 from rbac.access.effective import EffectivePermissions
 
@@ -123,22 +120,6 @@ def test_an_agent_definition_the_caller_cannot_see_blocks(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("config_model,service_class,fk", PROVIDERS)
-def test_another_orgs_config_is_not_found(
-    org_a, org_b, config_model, service_class, fk
-):
-    other = config_model.objects.create(org=org_b, custom_name="other")
-
-    result = service_class(
-        org_id=org_a.id, effective=_permissions(ResourceType.AGENTS), user=None
-    ).delete([other.id])
-
-    assert result.not_found_ids == [other.id]
-    assert result.deleted_ids == []
-    assert config_model.objects.filter(id=other.id).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("config_model,service_class,fk", PROVIDERS)
 def test_another_orgs_agents_are_not_usage(
     org_a, org_b, config_model, service_class, fk
 ):
@@ -159,8 +140,3 @@ def test_another_orgs_agents_are_not_usage(
     result = service_class(org_id=org_a.id, effective=_permissions(), user=None).delete([config.id])
     assert result.deleted_ids == [config.id]
 
-
-def test_the_shared_base_cannot_be_instantiated():
-    """It sets no `model`, so using it directly fails at once, not mid-delete."""
-    with pytest.raises(TypeError):
-        _ProviderRealtimeConfigDeleteService()

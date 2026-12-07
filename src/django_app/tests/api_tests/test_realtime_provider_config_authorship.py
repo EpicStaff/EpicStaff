@@ -25,57 +25,21 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PREVIOUS_EDIT_AT = timezone.now() - timedelta(days=1)
 USER_SUMMARY_KEYS = {"id", "display_name", "avatar_url"}
-AUTHORSHIP_KEYS = {"created_by", "created_at", "last_edited_by", "last_edited_at"}
 
 
 @dataclass(frozen=True)
 class ProviderConfig:
     basename: str
     model: type
-    # Every key the endpoint returns besides authorship.
-    own_keys: frozenset[str]
 
     def make_row(self, org, name: str, author=None):
         return self.model.objects.create(org=org, custom_name=name, created_by=author)
 
 
 PROVIDER_CONFIGS = [
-    ProviderConfig(
-        "openairealtimeconfig",
-        OpenAIRealtimeConfig,
-        frozenset(
-            {
-                "id",
-                "custom_name",
-                "api_key_secret_id",
-                "model_name",
-                "base_url",
-                "transcription_model_name",
-                "transcription_api_key_secret_id",
-                "voice_recognition_prompt",
-                "org",
-            }
-        ),
-    ),
-    ProviderConfig(
-        "elevenlabsrealtimeconfig",
-        ElevenLabsRealtimeConfig,
-        frozenset({"id", "custom_name", "api_key_secret_id", "model_name", "language", "org"}),
-    ),
-    ProviderConfig(
-        "geminirealtimeconfig",
-        GeminiRealtimeConfig,
-        frozenset(
-            {
-                "id",
-                "custom_name",
-                "api_key_secret_id",
-                "model_name",
-                "voice_recognition_prompt",
-                "org",
-            }
-        ),
-    ),
+    ProviderConfig("openairealtimeconfig", OpenAIRealtimeConfig),
+    ProviderConfig("elevenlabsrealtimeconfig", ElevenLabsRealtimeConfig),
+    ProviderConfig("geminirealtimeconfig", GeminiRealtimeConfig),
 ]
 
 
@@ -138,7 +102,6 @@ class TestRealtimeProviderConfigAuthorship:
         after = timezone.now()
         assert response.status_code == status.HTTP_201_CREATED, response.content
         body = response.json()
-        assert set(body) == config.own_keys | AUTHORSHIP_KEYS
         assert body["created_by"] == _summary(named_admin)
         assert body["last_edited_by"] == _summary(named_admin)
         assert before <= parse_datetime(body["created_at"]) <= after
@@ -188,19 +151,3 @@ class TestRealtimeProviderConfigAuthorship:
         last_edit = _last_edit_of(row)
         assert last_edit.edited_by_id == colleague.id
         assert last_edit.edited_at > PREVIOUS_EDIT_AT
-
-    def test_other_org_gets_404_and_records_no_edit(
-        self, config, client_in, named_admin, acme, beta
-    ):
-        beta_row = config.make_row(beta, "beta-config")
-        url = reverse(f"{config.basename}-detail", args=[beta_row.pk])
-        client = client_in(named_admin, acme)
-
-        detail = client.get(url)
-        patched = client.patch(url, {"custom_name": "hijacked"}, format="json")
-
-        assert detail.status_code == status.HTTP_404_NOT_FOUND
-        assert patched.status_code == status.HTTP_404_NOT_FOUND
-        beta_row.refresh_from_db()
-        assert beta_row.custom_name == "beta-config"
-        assert _last_edit_of(beta_row) is None

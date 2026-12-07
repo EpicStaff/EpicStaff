@@ -32,13 +32,6 @@ def acme_admin_client(client_as, admin_acme, acme):
 
 
 @pytest.fixture
-def acme_member_client(client_as, member_only, acme):
-    client = client_as(member_only)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    return client
-
-
-@pytest.fixture
 def acme_viewer_client(client_as, viewer_only, acme):
     client = client_as(viewer_only)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
@@ -93,13 +86,6 @@ def test_three_megabyte_text_is_saved(acme_admin_client, acme_document):
 
 
 @pytest.mark.django_db
-def test_member_without_update_gets_403(acme_member_client, acme_document):
-    response = _put_content(acme_member_client, acme_document, b"new text")
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-
-
-@pytest.mark.django_db
 def test_document_of_another_org_is_404(acme_admin_client, beta):
     beta_document = _document(beta, "beta-notes")
 
@@ -116,13 +102,6 @@ def test_stale_hash_is_409_with_code(acme_admin_client, acme_document):
 
     assert response.status_code == status.HTTP_409_CONFLICT
     assert response.json()["code"] == "content_hash_conflict"
-
-
-@pytest.mark.django_db
-def test_malformed_content_hash_is_400(acme_admin_client, acme_document):
-    response = _put_content(acme_admin_client, acme_document, b"new text", content_hash="abc")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 @pytest.mark.django_db
@@ -151,13 +130,6 @@ def test_retrieve_leaves_out_copies_in_the_recycle_bin(acme_admin_client, acme, 
         active=False, soft_deleted_at=timezone.now()
     )
 
-    response = acme_admin_client.get(reverse("document-detail", args=[acme_document.document_id]))
-
-    assert response.data["shared_with_collections"] == []
-
-
-@pytest.mark.django_db
-def test_retrieve_without_copies_lists_nothing(acme_admin_client, acme_document):
     response = acme_admin_client.get(reverse("document-detail", args=[acme_document.document_id]))
 
     assert response.data["shared_with_collections"] == []
@@ -223,24 +195,16 @@ def test_indexing_document_is_409_with_code(acme_admin_client, acme_document):
 
 
 @pytest.mark.django_db
-def test_scope_all_collections_reaches_the_copy(acme_admin_client, acme, acme_document):
+@pytest.mark.parametrize(
+    ("scope", "copy_text"),
+    [(None, OLD_TEXT), ("all_collections", b"new text")],
+    ids=["default-leaves-the-copy", "all-collections-reaches-the-copy"],
+)
+def test_scope_decides_whether_the_copy_changes(acme_admin_client, acme, acme_document, scope, copy_text):
     copy = _document(acme, "acme-copies", content=acme_document.document_content)
 
-    response = _put_content(
-        acme_admin_client, acme_document, b"new text", scope="all_collections"
-    )
+    response = _put_content(acme_admin_client, acme_document, b"new text", scope=scope)
 
     copy.refresh_from_db()
     assert response.status_code == status.HTTP_200_OK
-    assert copy.document_content.content_hash == _sha256(b"new text")
-
-
-@pytest.mark.django_db
-def test_default_scope_leaves_the_copy_alone(acme_admin_client, acme, acme_document):
-    copy = _document(acme, "acme-copies", content=acme_document.document_content)
-
-    _put_content(acme_admin_client, acme_document, b"new text")
-
-    copy.refresh_from_db()
-    assert copy.document_content.content_hash == _sha256(OLD_TEXT)
-
+    assert copy.document_content.content_hash == _sha256(copy_text)

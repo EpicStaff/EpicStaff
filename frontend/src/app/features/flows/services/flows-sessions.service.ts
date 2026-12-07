@@ -28,7 +28,7 @@ export interface SessionUpdates {
     status: GraphSessionStatus;
 }
 
-export type TriggerType = 'manual' | 'schedule' | 'webhook' | 'telegram' | 'parent_flow';
+export type TriggerType = 'manual' | 'schedule' | 'webhook' | 'telegram' | 'parent_flow' | 'dispatched_by_flow';
 
 /** `test` = a test run started from a trigger node (`trigger.is_test_run`); `live` = everything else. */
 export type SessionRunType = 'live' | 'test';
@@ -38,6 +38,9 @@ export interface SessionTrigger {
     trigger_id: number | null;
     /** True for test runs started from a trigger node with a hand-written payload. */
     is_test_run?: boolean;
+    /** The flow of the session that started this one. Null when there is no such session or it is not visible. */
+    triggered_by_session_graph_id?: number | null;
+    triggered_by_session_graph_name?: string | null;
 }
 
 export interface GraphSessionLight {

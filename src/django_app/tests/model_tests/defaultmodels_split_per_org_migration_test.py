@@ -19,13 +19,14 @@ def legacy_default_models(db):
     """Recreate the schema the split ran against and return its DefaultModels model.
 
     That schema had a nullable org, so the legacy ownerless row can exist, and the
-    default-role columns ai_models 0009 dropped, which the split reads. Postgres DDL is
-    transactional: the test transaction's rollback restores the current schema.
+    default-role columns ai_models 0009 and 0010 dropped, which the split reads. Postgres
+    DDL is transactional: the test transaction's rollback restores the current schema.
     """
     with connection.cursor() as cursor:
         cursor.execute("ALTER TABLE tables_defaultmodels ALTER COLUMN org_id DROP NOT NULL;")
         cursor.execute(
             "ALTER TABLE tables_defaultmodels"
+            " ADD COLUMN agent_fcm_llm_config_id bigint NULL,"
             " ADD COLUMN project_manager_llm_config_id bigint NULL,"
             " ADD COLUMN memory_llm_config_id bigint NULL,"
             " ADD COLUMN memory_embedding_config_id bigint NULL;"
@@ -79,7 +80,9 @@ def test_split_leaves_org_owned_rows_untouched_when_no_ownerless_row_exists(
 ):
     org = Organization.objects.create(name="Split Org")
     llm_config = LLMConfig.objects.create(custom_name="llm", org=org)
-    owned_row = legacy_default_models.objects.create(org_id=org.id, agent_llm_config_id=llm_config.id)
+    owned_row = legacy_default_models.objects.create(
+        org_id=org.id, agent_llm_config_id=llm_config.id
+    )
 
     split_migration.split_defaultmodels_per_org(_apps_before_split(), None)
 

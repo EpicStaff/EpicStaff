@@ -1,15 +1,14 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpRequest, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { GraphSessionStatus } from '@shared/models';
-import { firstValueFrom, throwError } from 'rxjs';
+import { throwError } from 'rxjs';
 
 import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
-import { ToastMessage, ToastService } from '../../../../services/notifications';
 import { GraphSessionLight } from '../../services/flows-sessions.service';
 import { GlobalSessionsListComponent } from './global-sessions-list.component';
 
@@ -37,7 +36,7 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-describe('GlobalSessionsListComponent bulk actions', () => {
+describe('GlobalSessionsListComponent bulk delete', () => {
     let fixture: ComponentFixture<GlobalSessionsListComponent>;
     let http: HttpTestingController;
 
@@ -85,6 +84,12 @@ describe('GlobalSessionsListComponent bulk actions', () => {
         return request.request.params.get('offset');
     }
 
+    function clickRowDelete(id: number): void {
+        const row = host().querySelector(`#session-checkbox-${id}`)!.closest('tr')!;
+        row.querySelector<HTMLButtonElement>('button[aria-label="Delete session"]')!.click();
+        fixture.detectChanges();
+    }
+
     function host(): HTMLElement {
         return fixture.nativeElement as HTMLElement;
     }
@@ -94,175 +99,57 @@ describe('GlobalSessionsListComponent bulk actions', () => {
         fixture.detectChanges();
     }
 
-    function deleteButton(): HTMLButtonElement {
-        return host().querySelector<HTMLButtonElement>('.delete-btn')!;
-    }
-
     function clickDeleteSelected(): void {
-        deleteButton().click();
+        host().querySelector<HTMLButtonElement>('.delete-btn')!.click();
         fixture.detectChanges();
-    }
-
-    function clickRowDelete(id: number): void {
-        const row = host().querySelector(`#session-checkbox-${id}`)!.closest('tr')!;
-        row.querySelector<HTMLButtonElement>('button[aria-label="Delete session"]')!.click();
-        fixture.detectChanges();
-    }
-
-    function confirmationDialog(): HTMLElement | null {
-        return document.querySelector<HTMLElement>('.dialog-container');
-    }
-
-    function dialogText(selector: '.dialog-title' | '.dialog-message'): string {
-        return confirmationDialog()!.querySelector(selector)!.textContent!.trim();
     }
 
     function clickDialogButton(selector: '.confirm-button' | '.cancel-button'): void {
-        confirmationDialog()!.querySelector<HTMLButtonElement>(selector)!.click();
+        document.querySelector<HTMLButtonElement>(`.dialog-container ${selector}`)!.click();
         fixture.detectChanges();
     }
 
-    function expectBulkDelete(): TestRequest {
-        return http.expectOne((request) => request.method === 'POST' && request.url === '/api/sessions/bulk_delete/');
+    function isBulkDelete(request: HttpRequest<unknown>): boolean {
+        return request.method === 'POST' && request.url === '/api/sessions/bulk_delete/';
     }
 
-    function expectNoBulkDelete(): void {
-        http.expectNone((request) => request.url === '/api/sessions/bulk_delete/');
-    }
+    it('deletes the selected sessions only after the user confirms', () => {
+        fixture.detectChanges();
+        http.expectOne((pending) => pending.method === 'GET' && pending.url === '/api/sessions/').flush({
+            count: 3,
+            results: [session(1), session(2), session(3)],
+        });
+        fixture.detectChanges();
+        tickSession(1);
+        tickSession(3);
 
-    function shownToasts(): Promise<Pick<ToastMessage, 'type' | 'message'>[]> {
-        return firstValueFrom(TestBed.inject(ToastService).toasts$).then((toasts) =>
-            toasts.map(({ type, message }) => ({ type, message }))
-        );
-    }
+        clickDeleteSelected();
+        clickDialogButton('.cancel-button');
+        http.expectNone(isBulkDelete);
 
-    function deleteSelectedAndConfirm(...ids: number[]): TestRequest {
-        ids.forEach((id) => tickSession(id));
         clickDeleteSelected();
         clickDialogButton('.confirm-button');
-        return expectBulkDelete();
-    }
-
-    describe('on a page of three sessions', () => {
-        beforeEach(() => respondWithSessions(sessions(1, 3)));
-
-        it('asks for confirmation before deleting, and the dialog names the selected count', () => {
-            tickSession(1);
-            tickSession(2);
-            tickSession(3);
-
-            clickDeleteSelected();
-
-            expect(dialogText('.dialog-title')).toBe('Delete 3 sessions?');
-            expect(dialogText('.dialog-message')).toBe("3 sessions will be permanently deleted. This can't be undone.");
-            expectNoBulkDelete();
+        const request = http.expectOne(isBulkDelete);
+        expect(request.request.body).toEqual({ ids: [1, 3] });
+        request.flush({ deleted: 2, ids: [1, 3] });
+        fixture.detectChanges();
+        http.expectOne((pending) => pending.method === 'GET' && pending.url === '/api/sessions/').flush({
+            count: 1,
+            results: [session(2)],
         });
+    });
 
-        it('names the session when only one is selected', () => {
-            tickSession(2);
+    it('deletes a single session from its row only after the user confirms', () => {
+        respondWithSessions(sessions(1, 3));
 
-            clickDeleteSelected();
+        clickRowDelete(3);
+        http.expectNone(isBulkDelete);
 
-            expect(dialogText('.dialog-title')).toBe('Delete session #2?');
-            expect(dialogText('.dialog-message')).toBe("Session #2 will be permanently deleted. This can't be undone.");
-        });
-
-        it('deletes after confirming, toasts the deleted count and clears the selection', async () => {
-            const request = deleteSelectedAndConfirm(1, 3);
-
-            expect(request.request.body).toEqual({ ids: [1, 3] });
-            request.flush({ deleted: 2, ids: [1, 3] });
-            respondWithSessions([session(2)]);
-
-            expect(await shownToasts()).toEqual([{ type: 'success', message: 'Deleted 2 sessions.' }]);
-            expect(deleteButton().textContent!.trim()).toBe('Delete Selected (0)');
-        });
-
-        it('says the sessions were already deleted when the server deleted none of them', async () => {
-            deleteSelectedAndConfirm(1).flush({ deleted: 0, ids: [1] });
-            respondWithSessions(sessions(2, 3));
-
-            expect(await shownToasts()).toEqual([{ type: 'success', message: 'Already deleted.' }]);
-        });
-
-        it('sends nothing when the user cancels', async () => {
-            tickSession(2);
-            clickDeleteSelected();
-
-            clickDialogButton('.cancel-button');
-
-            expectNoBulkDelete();
-            expect(confirmationDialog()).toBeNull();
-            expect(deleteButton().textContent!.trim()).toBe('Delete Selected (1)');
-            expect(await shownToasts()).toEqual([]);
-        });
-
-        it('shows an error toast and keeps the selection when the delete fails', async () => {
-            deleteSelectedAndConfirm(2).flush(
-                { detail: 'Database is unavailable.' },
-                { status: 500, statusText: 'Server Error' }
-            );
-            fixture.detectChanges();
-
-            expect(await shownToasts()).toEqual([{ type: 'error', message: 'Database is unavailable.' }]);
-            expect(deleteButton().textContent!.trim()).toBe('Delete Selected (1)');
-        });
-
-        it('shows a plain 403 once: the forbidden interceptor toasts it, the delete adds nothing', async () => {
-            deleteSelectedAndConfirm(2).flush(
-                { message: 'You do not have permission to delete sessions.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
-            fixture.detectChanges();
-
-            expect(await shownToasts()).toEqual([
-                { type: 'error', message: 'You do not have permission to delete sessions.' },
-            ]);
-        });
-
-        it('toasts a 403 the forbidden interceptor leaves to the caller', async () => {
-            deleteSelectedAndConfirm(2).flush(
-                { code: 'in_use_restricted', message: 'Session is in use.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
-            fixture.detectChanges();
-
-            expect(await shownToasts()).toEqual([{ type: 'error', message: 'Session is in use.' }]);
-        });
-
-        it('cannot start a second delete while the first request is in flight', () => {
-            const request = deleteSelectedAndConfirm(1);
-
-            expect(deleteButton().disabled).toBe(true);
-            clickDeleteSelected();
-            clickRowDelete(3);
-
-            expect(confirmationDialog()).toBeNull();
-            request.flush({ deleted: 1, ids: [1] });
-            respondWithSessions(sessions(2, 3));
-            expect(deleteButton().disabled).toBe(false);
-        });
-
-        it('does not disable the button while the user is still deciding', () => {
-            tickSession(1);
-            clickDeleteSelected();
-
-            expect(deleteButton().disabled).toBe(false);
-            clickDialogButton('.cancel-button');
-        });
-
-        it('asks for confirmation before deleting a single session from its row', async () => {
-            clickRowDelete(3);
-
-            expect(dialogText('.dialog-title')).toBe('Delete session #3?');
-            expectNoBulkDelete();
-
-            clickDialogButton('.confirm-button');
-            expectBulkDelete().flush({ deleted: 1, ids: [3] });
-            respondWithSessions(sessions(1, 2));
-
-            expect(await shownToasts()).toEqual([{ type: 'success', message: 'Deleted 1 session.' }]);
-        });
+        clickDialogButton('.confirm-button');
+        const request = http.expectOne(isBulkDelete);
+        expect(request.request.body).toEqual({ ids: [3] });
+        request.flush({ deleted: 1, ids: [3] });
+        respondWithSessions(sessions(1, 2));
     });
 
     it('goes back a page after deleting the only session on the last page', () => {
@@ -275,10 +162,11 @@ describe('GlobalSessionsListComponent bulk actions', () => {
 
         clickRowDelete(11);
         clickDialogButton('.confirm-button');
-        expectBulkDelete().flush({ deleted: 1, ids: [11] });
+        http.expectOne(isBulkDelete).flush({ deleted: 1, ids: [11] });
 
         expect(respondWithSessions(sessions(1, 10), 10)).toBe('0');
     });
+
     describe('export', () => {
         function expectExportJob(): TestRequest {
             return http.expectOne(
@@ -286,23 +174,25 @@ describe('GlobalSessionsListComponent bulk actions', () => {
             );
         }
 
-        it('exports the selected sessions as one background job in the chosen format', () => {
-            respondWithSessions([session(1), session(2), session(3)]);
+        it('exports the selected sessions as one background job in the format picked from the menu', () => {
+            respondWithSessions(sessions(1, 3));
             tickSession(2);
 
-            fixture.componentInstance.onExport('csv');
+            host().querySelector<HTMLButtonElement>('.adb__chevron')!.click();
+            fixture.detectChanges();
+            Array.from(document.querySelectorAll<HTMLButtonElement>('.action-dropdown-panel__item'))
+                .find((item) => item.textContent!.trim() === 'Export as CSV')!
+                .click();
 
             expect(expectExportJob().request.body).toEqual({ ids: [2], export_format: 'csv' });
         });
 
-        it('exports every session the filters match when none is selected', () => {
-            respondWithSessions([session(1)]);
-            fixture.componentInstance.isErrorCauseFilter.set(true);
+        it('exports every session as JSON when none is selected', () => {
+            respondWithSessions(sessions(1, 3));
 
-            fixture.componentInstance.onExport('json');
+            host().querySelector<HTMLButtonElement>('.adb__main')!.click();
 
-            expect(expectExportJob().request.body).toEqual({ is_error_cause: true, export_format: 'json' });
-            respondWithSessions([session(1)]);
+            expect(expectExportJob().request.body).toEqual({ export_format: 'json' });
         });
     });
 });

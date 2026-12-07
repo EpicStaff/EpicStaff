@@ -67,47 +67,51 @@ def test_routing_to_a_foreign_node_does_not_export_its_name(
     assert rule[-1] == f"node #{foreign.id}"
 
 
-def _system_one_rule(cdt_node, group, config):
-    prompt = ClassificationDecisionTablePrompt.objects.create(
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "with_config, expected_model_cell",
+    [(True, "System One: jev"), (False, "System One: (no config)")],
+    ids=["with-config", "no-config"],
+)
+def test_system_one_rule_shows_its_config_and_question_names(
+    default_org, cdt_condition_group_factory, with_config, expected_model_cell
+):
+    _, cdt_node, _, group = cdt_condition_group_factory(default_org)
+    config = (
+        SystemOneConfig.objects.create(
+            org=default_org, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
+        )
+        if with_config
+        else None
+    )
+    group.prompt = ClassificationDecisionTablePrompt.objects.create(
         cdt_node=cdt_node,
         prompt_key="company_check",
         kind="system_one",
         system_one_config=config,
         questions={"is_engineering": {"type": "noul", "instructions": "Engineering?"}},
     )
-    group.prompt = prompt
     group.save()
+
     rows = list(csv.reader(export_condition_groups_csv(cdt_node).getvalue().splitlines()))
+
     [rule] = [row for row in rows if row and row[0] == "1"]
-    return rule
+    assert rule[5:7] == ["is_engineering", expected_model_cell]
 
 
 @pytest.mark.django_db
-def test_system_one_rule_shows_its_config_and_question_names(default_org, cdt_condition_group_factory):
-    _, cdt_node, _, group = cdt_condition_group_factory(default_org)
-    config = SystemOneConfig.objects.create(
-        org=default_org, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
-    )
-
-    rule = _system_one_rule(cdt_node, group, config)
-
-    assert rule[5:7] == ["is_engineering", "System One: jev"]
-
-
-@pytest.mark.django_db
-def test_system_one_rule_without_a_config_says_so(default_org, cdt_condition_group_factory):
-    _, cdt_node, _, group = cdt_condition_group_factory(default_org)
-
-    rule = _system_one_rule(cdt_node, group, None)
-
-    assert rule[5:7] == ["is_engineering", "System One: (no config)"]
-
-
-@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "parameters, expected_row",
+    [
+        ({"temperature": 0.2, "max_tokens": 900}, ["MyGPT-4o", "gpt-4o", "0.2", "900"]),
+        ({}, ["MyGPT-4o", "gpt-4o", "", ""]),
+    ],
+    ids=["settings-set", "settings-missing"],
+)
 def test_ai_models_block_shows_settings_from_parameters_and_never_the_connection(
-    default_org, cdt_condition_group_factory, llm_config
+    default_org, cdt_condition_group_factory, llm_config, parameters, expected_row
 ):
-    llm_config.parameters = {"temperature": 0.2, "max_tokens": 900}
+    llm_config.parameters = parameters
     llm_config.connection = {"base_url": "https://gateway.example", "deployment_id": "prod"}
     llm_config.save()
     _, cdt_node, _, _ = cdt_condition_group_factory(default_org)
@@ -117,23 +121,8 @@ def test_ai_models_block_shows_settings_from_parameters_and_never_the_connection
     output = export_condition_groups_csv(cdt_node).getvalue()
     rows = list(csv.reader(output.splitlines()))
 
-    assert ["MyGPT-4o", "gpt-4o", "0.2", "900"] in rows
+    assert expected_row in rows
     assert "gateway.example" not in output
-
-
-@pytest.mark.django_db
-def test_ai_models_block_leaves_a_setting_the_config_does_not_hold_empty(
-    default_org, cdt_condition_group_factory, llm_config
-):
-    llm_config.parameters = {}
-    llm_config.save()
-    _, cdt_node, _, _ = cdt_condition_group_factory(default_org)
-    cdt_node.default_llm_config = llm_config
-    cdt_node.save()
-
-    rows = list(csv.reader(export_condition_groups_csv(cdt_node).getvalue().splitlines()))
-
-    assert ["MyGPT-4o", "gpt-4o", "", ""] in rows
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +260,9 @@ def test_llm_rule_shows_the_model_its_prompt_runs_on(
         cdt_node=cdt_node,
         prompt_key="intent",
         prompt_text="What does the customer want?",
-        llm_config=_config(default_org, "Prompt Model", gpt_35_llm) if prompt_has_own_config else None,
+        llm_config=_config(default_org, "Prompt Model", gpt_35_llm)
+        if prompt_has_own_config
+        else None,
     )
     group.save()
 

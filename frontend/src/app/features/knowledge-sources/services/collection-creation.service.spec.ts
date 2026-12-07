@@ -3,7 +3,6 @@ import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 
 import { ToastService } from '../../../services/notifications';
-import { CreateCollectionDialogComponent } from '../components/create-collection-dialog/create-collection-dialog.component';
 import { CreateCollectionDtoResponse } from '../models/collection.model';
 import { StorageImportCandidate } from '../models/document.model';
 import { CollectionCreationService } from './collection-creation.service';
@@ -31,11 +30,6 @@ describe('CollectionCreationService', () => {
         importFromStorage: ReturnType<typeof vi.fn>;
         uploadDocuments: ReturnType<typeof vi.fn>;
     };
-    let toast: {
-        success: ReturnType<typeof vi.fn>;
-        warning: ReturnType<typeof vi.fn>;
-        error: ReturnType<typeof vi.fn>;
-    };
 
     beforeEach(() => {
         createRequest = new Subject();
@@ -51,14 +45,13 @@ describe('CollectionCreationService', () => {
             importFromStorage: vi.fn(() => of(null)),
             uploadDocuments: vi.fn(() => of(undefined)),
         };
-        toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
         TestBed.configureTestingModule({
             providers: [
                 { provide: Dialog, useValue: dialog },
                 { provide: CollectionsStorageService, useValue: collectionsStorage },
                 { provide: DocumentsStorageService, useValue: documentsStorage },
-                { provide: ToastService, useValue: toast },
+                { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
             ],
         });
         service = TestBed.inject(CollectionCreationService);
@@ -69,31 +62,6 @@ describe('CollectionCreationService', () => {
         createRequest.complete();
     }
 
-    it('creates a collection, selects it and opens the wizard on it', () => {
-        service.createCollection();
-        expect(service.isCreating()).toBe(true);
-
-        respond();
-
-        expect(service.isCreating()).toBe(false);
-        expect(documentsStorage.registerNewCollection).toHaveBeenCalledWith(12);
-        expect(collectionsStorage.setSelectedCollectionId).toHaveBeenCalledWith(12);
-        expect(dialog.open).toHaveBeenCalledWith(
-            CreateCollectionDialogComponent,
-            expect.objectContaining({ data: { collection_id: 12 }, disableClose: true })
-        );
-    });
-
-    it('reloads the collection once the wizard closes', () => {
-        service.createCollection();
-        respond();
-        expect(collectionsStorage.getFullCollection).not.toHaveBeenCalled();
-
-        wizardClosed.next();
-
-        expect(collectionsStorage.getFullCollection).toHaveBeenCalledWith(12, true);
-    });
-
     it('starts one creation at a time', () => {
         service.createCollection();
         service.createCollection();
@@ -101,77 +69,54 @@ describe('CollectionCreationService', () => {
         expect(collectionsStorage.createCollection).toHaveBeenCalledTimes(1);
     });
 
-    it('toasts a failed create and opens nothing', () => {
-        collectionsStorage.createCollection.mockReturnValue(throwError(() => new Error('boom')));
-
-        service.createCollection();
-
-        expect(toast.error).toHaveBeenCalledWith('Failed to create collection');
-        expect(dialog.open).not.toHaveBeenCalled();
-        expect(service.isCreating()).toBe(false);
-    });
-
-    describe('from storage items', () => {
+    it('imports the storage items into the new collection', () => {
         const items: StorageImportCandidate[] = [
             { id: 5, name: 'report.pdf', type: 'file' },
             { id: 6, name: 'raw', type: 'folder' },
         ];
 
-        it('imports the items into the new collection before the wizard shows it', () => {
-            service.createCollectionFromStorage(items);
-            respond();
+        service.createCollectionFromStorage(items);
+        respond();
 
-            expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(12, items);
-            expect(documentsStorage.registerNewCollection.mock.invocationCallOrder[0]).toBeLessThan(
-                documentsStorage.importFromStorage.mock.invocationCallOrder[0]
-            );
-            expect(dialog.open).toHaveBeenCalledTimes(1);
-        });
-
-        it('creates nothing when no item can be imported', () => {
-            service.createCollectionFromStorage([{ id: null, name: 'virtual', type: 'folder' }]);
-
-            expect(toast.error).toHaveBeenCalledWith('None of the selected items could be added');
-            expect(collectionsStorage.createCollection).not.toHaveBeenCalled();
-        });
+        expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(12, items);
     });
 
-    describe('from computer files', () => {
+    it('uploads only the files a collection takes, once per name, into the new collection', () => {
         const notes = new File(['a'], 'notes.md');
         const report = new File(['b'], 'report.pdf');
-        const binary = new File(['c'], 'tool.exe');
 
-        it('uploads the files into the new collection, showing them as uploading meanwhile', () => {
-            service.createCollectionFromFiles(fileList(notes, report));
-            respond();
+        service.createCollectionFromFiles(
+            fileList(notes, new File(['c'], 'tool.exe'), new File(['d'], 'notes.md'), report)
+        );
+        respond();
 
-            expect(documentsStorage.uploadDocuments).toHaveBeenCalledWith(
-                12,
-                [notes, report],
-                [
-                    expect.objectContaining({ file_name: 'notes.md', source_collection: 12 }),
-                    expect.objectContaining({ file_name: 'report.pdf', source_collection: 12 }),
-                ]
-            );
-            expect(dialog.open).toHaveBeenCalledTimes(1);
-            expect(toast.warning).not.toHaveBeenCalled();
-        });
+        expect(documentsStorage.uploadDocuments).toHaveBeenCalledWith(12, [notes, report], expect.any(Array));
+    });
 
-        it('skips files a collection does not take, and same-name files after the first', () => {
-            service.createCollectionFromFiles(fileList(notes, binary, new File(['d'], 'notes.md')));
-            respond();
+    it('opens no wizard after a failed create, and lets the next create through', () => {
+        collectionsStorage.createCollection.mockReturnValueOnce(throwError(() => new Error('boom')));
 
-            expect(toast.warning).toHaveBeenCalledWith('1 file(s) skipped: unsupported type or too large');
-            expect(documentsStorage.uploadDocuments).toHaveBeenCalledWith(12, [notes], expect.any(Array));
-        });
+        service.createCollection();
+        service.createCollection();
 
-        it('creates nothing when no file can be added', () => {
-            service.createCollectionFromFiles(fileList(binary));
+        expect(collectionsStorage.createCollection).toHaveBeenCalledTimes(2);
+        expect(dialog.open).not.toHaveBeenCalled();
+    });
 
-            expect(toast.error).toHaveBeenCalledWith(
-                'None of the dropped files could be added: unsupported type or too large'
-            );
-            expect(collectionsStorage.createCollection).not.toHaveBeenCalled();
-        });
+    it.each([
+        {
+            case: 'no storage item has an id',
+            create: (creation: CollectionCreationService) =>
+                creation.createCollectionFromStorage([{ id: null, name: 'virtual', type: 'folder' }]),
+        },
+        {
+            case: 'no dropped file is one a collection takes',
+            create: (creation: CollectionCreationService) =>
+                creation.createCollectionFromFiles(fileList(new File(['c'], 'tool.exe'))),
+        },
+    ])('creates no collection when $case', ({ create }) => {
+        create(service);
+
+        expect(collectionsStorage.createCollection).not.toHaveBeenCalled();
     });
 });

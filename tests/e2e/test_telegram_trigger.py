@@ -1,11 +1,10 @@
 """Telegram trigger: a Telegram update, sent as a test run, reaches the flow through the node's fields.
 
-Only the test-run path: Telegram itself cannot reach the e2e stack. A Telegram trigger needs a
-public https address (WEBHOOK_PUBLIC_BASE_URL) and the bot is registered at the fixed api.telegram.org, so an update
-posted by Telegram needs the internet. The node is saved without
-a webhook trigger or a bot token (both optional); its registration then fails and is only
-logged. A test run starts the flow at the node with the payload as `telegram_payload`, as a
-real update would, and the node copies each selected field into its variable.
+The test-run path, with no webhook service: the node is saved without a webhook trigger or a bot
+token (both optional); its registration then fails and is only logged. A test run starts the flow
+at the node with the payload as `telegram_payload`, as a real update would, and the node copies each
+selected field into its variable. An update posted to the webhook service, through the trigger and
+its secret token, is in `test_telegram_webhook.py`.
 Created as the superadmin: saving trigger nodes and test runs need `flows:use` and `flows:update`.
 """
 

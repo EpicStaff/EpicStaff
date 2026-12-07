@@ -41,17 +41,11 @@ def client_member(db, django_user_model, org_a):  # files = CRU + EXPORT
     )
 
 
-@pytest.fixture
-def client_viewer(db, django_user_model, org_a):  # files = READ only
-    return _client(
-        _user(django_user_model, org_a, BuiltInRole.VIEWER, "fv@example.com"), org_a
-    )
-
-
 @pytest.mark.django_db
-def test_cross_org_move_denied_for_member(client_member, org_a, org_b):
+@pytest.mark.parametrize("operation", ["move", "copy"])
+def test_cross_org_transfer_denied_for_member(client_member, org_a, org_b, operation):
     resp = client_member.post(
-        "/api/storage/move/",
+        f"/api/storage/{operation}/",
         {
             "from_path": "a.txt",
             "to_path": "b.txt",
@@ -64,21 +58,6 @@ def test_cross_org_move_denied_for_member(client_member, org_a, org_b):
 
 
 @pytest.mark.django_db
-def test_cross_org_copy_denied_for_member(client_member, org_a, org_b):
-    resp = client_member.post(
-        "/api/storage/copy/",
-        {
-            "from_path": "a.txt",
-            "to_path": "b.txt",
-            "source_org_id": org_a.id,
-            "destination_org_id": org_b.id,
-        },
-        format="json",
-    )
-    assert resp.status_code == 403
-
-
-@pytest.mark.django_db
 def test_graph_files_cross_org_404(client_member, org_b):
     other = Graph.objects.create(name="B flow", org=org_b)
     resp = client_member.get(f"/api/storage/graph-files/?graph_id={other.id}")
@@ -86,31 +65,30 @@ def test_graph_files_cross_org_404(client_member, org_b):
 
 
 # add-to-graph: a cross-org graph id and a non-existent id are rejected
-# identically (400 "Graphs not found") — no cross-org existence leak. The check
-# runs before any storage-backend call.
+# identically — no cross-org existence leak. The check runs before any
+# storage-backend call.
 
 
 @pytest.mark.django_db
-def test_add_to_graph_cross_org_graph_rejected(client_member, org_b):
+def test_add_to_graph_cross_org_graph_answers_like_a_missing_one(client_member, org_b):
     b_graph = Graph.objects.create(name="B flow", org=org_b)
-    resp = client_member.post(
-        "/api/storage/add-to-graph/",
-        {"paths": ["report.pdf"], "graph_ids": [b_graph.id]},
-        format="json",
-    )
-    assert resp.status_code == 400
-    assert "not found" in str(resp.data).lower()
 
+    def add(graph_id):
+        return client_member.post(
+            "/api/storage/add-to-graph/",
+            {"paths": ["report.pdf"], "graph_ids": [graph_id]},
+            format="json",
+        )
 
-@pytest.mark.django_db
-def test_add_to_graph_nonexistent_graph_rejected(client_member):
-    resp = client_member.post(
-        "/api/storage/add-to-graph/",
-        {"paths": ["report.pdf"], "graph_ids": [999999]},
-        format="json",
+    missing_id = 987654321
+    foreign = add(b_graph.id)
+    missing = add(missing_id)
+
+    assert foreign.status_code == missing.status_code == 400
+    # The error names the ids it could not find; apart from the id, both answers match.
+    assert str(foreign.data).replace(f"[{b_graph.id}]", "[<id>]") == str(missing.data).replace(
+        f"[{missing_id}]", "[<id>]"
     )
-    assert resp.status_code == 400
-    assert "not found" in str(resp.data).lower()
 
 
 # ---- Negative RBAC tests for add_to_graph / remove_from_graph ----
@@ -140,22 +118,15 @@ def client_files_only(db, django_user_model, org_a, files_only_role):
 
 
 @pytest.mark.django_db
-def test_add_to_graph_denied_without_flows_update(client_files_only, org_a):
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("post", "add-to-graph"), ("delete", "remove-from-graph")],
+)
+def test_graph_link_needs_flows_update(client_files_only, org_a, method, path):
     graph = Graph.objects.create(name="A flow", org=org_a)
-    resp = client_files_only.post(
-        "/api/storage/add-to-graph/",
+    resp = getattr(client_files_only, method)(
+        f"/api/storage/{path}/",
         {"paths": ["report.pdf"], "graph_ids": [graph.id]},
-        format="json",
-    )
-    assert resp.status_code == 403
-
-
-@pytest.mark.django_db
-def test_remove_from_graph_denied_without_flows_update(client_files_only, org_a):
-    graph = Graph.objects.create(name="A flow", org=org_a)
-    resp = client_files_only.delete(
-        "/api/storage/remove-from-graph/",
-        {"paths": ["file.txt"], "graph_ids": [graph.id]},
         format="json",
     )
     assert resp.status_code == 403

@@ -50,6 +50,34 @@ def delete_venv(auth_client, binding):
     return auth_client.delete(f"/api/venvs/{binding.pk}/")
 
 
+def _python_code(venv):
+    return PythonCode.objects.create(code="def main(): return 1", entrypoint="main", venv=venv)
+
+
+def _held_by_tool(org, venv):
+    PythonCodeTool.objects.create(
+        python_code=_python_code(venv), org_id=org.id, name="Extract PDF", description=""
+    )
+
+
+def _held_by_node(org, venv):
+    graph = Graph.objects.create(name="Flow", org=org)
+    PythonNode.objects.create(graph=graph, python_code=_python_code(venv), node_name="Transform")
+
+
+def _held_by_orphaned_code(org, venv):
+    # Deleting a tool leaves its PythonCode behind, so a row can outlive every owner.
+    _python_code(venv)
+
+
+def _held_by_binned_node(org, venv):
+    # A binned node can be restored, so it keeps its environment. The flow is binned
+    # through its own delete, which is how a user gets here.
+    graph = Graph.objects.create(name="Flow", org=org)
+    PythonNode.objects.create(graph=graph, python_code=_python_code(venv), node_name="Python-Node #1")
+    graph.delete()
+
+
 @pytest.mark.django_db
 def test_an_unused_venv_is_deleted(auth_client, binding, sandbox_client):
     response = delete_venv(auth_client, binding)
@@ -61,117 +89,37 @@ def test_an_unused_venv_is_deleted(auth_client, binding, sandbox_client):
 
 
 @pytest.mark.django_db
-def test_a_venv_a_tool_runs_in_is_refused(auth_client, default_org, binding, sandbox_client):
-    python_code = PythonCode.objects.create(
-        code="def main(): return 1", entrypoint="main", venv=binding
-    )
-    PythonCodeTool.objects.create(
-        python_code=python_code, org_id=default_org.id, name="Extract PDF", description=""
-    )
+@pytest.mark.parametrize(
+    ("hold", "named_owner"),
+    [
+        (_held_by_tool, "Extract PDF"),
+        (_held_by_node, "Transform"),
+        (_held_by_orphaned_code, None),
+        (_held_by_binned_node, "Python-Node #1"),
+    ],
+    ids=["tool", "node", "orphaned-code", "binned-node"],
+)
+def test_a_venv_still_in_use_is_refused_before_anything_is_released(
+    auth_client, default_org, binding, sandbox_client, hold, named_owner
+):
+    hold(default_org, binding)
 
     response = delete_venv(auth_client, binding)
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert "Extract PDF" in response.data["message"]
-    # Nothing was released: refusing after the upstream delete would leave the
-    # binding pointing at a venv that no longer exists.
+    if named_owner:
+        assert named_owner in response.data["message"]
+    # Refusing after the upstream delete would leave the binding pointing at a
+    # venv that no longer exists.
     sandbox_client.remove.assert_not_called()
     assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
-
-
-@pytest.mark.django_db
-def test_a_venv_a_node_runs_in_is_refused(auth_client, default_org, binding, sandbox_client):
-    python_code = PythonCode.objects.create(
-        code="def main(): return 1", entrypoint="main", venv=binding
-    )
-    graph = Graph.objects.create(name="Flow", org=default_org)
-    PythonNode.objects.create(graph=graph, python_code=python_code, node_name="Transform")
-
-    response = delete_venv(auth_client, binding)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert "Transform" in response.data["message"]
-    sandbox_client.remove.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_a_venv_held_only_by_orphaned_code_says_so(auth_client, binding, sandbox_client):
-    """Deleting a tool leaves its PythonCode behind, so a row can outlive every
-    owner. The venv stays locked, and the message has to admit there is nothing
-    to go and unlink."""
-    PythonCode.objects.create(code="def main(): return 1", entrypoint="main", venv=binding)
-
-    response = delete_venv(auth_client, binding)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert "no tool or node uses any more" in response.data["message"]
-    sandbox_client.remove.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_an_owner_in_the_recycle_bin_still_holds_it_and_says_so(
-    auth_client, default_org, binding, sandbox_client
-):
-    """A binned node can be restored, so it keeps its environment. The refusal has
-    to name an action that exists: the node is in no flow any more, so "move it" is
-    a dead end and emptying the recycle bin is the way out.
-
-    The flow is binned through its own delete, which is how a user gets here.
-    """
-    python_code = PythonCode.objects.create(
-        code="def main(): return 1", entrypoint="main", venv=binding
-    )
-    graph = Graph.objects.create(name="Flow", org=default_org)
-    PythonNode.objects.create(graph=graph, python_code=python_code, node_name="Python-Node #1")
-    graph.delete()
-
-    response = delete_venv(auth_client, binding)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert "Python-Node #1" in response.data["message"]
-    assert "recycle bin" in response.data["message"]
-    assert "Move them" not in response.data["message"]
-    sandbox_client.remove.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_a_live_owner_is_named_rather_than_a_binned_one(
-    auth_client, default_org, binding, sandbox_client
-):
-    """With something still live, that is the one the caller can act on."""
-    binned_graph = Graph.objects.create(name="Binned flow", org=default_org)
-    PythonNode.objects.create(
-        graph=binned_graph,
-        python_code=PythonCode.objects.create(code="x", entrypoint="main", venv=binding),
-        node_name="Binned node",
-    )
-    binned_graph.delete()
-
-    live_graph = Graph.objects.create(name="Live flow", org=default_org)
-    PythonNode.objects.create(
-        graph=live_graph,
-        python_code=PythonCode.objects.create(code="y", entrypoint="main", venv=binding),
-        node_name="Live node",
-    )
-
-    response = delete_venv(auth_client, binding)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert "Live node" in response.data["message"]
-    assert "Binned node" not in response.data["message"]
-    assert "Move them" in response.data["message"]
 
 
 @pytest.mark.django_db
 def test_code_in_another_venv_does_not_block_this_one(
     auth_client, default_org, binding, other_binding, sandbox_client
 ):
-    python_code = PythonCode.objects.create(
-        code="def main(): return 1", entrypoint="main", venv=other_binding
-    )
-    PythonCodeTool.objects.create(
-        python_code=python_code, org_id=default_org.id, name="Other tool", description=""
-    )
+    _held_by_tool(default_org, other_binding)
 
     assert delete_venv(auth_client, binding).status_code == status.HTTP_204_NO_CONTENT
 

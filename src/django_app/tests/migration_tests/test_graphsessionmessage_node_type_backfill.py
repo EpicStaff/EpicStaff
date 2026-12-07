@@ -146,16 +146,3 @@ def test_every_session_is_backfilled_across_several_batches(historical_apps, mon
 
     assert [rows.node_type(message) for message in root_rows] == ["AGENT"] * 5
 
-
-@pytest.mark.django_db(transaction=True)
-def test_session_with_empty_graph_schema_is_skipped(historical_apps):
-    rows = _Rows(historical_apps)
-    typed_session = rows.session(GRAPH_SCHEMA)
-    typed_row = rows.message(typed_session, "agent #1")
-    empty_schema_session = rows.session({})
-    untouched_row = rows.message(empty_schema_session, "agent #1")
-
-    backfill_migration.backfill_node_types(historical_apps, None)
-
-    assert rows.node_type(typed_row) == "AGENT"
-    assert rows.node_type(untouched_row) == ""

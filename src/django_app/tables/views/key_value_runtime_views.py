@@ -11,12 +11,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
 from tables.services.key_value_table_service import KeyValueTableService
 from user_audit.read_only import not_a_user_change
 
-_ACTIVE_STATUSES = (
-    Session.SessionStatus.PENDING,
-    Session.SessionStatus.RUN,
-    Session.SessionStatus.WAIT_FOR_USER,
-)
-
 
 class KeyValueRuntimeAPIView(APIView):
     """Crew's read/write/delete path. The SYSTEM key is superadmin, so this view carries
@@ -50,7 +44,7 @@ class KeyValueRuntimeAPIView(APIView):
         session = Session.objects.select_related("graph").filter(pk=session_id).first()
         if session is None or session.graph is None:
             raise NotFound(f"Session {session_id} not found.")
-        if session.status not in _ACTIVE_STATUSES:
+        if session.status not in Session.ACTIVE_STATUSES:
             raise KeyValueSessionNotActiveError(session_id)
         return session
 

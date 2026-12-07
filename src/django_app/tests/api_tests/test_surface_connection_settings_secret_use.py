@@ -108,34 +108,25 @@ class TestSurfaceConnectionMarkers:
 
         assert response.status_code == 201, response.json()
 
-    def test_keeping_a_marker_without_use_is_allowed(
-        self, no_use_client, python_tool, surface_with_marker
+    @pytest.mark.parametrize(
+        "settings",
+        [MARKER_SETTINGS, {"db_uri": "postgres://"}],
+        ids=["keep marker", "remove marker"],
+    )
+    def test_keeping_or_removing_a_marker_without_use_is_allowed(
+        self, no_use_client, python_tool, surface_with_marker, settings
     ):
         surface, connection = surface_with_marker
 
         response = no_use_client.patch(
             f"{SURFACES_URL}{surface.pk}/",
-            {
-                "instructions": "edited",
-                "python_tools": [_connection(python_tool, MARKER_SETTINGS, connection.pk)],
-            },
+            {"python_tools": [_connection(python_tool, settings, connection.pk)]},
             format="json",
         )
 
         assert response.status_code == 200, response.json()
-
-    def test_removing_a_marker_without_use_is_allowed(
-        self, no_use_client, python_tool, surface_with_marker
-    ):
-        surface, connection = surface_with_marker
-
-        response = no_use_client.patch(
-            f"{SURFACES_URL}{surface.pk}/",
-            {"python_tools": [_connection(python_tool, {"db_uri": "postgres://"}, connection.pk)]},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
+        connection.refresh_from_db()
+        assert connection.settings == settings
 
     def test_copying_a_marker_into_a_new_connection_without_use_is_rejected(
         self, no_use_client, python_tool, surface_with_marker

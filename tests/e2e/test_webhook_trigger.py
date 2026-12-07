@@ -6,27 +6,14 @@ proof that a run started. Wrong keys and unknown paths are refused before anythi
 
 import uuid
 
-from fixtures.webhooks import PAYLOAD_RESULT_KEY, WEBHOOK_KEY_HEADER
-from helpers.api import ApiClient, page_results
+from fixtures.webhooks import PAYLOAD_RESULT_KEY, WEBHOOK_KEY_HEADER, webhook_sessions, webhook_url
+from helpers.api import ApiClient
 from helpers.flows import CreatedFlow
 from helpers.polling import poll, session_diagnostics, wait_for_session_status
 from helpers.redaction import Secret
 
 SESSION_START_TIMEOUT_SECONDS = 60
 RUN_TIMEOUT_SECONDS = 180
-
-
-def webhook_url(trigger: dict) -> str:
-    """The trigger's URL path: its public id names it, so two organizations may share a path."""
-    return f"/webhooks/{trigger['public_id']}/{trigger['path']}"
-
-
-def webhook_sessions(client: ApiClient, flow: CreatedFlow) -> list[dict]:
-    return page_results(
-        client.get(
-            "/api/sessions/", params={"graph_id": flow.graph_id, "trigger_type": "webhook", "is_test_run": "false"}
-        ).json()
-    )
 
 
 def test_trigger_is_registered_with_the_webhook_service(registered_webhook_trigger: dict) -> None:

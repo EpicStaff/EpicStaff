@@ -57,62 +57,23 @@ class TestViolations:
         assert violations[0].undeclared == ["VAL_KEY"]
         assert violations[0].declared == []
 
-    def test_a_declared_secret_is_not_a_violation(self, graph, secret):
-        python_code = PythonCode.objects.create(code=DECLARING_CODE)
-        python_code.secrets.set([secret])
-        PythonNode.objects.create(
-            graph=graph, node_name="declared", python_code=python_code
-        )
-
-        assert secret_declaration_validator.violations(graph_id=graph.pk) == []
-
-    def test_declared_but_unused_is_not_a_violation(self, graph, secret):
-        python_code = PythonCode.objects.create(
-            code="def main(**kwargs):\n    return 1\n"
-        )
-        python_code.secrets.set([secret])
-        PythonNode.objects.create(
-            graph=graph, node_name="unused", python_code=python_code
-        )
-
-        assert secret_declaration_validator.violations(graph_id=graph.pk) == []
-
-    def test_every_violation_is_reported_not_just_the_first(self, graph):
-        for node_name in ("first", "second"):
-            PythonNode.objects.create(
-                graph=graph,
-                node_name=node_name,
-                python_code=PythonCode.objects.create(code=DECLARING_CODE),
-            )
-
-        violations = secret_declaration_validator.violations(graph_id=graph.pk)
-
-        assert sorted(violation.node_name for violation in violations) == [
-            "first",
-            "second",
-        ]
-
-    def test_a_name_only_in_a_comment_is_not_a_violation(self, graph):
-        PythonNode.objects.create(
-            graph=graph,
-            node_name="commented",
-            python_code=PythonCode.objects.create(
-                code='def main(**kwargs):\n    # get_secret("VAL_KEY")\n    return 1\n'
-            ),
-        )
-
-        assert secret_declaration_validator.violations(graph_id=graph.pk) == []
-
-    def test_unparseable_code_is_not_a_violation(self, graph):
-        """Code that cannot parse cannot run, so blocking the session on it would
-        stop a flow over a node the user has not finished writing."""
-        PythonNode.objects.create(
-            graph=graph,
-            node_name="broken",
-            python_code=PythonCode.objects.create(
-                code='def main(:\n    get_secret("VAL_KEY")\n'
-            ),
-        )
+    @pytest.mark.parametrize(
+        ("code", "declare"),
+        [
+            (DECLARING_CODE, True),
+            ("def main(**kwargs):\n    return 1\n", True),
+            ('def main(**kwargs):\n    # get_secret("VAL_KEY")\n    return 1\n', False),
+            # Code that cannot parse cannot run: blocking the session on it would stop a
+            # flow over a node the user has not finished writing.
+            ('def main(:\n    get_secret("VAL_KEY")\n', False),
+        ],
+        ids=["declared", "declared-but-unused", "name-only-in-a-comment", "unparseable"],
+    )
+    def test_no_violation(self, graph, secret, code, declare):
+        python_code = PythonCode.objects.create(code=code)
+        if declare:
+            python_code.secrets.set([secret])
+        PythonNode.objects.create(graph=graph, node_name="node", python_code=python_code)
 
         assert secret_declaration_validator.violations(graph_id=graph.pk) == []
 
@@ -137,8 +98,8 @@ class TestViolations:
 
         violations = secret_declaration_validator.violations(graph_id=graph.pk)
 
-        # Two blocks, two PythonCode rows — reported once each.
-        assert len(violations) == 2
+        # Two blocks, two PythonCode rows: every violation is reported, not just the first.
+        assert [violation.node_name for violation in violations] == ["classify", "classify"]
 
     def test_another_graphs_node_is_not_reported(self, org, graph):
         other_graph = Graph.objects.create(name="Other validator flow", org=org)

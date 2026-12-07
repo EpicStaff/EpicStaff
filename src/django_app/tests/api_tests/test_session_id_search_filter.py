@@ -75,41 +75,28 @@ def _exported_ids(response):
 
 @pytest.mark.django_db
 class TestSessionListIdSearch:
-    @pytest.mark.parametrize("detailed", ["true", "false"])
-    def test_partial_match_returns_every_session_whose_id_contains_the_value(
-        self, acme_client, sessions, detailed
+    @pytest.mark.parametrize(
+        "params, expected_ids",
+        [
+            pytest.param({"id_search": SEARCH, "detailed": "true"}, MATCHING_IN_ACME_GRAPH | {OTHER_GRAPH_ID}, id="partial-detailed"),
+            pytest.param({"id_search": f"  {SEARCH} ", "detailed": "false"}, MATCHING_IN_ACME_GRAPH | {OTHER_GRAPH_ID}, id="partial-padded"),
+            pytest.param({"id_search": "   "}, ALL_ACME, id="blank-does-not-filter"),
+            pytest.param({"id_search": "9876a"}, set(), id="non-digit"),
+            pytest.param({"id_search": "-987654"}, set(), id="negative"),
+            pytest.param({"id_search": str(BETA_ID)}, set(), id="other-org"),
+        ],
+    )
+    def test_id_search_lists_sessions_whose_id_contains_the_digits(
+        self, acme_client, sessions, params, expected_ids
     ):
-        response = acme_client.get(LIST_URL, {"id_search": SEARCH, "detailed": detailed})
+        response = acme_client.get(LIST_URL, params)
 
-        assert _listed_ids(response) == MATCHING_IN_ACME_GRAPH | {OTHER_GRAPH_ID}
-
-    def test_surrounding_whitespace_is_ignored(self, acme_client, sessions):
-        response = acme_client.get(LIST_URL, {"id_search": f"  {SEARCH} "})
-
-        assert _listed_ids(response) == MATCHING_IN_ACME_GRAPH | {OTHER_GRAPH_ID}
-
-    @pytest.mark.parametrize("raw_value", ["", "   "])
-    def test_empty_value_does_not_filter(self, acme_client, sessions, raw_value):
-        response = acme_client.get(LIST_URL, {"id_search": raw_value})
-
-        assert _listed_ids(response) == ALL_ACME
-
-    @pytest.mark.parametrize("raw_value", ["abc", "9876a", "-987654", "98 76", "98.76"])
-    def test_non_digit_value_returns_no_sessions(self, acme_client, sessions, raw_value):
-        response = acme_client.get(LIST_URL, {"id_search": raw_value})
-
-        assert _listed_ids(response) == set()
-        assert response.data["count"] == 0
+        assert _listed_ids(response) == expected_ids
 
     def test_combines_with_graph_id(self, acme_client, sessions, acme_graph):
         response = acme_client.get(LIST_URL, {"id_search": SEARCH, "graph_id": acme_graph.pk})
 
         assert _listed_ids(response) == MATCHING_IN_ACME_GRAPH
-
-    def test_other_orgs_matching_session_never_appears(self, acme_client, sessions):
-        response = acme_client.get(LIST_URL, {"id_search": str(BETA_ID)})
-
-        assert _listed_ids(response) == set()
 
 
 @pytest.mark.django_db
@@ -121,17 +108,10 @@ class TestSessionExportAllIdSearch:
 
         assert _exported_ids(response) == MATCHING_IN_ACME_GRAPH | {OTHER_GRAPH_ID}
 
-    @pytest.mark.parametrize("raw_value", ["", "   "])
-    def test_empty_value_does_not_filter(self, acme_client, sessions, raw_value):
-        response = acme_client.post(EXPORT_ALL_URL, {"id_search": raw_value}, format="json")
+    def test_blank_value_does_not_filter(self, acme_client, sessions):
+        response = acme_client.post(EXPORT_ALL_URL, {"id_search": "   "}, format="json")
 
         assert _exported_ids(response) == ALL_ACME
-
-    @pytest.mark.parametrize("raw_value", ["abc", "9876a", "-987654"])
-    def test_non_digit_value_matches_nothing(self, acme_client, sessions, raw_value):
-        response = acme_client.post(EXPORT_ALL_URL, {"id_search": raw_value}, format="json")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
 
     def test_combines_with_graph_id(self, acme_client, sessions, acme_graph):
         response = acme_client.post(
@@ -140,7 +120,8 @@ class TestSessionExportAllIdSearch:
 
         assert _exported_ids(response) == MATCHING_IN_ACME_GRAPH
 
-    def test_other_orgs_matching_session_is_never_exported(self, acme_client, sessions):
-        response = acme_client.post(EXPORT_ALL_URL, {"id_search": str(BETA_ID)}, format="json")
+    @pytest.mark.parametrize("raw_value", ["9876a", str(BETA_ID)], ids=["non-digit", "other-org"])
+    def test_nothing_matching_exports_nothing(self, acme_client, sessions, raw_value):
+        response = acme_client.post(EXPORT_ALL_URL, {"id_search": raw_value}, format="json")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND, response.content

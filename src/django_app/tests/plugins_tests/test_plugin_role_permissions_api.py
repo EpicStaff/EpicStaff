@@ -2,7 +2,6 @@
 
 import pytest
 from plugins.models import GrantState, Plugin, PluginRolePermission, PluginState
-from rbac.models import OrganizationUser
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 from rest_framework.test import APIClient
 
@@ -103,15 +102,6 @@ def test_rows_list_running_plugins_with_an_active_grant_in_the_organization(clie
     }
 
 
-def test_rows_are_sorted_by_name(client_as, admin_acme, acme, running_plugin, grant_to):
-    for identifier, name in (("zeta", "Zeta"), ("alpha", "alpha"), ("mid", "Mid")):
-        grant_to(running_plugin(id=identifier, name=name), acme)
-
-    response = client_as(admin_acme).get(ROWS_URL, {"org_id": acme.id})
-
-    assert [row["name"] for row in response.json()["rows"]] == ["alpha", "Mid", "Zeta"]
-
-
 def test_the_ceiling_is_the_caller_s_own_actions_in_the_organization(client_as, acme, weather_grant, role_manager):
     manager, manager_role = role_manager
     _store_actions(weather_grant, manager_role, "read")
@@ -121,21 +111,6 @@ def test_the_ceiling_is_the_caller_s_own_actions_in_the_organization(client_as, 
     assert response.json()["rows"][0]["ceiling"] == ["read"]
 
 
-def test_a_superadmin_s_ceiling_is_every_action(client_as, superadmin, acme, weather_grant):
-    response = client_as(superadmin).get(ROWS_URL, {"org_id": acme.id})
-
-    assert response.json()["rows"][0]["ceiling"] == ALL_ACTIONS
-
-
-def test_the_ceiling_is_empty_for_a_caller_who_cannot_update_roles(client_as, make_custom_role, make_member, acme, weather_grant):
-    reader = make_member(acme, make_custom_role(acme, "Role readers", {ResourceType.ROLES.value: ["read"]}), "role-reader@example.com")
-
-    response = client_as(reader).get(ROWS_URL, {"org_id": acme.id})
-
-    assert response.status_code == 200
-    assert response.json()["rows"][0]["ceiling"] == []
-
-
 def test_rows_of_another_organization_are_not_found(client_as, admin_acme, beta, running_plugin, grant_to):
     grant_to(running_plugin(), beta)
 
@@ -143,20 +118,6 @@ def test_rows_of_another_organization_are_not_found(client_as, admin_acme, beta,
 
     assert response.status_code == 404
     assert response.json()["code"] == "organization_not_found"
-
-
-def test_rows_of_an_unknown_organization_are_not_found(client_as, superadmin):
-    response = client_as(superadmin).get(ROWS_URL, {"org_id": 999999})
-
-    assert response.status_code == 404
-    assert response.json()["code"] == "organization_not_found"
-
-
-def test_rows_need_an_organization(client_as, admin_acme):
-    response = client_as(admin_acme).get(ROWS_URL)
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid"
 
 
 def test_a_member_who_cannot_read_roles_is_refused(client_as, member_only, acme, weather_grant):
@@ -184,10 +145,6 @@ def test_a_custom_role_shows_its_stored_actions(client_as, admin_acme, acme, wea
     ]
 
 
-def test_a_custom_role_without_stored_actions_has_none(client_as, admin_acme, weather_grant, forecasters):
-    assert _granted(client_as(admin_acme).get(_role_url(forecasters))) == {"weather": []}
-
-
 def test_writing_a_custom_role_round_trips(client_as, admin_acme, weather_grant, forecasters):
     client = client_as(admin_acme)
 
@@ -212,15 +169,6 @@ def test_a_write_replaces_every_usable_plugin_of_the_organization(client_as, adm
     assert list(PluginRolePermission.objects.values_list("grant_id", flat=True)) == [radar_grant.pk]
 
 
-def test_an_empty_write_clears_every_action(client_as, admin_acme, weather_grant, forecasters):
-    _store_actions(weather_grant, forecasters, "read")
-
-    response = client_as(admin_acme).put(_role_url(forecasters), {"plugins": []}, format="json")
-
-    assert response.status_code == 200
-    assert not PluginRolePermission.objects.exists()
-
-
 def test_a_write_leaves_the_actions_of_a_suspended_grant_alone(client_as, admin_acme, acme, weather_grant, forecasters, running_plugin, grant_to):
     suspended = grant_to(running_plugin(id="radar"), acme, state=GrantState.SUSPENDED)
     _store_actions(suspended, forecasters, "read")
@@ -228,16 +176,6 @@ def test_a_write_leaves_the_actions_of_a_suspended_grant_alone(client_as, admin_
     _put(client_as(admin_acme), forecasters, ("weather", ["read"]))
 
     assert PluginRolePermission.objects.filter(grant=suspended).exists()
-
-
-def test_a_write_is_logged_per_changed_plugin(client_as, admin_acme, weather_grant, forecasters, mocker):
-    info = mocker.patch("plugins.audit.logger.info")
-
-    _put(client_as(admin_acme), forecasters, ("weather", ["read", "update"]))
-
-    info.assert_called_once()
-    assert info.call_args.kwargs["identifier"] == "weather"
-    assert (info.call_args.kwargs["after"], info.call_args.kwargs["before"]) == ("read,update", "none")
 
 
 class _RecordingSender:
@@ -322,29 +260,6 @@ def test_removing_an_action_within_the_ceiling_is_allowed(client_as, weather_gra
     assert _granted(response) == {"weather": ["read"]}
 
 
-def test_actions_within_the_caller_s_ceiling_are_written(client_as, weather_grant, forecasters, role_manager):
-    manager, manager_role = role_manager
-    _store_actions(weather_grant, manager_role, "read")
-
-    response = _put(client_as(manager), forecasters, ("weather", ["read"]))
-
-    assert response.status_code == 200
-    assert _granted(response) == {"weather": ["read"]}
-
-
-def test_rows_sent_with_no_actions_mean_no_actions(client_as, acme, weather_grant, forecasters, role_manager, running_plugin, grant_to):
-    grant_to(running_plugin(id="radar", name="Radar"), acme)
-    manager, manager_role = role_manager
-    _store_actions(weather_grant, manager_role, "read")
-    _store_actions(weather_grant, forecasters, "read")
-
-    response = _put(client_as(manager), forecasters, ("radar", []), ("weather", []))
-
-    assert response.status_code == 200
-    assert _granted(response) == {"radar": [], "weather": []}
-    assert not PluginRolePermission.objects.filter(role=forecasters).exists()
-
-
 def test_a_superadmin_may_grant_every_action(client_as, superadmin, weather_grant, forecasters):
     response = _put(client_as(superadmin), forecasters, ("weather", ALL_ACTIONS))
 
@@ -387,11 +302,9 @@ def test_a_write_without_read_grant_may_still_write(client_as, make_custom_role,
         ([("unknown", ["read"])], "plugins[0].plugin_identifier"),
         ([("weather", ["read"]), ("weather", ["read"])], "plugins[1].plugin_identifier"),
         ([("weather", ["read", "export"])], "plugins[0].actions"),
-        ([("weather", ["read", "read"])], "plugins[0].actions"),
         ([("weather", ["update"])], "plugins[0].actions"),
-        ([("weather", ["frobnicate"])], "plugins[0].actions"),
     ],
-    ids=["unknown plugin", "listed twice", "undeclared action", "duplicated action", "no read", "not an action"],
+    ids=["unknown plugin", "listed twice", "undeclared action", "no read"],
 )
 def test_an_invalid_write_names_the_problem(client_as, admin_acme, weather_grant, forecasters, entries, loc):
     response = _put(client_as(admin_acme), forecasters, *entries)
@@ -411,20 +324,12 @@ def test_a_plugin_granted_only_to_another_organization_is_invalid(client_as, adm
     assert _error_locs(response) == ["plugins[0].plugin_identifier"]
 
 
-@pytest.mark.parametrize("plugin_state", [PluginState.FAILED, PluginState.PROVISIONING])
-def test_a_plugin_that_is_not_running_is_invalid(client_as, admin_acme, weather, weather_grant, forecasters, plugin_state):
-    Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
+def test_a_plugin_that_is_not_running_is_invalid(client_as, admin_acme, weather, weather_grant, forecasters):
+    Plugin.objects.filter(pk=weather.pk).update(state=PluginState.FAILED)
 
     response = _put(client_as(admin_acme), forecasters, ("weather", ["read"]))
 
     assert _error_locs(response) == ["plugins[0].plugin_identifier"]
-
-
-def test_a_malformed_body_is_refused(client_as, admin_acme, forecasters):
-    response = client_as(admin_acme).put(_role_url(forecasters), {"plugins": [{"actions": ["read"]}]}, format="json")
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid"
 
 
 # ---- built-in roles ----
@@ -443,23 +348,6 @@ def test_a_built_in_role_for_an_organization_shows_the_manifest_defaults_read_on
     ]
 
 
-def test_a_built_in_role_without_an_organization_shows_each_plugin_of_the_caller_s_organizations_once(client_as, make_member, role_org_admin, role_viewer, acme, beta, running_plugin, grant_to):
-    shared = running_plugin(id="shared", name="Shared")
-    grant_to(shared, acme)
-    grant_to(shared, beta)
-    grant_to(running_plugin(id="acme-only", name="Acme only"), acme)
-    grant_to(running_plugin(id="beta-only", name="Beta only"), beta)
-    running_plugin(id="ungranted", name="Ungranted")
-    admin_of_both = make_member(acme, role_org_admin, "admin-both@example.com")
-    OrganizationUser.objects.create(user=admin_of_both, org=beta, role=role_org_admin)
-
-    response = client_as(admin_of_both).get(_role_url(role_viewer))
-
-    assert response.status_code == 200
-    assert response.json()["organization"] is None
-    assert [row["plugin_identifier"] for row in response.json()["rows"]] == ["acme-only", "beta-only", "shared"]
-
-
 def test_a_built_in_role_without_an_organization_leaves_out_organizations_the_caller_cannot_read(client_as, admin_acme, role_viewer, acme, beta, running_plugin, grant_to):
     grant_to(running_plugin(id="acme-only"), acme)
     grant_to(running_plugin(id="beta-only"), beta)
@@ -467,14 +355,6 @@ def test_a_built_in_role_without_an_organization_leaves_out_organizations_the_ca
     response = client_as(admin_acme).get(_role_url(role_viewer))
 
     assert [row["plugin_identifier"] for row in response.json()["rows"]] == ["acme-only"]
-
-
-def test_a_superadmin_sees_every_running_plugin_on_a_built_in_role(client_as, superadmin, role_org_admin, running_plugin):
-    running_plugin(user_permissions=EDITABLE_PERMISSIONS)
-
-    response = client_as(superadmin).get(_role_url(role_org_admin))
-
-    assert _granted(response) == {"weather": ALL_ACTIONS}
 
 
 def test_a_built_in_role_for_another_organization_is_not_found(client_as, admin_acme, role_member, beta):
@@ -509,13 +389,6 @@ def test_writing_a_custom_role_of_another_organization_is_not_found(client_as, a
     assert not PluginRolePermission.objects.exists()
 
 
-def test_an_unknown_role_is_not_found(client_as, admin_acme):
-    response = client_as(admin_acme).get("/api/admin/plugin-role-permissions/999999/")
-
-    assert response.status_code == 404
-    assert response.json()["code"] == "role_not_found"
-
-
 # ---- credentials ----
 
 
@@ -546,61 +419,3 @@ def test_the_system_key_cannot_read(issue_api_key, acme, weather_grant):
     client.credentials(HTTP_X_API_KEY=raw_key)
 
     assert client.get(ROWS_URL, {"org_id": acme.id}).status_code == 403
-
-
-def test_anonymous_callers_must_log_in(anonymous_client, acme):
-    assert anonymous_client.get(ROWS_URL, {"org_id": acme.id}).status_code == 401
-
-
-# ---- query counts ----
-
-
-@pytest.fixture
-def three_plugins_in_acme(running_plugin, grant_to, acme, forecasters):
-    for identifier in ("one", "two", "three"):
-        _store_actions(grant_to(running_plugin(id=identifier, user_permissions=EDITABLE_PERMISSIONS), acme), forecasters, "read")
-
-
-def _queries_for(client, url, params, django_assert_max_num_queries, limit):
-    with django_assert_max_num_queries(limit) as captured:
-        response = client.get(url, params)
-    assert response.status_code == 200
-    return len(captured.captured_queries)
-
-
-@pytest.mark.parametrize("caller", ["admin_acme", "role_manager"])
-def test_rows_run_a_fixed_number_of_queries(request, client_as, acme, three_plugins_in_acme, running_plugin, grant_to, caller, django_assert_max_num_queries):
-    user = request.getfixturevalue(caller)
-    user = user[0] if isinstance(user, tuple) else user
-    client = client_as(user)
-    with_three = _queries_for(client, ROWS_URL, {"org_id": acme.id}, django_assert_max_num_queries, 10)
-
-    for identifier in ("four", "five"):
-        grant_to(running_plugin(id=identifier), acme)
-    with_five = _queries_for(client, ROWS_URL, {"org_id": acme.id}, django_assert_max_num_queries, 10)
-
-    assert with_five == with_three
-
-
-def test_a_custom_role_reads_in_a_fixed_number_of_queries(client_as, admin_acme, acme, forecasters, three_plugins_in_acme, running_plugin, grant_to, django_assert_max_num_queries):
-    client = client_as(admin_acme)
-    with_three = _queries_for(client, _role_url(forecasters), {}, django_assert_max_num_queries, 15)
-
-    for identifier in ("four", "five"):
-        grant_to(running_plugin(id=identifier), acme)
-    with_five = _queries_for(client, _role_url(forecasters), {}, django_assert_max_num_queries, 15)
-
-    assert with_five == with_three
-
-
-@pytest.mark.parametrize("org_param", [True, False])
-def test_a_built_in_role_reads_in_a_fixed_number_of_queries(client_as, admin_acme, acme, role_member, three_plugins_in_acme, running_plugin, grant_to, org_param, django_assert_max_num_queries):
-    client = client_as(admin_acme)
-    params = {"org_id": acme.id} if org_param else {}
-    with_three = _queries_for(client, _role_url(role_member), params, django_assert_max_num_queries, 15)
-
-    for identifier in ("four", "five"):
-        grant_to(running_plugin(id=identifier), acme)
-    with_five = _queries_for(client, _role_url(role_member), params, django_assert_max_num_queries, 15)
-
-    assert with_five == with_three

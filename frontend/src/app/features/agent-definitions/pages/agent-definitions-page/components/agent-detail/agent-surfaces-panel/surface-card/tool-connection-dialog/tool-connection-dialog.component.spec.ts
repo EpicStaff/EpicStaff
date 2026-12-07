@@ -1,5 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { TestBed } from '@angular/core/testing';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { EnterSubmitDirective } from '@shared/directives';
+import { EMPTY } from 'rxjs';
 
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../../models/surface-card.model';
@@ -20,75 +24,97 @@ const CONNECTION: SurfacePythonTool = {
     settings: { db_uri: 'postgres://a' },
 };
 
-/** The template reads protected members; the tests reach them the same way. */
-interface DialogInternals {
-    draft: { set(connection: SurfacePythonTool): void };
-    saveAttempted(): boolean;
-    save(): void;
-    close(): void;
+/** Stands in for the connection editor, which has its own spec: the dialog only hears its edits. */
+@Component({ selector: 'app-tool-connection-editor', template: '' })
+class ToolConnectionEditorStubComponent {
+    readonly tool = input.required<SurfaceToolOption>();
+    readonly connection = input.required<SurfacePythonTool>();
+    readonly readOnly = input(false);
+    readonly showErrors = input(false);
+    readonly connectionChange = output<SurfacePythonTool>();
 }
 
-function render(readOnly: boolean): { dialog: DialogInternals; close: ReturnType<typeof vi.fn> } {
+function render(readOnly: boolean): {
+    fixture: ComponentFixture<ToolConnectionDialogComponent>;
+    close: ReturnType<typeof vi.fn>;
+} {
     const close = vi.fn();
     TestBed.configureTestingModule({
         providers: [
             { provide: DIALOG_DATA, useValue: { tool: TOOL, connection: CONNECTION, readOnly } },
-            { provide: DialogRef, useValue: { close } },
+            { provide: DialogRef, useValue: { close, keydownEvents: EMPTY } },
         ],
     });
-    // The editor has its own spec; only what the dialog closes with is under test.
-    TestBed.overrideComponent(ToolConnectionDialogComponent, { set: { template: '', imports: [] } });
+    // The footer buttons and icons stay plain custom elements: a click on one still reaches the dialog.
+    TestBed.overrideComponent(ToolConnectionDialogComponent, {
+        set: { imports: [EnterSubmitDirective, ToolConnectionEditorStubComponent], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+    });
     const fixture = TestBed.createComponent(ToolConnectionDialogComponent);
-    return { dialog: fixture.componentInstance as unknown as DialogInternals, close };
+    fixture.detectChanges();
+    return { fixture, close };
+}
+
+function editor(fixture: ComponentFixture<ToolConnectionDialogComponent>): ToolConnectionEditorStubComponent {
+    return fixture.debugElement.query(By.directive(ToolConnectionEditorStubComponent)).componentInstance;
+}
+
+function edit(fixture: ComponentFixture<ToolConnectionDialogComponent>, connection: SurfacePythonTool): void {
+    editor(fixture).connectionChange.emit(connection);
+    fixture.detectChanges();
+}
+
+function footerButtons(fixture: ComponentFixture<ToolConnectionDialogComponent>): HTMLElement[] {
+    return Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.dialog-footer app-button')
+    );
+}
+
+function click(fixture: ComponentFixture<ToolConnectionDialogComponent>, label: string): void {
+    footerButtons(fixture)
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+    fixture.detectChanges();
 }
 
 describe('ToolConnectionDialogComponent', () => {
-    it('closes with the connection as edited on save', () => {
-        const { dialog, close } = render(false);
+    it('closes with the connection as edited on Save', () => {
+        const { fixture, close } = render(false);
         const edited = { ...CONNECTION, name: 'orders-eu' };
-        dialog.draft.set(edited);
+        edit(fixture, edited);
 
-        dialog.save();
+        click(fixture, 'Save');
 
-        expect(close).toHaveBeenCalledWith(edited);
+        expect(close).toHaveBeenCalledExactlyOnceWith(edited);
     });
 
-    it('closes with nothing when cancelled', () => {
-        const { dialog, close } = render(false);
-        dialog.draft.set({ ...CONNECTION, name: 'orders-eu' });
+    it('closes with nothing on Cancel, dropping the edit', () => {
+        const { fixture, close } = render(false);
+        edit(fixture, { ...CONNECTION, name: 'orders-eu' });
 
-        dialog.close();
+        click(fixture, 'Cancel');
 
-        expect(close).toHaveBeenCalledWith();
+        expect(close).toHaveBeenCalledExactlyOnceWith();
     });
 
-    it('does not save a read-only connection', () => {
-        const { dialog, close } = render(true);
+    it('offers only Close for a read-only connection', () => {
+        const { fixture } = render(true);
 
-        dialog.save();
+        expect(footerButtons(fixture).map((button) => button.textContent?.trim())).toEqual(['Close']);
+    });
+
+    it('stays open marking the empty required setting on Save, and saves once it is filled', () => {
+        const { fixture, close } = render(false);
+        edit(fixture, { ...CONNECTION, settings: {} });
+
+        click(fixture, 'Save');
 
         expect(close).not.toHaveBeenCalled();
-    });
+        expect(editor(fixture).showErrors()).toBe(true);
 
-    it('stays open and shows the errors when a required setting is empty', () => {
-        const { dialog, close } = render(false);
-        dialog.draft.set({ ...CONNECTION, settings: {} });
-
-        dialog.save();
-
-        expect(close).not.toHaveBeenCalled();
-        expect(dialog.saveAttempted()).toBe(true);
-    });
-
-    it('saves once the required setting is filled after a refused save', () => {
-        const { dialog, close } = render(false);
-        dialog.draft.set({ ...CONNECTION, settings: {} });
-        dialog.save();
         const filled = { ...CONNECTION, settings: { db_uri: 'postgres://b' } };
-        dialog.draft.set(filled);
+        edit(fixture, filled);
+        click(fixture, 'Save');
 
-        dialog.save();
-
-        expect(close).toHaveBeenCalledWith(filled);
+        expect(close).toHaveBeenCalledExactlyOnceWith(filled);
     });
 });

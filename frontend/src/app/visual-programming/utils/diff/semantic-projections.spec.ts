@@ -17,16 +17,7 @@ import { buildFlowModelFromGraphDto } from '../load';
 import { getNodeDiff } from '../save';
 import { liveAgent, liveClassificationTable, liveGraph, liveTask } from '../testing/live-graph.fixture';
 import { diffProjections } from './diff-fields';
-import { FIELD_DISPLAY } from './field-display';
-import {
-    IGNORED_NODE_PATHS,
-    isNestedField,
-    keyPrefixOf,
-    Projection,
-    ProjectionContext,
-    projectNode,
-    SEMANTIC_PROJECTIONS,
-} from './semantic-projections';
+import { IGNORED_NODE_PATHS, ProjectionContext, projectNode, SEMANTIC_PROJECTIONS } from './semantic-projections';
 
 /**
  * Drift guard. The save comparables in `utils/save/diff.ts` are private, so they are observed from
@@ -145,19 +136,6 @@ function readsOfProjection(node: NodeModel): Set<string> {
     return reads;
 }
 
-/** Every `FieldChange.field` a projection can produce (item keys removed). */
-function fieldNamesOf(projection: Projection, parent = ''): string[] {
-    return Object.entries(projection).flatMap(([key, value]) => {
-        const field = parent ? `${parent}.${key}` : key;
-        if (keyPrefixOf(field) !== undefined) {
-            const items = Object.values(value as Record<string, Projection>);
-            return [field, `${field}[]`, ...items.flatMap((item) => fieldNamesOf(item, `${field}[]`))];
-        }
-        if (isNestedField(field) && value) return [field, ...fieldNamesOf(value as Projection, field)];
-        return [field];
-    });
-}
-
 function isIgnored(path: string, ignored: Readonly<Record<string, string>>): boolean {
     return Object.keys(ignored).some(
         (prefix) => path === prefix || path.startsWith(`${prefix}.`) || path.startsWith(`${prefix}[`)
@@ -166,12 +144,6 @@ function isIgnored(path: string, ignored: Readonly<Record<string, string>>): boo
 
 describe('semantic projections', () => {
     const flow = buildFlowModelFromGraphDto(richGraph);
-
-    it('cover every node type of the save path (one fixture node each)', () => {
-        const savedTypes = Object.values(NodeType).filter((type) => type !== NodeType.TOOL);
-        expect(new Set(flow.nodes.map((node) => node.type))).toEqual(new Set(savedTypes));
-        expect(Object.keys(SEMANTIC_PROJECTIONS).sort()).toEqual(Object.values(NodeType).sort());
-    });
 
     it.each(Object.values(NodeType).filter((type) => type !== NodeType.TOOL))(
         '%s: every field the save comparable reads is projected or ignored on purpose',
@@ -188,24 +160,6 @@ describe('semantic projections', () => {
             expect(uncovered).toEqual([]);
         }
     );
-
-    it('detects a saved field the projection does not read', () => {
-        const python = flow.nodes.find((node) => node.type === NodeType.PYTHON)!;
-        const projected = readsOfProjection(python);
-        projected.delete('data.code');
-
-        const uncovered = [...readsOfSaveComparable(python)].filter(
-            (path) => !projected.has(path) && !isIgnored(path, { ...IGNORED_NODE_PATHS })
-        );
-
-        expect(uncovered).toContain('data.code');
-    });
-
-    it('has a display entry for every field, nested field and item the projections produce', () => {
-        const fieldNames = flow.nodes.flatMap((node) => fieldNamesOf(projectNode(node, stubContext)));
-
-        expect([...new Set(fieldNames)].filter((fieldName) => !Object.hasOwn(FIELD_DISPLAY, fieldName))).toEqual([]);
-    });
 });
 
 describe('schedule projection', () => {

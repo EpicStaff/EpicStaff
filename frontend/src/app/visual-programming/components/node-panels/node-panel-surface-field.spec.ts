@@ -41,10 +41,6 @@ const PANELS: PanelCase[] = [
     },
 ];
 
-const LAYOUTS = PANELS.flatMap((panelCase) =>
-    [false, true].map((isExpanded) => ({ ...panelCase, isExpanded, layout: isExpanded ? 'widened' : 'narrow' }))
-);
-
 const WITHOUT_SURFACES_READ = {
     [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE,
     [ResourceCode.Agents]: [ActionCode.Read],
@@ -54,8 +50,7 @@ const WITH_SURFACES_READ = { ...WITHOUT_SURFACES_READ, [ResourceCode.Surfaces]: 
 /** The live editor (not a version preview) for a user with exactly `permissions` in the active org. */
 function openPanel(
     { component, node }: PanelCase,
-    permissions: Partial<Record<ResourceCode, ActionCode[]>>,
-    isExpanded = false
+    permissions: Partial<Record<ResourceCode, ActionCode[]>>
 ): ComponentFixture<BaseSidePanel<NodeModel>> {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     // Monaco and the app's Markdown setup are not available here; their elements stay bare.
@@ -66,7 +61,6 @@ function openPanel(
     grantPermissions(permissions);
     const fixture = TestBed.createComponent(component);
     fixture.componentRef.setInput('node', node());
-    fixture.componentRef.setInput('isExpanded', isExpanded);
     fixture.detectChanges();
     return fixture;
 }
@@ -102,41 +96,37 @@ describe('Agent and Task panels: the Surface field and the surfaces read permiss
         )
     );
 
-    it.each(LAYOUTS)('$panel ($layout): hidden without surfaces read', (panelCase) => {
-        const fixture = openPanel(panelCase, WITHOUT_SURFACES_READ, panelCase.isExpanded);
+    it.each(PANELS)(
+        "$panel: hides the field without surfaces read and still saves the node's surfaces",
+        (panelCase) => {
+            const stored = panelCase.node();
+            const fixture = openPanel(panelCase, WITHOUT_SURFACES_READ);
+            expect(surfaceField(fixture.nativeElement)).toEqual({ label: false, pickerAndSummary: false });
 
-        expect(surfaceField(fixture.nativeElement)).toEqual({ label: false, pickerAndSummary: false });
-    });
+            rename(fixture, 'Renamed');
+            const saved = fixture.componentInstance.onSave()!;
 
-    it.each(LAYOUTS)('$panel ($layout): shown with surfaces read', (panelCase) => {
-        const fixture = openPanel(panelCase, WITH_SURFACES_READ, panelCase.isExpanded);
+            const previous = { nodes: [stored], connections: [] } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const payload = buildBulkSavePayload(
+                1,
+                getNodeDiff(previous, current),
+                { toCreate: [], toDelete: [], toUpdate: [] },
+                current,
+                new Map(),
+                1
+            );
+            expect(payload[panelCase.payloadKey]).toEqual([
+                expect.objectContaining({
+                    node_name: 'Renamed',
+                    surface_list: [51],
+                    inline_surface: expect.objectContaining({ instructions: 'Be brief' }),
+                }),
+            ]);
 
-        expect(surfaceField(fixture.nativeElement)).toEqual({ label: true, pickerAndSummary: true });
-    });
-
-    it.each(PANELS)("$panel: saving without surfaces read sends the node's surfaces unchanged", (panelCase) => {
-        const stored = panelCase.node();
-        const fixture = openPanel(panelCase, WITHOUT_SURFACES_READ);
-
-        rename(fixture, 'Renamed');
-        const saved = fixture.componentInstance.onSave()!;
-
-        const previous = { nodes: [stored], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
-        const payload = buildBulkSavePayload(
-            1,
-            getNodeDiff(previous, current),
-            { toCreate: [], toDelete: [], toUpdate: [] },
-            current,
-            new Map(),
-            1
-        );
-        expect(payload[panelCase.payloadKey]).toEqual([
-            expect.objectContaining({
-                node_name: 'Renamed',
-                surface_list: [51],
-                inline_surface: expect.objectContaining({ instructions: 'Be brief' }),
-            }),
-        ]);
-    });
+            grantPermissions(WITH_SURFACES_READ);
+            fixture.detectChanges();
+            expect(surfaceField(fixture.nativeElement)).toEqual({ label: true, pickerAndSummary: true });
+        }
+    );
 });

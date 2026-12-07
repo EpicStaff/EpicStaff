@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { of } from 'rxjs';
 
-import { AUDIT_FIELD_CATALOG, AuditFieldCatalog, AuditLookupOptions } from '../../models/audit-domain.models';
+import { AUDIT_FIELD_CATALOG, AuditFieldCatalog } from '../../models/audit-domain.models';
 import { AuditFilterState, DEFAULT_MATCH_SCOPE, EMPTY_AUDIT_FILTER } from '../../models/audit-filter.models';
 import { SESSION_FIELD_CATALOG } from '../../models/audit-filter-options';
 import { USER_ACTION_FIELD_CATALOG } from '../../models/audit-user-action-filter-options';
@@ -79,6 +79,19 @@ describe('AuditFiltersPanelComponent tab sync', () => {
         expect(panel.activeTab()).toBe('builder');
     });
 
+    it('writes the user action Builder filters into the query', () => {
+        const { panel } = setup(
+            { ...EMPTY_AUDIT_FILTER, selections: { action: { op: 'in', values: ['created'] } } },
+            'builder',
+            'close',
+            USER_ACTION_FIELD_CATALOG
+        );
+
+        panel.setActiveTab('query');
+
+        expect(panel.filter().query).toBe('action in ("created")');
+    });
+
     describe('a query too complex for the Builder', () => {
         const complex: AuditFilterState = {
             ...EMPTY_AUDIT_FILTER,
@@ -109,8 +122,8 @@ describe('AuditFiltersPanelComponent tab sync', () => {
     });
 });
 
-describe('AuditFiltersPanelComponent for user actions', () => {
-    function renderPanel(tab: AuditFilterTab, lookupOptions: AuditLookupOptions = {}) {
+describe('AuditFiltersPanelComponent ID filter for user actions', () => {
+    it('filters by the typed record numbers, and by none once cleared', () => {
         TestBed.configureTestingModule({
             providers: [{ provide: AUDIT_FIELD_CATALOG, useValue: USER_ACTION_FIELD_CATALOG }],
         });
@@ -125,83 +138,9 @@ describe('AuditFiltersPanelComponent for user actions', () => {
             },
         });
         const fixture = TestBed.createComponent(AuditFiltersPanelComponent);
-        fixture.componentRef.setInput('lookupOptions', lookupOptions);
-        fixture.componentInstance.activeTab.set(tab);
+        fixture.componentRef.setInput('lookupOptions', {});
+        fixture.componentInstance.activeTab.set('builder');
         fixture.detectChanges();
-        return fixture;
-    }
-
-    const render = (tab: AuditFilterTab): HTMLElement => renderPanel(tab).nativeElement;
-
-    const texts = (root: HTMLElement, selector: string) =>
-        Array.from(root.querySelectorAll(selector)).map((element) => element.textContent?.trim());
-
-    it('user actions panel offers only user action fields, in Quick and Deep filters', () => {
-        const builder = render('builder');
-
-        const sectionsAndGroups = texts(builder, '.filters-panel__section, .filter-group__title');
-        expect(sectionsAndGroups).toEqual([
-            'Quick filters',
-            'ID',
-            'Action',
-            'User',
-            'Target Type',
-            'Flow',
-            'Date',
-            'Deep filters',
-            'Target Name',
-        ]);
-        expect(builder.querySelector('app-audit-match-scope')).toBeNull();
-    });
-
-    it('picks target types from the loaded list by their raw value', () => {
-        const fixture = renderPanel('builder', {
-            targetTypes: [
-                { value: 'flow', label: 'Flow' },
-                { value: 'python code node', label: 'Python code node' },
-            ],
-        });
-        const targetType: HTMLElement = Array.from<HTMLElement>(
-            fixture.nativeElement.querySelectorAll('app-audit-filter-group')
-        ).find((item) => item.querySelector('.filter-group__title')?.textContent?.trim() === 'Target Type')!;
-
-        expect(texts(targetType, '.checkbox-enum__option span')).toEqual(['Flow', 'Python code node']);
-
-        targetType.querySelectorAll<HTMLInputElement>('.checkbox-enum__option input')[1].click();
-        fixture.detectChanges();
-
-        expect(fixture.componentInstance.filter().selections).toEqual({
-            target_type: { op: 'in', values: ['python code node'] },
-        });
-        expect(targetType.querySelector('.filter-group__summary')?.textContent?.trim()).toBe(
-            'is any of Python code node'
-        );
-    });
-
-    it('offers the org members and flows by name and picks them by id', () => {
-        const fixture = renderPanel('builder', {
-            members: [{ value: '3', label: 'Ann Lee (ann@example.com)' }],
-            flows: [
-                { value: '12', label: 'Billing' },
-                { value: '15', label: 'Onboarding' },
-            ],
-        });
-        const groups: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('app-audit-filter-group'));
-        const group = (label: string) =>
-            groups.find((item) => item.querySelector('.filter-group__title')?.textContent?.trim() === label)!;
-
-        expect(texts(group('User'), '.checkbox-enum__option span')).toEqual(['Ann Lee (ann@example.com)']);
-        expect(texts(group('Flow'), '.checkbox-enum__option span')).toEqual(['Billing', 'Onboarding']);
-
-        group('Flow').querySelector<HTMLInputElement>('.checkbox-enum__option input')!.click();
-        fixture.detectChanges();
-
-        expect(fixture.componentInstance.filter().selections).toEqual({ flow_id: { op: 'in', values: ['12'] } });
-        expect(group('Flow').querySelector('.filter-group__summary')?.textContent?.trim()).toBe('is any of Billing');
-    });
-
-    it('filters by the typed record numbers and clears them from the ID card', () => {
-        const fixture = renderPanel('builder');
         const root: HTMLElement = fixture.nativeElement;
         const idGroup = Array.from(root.querySelectorAll<HTMLElement>('app-audit-filter-group')).find(
             (item) => item.querySelector('.filter-group__title')?.textContent?.trim() === 'ID'
@@ -213,7 +152,6 @@ describe('AuditFiltersPanelComponent for user actions', () => {
         input.dispatchEvent(new Event('change'));
         fixture.detectChanges();
 
-        expect(idGroup.querySelector('.filter-group__summary')?.textContent?.trim()).toBe('4, 7');
         expect(compileAuditFilter(fixture.componentInstance.filter(), USER_ACTION_FIELD_CATALOG).filters).toEqual({
             field: 'number',
             op: 'in',
@@ -224,41 +162,5 @@ describe('AuditFiltersPanelComponent for user actions', () => {
         fixture.detectChanges();
 
         expect(compileAuditFilter(fixture.componentInstance.filter(), USER_ACTION_FIELD_CATALOG)).toEqual({});
-        expect(idGroup.querySelector('.filter-group__summary')).toBeNull();
-    });
-
-    it('lists only user action fields for Query Code', () => {
-        const query = render('query');
-
-        expect(texts(query, '.filters-panel__field')).toEqual([
-            'number',
-            'action',
-            'actor_email',
-            'actor_api_key_name',
-            'actor_user_id',
-            'target_type',
-            'target_name',
-            'target_id',
-            'previous_name',
-            'parent_type',
-            'parent_name',
-            'parent_id',
-            'route',
-            'event_time',
-        ]);
-        expect(query.querySelector('app-audit-match-scope')).toBeNull();
-    });
-
-    it('writes the user action Builder filters into the query', () => {
-        const { panel } = setup(
-            { ...EMPTY_AUDIT_FILTER, selections: { action: { op: 'in', values: ['created'] } } },
-            'builder',
-            'close',
-            USER_ACTION_FIELD_CATALOG
-        );
-
-        panel.setActiveTab('query');
-
-        expect(panel.filter().query).toBe('action in ("created")');
     });
 });

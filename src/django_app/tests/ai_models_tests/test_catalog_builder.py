@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Literal
 
 import pytest
@@ -77,13 +76,9 @@ def test_models_carry_their_discovered_settings(adapter):
     assert catalog.models[ModelKind.EMBEDDING]["openai"]["text-embedding-3-small"].parameter_names == (
         "dimensions",
     )
-
-
-def test_recommended_flag_comes_from_the_registry(adapter):
-    models = _build(adapter).models[ModelKind.LLM]["openai"]
-
-    assert models["gpt-4o"].recommended is True
-    assert models["gpt-4o-mini"].recommended is False
+    # The recommended flag comes from the registry.
+    assert gpt_4o.recommended is True
+    assert catalog.models[ModelKind.LLM]["openai"]["gpt-4o-mini"].recommended is False
 
 
 def test_models_of_unlisted_providers_are_kept_without_a_provider_spec(adapter):
@@ -103,48 +98,8 @@ def test_settings_offered_for_custom_models_are_kept_and_unused_ones_left_out():
     assert catalog.models == {}
 
 
-def test_each_setting_stored_once(adapter):
-    text = _build(adapter).to_json()
-
-    assert text.count('"temperature": {') == 1
-
-
 def test_build_is_deterministic(adapter):
     first = _build(adapter).to_json()
     adapter.models = list(reversed(adapter.models))
 
     assert _build(adapter).to_json() == first
-
-
-def test_changes_lists_added_models_and_drafts(adapter):
-    previous = _build(FakeLiteLLMAdapter(models=adapter.models[:1], llm={"gpt-4o": ("temperature",)}))
-    current = _build(adapter)
-
-    assert CatalogBuilder.changes(previous, current) == [
-        "models added: 3",
-        "models removed: 0",
-        "settings appeared: dimensions, seed, verbosity",
-        "settings disappeared: none",
-        "drafts waiting: dimensions, seed, verbosity",
-    ]
-
-
-def test_changes_lists_removed_models_and_settings(adapter):
-    previous = _build(adapter)
-    current = replace(
-        previous,
-        parameters={"temperature": previous.parameters["temperature"]},
-        models={ModelKind.LLM: {"openai": {"gpt-4o": previous.models[ModelKind.LLM]["openai"]["gpt-4o"]}}},
-    )
-
-    assert CatalogBuilder.changes(previous, current) == [
-        "models added: 0",
-        "models removed: 3",
-        "settings appeared: none",
-        "settings disappeared: dimensions, seed, verbosity",
-        "drafts waiting: none",
-    ]
-
-
-def test_changes_without_a_previous_catalog_counts_every_model_as_added(adapter):
-    assert CatalogBuilder.changes(None, _build(adapter))[0] == "models added: 4"

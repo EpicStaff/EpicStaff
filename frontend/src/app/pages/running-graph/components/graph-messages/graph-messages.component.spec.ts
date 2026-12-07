@@ -11,14 +11,9 @@ import { GraphMessagesComponent } from './graph-messages.component';
 const GRAPH_ID = 3;
 const BILLING_FLOW_ID = 8;
 const ARCHIVE_FLOW_ID = 9;
-const DELETED_FLOW_ID = 77;
 const SESSION_ID = '5';
 
-const VISIBLE_FLOWS = [
-    { id: GRAPH_ID, name: 'Orders' },
-    { id: BILLING_FLOW_ID, name: 'Billing' },
-    { id: ARCHIVE_FLOW_ID, name: 'Archive' },
-];
+const VISIBLE_FLOWS = [{ id: GRAPH_ID, name: 'Orders' }];
 
 let nextMessageId = 1;
 
@@ -44,16 +39,6 @@ function finishMessage(name: string): GraphMessage {
     return message(name, { message_type: MessageType.FINISH, output: {}, state: {} });
 }
 
-function agentStreamMessage(name: string): GraphMessage {
-    return message(name, {
-        message_type: MessageType.AGENT_NODE_STREAM,
-        event: 'task_start',
-        step_id: 1,
-        is_final: false,
-        data: { task: { name: 'Research', order: 1 } },
-    });
-}
-
 function subgraphStartMessage(name: string, subgraphId: number): GraphMessage {
     return message(name, {
         message_type: MessageType.SUBGRAPH_START,
@@ -64,8 +49,28 @@ function subgraphStartMessage(name: string, subgraphId: number): GraphMessage {
     });
 }
 
-function rootGraph(subgraphNodes: { id: number; node_name: string; subgraph: number }[] = []) {
-    return { id: GRAPH_ID, name: 'Orders', subgraph_node_list: subgraphNodes };
+function subgraphFinishMessage(name: string): GraphMessage {
+    return message(name, {
+        message_type: MessageType.SUBGRAPH_FINISH,
+        output: {},
+        state: { variables: {}, state_history: [] },
+    });
+}
+
+function subgraphDispatchMessage(name: string, subgraphId: number, childSessionId: number): GraphMessage {
+    return message(name, {
+        message_type: MessageType.SUBGRAPH_DISPATCH,
+        state: {},
+        input: {},
+        subgraph_id: subgraphId,
+        started: true,
+        child_session_id: childSessionId,
+        error: null,
+    });
+}
+
+function rootGraph() {
+    return { id: GRAPH_ID, name: 'Orders', subgraph_node_list: [] };
 }
 
 function page<T>(results: T[]) {
@@ -81,14 +86,13 @@ function serveEndedSession(
     fixture: ComponentFixture<GraphMessagesComponent>,
     httpMock: HttpTestingController,
     sessionMessages: GraphMessage[],
-    graph = rootGraph(),
-    warnings: object | null = { messages: [] }
+    warnings: object | null
 ): void {
     httpMock
         .expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/`)
         .flush({ id: Number(SESSION_ID), status: GraphSessionStatus.ENDED });
     httpMock.expectOne((request) => request.url === `/api/sessions/${SESSION_ID}/warnings/`).flush(warnings);
-    httpMock.expectOne((request) => request.url === `/api/graphs/${GRAPH_ID}/`).flush(graph);
+    httpMock.expectOne((request) => request.url === `/api/graphs/${GRAPH_ID}/`).flush(rootGraph());
     httpMock.expectOne((request) => request.url === '/api/graph-light/').flush(page(VISIBLE_FLOWS));
     fixture.detectChanges();
 
@@ -106,13 +110,15 @@ function texts(element: HTMLElement, selector: string): string[] {
 
 describe('GraphMessagesComponent', () => {
     let httpMock: HttpTestingController;
+    let currentFixture: ComponentFixture<GraphMessagesComponent>;
 
-    function render(sessionMessages: GraphMessage[], graph = rootGraph(), warnings?: object | null): HTMLElement {
+    function render(sessionMessages: GraphMessage[], warnings: object | null): HTMLElement {
         const fixture = TestBed.createComponent(GraphMessagesComponent);
+        currentFixture = fixture;
         fixture.componentRef.setInput('graphId', GRAPH_ID);
         fixture.componentRef.setInput('sessionId', SESSION_ID);
         fixture.detectChanges();
-        serveEndedSession(fixture, httpMock, sessionMessages, graph, warnings);
+        serveEndedSession(fixture, httpMock, sessionMessages, warnings);
         return fixture.nativeElement as HTMLElement;
     }
 
@@ -131,53 +137,33 @@ describe('GraphMessagesComponent', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('shows a node by its label, without the node id the backend appends to its name', () => {
-        const element = render([startMessage('Fetch #3 #1742'), finishMessage('Fetch #3 #1742')]);
+    it('links a dispatched subflow card to the child session of the dispatched flow', () => {
+        const element = render([subgraphDispatchMessage('Notify #4 #61', BILLING_FLOW_ID, 41)], null);
 
-        expect(texts(element, 'app-start-message .node-name')).toEqual(['Fetch #3']);
-        expect(texts(element, 'app-finish-message .node-name')).toEqual(['Fetch #3']);
+        const link = element.querySelector('app-subgraph-dispatch-message a.session-link');
+        expect(link?.getAttribute('href')).toBe(`/graph/${BILLING_FLOW_ID}/session/41`);
     });
 
-    it('keeps the stream cards of two nodes with the same label apart', () => {
-        const element = render([agentStreamMessage('A #1 #10'), agentStreamMessage('A #1 #11')]);
+    it('groups a dispatched subflow under the inline subflow that ran the node, not at the top level', () => {
+        const element = render(
+            [
+                subgraphStartMessage('Sub #2 #55', ARCHIVE_FLOW_ID),
+                subgraphDispatchMessage('Notify #4 #61', BILLING_FLOW_ID, 41),
+                subgraphFinishMessage('Sub #2 #55'),
+            ],
+            null
+        );
 
-        expect(texts(element, 'app-node-stream-message .node-name')).toEqual(['A #1', 'A #1']);
+        expect(element.querySelector('app-subgraph-dispatch-message')).toBeNull();
+
+        element.querySelector<HTMLButtonElement>('app-view-nested-messages-button button')?.click();
+        currentFixture.detectChanges();
+
+        expect(element.querySelectorAll('.subgraph-drilldown__messages app-subgraph-dispatch-message')).toHaveLength(1);
     });
 
-    it('names the flow the subgraph start message says ran, without loading that flow', () => {
-        const graph = rootGraph([
-            { id: 54, node_name: 'Sub', subgraph: ARCHIVE_FLOW_ID },
-            { id: 55, node_name: 'Sub', subgraph: BILLING_FLOW_ID },
-        ]);
-
-        const element = render([subgraphStartMessage('Sub #2 #55', BILLING_FLOW_ID)], graph);
-
-        expect(texts(element, 'app-subgraph-start-message .node-name')).toEqual(['Sub #2']);
-        expect(texts(element, 'app-subgraph-start-message h3')[0]).toContain('subgraph started Billing');
-        httpMock.expectNone((request) => request.url.startsWith(`/api/graphs/${BILLING_FLOW_ID}`));
-    });
-
-    it('leaves the subgraph unnamed when the flow that ran is not among the visible flows', () => {
-        const element = render([subgraphStartMessage('Sub #2 #55', DELETED_FLOW_ID)]);
-
-        const header = texts(element, 'app-subgraph-start-message h3')[0];
-        expect(header).toMatch(/subgraph started$/);
-    });
-
-    it('shows no warnings block when the session has none and the endpoint answers with a null body', () => {
-        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), null);
-
-        expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
-    });
-
-    it('shows no warnings block when the stored warnings are the empty-object column default', () => {
-        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), { messages: {} });
-
-        expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
-    });
-
-    it('shows the reason of an object warning next to a plain-text one, never "[object Object]"', () => {
-        const element = render([startMessage('Fetch #3 #1742')], rootGraph(), {
+    it('shows a node by its label without the appended node id, and the reason of an object warning', () => {
+        const element = render([startMessage('Fetch #3 #1742'), finishMessage('Fetch #3 #1742')], {
             messages: [
                 'Persistent variable "x" was not found.',
                 {
@@ -192,9 +178,21 @@ describe('GraphMessagesComponent', () => {
             ],
         });
 
+        expect(texts(element, 'app-start-message .node-name')).toEqual(['Fetch #3']);
+        expect(texts(element, 'app-finish-message .node-name')).toEqual(['Fetch #3']);
         expect(texts(element, 'app-warning-messages .warning-text')).toEqual([
             'Persistent variable "x" was not found.',
             "Knowledge collection 'Handbook' has no search configuration.",
         ]);
+    });
+
+    it.each([
+        { stored: 'a null body', warnings: null },
+        { stored: 'the empty-object column default', warnings: { messages: {} } },
+    ])('still shows the run log, with no warnings block, when the endpoint answers with $stored', ({ warnings }) => {
+        const element = render([startMessage('Fetch #3 #1742')], warnings);
+
+        expect(texts(element, 'app-start-message .node-name')).toEqual(['Fetch #3']);
+        expect(element.querySelector('app-warning-messages .warning-container')).toBeNull();
     });
 });

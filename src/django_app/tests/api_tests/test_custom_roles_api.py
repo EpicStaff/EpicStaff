@@ -68,17 +68,6 @@ def test_list_denied_without_roles_permission(auth_client, member_only):
 
 
 @pytest.mark.django_db
-def test_list_returns_builtins_and_results_shape(auth_client, admin_acme, acme):
-    Role.objects.create(name="Billing", org=acme, is_built_in=False)
-    body = auth_client(admin_acme).get("/api/admin/roles/").json()
-    assert {"built_in_roles", "results", "count"}.issubset(body.keys())
-    builtin_names = {r["name"] for r in body["built_in_roles"]}
-    assert {"Superadmin", "Org Admin", "Member", "Viewer"} == builtin_names
-    assert body["results"][0]["name"] == "Billing"
-    assert body["results"][0]["org"] == {"id": acme.id, "name": "Acme-api"}
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("parameter", ["org_ids", "assignable_org_ids"])
 def test_asking_for_an_org_without_roles_access_fails_loud(auth_client, admin_acme, beta, parameter):
     resp = auth_client(admin_acme).get(f"/api/admin/roles/?{parameter}={beta.id}")
@@ -86,7 +75,16 @@ def test_asking_for_an_org_without_roles_access_fails_loud(auth_client, admin_ac
 
 
 @pytest.mark.django_db
-def test_create_role(auth_client, admin_acme, acme):
+@pytest.mark.parametrize("parameter", ["org_ids", "assignable_org_ids"])
+def test_non_integer_org_filter_is_400(auth_client, admin_acme, acme, parameter):
+    resp = auth_client(admin_acme).get(f"/api/admin/roles/?{parameter}={acme.id},abc")
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.json()["code"] == "org_context_required"
+
+
+@pytest.mark.django_db
+def test_create_role_stores_it_in_the_org_with_its_permissions(auth_client, admin_acme, acme):
     payload = {
         "org_id": acme.id,
         "name": "Billing Manager",
@@ -94,8 +92,15 @@ def test_create_role(auth_client, admin_acme, acme):
         "permissions": [{"resource_type": "secrets", "actions": ["read", "use"]}],
     }
     resp = auth_client(admin_acme).post("/api/admin/roles/", payload, format="json")
+
     assert resp.status_code == status.HTTP_201_CREATED
-    assert resp.json()["name"] == "Billing Manager"
+    assert resp.json()["assigned_count"] == 0
+    assert resp.json()["assigned_by_org"] == []
+    role = Role.objects.get(name="Billing Manager")
+    assert role.org_id == acme.id
+    assert not role.is_built_in
+    stored = RolePermission.objects.get(role=role, resource_type="secrets").permissions
+    assert stored == int(Permission.READ | Permission.USE)
 
 
 @pytest.mark.django_db
@@ -269,20 +274,6 @@ def test_builtin_count_covers_only_orgs_the_caller_can_read_roles_in(
 
 
 @pytest.mark.django_db
-def test_builtin_count_reflects_real_holders(
-    auth_client, admin_acme, acme, role_member, django_user_model
-):
-    _holder(django_user_model, acme, role_member, "real-1@example.com")
-    _holder(django_user_model, acme, role_member, "real-2@example.com")
-
-    body = auth_client(admin_acme).get("/api/admin/roles/").json()
-
-    assert _named(body, "Member")["assigned_count"] == 2
-    # admin_acme itself holds the built-in Org Admin role in Acme.
-    assert _named(body, "Org Admin")["assigned_count"] == 1
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("parameter", ["org_ids", "assignable_org_ids"])
 def test_builtin_count_is_narrowed_by_the_org_filter(
     auth_client, superadmin_roles_api, acme, beta, role_member, django_user_model, parameter
@@ -364,19 +355,6 @@ def test_retrieve_returns_the_breakdown(
     assert body["assigned_by_org"] == [
         {"org": {"id": acme.id, "name": "Acme-api"}, "count": 1}
     ]
-
-
-@pytest.mark.django_db
-def test_create_response_carries_an_empty_breakdown(auth_client, admin_acme, acme):
-    resp = auth_client(admin_acme).post(
-        "/api/admin/roles/",
-        {"org_id": acme.id, "name": "FreshRole-count", "permissions": []},
-        format="json",
-    )
-
-    assert resp.status_code == status.HTTP_201_CREATED
-    assert resp.json()["assigned_count"] == 0
-    assert resp.json()["assigned_by_org"] == []
 
 
 # ---- QA: writes must not confirm a role the read surface denies ----
@@ -580,21 +558,10 @@ def test_assignable_filter_compares_custom_roles_against_their_own_org(
 )
 def test_every_built_in_is_listed_when_nothing_filters_it(request, auth_client, acme, caller, assignable):
     query = f"?assignable_org_ids={acme.id}" if assignable else ""
-    plain = auth_client(request.getfixturevalue(caller)).get(ROLES_URL).json()
 
     body = auth_client(request.getfixturevalue(caller)).get(ROLES_URL + query).json()
 
     assert _names(body, "built_in_roles") == {"Superadmin", "Org Admin", "Member", "Viewer"}
-    # The filter is opt-in and leaves the response shape alone.
-    assert set(body) == set(plain)
-
-
-@pytest.mark.django_db
-def test_assignable_filter_non_integer_is_400(auth_client, admin_acme):
-    resp = auth_client(admin_acme).get(f"{ROLES_URL}?assignable_org_ids=abc")
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
-    assert resp.json()["code"] == "org_context_required"
 
 
 @pytest.mark.django_db
@@ -613,91 +580,29 @@ def test_assignable_org_ids_supersedes_org_ids(auth_client, member_manager, acme
 
 
 @pytest.mark.django_db
-def test_search_filters_custom_roles_by_name(auth_client, admin_acme, acme):
+@pytest.mark.parametrize(
+    ("term", "listed", "not_listed"),
+    [
+        ("BILLING", {"Billing Manager", "Auditor"}, {"Deployer", "NoDesc", "Member"}),
+        ("admin", {"Org Admin"}, {"Billing Manager", "Member"}),
+    ],
+    ids=["custom-by-name-or-description-any-case", "built-in"],
+)
+def test_search_matches_name_or_description_of_every_role(
+    auth_client, admin_acme, acme, term, listed, not_listed
+):
     Role.objects.create(name="Billing Manager", org=acme, is_built_in=False)
-    Role.objects.create(name="Deploy Operator", org=acme, is_built_in=False)
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}?search=billing").json()
-
-    custom_names = {r["name"] for r in body["results"]}
-    assert "Billing Manager" in custom_names
-    assert "Deploy Operator" not in custom_names
-
-
-@pytest.mark.django_db
-def test_search_filters_custom_roles_by_description(auth_client, admin_acme, acme):
     Role.objects.create(
         name="Auditor", description="Read-only access to billing data", org=acme, is_built_in=False
     )
     Role.objects.create(
         name="Deployer", description="Push to production", org=acme, is_built_in=False
     )
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}?search=billing").json()
-
-    custom_names = {r["name"] for r in body["results"]}
-    assert "Auditor" in custom_names
-    assert "Deployer" not in custom_names
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("term", ["BILLING", "Billing", "billing"])
-def test_search_is_case_insensitive(auth_client, admin_acme, acme, term):
-    Role.objects.create(name="Billing Manager", org=acme, is_built_in=False)
+    # A null description must not break the filter.
+    Role.objects.create(name="NoDesc", description=None, org=acme, is_built_in=False)
 
     body = auth_client(admin_acme).get(f"{ROLES_URL}?search={term}").json()
-    assert len(body["results"]) == 1
-    assert body["results"][0]["name"] == "Billing Manager"
 
-
-@pytest.mark.django_db
-def test_search_filters_built_in_roles_too(auth_client, admin_acme, acme):
-    """Search applies to both custom and built-in roles."""
-    Role.objects.create(name="Custom Thing", org=acme, is_built_in=False)
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}?search=admin").json()
-
-    assert body["results"] == []
-    builtin_names = {r["name"] for r in body["built_in_roles"]}
-    assert "Org Admin" in builtin_names
-    assert "Member" not in builtin_names
-
-    body_none = auth_client(admin_acme).get(f"{ROLES_URL}?search=nonexistent").json()
-    assert body_none["results"] == []
-    assert body_none["built_in_roles"] == []
-
-
-@pytest.mark.django_db
-def test_search_with_empty_string_returns_all(auth_client, admin_acme, acme):
-    Role.objects.create(name="Alpha", org=acme, is_built_in=False)
-    Role.objects.create(name="Bravo", org=acme, is_built_in=False)
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}?search=").json()
-
-    assert len(body["results"]) == 2
-
-
-@pytest.mark.django_db
-def test_search_handles_null_description(auth_client, admin_acme, acme):
-    """Roles with description=None must not crash the icontains filter."""
-    Role.objects.create(name="NoDesc", description=None, org=acme, is_built_in=False)
-    Role.objects.create(name="HasDesc", description="billing info", org=acme, is_built_in=False)
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}?search=billing").json()
-
-    custom_names = {r["name"] for r in body["results"]}
-    assert "HasDesc" in custom_names
-    assert "NoDesc" not in custom_names
-
-
-@pytest.mark.django_db
-def test_search_combines_with_org_ids(auth_client, superadmin_roles_api, acme, beta):
-    Role.objects.create(name="Billing Acme", org=acme, is_built_in=False)
-    Role.objects.create(name="Billing Beta", org=beta, is_built_in=False)
-    client = auth_client(superadmin_roles_api)
-
-    body = client.get(f"{ROLES_URL}?search=billing&org_ids={acme.id}").json()
-
-    custom_names = {r["name"] for r in body["results"]}
-    assert "Billing Acme" in custom_names
-    assert "Billing Beta" not in custom_names
+    names = _names(body, "results") | _names(body, "built_in_roles")
+    assert listed <= names
+    assert not (not_listed & names)

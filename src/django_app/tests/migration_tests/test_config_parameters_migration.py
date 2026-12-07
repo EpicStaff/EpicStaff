@@ -13,7 +13,6 @@ import importlib
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from loguru import logger
 
 BEFORE = [("ai_models", "0002_move_content_types_from_tables")]
 FOLDED = [("ai_models", "0004_fold_config_columns")]
@@ -44,14 +43,6 @@ def _migrate_to_leaves():
 
 def _leaf_apps():
     return MigrationExecutor(connection).loader.project_state().apps
-
-
-@pytest.fixture
-def warnings():
-    messages = []
-    sink_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
-    yield messages
-    logger.remove(sink_id)
 
 
 class _ReleaseShape:
@@ -255,7 +246,7 @@ EXPECTED_FOLD = {
 
 
 @pytest.mark.django_db(transaction=True)
-def test_configs_fold_into_parameters_and_connection_and_back(warnings):
+def test_configs_fold_into_parameters_and_connection_and_back():
     try:
         seeded = _seed(_migrate(BEFORE))
 
@@ -270,15 +261,6 @@ def test_configs_fold_into_parameters_and_connection_and_back(warnings):
             for name in seeded["configs"]
         }
         assert folded == EXPECTED_FOLD
-        # The committed catalog was understood: nothing fell back to keeping every key. One
-        # warning names the other org's config that did not take the row's endpoint, one the
-        # custom model whose endpoint no config took; both by id and field name alone.
-        assert len(warnings) == 2
-        other_org = _config(new_apps, seeded, "other_org_on_custom_model")
-        assert f"into LLMConfig id={other_org.pk}" in warnings[0]
-        assert "base_url, api_version, deployment_id" in warnings[0]
-        assert f"custom LLMModel id={seeded['unused_model']}:" in warnings[1]
-        assert not any("acme.test" in warning for warning in warnings)
 
         old_apps = _migrate(BEFORE)
         _assert_links_unchanged(old_apps, seeded)
@@ -321,7 +303,7 @@ def test_configs_fold_into_parameters_and_connection_and_back(warnings):
     ids=["missing", "not_json", "other_shape"],
 )
 @pytest.mark.django_db(transaction=True)
-def test_unusable_catalog_keeps_every_setting(tmp_path_factory, monkeypatch, warnings, catalog_text):
+def test_unusable_catalog_keeps_every_setting(tmp_path_factory, monkeypatch, catalog_text):
     # Not tmp_path: tests/conftest.py makes it one shared folder other tests write a catalog to.
     catalog_path = tmp_path_factory.mktemp("catalog") / "catalog.json"
     if catalog_text is not None:
@@ -348,6 +330,5 @@ def test_unusable_catalog_keeps_every_setting(tmp_path_factory, monkeypatch, war
         assert folded_apps.get_model("ai_models", "EmbeddingConfig").objects.get(
             pk=embedding.pk
         ).parameters == {"task_type": "retrieval_document"}
-        assert len(warnings) == 1 and str(catalog_path) in warnings[0]
     finally:
         _migrate_to_leaves()

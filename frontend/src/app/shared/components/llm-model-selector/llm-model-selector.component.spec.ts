@@ -57,21 +57,16 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('LlmModelSelectorComponent excludedConfigId', () => {
-    it('offers every config when nothing is excluded', () => {
+    it.each([
+        { excludedConfigId: null, offered: ['gpt-primary', 'claude-backup', 'gemini-extra'] },
+        { excludedConfigId: 1, offered: ['claude-backup', 'gemini-extra'] },
+    ])('with excludedConfigId $excludedConfigId, offers $offered', ({ excludedConfigId, offered }) => {
         const { fixture, overlay } = render();
+        fixture.componentRef.setInput('excludedConfigId', excludedConfigId);
 
         openDropdown(fixture);
 
-        expect(optionNames(overlay)).toEqual(['gpt-primary', 'claude-backup', 'gemini-extra']);
-    });
-
-    it('leaves the excluded config out of the options', () => {
-        const { fixture, overlay } = render();
-        fixture.componentRef.setInput('excludedConfigId', 1);
-
-        openDropdown(fixture);
-
-        expect(optionNames(overlay)).toEqual(['claude-backup', 'gemini-extra']);
+        expect(optionNames(overlay)).toEqual(offered);
     });
 
     it('still shows the excluded config when it is the current selection', () => {

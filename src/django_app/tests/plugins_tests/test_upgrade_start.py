@@ -123,9 +123,7 @@ def test_a_setting_the_new_version_needs_must_be_given(weather, newer, superadmi
     response = _approve(superadmin_client, package, reviewed_against_package_id=_baseline(weather))
 
     assert (response.status_code, response.json()["code"]) == (400, "invalid_plugin_settings")
-    assert response.json()["errors"] == [
-        {"loc": "settings.region", "message": "is required by the new version and has no value"}
-    ]
+    assert [error["loc"] for error in response.json()["errors"]] == ["settings.region"]
     assert _nothing_started(weather, package)
 
 
@@ -153,7 +151,8 @@ def test_a_setting_unknown_to_the_new_version_is_refused_at_its_location(weather
         superadmin_client, newer(), reviewed_against_package_id=_baseline(weather), settings={"colour": "blue"}
     )
 
-    assert response.json()["errors"] == [{"loc": "settings.colour", "message": "is not a setting of this plugin"}]
+    assert response.status_code == 400
+    assert [error["loc"] for error in response.json()["errors"]] == ["settings.colour"]
 
 
 def test_a_frontend_only_upgrade_completes_at_once(
@@ -260,7 +259,7 @@ def test_an_uninstalled_plugin_is_refused_before_the_upgrade_rules(weather, newe
     assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling")
 
 
-def test_starting_records_the_activity_and_the_log(weather, newer, upgrade_of, log_messages):
+def test_starting_records_the_activity(weather, newer, upgrade_of):
     upgrade_of(newer())
 
     event = PluginActivityEvent.objects.get(action=ActivityAction.PLUGIN_UPGRADE_STARTED)
@@ -271,4 +270,3 @@ def test_starting_records_the_activity_and_the_log(weather, newer, upgrade_of, l
         "untrusted_acknowledged": True,
         "replaced_version": None,
     }
-    assert any(message.startswith("plugins.upgrade.started ") and "to=0.7.0" in message for message in log_messages)

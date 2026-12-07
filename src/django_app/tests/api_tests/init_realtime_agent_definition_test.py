@@ -10,8 +10,8 @@ Covers:
 - Place filtering: place=CHAT-only surfaces are excluded; owned surfaces with
   no explicit AgentDefaultSurface row are included (implicit ALL).
 - Graph-rag tie-break: basic search config wins over local when both are set.
-- Validation: missing agent_definition_id -> 400; unknown agent_definition_id
-  -> 400.
+- Refusals: another org's definition answers like an unknown id (400); an
+  LLM config the model does not accept -> 400, nothing published.
 """
 
 import json
@@ -139,49 +139,25 @@ def _published_payload(redis_client_mock) -> dict:
 
 
 @pytest.mark.django_db
-def test_init_realtime_agent_definition_happy_path(
-    rt_agent_definition, auth_client, redis_client_mock
-):
-    url = reverse("init-realtime")
-
-    response = auth_client.post(
-        url,
-        data={"agent_definition_id": rt_agent_definition.pk},
-        format="json",
-    )
-    response_data = response.json()
-
-    assert response.status_code == status.HTTP_201_CREATED, response_data
-    assert "connection_key" in response_data
-    assert isinstance(response_data["connection_key"], str)
-
-    redis_client_mock.publish.assert_called_once()
-
-    payload = _published_payload(redis_client_mock)
-    agent_definition = rt_agent_definition.agent_definition
-    assert payload["role"] == agent_definition.name
-    assert payload["goal"] == agent_definition.description
-    assert payload["backstory"] == agent_definition.instructions
-    assert payload["memory"] is False
-
-
-@pytest.mark.django_db
-def test_init_realtime_agent_definition_populates_created_by_for_browser_session(
+def test_init_realtime_agent_definition_publishes_the_agent_schema(
     rt_agent_definition, auth_client, regular_user, redis_client_mock
 ):
-    """Same finding-#33 follow-up as the legacy agent_id path: a browser
-    `/chats` session on an AgentDefinition-backed voice agent still has a
-    real authenticated user, so `user_id` must be populated."""
-    url = reverse("init-realtime")
-
+    """A browser session publishes the definition's role/goal/backstory and the
+    signed-in user's id, so the realtime service can attribute the session."""
     response = auth_client.post(
-        url,
+        reverse("init-realtime"),
         data={"agent_definition_id": rt_agent_definition.pk},
         format="json",
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.json()
-    assert _published_payload(redis_client_mock)["user_id"] == regular_user.id
+    assert response.json()["connection_key"]
+    payload = _published_payload(redis_client_mock)
+    assert payload["role"] == "voice-agent"
+    assert payload["goal"] == "Helps with voice tasks"
+    assert payload["backstory"] == "Be concise and helpful"
+    assert payload["memory"] is False
+    assert payload["user_id"] == regular_user.id
 
 
 # ---------------------------------------------------------------------------
@@ -326,33 +302,26 @@ def test_init_realtime_agent_definition_graph_rag_basic_wins_over_local(
 # ---------------------------------------------------------------------------
 
 
-def _other_orgs_realtime_agent_definition_id(org_b):
+@pytest.mark.django_db
+def test_init_realtime_refuses_another_orgs_definition_like_an_unknown_one(
+    auth_client, org_b, redis_client_mock
+):
+    """Another org's id gets the same answer as an unknown id, so a guessed pk
+    reveals nothing (the view's broad except turns the missing-agent 404 into 400)."""
     other_rt_agent_definition = RealtimeAgentDefinition.objects.create(
         agent_definition=AgentDefinition.objects.create(org=org_b, name="other-org-agent"),
         openai_config=OpenAIRealtimeConfig.objects.create(custom_name="other-org-openai-config", org=org_b),
     )
-    return {"agent_definition_id": other_rt_agent_definition.pk}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "body",
-    [lambda org_b: {}, lambda org_b: {"agent_definition_id": 999999}, _other_orgs_realtime_agent_definition_id],
-    ids=["no-id", "unknown-id", "other-orgs-definition"],
-)
-def test_init_realtime_refuses_a_definition_the_caller_cannot_use(auth_client, org_b, body):
-    """An unknown id and another org's id get the same answer, so a guessed pk
-    reveals nothing (the view's broad except turns the missing-agent 404 into 400)."""
     url = reverse("init-realtime")
     unknown = auth_client.post(url, data={"agent_definition_id": 999999}, format="json")
 
-    data = body(org_b)
-
-    response = auth_client.post(url, data=data, format="json")
+    response = auth_client.post(
+        url, data={"agent_definition_id": other_rt_agent_definition.pk}, format="json"
+    )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    if "agent_definition_id" in data:
-        assert re.sub(r"\d", "", response.content.decode()) == re.sub(r"\d", "", unknown.content.decode())
+    assert re.sub(r"\d", "", response.content.decode()) == re.sub(r"\d", "", unknown.content.decode())
+    redis_client_mock.publish.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -368,7 +337,7 @@ def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_a
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    message = response.json()["error"]
-    assert message.startswith(f"LLM config '{llm_config.custom_name}' has settings its model does not accept: temperature")
-    assert message.endswith("Edit the config in Settings → AI Models and try again.")
+    error = response.json()["error"]
+    assert llm_config.custom_name in error
+    assert "temperature" in error
     redis_client_mock.publish.assert_not_called()

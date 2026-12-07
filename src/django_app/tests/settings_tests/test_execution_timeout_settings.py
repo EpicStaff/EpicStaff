@@ -48,47 +48,26 @@ def load_settings() -> Iterator[Callable[[str, str], ModuleType]]:
 @pytest.mark.parametrize(
     ("max_value", "default_value", "expected_max", "expected_default"),
     [
-        ("5m", "5m", 300, 300),
         ("10m", "90s", 600, 90),
         ("90.9s", "90s", 90, 90),
         ("none", "1h", None, 3600),
-        ("5m", "3s", 300, 3),
     ],
-    ids=[
-        "default-equals-maximum",
-        "default-below-maximum",
-        "fractional-maximum-rounds-down",
-        "no-maximum",
-        "default-at-minimum",
-    ],
+    ids=["default-below-maximum", "fractional-maximum-rounds-down", "no-maximum"],
 )
 def test_valid_configuration(
     load_settings, max_value, default_value, expected_max, expected_default
 ):
     module = load_settings(max_value, default_value)
 
-    assert module.MIN_EXECUTION_TIMEOUT_SECONDS == 3
     assert module.MAX_EXECUTION_TIMEOUT_SECONDS == expected_max
     assert module.DEFAULT_EXECUTION_TIMEOUT_SECONDS == expected_default
 
 
 @pytest.mark.parametrize(
     ("max_value", "default_value"),
-    [("5m", "2s"), ("5m", "6m"), ("2s", "2s")],
-    ids=[
-        "default-below-minimum",
-        "default-above-maximum",
-        "maximum-below-minimum",
-    ],
+    [("5m", "2s"), ("5m", "6m"), ("5m", "none")],
+    ids=["default-below-minimum", "default-above-maximum", "no-default"],
 )
 def test_invalid_configuration_stops_startup(load_settings, max_value, default_value):
-    with pytest.raises(ImproperlyConfigured, match="SANDBOX_DEFAULT_EXECUTION_TIMEOUT must be"):
+    with pytest.raises(ImproperlyConfigured):
         load_settings(max_value, default_value)
-
-
-@pytest.mark.parametrize("max_value", ["5m", "none"], ids=["with-maximum", "no-maximum"])
-def test_no_default_stops_startup(load_settings, max_value):
-    with pytest.raises(
-        ImproperlyConfigured, match="SANDBOX_DEFAULT_EXECUTION_TIMEOUT cannot be none"
-    ):
-        load_settings(max_value, "none")

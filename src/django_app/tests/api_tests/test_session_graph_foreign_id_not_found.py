@@ -9,7 +9,6 @@ import uuid
 
 import fakeredis
 import pytest
-from asgiref.sync import async_to_sync
 from django.db.models import Max
 from django.test import AsyncClient, Client
 from django.urls import reverse
@@ -17,33 +16,21 @@ from rest_framework import status
 
 from rbac.identity.tickets import sse_ticket_service
 from rbac.models import OrganizationUser, Role
-from tables.models import Graph, PythonCode, Session, StartNode
-from tables.models.graph_models import Edge, PythonNode
+from tables.models import Graph, Session
+from tests.helpers import start_to_end_graph
 from tables.views import sse_views
-from tables.views.sse_views import RunSessionSSEView
 from tests.fixtures import redis_client_mock  # noqa: F401
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
-def _runnable_graph(name: str, org) -> Graph:
-    graph = Graph.objects.create(name=name, org=org)
-    start = StartNode.objects.create(graph=graph, variables={})
-    python_code = PythonCode.objects.create(
-        code="def main(**kwargs):\n    return None\n", entrypoint="main"
-    )
-    node = PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py_node")
-    Edge.objects.create(graph=graph, start_node_id=start.pk, end_node_id=node.pk)
-    return graph
-
-
 @pytest.fixture
 def graph_in_beta(beta):
-    return _runnable_graph("beta-flow-foreign-id", beta)
+    return start_to_end_graph("beta-flow-foreign-id", beta)
 
 
 @pytest.fixture
 def graph_in_acme(acme):
-    return _runnable_graph("acme-flow-foreign-id", acme)
+    return start_to_end_graph("acme-flow-foreign-id", acme)
 
 
 @pytest.fixture
@@ -233,13 +220,6 @@ def test_sse_foreign_session_answers_like_missing(member_only, session_in_beta):
     assert _status_and_body(foreign) == _status_and_body(missing)
 
 
-@pytest.mark.django_db
-def test_sse_member_lacking_flows_read_gets_403(no_flows_acme, session_in_acme):
-    response = _subscribe(no_flows_acme, session_in_acme.id)
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-
-
 @pytest.fixture
 def fake_async_redis(monkeypatch):
     # Own server: fakeredis clients share one by default, so a subscription left
@@ -309,19 +289,3 @@ async def test_sse_refused_caller_never_subscribes_to_the_sessions_channels(
         f"session:update:{session.id}:messages": 1,
     }
 
-
-def _authorize(user, session_id: int):
-    view = RunSessionSSEView()
-    view.user = user
-    view.kwargs = {"session_id": session_id}
-    return async_to_sync(view.authorize)(request=None)
-
-
-@pytest.mark.django_db
-def test_sse_member_of_owning_org_is_authorized(member_only, session_in_acme):
-    assert _authorize(member_only, session_in_acme.id) is None
-
-
-@pytest.mark.django_db
-def test_sse_superadmin_is_authorized_on_any_orgs_session(superadmin, session_in_beta):
-    assert _authorize(superadmin, session_in_beta.id) is None

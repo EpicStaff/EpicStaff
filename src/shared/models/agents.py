@@ -59,6 +59,9 @@ class RealtimeAgentChatData(BaseModel):
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_connection: dict[str, str] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    rag_embedder_main_secret_argument: str = "api_key"
+    rag_llm_main_secret_argument: str = "api_key"
     llm: LLMData | None = None
     rt_model_name: str
     rt_api_key: str | None = None

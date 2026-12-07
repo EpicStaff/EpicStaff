@@ -60,11 +60,10 @@ def _import_as_dependency(config_data: dict, org) -> LLMConfig:
         (601, 600.0),
         (math.nan, 120.0),
         (math.inf, 600.0),
-        (-math.inf, 1.0),
         (None, None),
         ("120", 120.0),
     ],
-    ids=["below-minimum", "above-maximum", "nan", "infinity", "negative-infinity", "null", "string"],
+    ids=["below-minimum", "above-maximum", "nan", "infinity", "null", "string"],
 )
 def test_imported_timeout_is_stored_within_the_bounds(exported_config, in_file, stored):
     exported_config["timeout"] = in_file

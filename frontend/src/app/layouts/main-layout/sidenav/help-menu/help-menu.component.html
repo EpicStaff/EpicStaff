@@ -13,6 +13,7 @@
             <button
                 type="button"
                 class="help-menu__item"
+                [attr.data-test]="'help-menu-tour-' + tour.key"
                 (click)="tourChosen.emit(tour.key)"
             >
                 <app-svg-icon
@@ -31,6 +32,7 @@
         <button
             type="button"
             class="help-menu__about"
+            data-test="help-menu-about-button"
             (click)="openAbout()"
         >
             <!-- Optical size: info-circle's stroked circle spans 20 of 24 units, so 1.2rem draws it 16px like the guides' icons. -->

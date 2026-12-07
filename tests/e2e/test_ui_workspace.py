@@ -3,8 +3,8 @@
 Only a superadmin creates users and organizations, so these journeys log in as the bootstrap
 superadmin. The admin tables have no row roles: a journey narrows a list with its search box
 until one row is left, then uses that row's buttons. The user whose account is changed is
-created through the API (the Create User dialog's per-organization role pickers have no
-test ids). Every step is checked through the admin API.
+created through the API, except the journey that creates, edits and deletes one in the dialogs.
+Every step is checked through the admin API.
 
 Search boxes, buttons and selects carry their test id on the component's tag: the journeys
 click or fill the `input` / `button` inside it.
@@ -12,7 +12,7 @@ click or fill the `input` / `button` inside it.
 
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from helpers.api import ApiClient, page_results
 from helpers.bootstrap import EMAIL_DOMAIN, new_password, unique_suffix
@@ -27,6 +27,36 @@ def admin_user(client: ApiClient, email: str) -> dict:
     users = page_results(client.get("/api/admin/users/", params={"search": email}).json())
     [user] = [user for user in users if user["email"] == email]
     return user
+
+
+def membership_role_names(client: ApiClient, email: str) -> dict[str, str]:
+    """Organization name -> role name of the user's memberships, as the admin API stores them.
+
+    Empty while no user has `email` yet, so a poll for a user being created keeps waiting.
+    """
+    return {
+        membership["organization"]["name"]: membership["role"]["name"]
+        for user in users_with_email(client, email)
+        for membership in user["memberships"]
+    }
+
+
+def users_with_email(client: ApiClient, email: str) -> list[dict]:
+    users = page_results(client.get("/api/admin/users/", params={"search": email}).json())
+    return [user for user in users if user["email"] == email]
+
+
+def choose_role_for_organization(page: Page, dialog: Locator, organization_name: str, role_label: str) -> None:
+    """Search the user dialog's table down to the organization's row, then pick the role in it.
+
+    Picking a role ticks the row. Options can carry a badge next to the name, so the option is
+    matched by the element that holds exactly the role's name.
+    """
+    dialog.get_by_test_id("user-dialog-organization-search-input").locator("input").fill(organization_name)
+    role_select = dialog.get_by_test_id("user-dialog-role-select")
+    expect(role_select).to_have_count(1)
+    role_select.get_by_test_id("select-trigger").click()
+    page.get_by_test_id("select-option").filter(has=page.get_by_text(role_label, exact=True)).click()
 
 
 def role_actions(client: ApiClient, role_id: int) -> dict[str, set[str]]:
@@ -167,4 +197,58 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
         lambda found: not found,
         timeout=SAVE_TIMEOUT_SECONDS,
         describe=f"organization {name} to be deleted",
+    )
+
+
+def test_user_is_created_edited_and_deleted_permanently(
+    superadmin_page: Page, superadmin_client: ApiClient, org_id: int
+) -> None:
+    page = superadmin_page
+    email = f"e2e-ui-admin-created-{unique_suffix()}@{EMAIL_DOMAIN}"
+    # The Users list opens filtered to the admin's current organization (the bootstrap one,
+    # which `superadmin_page` switches to), so the user is made a member of that organization.
+    organization_name = superadmin_client.get(f"/api/admin/organizations/{org_id}/").json()["name"]
+
+    page.goto("/workspace/users")
+    page.get_by_test_id("users-create-button").locator("button").click()
+    dialog = page.get_by_test_id("user-dialog")
+    dialog.get_by_test_id("user-dialog-email-input").locator("input").fill(email)
+    dialog.get_by_test_id("user-dialog-password-input").locator("input").fill(new_password())
+    choose_role_for_organization(page, dialog, organization_name, "Viewer")
+    dialog.get_by_test_id("user-dialog-save-button").locator("button").click()
+    poll(
+        lambda: membership_role_names(superadmin_client, email),
+        lambda roles: roles == {organization_name: "Viewer"},
+        timeout=SAVE_TIMEOUT_SECONDS,
+        describe=f"{email} to be created as a Viewer of {organization_name}",
+    )
+    user = admin_user(superadmin_client, email)
+    assert user["is_active"] is True
+    assert user["is_superadmin"] is False
+
+    page.get_by_test_id("users-search-input").locator("input").fill(email)
+    expect(page.get_by_text(email, exact=True)).to_be_visible()
+    expect(page.get_by_test_id("users-edit-button")).to_have_count(1)
+    page.get_by_test_id("users-edit-button").locator("button").click()
+    edit_dialog = page.get_by_test_id("user-dialog")
+    # The edit dialog shows the user's existing membership; the built-in Member role is labelled "Editor".
+    choose_role_for_organization(page, edit_dialog, organization_name, "Editor")
+    edit_dialog.get_by_test_id("user-dialog-save-button").locator("button").click()
+    poll(
+        lambda: membership_role_names(superadmin_client, email),
+        lambda roles: roles == {organization_name: "Member"},
+        timeout=SAVE_TIMEOUT_SECONDS,
+        describe=f"{email} to become an Editor (Member) of {organization_name}",
+    )
+
+    expect(page.get_by_test_id("users-hard-delete-button")).to_have_count(1)
+    page.get_by_test_id("users-hard-delete-button").locator("button").click()
+    confirmation = page.get_by_test_id("confirm-dialog")
+    confirmation.get_by_test_id("confirm-dialog-verification-input").fill(f"delete-{email}")
+    confirmation.get_by_test_id("confirm-dialog-confirm-button").click()
+    poll(
+        lambda: users_with_email(superadmin_client, email),
+        lambda found: not found,
+        timeout=SAVE_TIMEOUT_SECONDS,
+        describe=f"{email} to be deleted permanently",
     )

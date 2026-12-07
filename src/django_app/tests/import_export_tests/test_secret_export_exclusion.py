@@ -1,7 +1,7 @@
 """Guard: no import/export serializer may expose a Secret FK or a credential.
 
-Subtask 3 excluded these; this test exists so a future serializer change cannot
-silently put credentials back into export bundles.
+Exists so a future serializer change cannot silently put credentials back into
+export bundles.
 """
 
 import re
@@ -68,20 +68,8 @@ def test_import_serializer_exposes_no_credential_field(serializer_cls):
 
 
 @pytest.mark.django_db
-def test_base_config_import_serializer_exposes_no_credential_field():
-    """BaseConfigImportSerializer has Meta.model = None, so it is exercised
-    through a concrete subclass the way the export service uses it."""
-    for subclass in BaseConfigImportSerializer.__subclasses__():
-        if getattr(subclass.Meta, "model", None) is None:
-            continue
-        exposed = set(subclass().get_fields())
-        leaked = exposed & FORBIDDEN_FIELD_NAMES
-        assert not leaked, f"{subclass.__name__} exposes {sorted(leaked)}"
-
-
-@pytest.mark.django_db
 def test_config_import_serializers_expose_no_unwhitelisted_credential_field():
-    """Dynamic guard (AC #4): any credential-shaped field name a config export
+    """Dynamic guard: any credential-shaped field name a config export
     serializer starts exposing fails here until it is dropped, converted to a
     Secret FK, or consciously added to SAFE_CREDENTIAL_SHAPED_FIELDS."""
     checked = 0
@@ -95,18 +83,6 @@ def test_config_import_serializers_expose_no_unwhitelisted_credential_field():
         } - SAFE_CREDENTIAL_SHAPED_FIELDS
         assert not suspicious, f"{subclass.__name__} exposes {sorted(suspicious)}"
     assert checked, "no concrete BaseConfigImportSerializer subclass found"
-
-
-@pytest.mark.django_db
-def test_at_least_one_config_subclass_was_actually_checked():
-    """Without this, the loop above passes vacuously if the subclass registry
-    is ever restructured."""
-    concrete = [
-        subclass
-        for subclass in BaseConfigImportSerializer.__subclasses__()
-        if getattr(subclass.Meta, "model", None) is not None
-    ]
-    assert concrete, "no concrete BaseConfigImportSerializer subclass found"
 
 
 @pytest.mark.django_db

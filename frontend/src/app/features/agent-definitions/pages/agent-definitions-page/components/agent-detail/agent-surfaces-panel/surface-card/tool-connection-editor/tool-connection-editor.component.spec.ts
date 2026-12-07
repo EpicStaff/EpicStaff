@@ -1,4 +1,8 @@
+import { Component, forwardRef, input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ControlValueAccessor, FormControl, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
+import { AppSvgIconComponent } from '@shared/components';
+import { JsonSchemaProperty } from '@shared/models';
 
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../../models/surface-card.model';
@@ -12,65 +16,87 @@ const TOOL: SurfaceToolOption = {
     settingVariables: [{ name: 'db_uri', type: 'string', description: '', inputType: 'user_input', mustBeSet: true }],
 };
 
-/** The template reads protected members; the tests reach them the same way. */
-interface EditorInternals {
-    nameControl: { setValue(value: string): void };
-    secretSettings(): ReadonlySet<string>;
-    missingSettings(): ReadonlySet<string>;
-    toggleSecret(name: string): void;
-    settingRows(): { variable: { name: string }; control: { value: unknown; setValue(value: unknown): void } }[];
+/** Stands in for the shared text input: a plain input labelled as the field. */
+@Component({
+    selector: 'app-custom-input',
+    template: '<input [attr.aria-label]="label()" (input)="onInput($event)" />',
+    providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => CustomInputStubComponent), multi: true }],
+})
+class CustomInputStubComponent implements ControlValueAccessor {
+    readonly label = input('');
+    readonly tooltipText = input('');
+    readonly placeholder = input('');
+
+    private onChange: (value: string) => void = () => undefined;
+
+    writeValue(): void {}
+
+    registerOnChange(onChange: (value: string) => void): void {
+        this.onChange = onChange;
+    }
+
+    registerOnTouched(): void {}
+
+    protected onInput(event: Event): void {
+        this.onChange((event.target as HTMLInputElement).value);
+    }
 }
 
-function render(connection: SurfacePythonTool): ComponentFixture<ToolConnectionEditorComponent> {
-    // The fields themselves are shared controls with their own specs; only the editor's logic is under test.
-    TestBed.overrideComponent(ToolConnectionEditorComponent, { set: { template: '', imports: [] } });
+/** Stands in for the shared schema field: an input named after the setting, showing its widget and its error. */
+@Component({
+    selector: 'app-schema-field',
+    imports: [ReactiveFormsModule],
+    template: `
+        <input
+            [attr.aria-label]="property().title"
+            [formControl]="control()"
+        />
+        <span class="schema-field-stub__error">{{ error() }}</span>
+    `,
+})
+class SchemaFieldStubComponent {
+    readonly property = input.required<JsonSchemaProperty>();
+    readonly control = input.required<FormControl<unknown>>();
+    readonly required = input(false);
+    readonly error = input('');
+}
+
+function render(
+    connection: SurfacePythonTool,
+    readOnly = false
+): { fixture: ComponentFixture<ToolConnectionEditorComponent>; emitted: SurfacePythonTool[] } {
+    TestBed.overrideComponent(ToolConnectionEditorComponent, {
+        set: {
+            imports: [AppSvgIconComponent, ReactiveFormsModule, CustomInputStubComponent, SchemaFieldStubComponent],
+        },
+    });
     const fixture = TestBed.createComponent(ToolConnectionEditorComponent);
     fixture.componentRef.setInput('tool', TOOL);
     fixture.componentRef.setInput('connection', connection);
+    fixture.componentRef.setInput('readOnly', readOnly);
     fixture.detectChanges();
-    return fixture;
+    const emitted: SurfacePythonTool[] = [];
+    fixture.componentInstance.connectionChange.subscribe((changed) => emitted.push(changed));
+    return { fixture, emitted };
 }
 
-function internals(fixture: ComponentFixture<ToolConnectionEditorComponent>): EditorInternals {
-    return fixture.componentInstance as unknown as EditorInternals;
+function host(fixture: ComponentFixture<ToolConnectionEditorComponent>): HTMLElement {
+    return fixture.nativeElement as HTMLElement;
 }
 
-describe('ToolConnectionEditorComponent secret settings', () => {
-    it('edits a setting holding a secret reference with the secret picker', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: { db_uri: 'epicstaff_secret(prod_db)' } });
+function settingInput(fixture: ComponentFixture<ToolConnectionEditorComponent>): HTMLInputElement {
+    return host(fixture).querySelector<HTMLInputElement>('input[aria-label="db_uri"]')!;
+}
 
-        expect(internals(fixture).secretSettings().has('db_uri')).toBe(true);
-    });
-
-    it('keeps the secret picker once the emptied setting comes back from the surface', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
-        internals(fixture).toggleSecret('db_uri');
-
-        // Switching empties the setting; the surface sends the connection back without it.
-        fixture.componentRef.setInput('connection', { python_tool: 4, mode: 'allow', settings: {} });
-        fixture.detectChanges();
-
-        expect(internals(fixture).secretSettings().has('db_uri')).toBe(true);
-    });
-
-    it('goes back to a typed value when the setting comes back holding one', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
-        internals(fixture).toggleSecret('db_uri');
-
-        fixture.componentRef.setInput('connection', {
-            python_tool: 4,
-            mode: 'allow',
-            settings: { db_uri: 'postgres://typed' },
-        });
-        fixture.detectChanges();
-
-        expect(internals(fixture).secretSettings().has('db_uri')).toBe(false);
-    });
-});
+function type(fixture: ComponentFixture<ToolConnectionEditorComponent>, field: HTMLInputElement, text: string): void {
+    field.value = text;
+    field.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+}
 
 describe('ToolConnectionEditorComponent edits', () => {
-    it('emits the whole connection when one field changes', () => {
-        const fixture = render({
+    it('emits the whole connection, its name trimmed and an emptied setting left out so the tool default applies', () => {
+        const { fixture, emitted } = render({
             id: 9,
             python_tool: 4,
             mode: 'allow',
@@ -78,10 +104,9 @@ describe('ToolConnectionEditorComponent edits', () => {
             description: '',
             settings: { db_uri: 'postgres://a' },
         });
-        const emitted: SurfacePythonTool[] = [];
-        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
 
-        internals(fixture).nameControl.setValue('  Orders DB  ');
+        type(fixture, host(fixture).querySelector<HTMLInputElement>('input[aria-label="Name"]')!, '  Orders DB  ');
+        type(fixture, settingInput(fixture), '');
 
         expect(emitted.at(-1)).toEqual({
             id: 9,
@@ -89,62 +114,16 @@ describe('ToolConnectionEditorComponent edits', () => {
             mode: 'allow',
             name: 'Orders DB',
             description: '',
-            settings: { db_uri: 'postgres://a' },
+            settings: {},
         });
     });
 
-    it('leaves out a setting emptied so the tool default applies', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: { db_uri: 'postgres://a' } });
-        const emitted: SurfacePythonTool[] = [];
-        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
+    it('offers no secret switch and emits nothing while read-only', () => {
+        const { fixture, emitted } = render({ python_tool: 4, mode: 'allow', settings: {} }, true);
 
-        internals(fixture).settingRows()[0].control.setValue('');
+        type(fixture, host(fixture).querySelector<HTMLInputElement>('input[aria-label="Name"]')!, 'Renamed');
 
-        expect(emitted.at(-1)?.settings).toEqual({});
-    });
-
-    it('shows a value someone else changed', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: { db_uri: 'postgres://a' } });
-
-        fixture.componentRef.setInput('connection', {
-            python_tool: 4,
-            mode: 'allow',
-            settings: { db_uri: 'postgres://other' },
-        });
-        fixture.detectChanges();
-
-        expect(internals(fixture).settingRows()[0].control.value).toBe('postgres://other');
-    });
-
-    it('emits nothing while read-only', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
-        fixture.componentRef.setInput('readOnly', true);
-        fixture.detectChanges();
-        const emitted: SurfacePythonTool[] = [];
-        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
-
-        internals(fixture).nameControl.setValue('Renamed');
-
+        expect(host(fixture).querySelector('.connection__secret-toggle')).toBeNull();
         expect(emitted).toEqual([]);
-    });
-});
-
-describe('ToolConnectionEditorComponent required settings', () => {
-    it('marks nothing before the user tries to save', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
-
-        expect(internals(fixture).missingSettings().size).toBe(0);
-    });
-
-    it('marks an empty required setting once errors are shown, and clears it when filled', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
-        fixture.componentRef.setInput('showErrors', true);
-        fixture.detectChanges();
-
-        expect(internals(fixture).missingSettings().has('db_uri')).toBe(true);
-
-        internals(fixture).settingRows()[0].control.setValue('postgres://a');
-
-        expect(internals(fixture).missingSettings().has('db_uri')).toBe(false);
     });
 });

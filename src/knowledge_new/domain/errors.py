@@ -54,7 +54,7 @@ class InvalidChunkingConfigError(KnowledgeError):
 
 
 class EmbeddingError(KnowledgeError):
-    default_message = "{embedder} failed to embed text."
+    default_message = "{embedder} failed to embed text with {provider} model '{model}'."
 
 
 class SecretDecryptError(KnowledgeError):
