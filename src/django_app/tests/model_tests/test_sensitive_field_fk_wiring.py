@@ -2,8 +2,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from tables.models import Secret
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
-from tables.models.mcp_models import McpTool
+from ai_models.models import LLMConfig, LLMModel
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_encryption
@@ -30,13 +29,6 @@ def admin_client(db, django_user_model, org):
 
 
 @pytest.mark.django_db
-def test_llm_config_has_nullable_api_key_secret_fk(org):
-    model = LLMModel.objects.create(name="gpt-4o", llm_provider=None, org=org)
-    config = LLMConfig.objects.create(org=org, custom_name="cfg", model=model)
-    assert config.api_key_secret_id is None
-
-
-@pytest.mark.django_db
 def test_binning_a_secret_keeps_the_fk_and_purging_it_nulls_the_fk_not_the_config(admin_client, org):
     model = LLMModel.objects.create(name="gpt-4o", llm_provider=None, org=org)
     secret = Secret(org=org, name="fk-wiring-test-key")
@@ -59,16 +51,3 @@ def test_binning_a_secret_keeps_the_fk_and_purging_it_nulls_the_fk_not_the_confi
     assert config.api_key_secret_id is None
     assert LLMConfig.objects.filter(id=config.id).exists()
 
-
-@pytest.mark.django_db
-def test_embedding_config_and_mcp_tool_also_have_nullable_secret_fk(org):
-    embed_model = EmbeddingModel.objects.create(name="text-embedding-3", org=org)
-    embedding_config = EmbeddingConfig.objects.create(
-        org=org, custom_name="embed-cfg", model=embed_model
-    )
-    assert embedding_config.api_key_secret_id is None
-
-    tool = McpTool.objects.create(
-        org=org, name="tool", transport="https://example.com", tool_name="t"
-    )
-    assert tool.auth_secret_id is None

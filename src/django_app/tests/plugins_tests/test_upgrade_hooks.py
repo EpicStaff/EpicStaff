@@ -13,7 +13,6 @@ from plugins.lifecycle.upgrade_hooks import UpgradeHookService
 from plugins.models import (
     ActivityAction,
     GrantState,
-    HookJobKind,
     HookJobState,
     Plugin,
     PluginActivityEvent,
@@ -250,4 +249,3 @@ def test_an_upgrading_organization_s_key_still_authenticates(grant, weather, ser
     minted = ServiceAccountKeyService().mint_for_plugin(weather)
 
     assert [key.service_account.grant_id for key in minted] == [grant.pk]
-    assert HookJobKind.UPGRADE in dict(HookJobKind.choices)

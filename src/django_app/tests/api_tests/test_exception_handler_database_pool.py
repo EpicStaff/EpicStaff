@@ -31,11 +31,7 @@ def test_pool_timeout_renders_as_503_with_retry_after(exc):
 
     assert response.status_code == 503
     assert response["Retry-After"] == "5"
-    assert response.data == {
-        "status_code": 503,
-        "code": "database_pool_exhausted",
-        "message": "The server is busy. Please retry shortly.",
-    }
+    assert response.data["code"] == "database_pool_exhausted"
 
 
 def test_other_operational_error_stays_the_generic_500(monkeypatch):

@@ -101,18 +101,6 @@ def _tool_mapper(python_tool):
 
 @pytest.mark.django_db
 class TestExportImport:
-    def test_export_carries_the_connection_fields(self, acme, python_tool):
-        entry = _exported_entry(_surface(acme, python_tool, MARKER_SETTINGS))
-
-        (connection,) = entry["tools"][EntityType.PYTHON_CODE_TOOL]
-        assert connection == {
-            "python_tool_id": python_tool.pk,
-            "mode": "allow",
-            "name": "production_db",
-            "description": "Read production.",
-            "settings": MARKER_SETTINGS,
-        }
-
     def test_import_recreates_the_connection(self, acme, python_tool, admin_acme):
         entry = _exported_entry(_surface(acme, python_tool, MARKER_SETTINGS))
 

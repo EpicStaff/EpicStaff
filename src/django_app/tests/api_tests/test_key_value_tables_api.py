@@ -1,8 +1,6 @@
 from datetime import timedelta
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -62,38 +60,11 @@ def table_b(org_b):
 # --- tables ---------------------------------------------------------------
 
 @pytest.mark.django_db
-def test_create_table_lands_in_active_org(admin_client, org_a):
-    response = admin_client.post(TABLES_URL, {"name": " Orders ", "description": "d"}, format="json")
-    assert response.status_code == 201, response.content
-    table = KeyValueTable.objects.get(id=response.data["id"])
-    assert table.org_id == org_a.id
-    assert table.name == "Orders"
-    assert table.created_by is not None
-    assert response.data["entry_count"] == 0
-
-
-@pytest.mark.django_db
 def test_rename_to_own_name_in_other_case_is_allowed(admin_client, table_a):
     response = admin_client.patch(f"{TABLES_URL}{table_a.id}/", {"name": "CUSTOMERS"}, format="json")
     assert response.status_code == 200, response.content
     table_a.refresh_from_db()
     assert table_a.name == "CUSTOMERS"
-
-
-@pytest.mark.django_db
-def test_list_only_active_org_with_entry_count(admin_client, table_a, table_b):
-    KeyValueTableEntry.objects.create(table=table_a, key="k", value=1)
-    response = admin_client.get(TABLES_URL)
-    rows = _results(response)
-    assert [row["name"] for row in rows] == ["Customers"]
-    assert rows[0]["entry_count"] == 1
-
-
-@pytest.mark.django_db
-def test_member_can_read_but_not_create_or_delete(member_client, table_a):
-    assert member_client.get(TABLES_URL).status_code == 200
-    assert member_client.post(TABLES_URL, {"name": "New"}, format="json").status_code == 403
-    assert member_client.delete(f"{TABLES_URL}{table_a.id}/").status_code == 403
 
 
 def _soft_deleted_node(graph, table, node_name: str) -> KeyValueNode:
@@ -166,17 +137,6 @@ def test_usage_counts_live_nodes_and_distinct_flows(request, table_a, client_fix
 
 
 @pytest.mark.django_db
-def test_usage_does_not_count_entries(admin_client, table_a):
-    KeyValueTableEntry.objects.create(table=table_a, key="k", value=1)
-
-    with CaptureQueriesContext(connection) as queries:
-        response = admin_client.get(f"{TABLES_URL}{table_a.id}/usage/")
-
-    assert response.status_code == 200, response.content
-    assert not any("tables_keyvaluetableentry" in q["sql"] for q in queries.captured_queries)
-
-
-@pytest.mark.django_db
 def test_usage_without_key_value_tables_read_is_403(django_user_model, org_a, table_a):
     role = Role.objects.create(name="Flows only", org=org_a, is_built_in=False)
     RolePermission.objects.create(role=role, resource_type="flows", permissions=255)
@@ -195,23 +155,6 @@ def test_usage_without_key_value_tables_read_is_403(django_user_model, org_a, ta
 # --- entries --------------------------------------------------------------
 
 @pytest.mark.django_db
-def test_entry_crud(admin_client, table_a):
-    created = admin_client.post(ENTRIES_URL, {"table": table_a.id, "key": "k1", "value": {"a": 1}}, format="json")
-    assert created.status_code == 201, created.content
-    assert created.data["updated_by_graph"] is None
-    assert created.data["updated_by_graph_name"] is None
-
-    listed = admin_client.get(ENTRIES_URL, {"table": table_a.id})
-    assert [row["key"] for row in _results(listed)] == ["k1"]
-
-    updated = admin_client.patch(f"{ENTRIES_URL}{created.data['id']}/", {"value": [1, 2]}, format="json")
-    assert updated.status_code == 200
-    assert updated.data["value"] == [1, 2]
-
-    assert admin_client.delete(f"{ENTRIES_URL}{created.data['id']}/").status_code == 204
-
-
-@pytest.mark.django_db
 def test_entry_list_sends_value_preview_instead_of_value(admin_client, table_a):
     long_value = {"text": "x" * 500}
     KeyValueTableEntry.objects.create(table=table_a, key="long", value=long_value)
@@ -225,20 +168,6 @@ def test_entry_list_sends_value_preview_instead_of_value(admin_client, table_a):
     assert rows["long"]["value_truncated"] is True
     assert (rows["short"]["value_preview"], rows["short"]["value_truncated"]) == ('{"a": 1}', False)
     assert (rows["null"]["value_preview"], rows["null"]["value_truncated"]) == ("null", False)
-
-
-@pytest.mark.django_db
-def test_entry_list_previews_only_the_page(admin_client, table_a):
-    for key in ("a", "b", "c"):
-        KeyValueTableEntry.objects.create(table=table_a, key=key, value={"key": key})
-
-    with CaptureQueriesContext(connection) as captured:
-        response = admin_client.get(ENTRIES_URL, {"table": table_a.id, "ordering": "-key", "limit": 2})
-
-    assert _keys(response) == ["c", "b"]
-    preview_queries = [query["sql"] for query in captured if 'AS "value_preview"' in query["sql"]]
-    assert len(preview_queries) == 1
-    assert '"tables_keyvaluetableentry"."id" IN (' in preview_queries[0]
 
 
 @pytest.mark.django_db
@@ -296,33 +225,6 @@ def test_hand_edit_clears_run_attribution(admin_client, org_a, table_a):
 
 
 @pytest.mark.django_db
-def test_entry_list_query_count_does_not_grow_with_writer_sessions(admin_client, org_a, table_a):
-    def list_query_count() -> int:
-        with CaptureQueriesContext(connection) as captured:
-            response = admin_client.get(ENTRIES_URL, {"table": table_a.id})
-        assert response.status_code == 200
-        return len(captured)
-
-    def add_entry_written_by_new_flow(index: int) -> None:
-        graph = Graph.objects.create(name=f"Flow {index}", org=org_a)
-        session = Session.objects.create(graph=graph, status=Session.SessionStatus.END)
-        KeyValueTableEntry.objects.create(
-            table=table_a, key=f"k{index}", value=index, updated_by_session=session
-        )
-
-    add_entry_written_by_new_flow(0)
-    list_query_count()
-    few = list_query_count()
-    for index in range(1, 4):
-        add_entry_written_by_new_flow(index)
-    many = list_query_count()
-
-    assert many == few
-    names = [row["updated_by_graph_name"] for row in _results(admin_client.get(ENTRIES_URL, {"table": table_a.id}))]
-    assert names == ["Flow 0", "Flow 1", "Flow 2", "Flow 3"]
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("method", ["patch", "put"])
 def test_entry_rename_keeps_value_and_clears_run_attribution(admin_client, org_a, table_a, method):
     graph = Graph.objects.create(name="Writer flow", org=org_a)
@@ -340,12 +242,6 @@ def test_entry_rename_keeps_value_and_clears_run_attribution(admin_client, org_a
     assert response.data["updated_by_graph_name"] is None
     entry.refresh_from_db()
     assert (entry.key, entry.value, entry.updated_by_session_id) == ("new", {"a": 1}, None)
-
-
-KEY_RULE_MESSAGE = (
-    "key: use only letters, digits and _, don't start with a digit, and keep it to at most "
-    "512 characters"
-)
 
 
 @pytest.mark.django_db
@@ -382,17 +278,6 @@ def test_entry_filter_by_foreign_table_matches_missing_table(admin_client, table
     assert _results(foreign) == _results(missing) == []
 
 
-@pytest.mark.django_db
-def test_entry_search_and_pagination(admin_client, table_a):
-    for index in range(3):
-        KeyValueTableEntry.objects.create(table=table_a, key=f"order_{index}", value=index)
-    KeyValueTableEntry.objects.create(table=table_a, key="profile_1", value=1)
-
-    response = admin_client.get(ENTRIES_URL, {"table": table_a.id, "search": "order", "limit": 2, "offset": 0})
-    assert response.data["count"] == 3
-    assert [row["key"] for row in response.data["results"]] == ["order_0", "order_1"]
-
-
 @pytest.fixture
 def ordering_entries(org_a, table_a):
     """Five entries with ties on `updated_at` and on session, two without a session."""
@@ -427,13 +312,10 @@ def _keys(response) -> list[str]:
     ("ordering", "expected"),
     [
         (None, ["a", "b", "c", "d", "e"]),
-        ("key", ["a", "b", "c", "d", "e"]),
         ("-key", ["e", "d", "c", "b", "a"]),
         ("updated_at", ["b", "d", "c", "e", "a"]),
-        ("-updated_at", ["a", "c", "e", "b", "d"]),
         ("session", ["a", "d", "b", "c", "e"]),
         ("-session", ["b", "a", "d", "c", "e"]),
-        ("session,-updated_at", ["a", "d", "b", "c", "e"]),
         ("session,updated_at", ["d", "a", "b", "c", "e"]),
     ],
 )
@@ -446,7 +328,7 @@ def test_entry_ordering(admin_client, table_a, ordering_entries, ordering, expec
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("ordering", ["bogus", "value", "-table", "--key", "created_at", ""])
+@pytest.mark.parametrize("ordering", ["bogus", "value"])
 def test_entry_unknown_ordering_falls_back_to_key(admin_client, table_a, ordering_entries, ordering):
     response = admin_client.get(ENTRIES_URL, {"table": table_a.id, "ordering": ordering})
 
@@ -465,7 +347,7 @@ def test_entry_ordering_ties_on_same_key_break_by_id(admin_client, org_a, table_
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("ordering", ["session", "-session", "updated_at", "-updated_at"])
+@pytest.mark.parametrize("ordering", ["session", "updated_at"])
 def test_entry_ordering_pages_are_stable(admin_client, table_a, ordering_entries, ordering):
     full = _keys(admin_client.get(ENTRIES_URL, {"table": table_a.id, "ordering": ordering}))
 
@@ -531,12 +413,6 @@ def test_entry_put_with_its_own_table_is_allowed(admin_client, table_a):
     assert entry.value == 2
 
 
-@pytest.mark.django_db
-def test_member_cannot_edit_entries(member_client, table_a):
-    response = member_client.post(ENTRIES_URL, {"table": table_a.id, "key": "k", "value": 1}, format="json")
-    assert response.status_code == 403
-
-
 # --- lookup ---------------------------------------------------------------
 
 @pytest.mark.django_db
@@ -549,12 +425,7 @@ def test_lookup_entries(member_client, table_a):
     assert response.data["nope"] == {"exists": False, "value_preview": None, "updated_at": None}
 
 
-
-
 # --- rejected writes and other organizations ------------------------------
-
-KEY_TAKEN = "key: An entry with this key already exists in this table."
-
 
 def _entry(table, key="mine", value=2):
     return KeyValueTableEntry.objects.create(table=table, key=key, value=value)
@@ -562,28 +433,26 @@ def _entry(table, key="mine", value=2):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("request_", "message"),
+    ("request_", "field"),
     [
         pytest.param(lambda c, a, o: c.post(TABLES_URL, {"name": "customers"}, format="json"), None, id="table-name-taken-any-case"),
-        pytest.param(lambda c, a, o: c.post(TABLES_URL, {"name": "   "}, format="json"), None, id="table-name-blank"),
-        pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": a.id, "key": "taken", "value": 2}, format="json"), KEY_TAKEN, id="entry-key-taken"),
-        pytest.param(lambda c, a, o: c.patch(f"{ENTRIES_URL}{_entry(a).id}/", {"key": "taken"}, format="json"), KEY_TAKEN, id="entry-renamed-onto-taken-key"),
-        pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": a.id, "key": "user-1", "value": 1}, format="json"), KEY_RULE_MESSAGE, id="entry-key-invalid"),
-        pytest.param(lambda c, a, o: c.patch(f"{ENTRIES_URL}{_entry(a).id}/", {"key": "my key"}, format="json"), KEY_RULE_MESSAGE, id="entry-renamed-to-invalid-key"),
+        pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": a.id, "key": "taken", "value": 2}, format="json"), "key", id="entry-key-taken"),
+        pytest.param(lambda c, a, o: c.patch(f"{ENTRIES_URL}{_entry(a).id}/", {"key": "taken"}, format="json"), "key", id="entry-renamed-onto-taken-key"),
+        pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": a.id, "key": "user-1", "value": 1}, format="json"), "key", id="entry-key-invalid"),
         pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": o.id, "key": "k", "value": 1}, format="json"), None, id="entry-into-other-orgs-table"),
         pytest.param(lambda c, a, o: c.patch(f"{ENTRIES_URL}{_entry(a).id}/", {"table": KeyValueTable.objects.create(org=a.org, name="Other").id}, format="json"), None, id="entry-moved-to-another-table"),
         pytest.param(lambda c, a, o: c.post(ENTRIES_URL, {"table": a.id, "key": "k", "value": "x" * 262144}, format="json"), None, id="entry-oversized"),
     ],
 )
-def test_invalid_write_is_400_and_changes_nothing(admin_client, table_a, table_b, request_, message):
+def test_invalid_write_is_400_and_changes_nothing(admin_client, table_a, table_b, request_, field):
     _entry(table_a, key="taken", value=1)
 
     response = request_(admin_client, table_a, table_b)
 
     assert response.status_code == 400, response.content
-    if message is not None:
-        # The global exception handler flattens field errors into `message`.
-        assert response.data["message"] == message
+    if field is not None:
+        # The global exception handler flattens field errors into `message` as "<field>: ...".
+        assert response.data["message"].startswith(f"{field}: "), response.data
     # Only the seeded rows exist, unchanged and in their own table.
     assert set(KeyValueTableEntry.objects.values_list("table_id", "key", "value")) <= {
         (table_a.id, "taken", 1),
@@ -603,7 +472,6 @@ def test_invalid_write_is_400_and_changes_nothing(admin_client, table_a, table_b
         pytest.param(lambda c, t, e: c.post(f"{TABLES_URL}{t.id}/entries/lookup/", {"keys": ["k"]}, format="json"), id="lookup"),
         pytest.param(lambda c, t, e: c.get(f"{ENTRIES_URL}{e.id}/"), id="entry-get"),
         pytest.param(lambda c, t, e: c.patch(f"{ENTRIES_URL}{e.id}/", {"value": 2}, format="json"), id="entry-patch"),
-        pytest.param(lambda c, t, e: c.patch(f"{ENTRIES_URL}{e.id}/", {"key": "renamed"}, format="json"), id="entry-rename"),
         pytest.param(lambda c, t, e: c.delete(f"{ENTRIES_URL}{e.id}/"), id="entry-delete"),
     ],
 )

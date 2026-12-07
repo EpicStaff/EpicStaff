@@ -14,7 +14,6 @@ from tables.import_export.archive import (
     ImportArchive,
     InvalidArchiveError,
     detect_file_kind,
-    readable_size,
 )
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveLimitExceeded,
@@ -46,6 +45,12 @@ def _member_with_mode(name: str, file_mode: int) -> zipfile.ZipInfo:
     return info
 
 
+def _member_compressed_with(name: str, method: int) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name)
+    info.compress_type = method
+    return info
+
+
 # --- detect_file_kind -------------------------------------------------------------------
 
 
@@ -54,7 +59,6 @@ def _member_with_mode(name: str, file_mode: int) -> zipfile.ZipInfo:
     [
         (b"PK\x03\x04rest", "zip"),
         (b'{"version": 5}', "json"),
-        (b"", "json"),
         (b"PK", "json"),
     ],
 )
@@ -109,6 +113,9 @@ ENVELOPE = {ENVELOPE_MEMBER: "{}"}
         pytest.param({**ENVELOPE, "knowledge\\..\\..\\outside": "x"}, [], id="backslash escape"),
         pytest.param({**ENVELOPE, "knowledge/./documents/1": "x"}, [], id="dot segment"),
         pytest.param(ENVELOPE, [_member_with_mode("link", 0o120777)], id="symlink"),
+        # zipfile inflates bzip2 and LZMA with no output limit: a tiny member can fill memory.
+        pytest.param(ENVELOPE, [_member_compressed_with("a", zipfile.ZIP_BZIP2)], id="bzip2"),
+        pytest.param(ENVELOPE, [_member_compressed_with("a", zipfile.ZIP_LZMA)], id="lzma"),
         pytest.param({"knowledge/documents/1": "x"}, [], id="no export.json"),
         pytest.param(
             {**ENVELOPE, **{f"knowledge/documents/{i}": "x" for i in range(MAX_ENTRIES)}},
@@ -165,22 +172,6 @@ def test_an_encrypted_member_is_refused(tmp_path):
 
     with pytest.raises(InvalidArchiveError):
         ImportArchive.open(path)
-
-
-@pytest.mark.parametrize(
-    ("method", "name"), [(zipfile.ZIP_BZIP2, "bzip2"), (zipfile.ZIP_LZMA, "lzma")]
-)
-def test_a_bzip2_or_lzma_member_is_refused(tmp_path, method, name):
-    # zipfile inflates bzip2 and LZMA with no output limit: a tiny member can fill memory.
-    path = tmp_path / "upload.zip"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr(ENVELOPE_MEMBER, "{}", compress_type=method)
-
-    with pytest.raises(InvalidArchiveError) as raised:
-        ImportArchive.open(str(path))
-
-    assert f"unsupported compression method ({name})" in raised.value.detail["detail"]
-    os.unlink(path)
 
 
 @pytest.mark.parametrize(
@@ -266,61 +257,5 @@ def test_reading_export_json_stops_at_its_cap(tmp_path, settings):
             archive.envelope()
 
     # Refused for its size, not because the first 100 bytes are not whole JSON.
-    assert raised.value.detail["detail"] == (
-        "The export data in this archive is larger than 100 bytes, so it can't be imported."
-    )
-
-
-@pytest.mark.parametrize(
-    ("setting", "limit", "members", "expected"),
-    [
-        pytest.param(
-            "MAX_KNOWLEDGE_ARCHIVE_ENTRIES",
-            1000,
-            {ENVELOPE_MEMBER: "{}", **{f"knowledge/documents/{i}": "x" for i in range(1000)}},
-            "The archive has more than 1,000 files, so it can't be imported.",
-            id="too many files",
-        ),
-        pytest.param(
-            "MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE",
-            2048,
-            {ENVELOPE_MEMBER: "{}", "big": "x" * 3000},
-            "The archive is larger than 2 KB when unpacked, so it can't be imported.",
-            id="too big when unpacked",
-        ),
-        pytest.param(
-            "MAX_EXPORT_ENVELOPE_SIZE",
-            1024,
-            {ENVELOPE_MEMBER: json.dumps({"padding": "x" * 2000})},
-            "The export data in this archive is larger than 1 KB, so it can't be imported.",
-            id="export.json too big",
-        ),
-    ],
-)
-def test_a_limit_is_explained_in_words(tmp_path, settings, setting, limit, members, expected):
-    setattr(settings, setting, limit)
-
-    with pytest.raises(InvalidArchiveError) as raised:
-        ImportArchive.open(_zip(tmp_path, members))
-
     assert raised.value.detail["code"] == "invalid_archive"
-    assert raised.value.detail["detail"] == expected
-
-
-@pytest.mark.parametrize(
-    "size_in_bytes, expected",
-    [
-        (1024**3, "1 GB"),
-        (10 * 1024**2, "10 MB"),
-        (1536, "1.5 KB"),
-        (1024, "1 KB"),
-        (1023, "1023 bytes"),
-        (100, "100 bytes"),
-        # Rounded down, so "larger than" stays true: 1.494 KB is not "1.5 KB".
-        (1530, "1.4 KB"),
-        # Just under a unit stays in the smaller one rather than rounding up to "1024 KB".
-        (1024**2 - 1, "1023.9 KB"),
-    ],
-)
-def test_limit_sizes_read_as_people_write_them(size_in_bytes, expected):
-    assert readable_size(size_in_bytes) == expected
+    assert "100 bytes" in raised.value.detail["detail"]

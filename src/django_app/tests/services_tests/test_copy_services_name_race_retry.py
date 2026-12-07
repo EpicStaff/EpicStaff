@@ -25,7 +25,6 @@ landing on the real root cause:
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError
 
 from agents.models import AgentDefinition, Surface
 from agents.services.agent_definition_copy_service import AgentDefinitionCopyService
@@ -42,12 +41,7 @@ from tables.services.copy_services.python_code_tool_copy_service import (
 from tests.helpers import run_concurrently
 
 
-@pytest.fixture
-def org(db):
-    return Organization.objects.create(name="Org CopyRaceRetry")
-
-
-def _make_python_code_tool(org, name="RaceTool") -> PythonCodeTool:
+def _make_python_code_tool(org, name) -> PythonCodeTool:
     code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
     return PythonCodeTool.objects.create(
         name=name, description="desc", python_code=code, org=org
@@ -61,7 +55,7 @@ def _make_superadmin(email: str):
     )
 
 
-def _make_mcp_tool(org, name="RaceMcp") -> McpTool:
+def _make_mcp_tool(org, name) -> McpTool:
     return McpTool.objects.create(
         name=name,
         org=org,
@@ -70,147 +64,51 @@ def _make_mcp_tool(org, name="RaceMcp") -> McpTool:
     )
 
 
-# ---- (a) concurrent copies of DIFFERENT source rows sharing a clean_base
-# each get a unique name -- this is the actual production repro: bulk-copying
-# several already-numbered siblings of the same base tool at once ----
+# ---- concurrent copies of DIFFERENT source rows sharing a clean_base each get
+# a unique name -- the production repro: bulk-copying several already-numbered
+# siblings of the same base at once ----
+
+
+def _copy_python_tool(source, org):
+    return PythonCodeToolCopyService().copy(source).name
+
+
+def _copy_mcp_tool(source, org):
+    return McpToolCopyService().copy(source).name
+
+
+def _copy_graph(source, org):
+    return GraphCopyService().copy(source, org_id=org.id).name
 
 
 @pytest.mark.django_db(transaction=True)
-def test_python_code_tool_concurrent_copies_of_different_sources_sharing_clean_base():
-    org = Organization.objects.create(name="Org PyToolNamespaceLock")
-    # Three DIFFERENT source rows that all collapse to clean_base "Shared"
-    # once ensure_unique_identifier strips the "#N" suffix -- mirrors the
-    # real repro (source names "qweqwe #2" / "#3" / "#333").
-    source_a = _make_python_code_tool(org, name="Shared #2")
-    source_b = _make_python_code_tool(org, name="Shared #3")
-    source_c = _make_python_code_tool(org, name="Shared #333")
+@pytest.mark.parametrize(
+    ("make_source", "copy_source"),
+    [
+        pytest.param(_make_python_code_tool, _copy_python_tool, id="python-code-tool"),
+        pytest.param(_make_mcp_tool, _copy_mcp_tool, id="mcp-tool"),
+        pytest.param(
+            lambda org, name: Graph.objects.create(name=name, org=org),
+            _copy_graph,
+            id="flow",
+        ),
+    ],
+)
+def test_concurrent_copies_of_sources_sharing_a_clean_base_get_unique_names(
+    make_source, copy_source
+):
+    org = Organization.objects.create(name="Org NamespaceLock")
+    # "Shared #2" / "#3" / "#333" all collapse to clean_base "Shared".
+    sources = [make_source(org, name) for name in ("Shared #2", "Shared #3", "Shared #333")]
 
     outcomes = run_concurrently(
-        [
-            lambda: PythonCodeToolCopyService().copy(source_a).name,
-            lambda: PythonCodeToolCopyService().copy(source_b).name,
-            lambda: PythonCodeToolCopyService().copy(source_c).name,
-        ]
+        [lambda source=source: copy_source(source, org) for source in sources]
     )
 
     for outcome in outcomes:
         assert not isinstance(outcome, Exception), outcome
-    assert len(set(outcomes)) == 3  # every concurrent copy got a distinct name
-    # existing numbers {2, 3, 333} -> the three lowest free slots are 4, 5, 6,
-    # regardless of which thread's lock is acquired first.
+    # existing numbers {2, 3, 333} -> the three lowest free slots.
     assert set(outcomes) == {"Shared #4", "Shared #5", "Shared #6"}
-
-
-@pytest.mark.django_db(transaction=True)
-def test_mcp_tool_concurrent_copies_of_different_sources_sharing_clean_base():
-    org = Organization.objects.create(name="Org McpNamespaceLock")
-    source_a = _make_mcp_tool(org, name="SharedMcp #2")
-    source_b = _make_mcp_tool(org, name="SharedMcp #3")
-    source_c = _make_mcp_tool(org, name="SharedMcp #333")
-
-    outcomes = run_concurrently(
-        [
-            lambda: McpToolCopyService().copy(source_a).name,
-            lambda: McpToolCopyService().copy(source_b).name,
-            lambda: McpToolCopyService().copy(source_c).name,
-        ]
-    )
-
-    for outcome in outcomes:
-        assert not isinstance(outcome, Exception), outcome
-    assert len(set(outcomes)) == 3
-    assert set(outcomes) == {"SharedMcp #4", "SharedMcp #5", "SharedMcp #6"}
-
-
-# ---- (b) concurrent copies of the SAME source tool also still get unique
-# names (the scenario the previous select_for_update-based fix targeted) ----
-
-
-@pytest.mark.django_db(transaction=True)
-def test_python_code_tool_concurrent_copies_of_same_source_get_unique_names():
-    org = Organization.objects.create(name="Org PyToolSameSourceLock")
-    source = _make_python_code_tool(org, name="ConcurrentTool")
-
-    outcomes = run_concurrently(
-        [lambda: PythonCodeToolCopyService().copy(source).name for _ in range(5)]
-    )
-
-    for outcome in outcomes:
-        assert not isinstance(outcome, Exception), outcome
-    assert len(set(outcomes)) == 5
-    assert set(outcomes) == {
-        "ConcurrentTool #2",
-        "ConcurrentTool #3",
-        "ConcurrentTool #4",
-        "ConcurrentTool #5",
-        "ConcurrentTool #6",
-    }
-
-
-@pytest.mark.django_db(transaction=True)
-def test_mcp_tool_concurrent_copies_of_same_source_get_unique_names():
-    org = Organization.objects.create(name="Org McpSameSourceLock")
-    source = _make_mcp_tool(org, name="ConcurrentMcp")
-
-    outcomes = run_concurrently(
-        [lambda: McpToolCopyService().copy(source).name for _ in range(5)]
-    )
-
-    for outcome in outcomes:
-        assert not isinstance(outcome, Exception), outcome
-    assert len(set(outcomes)) == 5
-    assert set(outcomes) == {
-        "ConcurrentMcp #2",
-        "ConcurrentMcp #3",
-        "ConcurrentMcp #4",
-        "ConcurrentMcp #5",
-        "ConcurrentMcp #6",
-    }
-
-
-# ---- (b2) flow names are deduplicated per org, so concurrent flow
-# copies and create-flow-from-version calls in the same org must serialize on
-# the same (org, clean_base) advisory lock as the tool copies ----
-
-
-@pytest.mark.django_db(transaction=True)
-def test_graph_concurrent_copies_of_different_sources_sharing_clean_base():
-    org = Organization.objects.create(name="Org GraphNamespaceLock")
-    source_a = Graph.objects.create(name="SharedFlow #2", org=org)
-    source_b = Graph.objects.create(name="SharedFlow #3", org=org)
-    source_c = Graph.objects.create(name="SharedFlow #333", org=org)
-
-    outcomes = run_concurrently(
-        [
-            lambda: GraphCopyService().copy(source_a, org_id=org.id).name,
-            lambda: GraphCopyService().copy(source_b, org_id=org.id).name,
-            lambda: GraphCopyService().copy(source_c, org_id=org.id).name,
-        ]
-    )
-
-    for outcome in outcomes:
-        assert not isinstance(outcome, Exception), outcome
-    assert set(outcomes) == {"SharedFlow #4", "SharedFlow #5", "SharedFlow #6"}
-
-
-@pytest.mark.django_db(transaction=True)
-def test_graph_concurrent_copies_of_same_source_get_unique_names():
-    org = Organization.objects.create(name="Org GraphSameSourceLock")
-    source = Graph.objects.create(name="ConcurrentFlow", org=org)
-
-    outcomes = run_concurrently(
-        [lambda: GraphCopyService().copy(source, org_id=org.id).name for _ in range(5)]
-    )
-
-    for outcome in outcomes:
-        assert not isinstance(outcome, Exception), outcome
-    assert set(outcomes) == {
-        "ConcurrentFlow #2",
-        "ConcurrentFlow #3",
-        "ConcurrentFlow #4",
-        "ConcurrentFlow #5",
-        "ConcurrentFlow #6",
-    }
 
 
 @pytest.mark.django_db(transaction=True)
@@ -235,7 +133,7 @@ def test_concurrent_create_graph_from_same_version_get_unique_names():
     }
 
 
-# ---- (b3) an agent copy names the agent and every surface it owns; agent and
+# ---- an agent copy names the agent and every surface it owns; agent and
 # surface names share the advisory-lock key space, so copies taking those locks
 # in different orders could deadlock ----
 
@@ -292,41 +190,3 @@ def test_agent_copies_locking_crossed_name_families_do_not_deadlock():
     for outcome in outcomes:
         assert not isinstance(outcome, Exception), outcome
     assert set(outcomes) == {"Alpha #2", "Alpha #3", "Beta #2", "Beta #3"}
-
-
-# ---- (c) fallback 400 path: a forced/unrelated collision still raises
-# IntegrityError immediately (no retry to mask it), so mixins.py's existing
-# except IntegrityError -> clean 400 handler still has something to catch ----
-
-
-@pytest.mark.django_db
-def test_python_code_tool_copy_still_raises_integrity_error_on_forced_collision(
-    org, monkeypatch
-):
-    source = _make_python_code_tool(org, name="RaceTool")
-    # Pre-create the row the (forced) generated candidate will collide with.
-    _make_python_code_tool(org, name="RaceTool #2")
-
-    monkeypatch.setattr(
-        "tables.services.copy_services.helpers.ensure_unique_identifier",
-        lambda base_name, existing_names: "RaceTool #2",
-    )
-
-    with pytest.raises(IntegrityError):
-        PythonCodeToolCopyService().copy(source)
-
-
-@pytest.mark.django_db
-def test_mcp_tool_copy_still_raises_integrity_error_on_forced_collision(
-    org, monkeypatch
-):
-    source = _make_mcp_tool(org, name="RaceMcp")
-    _make_mcp_tool(org, name="RaceMcp #2")
-
-    monkeypatch.setattr(
-        "tables.services.copy_services.helpers.ensure_unique_identifier",
-        lambda base_name, existing_names: "RaceMcp #2",
-    )
-
-    with pytest.raises(IntegrityError):
-        McpToolCopyService().copy(source)

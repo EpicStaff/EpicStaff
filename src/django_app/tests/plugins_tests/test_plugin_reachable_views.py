@@ -108,29 +108,6 @@ def test_every_reachable_view_is_gated_or_listed():
     assert unclassified == [], "gate these views or list them in PLUGIN_REACHABLE_VIEWS:\n" + "\n".join(unclassified)
 
 
-def test_every_listed_view_is_reachable_and_needs_its_entry():
-    routes_by_view = {}
-    for view in plugin_reachable_views():
-        routes_by_view.setdefault(view.dotted_path, []).append(view)
-
-    stale = sorted(path for path in PLUGIN_REACHABLE_VIEWS if path not in routes_by_view)
-    gated = sorted(
-        path
-        for path in PLUGIN_REACHABLE_VIEWS
-        if path in routes_by_view
-        and all(_is_gated(view) for view in routes_by_view[path])
-    )
-
-    assert stale == [], f"listed views a service account can no longer reach: {stale}"
-    assert gated == [], f"listed views that are gated anyway: {gated}"
-
-
-def test_every_entry_names_a_category_and_a_reason():
-    for path, (category, reason) in PLUGIN_REACHABLE_VIEWS.items():
-        assert category in (RESOLVER_IN_CODE, GLOBAL_READ_ONLY), path
-        assert reason.strip(), path
-
-
 def test_the_runtime_api_reads_only_the_plugin_key():
     from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
 

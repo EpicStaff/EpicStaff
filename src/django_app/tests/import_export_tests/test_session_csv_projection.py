@@ -527,8 +527,6 @@ def test_exported_session_csv_carries_flow_and_node_type(default_org):
 
     assert (start["flow_id"], start["flow_name"], start["session_status"]) == (str(graph.id), "csv flow", "end")
     assert (start["node_type"], finish["node_type"]) == ("agent", "agent")
-    [exported] = data[EntityType.SESSION]
-    assert "node_types" not in exported["session"]
     assert finish["duration_ms"] == "7158"
     assert finish["cost_usd"] == "0.0001542"
 

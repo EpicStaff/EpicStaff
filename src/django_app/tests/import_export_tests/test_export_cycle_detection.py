@@ -54,15 +54,15 @@ class TestDependencyCollectorCycleDetection:
         assert cycle_error.status_code == 400
         assert cycle_error.cycle_path == [(EntityType.GRAPH, graph_a.id)] * 2
 
-    def test_diamond_export_unchanged(self, default_org):
+    def test_diamond_is_not_a_cycle_and_exports_the_shared_graph_once(self, default_org):
         """A → {B, C} → D: no cycle, D reached twice via different branches."""
         graph_a = Graph.objects.create(name="A", metadata={"nodes": [], "edges": []}, org=default_org)
         graph_b = Graph.objects.create(name="B", metadata={"nodes": [], "edges": []}, org=default_org)
         graph_c = Graph.objects.create(name="C", metadata={"nodes": [], "edges": []}, org=default_org)
         graph_d = Graph.objects.create(name="D", metadata={"nodes": [], "edges": []}, org=default_org)
 
-        for g in [graph_a, graph_b, graph_c, graph_d]:
-            StartNode.objects.create(graph=g, variables={})
+        for graph in [graph_a, graph_b, graph_c, graph_d]:
+            StartNode.objects.create(graph=graph, variables={})
 
         SubGraphNode.objects.create(graph=graph_a, node_name="sub_b", subgraph=graph_b)
         SubGraphNode.objects.create(graph=graph_a, node_name="sub_c", subgraph=graph_c)
@@ -72,30 +72,5 @@ class TestDependencyCollectorCycleDetection:
         collector = DependencyCollector(entity_registry, policy=UNRESTRICTED_EXPORT_POLICY)
         collector.collect(EntityType.GRAPH, graph_a.id)
 
-        assert set(collector.collected[EntityType.GRAPH]) == {
-            graph_a.id,
-            graph_b.id,
-            graph_c.id,
-            graph_d.id,
-        }
-
-    def test_shared_dependency_exported_once(self, default_org):
-        graph_a = Graph.objects.create(name="A", metadata={"nodes": [], "edges": []}, org=default_org)
-        graph_b = Graph.objects.create(name="B", metadata={"nodes": [], "edges": []}, org=default_org)
-        graph_c = Graph.objects.create(name="C", metadata={"nodes": [], "edges": []}, org=default_org)
-        graph_d = Graph.objects.create(name="D", metadata={"nodes": [], "edges": []}, org=default_org)
-
-        for g in [graph_a, graph_b, graph_c, graph_d]:
-            StartNode.objects.create(graph=g, variables={})
-
-        SubGraphNode.objects.create(graph=graph_a, node_name="sub_b", subgraph=graph_b)
-        SubGraphNode.objects.create(graph=graph_a, node_name="sub_c", subgraph=graph_c)
-        SubGraphNode.objects.create(graph=graph_b, node_name="sub_d", subgraph=graph_d)
-        SubGraphNode.objects.create(graph=graph_c, node_name="sub_d", subgraph=graph_d)
-
-        collector = DependencyCollector(entity_registry, policy=UNRESTRICTED_EXPORT_POLICY)
-        collector.collect(EntityType.GRAPH, graph_a.id)
-
-        export_dict = collector.to_dict()
-        exported_ids = [g["id"] for g in export_dict[EntityType.GRAPH]]
-        assert exported_ids.count(graph_d.id) == 1
+        exported_ids = [graph["id"] for graph in collector.to_dict()[EntityType.GRAPH]]
+        assert sorted(exported_ids) == sorted([graph_a.id, graph_b.id, graph_c.id, graph_d.id])

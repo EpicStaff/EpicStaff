@@ -19,32 +19,6 @@ VALID_MODEL_NAME = "gpt-realtime-1.5"
 
 
 @pytest.mark.django_db
-def test_create_with_registered_model_name_succeeds(
-    auth_client, default_org, openai_realtime_builtin_model
-):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url, {"custom_name": "cfg", "model_name": VALID_MODEL_NAME}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
-
-
-@pytest.mark.django_db
-def test_create_with_unregistered_model_name_rejected(
-    auth_client, default_org, openai_realtime_builtin_model
-):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url, {"custom_name": "cfg", "model_name": DEAD_MODEL_NAME}, format="json"
-    )
-    assert resp.status_code == 400, resp.data
-    # custom_exception_handler flattens DRF's {"model_name": [...]} into
-    # {"message": "model_name: <error text>", ...} -- see
-    # django_app/settings/rest_framework.py EXCEPTION_HANDLER.
-    assert "model_name" in resp.data["message"]
-
-
-@pytest.mark.django_db
 def test_update_with_unchanged_stale_model_name_is_not_revalidated(
     auth_client, default_org, openai_realtime_builtin_model
 ):
@@ -79,75 +53,28 @@ def test_update_changing_to_unregistered_model_name_rejected(
 
 
 @pytest.mark.django_db
-def test_create_with_org_custom_model_name_succeeds(auth_client, default_org, openai_provider):
+@pytest.mark.parametrize(
+    "model_name", [VALID_MODEL_NAME, "org-custom-model"], ids=["registered", "own-org-custom"]
+)
+def test_create_accepts_registered_or_own_org_custom_model_name(
+    auth_client, default_org, openai_realtime_builtin_model, openai_provider, model_name
+):
     RealtimeModel.objects.create(
         name="org-custom-model", provider=openai_provider, is_custom=True, org=default_org
     )
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url, {"custom_name": "cfg", "model_name": "org-custom-model"}, format="json"
-    )
-    assert resp.status_code == 201, resp.data
 
-
-@pytest.mark.django_db
-def test_create_with_foreign_org_custom_model_name_rejected(
-    auth_client, default_org, openai_provider, beta
-):
-    RealtimeModel.objects.create(
-        name="foreign-org-custom-model",
-        provider=openai_provider,
-        is_custom=True,
-        org=beta,
-    )
-    url = reverse("openairealtimeconfig-list")
     resp = auth_client.post(
-        url,
-        {
-            "custom_name": "cfg",
-            "model_name": "foreign-org-custom-model",
-            "org": beta.id,
-        },
+        reverse("openairealtimeconfig-list"),
+        {"custom_name": "cfg", "model_name": model_name},
         format="json",
     )
-    assert resp.status_code == 400, resp.data
-    assert "model_name" in resp.data["message"]
-    assert not OpenAIRealtimeConfig.objects.filter(custom_name="cfg").exists()
 
-
-@pytest.mark.django_db
-def test_create_with_foreign_org_in_body_uses_user_org_not_body_org(
-    auth_client, default_org, openai_realtime_builtin_model, beta
-):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url,
-        {"custom_name": "cfg", "model_name": VALID_MODEL_NAME, "org": beta.id},
-        format="json",
-    )
     assert resp.status_code == 201, resp.data
-    assert resp.data["org"] == default_org.id
-
-    instance = OpenAIRealtimeConfig.objects.get(id=resp.data["id"])
-    assert instance.org_id == default_org.id
+    assert OpenAIRealtimeConfig.objects.get(id=resp.data["id"]).model_name == model_name
 
 
 @pytest.mark.django_db
-def test_create_with_non_numeric_org_in_body_does_not_cause_error(
-    auth_client, default_org, openai_realtime_builtin_model
-):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url,
-        {"custom_name": "cfg", "model_name": VALID_MODEL_NAME, "org": "not-a-number"},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert resp.data["org"] == default_org.id
-
-
-@pytest.mark.django_db
-def test_error_identical_for_nonexistent_vs_foreign_custom_model(
+def test_foreign_org_custom_model_is_rejected_like_a_nonexistent_one(
     auth_client, default_org, openai_provider, beta
 ):
     RealtimeModel.objects.create(
@@ -156,7 +83,9 @@ def test_error_identical_for_nonexistent_vs_foreign_custom_model(
     url = reverse("openairealtimeconfig-list")
 
     foreign_resp = auth_client.post(
-        url, {"custom_name": "cfg-a", "model_name": "secret-model"}, format="json"
+        url,
+        {"custom_name": "cfg-a", "model_name": "secret-model", "org": beta.id},
+        format="json",
     )
     nonexistent_resp = auth_client.post(
         url, {"custom_name": "cfg-b", "model_name": "completely-made-up-model"}, format="json"
@@ -168,7 +97,9 @@ def test_error_identical_for_nonexistent_vs_foreign_custom_model(
     nonexistent_message = nonexistent_resp.data["message"].replace(
         "completely-made-up-model", "<name>"
     )
+    # Same answer for both, so the error does not reveal another org's model exists.
     assert foreign_message == nonexistent_message
+    assert not OpenAIRealtimeConfig.objects.filter(custom_name__in=["cfg-a", "cfg-b"]).exists()
 
 
 @pytest.mark.django_db

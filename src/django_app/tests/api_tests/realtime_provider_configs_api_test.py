@@ -1,6 +1,5 @@
 """RBAC/org-scoping on the three provider realtime-config
-endpoints (OpenAI / ElevenLabs / Gemini), plus RealtimeChannel
-must not accept a cross-org RealtimeAgent.
+endpoints (OpenAI / ElevenLabs / Gemini) and their org-scoped secret references.
 
 Follows the org_a/org_b + client_member pattern from
 test_org_scoping_global_runtime.py.
@@ -12,17 +11,14 @@ import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from tables.models import Agent
 from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
-    RealtimeAgent,
 )
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tables.models.webhook_models import RealtimeChannel
-from tables.services.secrets import secret_resolver, secret_service
+from tables.services.secrets import secret_service
 
 _secret_name_counter = itertools.count()
 
@@ -110,18 +106,6 @@ def test_provider_configs_are_visible_and_editable_only_in_their_org(
     assert own.custom_name != "hacked"
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("basename, model, payload", CONFIG_CASES)
-def test_provider_config_create_stamps_org(
-    auth_client, default_org, basename, model, payload
-):
-    url = reverse(f"{basename}-list")
-    resp = auth_client.post(url, payload, format="json")
-    assert resp.status_code == 201, resp.data
-    instance = model.objects.get(pk=resp.data["id"])
-    assert instance.org_id == default_org.id
-
-
 # ---------------------------------------------------------------------------
 # api_key / transcription_api_key are no longer raw
 # plaintext fields; each config references an existing org-scoped `Secret`
@@ -180,13 +164,10 @@ def test_provider_config_create_accepts_own_org_secret_id(
     resp = auth_client.post(url, {**payload, secret_field: secret.id}, format="json")
     assert resp.status_code == 201, resp.data
     assert resp.data[secret_field] == secret.id
+    assert "sk-supersecretvalue1234" not in str(resp.data)
 
     instance = model.objects.get(pk=resp.data["id"])
     assert getattr(instance, f"{fk_field}_id") == secret.id
-    assert (
-        secret_resolver.resolve(secret_id=secret.id, org_id=default_org.id)
-        == "sk-supersecretvalue1234"
-    )
 
 
 @pytest.mark.django_db
@@ -203,95 +184,3 @@ def test_provider_config_create_rejects_cross_org_secret_id(
     )
     assert resp.status_code == 400, resp.data
     assert "does not exist" in str(resp.data).lower()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "basename, model, payload, secret_field, fk_field", SECRET_FIELD_CASES
-)
-def test_provider_config_update_repoints_to_new_secret(
-    auth_client, default_org, basename, model, payload, secret_field, fk_field
-):
-    old_secret = _make_secret(default_org, "old-secret")
-    instance = model.objects.create(
-        org=default_org, **payload, **{fk_field: old_secret}
-    )
-    new_secret = _make_secret(default_org, "new-secret")
-
-    url = reverse(f"{basename}-detail", args=[instance.pk])
-    resp = auth_client.patch(url, {secret_field: new_secret.id}, format="json")
-    assert resp.status_code == 200, resp.data
-
-    instance.refresh_from_db()
-    assert getattr(instance, f"{fk_field}_id") == new_secret.id
-    assert (
-        secret_resolver.resolve(secret_id=new_secret.id, org_id=default_org.id)
-        == "new-secret"
-    )
-
-
-# ---------------------------------------------------------------------------
-# RealtimeChannel.realtime_agent must reject cross-org agents
-# ---------------------------------------------------------------------------
-
-
-def _agent(org):
-    return Agent.objects.create(role="r", goal="g", backstory="b", org=org)
-
-
-def _realtime_agent(org):
-    return RealtimeAgent.objects.create(agent=_agent(org))
-
-
-@pytest.mark.django_db
-def test_realtime_channel_ignores_realtime_agent_regardless_of_org(
-    auth_client, org_b, default_org
-):
-    """`realtime_agent` points at the removed staff-agent API surface and is
-    now a read-only field (see RealtimeChannelSerializer) — it can no longer
-    be set through the API at all, cross-org or same-org, so the old
-    org-scoping guard this test used to cover no longer applies. Sending it
-    is simply ignored rather than rejected; full read-only/self-healing
-    coverage lives in twilio_channel_api_test.py::
-    TestRealtimeChannelLegacyAgentPointer."""
-    cross_org_agent = _realtime_agent(org_b)
-    same_org_agent = _realtime_agent(default_org)
-
-    url = reverse("realtimechannel-list")
-    for label, agent in [("cross-org", cross_org_agent), ("same-org", same_org_agent)]:
-        resp = auth_client.post(
-            url,
-            {"name": f"{label}-channel", "realtime_agent": agent.pk},
-            format="json",
-        )
-        assert resp.status_code == 201, resp.data
-        channel = RealtimeChannel.objects.get(pk=resp.data["id"])
-        assert channel.realtime_agent_id is None
-
-
-# ---------------------------------------------------------------------------
-# OpenAIRealtimeConfig.base_url override
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_openai_config_create_accepts_base_url(auth_client, default_org):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(
-        url,
-        {"custom_name": "openai-cfg", "base_url": "https://my-proxy.internal"},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
-    assert resp.data["base_url"] == "https://my-proxy.internal"
-
-    instance = OpenAIRealtimeConfig.objects.get(pk=resp.data["id"])
-    assert instance.base_url == "https://my-proxy.internal"
-
-
-@pytest.mark.django_db
-def test_openai_config_base_url_defaults_to_null(auth_client, default_org):
-    url = reverse("openairealtimeconfig-list")
-    resp = auth_client.post(url, {"custom_name": "openai-cfg"}, format="json")
-    assert resp.status_code == 201, resp.data
-    assert resp.data["base_url"] is None

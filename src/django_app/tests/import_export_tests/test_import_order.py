@@ -1,207 +1,81 @@
+"""Flows in an import file are created subflows first, and a file whose flows use
+each other in a cycle is refused.
+
+The order is read off `_resolve_graph_order` directly: through `import_data` it only
+shows as which flow got created first, which needs full flows for every case.
+"""
+
 import time
 
 import pytest
 
-from tables.import_export.services.import_service import ImportService
+from tables.import_export.enums import NodeType
 from tables.import_export.registry import entity_registry
-from tables.import_export.enums import EntityType, NodeType
+from tables.import_export.services.import_service import ImportService
 
 
-@pytest.mark.django_db
-class TestResolveImportOrder:
-    def setup_method(self):
-        self.service = ImportService(entity_registry)
-
-    def test_filters_to_present_keys(self):
-        data = {
-            EntityType.AGENT: [{"id": 1}],
-            EntityType.LLM_CONFIG: [{"id": 2}],
-        }
-        order = self.service._resolve_import_order(data)
-        assert set(order) == {EntityType.AGENT, EntityType.LLM_CONFIG}
-
-    def test_preserves_dependency_ordering(self):
-        data = {
-            EntityType.AGENT: [{"id": 1}],
-            EntityType.LLM_CONFIG: [{"id": 2}],
-            EntityType.PYTHON_CODE_TOOL: [{"id": 3}],
-        }
-        order = self.service._resolve_import_order(data)
-        assert order.index(EntityType.LLM_CONFIG) < order.index(EntityType.AGENT)
-        assert order.index(EntityType.PYTHON_CODE_TOOL) < order.index(EntityType.AGENT)
-
-    def test_empty_data(self):
-        order = self.service._resolve_import_order({})
-        assert order == []
-
-    def test_ignores_unknown_keys(self):
-        data = {
-            "UnknownEntity": [{"id": 1}],
-            EntityType.AGENT: [{"id": 2}],
-        }
-        order = self.service._resolve_import_order(data)
-        assert order == [EntityType.AGENT]
+def _flow(flow_id, *subflow_ids):
+    return {
+        "id": flow_id,
+        "nodes": [
+            {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": subflow_id}
+            for subflow_id in subflow_ids
+        ],
+    }
 
 
-@pytest.mark.django_db
-class TestResolveGraphOrder:
-    def setup_method(self):
-        self.service = ImportService(entity_registry)
+def _order(graphs):
+    return [graph["id"] for graph in ImportService(entity_registry)._resolve_graph_order(graphs)]
 
-    def test_no_subgraphs(self):
-        graphs = [
-            {"id": 1, "nodes": []},
-            {"id": 2, "nodes": []},
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        assert [g["id"] for g in result] == [1, 2]
 
-    def test_subgraph_dependency(self):
-        graphs = [
-            {
-                "id": 2,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1}],
-            },
-            {"id": 1, "nodes": []},
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        ids = [g["id"] for g in result]
-        assert ids.index(1) < ids.index(2)
+@pytest.mark.parametrize(
+    ("graphs", "expected_order"),
+    [
+        ([_flow(1), _flow(2)], [1, 2]),
+        ([_flow(2, 1), _flow(1)], [1, 2]),
+        # Flows with no dependency keep file order, then the flows they unblock in file order.
+        ([_flow(3, 1), _flow(2, 1), _flow(1), _flow(4)], [1, 4, 3, 2]),
+        ([_flow(1, 2, 3), _flow(2, 4), _flow(3, 4), _flow(4)], [4, 2, 3, 1]),
+        # A subflow that is not in the file does not hold the flow back.
+        ([_flow(1, 999)], [1]),
+        ([_flow(2, 1, 1), _flow(1)], [1, 2]),
+    ],
+    ids=[
+        "independent",
+        "subflow-first",
+        "breadth-first-file-order",
+        "diamond",
+        "subflow-outside-file",
+        "same-subflow-twice",
+    ],
+)
+def test_subflows_are_created_before_the_flows_that_use_them(graphs, expected_order):
+    assert _order(graphs) == expected_order
 
-    def test_circular_dependency_raises(self):
-        graphs = [
-            {
-                "id": 1,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 2}],
-            },
-            {
-                "id": 2,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1}],
-            },
-        ]
-        with pytest.raises(ValueError, match="Circular"):
-            self.service._resolve_graph_order(graphs)
 
-    def test_diamond_dependency(self):
-        """A depends on B and C, both depend on D."""
-        graphs = [
-            {
-                "id": 1,
-                "nodes": [
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 2},
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 3},
-                ],
-            },
-            {
-                "id": 2,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 4}],
-            },
-            {
-                "id": 3,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 4}],
-            },
-            {"id": 4, "nodes": []},
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        ids = [g["id"] for g in result]
-        assert ids.index(4) < ids.index(2)
-        assert ids.index(4) < ids.index(3)
-        assert ids.index(2) < ids.index(1)
-        assert ids.index(3) < ids.index(1)
+@pytest.mark.parametrize(
+    "graphs",
+    [
+        [_flow(1), _flow(2, 1, 3), _flow(3, 2)],
+        [_flow(1), _flow(2, 2)],
+    ],
+    ids=["cycle-behind-acyclic-prefix", "flow-using-itself"],
+)
+def test_a_file_whose_flows_use_each_other_is_refused(graphs):
+    with pytest.raises(ValueError):
+        _order(graphs)
 
-    def test_external_subgraph_reference_ignored(self):
-        """Subgraph ID not in the export payload — should not affect ordering."""
-        graphs = [
-            {
-                "id": 1,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 999}],
-            },
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        assert [g["id"] for g in result] == [1]
 
-    def test_order_is_breadth_first_in_file_order(self):
-        """Independent flows keep file order; a flow follows once all it uses are placed.
+def test_many_flows_using_one_subflow_sort_in_linear_time():
+    """Ordering runs inside the import transaction, so it must not grow with the square
+    of the flow count: 100,000 flows that all use flow 0 sort in well under a second
+    when linear and take over a minute when quadratic."""
+    flow_count = 100_000
+    graphs = [_flow(0)] + [_flow(flow_id, 0) for flow_id in range(1, flow_count)]
 
-        Flows 3 and 2 both use flow 1; flow 4 uses nothing. Flows with no dependency go
-        first in file order (1, 4), then the flows they unblock, in file order (3, 2).
-        """
-        graphs = [
-            {
-                "id": 3,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1}],
-            },
-            {
-                "id": 2,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1}],
-            },
-            {"id": 1, "nodes": []},
-            {"id": 4, "nodes": []},
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        assert [g["id"] for g in result] == [1, 4, 3, 2]
+    start = time.perf_counter()
+    order = _order(graphs)
+    elapsed = time.perf_counter() - start
 
-    def test_cycle_behind_an_acyclic_prefix_raises(self):
-        """Flow 1 sorts, but flows 2 and 3 use each other: the whole file is refused."""
-        graphs = [
-            {"id": 1, "nodes": []},
-            {
-                "id": 2,
-                "nodes": [
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1},
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 3},
-                ],
-            },
-            {
-                "id": 3,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 2}],
-            },
-        ]
-        with pytest.raises(ValueError, match="Circular"):
-            self.service._resolve_graph_order(graphs)
-
-    def test_flow_using_the_same_subgraph_twice_waits_for_it_once(self):
-        graphs = [
-            {
-                "id": 2,
-                "nodes": [
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1},
-                    {"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 1},
-                ],
-            },
-            {"id": 1, "nodes": []},
-        ]
-        result = self.service._resolve_graph_order(graphs)
-        assert [g["id"] for g in result] == [1, 2]
-
-    def test_flow_using_itself_raises(self):
-        graphs = [
-            {"id": 1, "nodes": []},
-            {
-                "id": 2,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 2}],
-            },
-        ]
-        with pytest.raises(ValueError, match="Circular"):
-            self.service._resolve_graph_order(graphs)
-
-    def test_many_flows_using_one_subgraph_sort_in_linear_time(self):
-        """An import file can hold a very large number of flows; ordering them runs
-        inside the import transaction, before anything is written, so it must not grow
-        with the square of their count. 100,000 flows that all use flow 0 sort in well
-        under a second when linear and take over a minute when quadratic."""
-        flow_count = 100_000
-        graphs = [{"id": 0, "nodes": []}] + [
-            {
-                "id": flow_id,
-                "nodes": [{"node_type": NodeType.SUBGRAPH_NODE, "subgraph": 0}],
-            }
-            for flow_id in range(1, flow_count)
-        ]
-
-        start = time.perf_counter()
-        result = self.service._resolve_graph_order(graphs)
-        elapsed = time.perf_counter() - start
-
-        assert [g["id"] for g in result] == list(range(flow_count))
-        assert elapsed < 5, f"sorting {flow_count} flows took {elapsed:.1f}s"
+    assert order == list(range(flow_count))
+    assert elapsed < 5

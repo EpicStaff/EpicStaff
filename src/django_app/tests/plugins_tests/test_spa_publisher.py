@@ -33,17 +33,12 @@ def _publish(root, version="0.1.0", files=SPA, identifier="weather"):
     return version_directory
 
 
-def test_a_version_is_written_to_its_own_directory(root):
+def test_a_version_is_written_to_its_own_directory_and_not_served_yet(root):
     version_directory = _write(root)
 
     assert version_directory == root / "weather" / "0.1.0"
     assert (version_directory / "index.html").read_bytes() == b"<!doctype html>"
     assert (version_directory / "assets" / "img" / "logo.png").read_bytes() == b"png"
-
-
-def test_a_written_version_is_not_served_until_current_is_switched(root):
-    _write(root)
-
     assert not (root / "weather" / "current").exists()
 
 

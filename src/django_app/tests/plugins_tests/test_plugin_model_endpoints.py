@@ -80,9 +80,13 @@ def _refused(response, *fields):
 # ---- no config's endpoint, the organization's or its own ----
 
 
-@pytest.mark.parametrize("method", ["patch", "put"])
-def test_repointing_an_org_config_is_refused(client, org_config, gpt_4o, method):
-    body = {"connection": {"base_url": ELSEWHERE}}
+@pytest.mark.parametrize(
+    ("method", "connection"),
+    [("patch", {"base_url": ELSEWHERE}), ("put", {"base_url": ELSEWHERE}), ("patch", {})],
+    ids=["patch-repoint", "put-repoint", "clear"],
+)
+def test_changing_an_org_config_s_endpoint_is_refused(client, org_config, gpt_4o, method, connection):
+    body = {"connection": connection}
     if method == "put":
         body = {**body, "custom_name": "acme-config", "model": gpt_4o.pk}
 
@@ -91,12 +95,6 @@ def test_repointing_an_org_config_is_refused(client, org_config, gpt_4o, method)
     _refused(response, "base_url")
     org_config.refresh_from_db()
     assert org_config.connection == {"base_url": ACME_URL}
-
-
-def test_clearing_an_org_config_s_endpoint_is_refused(client, org_config):
-    response = client.patch(f"{LLM_CONFIGS}{org_config.pk}/", {"connection": {}}, format="json")
-
-    _refused(response, "base_url")
 
 
 @pytest.mark.parametrize(

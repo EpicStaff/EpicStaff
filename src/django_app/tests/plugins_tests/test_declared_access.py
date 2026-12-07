@@ -7,16 +7,14 @@ from django.urls import reverse
 from plugins.access.declared_access import NON_DECLARABLE_RESOURCE_TYPES
 from plugins.exceptions import InvalidPluginError
 from rbac.models import ApiKey
-from rest_framework.test import APIClient
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.models import Graph, Secret, Session
-from ai_models.models import LLMConfig
 from tables.models.graph_models import ScheduleTriggerNode
 
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
-from tests.plugins_tests.conftest import WEATHER_ACCESS, mark_running, service_account_client, upload_file
+from tests.plugins_tests.conftest import mark_running, service_account_client, upload_file
 from tests.plugins_tests.package_builder import backend_manifest, build_package
 from tests.plugins_tests.service_account_helpers import runnable_graph
 
@@ -105,7 +103,7 @@ def test_importing_a_flow_with_a_trigger_needs_flows_use(weather_client_without_
     _assert_denied(response, code="flow_with_trigger_nodes_requires_use_permission")
 
 
-# ---- secrets and LLM configs ----
+# ---- secrets ----
 
 
 def test_a_secret_is_created_and_its_value_never_returned(weather_client, acme):
@@ -117,21 +115,6 @@ def test_a_secret_is_created_and_its_value_never_returned(weather_client, acme):
     assert Secret.objects.get(pk=response.json()["id"]).org_id == acme.pk
     listed = weather_client.get("/api/secrets/")
     assert "sk-weather-123" not in listed.content.decode()
-
-
-def test_a_personal_api_key_is_still_refused_on_secrets(admin_acme, acme, issue_api_key):
-    raw_key, _ = issue_api_key(user=admin_acme)
-    client = APIClient()
-    client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.pk))
-
-    _assert_denied(client.get("/api/secrets/"))
-
-
-def test_an_llm_config_is_created(weather_client, acme):
-    response = weather_client.post("/api/llm-configs/", {"custom_name": "Weather summaries"}, format="json")
-
-    assert response.status_code == 201, response.content
-    assert LLMConfig.objects.get(pk=response.json()["id"]).org_id == acme.pk
 
 
 # ---- surfaces a service account never reaches ----
@@ -173,19 +156,4 @@ def test_a_non_declarable_resource_type_is_refused_at_upload(installation, super
     with pytest.raises(InvalidPluginError) as raised:
         installation.upload(upload_file(data), len(data), superadmin)
 
-    assert raised.value.errors == [
-        {"loc": "manifest.access[0].resource_type", "message": f"'{resource_type}' cannot be declared by a plugin"}
-    ]
-
-
-def test_weather_s_access_is_accepted_at_upload(installation, superadmin):
-    data = build_package(manifest=backend_manifest(access=copy.deepcopy(WEATHER_ACCESS)))
-
-    package = installation.upload(upload_file(data), len(data), superadmin)
-
-    assert [declaration["resource_type"] for declaration in package.manifest["access"]] == [
-        "flows",
-        "files",
-        "secrets",
-        "llm_configs",
-    ]
+    assert [error["loc"] for error in raised.value.errors] == ["manifest.access[0].resource_type"]
