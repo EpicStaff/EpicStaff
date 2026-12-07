@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+
 from ai_models.domain.specs import ModelKind, ModelSpec, ProviderSpec
 from ai_models.models import EmbeddingModel, LLMModel, OrganizationModelPolicy
 from ai_models.repository import CatalogRepository
@@ -46,20 +48,31 @@ class ModelAccessService:
 
         A row the catalog knows, custom or not, is judged by its catalog identity against
         the granted and the enabled list, so a custom row named like a catalog model cannot
-        bypass them; so is a built-in row the catalog no longer lists. Any other custom row
-        depends only on the custom-models switch. Reads `model`'s provider: select it with
-        the row to avoid a query per call.
+        bypass them; so is a built-in row the catalog no longer lists. An LLM row the
+        catalog does not know under its own provider is looked up where litellm sends it
+        (an OpenAI row named `claude-haiku-4-5` runs on Anthropic) and judged as that
+        catalog model. Any other custom row depends only on the custom-models switch.
+        Reads `model`'s provider: select it with the row to avoid a query per call.
         """
         if model is None:
             return None
+        provider, name = catalog_names(model)
+        return self.name_block_reason(kind, provider, name, org_id, is_custom=model.is_custom)
+
+    def name_block_reason(
+        self, kind: ModelKind, provider: str, name: str, org_id: int, *, is_custom: bool = True
+    ) -> str | None:
+        """Return why `org_id` may not use the model `name` of `provider`, or None when it may.
+
+        Judges the names as `block_reason` judges a row of them, without the row.
+        """
         rules = self._rules(org_id)
         if rules is None:
             return None
-        provider, name = catalog_names(model)
-        catalog_model = self._repository.model(kind, provider, name)
+        catalog_model = self._catalog_model(kind, provider, name)
         if catalog_model is not None:
             identity = (catalog_model.provider, catalog_model.name)
-        elif not model.is_custom:
+        elif not is_custom:
             identity = (self._canonical_provider(provider), name)
         elif rules.custom_models_allowed:
             return None
@@ -131,6 +144,14 @@ class ModelAccessService:
             policy = OrganizationModelPolicy.for_org(org_id)
             self._rules_by_org[org_id] = None if policy is None else _rules_of(policy)
         return self._rules_by_org[org_id]
+
+    def _catalog_model(self, kind: ModelKind, provider: str, name: str) -> ModelSpec | None:
+        catalog_model = self._repository.model(kind, provider, name)
+        # Embeddings run on the row's own provider; only an LLM name may route elsewhere.
+        if catalog_model is not None or kind is not ModelKind.LLM:
+            return catalog_model
+        call_model = litellm_call_model(provider, name)
+        return self._repository.model(kind, litellm_routed_provider(call_model), call_model)
 
     def _canonical_provider(self, provider: str) -> str:
         provider_spec = self._repository.provider(provider)

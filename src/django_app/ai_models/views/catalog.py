@@ -134,7 +134,14 @@ class ModelCatalogViewSet(GenericViewSet):
         org_id = resolve_active_org_id(request)
         access = ModelAccessService()
         custom_names = (
-            CatalogModelResolver().custom_model_names(kind, provider, org_id=org_id, search=search)
+            [
+                name
+                for name in CatalogModelResolver().custom_model_names(
+                    kind, provider, org_id=org_id, search=search
+                )
+                # Leave out a name litellm routes to a catalog model the policy withholds.
+                if access.name_block_reason(kind, provider, name, org_id) is None
+            ]
             if access.custom_models_allowed(org_id)
             else []
         )

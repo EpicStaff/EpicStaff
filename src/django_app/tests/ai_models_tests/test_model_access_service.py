@@ -13,6 +13,14 @@ GPT_41 = {"provider": "openai", "model": "gpt-4.1"}
 GPT_41_MINI = {"provider": "openai", "model": "gpt-4.1-mini"}
 GEMINI_FLASH = {"provider": "gemini", "model": "gemini/gemini-2.5-flash"}
 EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
+CLAUDE_HAIKU = {"provider": "anthropic", "model": "claude-haiku-4-5"}
+# Only OpenAI models listed, custom models allowed: an Anthropic model is withheld.
+OPENAI_ONLY = {"granted_llm_models": [GPT_41], "enabled_llm_models": [GPT_41], "custom_models_allowed": True}
+WITH_CLAUDE_HAIKU = {
+    "granted_llm_models": [GPT_41, CLAUDE_HAIKU],
+    "enabled_llm_models": [GPT_41, CLAUDE_HAIKU],
+    "custom_models_allowed": True,
+}
 
 
 def _provider(name: str) -> Provider:
@@ -40,6 +48,14 @@ def rows(acme):
         ),
         "true_custom": LLMModel.objects.create(
             org=acme, is_custom=True, name="acme-fine-tune", llm_provider=_provider("openai")
+        ),
+        # OpenAI rows that litellm sends to Anthropic: a vendor-prefixed name, and a bare
+        # name litellm knows as Anthropic's.
+        "openai_row_routed_to_anthropic_prefixed": LLMModel.objects.create(
+            org=acme, is_custom=True, name="anthropic/claude-haiku-4-5", llm_provider=_provider("openai")
+        ),
+        "openai_row_routed_to_anthropic_bare": LLMModel.objects.create(
+            org=acme, is_custom=True, name="claude-haiku-4-5", llm_provider=_provider("openai")
         ),
         "builtin_left_catalog": _builtin_llm("openai", "gpt-retired-preview"),
         "embedding_small": EmbeddingModel.objects.get_or_create(
@@ -81,6 +97,13 @@ UNRESTRICTED = {}
         ({"granted_llm_models": [], "custom_models_allowed": False}, "true_custom", CUSTOM_MODELS_NOT_ALLOWED),
         ({"granted_llm_models": [GEMINI_FLASH]}, "gemini_flash_under_alias", None),
         ({"granted_llm_models": [GPT_41]}, "gemini_flash_under_alias", MODEL_NOT_ALLOWED),
+        (OPENAI_ONLY, "openai_row_routed_to_anthropic_prefixed", MODEL_NOT_ALLOWED),
+        (OPENAI_ONLY, "openai_row_routed_to_anthropic_bare", MODEL_NOT_ALLOWED),
+        (WITH_CLAUDE_HAIKU, "openai_row_routed_to_anthropic_prefixed", None),
+        (WITH_CLAUDE_HAIKU, "openai_row_routed_to_anthropic_bare", None),
+        # A name litellm cannot route anywhere stays OpenAI's: only the switch decides.
+        (OPENAI_ONLY, "true_custom", None),
+        ({**OPENAI_ONLY, "custom_models_allowed": False}, "true_custom", CUSTOM_MODELS_NOT_ALLOWED),
         ({"granted_llm_models": [GPT_41]}, "builtin_left_catalog", MODEL_NOT_ALLOWED),
         (UNRESTRICTED, "builtin_left_catalog", None),
         ({"granted_llm_models": [], "granted_embedding_models": [EMBEDDING_SMALL]}, "embedding_small", None),

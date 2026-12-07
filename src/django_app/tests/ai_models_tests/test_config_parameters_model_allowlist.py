@@ -79,6 +79,21 @@ def test_custom_model_is_refused_while_custom_models_are_off(acme):
     assert "Custom models are not allowed in this organization." in str(refusal.value.detail)
 
 
+# litellm sends both names on an OpenAI row to Anthropic, whose model the policy withholds.
+@pytest.mark.parametrize("model_name", ["anthropic/claude-haiku-4-5", "claude-haiku-4-5"])
+def test_openai_custom_model_routed_to_a_withheld_provider_model_is_refused(acme, model_name):
+    config = _llm_config(acme, model_name=model_name, is_custom=True, org=acme)
+    OrganizationModelPolicy.objects.create(
+        org=acme, granted_llm_models=[GPT_41], enabled_llm_models=[GPT_41], custom_models_allowed=True
+    )
+
+    with pytest.raises(ModelNotAllowedError) as refusal:
+        llm_config_parameters(config)
+
+    assert refusal.value.detail.code == "model_not_allowed"
+    assert "Model is not allowed in this organization." in str(refusal.value.detail)
+
+
 # No policy row; a row that allows the model; another organization's restrictive row.
 @pytest.mark.parametrize("policy_org", [None, "acme", "beta"])
 def test_allowed_model_unchanged(acme, beta, policy_org):

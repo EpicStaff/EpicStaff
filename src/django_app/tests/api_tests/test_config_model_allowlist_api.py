@@ -286,6 +286,28 @@ def test_config_naming_a_new_custom_model_refused_when_switch_off(client, acme, 
     assert not kind["config"].objects.exists()
 
 
+# litellm sends both names on an OpenAI row to Anthropic, whose model the policy withholds.
+@pytest.mark.parametrize("model_name", ["anthropic/claude-haiku-4-5", "claude-haiku-4-5"])
+def test_config_naming_an_openai_model_routed_to_a_withheld_model_is_refused(client, acme, model_name):
+    _provider()
+    OrganizationModelPolicy.objects.create(
+        org=acme,
+        granted_llm_models=[{"provider": "openai", "model": "gpt-4.1"}],
+        enabled_llm_models=[{"provider": "openai", "model": "gpt-4.1"}],
+        custom_models_allowed=True,
+    )
+
+    response = client.post(
+        LLM["url"],
+        {"custom_name": "config", "provider": "openai", "model_name": model_name},
+        format="json",
+    )
+
+    assert _refused_with(response, "model", MODEL_NOT_ALLOWED), response.json()
+    assert not LLMConfig.objects.exists()
+    assert not LLMModel.objects.filter(name=model_name).exists()
+
+
 # ---- quickstart ----
 
 
