@@ -81,15 +81,6 @@ def test_every_secret_referencing_field_is_registered_or_exempt():
     discovered = _discover_secret_fk_fields()
     covered = {_model_field_for(source=source) for source in USAGE_SOURCES}
 
-    print(
-        f"Secret-referencing fields discovered ({len(discovered)}): "
-        f"{sorted((model.__name__, field) for model, field in discovered)}"
-    )
-    print(
-        f"Secret-referencing fields covered by USAGE_SOURCES ({len(covered)}): "
-        f"{sorted((model.__name__, field) for model, field in covered)}"
-    )
-
     assert len(discovered) >= MINIMUM_DISCOVERED_SECRET_FIELD_COUNT, (
         f"Only {len(discovered)} Secret-referencing field(s) were discovered, below "
         f"the floor of {MINIMUM_DISCOVERED_SECRET_FIELD_COUNT}. A field the walk used "

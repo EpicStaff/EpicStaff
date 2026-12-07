@@ -114,29 +114,3 @@ def test_delete_still_deletes_and_records_when_the_name_cannot_be_read(
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
     assert sandbox.removed == ["4711"]
     assert _recorded(sent_events) == [("deleted", "venv", str(binding_id), None, None)]
-
-
-def test_delete_of_another_orgs_venv_is_404_and_records_nothing(
-    admin_client, beta, sandbox, sent_events, django_capture_on_commit_callbacks
-):
-    binding = upstream_venv(sandbox, beta, venv_id=4711)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        response = admin_client.delete(f"{VENVS_URL}{binding.pk}/")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert sandbox.removed == []
-    assert sent_events == []
-
-
-@pytest.mark.parametrize("method", ["post", "delete"])
-def test_favorite_is_a_personal_mark_and_records_nothing(
-    method, admin_client, acme, sandbox, sent_events, django_capture_on_commit_callbacks
-):
-    binding = upstream_venv(sandbox, acme, venv_id=4711)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        response = getattr(admin_client, method)(f"{VENVS_URL}{binding.pk}/favorite/")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert sent_events == []

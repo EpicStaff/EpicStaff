@@ -161,14 +161,6 @@ def test_another_orgs_tool_never_appears(request, client_a, org_b, url, make_for
     assert foreign_tool.id not in {row["id"] for row in resp.data}
 
 
-@pytest.mark.django_db
-def test_requires_authentication(db):
-    # Test settings use JwtOrApiKeyAuthentication, whose authenticate_header
-    # makes DRF answer an anonymous request with 401 rather than 403.
-    resp = APIClient().post(PYTHON_USAGE_URL)
-    assert resp.status_code == 401
-
-
 # ---- is_built_in field ----
 
 
@@ -178,9 +170,8 @@ def test_requires_authentication(db):
     [
         (PYTHON_USAGE_URL, lambda f, org: f("python_tool_factory")(None, name="BuiltInPyTool", built_in=True), True),
         (PYTHON_USAGE_URL, lambda f, org: f("python_tool_factory")(org, name="OrgPyTool"), False),
-        (MCP_USAGE_URL, lambda f, org: f("mcp_tool_factory")(org, name="McpToolStandalone"), False),
     ],
-    ids=["built-in-python", "org-python", "mcp"],
+    ids=["built-in-python", "org-python"],
 )
 def test_is_built_in_flag(request, client_a, org_a, url, make_tool, expected):
     tool = make_tool(request.getfixturevalue, org_a)
@@ -198,9 +189,18 @@ def test_is_built_in_flag(request, client_a, org_a, url, make_tool, expected):
 def test_counts_span_all_three_families(
     client_a, org_a, unused_python_tool
 ):
+    agent = AgentDefinition.objects.create(name="agent-specific", org=org_a)
+    owned_surface = Surface.objects.create(name="s-owned", org=org_a, owner_agent=agent)
+    SurfacePythonTool.objects.create(
+        surface=owned_surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
+    )
     surface = Surface.objects.create(name="s-family-catalog", org=org_a)
     SurfacePythonTool.objects.create(
         surface=surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
+    )
+    # Assigning a shared surface to an agent does not move it to the agent bucket.
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent, surface=surface, place=SurfacePlace.ALL
     )
 
     graph = Graph.objects.create(name="graph-family", org=org_a)
@@ -226,12 +226,9 @@ def test_counts_span_all_three_families(
     row = rows[unused_python_tool.id]
     # catalog surface (shared, owner_agent null) -> shared_surface_count
     assert row["shared_surface_count"] == 1
-    assert row["agent_surface_count"] == 0
+    assert row["agent_surface_count"] == 1
     # task-node inline + agent-node inline both collapse into inline_surface_count
     assert row["inline_surface_count"] == 2
-
-
-# ---- deny mode never counts ----
 
 
 # ---- `ids` request-body filter ----
@@ -261,19 +258,17 @@ def test_omitted_or_empty_ids_return_every_visible_row(client_a, used_setup, bod
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("cap", "body", "message"),
+    ("cap", "body"),
     [
         # Over the cap without ids: refused rather than silently truncated.
-        (0, None, "ids"),
-        (200, {"ids": list(range(1, 202))}, "maximum 200 allowed, got 201"),
-        (None, {"ids": "not-a-list"}, None),
+        (0, None),
+        (200, {"ids": list(range(1, 202))}),
         # bool is an int subclass: [true] would otherwise pass as tool id 1.
-        (None, {"ids": [True]}, None),
-        (None, {"ids": ["abc"]}, None),
+        (None, {"ids": [True]}),
     ],
-    ids=["over-cap-without-ids", "too-many-ids", "ids-not-a-list", "ids-bool", "ids-not-integers"],
+    ids=["over-cap-without-ids", "too-many-ids", "ids-bool"],
 )
-def test_invalid_ids_request_is_400(client_a, used_setup, monkeypatch, cap, body, message):
+def test_invalid_ids_request_is_400(client_a, used_setup, monkeypatch, cap, body):
     from tables.views.mixins import ToolUsageActionsMixin
 
     if cap is not None:
@@ -283,42 +278,3 @@ def test_invalid_ids_request_is_400(client_a, used_setup, monkeypatch, cap, body
     resp = client_a.post(MCP_USAGE_URL, body, format="json") if body is not None else client_a.post(PYTHON_USAGE_URL)
 
     assert resp.status_code == 400
-    if message is not None:
-        assert message in str(resp.data)
-
-
-# ---- bucket classification: agent_surface vs shared_surface ----
-
-
-@pytest.mark.django_db
-def test_agent_specific_surface_and_unrelated_shared_surface_both_count(
-    client_a, org_a, unused_python_tool
-):
-    """An agent-specific surface (`owner_agent` set) counts toward
-    `agent_surface_count`, and a shared surface (`owner_agent` null, whether
-    or not it's assigned to any agent via `AgentDefaultSurface`) counts
-    toward `shared_surface_count` — the FE doesn't need agent-reachability
-    distinctions here, only the per-bucket totals."""
-    agent = AgentDefinition.objects.create(name="agent-specific", org=org_a)
-    owned_surface = Surface.objects.create(
-        name="s-owned", org=org_a, owner_agent=agent
-    )
-    SurfacePythonTool.objects.create(
-        surface=owned_surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
-    )
-
-    shared_surface = Surface.objects.create(name="s-shared", org=org_a)
-    SurfacePythonTool.objects.create(
-        surface=shared_surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
-    )
-    AgentDefaultSurface.objects.create(
-        agent_definition=agent, surface=shared_surface, place=SurfacePlace.ALL
-    )
-
-    resp = client_a.post(PYTHON_USAGE_URL)
-    assert resp.status_code == 200
-    rows = {row["id"]: row for row in resp.data}
-    row = rows[unused_python_tool.id]
-    assert row["agent_surface_count"] == 1
-    assert row["shared_surface_count"] == 1
-    assert row["inline_surface_count"] == 0

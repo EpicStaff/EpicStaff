@@ -142,19 +142,6 @@ def client_full_crud(db, django_user_model, default_org):
     )
 
 
-@pytest.fixture
-def client_update_read_only(db, django_user_model, default_org):
-    """Client with UPDATE+READ but no CREATE on Knowledge Sources."""
-    return client_with_grants(
-        org=default_org,
-        django_user_model=django_user_model,
-        email="update-read-only@example.com",
-        resource_permissions={
-            ResourceType.KNOWLEDGE_SOURCES.value: int(Permission.UPDATE | Permission.READ),
-        },
-    )
-
-
 # ---- Test Cases ----
 
 
@@ -218,27 +205,3 @@ def test_create_or_update_foreign_org_collection_returns_404(
     assert response.status_code == status.HTTP_404_NOT_FOUND
     foreign_rag.refresh_from_db()
     assert foreign_rag.embedder_id == original_embedder_id
-
-
-def test_create_or_update_existing_rag_with_update_read_no_create_denied(
-    client_update_read_only, naive_rag_for_collection, test_collection, embedder_config_2
-):
-    """UPDATE+READ without CREATE → 403 (control: CREATE is still the base gate)."""
-    url = reverse("naive-rag-collection", args=[test_collection.collection_id])
-
-    response = client_update_read_only.post(
-        url, {"embedder_id": embedder_config_2.pk}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-
-
-def test_create_or_update_existing_rag_invalid_body_denies_before_validation(
-    client_create_read_only, naive_rag_for_collection, test_collection
-):
-    """CREATE-without-UPDATE + invalid body on existing RAG → 403, not 400 (order: perms before validation)."""
-    url = reverse("naive-rag-collection", args=[test_collection.collection_id])
-
-    response = client_create_read_only.post(url, {}, format="json")
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN

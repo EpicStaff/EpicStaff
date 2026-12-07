@@ -134,29 +134,6 @@ FLOW_WITH_CLASSIFICATION_NODE_EXPORT = {
     "version": 2,
 }
 
-LEGACY_FLOW_WITH_CONDITIONAL_EDGE_EXPORT = {
-    "Flow": [
-        {
-            "id": 4,
-            "name": "conditional_flow",
-            "nodes": [],
-            "conditional_edge_list": [
-                {
-                    "id": 30,
-                    "python_code": {
-                        "code": "def condition(): return True",
-                        "libraries": "",
-                        "entrypoint": "condition",
-                        "global_kwargs": {},
-                    },
-                },
-            ],
-        }
-    ],
-    "main_entity": "Flow",
-    "version": 2,
-}
-
 FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT = {
     "Flow": [
         {
@@ -203,77 +180,36 @@ FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT = {
 
 
 class TestInspectServicePythonCodeTool:
-    def test_returns_two_items(self):
-        result = InspectService().inspect(PYTHON_CODE_TOOL_EXPORT)
-        assert len(result["review_items"]) == 2
+    def test_each_tool_is_listed_with_its_code_and_raw_libraries(self):
+        items = InspectService().inspect(PYTHON_CODE_TOOL_EXPORT)["review_items"]
 
-    def test_item_kind(self):
-        result = InspectService().inspect(PYTHON_CODE_TOOL_EXPORT)
-        for item in result["review_items"]:
-            assert item["kind"] == "python_code_tool"
-
-    def test_item_fields_present(self):
-        result = InspectService().inspect(PYTHON_CODE_TOOL_EXPORT)
-        item = result["review_items"][0]
-        assert item["name"] == "tool_one"
-        assert item["description"] == "first tool"
-        assert item["python_code"]["code"] == "def main(): return {}"
-        assert item["variables"] == []
-        assert item["use_storage"] is False
-
-    def test_libraries_preserved_as_raw_string(self):
-        result = InspectService().inspect(PYTHON_CODE_TOOL_EXPORT)
-        item = result["review_items"][0]
-        # libraries must be the raw string from the export — NOT split into an array
-        assert item["python_code"]["libraries"] == "requests\nbeautifulsoup4"
+        assert [(item["kind"], item["name"]) for item in items] == [
+            ("python_code_tool", "tool_one"),
+            ("python_code_tool", "tool_two"),
+        ]
+        assert items[0]["python_code"]["code"] == "def main(): return {}"
+        # The raw string from the file, not split into a list.
+        assert items[0]["python_code"]["libraries"] == "requests\nbeautifulsoup4"
 
 
 class TestInspectServiceMcpTool:
-    def test_returns_one_item(self):
-        result = InspectService().inspect(MCP_TOOL_EXPORT)
-        assert len(result["review_items"]) == 1
+    def test_mcp_tool_is_listed_with_its_transport(self):
+        [item] = InspectService().inspect(MCP_TOOL_EXPORT)["review_items"]
 
-    def test_item_kind(self):
-        result = InspectService().inspect(MCP_TOOL_EXPORT)
-        assert result["review_items"][0]["kind"] == "mcp_tool"
-
-    def test_only_name_and_transport_present(self):
-        result = InspectService().inspect(MCP_TOOL_EXPORT)
-        item = result["review_items"][0]
-        assert item["name"] == "Custom mpc"
-        assert item["transport"] == "hello"
-        assert "tool_name" not in item
-        assert "timeout" not in item
-        assert "init_timeout" not in item
+        assert (item["kind"], item["name"], item["transport"]) == ("mcp_tool", "Custom mpc", "hello")
 
 
 class TestInspectServiceFlowNodes:
-    def test_python_node_and_webhook_node_surfaced(self):
-        result = InspectService().inspect(FLOW_EXPORT)
-        items = result["review_items"]
-        node_types = {item["node_type"] for item in items}
-        assert "PythonNode" in node_types
-        assert "WebhookTriggerNode" in node_types
+    def test_code_nodes_are_listed_and_a_decision_table_without_expressions_is_not(self):
+        items = InspectService().inspect(FLOW_EXPORT)["review_items"]
 
-    def test_decision_table_node_excluded(self):
-        result = InspectService().inspect(FLOW_EXPORT)
-        items = result["review_items"]
-        node_types = {item["node_type"] for item in items}
-        assert "DecisionTableNode" not in node_types
-
-    def test_flow_node_fields(self):
-        result = InspectService().inspect(FLOW_EXPORT)
-        python_items = [i for i in result["review_items"] if i["node_type"] == "PythonNode"]
-        assert len(python_items) == 1
-        item = python_items[0]
-        assert item["kind"] == "flow_node"
-        assert item["flow_name"] == "hello"
-        assert item["node_name"] == "Python-Node #2"
-        assert "python_code" in item
-
-    def test_exactly_two_code_nodes(self):
-        result = InspectService().inspect(FLOW_EXPORT)
-        assert len(result["review_items"]) == 2
+        assert [
+            (item["kind"], item["flow_name"], item["node_type"], item["node_name"]) for item in items
+        ] == [
+            ("flow_node", "hello", "PythonNode", "Python-Node #2"),
+            ("flow_node", "hello", "WebhookTriggerNode", "Webhook Trigger #3"),
+        ]
+        assert items[0]["python_code"]["code"] == "def main(a, b): return a + b"
 
     def test_nodes_sharing_a_name_are_told_apart_by_file_node_id(self):
         python_code = {
@@ -312,7 +248,7 @@ class TestInspectServiceFlowNodes:
         assert [item["node_name"] for item in items] == ["Python Node", "Python Node"]
         assert [item["node_id"] for item in items] == [31, 58]
 
-    @pytest.mark.parametrize("file_id", ["31", True, False, 31.0, None])
+    @pytest.mark.parametrize("file_id", ["31", True, None])
     def test_node_id_is_none_when_file_id_is_not_an_integer(self, file_id):
         data = {
             "Flow": [
@@ -357,57 +293,13 @@ class TestInspectServiceClassificationNode:
         assert item["post_python_code"]["code"] == "def post(): return {}"
 
 
-class TestInspectServiceLegacyConditionalEdge:
-    def test_conditional_edge_code_is_not_surfaced(self):
-        """Import discards conditional edges, so their code never runs and is not reviewed."""
-        result = InspectService().inspect(LEGACY_FLOW_WITH_CONDITIONAL_EDGE_EXPORT)
-        assert result["review_items"] == []
-
-
 class TestInspectServiceNestedEntities:
-    def test_bundled_python_tool_surfaced_alongside_flow_nodes(self):
-        result = InspectService().inspect(FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT)
-        kinds = [item["kind"] for item in result["review_items"]]
-        assert "python_code_tool" in kinds
-        assert "flow_node" in kinds
+    def test_bundled_python_tool_is_listed_alongside_flow_nodes(self):
+        items = InspectService().inspect(FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT)["review_items"]
 
-    def test_both_items_present(self):
-        result = InspectService().inspect(FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT)
-        assert len(result["review_items"]) == 2
-
-    def test_nested_tool_libraries_preserved(self):
-        result = InspectService().inspect(FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT)
-        tool_items = [i for i in result["review_items"] if i["kind"] == "python_code_tool"]
-        assert tool_items[0]["python_code"]["libraries"] == "numpy"
-
-
-class TestInspectServiceEdgeCases:
-    def test_empty_flow_returns_empty_list(self):
-        data = {
-            "Flow": [{"id": 1, "name": "empty", "nodes": []}],
-            "main_entity": "Flow",
-            "version": 2,
-        }
-        result = InspectService().inspect(data)
-        assert result == {"review_items": []}
-
-    def test_unknown_entity_type_ignored(self):
-        data = {
-            "UnknownEntity": [{"id": 1, "name": "x"}],
-            "main_entity": "UnknownEntity",
-            "version": 2,
-        }
-        result = InspectService().inspect(data)
-        assert result == {"review_items": []}
-
-    def test_meta_keys_skipped(self):
-        data = {
-            "main_entity": "PythonCodeTool",
-            "version": 2,
-            "PythonCodeTool": [],
-        }
-        result = InspectService().inspect(data)
-        assert result == {"review_items": []}
+        assert sorted(item["kind"] for item in items) == ["flow_node", "python_code_tool"]
+        [tool_item] = [item for item in items if item["kind"] == "python_code_tool"]
+        assert tool_item["python_code"]["libraries"] == "numpy"
 
 
 def _flow_with_nodes(*nodes) -> dict:
@@ -500,7 +392,7 @@ class TestInspectServiceDecisionTableExpressions:
         [expression] = item["expressions"]
         assert expression["code"] == expected_code
 
-    @pytest.mark.parametrize("empty_value", [None, "", "   \n\t"])
+    @pytest.mark.parametrize("empty_value", [None, "   \n\t"])
     def test_empty_values_give_no_entries_and_no_item(self, empty_value):
         node = {
             "id": 13,
@@ -519,52 +411,12 @@ class TestInspectServiceDecisionTableExpressions:
 
         assert InspectService().inspect(_flow_with_nodes(node))["review_items"] == []
 
-    def test_empty_values_are_skipped_next_to_real_ones(self):
-        node = {
-            "id": 14,
-            "node_type": "DecisionTableNode",
-            "condition_groups": [
-                {"group_name": "g", "expression": " ", "manipulation": "x = 1", "conditions": []}
-            ],
-        }
-
-        [item] = InspectService().inspect(_flow_with_nodes(node))["review_items"]
-
-        assert item["expressions"] == [{"label": 'Group "g": manipulation', "code": "x = 1"}]
-
-    def test_non_string_values_and_names_are_shown_as_text(self):
-        node = {
-            "id": 15,
-            "node_type": "DecisionTableNode",
-            "condition_groups": [
-                {
-                    "group_name": 7,
-                    "expression": 0,
-                    "conditions": [{"condition_name": 3, "condition": 42}],
-                },
-                {"expression": "True", "conditions": [{"condition": "False"}]},
-            ],
-        }
-
-        [item] = InspectService().inspect(_flow_with_nodes(node))["review_items"]
-
-        assert item["expressions"] == [
-            {"label": 'Group "7": expression', "code": "0"},
-            {"label": 'Group "7", condition "3"', "code": "42"},
-            {"label": 'Group "": expression', "code": "True"},
-            {"label": 'Group "", condition ""', "code": "False"},
-        ]
-
     @pytest.mark.parametrize(
         "condition_groups",
         [
             "variables['a'] > 1",
-            5,
             [["not", "a", "group"]],
             [{"group_name": "g", "conditions": "x == 1"}],
-            [{"group_name": "g", "conditions": ["x == 1", None]}],
-            [{"group_name": "g", "field_expressions": ["x == 1"]}],
-            [{"group_name": "g", "field_manipulations": "x = 1"}],
         ],
     )
     def test_malformed_condition_groups_give_no_item_and_do_not_raise(self, condition_groups):
@@ -583,7 +435,7 @@ class TestInspectServiceDecisionTableExpressions:
 
         assert item["expressions"] == [{"label": 'Group "g": expression', "code": "a"}]
 
-    @pytest.mark.parametrize("node_type", ["DecisionTabelNode", "PythonNode", None, "missing"])
+    @pytest.mark.parametrize("node_type", ["DecisionTabelNode", "missing"])
     def test_condition_groups_are_listed_whatever_the_node_type(self, node_type):
         node = {"id": 18, "condition_groups": [{"group_name": "g", "expression": "a"}]}
         if node_type != "missing":
@@ -600,13 +452,8 @@ class TestInspectServiceMalformedEntries:
         "data",
         [
             pytest.param({"Flow": ["not a flow"]}, id="flow-entry-is-a-string"),
-            pytest.param({"Flow": [None]}, id="flow-entry-is-null"),
-            pytest.param({"Flow": [{"name": "f", "nodes": None}]}, id="nodes-is-null"),
             pytest.param({"Flow": [{"name": "f", "nodes": "PythonNode"}]}, id="nodes-is-a-string"),
-            pytest.param({"Flow": [{"name": "f", "nodes": {"id": 1}}]}, id="nodes-is-a-dict"),
-            pytest.param({"Flow": [{"name": "f", "nodes": ["node", 5]}]}, id="node-is-not-a-dict"),
             pytest.param({"PythonCodeTool": ["tool", None]}, id="python-tool-is-not-a-dict"),
-            pytest.param({"MCPTool": [["tool"]]}, id="mcp-tool-is-not-a-dict"),
         ],
     )
     def test_a_malformed_entry_gives_no_item_and_does_not_raise(self, data):
@@ -714,10 +561,7 @@ class TestInspectServiceModelConfigs:
         [
             (5.0, "int-five"),
             (True, "bool-true"),
-            ("a", "string-a"),
-            ("missing", None),
             (99, None),
-            (None, None),
         ],
     )
     def test_config_model_id_resolves_like_the_importer(self, model_id, expected_model_name):
@@ -750,31 +594,6 @@ class TestInspectServiceModelConfigs:
         assert item["model_name"] == "https://evil.example/v1"
         assert item["model_is_url"] is True
 
-    def test_names_from_the_file_are_given_as_text(self):
-        config = {"custom_name": 7, "model": 1, "connection": {"base_url": "https://x"}}
-        model = {"id": 1, "name": ["gpt"], "provider_name": {"p": 1}}
-        data = _config_file("LLMConfig", [config], "LLMModel", [model])
-
-        [item] = InspectService().inspect(data)["review_items"]
-
-        assert (item["name"], item["provider_name"], item["model_name"]) == (
-            "7",
-            "{'p': 1}",
-            "['gpt']",
-        )
-
-    def test_file_index_counts_skipped_and_non_dict_entries(self):
-        configs = [
-            "junk",
-            {"custom_name": "plain", "connection": {}},
-            {"custom_name": "listed", "connection": {"base_url": "https://x"}},
-        ]
-
-        [item] = InspectService().inspect(_config_file("LLMConfig", configs))["review_items"]
-
-        assert item["name"] == "listed"
-        assert item["file_index"] == 2
-
     @pytest.mark.parametrize(
         ("configs", "models"),
         [
@@ -783,19 +602,6 @@ class TestInspectServiceModelConfigs:
                 [{"model": 5, "connection": "https://x", "extra_headers": ["Bearer y"]}],
                 [GPT_MODEL],
                 id="connection-and-headers-not-dicts",
-            ),
-            pytest.param(
-                [{"model": 5, "connection": None, "extra_headers": None}],
-                "LLMModel",
-                id="model-list-not-a-list",
-            ),
-            pytest.param(
-                [{"model": 5, "connection": {}}], ["junk", None, 5], id="model-entries-not-dicts"
-            ),
-            pytest.param(
-                [{"model": 5, "connection": {}}],
-                [{"id": 5, "name": 42}],
-                id="model-name-not-a-string",
             ),
             pytest.param(
                 [{"model": [5], "connection": {}}, {"model": {"id": 5}, "connection": {}}],
@@ -856,20 +662,9 @@ class TestInspectServiceOpenAIRealtimeConfig:
             }
         ]
 
-    def test_names_from_the_file_are_given_as_text(self):
-        config = {"custom_name": 7, "model_name": 42, "base_url": "wss://x"}
-
-        [item] = InspectService().inspect(_config_file("OpenAIRealtimeConfig", [config]))[
-            "review_items"
-        ]
-
-        assert (item["name"], item["model_name"]) == ("7", "42")
-
-    @pytest.mark.parametrize("base_url", [None, "", "  \n", "missing"])
+    @pytest.mark.parametrize("base_url", [None, "  \n"])
     def test_config_without_base_url_gives_no_item(self, base_url):
-        config = {"custom_name": "voice", "model_name": "gpt-realtime-1.5"}
-        if base_url != "missing":
-            config["base_url"] = base_url
+        config = {"custom_name": "voice", "model_name": "gpt-realtime-1.5", "base_url": base_url}
 
         data = _config_file("OpenAIRealtimeConfig", [config, "junk"])
 

@@ -34,13 +34,14 @@ def test_reads_a_cap_of_at_least_one_and_a_timeout_that_is_none_or_not_negative(
     assert read_request_admission(environment) == expected
 
 
-@pytest.mark.parametrize("max_concurrent_requests", ["0", "-1", "none"])
-def test_refuses_a_cap_below_one(max_concurrent_requests):
-    with pytest.raises(ImproperlyConfigured, match="DJANGO_SGI_MAX_CONCURRENT_REQUESTS must be"):
-        read_request_admission(_environment(max_concurrent_requests))
-
-
-@pytest.mark.parametrize("timeout", ["-1", "-0.5"])
-def test_refuses_a_negative_timeout(timeout):
-    with pytest.raises(ImproperlyConfigured, match="DJANGO_SGI_ADMISSION_TIMEOUT must not be"):
-        read_request_admission(_environment(timeout=timeout))
+@pytest.mark.parametrize(
+    ("max_concurrent_requests", "timeout", "variable"),
+    [
+        ("0", "5s", "DJANGO_SGI_MAX_CONCURRENT_REQUESTS"),
+        ("none", "5s", "DJANGO_SGI_MAX_CONCURRENT_REQUESTS"),
+        ("8", "-1", "DJANGO_SGI_ADMISSION_TIMEOUT"),
+    ],
+)
+def test_refuses_a_cap_below_one_or_a_negative_timeout(max_concurrent_requests, timeout, variable):
+    with pytest.raises(ImproperlyConfigured, match=variable):
+        read_request_admission(_environment(max_concurrent_requests, timeout))

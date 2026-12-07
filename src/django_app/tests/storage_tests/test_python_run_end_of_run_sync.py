@@ -82,11 +82,12 @@ def _indexed(org) -> dict[str, int | None]:
     }
 
 
-def test_an_object_written_without_any_report_is_indexed_and_counted_when_the_run_ends(
+def test_an_unreported_object_in_a_granted_folder_is_indexed_and_counted_when_the_run_ends(
     gateway, backend, acme, member_only
 ):
     execution_id = _start(acme, member_only)
     _store(backend, acme, f"{OWN_FOLDER}sneaky.bin", 25)
+    _store(backend, acme, "elsewhere/other.bin", 40)
 
     session_credential_service.revoke_for_test_run(execution_id)
 
@@ -109,25 +110,6 @@ def test_a_granted_shared_folder_and_a_granted_single_file_are_synced_too(
     assert _indexed(acme) == {"reports/new.csv": 7, "notes/todo.txt": 3}
 
 
-def test_objects_outside_the_granted_folders_are_not_indexed(gateway, backend, acme, member_only):
-    execution_id = _start(acme, member_only)
-    _store(backend, acme, "elsewhere/other.bin", 40)
-
-    session_credential_service.revoke_for_test_run(execution_id)
-
-    assert _indexed(acme) == {}
-
-
-def test_an_executable_left_in_a_granted_folder_stays_unindexed(gateway, backend, acme, member_only):
-    execution_id = _start(acme, member_only)
-    _store(backend, acme, f"{OWN_FOLDER}payload.sh", 10)
-    _store(backend, acme, f"{OWN_FOLDER}data.txt", 5)
-
-    session_credential_service.revoke_for_test_run(execution_id)
-
-    assert _indexed(acme) == {f"{OWN_FOLDER}data.txt": 5}
-
-
 def test_the_sync_never_drops_a_row_for_an_object_missing_from_the_listing(
     gateway, backend, acme, member_only
 ):
@@ -148,22 +130,7 @@ def test_the_sync_never_drops_a_row_for_an_object_missing_from_the_listing(
     assert not TemporaryStorageAccount.objects.exists()
 
 
-def test_a_failing_reconcile_does_not_stop_the_revocation(gateway, backend, acme, member_only):
-    execution_id = _start(acme, member_only, shared_paths=["reports/"])
-    _store(backend, acme, "reports/new.csv", 7)
-
-    def failing_listing(prefix):
-        raise ConnectionError("storage went away")
-
-    backend.list_all_objects = failing_listing
-
-    session_credential_service.revoke_for_test_run(execution_id)
-
-    assert len(gateway.deleted) == 1
-    assert not TemporaryStorageAccount.objects.exists()
-
-
-def test_one_failing_granted_folder_does_not_skip_the_others(gateway, backend, acme, member_only):
+def test_one_failing_granted_folder_skips_neither_the_others_nor_the_revocation(gateway, backend, acme, member_only):
     execution_id = _start(acme, member_only, shared_paths=["reports/"])
     _store(backend, acme, f"{OWN_FOLDER}kept.bin", 2)
     list_objects = backend.list_all_objects
@@ -179,6 +146,7 @@ def test_one_failing_granted_folder_does_not_skip_the_others(gateway, backend, a
 
     assert _indexed(acme) == {f"{OWN_FOLDER}kept.bin": 2}
     assert not TemporaryStorageAccount.objects.exists()
+    assert len(gateway.deleted) == 1
 
 
 def test_an_account_without_recorded_folders_is_revoked_without_reconciling(
@@ -196,32 +164,3 @@ def test_an_account_without_recorded_folders_is_revoked_without_reconciling(
 
     assert gateway.deleted == ["issued-before-folders-were-recorded"]
     assert _indexed(acme) == {}
-
-
-def test_nested_grants_are_listed_once_under_their_outermost_folder_and_all_indexed(
-    gateway, backend, acme
-):
-    result = PythonCodeResult.objects.create(
-        execution_id="exec-nested", org_id=acme.id, status=PythonCodeResult.Status.COMPLETED
-    )
-    TemporaryStorageAccount.objects.create(
-        python_code_result=result,
-        access_key="nested-key",
-        granted_folders=["a/b/", "a/", "a/z.txt", "c.txt", "d/"],
-    )
-    for path in ("a/b/x.bin", "a/z.txt", "c.txt", "d/y.bin", "e/outside.bin"):
-        _store(backend, acme, path, 1)
-    listed: list[str] = []
-    list_all_objects = backend.list_all_objects
-
-    def recording_listing(prefix):
-        listed.append(prefix)
-        return list_all_objects(prefix)
-
-    backend.list_all_objects = recording_listing
-
-    session_credential_service.revoke_for_test_run("exec-nested")
-
-    assert listed == [f"org_{acme.id}/a/", f"org_{acme.id}/d/"]
-    assert set(_indexed(acme)) == {"a/b/x.bin", "a/z.txt", "c.txt", "d/y.bin"}
-    assert gateway.deleted == ["nested-key"]

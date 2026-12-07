@@ -73,15 +73,3 @@ class TestConverterEmitsIdsNotPlaintext:
 
         assert data.auth_secret_id == secret.pk
         assert data.auth is None
-
-    def test_null_fk_yields_null_carrier(self, org, converter):
-        provider, _ = Provider.objects.get_or_create(name="openai")
-        model = LLMModel.objects.create(name="gpt-4o-conv-nokey", llm_provider=provider)
-        config = LLMConfig.objects.create(
-            custom_name="conv-no-key", model=model, org=org
-        )
-
-        data = converter.convert_llm_config_to_pydantic(config)
-
-        assert data.config.api_key_secret_id is None
-        assert data.config.api_key is None

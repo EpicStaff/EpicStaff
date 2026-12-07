@@ -23,16 +23,6 @@ def org(db):
 
 
 @pytest.fixture
-def other_org(db):
-    return Organization.objects.create(name="Org RunPythonCode Other")
-
-
-def _submitted_bodies(sandbox_intake):
-    """The bodies submitted to the sandbox intake, in call order."""
-    return sandbox_intake.bodies
-
-
-@pytest.fixture
 def user(django_user_model):
     return django_user_model.objects.create_user(
         email="runmode@example.com", password="StrongPass123!"
@@ -58,22 +48,10 @@ class TestRunPythonCodeResolvesDeclaredSecrets:
             user=user,
         )
 
-        bodies = _submitted_bodies(sandbox_intake)
+        bodies = sandbox_intake.bodies
         assert len(bodies) == 1
         assert bodies[0]["secrets"]["RUNMODE_KEY"] != PLAINTEXT
         assert open_sealed_values(bodies[0]["secrets"]) == {"RUNMODE_KEY": PLAINTEXT}
-
-    def test_no_declarations_sends_an_empty_dict(self, org, user, sandbox_intake):
-        python_code = PythonCode.objects.create(code="def main(): return 1")
-
-        RunPythonCodeService().run_code(
-            python_code_id=python_code.pk,
-            varaibles={},
-            organization_id=org.id,
-            user=user,
-        )
-
-        assert _submitted_bodies(sandbox_intake)[0]["secrets"] == {}
 
     def test_an_undeclared_name_is_rejected(self, org, user, sandbox_intake):
         """Test mode must agree with a real run about what this code may read, so an

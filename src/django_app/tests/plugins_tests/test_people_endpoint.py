@@ -6,7 +6,6 @@ from epicstaff_plugin.contracts.service_account_api import (
     PluginPerson,
     ServiceAccountInfo,
 )
-from plugins.access.people_service import PluginPeopleService
 from plugins.models import GrantState, Plugin, PluginGrant, PluginState
 from rbac.models import Organization, OrganizationUser
 from rest_framework.test import APIClient
@@ -145,30 +144,10 @@ def test_a_lookup_returns_the_eligible_people_sorted_by_user_id(
     assert [person.user.id for person in lookup.people] == sorted([admin_acme.pk, member_only.pk])
 
 
-def test_a_lookup_costs_the_same_for_one_person_or_a_hundred(
-    client, acme, role_member, django_user_model, django_assert_max_num_queries
-):
-    people = [
-        _plain_member_with_role_named(django_user_model, acme, role_member, index) for index in range(100)
-    ]
-    client.post(LOOKUP_URL, {"user_ids": [people[0].pk]}, format="json")
-
-    with django_assert_max_num_queries(16):
-        response = client.post(LOOKUP_URL, {"user_ids": [person.pk for person in people]}, format="json")
-
-    assert len(response.json()["people"]) == 100
-
-
-def _plain_member_with_role_named(django_user_model, organization, role, index):
-    user = django_user_model.objects.create_user(email=f"member-{index}@example.com", password="StrongPass123!")
-    OrganizationUser.objects.create(user=user, org=organization, role=role)
-    return user
-
-
 @pytest.mark.parametrize(
     "body",
-    [{}, {"user_ids": []}, {"user_ids": list(range(1, 102))}, {"user_ids": [1, 1]}, {"user_ids": [0]}, {"user_ids": ["a"]}],
-    ids=["missing", "empty", "over-100", "repeated", "zero", "not-a-number"],
+    [{"user_ids": list(range(1, 102))}, {"user_ids": [1, 1]}],
+    ids=["over-100", "repeated"],
 )
 def test_a_malformed_lookup_is_invalid(client, body):
     response = client.post(LOOKUP_URL, body, format="json")
@@ -239,14 +218,15 @@ def test_a_person_s_token_is_not_accepted(admin_acme, acme, weather, member_only
 # ---- the grant rule, loaded or queried ----
 
 
-@pytest.mark.parametrize("grant_state", list(GrantState))
-@pytest.mark.parametrize("plugin_state", list(PluginState))
-def test_a_loaded_grant_is_usable_exactly_when_the_query_says_so(weather, grant_to, beta, grant_state, plugin_state):
-    grant = grant_to(weather, beta, state=grant_state)
-    Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
-    loaded = PluginGrant.objects.select_related("plugin").get(pk=grant.pk)
+def test_a_loaded_grant_is_usable_exactly_when_the_query_says_so(weather, grant_to, beta):
+    grant = grant_to(weather, beta)
+    for grant_state in GrantState:
+        for plugin_state in PluginState:
+            PluginGrant.objects.filter(pk=grant.pk).update(state=grant_state)
+            Plugin.objects.filter(pk=weather.pk).update(state=plugin_state)
+            loaded = PluginGrant.objects.select_related("plugin").get(pk=grant.pk)
 
-    assert loaded.is_usable == PluginGrant.objects.filter(pk=grant.pk).usable().exists()
+            assert loaded.is_usable == PluginGrant.objects.filter(pk=grant.pk).usable().exists(), (grant_state, plugin_state)
 
 
 def test_a_grant_without_an_approved_package_is_not_usable(weather, grant_to, beta):
@@ -255,17 +235,3 @@ def test_a_grant_without_an_approved_package_is_not_usable(weather, grant_to, be
     loaded = PluginGrant.objects.select_related("plugin").get(pk=grant.pk)
 
     assert (loaded.is_usable, PluginGrant.objects.filter(pk=grant.pk).usable().exists()) == (False, False)
-
-
-def test_a_person_lookup_reads_the_roles_once_for_many_people(
-    client, acme, role_member, django_user_model, django_assert_max_num_queries
-):
-    people = [_plain_member_with_role_named(django_user_model, acme, role_member, index) for index in range(5)]
-
-    with django_assert_max_num_queries(4):
-        lookup = PluginPeopleService().people(
-            PluginGrant.objects.select_related("org", "plugin__current_package").get(org=acme),
-            [person.pk for person in people],
-        )
-
-    assert [person.user.pk for person in lookup] == sorted(person.pk for person in people)

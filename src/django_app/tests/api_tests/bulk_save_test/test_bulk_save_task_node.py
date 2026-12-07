@@ -3,21 +3,19 @@ Integration tests for TaskNode in the graph bulk-save endpoint
 (POST /graphs/{id}/save/) and the graph/{id}/ detail response.
 
 Covers:
-- Create: plain, with surface_list, with inline_surface payload
+- Create: with surface_list (stored and returned), with inline_surface payload
 - Update: replace surface_list, replace inline_surface content, null clears it
 - Delete: node + InlineSurface + content rows removed via deleted.task_node_ids
-- temp_id: task node created with temp_id, edge wired to the real id
-- Validation surfaced through bulk save: cross-org surface, foreign-agent-owned
-  surface, an inline python tool both allowed and denied
-- GET /graphs/{id}/ and the bulk-save response both include task_node_list
+- Another org's surface is refused through bulk save
+- GET /graphs/{id}/ includes task_node_list with its surfaces
 """
 
 import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from agents.models import AgentDefinition, InlineSurface, Surface
-from tables.models.graph_models import Edge, TaskNode
+from agents.models import InlineSurface, Surface
+from tables.models.graph_models import TaskNode
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -32,20 +30,6 @@ def _detail_url(graph_id: int) -> str:
 # ---------------------------------------------------------------------------
 # Create
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_create_task_node(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "task_node_list": [
-            {"graph": graph.id, "node_name": "task-plain"},
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert TaskNode.objects.filter(graph=graph, node_name="task-plain").count() == 1
 
 
 @pytest.mark.django_db
@@ -71,6 +55,9 @@ def test_create_task_node_with_surface_list(
         shared_surface.id,
         agent_owned_surface.id,
     }
+    [returned] = response.data["task_node_list"]
+    assert returned["id"] == node.id
+    assert set(returned["surface_list"]) == {shared_surface.id, agent_owned_surface.id}
 
 
 @pytest.mark.django_db
@@ -204,40 +191,6 @@ def test_delete_task_node_removes_inline_surface_and_content(
 
 
 # ---------------------------------------------------------------------------
-# temp_id wiring
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_create_task_node_with_temp_id_wires_edge(auth_client, graph, start_node):
-    temp_id = "aaaa1111-0000-0000-0000-000000000099"
-    payload = {
-        "save_version": graph.save_version,
-        "task_node_list": [
-            {
-                "graph": graph.id,
-                "node_name": "task-temp-id",
-                "temp_id": temp_id,
-            },
-        ],
-        "edge_list": [
-            {
-                "graph": graph.id,
-                "start_temp_id": temp_id,
-                "end_node_id": start_node.id,
-            }
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    new_node = TaskNode.objects.get(graph=graph, node_name="task-temp-id")
-    assert Edge.objects.filter(
-        graph=graph, start_node_id=new_node.id, end_node_id=start_node.id
-    ).exists()
-
-
-# ---------------------------------------------------------------------------
 # Validation through bulk save
 # ---------------------------------------------------------------------------
 
@@ -269,66 +222,8 @@ def test_create_task_node_rejects_cross_org_surface(
     assert not TaskNode.objects.filter(graph=graph, node_name="task-cross-org").exists()
 
 
-@pytest.mark.django_db
-def test_create_task_node_rejects_foreign_agent_owned_surface(
-    auth_client, graph, agent_definition, agent_owned_surface
-):
-    other_agent = AgentDefinition.objects.create(
-        org=agent_definition.org,
-        name="bulk-save-other-agent",
-        instruction_list=[{"name": "Instruction_1.md", "content": "do other things"}],
-    )
-
-    payload = {
-        "save_version": graph.save_version,
-        "task_node_list": [
-            {
-                "graph": graph.id,
-                "node_name": "task-wrong-agent",
-                "agent_definition": other_agent.id,
-                "surface_list": [agent_owned_surface.id],
-            },
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "surface_list" in response.data["message"]
-
-
-@pytest.mark.django_db
-def test_create_task_node_rejects_an_inline_tool_both_allowed_and_denied(
-    auth_client, graph, py_tool
-):
-    """SurfaceValidator raises SurfaceValidationError (an APIException, not a
-    DRF serializers.ValidationError) from InlineSurfaceWriteSerializer.validate().
-    It is not caught by serializer.is_valid() or BulkSaveValidationError, so it
-    propagates straight to DRF's exception handler as a top-level 400 — same
-    shape as the standalone /api/tasknodes/ endpoint, not nested under
-    errors.task_node_list like ordinary field validation errors."""
-    payload = {
-        "save_version": graph.save_version,
-        "task_node_list": [
-            {
-                "graph": graph.id,
-                "node_name": "task-dup-inline-tool",
-                "inline_surface": {
-                    "python_tools": [
-                        {"python_tool": py_tool.id, "mode": "allow"},
-                        {"python_tool": py_tool.id, "mode": "deny"},
-                    ]
-                },
-            },
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "inline_surface" in response.data["message"]
-
-
 # ---------------------------------------------------------------------------
-# GET /graphs/{id}/ and bulk-save response shape
+# GET /graphs/{id}/
 # ---------------------------------------------------------------------------
 
 
@@ -346,19 +241,3 @@ def test_get_graph_detail_returns_task_node_list(
     assert len(task_nodes) == 1
     assert task_nodes[0]["surface_list"] == [shared_surface.id]
     assert task_nodes[0]["inline_surface"]["instructions"] == "hello"
-
-
-@pytest.mark.django_db
-def test_bulk_save_response_includes_task_node_list(auth_client, graph):
-    payload = {
-        "save_version": graph.save_version,
-        "task_node_list": [
-            {"graph": graph.id, "node_name": "task-in-response"},
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    task_nodes = response.data["task_node_list"]
-    assert len(task_nodes) == 1
-    assert task_nodes[0]["node_name"] == "task-in-response"

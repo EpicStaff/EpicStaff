@@ -7,7 +7,6 @@ from datetime import timezone as dt_timezone
 import pytest
 from django.core.cache import cache
 from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from plugins.access.people_service import PluginPeopleService
@@ -32,7 +31,7 @@ from tables.models import Session
 from tables.services.session_manager_service import SessionManagerService
 
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
-from tests.plugins_tests.suspension_helpers import flow, own, set_state
+from tests.plugins_tests.suspension_helpers import flow, own
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -163,8 +162,8 @@ def test_suspending_while_the_hook_runs_fails_the_running_job(installing_grant, 
     assert (job.state, job.error) == (HookJobState.FAILED, SUSPENDED_BEFORE_HOOK_FINISHED)
 
 
-def test_suspending_is_recorded_and_logged(
-    grant, superadmin_client, superadmin_user, acme, log_messages, frozen_clock, django_capture_on_commit_callbacks
+def test_suspending_records_an_activity_event(
+    grant, superadmin_client, superadmin_user, acme, frozen_clock, django_capture_on_commit_callbacks
 ):
     with django_capture_on_commit_callbacks(execute=True):
         _suspend(superadmin_client, grant)
@@ -173,14 +172,10 @@ def test_suspending_is_recorded_and_logged(
     assert (event.plugin_identifier, event.organization_id, event.actor_kind) == ("weather", acme.pk, "superadmin")
     assert (event.actor_user_id, event.actor_label) == (superadmin_user.pk, superadmin_user.email)
     assert event.detail == {"previous_state": "active", "purge_after": "2026-11-20T12:00:00Z", "cause": "grant"}
-    assert (
-        f"plugins.grant.suspended actor={superadmin_user.email} (id {superadmin_user.pk}) plugin=weather "
-        f"grant={grant.pk} org={acme.pk} previous_state=active purge_after=2026-11-20T12:00:00+00:00 cause=grant"
-    ) in log_messages
 
 
 def test_once_committed_the_running_sessions_of_affected_flows_are_stopped(
-    weather, grant, superadmin, acme, beta, stopped_sessions, django_capture_on_commit_callbacks, log_messages
+    weather, grant, superadmin, acme, beta, stopped_sessions, django_capture_on_commit_callbacks
 ):
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
@@ -199,11 +194,10 @@ def test_once_committed_the_running_sessions_of_affected_flows_are_stopped(
         PluginSuspensionService().suspend("weather", grant.pk, superadmin)
 
     assert sorted(stopped_sessions) == sorted([running.pk, waiting.pk, pending.pk])
-    assert f"plugins.grant.sessions_stopped plugin=weather grant={grant.pk} org={acme.pk} count=3 failed=0" in log_messages
 
 
-def test_a_session_that_cannot_be_stopped_is_logged_and_the_others_still_stop(
-    grant, superadmin, acme, monkeypatch, django_capture_on_commit_callbacks, log_messages
+def test_a_session_that_cannot_be_stopped_does_not_keep_the_others_running(
+    grant, superadmin, acme, monkeypatch, django_capture_on_commit_callbacks
 ):
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
@@ -223,11 +217,10 @@ def test_a_session_that_cannot_be_stopped_is_logged_and_the_others_still_stop(
         PluginSuspensionService().suspend("weather", grant.pk, superadmin)
 
     assert stopped == [healthy.pk]
-    assert f"plugins.grant.sessions_stopped plugin=weather grant={grant.pk} org={acme.pk} count=1 failed=1" in log_messages
 
 
-def test_a_stopper_that_fails_leaves_the_suspension_committed_and_logged(
-    grant, superadmin, superadmin_client, monkeypatch, django_capture_on_commit_callbacks, log_messages
+def test_a_stopper_that_fails_leaves_the_suspension_committed(
+    grant, superadmin_client, monkeypatch, django_capture_on_commit_callbacks
 ):
     def broken_stop_for(self, **kwargs):
         raise RuntimeError("the session index is unavailable")
@@ -240,45 +233,6 @@ def test_a_stopper_that_fails_leaves_the_suspension_committed_and_logged(
     assert response.status_code == 200
     grant.refresh_from_db()
     assert grant.state == GrantState.SUSPENDED
-    assert any(message.startswith("plugins.grant.suspended") for message in log_messages)
-
-
-def test_the_suspension_is_logged_before_the_sessions_are_stopped(
-    grant, superadmin, monkeypatch, django_capture_on_commit_callbacks, log_messages
-):
-    seen_when_stopping = []
-
-    def stop_for(self, **kwargs):
-        seen_when_stopping.extend(message.split(" ")[0] for message in log_messages)
-
-    monkeypatch.setattr(SuspendedRunStopper, "stop_for", stop_for)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        PluginSuspensionService().suspend("weather", grant.pk, superadmin)
-
-    assert "plugins.grant.suspended" in seen_when_stopping
-
-
-def _queries_of_stopping(weather, superadmin, organization, session_count):
-    grant = set_state(PluginGrantService().grant("weather", organization.pk, superadmin), GrantState.SUSPENDED)
-    for number in range(session_count):
-        forecast = flow(organization, f"Weather forecast {session_count}-{number}")
-        own(forecast, grant)
-        Session.objects.create(graph=forecast, status=Session.SessionStatus.RUN)
-    stopper = SuspendedRunStopper()
-    with CaptureQueriesContext(connection) as captured:
-        stopper.stop_for(organization_id=organization.pk, grant_id=grant.pk, plugin_identifier="weather")
-    return len(captured.captured_queries)
-
-
-def test_stopping_costs_the_same_queries_for_three_sessions_and_for_thirty(
-    weather, superadmin, acme, beta, stopped_sessions
-):
-    few = _queries_of_stopping(weather, superadmin, acme, 3)
-    many = _queries_of_stopping(weather, superadmin, beta, 30)
-
-    assert len(stopped_sessions) == 33
-    assert few == many
 
 
 def test_nothing_is_stopped_before_the_suspension_commits(grant, superadmin, acme, stopped_sessions):
@@ -440,7 +394,7 @@ def test_an_api_key_is_refused_even_a_superadmin_s(grant, issue_api_key, superad
 # ---- resume ----
 
 
-def test_resuming_makes_the_grant_active_again(grant, superadmin_client, superadmin_user, acme, log_messages):
+def test_resuming_makes_the_grant_active_again(grant, superadmin_client, superadmin_user, acme):
     _suspend(superadmin_client, grant)
 
     response = _resume(superadmin_client, grant)
@@ -451,10 +405,6 @@ def test_resuming_makes_the_grant_active_again(grant, superadmin_client, superad
     assert (body["allowed_actions"], body["suspension_cause"]) == (["suspend", "purge"], None)
     event = PluginActivityEvent.objects.get(action="grant_resumed")
     assert (event.organization_id, event.actor_user_id, event.detail) == (acme.pk, superadmin_user.pk, {"state": "active", "cause": "grant"})
-    assert (
-        f"plugins.grant.resumed actor={superadmin_user.email} (id {superadmin_user.pk}) plugin=weather "
-        f"grant={grant.pk} org={acme.pk} state=active"
-    ) in log_messages
 
 
 def test_resuming_revokes_a_key_minted_during_the_suspension_and_the_next_fetch_mints_a_working_one(

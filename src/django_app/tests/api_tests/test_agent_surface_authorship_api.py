@@ -31,10 +31,6 @@ def _author_id(basename: str, pk: int) -> int | None:
     return model.objects.values_list("created_by_id", flat=True).get(pk=pk)
 
 
-# Developer's Surface API takes PATCH only; an agent accepts both.
-EDIT_METHODS = [(AGENT_DEFINITION, "put"), (AGENT_DEFINITION, "patch"), (SURFACE, "patch")]
-
-
 def _edit_body(basename: str, name: str, **extra) -> dict:
     """An agent edits its instructions through `instruction_list`; a surface through `instructions`."""
     if basename == AGENT_DEFINITION:
@@ -90,41 +86,36 @@ def test_read_response_exposes_org_and_author(basename, acme_client, member_only
 # ---- update: never sets or replaces the author ----
 
 
+# The Surface API takes PATCH only; an agent accepts PUT and PATCH.
 @pytest.mark.django_db
-@pytest.mark.parametrize(("basename", "method"), EDIT_METHODS)
-def test_update_of_unauthored_row_leaves_it_unauthored(basename, method, acme_client, acme):
-    row = _create_row(basename, acme, f"ownerless-{basename}")
+@pytest.mark.parametrize(
+    ("basename", "method", "author_fixture"),
+    [
+        (AGENT_DEFINITION, "put", None),
+        (AGENT_DEFINITION, "patch", "member_only"),
+        (SURFACE, "patch", None),
+        (SURFACE, "patch", "member_only"),
+    ],
+    ids=["agent-put-unauthored", "agent-patch-authored", "surface-unauthored", "surface-authored"],
+)
+def test_update_never_sets_or_replaces_the_author(
+    request, basename, method, author_fixture, acme_client, admin_acme, acme
+):
+    author = request.getfixturevalue(author_fixture) if author_fixture else None
+    row = _create_row(basename, acme, f"row-{basename}", author=author)
 
     response = getattr(acme_client, method)(
         _detail_url(basename, row.pk),
-        _edit_body(basename, f"edited-{basename}"),
+        _edit_body(basename, f"edited-{basename}", created_by=admin_acme.id),
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["name"] == f"edited-{basename}"
-    assert _author_id(basename, row.pk) is None
-    assert response.data["created_by"] is None
+    assert _author_id(basename, row.pk) == (author.id if author else None)
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize(("basename", "method"), EDIT_METHODS)
-def test_update_of_authored_row_keeps_author_even_when_body_names_one(
-    basename, method, acme_client, admin_acme, member_only, acme
-):
-    row = _create_row(basename, acme, f"authored-{basename}", author=member_only)
-
-    response = getattr(acme_client, method)(
-        _detail_url(basename, row.pk),
-        _edit_body(basename, f"renamed-{basename}", created_by=admin_acme.id),
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert _author_id(basename, row.pk) == member_only.id
-
-
-# ---- cross-org ----
+# ---- cross-org writes (a cross-org read is pinned in test_org_scoping_surfaces) ----
 
 
 @pytest.mark.django_db
@@ -132,11 +123,10 @@ def test_update_of_authored_row_keeps_author_even_when_body_names_one(
 @pytest.mark.parametrize(
     "request_",
     [
-        lambda client, url: client.get(url),
         lambda client, url: client.patch(url, {"instructions": "hijacked"}, format="json"),
         lambda client, url: client.delete(url),
     ],
-    ids=["get", "patch", "delete"],
+    ids=["patch", "delete"],
 )
 def test_other_orgs_row_is_404_and_untouched(basename, request_, acme_client, beta):
     row = _create_row(basename, beta, f"beta-{basename}")
@@ -146,16 +136,3 @@ def test_other_orgs_row_is_404_and_untouched(basename, request_, acme_client, be
     assert response.status_code == status.HTTP_404_NOT_FOUND
     row = MODEL_BY_BASENAME[basename].objects.get(pk=row.pk)
     assert (row.instructions, row.created_by_id) == ("", None)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("basename", [AGENT_DEFINITION, SURFACE])
-def test_list_shows_only_active_org_rows(basename, acme_client, acme, beta):
-    _create_row(basename, acme, f"acme-{basename}")
-    _create_row(basename, beta, f"beta-{basename}")
-
-    response = acme_client.get(_list_url(basename))
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    rows = response.data["results"] if isinstance(response.data, dict) else response.data
-    assert {row["name"] for row in rows} == {f"acme-{basename}"}

@@ -1,20 +1,17 @@
-"""Document download and copy resolve every id inside the caller's organization.
+"""Document download and copy: what they return or write, and the permission each needs.
 
-Both actions take document and collection ids straight from the request. A
-document or collection in another organization must be indistinguishable from a
-missing one: the whole request 404s, no content is returned and no row is written.
+Cross-organization 404s for both actions live in test_document_copy_org_scoping.py.
 """
 
 import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import DocumentContent, DocumentMetadata, SourceCollection
+from tables.models import DocumentMetadata, SourceCollection
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.knowledge_content import stored_document_content
 
 ACME_CONTENT = b"acme document"
-BETA_CONTENT = b"beta confidential document"
 
 
 @pytest.fixture
@@ -45,11 +42,6 @@ def _create_document(org, content, name):
 @pytest.fixture
 def acme_document(acme):
     return _create_document(acme, ACME_CONTENT, "acme")
-
-
-@pytest.fixture
-def beta_document(beta):
-    return _create_document(beta, BETA_CONTENT, "beta")
 
 
 @pytest.fixture
@@ -97,24 +89,6 @@ def test_download_of_a_document_whose_file_is_gone_is_404(
 
 
 @pytest.mark.django_db
-def test_download_another_org_document_is_404(acme_admin_client, beta_document):
-    response = _download(acme_admin_client, beta_document)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert BETA_CONTENT not in response.content
-
-
-@pytest.mark.django_db
-def test_download_mixing_own_and_another_org_document_is_404(
-    acme_admin_client, acme_document, beta_document
-):
-    response = _download(acme_admin_client, acme_document, beta_document)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.get("Content-Type") != "application/zip"
-
-
-@pytest.mark.django_db
 def test_download_denied_without_export_permission(acme_member_client, acme_document):
     response = _download(acme_member_client, acme_document)
 
@@ -133,32 +107,6 @@ def test_copy_own_document_into_own_collection(
     assert response.status_code == status.HTTP_201_CREATED, response.data
     copied = DocumentMetadata.objects.get(source_collection=acme_target_collection)
     assert copied.document_content_id == acme_document.document_content_id
-
-
-@pytest.mark.django_db
-def test_copy_another_org_document_into_own_collection_is_404(
-    acme_admin_client, beta_document, acme_target_collection
-):
-    response = _copy(acme_admin_client, acme_target_collection, beta_document)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert not DocumentMetadata.objects.filter(
-        source_collection=acme_target_collection
-    ).exists()
-
-
-@pytest.mark.django_db
-def test_copy_own_document_into_another_org_collection_is_404(
-    acme_admin_client, acme_document, beta_document
-):
-    beta_collection = beta_document.source_collection
-
-    response = _copy(acme_admin_client, beta_collection, acme_document)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert list(
-        DocumentMetadata.objects.filter(source_collection=beta_collection)
-    ) == [beta_document]
 
 
 @pytest.mark.django_db

@@ -1,270 +1,34 @@
-from tables.graph_versioning.handlers import (
-    SubgraphNodeHandler,
-    WebhookTriggerNodeHandler,
-    TelegramTriggerNodeHandler,
-    _MissingSets,
-    HANDLER_REGISTRY,
+"""Restoring a snapshot whose subflow or webhook trigger is gone keeps the node and
+nulls only that reference, with a warning naming the node and the field."""
+
+import pytest
+
+from tables.import_export.enums import EntityType
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "field", "entity_type"),
+    [
+        ("subgraph_node_dict", "subgraph", EntityType.GRAPH),
+        ("webhook_trigger_node_dict", "webhook_trigger", EntityType.WEBHOOK_TRIGGER),
+        ("telegram_trigger_node_dict", "webhook_trigger", EntityType.WEBHOOK_TRIGGER),
+    ],
+    ids=["subflow", "webhook-trigger", "telegram-trigger"],
 )
-from tables.import_export.enums import NodeType
-
-
-# ---------------------------------------------------------------------------
-# SubgraphNodeHandler
-# ---------------------------------------------------------------------------
-
-
-def test_subgraph_handler_finds_missing_id(subgraph_node_dict, full_missing_sets):
-    # Arrange
-    handler = SubgraphNodeHandler()
-
-    # Act
-    missing_id = handler.find_missing_id(subgraph_node_dict, full_missing_sets)
-
-    # Assert
-    assert missing_id == subgraph_node_dict["subgraph"]
-
-
-def test_subgraph_handler_returns_none_when_dep_available(
-    subgraph_node_dict, empty_missing_sets
+def test_missing_reference_is_nulled_and_the_node_kept(
+    manager, request, node_fixture, field, entity_type
 ):
-    # Arrange
-    handler = SubgraphNodeHandler()
+    node = request.getfixturevalue(node_fixture)
+    missing_id = node[field]
 
-    # Act
-    missing_id = handler.find_missing_id(subgraph_node_dict, empty_missing_sets)
-
-    # Assert
-    assert missing_id is None
-
-
-def test_subgraph_handler_handle_returns_should_skip_false(subgraph_node_dict):
-    # Arrange
-    handler = SubgraphNodeHandler()
-
-    # Act
-    should_skip, _ = handler.handle(
-        subgraph_node_dict, missing_id=subgraph_node_dict["subgraph"]
+    filtered, warnings = manager.filter_snapshot(
+        {"nodes": [node], "edge_list": []}, {entity_type.value: [missing_id]}, {}
     )
 
-    # Assert
-    assert should_skip is False
-
-
-def test_subgraph_handler_nulls_fk_in_node(subgraph_node_dict):
-    # Arrange
-    handler = SubgraphNodeHandler()
-
-    # Act
-    handler.handle(subgraph_node_dict, missing_id=subgraph_node_dict["subgraph"])
-
-    # Assert: mutation happened in-place
-    assert subgraph_node_dict["subgraph"] is None
-
-
-def test_subgraph_handler_warning_fields(subgraph_node_dict):
-    # Arrange
-    handler = SubgraphNodeHandler()
-    missing_id = subgraph_node_dict["subgraph"]
-
-    # Act
-    _, warning = handler.handle(subgraph_node_dict, missing_id=missing_id)
-
-    # Assert
-    assert warning["type"] == "fk_nulled"
-    assert warning["node_id"] == subgraph_node_dict["id"]
-    assert warning["field"] == "subgraph"
-    assert warning["missing_id"] == missing_id
-    assert "Subflow" in warning["reason"]
-
-
-# ---------------------------------------------------------------------------
-# WebhookTriggerNodeHandler
-# ---------------------------------------------------------------------------
-
-
-def test_webhook_trigger_handler_finds_missing_id(
-    webhook_trigger_node_dict, full_missing_sets
-):
-    # Arrange
-    handler = WebhookTriggerNodeHandler()
-
-    # Act
-    missing_id = handler.find_missing_id(webhook_trigger_node_dict, full_missing_sets)
-
-    # Assert
-    assert missing_id == webhook_trigger_node_dict["webhook_trigger"]
-
-
-def test_webhook_trigger_handler_returns_none_when_dep_available(
-    webhook_trigger_node_dict, empty_missing_sets
-):
-    # Arrange
-    handler = WebhookTriggerNodeHandler()
-
-    # Act
-    missing_id = handler.find_missing_id(webhook_trigger_node_dict, empty_missing_sets)
-
-    # Assert
-    assert missing_id is None
-
-
-def test_webhook_trigger_handler_handle_returns_should_skip_false(
-    webhook_trigger_node_dict,
-):
-    # Arrange
-    handler = WebhookTriggerNodeHandler()
-
-    # Act
-    should_skip, _ = handler.handle(
-        webhook_trigger_node_dict,
-        missing_id=webhook_trigger_node_dict["webhook_trigger"],
-    )
-
-    # Assert
-    assert should_skip is False
-
-
-def test_webhook_trigger_handler_nulls_fk_in_node(webhook_trigger_node_dict):
-    # Arrange
-    handler = WebhookTriggerNodeHandler()
-
-    # Act
-    handler.handle(
-        webhook_trigger_node_dict,
-        missing_id=webhook_trigger_node_dict["webhook_trigger"],
-    )
-
-    # Assert
-    assert webhook_trigger_node_dict["webhook_trigger"] is None
-
-
-def test_webhook_trigger_handler_warning_fields(webhook_trigger_node_dict):
-    # Arrange
-    handler = WebhookTriggerNodeHandler()
-    missing_id = webhook_trigger_node_dict["webhook_trigger"]
-
-    # Act
-    _, warning = handler.handle(webhook_trigger_node_dict, missing_id=missing_id)
-
-    # Assert
-    assert warning["type"] == "fk_nulled"
-    assert warning["node_id"] == webhook_trigger_node_dict["id"]
-    assert warning["field"] == "webhook_trigger"
-    assert warning["missing_id"] == missing_id
-    assert "Webhook Trigger" in warning["reason"]
-
-
-# ---------------------------------------------------------------------------
-# TelegramTriggerNodeHandler
-# ---------------------------------------------------------------------------
-
-
-def test_telegram_trigger_handler_finds_missing_id(
-    telegram_trigger_node_dict, full_missing_sets
-):
-    # Arrange
-    handler = TelegramTriggerNodeHandler()
-
-    # Act
-    missing_id = handler.find_missing_id(telegram_trigger_node_dict, full_missing_sets)
-
-    # Assert
-    assert missing_id == telegram_trigger_node_dict["webhook_trigger"]
-
-
-def test_telegram_trigger_handler_returns_none_when_dep_available(
-    telegram_trigger_node_dict, empty_missing_sets
-):
-    # Arrange
-    handler = TelegramTriggerNodeHandler()
-
-    # Act
-    missing_id = handler.find_missing_id(telegram_trigger_node_dict, empty_missing_sets)
-
-    # Assert
-    assert missing_id is None
-
-
-def test_telegram_trigger_handler_handle_returns_should_skip_false(
-    telegram_trigger_node_dict,
-):
-    # Arrange
-    handler = TelegramTriggerNodeHandler()
-
-    # Act
-    should_skip, _ = handler.handle(
-        telegram_trigger_node_dict,
-        missing_id=telegram_trigger_node_dict["webhook_trigger"],
-    )
-
-    # Assert
-    assert should_skip is False
-
-
-def test_telegram_trigger_handler_nulls_fk_in_node(telegram_trigger_node_dict):
-    # Arrange
-    handler = TelegramTriggerNodeHandler()
-
-    # Act
-    handler.handle(
-        telegram_trigger_node_dict,
-        missing_id=telegram_trigger_node_dict["webhook_trigger"],
-    )
-
-    # Assert
-    assert telegram_trigger_node_dict["webhook_trigger"] is None
-
-
-def test_telegram_trigger_handler_warning_fields(telegram_trigger_node_dict):
-    # Arrange
-    handler = TelegramTriggerNodeHandler()
-    missing_id = telegram_trigger_node_dict["webhook_trigger"]
-
-    # Act
-    _, warning = handler.handle(telegram_trigger_node_dict, missing_id=missing_id)
-
-    # Assert
-    assert warning["type"] == "fk_nulled"
-    assert warning["node_id"] == telegram_trigger_node_dict["id"]
-    assert warning["field"] == "webhook_trigger"
-    assert warning["missing_id"] == missing_id
-    assert "Webhook Trigger" in warning["reason"]
-
-
-# ---------------------------------------------------------------------------
-# HANDLER_REGISTRY
-# ---------------------------------------------------------------------------
-
-
-def test_handler_registry_contains_every_handled_node_type():
-    expected_types = {
-        NodeType.SUBGRAPH_NODE,
-        NodeType.WEBHOOK_TRIGGER_NODE,
-        NodeType.TELEGRAM_TRIGGER_NODE,
-        NodeType.AGENT_NODE,
-        NodeType.TASK_NODE,
-    }
-
-    assert set(HANDLER_REGISTRY.keys()) == expected_types
-
-
-def test_handler_registry_has_no_crew_node_entry():
-    # CrewNode execution is gone; the enum member survives only so old export
-    # files still parse, and it must not resolve to a handler.
-    assert NodeType.CREW_NODE not in HANDLER_REGISTRY
-
-
-def test_handler_registry_subgraph_node_maps_to_subgraph_handler():
-    assert isinstance(HANDLER_REGISTRY[NodeType.SUBGRAPH_NODE], SubgraphNodeHandler)
-
-
-def test_handler_registry_webhook_trigger_node_maps_to_webhook_handler():
-    assert isinstance(
-        HANDLER_REGISTRY[NodeType.WEBHOOK_TRIGGER_NODE], WebhookTriggerNodeHandler
-    )
-
-
-def test_handler_registry_telegram_trigger_node_maps_to_telegram_handler():
-    assert isinstance(
-        HANDLER_REGISTRY[NodeType.TELEGRAM_TRIGGER_NODE], TelegramTriggerNodeHandler
-    )
+    [kept] = filtered["nodes"]
+    assert kept["id"] == node["id"]
+    assert kept[field] is None
+    assert [
+        (warning["type"], warning["node_id"], warning["field"], warning["missing_id"])
+        for warning in warnings
+    ] == [("fk_nulled", node["id"], field, missing_id)]

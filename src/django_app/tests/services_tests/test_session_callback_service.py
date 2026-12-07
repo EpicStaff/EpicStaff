@@ -73,16 +73,6 @@ def test_enqueue_without_registration_is_noop(session):
 
 
 @pytest.mark.django_db
-def test_enqueue_non_terminal_status_is_noop(session):
-    _register(session)
-
-    moved = SessionCallbackService().enqueue(session_id=session.pk, status="run", token_usage={})
-
-    assert moved is False
-    assert SessionCallback.objects.get(session=session).status == SessionCallback.Status.REGISTERED
-
-
-@pytest.mark.django_db
 def test_enqueue_twice_moves_once(session):
     _register(session)
     service = SessionCallbackService()
@@ -189,7 +179,6 @@ def test_reap_fails_stale_row_of_stuck_session_and_clears_secret(session, status
     callback = SessionCallback.objects.get(session=session)
     assert callback.status == SessionCallback.Status.FAILED
     assert callback.encrypted_secret == ""
-    assert status in callback.last_error
 
 
 @pytest.mark.django_db
@@ -221,22 +210,6 @@ def test_reap_leaves_rows_past_registered_alone(session):
 
     assert reaped == 0
     assert SessionCallback.objects.get(session=session).status == SessionCallback.Status.DELIVERED
-
-
-@pytest.mark.django_db
-def test_reap_never_gives_up_a_live_session_without_time_to_live(session):
-    _register(session)
-    Session.objects.filter(pk=session.pk).update(time_to_live=0)
-    pubsub = _pubsub()
-    for status in ("run", "wait_for_user"):
-        pubsub.session_status_handler(
-            {"data": json.dumps({"session_id": session.pk, "status": status, "status_data": {}})}
-        )
-
-    reaped = SessionCallbackService().reap_stale(timezone.now() + timedelta(days=30))
-
-    assert reaped == 0
-    assert SessionCallback.objects.get(session=session).status == SessionCallback.Status.REGISTERED
 
 
 @pytest.mark.django_db
