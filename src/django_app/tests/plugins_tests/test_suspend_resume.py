@@ -427,7 +427,10 @@ def test_resuming_revokes_a_key_minted_during_the_suspension_and_the_next_fetch_
     assert service_account_client(old_key, acme).get(ME_URL).status_code == 401
 
 
-def test_after_resuming_the_plugin_s_flows_run_again(grant, superadmin_client, client_as, admin_acme, acme, redis_client_mock):
+def test_after_resuming_the_plugin_s_flows_run_again(
+    grant, superadmin_client, client_as, admin_acme, acme, org_storage, redis_client_mock
+):
+    org_storage(acme)
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     olga = _org_client(client_as, admin_acme, acme)

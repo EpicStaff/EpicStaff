@@ -85,7 +85,10 @@ def test_the_same_flow_is_admitted_while_the_grant_is_active(
     assert walked == [_flow_subject(reached.flow)]
 
 
-def test_a_flow_using_nothing_the_plugin_owns_runs_while_it_is_suspended(grant, acme, olga, redis_client_mock):
+def test_a_flow_using_nothing_the_plugin_owns_runs_while_it_is_suspended(
+    grant, acme, olga, org_storage, redis_client_mock
+):
+    org_storage(acme)
     own(flow(acme, "Weather forecast"), grant)
     plain = flow(acme, "Plain")
 

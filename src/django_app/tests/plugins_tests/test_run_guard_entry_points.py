@@ -178,7 +178,10 @@ def test_a_node_of_an_organization_flow_runs_when_its_own_code_uses_nothing_the_
 # ---- triggers ----
 
 
-def test_a_schedule_of_the_plugin_s_flow_starts_nothing(grant, acme, redis_client_mock):
+def test_a_schedule_of_the_plugin_s_flow_starts_nothing(
+    grant, acme, org_storage, redis_client_mock
+):
+    org_storage(acme)
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     schedule = ScheduleTriggerNode.objects.create(graph=forecast, node_name="every 2 minutes", is_active=True)
