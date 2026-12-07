@@ -61,7 +61,10 @@ def test_another_organization_s_row_is_not_found(weather_client, beta):
     assert weather_client.get(f"/api/graphs/{graph.pk}/").status_code == 404
 
 
-def test_running_a_flow_needs_flows_use(weather_client, weather_client_without_use, acme, redis_client_mock):
+def test_running_a_flow_needs_flows_use(
+    weather_client, weather_client_without_use, acme, org_storage, redis_client_mock
+):
+    org_storage(acme)
     graph = runnable_graph("forecast", acme)
     body = {"graph_id": graph.pk, "variables": {}}
 

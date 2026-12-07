@@ -61,6 +61,12 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.RealtimeChannel": "realtime_channels",
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
+    "tables.FlowFilterPreset": "flow_filter_presets",
+    "tables.ToolFilterPreset": "tool_filter_presets",
+    # A binding is the organization's only record of a sandbox venv or custom library,
+    # the row its lists show.
+    "proxies.SandboxVenvBinding": "venvs",
+    "proxies.SandboxCustomLibraryBinding": "custom_libraries",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
@@ -118,6 +124,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionWarningMessage",
         "tables.SessionTrigger",
         "tables.SessionPrincipal",
+        "tables.SessionCallback",
+        # A run's storage credentials; also reached through a Python code result or a
+        # realtime chat, both run detail as well.
+        "storage_credentials.TemporaryStorageAccount",
         "tables.AgentSessionMessage",
         "tables.TaskSessionMessage",
         "tables.UserSessionMessage",
