@@ -13,6 +13,7 @@ from domain.errors import (
     ContractFailedError,
     FlowNotFoundError,
     NotFoundError,
+    NullFieldsError,
     UnknownFlowError,
     UpstreamUnavailableError,
 )
@@ -23,7 +24,7 @@ from domain.public_name import (
     public_name_key,
     same_public_name,
 )
-from litestar.exceptions import ClientException, ValidationException
+from litestar.exceptions import ClientException
 from loguru import logger
 from src.shared.models import UserAction
 
@@ -290,6 +291,7 @@ class BindingOrchestrator:
         no value differs.
 
         Raises:
+            NullFieldsError: A field is set to null; nothing is stored.
             BudgetAboveCapError: A budget is above the configured cap.
             DurationAboveCapError: An inactivity duration is above the configured cap.
             UnknownFlowError: `graph_id` changes to a graph not in this org; nothing is stored.
@@ -300,10 +302,7 @@ class BindingOrchestrator:
         org_id = caller.org_id
         nulled = sorted(name for name, value in changes.items() if value is None)
         if nulled:
-            raise ValidationException(
-                f"These fields cannot be null: {', '.join(nulled)}.",
-                extra=[{"message": "This field cannot be null.", "key": name} for name in nulled],
-            )
+            raise NullFieldsError(nulled)
         self._limits.check(changes)
         current = await self.get(binding_id, org_id)
         checked_graph_id = changes.get("graph_id", current.graph_id)

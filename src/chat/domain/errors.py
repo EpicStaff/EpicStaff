@@ -25,6 +25,7 @@ __all__ = [
     "NotAssignedError",
     "NotFoundError",
     "NotMemberError",
+    "NullFieldsError",
     "OriginNotAllowedError",
     "RateLimitedError",
     "RunInProgressError",
@@ -226,6 +227,17 @@ class BudgetAboveCapError(ChatError):
 
     def __init__(self, field: str, cap: int):
         super().__init__(f"`{field}` cannot exceed {cap} on this deployment.", field=field, max=cap)
+
+
+class NullFieldsError(ChatError):
+    """Fields a binding update set to null, which none of them may be."""
+
+    # `validation_error`, like the other refused fields, because the desk dialog branches on it.
+    code, status_code, default_message = "validation_error", 400, "This field cannot be null."
+
+    def __init__(self, fields: list[str]):
+        super().__init__()
+        self.fields = fields
 
 
 class DurationAboveCapError(ChatError):

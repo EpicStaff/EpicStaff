@@ -10,14 +10,19 @@ database text out of the log. Every answer has the one shared error shape.
 from collections.abc import Callable
 
 from common.logging import traceback_without_database_text
-from domain.errors import ChatError
+from domain.errors import ChatError, NullFieldsError
 from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
 from foundation.utils.litestar import error_handler
 from litestar import Request, Response, status_codes
 from litestar.exceptions import HTTPException
 from loguru import logger
 
-__all__ = ["get_error_handlers", "handle_chat_error", "handle_recursion_error"]
+__all__ = [
+    "get_error_handlers",
+    "handle_chat_error",
+    "handle_null_fields_error",
+    "handle_recursion_error",
+]
 
 
 @error_handler.registry(ChatError)
@@ -39,6 +44,18 @@ def handle_chat_error(request: Request, error: ChatError) -> Response:
         status_code=error.status_code,
         errors=[
             ErrorDetailSchema(code=error.code, detail=message, attr=attr, context=context or None)
+        ],
+    )
+
+
+@error_handler.registry(NullFieldsError)
+def handle_null_fields_error(request: Request, error: NullFieldsError) -> Response:
+    """Answer one item per field the update set to null, each under its field."""
+    return error_handler.create_response(
+        status_code=error.status_code,
+        errors=[
+            ErrorDetailSchema(code=error.code, detail=error.message, attr=field)
+            for field in error.fields
         ],
     )
 
