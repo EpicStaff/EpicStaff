@@ -127,13 +127,33 @@ describe('recycle bin mappers', () => {
     });
 
     it('maps a restore response', () => {
-        const outcome = toRestoreOutcome('flow', {
+        const response = {
             id: 1,
             name: 'Report #2',
             renamed_from: 'Report',
             links_restored: false,
+            created_flow: null,
+        };
+        expect(toRestoreOutcome('flow', response)).toEqual({
+            source: 'flow',
+            name: 'Report #2',
+            renamedFrom: 'Report',
+            linksRestored: false,
+            createdFlow: null,
         });
-        expect(outcome).toEqual({ source: 'flow', name: 'Report #2', renamedFrom: 'Report', linksRestored: false });
+    });
+
+    it('keeps the flow a version restore created, for the toast to link to', () => {
+        const response = {
+            id: 8,
+            name: 'v3 before refactor',
+            renamed_from: null,
+            links_restored: true,
+            created_flow: { id: 42, name: 'Lead Router from v3 before refactor' },
+        };
+        expect(toRestoreOutcome('flow_version', response)).toMatchObject({
+            createdFlow: { id: 42, name: 'Lead Router from v3 before refactor' },
+        });
     });
 
     it('maps the details of every source', () => {

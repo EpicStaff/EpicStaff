@@ -83,7 +83,13 @@ export function toRestoreOutcome(
     source: RecycleBinSourceKey,
     response: RestoreRecycleBinItemResponse
 ): RecycleBinRestoreOutcome {
-    return { source, name: response.name, renamedFrom: response.renamed_from, linksRestored: response.links_restored };
+    return {
+        source,
+        name: response.name,
+        renamedFrom: response.renamed_from,
+        linksRestored: response.links_restored,
+        createdFlow: response.created_flow ?? null,
+    };
 }
 
 /**

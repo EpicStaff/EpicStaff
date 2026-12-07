@@ -1,8 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal, WritableSignal } from '@angular/core';
+import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { provideRouter, Router } from '@angular/router';
 import {
     ConfirmationDialogData,
     ConfirmationDialogService,
@@ -23,6 +24,7 @@ import { RecycleBinTabComponent } from './recycle-bin-tab.component';
 
 const API_URL = 'http://api/';
 const FLOWS_BIN = `${API_URL}graphs/recycle-bin/`;
+const VERSIONS_BIN = `${API_URL}flow-versions-bin/recycle-bin/`;
 
 /** The first page of a bin, newest first, plus any other query parameters in the order they are sent. */
 function listUrl(bin: string, query = ''): string {
@@ -43,7 +45,12 @@ const DELETE_SELECTED = '.bin-toolbar__delete-selected button';
 function entry(
     id: number,
     name: string,
-    overrides: { deleted_at?: string; days_left?: number; details?: GetRecycleBinDetailResponse[] } = {}
+    overrides: {
+        deleted_at?: string;
+        days_left?: number;
+        details?: GetRecycleBinDetailResponse[];
+        owner_in_bin?: boolean;
+    } = {}
 ) {
     return {
         id,
@@ -54,8 +61,17 @@ function entry(
         contents: [] as { name: string; kind: string }[],
         hidden_contents: [] as { kind: string; count: number }[],
         contents_total: 0,
+        owner_in_bin: false,
         ...overrides,
     };
+}
+
+/** A flow version's entry: the bin names its flow in the `Flow` detail line. */
+function versionEntry(id: number, name: string, flow: string, ownerInBin = false) {
+    return entry(id, name, {
+        details: [{ label: 'Flow', value: flow, format: 'text' }],
+        owner_in_bin: ownerInBin,
+    });
 }
 
 function storageEntry(id: number, path: string) {
@@ -72,6 +88,10 @@ class ResizeObserverStub {
     unobserve(): void {}
     disconnect(): void {}
 }
+
+/** Where the link of a "flow created" toast lands. */
+@Component({ template: '' })
+class FlowPageStub {}
 
 /** A restore toast shows its whole text and stays longer than the default. */
 const RESTORE_TOAST_ARGS = [10_000, undefined, { fullText: true }];
@@ -93,6 +113,7 @@ describe('RecycleBinTabComponent', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
+                provideRouter([{ path: 'flows/:id', component: FlowPageStub }]),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 {
                     provide: PermissionsService,
@@ -120,9 +141,14 @@ describe('RecycleBinTabComponent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 
     afterEach(() => {
-        httpTesting.verify();
         vi.useRealTimers();
         vi.unstubAllGlobals();
+        try {
+            httpTesting.verify();
+        } finally {
+            // A request a failing test left open must not stop the next test from configuring TestBed.
+            TestBed.resetTestingModule();
+        }
     });
 
     function grant(resource: ResourceCode, ...actions: ActionCode[]): void {
@@ -954,30 +980,222 @@ describe('RecycleBinTabComponent', () => {
         httpTesting.expectOne(listUrl(`${API_URL}key-value-tables/recycle-bin/`)).flush(page([]));
     });
 
-    it('loads the Flow versions tab from the version bin and restores through it with the Flows permission', () => {
-        grant(ResourceCode.Flows, ActionCode.Create);
-        // Set as a plain string: the tab is reached by its route key.
-        const flowVersionsTab: string = 'flow-versions';
-        fixture = TestBed.createComponent(RecycleBinTabComponent);
-        fixture.componentRef.setInput('recycleBinTab', flowVersionsTab);
-        fixture.detectChanges();
-        const element = fixture.nativeElement as HTMLElement;
-        httpTesting
-            .expectOne(listUrl(`${API_URL}flow-versions-bin/recycle-bin/`))
-            .flush(page([entry(8, 'v3 before refactor')]));
-        fixture.detectChanges();
+    describe('Flow versions tab', () => {
+        const VERSIONS_LIST = listUrl(VERSIONS_BIN);
 
-        click(element, ROW_RESTORE);
-        const restore = httpTesting.expectOne({
-            method: 'POST',
-            url: `${API_URL}flow-versions-bin/recycle-bin/restore/`,
+        function openVersionsWith(entries: ReturnType<typeof entry>[]): HTMLElement {
+            grant(ResourceCode.Flows, ActionCode.Create);
+            fixture = TestBed.createComponent(RecycleBinTabComponent);
+            fixture.componentRef.setInput('recycleBinTab', 'flow-versions');
+            fixture.detectChanges();
+            httpTesting.expectOne(VERSIONS_LIST).flush(page(entries));
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        function selectAll(element: HTMLElement): void {
+            element.querySelector<HTMLInputElement>('.table-header app-checkbox input')!.click();
+            fixture.detectChanges();
+        }
+
+        it('restores a version of a live flow straight away, through the version bin, with the usual toast', () => {
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router')]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).not.toHaveBeenCalled();
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [8] });
+            restore.flush({
+                restored: [
+                    { id: 8, name: 'v3 before refactor', renamed_from: null, links_restored: true, created_flow: null },
+                ],
+                failed: [],
+            });
+            expect(toast.success).toHaveBeenCalledWith(
+                `"v3 before refactor" restored. Everything that used it is connected again.`,
+                ...RESTORE_TOAST_ARGS
+            );
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
         });
-        expect(restore.request.body).toEqual({ ids: [8] });
-        restore.flush({
-            restored: [{ id: 8, name: 'v3 before refactor', renamed_from: null, links_restored: true }],
-            failed: [],
+
+        it('warns before a version whose flow is in the recycle bin becomes a new flow, and a cancel restores nothing', () => {
+            confirm.mockReturnValue(of<ConfirmationResult>(false));
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router', true)]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            expect(lastConfirm()).toMatchObject({
+                title: 'Its flow is in the recycle bin',
+                message:
+                    '<strong>v3 before refactor</strong> belongs to the flow <strong>Lead Router</strong>, ' +
+                    'which is in the recycle bin. ' +
+                    'Restoring it creates a new flow from this version. The old flow stays in the recycle bin.',
+                confirmText: 'Create flow',
+            });
+            httpTesting.expectNone({ method: 'POST' });
         });
-        httpTesting.expectOne(listUrl(`${API_URL}flow-versions-bin/recycle-bin/`)).flush(page([]));
+
+        it('escapes the version and flow names it shows in bold', () => {
+            confirm.mockReturnValue(of<ConfirmationResult>(false));
+            const element = openVersionsWith([versionEntry(8, '<b>v3</b>', '<img src=x>', true)]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            expect(lastConfirm().message).toContain(
+                '<strong>&lt;b&gt;v3&lt;/b&gt;</strong> belongs to the flow <strong>&lt;img src=x&gt;</strong>,'
+            );
+            httpTesting.expectNone({ method: 'POST' });
+        });
+
+        it('restores it as a new flow once confirmed, and the toast links to that flow', async () => {
+            const element = openVersionsWith([versionEntry(8, 'v3 before refactor', 'Lead Router', true)]);
+
+            click(element, ROW_RESTORE);
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [8] });
+            restore.flush({
+                restored: [
+                    {
+                        id: 8,
+                        name: 'v3 before refactor',
+                        renamed_from: null,
+                        links_restored: true,
+                        created_flow: { id: 42, name: 'Lead Router from v3 before refactor' },
+                    },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+
+            expect(toast.success).toHaveBeenCalledOnce();
+            const [message, , , options] = toast.success.mock.calls[0];
+            expect(message).toBe(
+                `Flow 'Lead Router from v3 before refactor' created from version 'v3 before refactor'`
+            );
+            expect(options?.action).toBeDefined();
+            options.action.run();
+            await fixture.whenStable();
+            expect(TestBed.inject(Router).url).toBe('/flows/42');
+        });
+
+        it('asks once for a whole selection, counting one new flow per binned flow', () => {
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Digest', true),
+                versionEntry(3, 'v3', 'Sync'),
+                versionEntry(4, 'v4', 'Sync'),
+                versionEntry(5, 'v5', 'Report'),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            expect(lastConfirm()).toMatchObject({
+                title: 'Some flows are in the recycle bin',
+                message: '2 of 5 versions belong to flows in the recycle bin. 2 new flows will be created.',
+                confirmText: 'Create flows',
+            });
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [1, 2, 3, 4, 5] });
+            restore.flush({ restored: [], failed: [] });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+        });
+
+        it('counts selected versions of the same binned flow as one new flow, and a cancel restores nothing', () => {
+            confirm.mockReturnValue(of<ConfirmationResult>(false));
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Lead Router', true),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            expect(lastConfirm().message).toContain('1 new flow will be created.');
+            httpTesting.expectNone({ method: 'POST' });
+        });
+
+        it('counts the new flows in the toast of a bulk restore, with no link when there are several', () => {
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Digest', true),
+                versionEntry(3, 'v3', 'Sync'),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+            httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` }).flush({
+                restored: [
+                    {
+                        id: 1,
+                        name: 'v1',
+                        renamed_from: null,
+                        links_restored: true,
+                        created_flow: { id: 42, name: 'Lead Router from v1' },
+                    },
+                    {
+                        id: 2,
+                        name: 'v2',
+                        renamed_from: null,
+                        links_restored: true,
+                        created_flow: { id: 43, name: 'Digest from v2' },
+                    },
+                    { id: 3, name: 'v3', renamed_from: null, links_restored: true, created_flow: null },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+
+            expect(toast.success).toHaveBeenCalledWith(
+                '3 restored. 2 new flows created. Everything that used them is connected again.',
+                ...RESTORE_TOAST_ARGS
+            );
+        });
+
+        it('links the bulk toast to the one new flow two versions of the same binned flow created', async () => {
+            const element = openVersionsWith([
+                versionEntry(1, 'v1', 'Lead Router', true),
+                versionEntry(2, 'v2', 'Lead Router', true),
+            ]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+            const createdFlow = { id: 42, name: 'Lead Router from v2' };
+            httpTesting.expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` }).flush({
+                restored: [
+                    { id: 1, name: 'v1', renamed_from: null, links_restored: true, created_flow: createdFlow },
+                    { id: 2, name: 'v2', renamed_from: null, links_restored: true, created_flow: createdFlow },
+                ],
+                failed: [],
+            });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+
+            expect(toast.success).toHaveBeenCalledOnce();
+            const [message, , , options] = toast.success.mock.calls[0];
+            expect(message).toBe('2 restored. 1 new flow created. Everything that used them is connected again.');
+            expect(options?.action).toBeDefined();
+            options.action.run();
+            await fixture.whenStable();
+            expect(TestBed.inject(Router).url).toBe('/flows/42');
+        });
+
+        it('restores a selection without asking when none of their flows is in the recycle bin', () => {
+            const element = openVersionsWith([versionEntry(1, 'v1', 'Lead Router'), versionEntry(2, 'v2', 'Digest')]);
+            selectAll(element);
+
+            click(element, RESTORE_SELECTED);
+
+            expect(confirm).not.toHaveBeenCalled();
+            httpTesting
+                .expectOne({ method: 'POST', url: `${VERSIONS_BIN}restore/` })
+                .flush({ restored: [], failed: [] });
+            httpTesting.expectOne(VERSIONS_LIST).flush(page([]));
+        });
     });
 
     it('expands an agent row to the surfaces its restore brings back', () => {

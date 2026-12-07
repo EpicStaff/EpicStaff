@@ -3,6 +3,7 @@ import { ConfirmationDialogData } from '@shared/components';
 import { escapeHtml } from '@shared/utils';
 
 import {
+    RecycleBinCreatedFlow,
     RecycleBinFailure,
     RecycleBinItem,
     RecycleBinPurgeResult,
@@ -20,6 +21,10 @@ export type RecycleBinAction = 'restore' | 'delete';
  * were removed for good.
  */
 export function restoreSuccessMessage(outcome: RecycleBinRestoreOutcome): string {
+    // A flow version whose flow is in the bin came back in a new flow.
+    if (outcome.createdFlow !== null) {
+        return `Flow '${outcome.createdFlow.name}' created from version '${outcome.name}'`;
+    }
     if (outcome.renamedFrom === null) return `"${outcome.name}" restored. ${linksNote([outcome], 'it')}`;
     // Tools stay linked to a renamed secret, but their code still asks for it by the old name, so the
     // instruction comes first.
@@ -87,6 +92,63 @@ export function purgeConfirmationMessage(item: RecycleBinItem): string {
     const isFolder = item.source === 'storage' && item.name.endsWith('/');
     const folderNote = isFolder ? ' Everything that was deleted with it goes too.' : '';
     return `<strong>${escapeHtml(item.name)}</strong> will be deleted for good.${folderNote} You can't undo this.`;
+}
+
+// Restoring a flow version whose flow is in the bin
+
+/** The detail line that names a version's flow. */
+const FLOW_DETAIL_LABEL = 'Flow';
+
+/**
+ * Restoring a flow version whose flow is in the bin creates a new flow from it, so the restore asks first; one
+ * dialog for a row and for a selection. `null` when none of `items` will make a flow: they restore right away.
+ * Only versions: a surface whose agent is in the bin comes back on its own, as before.
+ */
+export function newFlowRestoreDialog(items: readonly RecycleBinItem[]): ConfirmationDialogData | null {
+    const moved = items.filter((item) => item.source === 'flow_version' && item.ownerInBin);
+    if (moved.length === 0) return null;
+    if (items.length === 1) {
+        const flow = flowName(moved[0]);
+        const flowPart = flow === null ? 'a flow' : `the flow <strong>${escapeHtml(flow)}</strong>`;
+        return newFlowDialog(
+            'Its flow is in the recycle bin',
+            `<strong>${escapeHtml(moved[0].name)}</strong> belongs to ${flowPart}, which is in the recycle bin. ` +
+                'Restoring it creates a new flow from this version. The old flow stays in the recycle bin.',
+            'Create flow'
+        );
+    }
+    // Versions of one binned flow come back in one new flow. The entry has no flow id, so the flow is told by
+    // its name; a version without the line counts on its own.
+    const newFlows = new Set(moved.map((item) => flowName(item) ?? item.key)).size;
+    const belong = moved.length === 1 ? 'belongs to a flow' : 'belong to flows';
+    return newFlowDialog(
+        'Some flows are in the recycle bin',
+        `${moved.length} of ${items.length} versions ${belong} in the recycle bin. ` +
+            `${flowCount(newFlows)} will be created.`,
+        newFlows === 1 ? 'Create flow' : 'Create flows'
+    );
+}
+
+function newFlowDialog(title: string, message: string, confirmText: string): ConfirmationDialogData {
+    return { title, message, type: 'warning', confirmText, cancelText: 'Cancel' };
+}
+
+function flowName(item: RecycleBinItem): string | null {
+    const detail = item.details.find((line) => line.label === FLOW_DETAIL_LABEL);
+    return detail?.format === 'text' ? detail.value : null;
+}
+
+function flowCount(count: number): string {
+    return `${count} new ${count === 1 ? 'flow' : 'flows'}`;
+}
+
+/** The distinct flows a restore created (versions of one binned flow share theirs). */
+export function createdFlows(result: RecycleBinRestoreResult): RecycleBinCreatedFlow[] {
+    const byId = new Map<number, RecycleBinCreatedFlow>();
+    for (const outcome of result.restored) {
+        if (outcome.createdFlow !== null) byId.set(outcome.createdFlow.id, outcome.createdFlow);
+    }
+    return [...byId.values()];
 }
 
 // Bulk actions
@@ -161,7 +223,9 @@ export function restoreResultMessage(result: RecycleBinRestoreResult): string | 
         return `${restored.length} restored. Update tools that read ${oldNames}: ${renameList}. ${links}`;
     }
     const renameNote = renamed.length === 0 ? '' : `, ${renamed.length} renamed: ${renameList}`;
-    return `${restored.length} restored${renameNote}. ${links}`;
+    const newFlows = createdFlows(result).length;
+    const newFlowsNote = newFlows === 0 ? '' : ` ${flowCount(newFlows)} created.`;
+    return `${restored.length} restored${renameNote}.${newFlowsNote} ${links}`;
 }
 
 /** Success toast of a permanent delete; `itemName` for a single row. `null` when nothing was deleted. */

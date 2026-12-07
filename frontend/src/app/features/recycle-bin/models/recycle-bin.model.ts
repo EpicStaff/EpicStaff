@@ -165,6 +165,8 @@ export interface RestoreRecycleBinItemResponse {
     renamed_from: string | null;
     /** Whether everything that used the item is connected again (it kept its links in the bin). */
     links_restored: boolean;
+    /** The flow a flow version came back in because its own flow is in the bin; null otherwise. */
+    created_flow: RecycleBinCreatedFlow | null;
 }
 
 // View models (camelCase)
@@ -216,6 +218,14 @@ export interface RecycleBinRestoreOutcome {
     renamedFrom: string | null;
     /** Everything that used it is connected again; otherwise it came back without its links. */
     linksRestored: boolean;
+    /** The new flow a flow version came back in, its own flow being in the bin; null otherwise. */
+    createdFlow: RecycleBinCreatedFlow | null;
+}
+
+/** A flow a restore made (same shape in the API and the view model). */
+export interface RecycleBinCreatedFlow {
+    id: number;
+    name: string;
 }
 
 export type RecycleBinLoadStatus = 'loading' | 'loaded' | 'error';

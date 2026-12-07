@@ -7,6 +7,7 @@ import {
     emptyRecycleBinConfirmationDialog,
     failedItemsMessage,
     leftInBinMessage,
+    newFlowRestoreDialog,
     purgeConfirmationDialog,
     purgeConfirmationMessage,
     purgeResultMessage,
@@ -38,22 +39,57 @@ function binItem(source: RecycleBinItem['source'], name: string): RecycleBinItem
     };
 }
 
+/** A flow version in the bin; `flowInBin` when its flow is in the bin too. */
+function versionItem(id: number, flow: string, flowInBin: boolean): RecycleBinItem {
+    return {
+        ...binItem('flow_version', `v${id}`),
+        key: `flow_version-${id}`,
+        id,
+        details: [{ label: 'Flow', format: 'text', value: flow }],
+        ownerInBin: flowInBin,
+    };
+}
+
 describe('recycle bin messages', () => {
     it('says an item was restored, without its links', () => {
-        expect(restoreSuccessMessage({ source: 'flow', name: 'Report', renamedFrom: null, linksRestored: false })).toBe(
-            `"Report" restored. Links from other items, if any, aren't restored.`
-        );
+        expect(
+            restoreSuccessMessage({
+                source: 'flow',
+                name: 'Report',
+                renamedFrom: null,
+                linksRestored: false,
+                createdFlow: null,
+            })
+        ).toBe(`"Report" restored. Links from other items, if any, aren't restored.`);
     });
 
     it('says the items come back connected when the backend restored their links', () => {
         expect(
-            restoreSuccessMessage({ source: 'secret', name: 'API_KEY', renamedFrom: null, linksRestored: true })
+            restoreSuccessMessage({
+                source: 'secret',
+                name: 'API_KEY',
+                renamedFrom: null,
+                linksRestored: true,
+                createdFlow: null,
+            })
         ).toBe(`"API_KEY" restored. Everything that used it is connected again.`);
         expect(
             restoreResultMessage({
                 restored: [
-                    { source: 'webhook_trigger', name: 'orders', renamedFrom: null, linksRestored: true },
-                    { source: 'webhook_trigger', name: 'calls', renamedFrom: null, linksRestored: true },
+                    {
+                        source: 'webhook_trigger',
+                        name: 'orders',
+                        renamedFrom: null,
+                        linksRestored: true,
+                        createdFlow: null,
+                    },
+                    {
+                        source: 'webhook_trigger',
+                        name: 'calls',
+                        renamedFrom: null,
+                        linksRestored: true,
+                        createdFlow: null,
+                    },
                 ],
                 failed: [],
             })
@@ -64,8 +100,8 @@ describe('recycle bin messages', () => {
         expect(
             restoreResultMessage({
                 restored: [
-                    { source: 'secret', name: 'API_KEY', renamedFrom: null, linksRestored: true },
-                    { source: 'flow', name: 'Report', renamedFrom: null, linksRestored: false },
+                    { source: 'secret', name: 'API_KEY', renamedFrom: null, linksRestored: true, createdFlow: null },
+                    { source: 'flow', name: 'Report', renamedFrom: null, linksRestored: false, createdFlow: null },
                 ],
                 failed: [],
             })
@@ -74,7 +110,13 @@ describe('recycle bin messages', () => {
 
     it('names the new name when the restore had to rename', () => {
         expect(
-            restoreSuccessMessage({ source: 'flow', name: 'Report #2', renamedFrom: 'Report', linksRestored: false })
+            restoreSuccessMessage({
+                source: 'flow',
+                name: 'Report #2',
+                renamedFrom: 'Report',
+                linksRestored: false,
+                createdFlow: null,
+            })
         ).toBe(
             `"Report" restored as "Report #2", because that name was taken. Links from other items, if any, aren't restored.`
         );
@@ -87,13 +129,20 @@ describe('recycle bin messages', () => {
                 name: 'OPENAI_KEY #2',
                 renamedFrom: 'OPENAI_KEY',
                 linksRestored: true,
+                createdFlow: null,
             })
         ).toBe(`Update tools that read the old name. It's now "OPENAI_KEY #2".`);
         expect(
             restoreResultMessage({
                 restored: [
-                    { source: 'secret', name: 'OPENAI_KEY #2', renamedFrom: 'OPENAI_KEY', linksRestored: true },
-                    { source: 'secret', name: 'API_KEY', renamedFrom: null, linksRestored: true },
+                    {
+                        source: 'secret',
+                        name: 'OPENAI_KEY #2',
+                        renamedFrom: 'OPENAI_KEY',
+                        linksRestored: true,
+                        createdFlow: null,
+                    },
+                    { source: 'secret', name: 'API_KEY', renamedFrom: null, linksRestored: true, createdFlow: null },
                 ],
                 failed: [],
             })
@@ -143,6 +192,87 @@ describe('recycle bin messages', () => {
         expect(dialog.message).toContain('<strong>docs/reports/a.txt</strong>');
     });
 
+    describe('restoring a version whose flow is in the recycle bin', () => {
+        it('asks nothing for a surface whose agent is in the bin: only versions become new flows', () => {
+            expect(newFlowRestoreDialog([{ ...binItem('surface', 'Chat'), ownerInBin: true }])).toBeNull();
+        });
+
+        it('says when one version of several belongs to a binned flow', () => {
+            const dialog = newFlowRestoreDialog([
+                versionItem(1, 'Lead Router', true),
+                versionItem(2, 'Sync', false),
+                versionItem(3, 'Sync', false),
+                versionItem(4, 'Report', false),
+                versionItem(5, 'Report', false),
+            ]);
+            expect(dialog?.message).toBe(
+                '1 of 5 versions belongs to a flow in the recycle bin. 1 new flow will be created.'
+            );
+        });
+
+        it('offers to create one flow when the selected versions share one binned flow', () => {
+            const dialog = newFlowRestoreDialog([
+                versionItem(1, 'Lead Router', true),
+                versionItem(2, 'Lead Router', true),
+            ]);
+            expect(dialog?.title).toBe('Some flows are in the recycle bin');
+            expect(dialog?.confirmText).toBe('Create flow');
+        });
+
+        it('names the new flow instead of a rename or the links in a single-item toast', () => {
+            expect(
+                restoreSuccessMessage({
+                    source: 'flow_version',
+                    name: 'v3 #2',
+                    renamedFrom: 'v3',
+                    linksRestored: false,
+                    createdFlow: { id: 42, name: 'Lead Router from v3' },
+                })
+            ).toBe(`Flow 'Lead Router from v3' created from version 'v3 #2'`);
+        });
+
+        it('sums up a bulk restore with both renames and new flows', () => {
+            const leadRouter = { id: 42, name: 'Lead Router from v2' };
+            expect(
+                restoreResultMessage({
+                    restored: [
+                        {
+                            source: 'flow_version',
+                            name: 'v1 #2',
+                            renamedFrom: 'v1',
+                            linksRestored: true,
+                            createdFlow: leadRouter,
+                        },
+                        {
+                            source: 'flow_version',
+                            name: 'v2',
+                            renamedFrom: null,
+                            linksRestored: true,
+                            createdFlow: leadRouter,
+                        },
+                        {
+                            source: 'flow_version',
+                            name: 'v3',
+                            renamedFrom: null,
+                            linksRestored: true,
+                            createdFlow: { id: 43, name: 'Digest from v3' },
+                        },
+                        {
+                            source: 'flow_version',
+                            name: 'v4',
+                            renamedFrom: null,
+                            linksRestored: false,
+                            createdFlow: null,
+                        },
+                    ],
+                    failed: [],
+                })
+            ).toBe(
+                `4 restored, 1 renamed: v1 → v1 #2. 2 new flows created. Links from other items, if any, aren't restored.`
+            );
+        });
+    });
+
     describe('bulk', () => {
         it('lists the first three names and how many more in the delete dialog', () => {
             const dialog = purgeSelectedConfirmationDialog(['a', 'b', '<c>', 'd', 'e']);
@@ -171,18 +301,26 @@ describe('recycle bin messages', () => {
             expect(
                 restoreResultMessage({
                     restored: [
-                        { source: 'flow', name: 'Report #2', renamedFrom: 'Report', linksRestored: false },
-                        { source: 'flow', name: 'a', renamedFrom: null, linksRestored: false },
-                        { source: 'flow', name: 'b', renamedFrom: null, linksRestored: false },
-                        { source: 'flow', name: 'c', renamedFrom: null, linksRestored: false },
-                        { source: 'flow', name: 'd', renamedFrom: null, linksRestored: false },
+                        {
+                            source: 'flow',
+                            name: 'Report #2',
+                            renamedFrom: 'Report',
+                            linksRestored: false,
+                            createdFlow: null,
+                        },
+                        { source: 'flow', name: 'a', renamedFrom: null, linksRestored: false, createdFlow: null },
+                        { source: 'flow', name: 'b', renamedFrom: null, linksRestored: false, createdFlow: null },
+                        { source: 'flow', name: 'c', renamedFrom: null, linksRestored: false, createdFlow: null },
+                        { source: 'flow', name: 'd', renamedFrom: null, linksRestored: false, createdFlow: null },
                     ],
                     failed: [],
                 })
             ).toBe(`5 restored, 1 renamed: Report → Report #2. Links from other items, if any, aren't restored.`);
             expect(
                 restoreResultMessage({
-                    restored: [{ source: 'flow', name: 'a', renamedFrom: null, linksRestored: false }],
+                    restored: [
+                        { source: 'flow', name: 'a', renamedFrom: null, linksRestored: false, createdFlow: null },
+                    ],
                     failed: [],
                 })
             ).toBe(`"a" restored. Links from other items, if any, aren't restored.`);
