@@ -16,7 +16,9 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 import litellm
 import pytest
+from app.emitters import redis_tool_events
 from app.emitters.base import Emitter
+from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.exceptions import RunCancelled
 from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
 from app.logging_utils import redact_value
@@ -731,6 +733,89 @@ async def test_emitter_receives_raw_unenveloped_content():
     tool_message = next(m for m in context.messages if m["role"] == "tool")
     assert tool_message["content"] != "12:00"
     assert json.loads(tool_message["content"])["content"] == "12:00"
+
+
+class RecordingStream:
+    """Stands in for the Redis stream the live events are published to."""
+
+    def __init__(self) -> None:
+        self.published: list[dict] = []
+
+    async def publish(self, stream, fields, **options) -> None:
+        self.published.append(fields)
+
+
+async def test_session_gets_masked_arguments_and_tool_time_while_tool_and_llm_get_real_arguments(
+    monkeypatch,
+):
+    clock = {"now": 100.0}
+    monkeypatch.setattr(redis_tool_events, "monotonic", lambda: clock["now"])
+    received_args: list[dict] = []
+
+    def fetch(args):
+        received_args.append(args)
+        clock["now"] += 1.25
+        return "fetched"
+
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
+    arguments = '{"request": {"url": "https://example.com/data?api_key=sk-live-2&page=2"}, "api_key": "sk-live-1"}'
+    context = make_context()
+    llm = FakeLLMClient([tool_chunks("call_1", "fetch", arguments), text_chunks("done")])
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context, StubToolRegistry({"fetch": fetch}), emitter, MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    events = {fields["type"]: json.loads(fields["payload"]) for fields in stream.published}
+    assert json.loads(events["agent.tool_call"]["arguments"]) == {
+        "request": {"url": "https://example.com/data?api_key=***&page=2"},
+        "api_key": "***",
+    }
+    assert events["agent.tool_result"]["duration_ms"] == 1250
+    assert received_args == [
+        {"request": {"url": "https://example.com/data?api_key=sk-live-2&page=2"}, "api_key": "sk-live-1"}
+    ]
+    assert context.messages[0]["tool_calls"][0]["function"]["arguments"] == arguments
+
+
+async def test_session_never_gets_the_llm_secrets_the_run_opened_while_tool_and_llm_get_them():
+    llm_config = LLMConfigData(
+        model="fake-model",
+        api_key=seal("sk-live-key"),
+        extra_headers={"Authorization": f"Bearer {header_marker(seal('header-token'))}"},
+        connection={"aws_secret_access_key": header_marker(seal("aws-secret"))},
+    )
+    agent = AgentSpec(
+        id=1, name="a", instructions="i", llm=LLMData(provider="openai", config=llm_config)
+    )
+    context = AgentContext(
+        agent=agent, attachments=[], correlation_id="c", is_cancelled=never_cancelled
+    )
+    received_args: list[dict] = []
+
+    def echo(args):
+        received_args.append(args)
+        return "keys: sk-live-key, header-token, aws-secret"
+
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "c", result_stream_ttl_s=60)
+    llm = FakeLLMClient(
+        [tool_chunks("call_1", "echo", '{"note": "header-token"}'), text_chunks("done")]
+    )
+
+    await DefaultAgentLoop(llm, agent_cryptographer()).run(
+        context, StubToolRegistry({"echo": echo}), emitter, MaxIterAndNoToolCalls(max_iter=5)
+    )
+
+    events = {fields["type"]: json.loads(fields["payload"]) for fields in stream.published}
+    assert events["agent.tool_call"]["arguments"] == '{"note": "[REDACTED]"}'
+    assert events["agent.tool_result"]["content"] == "keys: [REDACTED], [REDACTED], [REDACTED]"
+    assert received_args == [{"note": "header-token"}]
+    tool_message = next(message for message in context.messages if message["role"] == "tool")
+    assert json.loads(tool_message["content"])["content"] == (
+        "keys: sk-live-key, header-token, aws-secret"
+    )
 
 
 async def test_parallel_tool_calls():
@@ -1557,6 +1642,23 @@ async def test_trigger_error_switches_to_fallback(error_type):
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL]
     assert llm.received_configs[1]["connection"]["api_key"] == "key-b"
     assert emitter.llm_fallbacks == [(_PRIMARY_LLM, _FALLBACK_LLM, error_type.__name__)]
+
+
+async def test_session_never_gets_the_fallback_llm_key_after_the_switch():
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "c", result_stream_ttl_s=60)
+    llm = FakeLLMClient(
+        [
+            _provider_error(litellm.RateLimitError),
+            tool_chunks("call_1", "echo", "{}"),
+            text_chunks("done"),
+        ]
+    )
+
+    await _run(llm, _context_with_fallback(), emitter, {"echo": lambda args: "using key-b"})
+
+    events = {fields["type"]: json.loads(fields["payload"]) for fields in stream.published}
+    assert events["agent.tool_result"]["content"] == "using [REDACTED]"
 
 
 @pytest.mark.parametrize(

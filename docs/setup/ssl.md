@@ -47,10 +47,12 @@ doesn't start: its log (`docker logs epicstaff-nginx`) names the missing file. A
 certificate as above, or set `NGINX_SSL_MODE=off` only if a load balancer in front of nginx
 handles TLS (see below).
 
-`NGINX_SSL_MODE` does not affect webhook tunnels: an ngrok tunnel forwards to nginx's internal
-tunnel listener (port 8083, not published), which is always plain HTTP and serves only
-`/webhooks/` and `/voice/` (see `docs/webhook/Webhook_Developer_Guide.md`). ngrok ends TLS at its
-own edge.
+Webhook triggers and Twilio calls reach nginx on `WEBHOOK_PUBLIC_BASE_URL` like every other
+request, so `NGINX_SSL_MODE` applies to them too; nginx has no separate listener for them. Of
+EpicStaff's routes, only `/webhooks/` and `/voice/` need to be reachable from outside (see
+`docs/webhook/Webhook_Developer_Guide.md`). A tunnel or reverse proxy of your own that serves
+them must forward only those two paths: forwarding the whole site to nginx makes the login,
+the API and the admin of every organization public.
 
 ## HSTS
 
@@ -96,7 +98,8 @@ and the assistant's answers never arrive.
   address can also change when the containers are recreated; a load balancer on the same Docker
   network as nginx connects from an address of its own instead.
 - **List nothing wider than the load balancer.** Any address you list can tell Django a
-  request came over HTTPS.
+  request came over HTTPS, and, with `NGINX_REAL_IP_ENABLED=true`, choose the client address
+  nginx passes on, the sender of a webhook or voice call too ([next section](#real-client-addresses)).
 - **The load balancer must set `X-Forwarded-Proto` itself, to `http` or `https`, on every
   request and every listener it has.** Deleting the client's `X-Forwarded-Proto` is not enough.
   nginx accepts header names with underscores, and it reads `X_Forwarded_Proto` and
@@ -132,14 +135,24 @@ address in the header.
 - **If you listed a Docker address** (such as the gateway `172.18.0.1`, see above), only the load
   balancer may reach nginx's published ports: block everything else with a firewall. Otherwise
   every client that reaches them directly comes from that Docker address too, and can choose
-  its own address in `X-Forwarded-For`. That gets it past Django's throttles, the chat limits
-  and the plugin hosts' public-path limits.
+  its own address in `X-Forwarded-For`. That gets it past Django's throttles, the chat limits,
+  the plugin hosts' public-path limits and a webhook trigger's list of senders.
 - nginx stops at startup if `NGINX_TRUSTED_PROXIES` is `none` (there is nothing to take
   addresses from), and, with plugins on, if any entry overlaps `PLUGINS_NETWORK_SUBNET`.
 - Requests that nginx sees coming from any other address keep that address, whatever
   `X-Forwarded-For` they send.
 - Trust for `X-Forwarded-Proto` still follows the address the connection comes from, not the
   client address nginx takes from the header.
+- **Webhook triggers limited to a list of senders** are checked against the same address. With
+  the switch on and the load balancer listed, that is the real sender. With the switch off,
+  every webhook and voice call through the load balancer has the load balancer's address as its
+  sender, so such a trigger refuses them all (or, if its list holds that address, accepts them
+  all).
+- **A tunnel or proxy of your own for webhooks** is such a load balancer: list it in
+  `NGINX_TRUSTED_PROXIES`, set `NGINX_REAL_IP_ENABLED=true`, and make it append the client's
+  address to `X-Forwarded-For`. Otherwise a trigger's allowed senders see only the tunnel's
+  address, and that address must never be added to them: it would let in every internet caller.
+  Only the tunnel may reach nginx's published ports.
 
 Recreate nginx after changing either variable (`restart` does not re-read `.env`):
 

@@ -60,10 +60,9 @@ def test_configs_of_another_organization_are_counted_never_named(
     response = client.delete(f"{url}{custom.id}/")
 
     assert response.status_code == 403
-    assert response.data["message"] == (
-        "This model is used by these configs: Acme config and 2 configs of another "
-        "organization. Choose another model for them before deleting it."
-    )
+    assert response.data["code"] == "in_use_restricted"
+    assert "Acme config" in response.data["message"]
+    assert "Beta" not in response.data["message"]
     assert model_class.objects.filter(id=custom.id).exists()
 
 

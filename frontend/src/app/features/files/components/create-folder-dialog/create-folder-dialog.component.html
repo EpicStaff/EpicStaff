@@ -1,5 +1,6 @@
 <div
     class="create-folder-dialog"
+    data-test="add-files-dialog"
     (appEnterSubmit)="onConfirm()"
     [appEnterSubmitDisabled]="!isValid() || isUploading()"
 >
@@ -22,6 +23,7 @@
             <button
                 type="button"
                 class="create-folder-dialog__icon-btn create-folder-dialog__icon-btn--confirm"
+                data-test="add-files-confirm-button"
                 aria-label="Add files"
                 [attr.aria-describedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
                 matTooltip="Confirm"
@@ -99,6 +101,7 @@
                                 aria-label="Search folder"
                                 [ngModel]="searchQuery()"
                                 (ngModelChange)="searchQuery.set($event)"
+                                [ngModelOptions]="{ standalone: true }"
                                 (keydown.enter)="$event.preventDefault()"
                             />
                         </div>
@@ -204,11 +207,13 @@
                 </div>
                 <input
                     class="create-folder-dialog__input"
+                    data-test="add-files-folder-input"
                     type="text"
                     placeholder="Leave blank to use current"
                     aria-label="Organize into folder"
                     [ngModel]="folderName()"
                     (ngModelChange)="folderName.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
         </div>
@@ -243,7 +248,7 @@
                             [attr.aria-describedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
                             (click)="addMoreFilesInput.click()"
                         >
-                            + Add More Files
+                            + Add more files
                         </button>
                         <input
                             #addMoreFilesInput
@@ -337,7 +342,7 @@
                 [attr.aria-expanded]="viewAllOpen()"
                 (click)="toggleViewAll()"
             >
-                View All
+                View all
                 <app-svg-icon
                     [icon]="viewAllOpen() ? 'chevron-up' : 'chevron-down'"
                     size="0.75rem"
@@ -367,7 +372,7 @@
             (backdropClick)="closeViewAll()"
             (detach)="closeViewAll()"
         >
-            <!-- Takes the focus on opening and hands it back to View All when it closes (Escape closes the overlay). -->
+            <!-- Takes the focus on opening and hands it back to View all when it closes (Escape closes the overlay). -->
             <div
                 class="create-folder-dialog__formats-popover"
                 cdkTrapFocus

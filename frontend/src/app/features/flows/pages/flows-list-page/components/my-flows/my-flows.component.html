@@ -40,7 +40,10 @@
                 </div>
             }
             @if (filteredFlows().length === 0) {
-                <div class="empty-message">
+                <div
+                    class="empty-message"
+                    data-test="flows-empty-message"
+                >
                     @if (activeLabelFilter() !== 'all' && activeLabelFilter() !== 'unlabeled') {
                         <p>No flows found for this label.</p>
                     } @else {

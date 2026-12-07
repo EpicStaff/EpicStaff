@@ -26,7 +26,7 @@ from src.shared.models import UserAction
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import SecretResolutionError, secret_resolver
-from tables.services.webhook_trigger_service import WebhookTriggerService
+from tables.services.webhook_reachability import twilio_voice_url_error
 from user_audit.recorder import record_user_action
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
@@ -467,8 +467,10 @@ class TwilioService(metaclass=SingletonMeta):
             ) from None
 
     def configure_webhook(self, phone_sid: str, channel_token: str, org_id: int) -> str:
-        """Set the VoiceUrl on a Twilio phone number to this channel's voice
-        webhook URL. Returns the resulting webhook_url.
+        """Set the VoiceUrl on a Twilio phone number to the channel's `voice_url`.
+
+        Returns that address. Refused before Twilio is called when the server's
+        `WEBHOOK_PUBLIC_BASE_URL` is not a public https address.
 
         Credentials and the target channel are org-owned (RealtimeChannel is
         an OrgScopedModel) -- org isolation is the
@@ -494,9 +496,7 @@ class TwilioService(metaclass=SingletonMeta):
             raise TwilioNotFoundError() from e
 
         try:
-            channel = RealtimeChannel.enabled_objects.select_related(
-                "twilio__webhook_trigger__ngrok", "twilio__webhook_trigger__localhost"
-            ).get(token=token)
+            channel = RealtimeChannel.enabled_objects.select_related("twilio").get(token=token)
         except RealtimeChannel.DoesNotExist as e:
             logger.warning(
                 f"configure-webhook: channel not found or disabled for token={channel_token}"
@@ -528,36 +528,16 @@ class TwilioService(metaclass=SingletonMeta):
         )
         logger.info(f"configure-webhook: using stored credentials for account_sid={account_sid}")
 
-        webhook_trigger = twilio.webhook_trigger
-        logger.info(f"configure-webhook: webhook_trigger={webhook_trigger}")
-        if not webhook_trigger or not webhook_trigger.provider_type:
+        voice_url_error = twilio_voice_url_error()
+        if voice_url_error:
             logger.warning(
-                f"configure-webhook: no webhook trigger configured for channel {channel.id}"
+                "configure-webhook: channel {} has no voice address Twilio can call: {}",
+                channel.id,
+                voice_url_error,
             )
-            raise TwilioValidationError("No webhook trigger configured for this channel")
+            raise TwilioValidationError(voice_url_error)
 
-        provider_error = twilio.validate_provider()
-        if provider_error:
-            logger.warning(
-                f"configure-webhook: provider validation failed for channel {channel.id}: {provider_error}"
-            )
-            raise TwilioValidationError(provider_error)
-
-        tunnel_url = WebhookTriggerService().get_tunnel_url_for_trigger(webhook_trigger)
-        if not tunnel_url:
-            active_config = webhook_trigger.get_active_config()
-            if active_config:
-                tunnel_url = active_config.get_webhook_url()
-        logger.info(f"configure-webhook: tunnel_url={tunnel_url}")
-        if not tunnel_url:
-            logger.warning(
-                f"configure-webhook: webhook trigger {webhook_trigger.id} has no live URL and no domain"
-            )
-            raise TwilioValidationError(
-                "Webhook tunnel is not running and has no domain configured"
-            )
-
-        webhook_url = f"{tunnel_url.rstrip('/')}/voice/{channel_token}"
+        webhook_url = channel.voice_url
         logger.info(f"configure-webhook: setting VoiceUrl={webhook_url} on phone_sid={phone_sid}")
 
         try:

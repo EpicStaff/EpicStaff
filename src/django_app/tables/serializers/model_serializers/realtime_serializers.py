@@ -26,15 +26,8 @@ from tables.models.realtime_models import (
     RealtimeSessionItem,
 )
 from tables.models.secret_models import Secret
-from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    RealtimeChannel,
-    TwilioChannel,
-    WebhookTrigger,
-    WebhookTriggerAuthKind,
-)
+from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
-from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -46,6 +39,7 @@ from tables.services.twilio_service import (
     TwilioPhoneNumberClaimError,
     TwilioService,
 )
+from tables.services.webhook_reachability import twilio_voice_url_error
 
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
@@ -305,15 +299,14 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
     uniqueness, so a caller can't learn whether another org holds a number.
     """
 
-    webhook_trigger = KeptLinkPrimaryKeyRelatedField(
-        queryset=WebhookTrigger.all_objects.all(), required=False, allow_null=True
-    )
     auth_token_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="auth_token_secret",
         required=True,
         allow_null=False,
     )
+    voice_url = serializers.CharField(source="channel.voice_url", read_only=True, allow_null=True)
+    voice_url_error = serializers.SerializerMethodField()
 
     class Meta:
         model = TwilioChannel
@@ -322,41 +315,15 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
             "account_sid",
             "auth_token_secret_id",
             "phone_number",
-            "webhook_trigger",
+            "voice_url",
+            "voice_url_error",
         ]
         # No UniqueValidator from the live-number constraint: it would answer "taken"
         # before ownership is proven.
         extra_kwargs = {"phone_number": {"validators": []}}
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-
-        wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
-
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Twilio. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
-
-        auth = getattr(wt, "auth", None) if wt else None
-        if auth is not None and auth.kind not in (WebhookTriggerAuthKind.TWILIO,):
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        f"This trigger's auth is already configured for "
-                        f"kind='{auth.kind}' and cannot be claimed by a "
-                        "Twilio channel."
-                    )
-                }
-            )
-
-        return attrs
+    def get_voice_url_error(self, obj) -> str | None:
+        return twilio_voice_url_error()
 
     def validate_phone_number(self, value):
         # A blank number is no number: "" would otherwise be one more unique live value.
@@ -385,9 +352,10 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
 
 
 class _TwilioChannelReadSerializer(serializers.ModelSerializer):
-    """Read-only variant that expands webhook_trigger so downstream consumers get live_url."""
+    """Read-only Twilio settings nested in a channel, with the address Twilio calls."""
 
-    webhook_trigger = WebhookTriggerNestedSerializer(read_only=True)
+    voice_url = serializers.CharField(source="channel.voice_url", read_only=True, allow_null=True)
+    voice_url_error = serializers.SerializerMethodField()
 
     class Meta:
         model = TwilioChannel
@@ -396,8 +364,12 @@ class _TwilioChannelReadSerializer(serializers.ModelSerializer):
             "account_sid",
             "auth_token_secret_id",
             "phone_number",
-            "webhook_trigger",
+            "voice_url",
+            "voice_url_error",
         ]
+
+    def get_voice_url_error(self, obj) -> str | None:
+        return twilio_voice_url_error()
 
 
 class RealtimeChannelSerializer(
@@ -439,19 +411,6 @@ class RealtimeChannelSerializer(
         return attrs
 
 
-class _WebhookTriggerInternalSerializer(WebhookTriggerNestedSerializer):
-    """`WebhookTriggerNestedSerializer` without its author, for `lookup_by_token`.
-
-    Rendered without authorship, `created_by` would still be the author's plain id;
-    the realtime service is sent no user ids, so the field is left out.
-    """
-
-    class Meta(WebhookTriggerNestedSerializer.Meta):
-        fields = [
-            field for field in WebhookTriggerNestedSerializer.Meta.fields if field != "created_by"
-        ]
-
-
 class _TwilioChannelInternalSerializer(_TwilioChannelReadSerializer):
     """Internal-only variant of `_TwilioChannelReadSerializer` that includes `auth_token`.
 
@@ -468,7 +427,6 @@ class _TwilioChannelInternalSerializer(_TwilioChannelReadSerializer):
     "auth_token" would fail: the model no longer has that attribute.
     """
 
-    webhook_trigger = _WebhookTriggerInternalSerializer(read_only=True)
     auth_token = serializers.SerializerMethodField()
 
     class Meta(_TwilioChannelReadSerializer.Meta):

@@ -14,7 +14,7 @@ Covers both enforcement layers:
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import Graph, TransferJob
+from tables.models import Graph
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationDecisionTableNode,
@@ -80,32 +80,42 @@ def test_cdt_graph_cross_org_rejected(client_a, org_a, org_b):
     assert not ClassificationDecisionTableNode.objects.filter(node_name="cdt1").exists()
 
 
-# ---- default_llm_config FK (serializer field) ----
+# ---- default_llm_config / fallback_llm_config FKs (serializer fields) ----
+
+NODE_LLM_CONFIG_FIELDS = pytest.mark.parametrize(
+    "field", ["default_llm_config", "fallback_llm_config"]
+)
 
 
 @pytest.mark.django_db
-def test_cdt_default_llm_config_cross_org_rejected(client_a, org_a, org_b):
+@NODE_LLM_CONFIG_FIELDS
+def test_cdt_node_llm_config_cross_org_rejected(client_a, org_a, org_b, field):
     graph_a = _graph(org_a, "a")
     other = LLMConfig.objects.create(custom_name="b-cfg", org=org_b)
     resp = client_a.post(
         CDT_URL,
-        {"graph": graph_a.id, "node_name": "cdt1", "default_llm_config": other.id},
+        {"graph": graph_a.id, "node_name": "cdt1", field: other.id},
         format="json",
     )
     assert resp.status_code == 400, resp.data
-    assert "default_llm_config" in str(resp.data)
+    assert field in str(resp.data)
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph_a).exists()
 
 
 @pytest.mark.django_db
-def test_cdt_default_llm_config_same_org_ok(client_a, org_a):
+@NODE_LLM_CONFIG_FIELDS
+def test_cdt_node_llm_config_same_org_ok(client_a, org_a, field):
     graph_a = _graph(org_a, "a")
     mine = LLMConfig.objects.create(custom_name="a-cfg", org=org_a)
     resp = client_a.post(
         CDT_URL,
-        {"graph": graph_a.id, "node_name": "cdt1", "default_llm_config": mine.id},
+        {"graph": graph_a.id, "node_name": "cdt1", field: mine.id},
         format="json",
     )
     assert resp.status_code == 201, resp.data
+    assert resp.data[field] == mine.id
+    node = ClassificationDecisionTableNode.objects.get(id=resp.data["id"])
+    assert getattr(node, f"{field}_id") == mine.id
 
 
 # ---- default_next_node_id (serializer validate) ----
@@ -208,31 +218,12 @@ def test_cdt_prompt_config_llm_config_same_org_ok(client_a, org_a):
         format="json",
     )
     assert resp.status_code == 201, resp.data
-
-
-# ---- prompt_configs.llm_config_id: the raw `*_id` FK form is no longer honored.
-# Validation/scoping now runs through the prompt serializer, whose field is named
-# `llm_config`; `llm_config_id` is an unknown key and is silently ignored (the FE
-# sends `llm_config`). So the `_id` form can neither set nor leak a config. ----
-
-
-@pytest.mark.django_db
-def test_cdt_prompt_config_llm_config_id_is_ignored_same_org(client_a, org_a):
-    graph_a = _graph(org_a, "a")
-    mine = LLMConfig.objects.create(custom_name="a-cfg", org=org_a)
-    resp = client_a.post(
-        CDT_URL,
-        {
-            "graph": graph_a.id,
-            "node_name": "cdt1",
-            "prompt_configs": [{"prompt_key": "p1", "llm_config_id": mine.id}],
-        },
-        format="json",
-    )
-    assert resp.status_code == 201, resp.data
     prompt = ClassificationDecisionTablePrompt.objects.get(prompt_key="p1")
-    # Only the `llm_config` key is honored; the `_id` form is ignored, not applied.
-    assert prompt.llm_config_id is None
+    assert prompt.llm_config_id == mine.id
+
+
+# ---- prompt_configs.llm_config_id: the raw `*_id` FK form is not honored (the
+# prompt serializer's field is `llm_config`), so it can never attach a config. ----
 
 
 @pytest.mark.django_db
@@ -274,7 +265,7 @@ def test_cdt_condition_group_prompt_id_cross_org_not_written(client_a, org_a, or
     node_a = ClassificationDecisionTableNode.objects.create(
         graph=graph_a, node_name="cdt_a"
     )
-    resp = client_a.patch(
+    client_a.patch(
         f"{CDT_URL}{node_a.id}/",
         {
             "condition_groups": [
@@ -335,42 +326,6 @@ def test_cdt_bulk_save_prompt_config_llm_config_cross_org_rejected(
     assert not ClassificationDecisionTablePrompt.objects.filter(
         llm_config=other
     ).exists()
-
-
-# ---- group_name non-empty (enforced by the group serializer) ----
-
-
-@pytest.mark.django_db
-def test_cdt_condition_group_blank_group_name_rejected(client_a, org_a):
-    graph_a = _graph(org_a, "a")
-    resp = client_a.post(
-        CDT_URL,
-        {
-            "graph": graph_a.id,
-            "node_name": "cdt1",
-            "condition_groups": [{"group_name": "", "order": 0}],
-        },
-        format="json",
-    )
-    assert resp.status_code == 400, resp.data
-    assert "group_name" in str(resp.data)
-    assert not ClassificationDecisionTableNode.objects.filter(node_name="cdt1").exists()
-
-
-@pytest.mark.django_db
-def test_cdt_condition_group_whitespace_group_name_rejected(client_a, org_a):
-    graph_a = _graph(org_a, "a")
-    resp = client_a.post(
-        CDT_URL,
-        {
-            "graph": graph_a.id,
-            "node_name": "cdt1",
-            "condition_groups": [{"group_name": "   ", "order": 0}],
-        },
-        format="json",
-    )
-    assert resp.status_code == 400, resp.data
-    assert "group_name" in str(resp.data)
 
 
 # ---- sparse per-item update: renaming one prompt field must not wipe the rest
@@ -453,7 +408,6 @@ def test_cdt_condition_group_prompt_other_node_rejected(client_a, org_a):
     # A prompt from another node is not node-local -> rejected, not silently dropped.
     assert resp.status_code == 400, resp.data
     assert resp.data["code"] == "prompt_not_found"
-    assert str(foreign_prompt.id) in resp.data["message"]
     assert not ClassificationConditionGroup.objects.filter(
         classification_decision_table_node=node_a
     ).exists()
@@ -542,61 +496,3 @@ def test_cdt_group_prompt_key_other_node_never_attached(client_a, org_a):
     assert not ClassificationConditionGroup.objects.filter(
         prompt=foreign_prompt
     ).exists()
-
-
-# ---- export jobs: permission gate + org-scoped node ----
-
-EXPORT_JOBS_URL = f"{CDT_URL}export-jobs/"
-
-
-def _viewer_client(django_user_model, org, email):
-    role = Role.objects.get(name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True)
-    user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
-    OrganizationUser.objects.create(user=user, org=org, role=role)
-    c = APIClient()
-    c.force_authenticate(user=user)
-    c.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-    return c
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("export_format", ["json", "csv"])
-def test_cdt_export_job_allowed_for_org_admin(client_a, org_a, export_format):
-    graph_a = _graph(org_a, "a")
-    node = ClassificationDecisionTableNode.objects.create(graph=graph_a, node_name="cdt1")
-
-    resp = client_a.post(
-        EXPORT_JOBS_URL, {"ids": [node.id], "export_format": export_format}, format="json"
-    )
-
-    assert resp.status_code == 202, resp.content
-    job = TransferJob.objects.get(pk=resp.json()["job_id"])
-    assert job.request == {"ids": [node.id], "export_format": export_format}
-
-
-@pytest.mark.django_db
-def test_cdt_export_job_denied_for_viewer(db, django_user_model, org_a):
-    # Viewer's FLOWS bitmask (READ) does not include EXPORT.
-    graph_a = _graph(org_a, "a")
-    node = ClassificationDecisionTableNode.objects.create(graph=graph_a, node_name="cdt1")
-    viewer = _viewer_client(django_user_model, org_a, "viewer_a@example.com")
-
-    resp = viewer.post(EXPORT_JOBS_URL, {"ids": [node.id]}, format="json")
-
-    assert resp.status_code == 403, resp.content
-    assert not TransferJob.objects.exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("export_format", ["json", "csv"])
-def test_cdt_export_job_of_a_cross_org_node_is_not_found(client_a, org_b, export_format):
-    graph_b = _graph(org_b, "b")
-    foreign_node = ClassificationDecisionTableNode.objects.create(graph=graph_b, node_name="cdt_b")
-
-    resp = client_a.post(
-        EXPORT_JOBS_URL, {"ids": [foreign_node.id], "export_format": export_format}, format="json"
-    )
-
-    assert resp.status_code == 404, resp.content
-    assert resp.data["code"] == "export_entities_not_found"
-    assert not TransferJob.objects.exists()

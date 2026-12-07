@@ -40,6 +40,7 @@ Each call needs the action its endpoint needs from a person:
 | Run a flow, stop a run, or write schedule, webhook or Telegram trigger nodes | `flows: use` too |
 | Store a file in the organization's storage | `files: create` (`files: update` to replace one) |
 | Store a secret, and refer to it from a configuration (only secrets the plugin created) | `secrets: create`, `secrets: use` |
+| Change the value of a secret the plugin created (`PUT /api/secrets/{id}/value/`) | `secrets: update` |
 | Create an LLM configuration; list the LLM models | `llm_configs: create`; `llm_configs: read` |
 
 Writing trigger nodes needs `flows: use` because a trigger starts runs by itself; the review warns
@@ -51,15 +52,16 @@ or `update`, also let the plugin have code of its choosing run in EpicStaff's sa
 flows and tools it writes or runs, and the libraries its venvs install or its packages add. The sandbox has its own network access, and your `outbound_hosts` do not apply to that
 code. `tools` `create` or `update` also lets the plugin point an agent at an MCP server outside
 your `outbound_hosts`. The review warns about it, so ask for these actions only when the plugin
-needs them. Secrets have no `update`: replace one by
-creating a new secret and deleting the old (`secrets: delete`).
+needs them. A secret's `update` changes only its value, in place: everything that refers to the
+secret uses the new value from its next run.
 
 ## What the declaration does not give
 
 - **Nothing outside the organization.** A service account acts only in the organization its
   grant is to; every other organization's rows are "not found".
 - **No one else's secrets.** `secrets: use` refers only to secrets the plugin created; a reference
-  to any other secret of the organization is refused (`400 invalid`).
+  to any other secret of the organization is refused (`400 invalid`). So is `secrets: update` on
+  a secret the plugin did not create.
 - **Nothing while it is suspended.** A suspended plugin's keys stop working in that organization,
   and runs that use what it owns there are refused ([the plugin lifecycle](../explanation/lifecycle.md)).
 - **Nothing that only people do.** Personal filter presets, tool favorites, the flow assistant,

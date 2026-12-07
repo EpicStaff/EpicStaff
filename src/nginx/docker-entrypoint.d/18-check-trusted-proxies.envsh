@@ -9,8 +9,10 @@
 # Also normalizes NGINX_REAL_IP_ENABLED to `true` or `false`, which names the included
 # real-ip-${NGINX_REAL_IP_ENABLED}.snippet, and renders NGINX_REAL_IP_FROM_ENTRIES, one
 # set_real_ip_from per entry. With it on, nginx takes the client's address from X-Forwarded-For of
-# the same proxies. It stops the container when there is no proxy to trust, and, with plugins on,
-# when an entry overlaps PLUGINS_NETWORK_SUBNET: a plugin backend could then send any address.
+# the same proxies, on every route; that includes the sender of a webhook, which a trigger's allowed
+# senders are checked against. With it off, a request through them has the proxy's address. It
+# stops the container when there is no proxy to trust, and, with plugins on, when an entry overlaps
+# PLUGINS_NETWORK_SUBNET: a plugin backend could then send any address.
 # >>> env_bool
 # Strict boolean environment flag, accepting exactly the values Env.bool accepts
 # (src/shared/envtools.py). Copied verbatim into every script that needs it;
@@ -104,7 +106,7 @@ case "$trusted_proxies" in
         */*)
           trusted_proxy_prefix=${trusted_proxy_entry#*/}
           if [ "$trusted_proxy_prefix" -eq 0 ]; then
-            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https. List only your load balancer's own addresses, or set none." >&2
+            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https and, with NGINX_REAL_IP_ENABLED on, choose its own address, also as a webhook's sender. List only your load balancer's own addresses, or set none." >&2
             exit 64
           fi
           trusted_proxy_host_mask=$(((1 << (32 - trusted_proxy_prefix)) - 1))
@@ -153,5 +155,4 @@ unset -f trusted_proxy_number
 unset trusted_proxy_octets trusted_proxy_value trusted_proxy_octet trusted_proxy_address_pattern \
   trusted_proxy_usage trusted_proxies trusted_proxy_rest trusted_proxy_entry trusted_proxy_prefix \
   trusted_proxy_host_mask trusted_proxy_address trusted_proxy_address_number trusted_proxy_network \
-  real_ip_enabled real_ip_plugins_subnet real_ip_plugins_prefix real_ip_plugins_number \
-  real_ip_shared_prefix
+  real_ip_enabled real_ip_plugins_subnet real_ip_plugins_prefix real_ip_plugins_number real_ip_shared_prefix

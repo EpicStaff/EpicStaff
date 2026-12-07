@@ -18,7 +18,7 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 # UV_PYTHON_DOWNLOADS=never is load-bearing: without it uv may fetch its own
 # interpreter instead of using the digest-pinned base image above, silently
 # defeating that pin.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 ENV UV_NO_BUILD=1 \
     UV_NO_BINARY_PACKAGE=foundation \
@@ -57,6 +57,41 @@ RUN apt-get update && apt-get install -y ffmpeg git iptables \
 
 # Create the non-root user the user-code child drops to.
 RUN useradd --system --no-create-home --uid 1000 sandboxuser
+
+# The Whisper model of the audio transcription node, which loads it from
+# WHISPER_MODEL_DIR (src/crew/services/graph/nodes/audio_transcription_node.py).
+# Downloaded here because the node's run cannot: SANDBOX_BLOCK_NETWORK leaves it no
+# route to huggingface.co, and a download at run time lands in the run's own HOME,
+# which is deleted after the run. Kept under /usr because every execution's jail
+# (build_jail in worker/domain/services/isolation.py) can read /usr and nothing
+# else outside the venv and its workspace. Placed before COPY --from=builder so a
+# code change does not download it again. About 487 MB.
+# The revision is a commit of the model repository, never a branch: `main` can move
+# without a change here. Each file is checked against its sha256 listed in the RUN
+# below (for model.bin, the LFS oid Hugging Face publishes for that commit). The sums
+# stay inline rather than in ARGs: an ARG named after tokenizer.json reads to the
+# secret scanner as a token assignment.
+# To update: pick the commit, take each file's sha256 from
+# https://huggingface.co/api/models/Systran/faster-whisper-small/tree/<commit> (the
+# lfs.oid for model.bin; download and hash the others), and change the revision and
+# the sums together.
+ARG WHISPER_MODEL_REPOSITORY=Systran/faster-whisper-small
+ARG WHISPER_MODEL_REVISION=536b0662742c02347bc0e980a01041f333bce120
+RUN mkdir -p /usr/share/epicstaff/models/faster-whisper-small \
+ && cd /usr/share/epicstaff/models/faster-whisper-small \
+ && for file in config.json model.bin tokenizer.json vocabulary.txt; do \
+        python -c "import socket, sys, urllib.request; socket.setdefaulttimeout(60); \
+urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" \
+            "https://huggingface.co/${WHISPER_MODEL_REPOSITORY}/resolve/${WHISPER_MODEL_REVISION}/$file" \
+            "$file" \
+        || exit 1; \
+    done \
+ && printf '%s  %s\n' \
+        b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828 config.json \
+        3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671 model.bin \
+        fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab tokenizer.json \
+        34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913 vocabulary.txt \
+    | sha256sum --check --strict -
 
 # Copy built app from builder
 COPY --from=builder /app /app

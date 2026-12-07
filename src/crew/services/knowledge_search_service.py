@@ -110,6 +110,8 @@ class KnowledgeSearchService:
         rag_embedder_parameters: dict[str, Any] | None = None,
         rag_llm_connection: dict[str, str] | None = None,
         rag_llm_parameters: dict[str, Any] | None = None,
+        rag_embedder_main_secret_argument: str = "api_key",
+        rag_llm_main_secret_argument: str = "api_key",
         writer: Optional["StreamWriter"] = None,
         session_id: int | None = None,
         node_name: str | None = None,
@@ -168,6 +170,8 @@ class KnowledgeSearchService:
             embedding_parameters=rag_embedder_parameters,
             llm_connection=rag_llm_connection,
             llm_parameters=rag_llm_parameters,
+            embedding_main_secret_argument=rag_embedder_main_secret_argument,
+            llm_main_secret_argument=rag_llm_main_secret_argument,
         )
         try:
             outcome = await until_stopped(searching, stop_event)
@@ -202,6 +206,48 @@ class KnowledgeSearchService:
             return [result] if result.strip() else []
         return [chunk.text for chunk in result]
 
+    @classmethod
+    def add_failed_search_message(
+        cls,
+        *,
+        rag_type_id: str,
+        collection_id: int | None,
+        query: str,
+        rag_search_config: dict[str, Any],
+        error: str,
+        writer: "StreamWriter",
+        session_id: int,
+        node_name: str,
+        execution_order: int,
+    ) -> None:
+        """Emit the `extracted_chunks` message of a search that failed, with no chunks.
+
+        Same shape as a successful search's message, plus an `error` key, so the session
+        shows the failure on the node's search card. Call it only for a search whose
+        `rag_type_id` and `rag_search_config` were accepted by `search_knowledges`.
+
+        Args:
+            error: Shown to the user; must not carry raw exception text.
+        """
+        rag_type, rag_id = cls._parse_rag_type_id(rag_type_id)
+        request = SearchRequest(
+            rag_id=rag_id,
+            query=query,
+            search_config=RagSearchConfigFactory.build(rag_type, rag_search_config),
+        )
+        cls._add_knowledges_to_graph_message(
+            request=request,
+            result=[],
+            usage=SearchUsage(),
+            rag_type=rag_type,
+            collection_id=collection_id,
+            writer=writer,
+            session_id=session_id,
+            node_name=node_name,
+            execution_order=execution_order,
+            error=error,
+        )
+
     @staticmethod
     def _parse_rag_type_id(rag_type_id: str) -> tuple[str, int]:
         """
@@ -229,11 +275,12 @@ class KnowledgeSearchService:
         result: list[FoundChunk] | str,
         usage: SearchUsage,
         rag_type: str,
-        collection_id: int,
+        collection_id: int | None,
         writer: "StreamWriter",
         session_id: int | None,
         node_name: str | None,
         execution_order: int | None,
+        error: str | None = None,
     ) -> None:
         # Same shape as the agent path (agent.knowledge_search): graph search returns an answer, not chunks.
         chunks = [] if isinstance(result, str) else [chunk.model_dump() for chunk in result]
@@ -250,6 +297,9 @@ class KnowledgeSearchService:
             # Top-level `token_usage` of a graph message is added to the session's total.
             "token_usage": usage.to_token_usage(),
         }
+        # Absent on success, as on the agent path, so a successful message keeps its shape.
+        if error is not None:
+            knowledge_results_data["error"] = error
         graph_message = GraphMessage(
             session_id=session_id,
             name=node_name,

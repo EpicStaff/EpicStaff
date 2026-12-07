@@ -3,6 +3,7 @@ import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@ang
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgClass, NgTemplateOutlet } from '@angular/common';
 import {
+    AfterViewInit,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -104,7 +105,7 @@ let nextSelectId = 0;
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SelectComponent implements ControlValueAccessor {
+export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     icon = input<string>('help_outline');
     label = input<string>('');
     required = input<boolean>(false);
@@ -121,7 +122,7 @@ export class SelectComponent implements ControlValueAccessor {
      * through it alone: a button takes no `aria-invalid`.
      */
     ariaDescribedby = input<string | null>(null);
-    disabled = input<boolean>(false);
+    locked = input<boolean>(false);
     hideTrigger = input<boolean>(false);
     panelClass = input<string | string[]>('');
     variant = input<SelectVariant>('default');
@@ -157,7 +158,7 @@ export class SelectComponent implements ControlValueAccessor {
     allowCustomValue = input<boolean>(false);
     /**
      * When true, renders the selected value as plain text instead of an interactive trigger.
-     * Semantically distinct from `disabled` (which shows a greyed-out clickable control).
+     * Semantically distinct from `locked` (which shows a greyed-out clickable control).
      * Use this for read-only permission views.
      */
     readonly = input<boolean>(false);
@@ -232,7 +233,7 @@ export class SelectComponent implements ControlValueAccessor {
         return labelId ? `${labelId} ${this.triggerId}` : null;
     });
     private controlDisabled = signal(false);
-    isDisabled = computed(() => this.disabled() || this.controlDisabled());
+    isDisabled = computed(() => this.controlDisabled() || this.locked());
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
@@ -277,12 +278,20 @@ export class SelectComponent implements ControlValueAccessor {
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
+    readonly autofocus = input<boolean>(false);
+
     private overlayRef!: OverlayRef;
 
     private overlay = inject(Overlay);
     private overlayPositionBuilder = inject(OverlayPositionBuilder);
     private vcr = inject(ViewContainerRef);
     private destroyRef = inject(DestroyRef);
+
+    ngAfterViewInit(): void {
+        if (this.autofocus()) {
+            queueMicrotask(() => this.triggerBtn?.nativeElement.focus());
+        }
+    }
 
     toggle() {
         if (this.isDisabled() || this.readonly()) return;

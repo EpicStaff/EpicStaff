@@ -76,40 +76,6 @@ async def test_stream_releases_its_database_connection_before_the_live_updates(
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_run_session_stream_waits_for_redis_without_a_database_connection(
-    fake_async_redis, default_org
-):
-    graph = await sync_to_async(Graph.objects.create)(name="sse", org=default_org)
-    session = await sync_to_async(Session.objects.create)(
-        graph=graph, status=Session.SessionStatus.RUN, variables={}
-    )
-    stored_message = await sync_to_async(GraphSessionMessage.objects.create)(
-        session=session,
-        created_at=timezone.now(),
-        execution_order=1,
-        message_data={"message_type": "agent"},
-        uuid=uuid4(),
-    )
-    view = RunSessionSSEView()
-    view.kwargs = {"session_id": session.id}
-    # Published while the initial data was sent, so it is read back from the database.
-    view.hold_live_message(
-        {
-            "type": "message",
-            "channel": f"session:update:{session.id}:messages",
-            "data": json.dumps({"uuid": str(stored_message.uuid)}),
-        }
-    )
-    pubsub = _PubSubReportingTheConnection()
-
-    events = [event async for event in view.get_live_updates(pubsub)]
-
-    assert [event["data"]["uuid"] for event in events] == [stored_message.uuid]
-    assert pubsub.connection_open_while_waiting is False
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
 async def test_run_session_initial_replay_holds_no_database_connection_while_it_yields(
     default_org,
 ):
@@ -215,8 +181,10 @@ async def test_run_session_live_replay_holds_no_database_connection_while_it_yie
         }
     )
 
+    pubsub = _PubSubReportingTheConnection()
+
     connection_open_per_event = []
-    async for event in view.get_live_updates(_PubSubReportingTheConnection()):
+    async for event in view.get_live_updates(pubsub):
         connection_open_per_event.append((event["event"], await _database_connection_is_open()))
 
     assert connection_open_per_event == [
@@ -224,3 +192,4 @@ async def test_run_session_live_replay_holds_no_database_connection_while_it_yie
         ("status", False),
         ("done", False),
     ]
+    assert pubsub.connection_open_while_waiting is False

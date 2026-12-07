@@ -73,6 +73,11 @@ import { ToastService } from '../../../../services/notifications';
 import { NodeSecretsFieldComponent } from '../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
 import { CodeEditorComponent } from '../code-editor/code-editor.component';
 import {
+    brokenConnectionsOf,
+    BrokenToolConnection,
+    buildBrokenConnectionsDialog,
+} from './broken-connections-dialog.util';
+import {
     DrillStep,
     ParametersTableViewComponent,
 } from './components/parameters-table-view/parameters-table-view.component';
@@ -128,7 +133,7 @@ const BUILT_IN_SAVE_TOOLTIP =
     'Built-in tools are read-only. Create an editable copy to make changes; the original stays untouched.';
 
 const VARIABLES_SCHEMA_TOOLTIP =
-    'Variables must be a JSON array. Each item defines one parameter: name, type, description, input_type, required, and default_value. input_type can be agent_input (agent supplies it), user_input (configured/default value, hidden from the agent), or mixed (agent may override configured/default value).';
+    'Variables must be a JSON array. Each item defines one parameter: name, type, description, input_type, required, and default_value. input_type can be agent_input (agent supplies it), user_input (configured value, hidden from the agent; it may be left empty and set per surface connection), or mixed (agent may override configured/default value).';
 
 /** The user's last Parameters mode (table or JSON), stored as 'true' (table) or 'false' (JSON). */
 const PARAMETERS_TABLE_MODE_STORAGE_KEY = 'tools:parametersTableMode';
@@ -229,7 +234,9 @@ export class CreateCustomToolDialogComponent {
             validators: [Validators.required],
             asyncValidators: [this.uniqueNameValidator()],
         }),
-        description: this.fb.control(this.selectedTool()?.description ?? '', [Validators.required]),
+        description: this.fb.control({ value: this.selectedTool()?.description ?? '', disabled: this.isBuiltIn() }, [
+            Validators.required,
+        ]),
         pythonCode: this.fb.control(this.selectedTool()?.python_code?.code ?? DEFAULT_PYTHON_CODE, [
             Validators.required,
         ]),
@@ -315,7 +322,7 @@ export class CreateCustomToolDialogComponent {
 
     public readonly venvItems = computed<SelectItem[]>(() => [
         // Outside the groups, so it stays the first row rather than sinking under a heading.
-        { name: 'No venv', value: null },
+        { name: 'No virtual environment', value: null },
         ...toVenvSelectItems(this.venvs()),
     ]);
 
@@ -356,6 +363,15 @@ export class CreateCustomToolDialogComponent {
             const active = this.activeEditor();
             if (active === ActiveEditor.Json) {
                 queueMicrotask(() => this.monacoJsonEditor?.layout());
+            }
+        });
+
+        effect(() => {
+            const control = this.form.controls.description;
+            if (this.isBuiltIn()) {
+                control.disable({ emitEvent: false });
+            } else {
+                control.enable({ emitEvent: false });
             }
         });
 
@@ -431,7 +447,7 @@ export class CreateCustomToolDialogComponent {
                         caution:
                             'If you switch to table mode now, your <strong>progress will be lost</strong> and the <strong>table will be empty</strong>.',
                         confirmText: 'Stay and Fix',
-                        cancelText: 'Switch Anyway',
+                        cancelText: 'Switch anyway',
                         type: 'warning',
                     })
                     .pipe(takeUntilDestroyed(this.destroyRef))
@@ -460,7 +476,7 @@ export class CreateCustomToolDialogComponent {
                     message: 'Some fields have errors and cannot be fully represented in JSON.',
                     caution: 'If you switch to JSON now, incomplete fields may be <strong>dropped</strong>.',
                     confirmText: 'Stay and Fix',
-                    cancelText: 'Switch Anyway',
+                    cancelText: 'Switch anyway',
                     type: 'warning',
                 })
                 .pipe(takeUntilDestroyed(this.destroyRef))
@@ -677,6 +693,19 @@ export class CreateCustomToolDialogComponent {
         const editingTool = this.selectedTool();
         const action: SaveAction = editingTool === null ? 'create' : editingTool.built_in ? 'fork' : 'update';
 
+        this.save(action, editingTool, payload);
+    }
+
+    /**
+     * Sends the save. An update that would leave some of the tool's surface connections without a required setting is
+     * refused with the list of them; once the user confirms, it is sent again with that confirmation.
+     */
+    private save(
+        action: SaveAction,
+        editingTool: GetPythonCodeToolRequest | null,
+        payload: CreatePythonCodeToolPayload,
+        confirmBrokenConnections = false
+    ): void {
         this.isSaving.set(true);
         this.errorMessage.set(null);
 
@@ -684,7 +713,9 @@ export class CreateCustomToolDialogComponent {
             action === 'fork' && editingTool
                 ? this.customToolsService.copyPythonCodeTool(editingTool.id)
                 : editingTool
-                  ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload)
+                  ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload, {
+                        confirmBrokenConnections,
+                    })
                   : this.customToolsService.createPythonCodeToolV2(payload);
 
         request$
@@ -698,6 +729,13 @@ export class CreateCustomToolDialogComponent {
                     this.dialogRef.close(result);
                 }),
                 catchError((err: HttpErrorResponse) => {
+                    const brokenConnections = action === 'update' ? brokenConnectionsOf(err) : null;
+                    if (brokenConnections) {
+                        this.confirmBrokenConnections(brokenConnections, () =>
+                            this.save(action, editingTool, payload, true)
+                        );
+                        return EMPTY;
+                    }
                     console.error(`Error on tool ${action}:`, err);
                     this.showSaveError(err, SAVE_FAILURE_MESSAGES[action]);
                     return EMPTY;
@@ -706,6 +744,15 @@ export class CreateCustomToolDialogComponent {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe();
+    }
+
+    private confirmBrokenConnections(connections: BrokenToolConnection[], saveAnyway: () => void): void {
+        this.confirmDialog
+            .confirm(buildBrokenConnectionsDialog(connections))
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((result) => {
+                if (result === true) saveAnyway();
+            });
     }
 
     /**
@@ -723,7 +770,7 @@ export class CreateCustomToolDialogComponent {
                         new ExecutionTimeoutFormField(this.selectedTool()?.python_code?.execution_timeout, limits)
                     ),
                 error: () =>
-                    this.toast.error('Could not load the execution timeout limits, so the timeout cannot be edited.'),
+                    this.toast.error('Could not load the code timeout limits, so the timeout cannot be edited.'),
             });
     }
 
@@ -816,7 +863,7 @@ export class CreateCustomToolDialogComponent {
         // A built-in tool's save forks it unchanged: its read-only timeout is neither sent nor fixable here.
         const executionTimeout = this.executionTimeout();
         if (!this.isBuiltIn() && executionTimeout?.control.invalid) {
-            return `Execution timeout must be ${executionTimeoutMinimumRule(executionTimeout.limits.minSeconds)}`;
+            return `Code timeout must be ${executionTimeoutMinimumRule(executionTimeout.limits.minSeconds)}`;
         }
         return null;
     }

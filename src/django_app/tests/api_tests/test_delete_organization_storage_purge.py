@@ -78,37 +78,29 @@ def delete_org(client_as, superadmin, django_capture_on_commit_callbacks):
 
 
 @pytest.mark.django_db
-def test_a_failed_storage_purge_keeps_the_organization_and_its_files(
+def test_a_failed_purge_keeps_the_organization_and_a_retry_once_storage_is_back_deletes_it(
     delete_org, acme, beta, bucket
 ):
     Label.objects.create(name="kept-label", org=acme)
     _seed_files(bucket, acme)
+    _seed_files(bucket, beta)
+    acme_prefix = StorageManager.organization_prefix(acme.pk)
     bucket.reachable = False
 
-    response = delete_org(acme)
+    failed = delete_org(acme)
 
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.json()["code"] == "organization_storage_not_purged"
+    assert failed.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert failed.json()["code"] == "organization_storage_not_purged"
     assert Organization.objects.filter(pk=acme.pk).exists()
     assert Label.objects.filter(org=acme).exists()
-    assert len(bucket.keys_under(StorageManager.organization_prefix(acme.pk))) == 2
+    assert len(bucket.keys_under(acme_prefix)) == 2
 
-
-@pytest.mark.django_db
-def test_retrying_once_storage_is_back_deletes_the_organization_and_all_its_files(
-    delete_org, acme, beta, bucket
-):
-    _seed_files(bucket, acme)
-    _seed_files(bucket, beta)
-    bucket.reachable = False
-    delete_org(acme)
     bucket.reachable = True
+    retried = delete_org(acme)
 
-    response = delete_org(acme)
-
-    assert response.status_code == status.HTTP_200_OK
+    assert retried.status_code == status.HTTP_200_OK
     assert not Organization.objects.filter(pk=acme.pk).exists()
-    assert bucket.keys_under(StorageManager.organization_prefix(acme.pk)) == []
+    assert bucket.keys_under(acme_prefix) == []
     assert len(bucket.keys_under(StorageManager.organization_prefix(beta.pk))) == 2
 
 

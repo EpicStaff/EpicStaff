@@ -5,9 +5,9 @@
             <div class="form-group">
                 <app-knowledge-selector
                     formControlName="knowledge_collection"
-                    label="Select Knowledge Source"
-                    tooltipText="Choose a knowledge source to provide additional context and information for this agent."
-                    placeholder="Select Knowledge Source"
+                    label="Knowledge collection"
+                    tooltipText="Choose a knowledge collection to provide additional context and information for this agent."
+                    placeholder="Select knowledge collection"
                     [collections]="allKnowledgeSources()"
                     [loading]="loadingKnowledgeSources()"
                 />
@@ -345,7 +345,6 @@
                                             formControlName="dynamic_community_selection"
                                             label="Dynamic Community Selection"
                                             tooltipText="Enable dynamic selection of community reports per query."
-                                            [disabled]="displayValuesOnly()"
                                         />
                                     </div>
                                 </div>
@@ -515,7 +514,6 @@
                                                         formControlName="dynamic_search_keep_parent"
                                                         label="Keep Parent Community"
                                                         tooltipText="Keep parent community in the selection."
-                                                        [disabled]="displayValuesOnly()"
                                                     />
                                                 </div>
                                                 <div class="form-group">
@@ -523,7 +521,6 @@
                                                         formControlName="dynamic_search_use_summary"
                                                         label="Use Community Summary"
                                                         tooltipText="Use community summary instead of full context."
-                                                        [disabled]="displayValuesOnly()"
                                                     />
                                                 </div>
                                             </div>

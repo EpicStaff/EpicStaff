@@ -1,14 +1,17 @@
 from typing import Any, NamedTuple
 
+from agents.validators.surface_validator import agent_tool_name
 from ai_models.models import EmbeddingConfig, LLMConfig
-from ai_models.repository import CatalogRepository
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
+    provider_main_secret_argument,
 )
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
@@ -19,6 +22,7 @@ from src.shared.models import (
     BaseToolData,
     ClassificationConditionGroupData,
     ClassificationDecisionTableNodeData,
+    CombinedSurfacePythonToolData,
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
@@ -32,10 +36,8 @@ from src.shared.models import (
     KnowledgeNodeData,
     LLMConfigData,
     LLMData,
-    LocalhostConfigData,
     McpToolData,
     NaiveRagSearchConfig,
-    NgrokConfigData,
     PromptConfigData,
     PythonCodeData,
     PythonCodeToolData,
@@ -47,6 +49,7 @@ from src.shared.models import (
     TelegramTriggerNodeData,
     TelegramTriggerNodeFieldData,
     WebhookTriggerAuthData,
+    WebhookTriggerConfigData,
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
@@ -58,7 +61,7 @@ from storage_credentials.exceptions import (
 )
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.exceptions import ConfigProviderMissingError
+from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
 from tables.models import PythonCode, PythonCodeTool, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
@@ -89,17 +92,21 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
-    NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
 )
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
 from tables.services.realtime_surface_service import RealtimeSurfaceService
-from tables.services.secrets import assert_tool_secrets_declared, secret_resolver
+from tables.services.secrets import (
+    SecretResolutionError,
+    assert_tool_secrets_declared,
+    secret_resolver,
+)
 from tables.services.secrets.declaration_validator import binned_secret_names
+from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.storage_grants.flags import storage_grant_of
+from tables.services.webhook_allowed_senders import published_allowed_senders
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -113,7 +120,7 @@ class NodeRagCredentials(NamedTuple):
     Headers and connections keep their `epicstaff_secret(<name>)` markers; SecretResolver
     fills them on the published copy only. Connections are keyed by LiteLLM argument. The
     LLM parts are None for naive RAGs, which have no LLM, and everything is None for a node
-    without a RAG.
+    without a RAG. Each main secret argument names the LiteLLM argument the key is sent as.
     """
 
     embedder_api_key_secret_id: int | None = None
@@ -124,6 +131,8 @@ class NodeRagCredentials(NamedTuple):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
 
 def secret_names_prefetch(lookup: str) -> Prefetch:
@@ -213,6 +222,9 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=rag_credentials.embedder_parameters,
             llm_connection=rag_credentials.llm_connection,
             llm_parameters=rag_credentials.llm_parameters,
+            embedder_main_secret_argument=rag_credentials.embedder_main_secret_argument,
+            llm_main_secret_argument=rag_credentials.llm_main_secret_argument,
+            continue_on_search_error=knowledge_node.continue_on_search_error,
         )
 
     @staticmethod
@@ -238,6 +250,10 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=embedding_config_parameters(embedder) if embedder else None,
             llm_connection=llm_config_connection(llm) if llm else None,
             llm_parameters=llm_config_parameters(llm) if llm else None,
+            embedder_main_secret_argument=(
+                embedding_config_main_secret_argument(embedder) if embedder else "api_key"
+            ),
+            llm_main_secret_argument=llm_config_main_secret_argument(llm) if llm else "api_key",
         )
 
     def _resolve_allowed_paths_for_graph(self, graph_id: int) -> list[str]:
@@ -312,9 +328,19 @@ class ConverterService(metaclass=SingletonMeta):
         storage_allowed_paths_override: list[str] | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
+        connection: CombinedSurfacePythonToolData | None = None,
     ) -> BaseToolData:
+        """Convert a tool into its run payload.
+
+        `connection` applies to a PythonCodeTool only: its name, description and
+        settings replace the tool's own (see `convert_python_code_tool_to_pydantic`).
+        A named connection gets its own `unique_name`, so the agent keeps two
+        connections of one tool apart.
+        """
         if isinstance(tool, PythonCodeTool):
             unique_name = f"python-code-tool:{tool.pk}"
+            if connection is not None and connection.name:
+                unique_name = f"{unique_name}/{agent_tool_name(connection.name)}"
             data = self.convert_python_code_tool_to_pydantic(
                 tool,
                 graph_id=graph_id,
@@ -322,6 +348,7 @@ class ConverterService(metaclass=SingletonMeta):
                 storage_allowed_paths_override=storage_allowed_paths_override,
                 storage_org_prefix_override=storage_org_prefix_override,
                 org_id_override=org_id_override,
+                connection=connection,
             )
         elif isinstance(tool, PythonCodeToolConfig):
             unique_name = f"python-code-tool-config:{tool.pk}"
@@ -412,6 +439,8 @@ class ConverterService(metaclass=SingletonMeta):
             rag_embedder_parameters=surface_resolution.rag_embedder_parameters,
             rag_llm_connection=surface_resolution.rag_llm_connection,
             rag_llm_parameters=surface_resolution.rag_llm_parameters,
+            rag_embedder_main_secret_argument=surface_resolution.rag_embedder_main_secret_argument,
+            rag_llm_main_secret_argument=surface_resolution.rag_llm_main_secret_argument,
             llm=self.convert_llm_config_to_pydantic(ad.llm_config),
             memory=False,
             tools=surface_resolution.tools,
@@ -524,7 +553,16 @@ class ConverterService(metaclass=SingletonMeta):
         storage_allowed_paths_override: list[str] | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
+        connection: CombinedSurfacePythonToolData | None = None,
     ) -> PythonCodeToolData:
+        """Convert a python tool into its run payload, as `connection` configures it.
+
+        The connection's settings override the tool's user-set defaults. Their secret
+        markers stay in the code's globals as written, and each marker's secret name
+        joins `secret_names`, so the sandbox receives the secret the way declared
+        secrets travel and the tool reads it through `resolve_setting`. An empty name
+        or description falls back to the tool's own.
+        """
         storage_allowed_paths = None
         storage_org_prefix = None
         if python_code_tool.use_storage:
@@ -567,17 +605,21 @@ class ConverterService(metaclass=SingletonMeta):
             declared=set(python_code_data.secret_names),
             binned=binned_secret_names(python_code_tool.python_code),
         )
-        merged_kwargs = {**user_defaults, **(python_code_data.global_kwargs or {})}
+        settings = connection.settings if connection is not None else {}
+        merged_kwargs = {**user_defaults, **(python_code_data.global_kwargs or {}), **settings}
+        declared_names = python_code_data.secret_names
+        connection_names = sorted(extract_secret_marker_names(settings) - set(declared_names))
         python_code_data = PythonCodeData(
             **{**python_code_data.model_dump(), "global_kwargs": merged_kwargs},
             # model_dump() omits secret_names (exclude=True), so a plain re-splat
             # would silently drop the declaration for tools.
-            secret_names=python_code_data.secret_names,
+            secret_names=[*declared_names, *connection_names],
         )
         return PythonCodeToolData(
             id=python_code_tool.pk,
-            name=python_code_tool.name,
-            description=python_code_tool.description,
+            name=(connection.name if connection is not None else "") or python_code_tool.name,
+            description=(connection.description if connection is not None else "")
+            or python_code_tool.description,
             variables=variables,
             args_schema=ArgsSchema(**variables_to_args_schema(variables)),
             python_code=python_code_data,
@@ -680,6 +722,58 @@ class ConverterService(metaclass=SingletonMeta):
             config=self.convert_llm_config_data(config),
         )
 
+    def convert_fallback_llm_config(
+        self, config: LLMConfig | None, *, org_id: int | None, owner: str
+    ) -> tuple[LLMData | None, str | None]:
+        """Convert a fallback LLM config, or skip it when it cannot be used.
+
+        A broken fallback must not stop a run that works without it, unlike the primary.
+        It is dropped when it has no model, its model lost its provider, its settings need
+        review or a secret it references cannot be resolved in `org_id`: its API key, or
+        an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
+        secrets are only probed here: the payload keeps the secret id and the markers, and
+        `redis_service` resolves them when the run is published.
+
+        Args:
+            org_id: Organization the secrets must belong to: the agent's or the graph's org.
+            owner: The fallback's owner for the logs, e.g. "AgentDefinition 12".
+
+        Returns:
+            The fallback payload and no warning, or no payload and a warning naming the
+            config and the error class. The warning never carries the error text, which
+            may quote provider or secret details.
+        """
+        if config is None:
+            return None, None
+
+        try:
+            fallback_llm = self.convert_llm_config_to_pydantic(config)
+            if fallback_llm is None:
+                logger.warning(
+                    "Fallback LLM config {} of {} has no model, skipping it.", config.pk, owner
+                )
+                return None, (
+                    f'Fallback LLM config "{config.custom_name}" is unavailable (no model)'
+                    " and was skipped."
+                )
+            # Resolves every secret slot exactly as the run's publish will, on a copy.
+            secret_resolver.resolve_payload(payload=fallback_llm, org_id=org_id)
+        except (ConfigProviderMissingError, ConfigNeedsReviewError, SecretResolutionError) as error:
+            error_name = type(error).__name__
+            logger.warning(
+                "Fallback LLM config {} of {} is unavailable ({}), skipping it.",
+                config.pk,
+                owner,
+                error_name,
+            )
+            warning = (
+                f'Fallback LLM config "{config.custom_name}" is unavailable ({error_name})'
+                " and was skipped."
+            )
+            return None, warning
+
+        return fallback_llm, None
+
     def convert_system_one_config_to_pydantic(self, config: SystemOneConfig) -> SystemOneConfigData:
         """Convert a System One config into the payload sent to crew.
 
@@ -717,7 +811,7 @@ class ConverterService(metaclass=SingletonMeta):
             timeout=config.timeout,
             parameters=llm_config_parameters(config),
             connection=llm_config_connection(config),
-            main_secret_argument=_main_secret_argument(provider_name),
+            main_secret_argument=provider_main_secret_argument(provider_name),
             api_key_secret_id=config.api_key_secret_id,
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
@@ -750,7 +844,7 @@ class ConverterService(metaclass=SingletonMeta):
                 model=embedding_config.model.name,
                 parameters=embedding_config_parameters(embedding_config),
                 connection=embedding_config_connection(embedding_config),
-                main_secret_argument=_main_secret_argument(provider_name),
+                main_secret_argument=provider_main_secret_argument(provider_name),
                 api_key_secret_id=embedding_config.api_key_secret_id,
                 extra_headers=embedding_config.extra_headers,
             ),
@@ -932,6 +1026,12 @@ class ConverterService(metaclass=SingletonMeta):
                 attached_storage_paths=attached_storage_paths,
             )
 
+        fallback_llm, fallback_llm_warning = self.convert_fallback_llm_config(
+            node.fallback_llm_config,
+            org_id=org_id if org_id is not None else node.graph.org_id,
+            owner=f"ClassificationDecisionTableNode {node.pk}",
+        )
+
         return ClassificationDecisionTableNodeData(
             node_name=resolver(node.id),
             pre_python_code=pre_python_code_data,
@@ -944,6 +1044,9 @@ class ConverterService(metaclass=SingletonMeta):
             prompts=prompts_dict,
             default_next_node=resolver(node.default_next_node_id),
             next_error_node=resolver(node.next_error_node_id),
+            fallback_llm_config_id=node.fallback_llm_config_id,
+            fallback_llm=fallback_llm,
+            fallback_llm_warning=fallback_llm_warning,
         )
 
     def convert_decision_table_node_to_pydantic(
@@ -1149,47 +1252,32 @@ class ConverterService(metaclass=SingletonMeta):
         resolver: NodeNameResolver = SINGLE_LOOKUP_RESOLVER,
     ) -> SubGraphNodeData:
         return SubGraphNodeData(
+            id=subgraph_node.id,
             node_name=resolver(subgraph_node.id),
             subgraph_id=subgraph.id,
+            separate_session=subgraph_node.separate_session,
             input_map=subgraph_node.input_map,
             output_variable_path=subgraph_node.output_variable_path,
         )
 
-    def convert_ngrok_webhook_config_to_pydantic(
-        self, ngrok_webhook_config: NgrokWebhookConfig
-    ) -> NgrokConfigData:
-        auth_token = (
-            secret_resolver.resolve_sealed(
-                secret_id=ngrok_webhook_config.auth_token_secret_id,
-                org_id=ngrok_webhook_config.trigger.org_id,
-                context="NgrokWebhookConfig.auth_token",
-            )
-            or ""
-        )
-        auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
+    def convert_webhook_trigger_to_pydantic(
+        self, trigger: WebhookTrigger
+    ) -> WebhookTriggerConfigData:
+        """Build the config the webhook service serves `trigger` from.
 
-        return NgrokConfigData(
-            name=ngrok_webhook_config.trigger.path,
-            org_id=ngrok_webhook_config.trigger.org_id,
-            auth_token=auth_token,
-            domain=ngrok_webhook_config.domain,
-            region=ngrok_webhook_config.region,
+        Raises:
+            SecretResolutionError: The trigger's auth secret cannot be read.
+        """
+        auth = self._convert_trigger_auth(trigger)
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
+        return WebhookTriggerConfigData(
+            path=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
-
-    def convert_localhost_webhook_config_to_pydantic(
-        self, localhost_webhook_config: LocalhostWebhookConfig
-    ) -> LocalhostConfigData:
-        auth = self._convert_trigger_auth(localhost_webhook_config.trigger)
-
-        return LocalhostConfigData(
-            name=localhost_webhook_config.trigger.path,
-            org_id=localhost_webhook_config.trigger.org_id,
-            domain=localhost_webhook_config.domain,
-            auth=auth,
-        )
-
-
-def _main_secret_argument(provider_name: str) -> str:
-    provider = CatalogRepository.default().provider(provider_name)
-    return provider.main_secret_argument if provider else "api_key"

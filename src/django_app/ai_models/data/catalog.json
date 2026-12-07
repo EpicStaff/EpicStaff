@@ -72129,6 +72129,8 @@
       ],
       "label": "AI21",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "aleph_alpha": {
@@ -72163,6 +72165,8 @@
       ],
       "label": "Aleph Alpha",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "anthropic": {
@@ -72193,6 +72197,8 @@
       ],
       "label": "Anthropic",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "anyscale": {
@@ -72225,11 +72231,14 @@
       ],
       "label": "Anyscale",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "azure": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72278,15 +72287,19 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Azure",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "azure_ai": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72324,15 +72337,19 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Azure AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "bedrock": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "max_tokens"
         ]
@@ -72391,10 +72408,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Bedrock",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "clarifai": {
@@ -72426,6 +72446,8 @@
       ],
       "label": "Clarifai",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "cloudflare": {
@@ -72464,6 +72486,8 @@
       ],
       "label": "Cloudflare Workers AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "cohere": {
@@ -72501,6 +72525,8 @@
       ],
       "label": "Cohere",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "compactifai": {
@@ -72537,6 +72563,8 @@
       ],
       "label": "CompactifAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "dashscope": {
@@ -72573,11 +72601,14 @@
       ],
       "label": "DashScope",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "databricks": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72600,10 +72631,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Databricks",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "deepinfra": {
@@ -72637,6 +72671,8 @@
       ],
       "label": "DeepInfra",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "deepseek": {
@@ -72674,6 +72710,8 @@
       ],
       "label": "DeepSeek",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "featherless_ai": {
@@ -72709,11 +72747,14 @@
       ],
       "label": "Featherless AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "fireworks_ai": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -72741,10 +72782,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Fireworks AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "friendliai": {
@@ -72781,6 +72825,8 @@
       ],
       "label": "FriendliAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "galadriel": {
@@ -72817,6 +72863,8 @@
       ],
       "label": "Galadriel",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "gemini": {
@@ -72857,6 +72905,8 @@
       ],
       "label": "Gemini",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "github": {
@@ -72893,6 +72943,8 @@
       ],
       "label": "GitHub",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "groq": {
@@ -72929,6 +72981,8 @@
       ],
       "label": "Groq",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "heroku": {
@@ -72965,11 +73019,16 @@
       ],
       "label": "Heroku",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "hosted_vllm": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -72998,15 +73057,19 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Hosted vLLM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "huggingface": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73034,10 +73097,13 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Hugging Face",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "hyperbolic": {
@@ -73071,6 +73137,8 @@
       ],
       "label": "Hyperbolic",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "lambda_ai": {
@@ -73107,6 +73175,8 @@
       ],
       "label": "Lambda AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "meta_llama": {
@@ -73143,6 +73213,8 @@
       ],
       "label": "Meta Llama",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "mistral": {
@@ -73176,6 +73248,8 @@
       ],
       "label": "Mistral",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "morph": {
@@ -73201,6 +73275,8 @@
       ],
       "label": "Morph",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "novita": {
@@ -73239,11 +73315,16 @@
       ],
       "label": "Novita AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "nvidia_nim": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73268,15 +73349,21 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "NVIDIA NIM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "oci": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73354,15 +73441,19 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "OCI",
-      "main_secret_argument": "api_key",
+      "main_secret_argument": "oci_key",
+      "main_secret_help_text": "The stored secret that holds your OCI API signing key: the full PEM private key, including the BEGIN and END lines",
+      "main_secret_label": "Private key",
       "recommended": false
     },
     "ollama": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73387,10 +73478,13 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Ollama",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "openai": {
@@ -73434,11 +73528,16 @@
       ],
       "label": "OpenAI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": true
     },
     "openrouter": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73466,15 +73565,21 @@
       ],
       "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "OpenRouter",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "perplexity": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ],
         "llm": [
           "temperature",
           "top_p",
@@ -73497,10 +73602,13 @@
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "Perplexity",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "petals": {
@@ -73530,6 +73638,8 @@
       ],
       "label": "Petals",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "replicate": {
@@ -73561,6 +73671,8 @@
       ],
       "label": "Replicate",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "sagemaker": {
@@ -73568,6 +73680,7 @@
         "aws_sagemaker"
       ],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73627,12 +73740,15 @@
           "value_type": "text"
         }
       ],
-      "custom_models": false,
+      "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "AWS SageMaker",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "sambanova": {
@@ -73663,6 +73779,8 @@
       ],
       "label": "SambaNova",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "together_ai": {
@@ -73703,6 +73821,8 @@
       ],
       "label": "Together AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "v0": {
@@ -73728,6 +73848,8 @@
       ],
       "label": "v0",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "vertex_ai": {
@@ -73784,6 +73906,8 @@
       ],
       "label": "Vertex AI",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "vllm": {
@@ -73821,21 +73945,43 @@
       ],
       "label": "vLLM",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "voyage": {
       "aliases": [],
-      "common_parameters": {},
-      "connection_fields": [],
+      "common_parameters": {
+        "embedding": [
+          "dimensions"
+        ]
+      },
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
       "custom_models": false,
-      "kinds": [],
+      "kinds": [
+        "embedding"
+      ],
       "label": "Voyage",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "watsonx": {
       "aliases": [],
       "common_parameters": {
+        "embedding": [],
         "llm": [
           "temperature",
           "top_p",
@@ -73881,22 +74027,42 @@
           "value_type": "text"
         }
       ],
-      "custom_models": false,
+      "custom_models": true,
       "kinds": [
-        "llm"
+        "llm",
+        "embedding"
       ],
       "label": "watsonx",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     },
     "xinference": {
       "aliases": [],
-      "common_parameters": {},
-      "connection_fields": [],
-      "custom_models": false,
-      "kinds": [],
+      "common_parameters": {
+        "embedding": []
+      },
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": true,
+      "kinds": [
+        "embedding"
+      ],
       "label": "Xinference",
       "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
       "recommended": false
     }
   }

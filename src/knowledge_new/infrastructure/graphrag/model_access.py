@@ -31,6 +31,7 @@ def apply_request_access(
     extra_headers: dict[str, str],
     connection: dict[str, str],
     call_arguments: dict,
+    main_secret_argument: str = "api_key",
 ) -> None:
     """Complete `model_config`, as loaded from the database, with what a request supplies.
 
@@ -39,17 +40,24 @@ def apply_request_access(
     model catalog allows. The model string follows `litellm_call_model`, so an Azure config
     calls its `deployment_id`. graphrag_llm builds every litellm call from
     `model_provider/model`, the key and endpoint fields, then spreads `call_args` over them,
-    so the settings, the remaining connection arguments and the headers go there. Holds
-    secrets once applied: never log `model_config`.
+    so the settings, the remaining connection arguments and the headers go there. The key
+    fills `api_key` when `main_secret_argument` is `api_key`, and otherwise goes to
+    `call_args` under that name (OCI's `oci_key`). Holds secrets once applied: never log
+    `model_config`.
     """
     model = litellm_call_model(
         model_config.model_provider, model_config.model, connection.get("deployment_id")
     )
     provider = litellm_routed_provider(model)
-    arguments = LLMConfigData(model=model, connection=connection).connection_kwargs()
+    arguments = LLMConfigData(
+        model=model,
+        connection=connection,
+        main_secret_argument=main_secret_argument,
+        api_key=api_key,
+    ).connection_kwargs()
     model_config.model_provider = provider
     model_config.model = model.removeprefix(f"{provider}/")
-    model_config.api_key = api_key
+    model_config.api_key = arguments.pop("api_key", None)
     model_config.api_base = arguments.pop("api_base", None)
     model_config.api_version = arguments.pop("api_version", None)
     model_config.call_args = {**model_config.call_args, **call_arguments, **arguments}

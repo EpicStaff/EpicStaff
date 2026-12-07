@@ -1,43 +1,73 @@
-<div
-    class="dialog"
-    (appEnterSubmit)="onSave()"
-    [appEnterSubmitDisabled]="isSaving()"
->
-    <div class="header">
-        <h2 class="title">{{ title }}</h2>
-        <app-icon-button
-            icon="x"
-            ariaLabel="Close dialog"
-            size="2rem"
-            tooltip="Close"
-            (onClick)="onCancel()"
+<div class="dialog-wrapper">
+    <div
+        class="dialog"
+        data-test="realtime-config-dialog"
+        (appEnterSubmit)="onSave()"
+        [appEnterSubmitDisabled]="isSaving()"
+    >
+        <div class="header">
+            <h2 class="title">{{ title }}</h2>
+            <div class="header-actions">
+                @if (issues().length > 0) {
+                    <app-button
+                        iconSize="0.75rem"
+                        type="secondary"
+                        mod="small"
+                        leftIcon="exclamation-circle"
+                        [attr.aria-expanded]="isIssuesPanelOpen()"
+                        [attr.aria-label]="
+                            issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
+                        "
+                        (click)="toggleIssuesPanel()"
+                    >
+                        Show Issues
+                    </app-button>
+                }
+                <app-icon-button
+                    icon="x"
+                    ariaLabel="Close dialog"
+                    size="2rem"
+                    tooltip="Close"
+                    (onClick)="onCancel()"
+                />
+            </div>
+        </div>
+
+        <app-error-banner
+            class="error-banner"
+            [message]="saveError()"
         />
+
+        <app-realtime-config-form
+            [config]="data.config"
+            [provider]="data.provider"
+            (saved)="onSaved()"
+        />
+
+        <div class="footer">
+            <app-button
+                type="outline-primary"
+                (click)="onCancel()"
+            >
+                Cancel
+            </app-button>
+            <app-button
+                type="primary"
+                data-test="realtime-config-save-button"
+                [disabled]="isSaving()"
+                (click)="onSave()"
+            >
+                {{ saveLabel() }}
+            </app-button>
+        </div>
     </div>
 
-    <app-error-banner
-        class="error-banner"
-        [message]="saveError()"
-    />
-
-    <app-realtime-config-form
-        [config]="data.config"
-        [provider]="data.provider"
-        (saved)="onSaved()"
-    />
-
-    <div class="footer">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            type="primary"
-            [disabled]="isSaving()"
-            (click)="onSave()"
-        >
-            {{ saveLabel() }}
-        </app-button>
-    </div>
+    @if (isIssuesPanelOpen() && issues().length > 0) {
+        <app-issues-panel
+            class="dialog-wrapper__panel"
+            [issues]="issues()"
+            (scrollTo)="onScrollToIssue($event)"
+            (closed)="closeIssuesPanel()"
+        />
+    }
 </div>

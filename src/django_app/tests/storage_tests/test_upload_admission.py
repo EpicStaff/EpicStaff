@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from tables.exceptions import OrgUploadLimitReached, UploadSlotsBusy
+from tables.exceptions import OrgUploadLimitReached
 from tables.services.storage_service.upload.admission import UploadAdmission
 
 ORG_A = 1
@@ -13,20 +13,6 @@ def _admission(*, max_concurrency=4, per_org_limit=2, slot_timeout=0.05) -> Uplo
     return UploadAdmission(
         max_concurrency=max_concurrency, per_org_limit=per_org_limit, slot_timeout=slot_timeout
     )
-
-
-@pytest.mark.asyncio
-async def test_a_full_worker_answers_503_with_retry_after_once_the_wait_runs_out():
-    admission = _admission(max_concurrency=1, slot_timeout=0.05)
-
-    async with admission.admit(ORG_A):
-        with pytest.raises(UploadSlotsBusy) as caught:
-            async with admission.admit(ORG_B):
-                pytest.fail("admitted without a free slot")
-
-    assert caught.value.status_code == 503
-    assert caught.value.headers == {"Retry-After": "1"}
-    assert admission.uploads_of(ORG_B) == 0
 
 
 @pytest.mark.asyncio

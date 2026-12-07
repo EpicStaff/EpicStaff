@@ -200,28 +200,23 @@ class TestReplaceInPlace:
         with pytest.raises(GraphSaveVersionConflictError):
             Graph.increment_version_if_current(pk=holder.pk, expected=editor_save_version)
 
-    def test_replace_takes_the_renamed_flow_name(self, client_as, admin_acme, acme):
-        holder = _flow(acme, "My Flow")
-        export_data = _export(holder)
-        export_data[EntityType.GRAPH][0]["name"] = "Renamed Flow"
-
-        response = _import(client_as(admin_acme), acme, export_data, replace_existing=True)
-
-        assert response.status_code == 200
-        holder.refresh_from_db()
-        assert holder.name == "Renamed Flow"
-
-    def test_replace_name_taken_by_another_flow_gets_a_suffix(self, client_as, admin_acme, acme):
+    @pytest.mark.parametrize(
+        ("file_name", "stored_name"),
+        [("Renamed Flow", "Renamed Flow"), ("Taken", "Taken #2")],
+    )
+    def test_replace_takes_the_file_name_suffixed_when_another_flow_holds_it(
+        self, client_as, admin_acme, acme, file_name, stored_name
+    ):
         holder = _flow(acme, "My Flow")
         _flow(acme, "Taken")
         export_data = _export(holder)
-        export_data[EntityType.GRAPH][0]["name"] = "Taken"
+        export_data[EntityType.GRAPH][0]["name"] = file_name
 
         response = _import(client_as(admin_acme), acme, export_data, replace_existing=True)
 
         assert response.status_code == 200
         holder.refresh_from_db()
-        assert holder.name == "Taken #2"
+        assert holder.name == stored_name
 
     def test_parent_subgraph_node_keeps_pointing_at_the_replaced_flow(
         self, client_as, admin_acme, acme
@@ -298,19 +293,6 @@ class TestReplaceInPlace:
         assert notify.call_args.kwargs["new_save_version"] == holder.save_version
         assert notify.call_args.kwargs["user"] == admin_acme
 
-    def test_failed_replace_notifies_nobody(
-        self, client_as, admin_acme, acme, django_capture_on_commit_callbacks
-    ):
-        holder, export_data = _flow_edited_after_export(acme)
-        _append_invalid_note(export_data)
-
-        with mock.patch.object(GraphEditNotifier, "notify_graph_saved") as notify:
-            with django_capture_on_commit_callbacks(execute=True):
-                response = _import(client_as(admin_acme), acme, export_data, replace_existing=True)
-
-        assert response.status_code == 400
-        notify.assert_not_called()
-
     def test_file_cannot_soft_delete_the_replaced_flow(self, client_as, admin_acme, acme):
         holder, export_data = _flow_edited_after_export(acme)
         export_data[EntityType.GRAPH][0].update(
@@ -340,7 +322,6 @@ class TestReplaceInPlace:
         assert response.status_code == 200
         holder.refresh_from_db()
         assert holder.created_by_id == member_only.id
-
 
     def test_replace_of_unauthored_flow_leaves_it_unauthored_and_authors_new_nodes(
         self, client_as, admin_acme, acme
@@ -527,25 +508,25 @@ class TestReplaceLabels:
         holder.labels.set([Label.objects.create(org=org, name="Added Later")])
         return holder, export_data
 
-    def test_importing_labels_applies_the_file_labels(self, client_as, admin_acme, acme):
+    @pytest.mark.parametrize(
+        ("import_labels", "expected_labels"),
+        [(True, ["From File"]), (False, ["Added Later"])],
+    )
+    def test_import_labels_decides_whose_labels_the_flow_keeps(
+        self, client_as, admin_acme, acme, import_labels, expected_labels
+    ):
         holder, export_data = self._labelled_flow(acme)
 
         response = _import(
-            client_as(admin_acme), acme, export_data, replace_existing=True, import_labels=True
+            client_as(admin_acme),
+            acme,
+            export_data,
+            replace_existing=True,
+            import_labels=import_labels,
         )
 
         assert response.status_code == 200
-        assert list(holder.labels.values_list("name", flat=True)) == ["From File"]
-
-    def test_not_importing_labels_keeps_the_flows_labels(self, client_as, admin_acme, acme):
-        holder, export_data = self._labelled_flow(acme)
-
-        response = _import(
-            client_as(admin_acme), acme, export_data, replace_existing=True, import_labels=False
-        )
-
-        assert response.status_code == 200
-        assert list(holder.labels.values_list("name", flat=True)) == ["Added Later"]
+        assert list(holder.labels.values_list("name", flat=True)) == expected_labels
 
 
 @pytest.mark.django_db

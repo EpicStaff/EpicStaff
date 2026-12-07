@@ -42,19 +42,15 @@ export class RealtimeChannelService {
     getChannels(): Observable<RealtimeChannel[]> {
         return this.http
             .get<ApiListResponse<RealtimeChannel>>(this.channelUrl, { headers: this.headers })
-            .pipe(map((r) => r.results.map((c) => this.normalizeChannel(c))));
+            .pipe(map((r) => r.results));
     }
 
     createChannel(data: CreateRealtimeChannelRequest): Observable<RealtimeChannel> {
-        return this.http
-            .post<RealtimeChannel>(this.channelUrl, data, { headers: this.headers })
-            .pipe(map((c) => this.normalizeChannel(c)));
+        return this.http.post<RealtimeChannel>(this.channelUrl, data, { headers: this.headers });
     }
 
     updateChannel(data: UpdateRealtimeChannelRequest): Observable<RealtimeChannel> {
-        return this.http
-            .patch<RealtimeChannel>(`${this.channelUrl}${data.id}/`, data, { headers: this.headers })
-            .pipe(map((c) => this.normalizeChannel(c)));
+        return this.http.patch<RealtimeChannel>(`${this.channelUrl}${data.id}/`, data, { headers: this.headers });
     }
 
     deleteChannel(id: number): Observable<void> {
@@ -62,24 +58,13 @@ export class RealtimeChannelService {
     }
 
     createTwilioChannel(data: CreateTwilioChannelRequest): Observable<TwilioChannel> {
-        return this.http
-            .post<TwilioChannel>(this.twilioChannelUrl, data, { headers: this.headers })
-            .pipe(map((t) => this.normalizeTwilio(t)));
+        return this.http.post<TwilioChannel>(this.twilioChannelUrl, data, { headers: this.headers });
     }
 
     updateTwilioChannel(data: UpdateTwilioChannelRequest): Observable<TwilioChannel> {
-        return this.http
-            .patch<TwilioChannel>(`${this.twilioChannelUrl}${data.channel}/`, data, { headers: this.headers })
-            .pipe(map((t) => this.normalizeTwilio(t)));
-    }
-
-    private normalizeChannel(channel: RealtimeChannel): RealtimeChannel {
-        return channel.twilio ? { ...channel, twilio: this.normalizeTwilio(channel.twilio) } : channel;
-    }
-
-    private normalizeTwilio(twilio: TwilioChannel): TwilioChannel {
-        // The backend expands `webhook_trigger` as a nested object on read; keep it as-is.
-        return twilio;
+        return this.http.patch<TwilioChannel>(`${this.twilioChannelUrl}${data.channel}/`, data, {
+            headers: this.headers,
+        });
     }
 
     getPhoneNumbersForChannel(sid: string, authTokenSecretId: number): Observable<TwilioPhoneNumber[]> {

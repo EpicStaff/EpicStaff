@@ -56,60 +56,22 @@ async def collect_events(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("finish_reason", ["length", "stop"])
-async def test_finish_reason_is_propagated_into_done_event(finish_reason):
-    events = await collect_events(
-        [
-            make_chunk(content="Hel"),
-            make_chunk(content="lo"),
-            make_chunk(finish_reason=finish_reason),
-        ]
-    )
+@pytest.mark.parametrize(
+    ("chunks", "expected_finish_reason"),
+    [
+        ([make_chunk(content="Hel"), make_chunk(content="lo"), make_chunk(finish_reason="length")], "length"),
+        ([make_chunk(content="Hel"), make_chunk(content="lo", finish_reason="stop")], "stop"),
+        # A later chunk without a finish reason does not erase the one already seen.
+        ([make_chunk(content="Hel", finish_reason="length"), make_chunk(content="lo")], "length"),
+        ([make_chunk(content="Hel"), make_chunk(content="lo")], None),
+    ],
+    ids=["length", "stop", "keeps-last-non-empty", "provider-reports-none"],
+)
+async def test_tokens_stream_and_the_finish_reason_reaches_the_done_event(chunks, expected_finish_reason):
+    events = await collect_events(chunks)
 
     assert [event.content for event in events if isinstance(event, TokenEvent)] == ["Hel", "lo"]
-    assert events[-1] == DoneEvent(finish_reason=finish_reason)
-
-
-@pytest.mark.asyncio
-async def test_finish_reason_keeps_last_non_empty_value():
-    events = await collect_events(
-        [
-            make_chunk(content="Hello", finish_reason="length"),
-            make_chunk(content=None, finish_reason=None),
-        ]
-    )
-
-    assert events[-1].finish_reason == "length"
-
-
-@pytest.mark.asyncio
-async def test_finish_reason_is_none_when_provider_reports_none():
-    events = await collect_events([make_chunk(content="Hello")])
-
-    assert events[-1] == DoneEvent(finish_reason=None)
-
-
-@pytest.mark.asyncio
-async def test_generation_params_except_stop_reach_litellm_acompletion():
-    received_kwargs: dict = {}
-    client = make_client(
-        parameters={"reasoning_effort": "low", "stop": ["END"], "logit_bias": {"50256": -100.0}}
-    )
-
-    await collect_events([make_chunk(content="ok", finish_reason="stop")], client, received_kwargs)
-
-    assert received_kwargs["reasoning_effort"] == "low"
-    assert "stop" not in received_kwargs
-    assert received_kwargs["logit_bias"] == {"50256": -100.0}
-
-
-@pytest.mark.asyncio
-async def test_unset_reasoning_effort_is_not_sent_to_litellm_acompletion():
-    received_kwargs: dict = {}
-
-    await collect_events([make_chunk(content="ok", finish_reason="stop")], None, received_kwargs)
-
-    assert "reasoning_effort" not in received_kwargs
+    assert events[-1] == DoneEvent(finish_reason=expected_finish_reason)
 
 
 @pytest.mark.asyncio
@@ -191,25 +153,6 @@ async def stream_events_from(response) -> list:
         return [event async for event in make_groq_client().stream_completion([], [])]
 
 
-LITELLM_FIXED_MESSAGE = (
-    "litellm no longer turns a Groq error chunk into a ValueError. The bug this client "
-    "works around is fixed upstream: re-check whether _provider_error_from still needs to "
-    "walk the exception chain (the provider body may now be on the raised error itself) "
-    "and simplify it and these tests accordingly."
-)
-
-
-@pytest.mark.asyncio
-async def test_litellm_still_crashes_with_a_value_error_on_a_groq_error_chunk():
-    try:
-        async for _chunk in litellm_stream_over([GROQ_TOOL_USE_FAILED_CHUNK]):
-            pass  # pragma: no cover
-    except Exception as exc:
-        assert isinstance(exc, ValueError), LITELLM_FIXED_MESSAGE
-    else:
-        pytest.fail(LITELLM_FIXED_MESSAGE)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "raw_groq_chunks",
@@ -253,33 +196,30 @@ async def test_cyclic_exception_chain_without_provider_body_is_reraised():
 
 
 @pytest.mark.asyncio
-async def test_error_wrapped_in_an_error_envelope_body_is_found():
+@pytest.mark.parametrize(
+    ("body", "expected_code", "expected_message"),
+    [
+        ({"error": {"message": "rate limited", "code": "rate_limit_exceeded"}}, "rate_limit_exceeded", "rate limited"),
+        # A multi-line provider message must not forge log lines.
+        ({"message": "rate limited\nFAKE LOG LINE", "code": "rate_limit_exceeded"}, "rate_limit_exceeded", "rate limited FAKE LOG LINE"),
+    ],
+    ids=["error-envelope", "flattened-to-one-line"],
+)
+async def test_provider_error_body_surfaces_as_provider_error(body, expected_code, expected_message):
     class ProviderRejected(Exception):
-        body = {"error": {"message": "rate limited", "code": "rate_limit_exceeded"}}
+        pass
+
+    error = ProviderRejected()
+    error.body = body
 
     async def failing_stream():
-        raise ProviderRejected()
+        raise error
         yield  # pragma: no cover
 
     with pytest.raises(LLMProviderError) as excinfo:
         await stream_events_from(failing_stream())
 
-    assert (excinfo.value.code, excinfo.value.message) == ("rate_limit_exceeded", "rate limited")
-
-
-@pytest.mark.asyncio
-async def test_provider_message_is_flattened_to_one_line():
-    class ProviderRejected(Exception):
-        body = {"message": "rate limited\nFAKE LOG LINE", "code": "rate_limit_exceeded"}
-
-    async def failing_stream():
-        raise ProviderRejected()
-        yield  # pragma: no cover
-
-    with pytest.raises(LLMProviderError) as excinfo:
-        await stream_events_from(failing_stream())
-
-    assert excinfo.value.message == "rate limited FAKE LOG LINE"
+    assert (excinfo.value.code, excinfo.value.message) == (expected_code, expected_message)
 
 
 @pytest.mark.asyncio

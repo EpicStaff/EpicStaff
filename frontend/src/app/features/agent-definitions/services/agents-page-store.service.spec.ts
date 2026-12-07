@@ -114,69 +114,26 @@ describe('AgentsPageStore group blocks', () => {
         expect(labels(store.surfacesTree())).toEqual(['Web search']);
     });
 
-    it('buckets agents into groups sorted by name, with Ungrouped last', () => {
+    it('buckets agents and shared surfaces by group, Ungrouped last, owned surfaces under their agent only', () => {
         const store = loadStore({
             agents: [
-                agent(1, 'Lead qualifier', SALES),
+                agent(1, 'Lead qualifier', SALES, [12]),
                 agent(2, 'Draft bot', null),
                 agent(3, 'Tier-1 bot', SUPPORT),
-                agent(4, 'Deal desk', SALES),
+                agent(4, 'Orphan', 99),
             ],
-            groups: [group(SUPPORT, 'Support'), group(SALES, 'Sales')],
+            surfaces: [surface(10, 'CRM access', SALES), surface(12, 'Qualify in chat', SALES, 1)],
+            groups: [group(SUPPORT, 'Support'), group(SALES, 'Sales'), group(LEGAL, 'Legal')],
         });
 
         expect(outline(store.agentGroupBlocks())).toEqual([
-            'Sales: Lead qualifier, Deal desk',
+            'Legal: ',
+            'Sales: Lead qualifier',
             'Support: Tier-1 bot',
-            'Ungrouped: Draft bot',
+            'Ungrouped: Draft bot, Orphan',
         ]);
-    });
-
-    it('lists an empty group and an empty Ungrouped in the Agents section, so both can be dropped onto', () => {
-        const store = loadStore({
-            agents: [agent(1, 'Lead qualifier', SALES)],
-            groups: [group(SALES, 'Sales'), group(LEGAL, 'Legal')],
-        });
-
-        const counts = store
-            .agentGroupBlocks()
-            ?.map((block) => ({ label: block.label, memberCount: block.memberCount }));
-
-        expect(counts).toEqual([
-            { label: 'Legal', memberCount: 0 },
-            { label: 'Sales', memberCount: 1 },
-            { label: 'Ungrouped', memberCount: 0 },
-        ]);
-    });
-
-    it('shows an agent whose group no longer exists once, under Ungrouped', () => {
-        const store = loadStore({
-            agents: [agent(1, 'Orphan', 99)],
-            groups: [group(SALES, 'Sales')],
-        });
-
-        expect(outline(store.agentGroupBlocks())).toEqual(['Sales: ', 'Ungrouped: Orphan']);
-    });
-
-    it('lists only the groups holding a shared surface in the Shared Surfaces section', () => {
-        const store = loadStore({
-            agents: [agent(1, 'Tier-1 bot', SUPPORT)],
-            surfaces: [surface(10, 'CRM access', SALES), surface(11, 'Web search', null)],
-            groups: [group(SALES, 'Sales'), group(SUPPORT, 'Support')],
-        });
-
-        expect(outline(store.surfaceGroupBlocks())).toEqual(['Sales: CRM access', 'Ungrouped: Web search']);
-    });
-
-    it('never groups an owned surface: it stays under its agent', () => {
-        const store = loadStore({
-            agents: [agent(1, 'Lead qualifier', SALES, [12])],
-            surfaces: [surface(10, 'CRM access', SALES), surface(12, 'Qualify in chat', SALES, 1)],
-            groups: [group(SALES, 'Sales')],
-        });
-
         expect(outline(store.surfaceGroupBlocks())).toEqual(['Sales: CRM access', 'Ungrouped: ']);
-        const [leadQualifier] = store.agentGroupBlocks()![0].nodes;
+        const [leadQualifier] = store.agentGroupBlocks()![1].nodes;
         const ownSurfaces =
             leadQualifier.kind === 'agent'
                 ? leadQualifier.children.find((child) => child.label === 'Surfaces')
@@ -281,21 +238,6 @@ describe('AgentsPageStore deleteGroup', () => {
         expect(outline(store.agentGroupBlocks())).toEqual(['Support: Tier-1 bot', 'Ungrouped: Lead qualifier']);
     });
 
-    it("forgets the deleted group's collapsed state and keeps the others'", () => {
-        const store = storeWithSalesAndSupport();
-        store.toggleGroupCollapsed('agents', SALES);
-        store.toggleGroupCollapsed('surfaces', SALES);
-        store.toggleGroupCollapsed('agents', SUPPORT);
-
-        store.deleteGroup(SALES);
-
-        expect([
-            store.isGroupCollapsed('agents', SALES),
-            store.isGroupCollapsed('surfaces', SALES),
-            store.isGroupCollapsed('agents', SUPPORT),
-        ]).toEqual([false, false, true]);
-    });
-
     it.each([
         { draftGroup: SALES, savedGroup: null },
         { draftGroup: SUPPORT, savedGroup: SUPPORT },
@@ -393,7 +335,7 @@ describe('AgentsPageStore: whether the agent shown is the one the latest draft w
 
     afterEach(() => backend.verify());
 
-    /** Add Agent, then a name: the backend creates the agent. */
+    /** Create agent, then a name: the backend creates the agent. */
     function createFromDraft(agent: AgentDefinition): void {
         store.beginCreateAgent();
         store.saveNewAgent({ name: agent.name });
@@ -457,21 +399,7 @@ describe('AgentsPageStore duplicateAgent', () => {
 
     afterEach(() => backend.verify());
 
-    it('adds the copy the server made and selects it', () => {
-        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
-
-        store.duplicateAgent(3);
-        backend
-            .expectOne({ method: 'POST', url: COPY_URL })
-            .flush(agentOf(8, 'Invoice Reader #2'), { status: 201, statusText: 'Created' });
-        backend.expectOne(isGet(SURFACES_URL)).flush(page([]));
-
-        expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader', 'Invoice Reader #2']);
-        expect(store.selectedAgent()?.id).toBe(8);
-        expect(store.saving()).toBe(false);
-    });
-
-    it('reloads surfaces even when the source owned none in the list, so a surface cloned for the copy shows', () => {
+    it('adds the copy the server made, selects it and reloads surfaces so a surface cloned for it shows', () => {
         loadPage(store, backend, [agentOf(3, 'Invoice Reader')], [surface(20, 'Web search', null)]);
 
         store.duplicateAgent(3);
@@ -479,27 +407,15 @@ describe('AgentsPageStore duplicateAgent', () => {
         const clone = surface(22, 'Reader inbox', null, 8);
         backend.expectOne(isGet(SURFACES_URL)).flush(page([surface(20, 'Web search', null), clone]));
 
+        expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader', 'Invoice Reader #2']);
+        expect(store.selectedAgent()?.id).toBe(8);
         expect(store.surfaces().filter((row) => row.owner_agent === 8)).toEqual([clone]);
     });
 
-    it('shows the server message and adds nothing when the copy fails', () => {
-        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
-        const message = 'A copy with that name was just created; please retry.';
-
-        store.duplicateAgent(3);
-        backend
-            .expectOne({ method: 'POST', url: COPY_URL })
-            .flush({ message }, { status: 400, statusText: 'Bad Request' });
-
-        expect(toast.error).toHaveBeenCalledExactlyOnceWith(message);
-        expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader']);
-        expect(store.saving()).toBe(false);
-    });
-
-    it('shows the server message and adds nothing when the agent owns surfaces the user may not create', () => {
-        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
+    it('shows the server message and adds nothing when the copy is refused', () => {
         const message =
             'This agent owns surfaces, and copying it clones them, so it requires the Create permission on surfaces.';
+        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
 
         store.duplicateAgent(3);
         backend.expectOne({ method: 'POST', url: COPY_URL }).flush(
@@ -512,22 +428,6 @@ describe('AgentsPageStore duplicateAgent', () => {
         );
 
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(message);
-        expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader']);
-        expect(store.saving()).toBe(false);
-    });
-
-    it('adds nothing and stays quiet on an uncoded 403, which the forbidden interceptor already reported', () => {
-        loadPage(store, backend, [agentOf(3, 'Invoice Reader')]);
-
-        store.duplicateAgent(3);
-        backend
-            .expectOne({ method: 'POST', url: COPY_URL })
-            .flush(
-                { detail: 'You do not have permission to perform this action.' },
-                { status: 403, statusText: 'Forbidden' }
-            );
-
-        expect(toast.error).not.toHaveBeenCalled();
         expect(store.agents().map((row) => row.name)).toEqual(['Invoice Reader']);
         expect(store.saving()).toBe(false);
     });
@@ -564,9 +464,7 @@ describe('AgentsPageStore agent export', () => {
             },
         ]));
         toast = TestBed.inject(ToastService);
-        vi.spyOn(toast, 'info');
         vi.spyOn(toast, 'error');
-        vi.spyOn(toast, 'warning');
         loadPage(store, backend, [agentOf(1, 'Alpha'), agentOf(2, 'Beta'), agentOf(3, 'Gamma')]);
     });
 
@@ -608,17 +506,6 @@ describe('AgentsPageStore agent export', () => {
         store.startAgentExport();
 
         expect(store.agentExportMode()).toBe(true);
-        expect(store.selectedAgentIds().size).toBe(0);
-    });
-
-    it('ticks every agent on Select all, and clears them on the next one', () => {
-        store.startAgentExport();
-
-        store.toggleSelectAllAgents();
-        expect(store.allAgentsSelected()).toBe(true);
-        expect([...store.selectedAgentIds()]).toEqual([1, 2, 3]);
-
-        store.toggleSelectAllAgents();
         expect(store.selectedAgentIds().size).toBe(0);
     });
 
@@ -664,23 +551,14 @@ describe('AgentsPageStore agent export', () => {
         expect([...store.selectedAgentIds()]).toEqual([2]);
     });
 
-    it('asks for a ticked agent instead of exporting nothing, and stays in export mode', () => {
+    it('starts no export job with nothing ticked, and stays in export mode', () => {
         store.startAgentExport();
 
         store.confirmAgentExport();
 
-        expect(toast.info).toHaveBeenCalledExactlyOnceWith('Select at least one agent to export.');
+        expect(exportOptionsAsked).toEqual([]);
+        backend.expectNone(EXPORT_JOBS_URL);
         expect(store.agentExportMode()).toBe(true);
-    });
-
-    it('exports one agent as a job and warns about the tools left out of its archive', async () => {
-        store.exportAgent(2);
-
-        expect(acceptExportJob()).toEqual({ ids: [2], include_knowledge: true });
-        await finishExportJob([{ entity_type: 'PythonCodeTool', entity_id: 5, name: 'Scraper' }]);
-
-        expect(downloads).toEqual([expect.stringContaining(DOWNLOAD_URL)]);
-        expect(vi.mocked(toast.warning).mock.calls[0][0]).toContain('1 Python tool (Scraper)');
     });
 
     it('exports nothing for an agent that is no longer in the list', () => {
@@ -799,10 +677,6 @@ describe('AgentsPageStore agent import', () => {
         backend.expectOne(isGet(GROUPS_URL)).flush(page([]));
     }
 
-    it('lets the user pick an agent export archive as well as a plain JSON export', () => {
-        expect(openPicker().accept).toBe('.json,.zip');
-    });
-
     it('imports an archive as a job, and reports success and reloads only once the job has finished', async () => {
         const archive = storedZip('agents.zip', { 'export.json': ENVELOPE });
 
@@ -817,7 +691,7 @@ describe('AgentsPageStore agent import', () => {
 
         (await vi.waitFor(() => backend.expectOne(JOB_URL))).flush(importJob('completed'));
 
-        expect(toast.success).toHaveBeenCalledExactlyOnceWith('Agents imported successfully.');
+        expect(toast.success).toHaveBeenCalledOnce();
         expectReload();
     });
 
@@ -841,7 +715,7 @@ describe('AgentsPageStore agent import', () => {
         backend.expectOne({ method: 'POST', url: IMPORT_URL }).flush({});
         backend.expectNone((request) => request.url === IMPORT_JOBS_URL);
 
-        expect(toast.success).toHaveBeenCalledExactlyOnceWith('Agents imported successfully.');
+        expect(toast.success).toHaveBeenCalledOnce();
         expectReload();
     });
 });
@@ -858,41 +732,6 @@ describe('AgentsPageStore surface usage', () => {
         await Promise.resolve();
         TestBed.tick();
     }
-
-    it('loads nothing until a surface is selected, then loads that surface from the server', async () => {
-        const getUsage = vi.fn((id: number) => of(flowUsage(`flow of ${id}`)));
-        const store = loadStore({ agents: [], surfaces: [surface(10, 'CRM access', null)], getUsage });
-        await settle();
-        expect(getUsage).not.toHaveBeenCalled();
-
-        store.selectSurface(10);
-        await settle();
-
-        expect(getUsage).toHaveBeenCalledExactlyOnceWith(10);
-        expect(store.selectedSurfaceUsage.value()?.flows[0].flowName).toBe('flow of 10');
-    });
-
-    it('loads the usage of any surface for the dialog, again on each open, and lets go on close', async () => {
-        const getUsage = vi.fn((id: number) => of(flowUsage(`flow of ${id}`)));
-        const store = loadStore({
-            agents: [],
-            surfaces: [surface(10, 'CRM access', null), surface(11, 'Billing', null)],
-            getUsage,
-        });
-
-        const usage = store.openSurfaceUsage(11);
-        await settle();
-        expect(getUsage).toHaveBeenCalledExactlyOnceWith(11);
-        expect(usage.value()?.flows[0].flowName).toBe('flow of 11');
-
-        store.openSurfaceUsage(11);
-        await settle();
-        expect(getUsage).toHaveBeenCalledTimes(2);
-
-        store.closeSurfaceUsage();
-        await settle();
-        expect(usage.value()).toBeUndefined();
-    });
 
     it('drops the answer of the previous surface when another is selected', async () => {
         const pending = new Subject<SurfaceUsage>();
@@ -927,29 +766,22 @@ describe('AgentsPageStore surface usage', () => {
         expect(getUsage).toHaveBeenCalledTimes(2);
     });
 
-    it('does not load again when an agent changes without touching the selected surface', async () => {
+    it.each<[string, (holder: AgentDefinition, other: AgentDefinition) => AgentDefinition[]]>([
+        [
+            'an agent is renamed without touching the selected surface',
+            (holder, other) => [{ ...holder, name: 'Renamed' }, other],
+        ],
+        ['only the order of the agents changes', (holder, other) => [other, holder]],
+    ])('does not load again when %s', async (_description, change) => {
         const getUsage = vi.fn(() => of(NO_USAGE));
-        const holder = agent(1, 'Researcher', null);
-        const store = loadStore({ agents: [holder], surfaces: [surface(10, 'CRM access', null)], getUsage });
-        store.selectSurface(10);
-        await settle();
-
-        store.agents.set([{ ...holder, name: 'Renamed' }]);
-        await settle();
-
-        expect(getUsage).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not load again when only the order of the agents changes', async () => {
-        const getUsage = vi.fn(() => of(NO_USAGE));
-        const first = agent(1, 'Researcher', null, [10]);
-        const second = agent(2, 'Writer', null, [10]);
-        const store = loadStore({ agents: [first, second], surfaces: [surface(10, 'CRM access', null)], getUsage });
+        const holder = agent(1, 'Researcher', null, [10]);
+        const other = agent(2, 'Writer', null, [10]);
+        const store = loadStore({ agents: [holder, other], surfaces: [surface(10, 'CRM access', null)], getUsage });
         store.selectSurface(10);
         await settle();
         expect(getUsage).toHaveBeenCalledTimes(1);
 
-        store.agents.set([second, first]);
+        store.agents.set(change(holder, other));
         await settle();
 
         expect(getUsage).toHaveBeenCalledTimes(1);

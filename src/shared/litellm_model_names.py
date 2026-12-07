@@ -74,12 +74,14 @@ def litellm_lookup_name(provider_name: str | None, model_name: str) -> str:
 
 
 def _openai_row_model(model_name: str) -> str:
-    # litellm routes a vendor-prefixed name ("anthropic/claude-sonnet-4-6") and a known bare
-    # name ("claude-sonnet-4-6") to its own provider. An unknown bare name (a self-hosted
-    # OpenAI-compatible server's model) has no provider to route to, so it is OpenAI's.
-    # get_llm_provider is a local table lookup (no network I/O).
+    # litellm routes a provider-prefixed name ("anthropic/claude-sonnet-4-6") and a known bare
+    # name ("claude-sonnet-4-6") to its own provider. A name it cannot route (a self-hosted
+    # OpenAI-compatible server's "my-llama" or "BAAI/bge-m3", whose prefix is a namespace,
+    # not a provider) is OpenAI's. Both checks are local table lookups (no network I/O).
     if "/" in model_name:
-        return model_name
+        if model_name.split("/", 1)[0] in litellm.provider_list:
+            return model_name
+        return f"openai/{model_name}"
     try:
         litellm.get_llm_provider(model=model_name)
     except litellm.exceptions.BadRequestError:
@@ -93,9 +95,10 @@ def litellm_call_model(
     """Return the model string to pass to a litellm call for this LLM config row.
 
     The row's own provider wins. Azure rows call the deployment (falling back to the
-    model name when none is set). OpenAI rows and rows without a provider keep the model
-    name as stored, except that an OpenAI row's bare name litellm does not know becomes
-    `openai/<name>`; every other provider follows `litellm_lookup_name`.
+    model name, without its `azure/` prefix, when none is set). OpenAI rows and rows
+    without a provider keep the model name as stored, except that an OpenAI row's name
+    litellm cannot route (a bare name it does not know, or a prefix that is not a litellm
+    provider) becomes `openai/<name>`; every other provider follows `litellm_lookup_name`.
     """
     provider = (provider_name or "").lower().strip()
     if not provider:
@@ -103,7 +106,7 @@ def litellm_call_model(
     if provider == "openai":
         return _openai_row_model(model_name.strip())
     if provider in _AZURE_PROVIDERS:
-        deployment = (deployment_id or model_name).strip()
+        deployment = (deployment_id or "").strip() or model_name.strip().removeprefix("azure/")
         return f"azure/{deployment}"
     return litellm_lookup_name(provider_name, model_name)
 

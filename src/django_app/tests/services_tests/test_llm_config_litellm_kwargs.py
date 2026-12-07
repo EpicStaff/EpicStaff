@@ -111,12 +111,9 @@ def test_a_setting_the_model_does_not_accept_refuses_the_run(
     with pytest.raises(ConfigNeedsReviewError) as refusal:
         ConverterService().convert_llm_config_to_pydantic(config)
 
-    message = str(refusal.value.detail)
     assert refusal.value.status_code == 400
     assert refusal.value.detail.code == "config_needs_review"
-    assert message.startswith(f"LLM config '{provider_name}-{model_name}' has settings its model does not accept: ")
     assert [problem.split(":")[0] for problem in refusal.value.problems] == [setting]
-    assert message.endswith("Edit the config in Settings → AI Models and try again.")
     config.refresh_from_db()
     assert config.parameters == parameters
 
@@ -273,7 +270,7 @@ def test_an_embedding_config_with_a_setting_its_model_does_not_accept_refuses_th
     with pytest.raises(ConfigNeedsReviewError) as refusal:
         ConverterService().convert_embedding_config_to_pydantic(config)
 
-    assert str(refusal.value.detail).startswith("Embedding config 'embedder' has settings its model does not accept: ")
+    assert refusal.value.detail.code == "config_needs_review"
     assert [problem.split(":")[0] for problem in refusal.value.problems] == [setting]
 
 

@@ -154,7 +154,13 @@ class FakeResolver:
     """Returns a ResolvedAgent with a real AgentContext and empty ToolRegistry."""
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         context = AgentContext(
             agent=agent,
@@ -174,7 +180,13 @@ class FakeResolverWithTools:
     """Returns a ResolvedAgent with one registered tool so has_tools=True."""
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         context = AgentContext(
             agent=agent,
@@ -207,7 +219,13 @@ class RaisingResolver:
         self._error_type = error_type
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         raise self._error_type(self._message)
 

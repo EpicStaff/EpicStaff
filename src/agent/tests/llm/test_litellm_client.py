@@ -658,6 +658,7 @@ def _model_config_from_llm_config(provider: str, llm_config: LLMConfigData) -> d
     return _build_model_config(
         AgentContext(agent=agent, attachments=[], correlation_id="c", is_cancelled=never_cancelled),
         agent_cryptographer(),
+        lambda value: None,
     )
 
 

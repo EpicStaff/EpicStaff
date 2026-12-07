@@ -72,6 +72,13 @@ class ConnectionFieldSpec:
     litellm_argument: str
 
 
+# What the config form calls the main secret of a provider whose registry entry names none.
+DEFAULT_MAIN_SECRET_LABEL = "Provider key"
+DEFAULT_MAIN_SECRET_HELP_TEXT = (
+    "The stored secret that holds the provider key: the API key from your AI provider"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderSpec:
     """A provider and what EpicStaff can run with it.
@@ -80,7 +87,8 @@ class ProviderSpec:
     are the settings offered for a model the catalog does not know (a custom model).
     `aliases` are other names a database `Provider` row stores this provider under
     (e.g. `google_ai` for `gemini`). `main_secret_argument` is the LiteLLM argument the
-    config's API-key secret is sent as.
+    config's API-key secret is sent as; `main_secret_label` and `main_secret_help_text`
+    are what the config form calls that secret.
     """
 
     name: str
@@ -92,6 +100,8 @@ class ProviderSpec:
     common_parameters: Mapping[ModelKind, tuple[str, ...]]
     aliases: tuple[str, ...] = ()
     main_secret_argument: str = "api_key"
+    main_secret_label: str = DEFAULT_MAIN_SECRET_LABEL
+    main_secret_help_text: str = DEFAULT_MAIN_SECRET_HELP_TEXT
 
 
 @dataclass(frozen=True, slots=True)

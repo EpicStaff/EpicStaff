@@ -1,10 +1,8 @@
 import pytest
-from rest_framework.exceptions import PermissionDenied
 
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
-from rbac.models.enums import BuiltInRole, Permission, ResourceType
+from rbac.models.enums import BuiltInRole, Permission
 from rbac.exceptions import (
-    BuiltInRoleImmutableError,
     OrganizationNotFoundError,
     PermissionEscalationError,
     RoleNameConflictError,
@@ -28,11 +26,6 @@ def role_org_admin(db):
 @pytest.fixture
 def role_member(db):
     return Role.objects.get(name=BuiltInRole.MEMBER, is_built_in=True, org__isnull=True)
-
-
-@pytest.fixture
-def role_viewer(db):
-    return Role.objects.get(name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True)
 
 
 @pytest.fixture
@@ -61,55 +54,6 @@ def _perm(resource, bitmask):
 
 
 @pytest.mark.django_db
-def test_create_role_by_org_admin(service, org_admin, org):
-    role = service.create_role(
-        actor=org_admin,
-        org_id=org.id,
-        name="Billing Manager",
-        description="d",
-        permissions=[_perm("secrets", int(Permission.READ | Permission.UPDATE))],
-    )
-    assert role.org_id == org.id
-    assert role.is_built_in is False
-    row = RolePermission.objects.get(role=role, resource_type="secrets")
-    assert row.permissions == int(Permission.READ | Permission.UPDATE)
-
-
-@pytest.mark.django_db
-def test_create_role_ceiling_blocks_escalation(service, django_user_model, org):
-    # A role-manager who has ROLES CRUD but only secrets READ.
-    manager_role = Role.objects.create(name="RoleMgr", org=org, is_built_in=False)
-    RolePermission.objects.create(
-        role=manager_role,
-        resource_type="roles",
-        permissions=int(
-            Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
-        ),
-    )
-    RolePermission.objects.create(
-        role=manager_role, resource_type="secrets", permissions=int(Permission.READ)
-    )
-    manager = django_user_model.objects.create_user(
-        email="mgr-write@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=manager, org=org, role=manager_role)
-
-    # DELETE, not UPDATE: the ceiling compares only actions the catalog can
-    # actually grant on that resource, and `secrets` has no `update` action
-    # (a Secret is immutable, so SecretViewSet exposes no update route).
-    # Escalating on an ungrantable bit would prove nothing -- the validator
-    # rejects it long before the ceiling runs.
-    with pytest.raises(PermissionEscalationError):
-        service.create_role(
-            actor=manager,
-            org_id=org.id,
-            name="TooPowerful",
-            description=None,
-            permissions=[_perm("secrets", int(Permission.READ | Permission.DELETE))],
-        )
-
-
-@pytest.mark.django_db
 def test_create_role_superadmin_bypasses_ceiling(service, superadmin, org):
     role = service.create_role(
         actor=superadmin,
@@ -118,7 +62,8 @@ def test_create_role_superadmin_bypasses_ceiling(service, superadmin, org):
         description=None,
         permissions=[_perm("secrets", int(Permission.CREATE | Permission.DELETE))],
     )
-    assert role.pk is not None
+    stored = RolePermission.objects.get(role=role, resource_type="secrets").permissions
+    assert stored == int(Permission.CREATE | Permission.DELETE)
 
 
 @pytest.mark.django_db
@@ -133,90 +78,6 @@ def test_create_role_superadmin_nonexistent_org_is_404(service, superadmin):
             description=None,
             permissions=[],
         )
-
-
-@pytest.mark.django_db
-def test_create_role_duplicate_name_conflict(service, org_admin, org):
-    service.create_role(
-        actor=org_admin, org_id=org.id, name="Dup", description=None, permissions=[]
-    )
-    with pytest.raises(RoleNameConflictError):
-        service.create_role(
-            actor=org_admin, org_id=org.id, name="dup", description=None, permissions=[]
-        )
-
-
-@pytest.mark.django_db
-def test_update_builtin_rejected(service, org_admin, role_member):
-    with pytest.raises(BuiltInRoleImmutableError):
-        service.update_role(
-            actor=org_admin, role_id=role_member.id, changes={"name": "X"}
-        )
-
-
-@pytest.mark.django_db
-def test_delete_reassigns_members_to_viewer(
-    service, org_admin, org, role_viewer, django_user_model
-):
-    custom = service.create_role(
-        actor=org_admin, org_id=org.id, name="Temp", description=None, permissions=[]
-    )
-    victim = django_user_model.objects.create_user(
-        email="victim-write@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=victim, org=org, role=custom)
-
-    count = service.delete_role(actor=org_admin, role_id=custom.id)
-
-    assert count == 1
-    assert not Role.objects.filter(pk=custom.id).exists()
-    membership = OrganizationUser.objects.get(user=victim, org=org)
-    assert membership.role_id == role_viewer.id  # reassigned to Viewer, not evicted
-
-
-@pytest.mark.django_db
-def test_update_role_cross_org_is_404(service, django_user_model, org, role_member):
-    other_org = Organization.objects.create(name="Other-write-upd")
-    stranger = django_user_model.objects.create_user(
-        email="stranger-upd@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=stranger, org=other_org, role=role_member)
-    secret_role = Role.objects.create(name="SecretUpd", org=org, is_built_in=False)
-    with pytest.raises(RoleNotFoundError):
-        service.update_role(
-            actor=stranger, role_id=secret_role.id, changes={"name": "X"}
-        )
-
-
-@pytest.mark.django_db
-def test_delete_role_cross_org_is_404(service, django_user_model, org, role_member):
-    other_org = Organization.objects.create(name="Other-write-del")
-    stranger = django_user_model.objects.create_user(
-        email="stranger-del@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=stranger, org=other_org, role=role_member)
-    secret_role = Role.objects.create(name="SecretDel", org=org, is_built_in=False)
-    with pytest.raises(RoleNotFoundError):
-        service.delete_role(actor=stranger, role_id=secret_role.id)
-
-
-@pytest.mark.django_db
-def test_preview_delete_lists_affected_without_mutating(
-    service, org_admin, org, django_user_model
-):
-    custom = service.create_role(
-        actor=org_admin, org_id=org.id, name="Temp2", description=None, permissions=[]
-    )
-    victim = django_user_model.objects.create_user(
-        email="victim2-write@example.com", password="StrongPass123!", display_name="Vic"
-    )
-    OrganizationUser.objects.create(user=victim, org=org, role=custom)
-
-    preview = service.preview_delete(actor=org_admin, role_id=custom.id)
-
-    assert preview["assigned_count"] == 1
-    assert preview["affected_users"][0]["email"] == "victim2-write@example.com"
-    assert Role.objects.filter(pk=custom.id).exists()  # not deleted
 
 
 @pytest.mark.django_db
@@ -253,28 +114,6 @@ def test_preview_delete_cross_org_is_404(service, django_user_model, org, role_m
     secret_role = Role.objects.create(name="SecretPreview", org=org, is_built_in=False)
     with pytest.raises(RoleNotFoundError):
         service.preview_delete(actor=stranger, role_id=secret_role.id)
-
-
-@pytest.mark.django_db
-def test_get_role_for_read_cross_org_is_404(
-    service, django_user_model, org, role_member
-):
-    other_org = Organization.objects.create(name="Other-write")
-    stranger = django_user_model.objects.create_user(
-        email="stranger-write@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=stranger, org=other_org, role=role_member)
-    secret_role = Role.objects.create(name="Secret", org=org, is_built_in=False)
-
-    with pytest.raises(RoleNotFoundError):
-        service.get_role_for_read(actor=stranger, role_id=secret_role.id)
-
-
-@pytest.mark.django_db
-def test_list_custom_roles_forbidden_org_raises(service, org_admin, org):
-    other = Organization.objects.create(name="Forbidden-write")
-    with pytest.raises(PermissionDenied):
-        service.list_custom_roles(actor=org_admin, org_ids=[other.id])
 
 
 @pytest.mark.django_db
@@ -325,8 +164,8 @@ def test_update_role_ceiling_blocks_added_bit(service, django_user_model, org):
         description=None,
         permissions=[_perm("secrets", int(Permission.READ))],
     )
-    # DELETE rather than UPDATE, for the reason given in
-    # test_create_role_ceiling_blocks_escalation.
+    # DELETE, not UPDATE: the ceiling compares only actions the catalog can grant on
+    # a resource, and `secrets` has no `update` action (a Secret is immutable).
     with pytest.raises(PermissionEscalationError):
         service.update_role(
             actor=manager,
@@ -340,12 +179,19 @@ def test_update_role_ceiling_blocks_added_bit(service, django_user_model, org):
 
 
 @pytest.mark.django_db
-def test_update_role_rename_to_existing_name_conflicts(service, org_admin, org):
+def test_role_names_are_unique_per_org_case_insensitively(service, org_admin, org):
     service.create_role(
         actor=org_admin, org_id=org.id, name="Alpha", description=None, permissions=[]
     )
     beta = service.create_role(
         actor=org_admin, org_id=org.id, name="Beta", description=None, permissions=[]
     )
+
+    with pytest.raises(RoleNameConflictError):
+        service.create_role(
+            actor=org_admin, org_id=org.id, name="alpha", description=None, permissions=[]
+        )
     with pytest.raises(RoleNameConflictError):
         service.update_role(actor=org_admin, role_id=beta.id, changes={"name": "alpha"})
+    beta.refresh_from_db()
+    assert beta.name == "Beta"

@@ -63,31 +63,7 @@ function sentEdges(previous: FlowModel, current: FlowModel): Map<number | undefi
 }
 
 describe('saving the bends of plain edges', () => {
-    it('clears the stored bends of an edge that was loaded without them', () => {
-        const previous = loadedFlow();
-
-        expect(sentEdges(previous, routed(previous)).get(50)?.metadata).toEqual({ waypoints: [] });
-    });
-
-    it('sends nothing for an edge that never had stored bends', () => {
-        const previous = loadedFlow();
-
-        expect(sentEdges(previous, routed(previous)).has(51)).toBe(false);
-    });
-
-    it('sends nothing for an edge whose stored bends an earlier save already cleared', () => {
-        const previous = loadedFlow();
-
-        expect(sentEdges(previous, routed(previous)).has(53)).toBe(false);
-    });
-
-    it('sends nothing for an edge whose hand-placed bends are unchanged', () => {
-        const previous = loadedFlow();
-
-        expect(sentEdges(previous, routed(previous)).has(52)).toBe(false);
-    });
-
-    it('sends the new bends of an edge whose hand-placed bends were moved', () => {
+    it('clears bends dropped on load, sends moved hand-placed bends and nothing for router-drawn wires', () => {
         const previous = loadedFlow();
         const moved = [
             { x: 650, y: 30 },
@@ -100,7 +76,12 @@ describe('saving the bends of plain edges', () => {
             ),
         });
 
-        expect(sentEdges(previous, current).get(52)?.metadata).toEqual({ waypoints: moved });
+        const sent = sentEdges(previous, current);
+
+        expect(sent.get(50)?.metadata).toEqual({ waypoints: [] });
+        expect(sent.get(52)?.metadata).toEqual({ waypoints: moved });
+        expect(sent.has(51)).toBe(false);
+        expect(sent.has(53)).toBe(false);
     });
 
     it('clears the stored bends of an edge reset to automatic routing, not saving the routed ones', () => {

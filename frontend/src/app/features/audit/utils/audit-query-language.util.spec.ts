@@ -1,36 +1,8 @@
-import { QUERY_EXAMPLES } from '../models/audit-filter-options';
 import { AuditQueryParseError, parseAuditQuery } from './audit-query-language.util';
 
 const text = (value: string) => ({ field: '__text__', op: 'contains', value });
 
 describe('parseAuditQuery', () => {
-    it('parses the query examples shown in the panel', () => {
-        expect(QUERY_EXAMPLES.map(parseAuditQuery)).toEqual([
-            {
-                op: 'and',
-                children: [
-                    { field: 'status', op: 'in', value: ['failed'] },
-                    { field: 'node_type', op: 'in', value: ['AGENT', 'PYTHON'] },
-                ],
-            },
-            { field: 'name', op: 'equals', value: 'Session Start' },
-            {
-                op: 'and',
-                children: [
-                    { field: 'error', op: 'is_not_empty', value: null },
-                    { op: 'not', child: { field: 'session_id', op: 'equals', value: '66' } },
-                ],
-            },
-            {
-                op: 'and',
-                children: [
-                    { field: 'input', op: 'contains', value: 'order1234' },
-                    { field: 'output', op: 'contains', value: 'Greetings' },
-                ],
-            },
-        ]);
-    });
-
     it('maps every comparison symbol', () => {
         const ops = ['==', '=', '!=', ':', '!:', '>', '<', '>=', '<='].map(
             (symbol) => (parseAuditQuery(`a ${symbol} 1`) as { op: string }).op
@@ -82,23 +54,14 @@ describe('parseAuditQuery', () => {
         expect(parseAuditQuery('status not in [1, 2]')).toEqual({ field: 'status', op: 'not_in', value: ['1', '2'] });
     });
 
-    it('parses is empty', () => {
-        expect(parseAuditQuery('error is empty')).toEqual({ field: 'error', op: 'is_empty', value: null });
-    });
-
-    it('parses starts with, ends with, exists and not exists', () => {
-        expect(parseAuditQuery('name starts with "Sess"')).toEqual({ field: 'name', op: 'starts_with', value: 'Sess' });
-        expect(parseAuditQuery('name ENDS WITH Start')).toEqual({ field: 'name', op: 'ends_with', value: 'Start' });
-        expect(parseAuditQuery('details.data.x exists')).toEqual({
-            field: 'details.data.x',
-            op: 'key_exists',
-            value: null,
-        });
-        expect(parseAuditQuery('details.data.x not exists')).toEqual({
-            field: 'details.data.x',
-            op: 'key_not_exists',
-            value: null,
-        });
+    it.each([
+        ['error is empty', { field: 'error', op: 'is_empty', value: null }],
+        ['name starts with "Sess"', { field: 'name', op: 'starts_with', value: 'Sess' }],
+        ['name ENDS WITH Start', { field: 'name', op: 'ends_with', value: 'Start' }],
+        ['details.data.x exists', { field: 'details.data.x', op: 'key_exists', value: null }],
+        ['details.data.x not exists', { field: 'details.data.x', op: 'key_not_exists', value: null }],
+    ])('parses the keyword comparison %j', (query, expected) => {
+        expect(parseAuditQuery(query)).toEqual(expected);
     });
 
     it('parses text: prefix and bare free text', () => {

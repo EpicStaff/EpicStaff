@@ -82,7 +82,7 @@ export class AgentSurfacesPanelComponent {
     llmConfigId = input<number | null>(null);
     defaultSurfaces = input<AgentDefaultSurface[]>([]);
     sharedSurfaceIds = input<ReadonlySet<number>>(new Set<number>());
-    /** The groups in explorer order; "Add From Shared" lists the shared surfaces under them. */
+    /** The groups in explorer order; "Add from shared" lists the shared surfaces under them. */
     groups = input<LabelDto[]>([]);
     saving = input<boolean>(false);
     /** Last surface-save failure from the store; forwarded to each card for per-id revert. */
@@ -388,7 +388,7 @@ export class AgentSurfacesPanelComponent {
         const place = this.draftCategoryId();
         const card = this.draftSurfaceCard();
         if (!place || !card) return;
-        if (card.refuseIfKnowledgeInvalid()) return;
+        if (card.refuseIfKnowledgeInvalid() || card.refuseIfConnectionsIncomplete()) return;
         this.draftMaterializing = true;
         this.knownSurfaceIdsBeforeCreate.set(new Set(this.surfaces().map((s) => s.id)));
         this.createSurface.emit({ body: card.buildCreateRequest(name), place });

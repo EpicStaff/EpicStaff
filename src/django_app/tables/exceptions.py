@@ -97,6 +97,21 @@ class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
     default_code = "flow_with_trigger_nodes_requires_use_permission"
 
 
+class BuiltInToolCopyRequiresVenvCreateError(CustomAPIExeption):
+    """Raised when a caller who may not create venvs would copy a built-in tool with libraries.
+
+    The copy is a custom tool, so it no longer runs in the built-in tools' venv: copying
+    creates a venv with the tool's libraries in the caller's organization.
+    """
+
+    status_code = 403
+    default_detail = (
+        "Copying this built-in tool creates a venv for its libraries, which requires the "
+        "Create permission on venvs."
+    )
+    default_code = "built_in_tool_copy_requires_venv_create_permission"
+
+
 class CodeWithSecretsRequiresSecretsUsePermissionError(CustomAPIExeption):
     """Raised when a caller without USE on secrets would copy or restore code that reads secrets.
 
@@ -297,19 +312,6 @@ class TelegramRegistrationPreconditionError(RegisterTelegramTriggerError):
     """
 
 
-class TelegramTunnelUnavailableError(CustomAPIExeption):
-    """Raised when an explicit registration cannot get the trigger's tunnel URL.
-
-    The detail is fixed on purpose: the underlying error text is not safe to show.
-    """
-
-    status_code = 503
-    default_detail = (
-        "The webhook tunnel is not available yet. Check the trigger's tunnel and try again."
-    )
-    default_code = "telegram_tunnel_unavailable"
-
-
 class TelegramBotKeyNotConfiguredError(CustomAPIExeption):
     status_code = 400
     default_detail = "This Telegram trigger node has no bot key configured."
@@ -466,6 +468,38 @@ class DocumentNotFoundException(DocumentUploadException):
     def __init__(self, document_id):
         self.document_id = document_id
         super().__init__(f"Document with id {document_id} not found")
+
+
+class DocumentContentMissingException(CustomAPIExeption):
+    """A document's content is gone from object storage although its database row remains.
+
+    404 rather than 500: the row points at an object someone removed (a cleaned bucket, a
+    database restored without its bucket), which no retry fixes.
+    """
+
+    status_code = 404
+    default_detail = "The content of this document is missing from storage."
+    default_code = "document_content_missing"
+
+
+class DocumentNotEditableException(CustomAPIExeption):
+    """The document's type or the new text cannot be saved as an edit."""
+
+    status_code = 400
+    default_code = "document_not_editable"
+
+
+class DocumentIndexingInProgressException(CustomAPIExeption):
+    """A document the edit would reach is being indexed."""
+
+    status_code = 409
+    default_code = "document_indexing_in_progress"
+
+    def __init__(self, collection_names: list[str]):
+        super().__init__(
+            "The document is being indexed in these collections: "
+            f"{', '.join(collection_names)}. Try again once indexing finishes."
+        )
 
 
 class InvalidCollectionIdException(DocumentUploadException):
@@ -1314,3 +1348,24 @@ class ImportArchiveRejectedError(CustomAPIExeption):
         super().__init__(detail=message)
         # The error envelope reads the code from default_code.
         self.default_code = code
+
+
+class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
+    """A tool update would leave some of its surface connections unable to run.
+
+    409: the update is valid, but it makes a setting required that those connections
+    don't set. The response lists them under `broken_connections`; sending the update
+    again with `?confirm_broken_connections=true` saves it anyway.
+    """
+
+    status_code = 409
+    default_code = "tool_update_breaks_connections"
+    default_detail = (
+        "This change makes a setting required that some agents' connections of this tool "
+        "don't set, so they would fail to run. Set it in those connections, or confirm "
+        "to save anyway."
+    )
+
+    def __init__(self, broken_connections: list[dict]):
+        super().__init__()
+        self.extra_response_data = {"broken_connections": broken_connections}

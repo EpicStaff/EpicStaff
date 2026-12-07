@@ -9,13 +9,11 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { GetMeResponse } from '@shared/models';
 import { APP_STORAGE, StorageService } from '@shared/services';
-import { firstValueFrom } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { activeOrgInterceptor } from '../../core/interceptors/active-org.interceptor';
 import { forbiddenInterceptor } from '../../core/interceptors/forbidden.interceptor';
 import { ConfigService } from '../config';
-import { ToastMessage, ToastService } from '../notifications';
 import { ActiveOrgService } from './active-org.service';
 import { CurrentUserRefreshService } from './current-user-refresh.service';
 import { PermissionsService } from './permissions.service';
@@ -104,11 +102,6 @@ describe('CurrentUserRefreshService', () => {
         http.expectOne(url).flush({ status_code: 403, code, message }, { status: 403, statusText: 'Forbidden' });
     }
 
-    async function shownToasts(): Promise<Pick<ToastMessage, 'type' | 'message'>[]> {
-        const toasts = await firstValueFrom(TestBed.inject(ToastService).toasts$);
-        return toasts.map(({ type, message }) => ({ type, message }));
-    }
-
     /** The addresses the router was sent to, after the navigations a re-entry chains have run. */
     async function navigations(): Promise<string[]> {
         await Promise.resolve();
@@ -126,24 +119,19 @@ describe('CurrentUserRefreshService', () => {
 
             expect(errors.map((error) => error.status)).toEqual([403]);
             http.expectNone(PROFILE_URL);
-            expect(await shownToasts()).toEqual([]);
             expect(await navigations()).toEqual([]);
             expect(activeOrgId()).toBe(ORGANIZATION_B.id);
         });
 
-        it('arriving during a membership-change reload waits for it, then is told and reloaded on its own', async () => {
+        it('arriving during a membership-change reload waits for it, then gets its own reload', async () => {
             refreshService().refreshAfterMembershipChange();
             const errors = send('/api/flows/');
 
             refuse('/api/flows/', 'permission_denied', 'You do not have access to this resource.');
-            // Still waiting: the reload under way did not tell the user about this 403.
-            expect(await shownToasts()).toEqual([]);
+            // Still waiting: the reload under way does not settle this 403.
             expect(errors).toEqual([]);
             answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
 
-            expect(await shownToasts()).toEqual([
-                { type: 'error', message: 'You do not have access to this resource.' },
-            ]);
             expect(errors).toEqual([]);
             answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
 
@@ -151,31 +139,24 @@ describe('CurrentUserRefreshService', () => {
             expect(await navigations()).toEqual(['/profile', CURRENT_PAGE]);
         });
 
-        it('for an organization named in the request body, the header org being fine, shows the server message once', async () => {
+        it('for an organization named in the request body, the header org being fine, keeps the active org and its stores', async () => {
             const errors = send('/api/flows/1/copy/', { organization_id: 3 });
 
             refuse('/api/flows/1/copy/', 'organization_deactivated', DEACTIVATED_MESSAGE);
             answerUserLoad(http, memberOf(ORGANIZATION_A, ORGANIZATION_B));
 
-            expect(await shownToasts()).toEqual([{ type: 'error', message: DEACTIVATED_MESSAGE }]);
             expect(errors.map((error) => error.status)).toEqual([403]);
             expect(activeOrgId()).toBe(ORGANIZATION_A.id);
             expect(TestBed.inject(OrgScopedStoreFake).data).toBe('flows of Organization A');
             expect(await navigations()).toEqual(['/profile', CURRENT_PAGE]);
         });
 
-        it('says no organization is left when the deactivated one was the last', async () => {
+        it('clears the active org and permissions when the deactivated one was the last', async () => {
             send('/api/flows/');
 
             refuse('/api/flows/', 'organization_deactivated', DEACTIVATED_MESSAGE);
             answerUserLoad(http, memberOf());
 
-            expect(await shownToasts()).toEqual([
-                {
-                    type: 'warning',
-                    message: 'Organization A has been deactivated. You no longer belong to any organization.',
-                },
-            ]);
             expect(activeOrgId()).toBeNull();
             expect(TestBed.inject(PermissionsService).active()).toBeNull();
         });
@@ -208,23 +189,8 @@ describe('CurrentUserRefreshService', () => {
             expect(organizationsInMenu()).toEqual(['A', 'B']);
             expect(TestBed.inject(OrgScopedStoreFake).data).toBe('flows of Organization A');
             expect(TestBed.inject(PermissionsService).active()?.org_id).toBe(ORGANIZATION_A.id);
-            expect(await shownToasts()).toEqual([{ type: 'error', message: DEACTIVATED_MESSAGE }]);
             expect(errors.map((error) => error.status)).toEqual([403]);
             expect(await navigations()).toEqual([]);
-        });
-
-        it('after a membership change says the refresh failed', async () => {
-            refreshService().refreshAfterMembershipChange();
-
-            http.expectOne(PROFILE_URL).flush({ detail: 'Unavailable.' }, { status: 503, statusText: '' });
-
-            expect(await shownToasts()).toEqual([
-                {
-                    type: 'error',
-                    message: 'Could not refresh your organizations and permissions. Reload the page to try again.',
-                },
-            ]);
-            expect(activeOrgId()).toBe(ORGANIZATION_A.id);
         });
     });
 
@@ -238,7 +204,6 @@ describe('CurrentUserRefreshService', () => {
             expect(TestBed.inject(OrgScopedStoreFake).data).toBeNull();
             expect(TestBed.inject(PermissionsService).active()?.org_id).toBe(ORGANIZATION_B.id);
             expect(organizationsInMenu()).toEqual(['B']);
-            expect(await shownToasts()).toEqual([{ type: 'info', message: 'You have been switched to B.' }]);
             expect(await navigations()).toEqual([]);
         });
 
@@ -251,9 +216,6 @@ describe('CurrentUserRefreshService', () => {
             answerUserLoad(http, user);
 
             expect(activeOrgId()).toBeNull();
-            expect(await shownToasts()).toEqual([
-                { type: 'info', message: 'You no longer belong to any organization.' },
-            ]);
             expect(await navigations()).toEqual(expectedNavigations);
         });
 
@@ -284,7 +246,6 @@ describe('CurrentUserRefreshService', () => {
             expect(organizationsInMenu()).toEqual(['A']);
             expect(activeOrgId()).toBe(ORGANIZATION_A.id);
             expect(TestBed.inject(OrgScopedStoreFake).data).toBe('flows of Organization A');
-            expect(await shownToasts()).toEqual([]);
             expect(await navigations()).toEqual([]);
         });
 

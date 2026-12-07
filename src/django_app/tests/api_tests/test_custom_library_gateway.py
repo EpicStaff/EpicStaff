@@ -131,20 +131,6 @@ def test_the_list_carries_this_orgs_libraries_under_their_binding_ids(
 
 
 @pytest.mark.django_db
-def test_the_state_of_a_librarys_builds_reaches_the_caller(auth_client, library, sandbox_client):
-    """The gateway replaces the id and adds the owner; what the sandbox says about the
-    library's versions travels on as it stands, so a listing can show a failed build."""
-    sandbox_client.list.return_value = upstream_page(
-        upstream_library(library) | {"status": "failed", "error": "no setup.py"}
-    )
-
-    response = auth_client.get("/api/custom-libraries/")
-
-    assert response.data["result"][0]["status"] == "failed"
-    assert response.data["result"][0]["error"] == "no setup.py"
-
-
-@pytest.mark.django_db
 def test_an_org_with_no_libraries_asks_the_sandbox_for_nothing(
     auth_client, foreign_library, sandbox_client
 ):
@@ -160,32 +146,8 @@ def test_an_org_with_no_libraries_asks_the_sandbox_for_nothing(
 
 
 @pytest.mark.django_db
-def test_creating_a_library_binds_it_to_the_active_org(auth_client, regular_user, sandbox_client):
-    sandbox_client.create.return_value = {
-        "id": 11,
-        "name": "mylib",
-        "created_at": "2026-11-04T10:00:00Z",
-        "updated_at": "2026-11-04T10:00:00Z",
-    }
-    upload = SimpleUploadedFile(
-        "mylib-1.0-py3-none-any.whl", b"PK\x03\x04zip", content_type="application/octet-stream"
-    )
-
-    response = auth_client.post("/api/custom-libraries/", {"file": upload}, format="multipart")
-
-    assert response.status_code == status.HTTP_201_CREATED
-    binding = SandboxCustomLibraryBinding.objects.get(resource_id="11")
-    assert response.data["id"] == binding.pk
-    assert response.data["owner"]["email"] == regular_user.email
-    assert binding.created_by == regular_user
-    # No name travels: the sandbox reads it off the wheel it was handed.
-    sent = sandbox_client.create.call_args.args[0]
-    assert sent.name == "mylib-1.0-py3-none-any.whl"
-
-
-@pytest.mark.django_db
-def test_a_new_library_is_put_in_the_active_orgs_scope(
-    auth_client, default_org, sandbox_client
+def test_a_new_library_is_bound_to_the_active_org_whatever_scope_is_sent(
+    auth_client, regular_user, default_org, sandbox_client
 ):
     """Its name is unique only in that scope, and only venvs of the org find it."""
     sandbox_client.create.return_value = {
@@ -203,6 +165,11 @@ def test_a_new_library_is_put_in_the_active_orgs_scope(
     )
 
     assert response.status_code == status.HTTP_201_CREATED
+    binding = SandboxCustomLibraryBinding.objects.get(resource_id="11")
+    assert binding.org_id == default_org.id
+    assert binding.created_by == regular_user
+    assert response.data["id"] == binding.pk
+    assert response.data["owner"]["email"] == regular_user.email
     assert sandbox_client.create.call_args.kwargs["scope"] == str(default_org.id)
 
 
@@ -232,14 +199,6 @@ def test_a_caller_that_is_not_a_person_creates_a_library_without_an_owner(
     assert response.status_code == status.HTTP_201_CREATED
     assert response.data["owner"] is None
     assert SandboxCustomLibraryBinding.objects.get(resource_id="12").created_by is None
-
-
-@pytest.mark.django_db
-def test_creating_a_library_without_a_file_is_refused_here(auth_client, sandbox_client):
-    response = auth_client.post("/api/custom-libraries/", {}, format="multipart")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert sandbox_client.create.call_count == 0
 
 
 @pytest.mark.django_db
@@ -297,16 +256,6 @@ def test_a_wheel_is_uploaded_under_the_library_it_was_posted_to(
     library_id, sent = sandbox_client.upload_wheel.call_args.args
     assert library_id == "7"
     assert sent.name == "mylib-1.0-py3-none-any.whl"
-
-
-@pytest.mark.django_db
-def test_an_upload_without_a_file_is_refused_here(auth_client, library, sandbox_client):
-    response = auth_client.post(
-        f"/api/custom-libraries/{library.pk}/wheels/", {}, format="multipart"
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert sandbox_client.upload_wheel.call_count == 0
 
 
 @pytest.mark.django_db

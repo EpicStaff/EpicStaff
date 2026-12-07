@@ -4,10 +4,11 @@ from application.ports import AbstractEmbedder
 from domain.models import Embedding, EmbeddingConfig
 from infrastructure.database.mappers.embedding_arguments import embedding_call_arguments
 from infrastructure.token_estimation import count_tokens_batch, qualified_model_name
+from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
 from src.shared.models.ai_providers import EmbedderConfigData
 
 
-def _connection_arguments(config: EmbeddingConfig, api_key: str) -> dict:
+def _connection_arguments(config: EmbeddingConfig, api_key: str | None) -> dict:
     """The key, connection arguments and headers for `config`, applied to every provider.
 
     The embedding config's own `api_base` and `extra_headers` win; the deployment-wide
@@ -17,7 +18,10 @@ def _connection_arguments(config: EmbeddingConfig, api_key: str) -> dict:
     not the full embeddings URL. Holds secrets: never log it.
     """
     arguments = EmbedderConfigData(
-        model=config.model, connection=config.connection, api_key=api_key
+        model=config.model,
+        connection=config.connection,
+        main_secret_argument=config.main_secret_argument,
+        api_key=api_key,
     ).connection_kwargs()
     if "api_base" not in arguments and settings.CUSTOM_EMBED_BASE_URL:
         arguments["api_base"] = settings.CUSTOM_EMBED_BASE_URL
@@ -27,14 +31,17 @@ def _connection_arguments(config: EmbeddingConfig, api_key: str) -> dict:
 
 
 class LiteLLMEmbedder(AbstractEmbedder):
-    """Embed text through litellm, routing to the provider by `config.provider`."""
+    """Embed text through litellm, naming the model with the shared rule for `config.provider`."""
 
     async def _embed(self, text: str) -> Embedding:
         text = text.replace("\n", " ")
+        model = litellm_call_model(
+            self.config.provider, self.config.model, self.config.connection.get("deployment_id")
+        )
         response = await litellm.aembedding(
             input=[text],
-            model=self.config.model,
-            custom_llm_provider=self.config.provider,
+            model=model,
+            custom_llm_provider=litellm_routed_provider(model),
             **{
                 **embedding_call_arguments(self.config.parameters),
                 **_connection_arguments(self.config, self.api_key),

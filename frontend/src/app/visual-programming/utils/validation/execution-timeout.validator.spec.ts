@@ -43,7 +43,7 @@ function tableNode(
 }
 
 describe('invalidExecutionTimeoutMessages', () => {
-    const message = (name: string): string => `"${name}" needs an execution timeout of at least 5 seconds`;
+    const message = (name: string): string => `"${name}" needs a code timeout of at least 5 seconds`;
 
     it('names each node with an invalid timeout on one of its codes', () => {
         const nodes = [

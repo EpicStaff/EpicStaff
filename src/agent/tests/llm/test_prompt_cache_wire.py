@@ -135,7 +135,7 @@ def _model_config(provider: str, model: str, *, prompt_caching_enabled: bool) ->
     context = AgentContext(
         agent=agent, attachments=[], correlation_id="c", is_cancelled=never_cancelled
     )
-    return _build_model_config(context, agent_cryptographer())
+    return _build_model_config(context, agent_cryptographer(), lambda _secret: None)
 
 
 async def _send(messages: list[dict], model_config: dict) -> None:

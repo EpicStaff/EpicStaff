@@ -6,7 +6,7 @@
 >
     <div class="header-left">
         <h3 class="title">AI Models</h3>
-        <p class="subtitle">Models your agents, crews and tools use, and which model each role uses by default.</p>
+        <p class="subtitle">Models your agents and tools use, and which model each role uses by default.</p>
     </div>
 
     <div
@@ -78,9 +78,10 @@
                 *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Create]"
                 type="button"
                 class="add-button text-body-medium"
-                matTooltip="Add Model"
+                data-test="ai-models-create-button"
+                matTooltip="Create model"
                 [class.add-button--icon-only]="toolbarIcons().action"
-                [attr.aria-label]="toolbarIcons().action ? 'Add Model' : null"
+                [attr.aria-label]="toolbarIcons().action ? 'Create model' : null"
                 [matTooltipDisabled]="!toolbarIcons().action"
                 [cdkMenuTriggerFor]="addMenu"
                 [cdkMenuPosition]="addMenuPositions"
@@ -91,7 +92,7 @@
                     aria-hidden="true"
                 />
                 @if (!toolbarIcons().action) {
-                    <span>Add Model</span>
+                    <span>Create model</span>
                 }
             </button>
         }
@@ -105,6 +106,7 @@
                         cdkMenuItem
                         type="button"
                         class="add-menu__item"
+                        [attr.data-test]="'ai-models-create-menu-item-' + option.key"
                         (cdkMenuItemTriggered)="addClicked.emit(option.key)"
                     >
                         {{ option.label }}

@@ -1,5 +1,6 @@
 <div class="toolbar">
     <app-search
+        data-test="users-search-input"
         placeholder="Enter name or email..."
         [width]="'240px'"
         [(searchTerm)]="searchTerm"
@@ -9,6 +10,7 @@
         <app-table-column-picker [table]="table" />
         <app-button
             #mainAction
+            data-test="users-create-button"
             *appHasPermissionInAnyOrg="[ResourceCode.Memberships, ActionCode.Create]"
             type="primary"
             leftIcon="plus"
@@ -158,12 +160,14 @@
         >
             @if (!isEditHidden(row)) {
                 <app-edit-button
+                    data-test="users-edit-button"
                     tooltip="Edit user"
                     (triggered)="onEditUser(row)"
                 />
             }
             @if (showReactivate(row)) {
                 <app-activate-button
+                    data-test="users-reactivate-button"
                     tooltip="Reactivate account"
                     (triggered)="onReactivate(row)"
                 />
@@ -171,6 +175,7 @@
             @if (showDeactivate(row)) {
                 <app-stop-button
                     variant="pause"
+                    data-test="users-deactivate-button"
                     tooltip="Deactivate account"
                     (triggered)="onDeactivate(row)"
                 />
@@ -183,6 +188,7 @@
             }
             @if (showHardDelete(row)) {
                 <app-delete-button
+                    data-test="users-hard-delete-button"
                     tooltip="Delete account permanently"
                     (triggered)="onHardDeleteUser(row)"
                 />

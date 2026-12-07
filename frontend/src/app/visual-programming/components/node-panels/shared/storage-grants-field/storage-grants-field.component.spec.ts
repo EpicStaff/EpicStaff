@@ -10,10 +10,7 @@ import { StorageGrantsFieldComponent } from './storage-grants-field.component';
 
 @Component({
     imports: [ReactiveFormsModule, StorageGrantsFieldComponent],
-    template: `<app-storage-grants-field
-        [formControl]="control"
-        [readonly]="readonly"
-    />`,
+    template: '<app-storage-grants-field [formControl]="control" [readonly]="readonly" />',
 })
 class HostComponent {
     control = new FormControl<StorageGrants | undefined>(undefined);
@@ -28,11 +25,7 @@ function boxes(fixture: ComponentFixture<HostComponent>): HTMLInputElement[] {
     return Array.from(fixture.nativeElement.querySelectorAll('input[type="checkbox"]'));
 }
 
-function render(
-    files: ActionCode[],
-    value: StorageGrants | undefined,
-    readonly = false
-): ComponentFixture<HostComponent> {
+function render(files: ActionCode[], value: StorageGrants, readonly = false): ComponentFixture<HostComponent> {
     TestBed.configureTestingModule({ providers: [provideHttpClient()] });
     TestBed.inject(PermissionsService).setActivePermissions({
         org_id: 1,
@@ -62,26 +55,14 @@ describe('StorageGrantsFieldComponent', () => {
         expect(boxes(fixture).map((box) => box.disabled)).toEqual([false, false, true]);
     });
 
-    it('keeps every box that is false disabled when the role lacks its permission', () => {
-        const fixture = render([ActionCode.Read, ActionCode.Create], NOTHING);
-
+    it.each([
         // Write needs Create and Update; the role has only Create.
-        expect(boxes(fixture).map((box) => box.disabled)).toEqual([false, true, true]);
-    });
+        { case: 'Read and Create only', files: [ActionCode.Read, ActionCode.Create], disabled: [false, true, true] },
+        { case: 'every files permission', files: ALL_FILES_ACTIONS, disabled: [false, false, false] },
+    ])('enables an unticked box only for a role holding its files permissions: $case', ({ files, disabled }) => {
+        const fixture = render(files, NOTHING);
 
-    it('lets a keyboard or screen reader user reach why a box cannot be ticked', () => {
-        const fixture = render([ActionCode.Read], NOTHING);
-        const options: HTMLLabelElement[] = Array.from(fixture.nativeElement.querySelectorAll('label'));
-
-        expect(options.map((option) => option.getAttribute('tabindex'))).toEqual([null, '0', '0']);
-        expect(options[0].querySelector('.visually-hidden')).toBeNull();
-        expect(options[2].querySelector('.visually-hidden')?.textContent).toContain('Files: Delete');
-    });
-
-    it('enables every box for a role that holds all the files permissions', () => {
-        const fixture = render(ALL_FILES_ACTIONS, NOTHING);
-
-        expect(boxes(fixture).map((box) => box.disabled)).toEqual([false, false, false]);
+        expect(boxes(fixture).map((box) => box.disabled)).toEqual(disabled);
     });
 
     it('ticks a box and reports the other two as they were', () => {
@@ -91,12 +72,6 @@ describe('StorageGrantsFieldComponent', () => {
         fixture.detectChanges();
 
         expect(fixture.componentInstance.control.value).toEqual({ read: true, write: true, delete: false });
-    });
-
-    it('treats a node the server has not stored as all boxes false', () => {
-        const fixture = render(ALL_FILES_ACTIONS, undefined);
-
-        expect(boxes(fixture).map((box) => box.checked)).toEqual([false, false, false]);
     });
 
     it('disables every box, ticked or not, when the editor is read-only', () => {

@@ -19,11 +19,7 @@ from tables.models.graph_models import (
 )
 from tables.models.python_models import PythonCode
 from tables.services.session_manager_service import SessionManagerService
-from utils.graph_utils import (
-    NodeNameResolver,
-    node_label,
-    runtime_node_name,
-)
+from utils.graph_utils import runtime_node_name
 
 
 def _python_node(graph: Graph, node_name: str, node_number: int) -> PythonNode:
@@ -35,39 +31,8 @@ def _python_node(graph: Graph, node_name: str, node_number: int) -> PythonNode:
     )
 
 
-@pytest.mark.parametrize(
-    ("node_name", "node_number", "expected"),
-    [
-        ("Python", 3, "Python #3"),
-        ("Python", None, "Python"),
-        ("Python", 0, "Python #0"),
-        ("Name with #hash", 12, "Name with #hash #12"),
-    ],
-)
-def test_node_label(node_name, node_number, expected):
-    assert node_label(node_name=node_name, node_number=node_number) == expected
-
-
-@pytest.mark.parametrize(
-    ("node_name", "node_number", "node_id", "expected"),
-    [
-        ("Python", 3, 12345, "Python #3 #12345"),
-        ("Python", None, 12345, "Python #12345"),
-        ("__end_node__", None, 7, "__end_node__ #7"),
-    ],
-)
-def test_runtime_node_name(node_name, node_number, node_id, expected):
-    assert (
-        runtime_node_name(node_name=node_name, node_number=node_number, node_id=node_id)
-        == expected
-    )
-
-
-@pytest.mark.django_db
-def test_unscoped_resolver_includes_the_node_number(graph):
-    node = _python_node(graph, "Py", node_number=3)
-
-    assert NodeNameResolver()(node.id) == f"Py #3 #{node.id}"
+def test_a_node_numbered_zero_keeps_its_badge():
+    assert runtime_node_name(node_name="Python", node_number=0, node_id=12345) == "Python #0 #12345"
 
 
 @pytest.mark.django_db

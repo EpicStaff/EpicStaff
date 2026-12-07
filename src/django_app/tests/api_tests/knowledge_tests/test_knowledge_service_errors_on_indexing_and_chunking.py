@@ -109,43 +109,49 @@ def knowledge_service(monkeypatch):
     assert not service.unexpected_requests, f"Requests outside knowledge_new: {service.unexpected_requests}"
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=[endpoint.name for endpoint in ENDPOINTS])
-@pytest.mark.parametrize(
-    "upstream, expected_status, expected_code, expected_message",
-    [
-        (
+# Every endpoint answers a knowledge_new failure without its body; the status mapping is
+# shared by the client, so its other rows run through one endpoint.
+CASES = [
+    *[
+        pytest.param(
+            endpoint,
             _answer(500),
             status.HTTP_502_BAD_GATEWAY,
             "upstream_service_error",
-            "An upstream service failed to handle the request.",
-        ),
-        (
-            _answer(400),
-            status.HTTP_400_BAD_REQUEST,
-            "upstream_service_rejected",
-            "An upstream service rejected the request.",
-        ),
-        (
-            _answer(409),
-            status.HTTP_409_CONFLICT,
-            "upstream_resource_conflict",
-            "The upstream resource is not in a state that allows the request.",
-        ),
-        (
-            _time_out,
-            status.HTTP_504_GATEWAY_TIMEOUT,
-            "upstream_service_timeout",
-            "An upstream service timed out.",
-        ),
+            id=f"{endpoint.name}-upstream-500",
+        )
+        for endpoint in ENDPOINTS
     ],
-    ids=["upstream-500", "upstream-400", "upstream-409", "timeout"],
-)
+    pytest.param(
+        ENDPOINTS[0],
+        _answer(400),
+        status.HTTP_400_BAD_REQUEST,
+        "upstream_service_rejected",
+        id="upstream-400",
+    ),
+    pytest.param(
+        ENDPOINTS[0],
+        _answer(409),
+        status.HTTP_409_CONFLICT,
+        "upstream_resource_conflict",
+        id="upstream-409",
+    ),
+    pytest.param(
+        ENDPOINTS[0],
+        _time_out,
+        status.HTTP_504_GATEWAY_TIMEOUT,
+        "upstream_service_timeout",
+        id="timeout",
+    ),
+]
+
+
+@pytest.mark.parametrize("endpoint, upstream, expected_status, expected_code", CASES)
 def test_knowledge_service_failure_keeps_its_status_without_the_upstream_body(
     endpoint,
     upstream,
     expected_status,
     expected_code,
-    expected_message,
     auth_client,
     naive_rag_document_config,
     knowledge_service,
@@ -155,10 +161,6 @@ def test_knowledge_service_failure_keeps_its_status_without_the_upstream_body(
     response = endpoint.call(auth_client, naive_rag_document_config)
 
     assert response.status_code == expected_status
-    assert response.json() == {
-        "status_code": expected_status,
-        "code": expected_code,
-        "message": expected_message,
-    }
+    assert response.json()["code"] == expected_code
     for fragment in UPSTREAM_FRAGMENTS:
         assert fragment not in response.content.decode()

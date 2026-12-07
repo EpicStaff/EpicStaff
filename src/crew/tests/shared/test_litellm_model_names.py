@@ -54,6 +54,9 @@ def test_lookup_name(provider_name, model_name, expected):
         # A bare name litellm does not know (a self-hosted OpenAI-compatible model) is OpenAI's.
         ("openai", "my-llama", None, "openai/my-llama"),
         ("openai", " my-llama ", None, "openai/my-llama"),
+        # So is a namespaced name whose prefix is not a litellm provider.
+        ("openai", "BAAI/bge-m3", None, "openai/BAAI/bge-m3"),
+        ("openai", "intfloat/multilingual-e5-large", None, "openai/intfloat/multilingual-e5-large"),
         ("groq", "openai/gpt-oss-120b", None, "groq/openai/gpt-oss-120b"),
         ("google_ai", "my-custom-model", None, "gemini/my-custom-model"),
         ("google_ai", "gemini/gemini-2.5-pro", None, "gemini/gemini-2.5-pro"),
@@ -61,6 +64,9 @@ def test_lookup_name(provider_name, model_name, expected):
         ("azure_openai", "o3-mini", " my-o3-deployment ", "azure/my-o3-deployment"),
         ("azure", "o3-mini", None, "azure/o3-mini"),
         ("azure", "o3-mini", "", "azure/o3-mini"),
+        # Catalog names carry the azure/ prefix; without a deployment it is not doubled.
+        ("azure", "azure/text-embedding-3-small", None, "azure/text-embedding-3-small"),
+        ("azure", " azure/text-embedding-3-small ", "", "azure/text-embedding-3-small"),
         # A deployment id means nothing outside Azure.
         ("groq", "llama-3.1-8b-instant", "ignored", "groq/llama-3.1-8b-instant"),
     ],

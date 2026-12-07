@@ -13,7 +13,6 @@ __all__ = [
     "ChunkStrategyEnum",
     "DocumentErrorCode",
     "DocumentStatusEnum",
-    "EmbedderProviderEnum",
     "FileExtensionEnum",
     "GraphOutputTableEnum",
     "GraphSearchMethodEnum",
@@ -31,14 +30,6 @@ class DocumentErrorCode(StrEnum):
     EMBEDDER_RATE_LIMIT = "embedder_rate_limit"
     UNKNOWN = "unknown"
     NONE = "none"
-
-
-class EmbedderProviderEnum(StrEnum):
-    COHERE = "cohere"
-    GEMINI = "gemini"
-    MISTRAL = "mistral"
-    OPENAI = "openai"
-    TOGETHER_AI = "together_ai"
 
 
 class IndexStatusEnum(StrEnum):

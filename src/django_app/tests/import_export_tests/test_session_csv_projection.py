@@ -527,8 +527,6 @@ def test_exported_session_csv_carries_flow_and_node_type(default_org):
 
     assert (start["flow_id"], start["flow_name"], start["session_status"]) == (str(graph.id), "csv flow", "end")
     assert (start["node_type"], finish["node_type"]) == ("agent", "agent")
-    [exported] = data[EntityType.SESSION]
-    assert "node_types" not in exported["session"]
     assert finish["duration_ms"] == "7158"
     assert finish["cost_usd"] == "0.0001542"
 
@@ -610,6 +608,36 @@ def test_fan_out_child_rows_survive_next_to_their_parent():
     rows = _render_csv({EntityType.SESSION: [root, fan_out]})
 
     assert [(row["session_id"], row["message_id"]) for row in rows] == [("7", "41"), ("8", "95")]
+
+
+def test_subflow_dispatch_row_has_its_input_and_the_dispatch_result():
+    dispatch = _message(
+        80,
+        "2026-12-01T10:00:00.000000Z",
+        "notify #4",
+        2,
+        {
+            "message_type": "subgraph_dispatch",
+            "state": STATE,
+            "subgraph_id": 12,
+            "input": {"client": "Ann"},
+            "started": False,
+            "child_session_id": 31,
+            "error": "subflow has no node connected to its start",
+        },
+        node_type="SUBGRAPH",
+    )
+
+    row = _rows_by_message_id([dispatch])["80"]
+
+    assert (row["message_type"], row["node_type"]) == ("subgraph_dispatch", "subgraph")
+    assert json.loads(row["input"]) == {"client": "Ann"}
+    assert json.loads(row["output"]) == {
+        "started": False,
+        "child_session_id": 31,
+        "error": "subflow has no node connected to its start",
+    }
+    assert json.loads(row["details"]) == {"subgraph_id": 12}
 
 
 def test_parent_and_subflow_nodes_with_the_same_name_keep_their_own_type():

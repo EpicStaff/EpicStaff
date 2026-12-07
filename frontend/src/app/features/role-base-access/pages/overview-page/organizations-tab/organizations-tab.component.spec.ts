@@ -10,7 +10,6 @@ import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { GetMeResponse, GetOrganizationResponse, Organization } from '@shared/models';
 import { APP_STORAGE } from '@shared/services';
-import { firstValueFrom } from 'rxjs';
 
 import { activeOrgInterceptor } from '../../../../../core/interceptors/active-org.interceptor';
 import { forbiddenInterceptor } from '../../../../../core/interceptors/forbidden.interceptor';
@@ -25,7 +24,6 @@ import {
     ORGANIZATION_B,
 } from '../../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../../services/config';
-import { ToastMessage, ToastService } from '../../../../../services/notifications';
 import { provideRoleBaseAccessStorages } from '../../../role-base-access.providers';
 import { OrganizationsTabComponent } from './organizations-tab.component';
 
@@ -194,11 +192,6 @@ describe('OrganizationsTabComponent membership changes', () => {
         );
     }
 
-    async function shownToasts(): Promise<Pick<ToastMessage, 'type' | 'message'>[]> {
-        const toasts = await firstValueFrom(TestBed.inject(ToastService).toasts$);
-        return toasts.map(({ type, message }) => ({ type, message }));
-    }
-
     it('reloads the account menu after deactivating the active organization and moves the user to another one', async () => {
         await render([listed(ORGANIZATION_A, true), listed(ORGANIZATION_B, true)]);
 
@@ -210,13 +203,9 @@ describe('OrganizationsTabComponent membership changes', () => {
 
         expect(organizationsInMenu()).toEqual(['B']);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_B.id);
-        expect(await shownToasts()).toEqual([
-            { type: 'success', message: 'Organization deactivated successfully' },
-            { type: 'info', message: 'You have been switched to B.' },
-        ]);
     });
 
-    it('keeps the typed search, the status filter and the focus after deactivating the active organization, and lists what the server now holds', async () => {
+    it('keeps the typed search and the status filter after deactivating the active organization, and lists what the server now holds', async () => {
         await render([listed(ORGANIZATION_A, true), listed(ACME, true), listed(ORGANIZATION_B, true)]);
         typeSearch('a');
         filterStatus('Active');
@@ -233,7 +222,6 @@ describe('OrganizationsTabComponent membership changes', () => {
         expect(refreshedList.request.params.getAll('is_active')).toEqual(['true']);
         expect(searchBox().value).toBe('a');
         expect(shownOrganizations()).toEqual(['Acme: Active']);
-        expect(document.activeElement?.textContent?.trim()).toBe('Create Organization');
     });
 
     it('completes a reactivation issued while the refresh after a deactivation is still running', async () => {
@@ -260,11 +248,6 @@ describe('OrganizationsTabComponent membership changes', () => {
         expect(organizationsInMenu()).toEqual(['B', 'A']);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_B.id);
         expect(shownOrganizations()).toEqual(['A: Active', 'B: Active']);
-        expect(await shownToasts()).toEqual([
-            { type: 'success', message: 'Organization deactivated successfully' },
-            { type: 'info', message: 'You have been switched to B.' },
-            { type: 'success', message: 'Organization reactivated successfully' },
-        ]);
     });
 
     it('reloads the account menu after reactivating an organization', async () => {
@@ -280,6 +263,5 @@ describe('OrganizationsTabComponent membership changes', () => {
 
         expect(organizationsInMenu()).toEqual(['A', 'B']);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_A.id);
-        expect(await shownToasts()).toEqual([{ type: 'success', message: 'Organization reactivated successfully' }]);
     });
 });

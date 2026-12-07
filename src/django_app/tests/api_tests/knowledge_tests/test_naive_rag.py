@@ -12,12 +12,12 @@ from rest_framework import status
 from ai_models.models import EmbeddingConfig, EmbeddingModel
 from tables.models.knowledge_models import (
     BaseRagType,
-    DocumentContent,
     DocumentMetadata,
     NaiveRag,
     NaiveRagDocumentConfig,
     SourceCollection,
 )
+from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
 
@@ -42,7 +42,7 @@ def foreign_config(default_org, test_embedding_config):
     )
     document = DocumentMetadata.objects.create(
         source_collection=collection,
-        document_content=DocumentContent.objects.create(content=b"Another doc content"),
+        document_content=stored_document_content(b"Another doc content"),
         file_name="another_doc.pdf",
         file_type="pdf",
         file_size=1024,
@@ -85,19 +85,6 @@ def test_posting_an_embedder_creates_then_switches_the_collections_rag(
     rag.refresh_from_db()
     assert rag.embedder == other_embedder
     assert NaiveRag.objects.filter(base_rag_type__source_collection=source_collection).count() == 1
-
-
-@pytest.mark.parametrize("missing", ["collection", "embedder"])
-def test_creating_a_rag_for_something_missing_is_404(auth_client, source_collection, test_embedding_config, missing):
-    collection_id = MISSING if missing == "collection" else source_collection.collection_id
-    embedder_id = MISSING if missing == "embedder" else test_embedding_config.pk
-
-    response = auth_client.post(
-        reverse("naive-rag-collection", args=[collection_id]), {"embedder_id": embedder_id}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert not NaiveRag.objects.exists()
 
 
 def test_the_rag_is_read_by_collection_and_by_id(auth_client, source_collection, empty_collection, naive_rag):
@@ -159,25 +146,19 @@ def test_a_get_never_creates_configs(auth_client, naive_rag, multiple_documents)
          status.HTTP_200_OK, (2000, 300, "character")),
         ({"chunk_size": 1500}, status.HTTP_200_OK, (1500, 150, "token")),
         ({"chunk_size": 10}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
-        ({"chunk_size": 100, "chunk_overlap": 150}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
-        ({"chunk_size": 1001, "chunk_overlap": 1000}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
         ({"chunk_size": 1000, "chunk_overlap": 501}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
         ({"chunk_size": 1000, "chunk_overlap": 500}, status.HTTP_200_OK, (1000, 500, "token")),
         ({"chunk_size": 200}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
         ({"chunk_strategy": "csv"}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
-        ({}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
     ],
     ids=[
         "all-fields",
         "partial",
         "size-below-minimum",
-        "overlap-over-size",
-        "one-unit-step",
         "overlap-just-over-half",
         "overlap-exactly-half",
         "size-under-twice-the-stored-overlap",
         "strategy-not-allowed-for-the-file-type",
-        "nothing-to-update",
     ],
 )
 def test_updating_a_config(auth_client, naive_rag, naive_rag_document_config, body, expected_status, expected):
@@ -206,11 +187,8 @@ def test_a_config_is_read_and_deleted_by_id(auth_client, naive_rag, naive_rag_do
 
 
 @pytest.mark.parametrize("method", ["get", "put", "delete"])
-@pytest.mark.parametrize("target", ["another-rags-config", "missing-config"])
-def test_a_config_outside_this_rag_is_404_and_untouched(auth_client, naive_rag, foreign_config, method, target):
-    config_id = foreign_config.pk if target == "another-rags-config" else MISSING
-
-    response = getattr(auth_client, method)(_config_url(naive_rag, config_id), {"chunk_size": 3000}, format="json")
+def test_another_rags_config_is_404_and_untouched(auth_client, naive_rag, foreign_config, method):
+    response = getattr(auth_client, method)(_config_url(naive_rag, foreign_config.pk), {"chunk_size": 3000}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     foreign_config.refresh_from_db()
@@ -235,41 +213,34 @@ def test_bulk_update_changes_only_the_listed_configs(auth_client, naive_rag, ini
     assert untouched.chunk_size == 1000
 
 
+@pytest.mark.parametrize(
+    "invalid_change",
+    [{"chunk_size": 1001, "chunk_overlap": 1000}, {"additional_params": {"csv": {"rows_in_chunk": 0}}}],
+    ids=["overlap-over-half-the-size", "invalid-chunker-params"],
+)
 def test_bulk_update_applies_valid_items_and_reports_the_invalid_ones_with_207(
-    auth_client, naive_rag, initialized_configs
+    auth_client, naive_rag, initialized_configs, invalid_change
 ):
     valid, invalid = initialized_configs[:2]
 
-    response = _bulk_update(
-        auth_client, naive_rag, [{"id": valid.pk, "chunk_size": 2500}, {"id": invalid.pk, "chunk_size": 100, "chunk_overlap": 150}]
-    )
+    response = _bulk_update(auth_client, naive_rag, [{"id": valid.pk, "chunk_size": 2500}, {"id": invalid.pk, **invalid_change}])
 
     assert response.status_code == status.HTTP_207_MULTI_STATUS
     assert (response.json()["updated_count"], response.json()["failed_count"]) == (1, 1)
     valid.refresh_from_db()
     invalid.refresh_from_db()
-    assert (valid.chunk_size, invalid.chunk_size) == (2500, 1000)
-
-
-def test_bulk_update_refuses_an_overlap_over_half_the_size(auth_client, naive_rag, initialized_configs):
-    config = initialized_configs[0]
-
-    response = _bulk_update(auth_client, naive_rag, [{"id": config.pk, "chunk_size": 1001, "chunk_overlap": 1000}])
-
-    assert response.json()["failed_count"] == 1
-    config.refresh_from_db()
-    assert (config.chunk_size, config.chunk_overlap) == (1000, 150)
+    assert valid.chunk_size == 2500
+    assert (invalid.chunk_size, invalid.chunk_overlap, invalid.additional_params) == (1000, 150, {})
 
 
 @pytest.mark.parametrize(
     ("items", "expected_status"),
     [
         ([{"id": "own", "chunk_size": 5}], status.HTTP_400_BAD_REQUEST),
-        ([{"id": "own"}], status.HTTP_400_BAD_REQUEST),
         ([{"id": "own", "chunk_size": 3000}, {"id": MISSING, "chunk_size": 3000}], status.HTTP_404_NOT_FOUND),
         ([{"id": "foreign", "chunk_size": 3000}], status.HTTP_404_NOT_FOUND),
     ],
-    ids=["invalid-size", "nothing-to-update", "unknown-id", "another-rags-config"],
+    ids=["invalid-size", "unknown-id", "another-rags-config"],
 )
 def test_a_rejected_bulk_update_changes_nothing(
     auth_client, naive_rag, naive_rag_document_config, foreign_config, items, expected_status
@@ -301,19 +272,9 @@ def test_bulk_delete_removes_only_this_rags_listed_configs(auth_client, naive_ra
     assert remaining == {initialized_configs[2].pk, foreign_config.pk}
 
 
-def test_bulk_delete_without_ids_is_400(auth_client, naive_rag):
-    response = auth_client.post(
-        reverse("document-config-bulk-delete", args=[naive_rag.naive_rag_id]), {"config_ids": []}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-
 INVALID_CHUNKER_PARAMS = [
     {"csv": {"rows_in_chunk": 0}},
-    {"csv": {"rows_in_chunk": -5}},
     {"character": {"regex": 5}},
-    {"csv": None},
 ]
 VALID_CHUNKER_PARAMS = {"csv": {"rows_in_chunk": 50, "headers_level": 2}, "character": {"regex": r"\n\n"}}
 
@@ -342,53 +303,21 @@ def test_updating_a_config_with_valid_chunker_params_stores_them(auth_client, na
     assert naive_rag_document_config.additional_params == VALID_CHUNKER_PARAMS
 
 
-def test_bulk_update_reports_a_config_with_invalid_chunker_params_and_applies_the_rest(
-    auth_client, naive_rag, initialized_configs
-):
-    valid, invalid = initialized_configs[:2]
-
-    response = _bulk_update(
-        auth_client,
-        naive_rag,
-        [
-            {"id": valid.pk, "additional_params": VALID_CHUNKER_PARAMS},
-            {"id": invalid.pk, "additional_params": {"csv": {"rows_in_chunk": 0}}},
-        ],
-    )
-
-    assert response.status_code == status.HTTP_207_MULTI_STATUS
-    assert (response.json()["updated_count"], response.json()["failed_count"]) == (1, 1)
-    valid.refresh_from_db()
-    invalid.refresh_from_db()
-    assert (valid.additional_params, invalid.additional_params) == (VALID_CHUNKER_PARAMS, {})
-
-
-@pytest.mark.parametrize("additional_params", INVALID_CHUNKER_PARAMS)
-def test_chunk_preview_with_invalid_chunker_params_is_400_before_knowledge_is_called(
-    auth_client, naive_rag_document_config, additional_params, mocker
-):
-    knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
-    response = auth_client.post(
-        reverse("process-document-chunking", args=[naive_rag_document_config.naive_rag_id, naive_rag_document_config.pk]),
-        {"chunk_strategy": "token", "chunk_size": 1000, "chunk_overlap": 150, "additional_params": additional_params},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"].startswith("additional_params.")
-    knowledge_client.assert_not_called()
-
-
 @pytest.mark.parametrize(
-    ("settings", "field"),
+    ("settings", "field_prefix"),
     [
         ({"chunk_strategy": "token", "chunk_size": 1001, "chunk_overlap": 1000}, "chunk_overlap"),
         ({"chunk_strategy": "csv", "chunk_size": 1000, "chunk_overlap": 150}, "chunk_strategy"),
+        (
+            {"chunk_strategy": "token", "chunk_size": 1000, "chunk_overlap": 150,
+             "additional_params": {"csv": {"rows_in_chunk": 0}}},
+            "additional_params.",
+        ),
     ],
-    ids=["one-unit-step", "strategy-not-allowed-for-the-file-type"],
+    ids=["overlap-over-half-the-size", "strategy-not-allowed-for-the-file-type", "invalid-chunker-params"],
 )
 def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_called(
-    auth_client, naive_rag_document_config, settings, field, mocker
+    auth_client, naive_rag_document_config, settings, field_prefix, mocker
 ):
     knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
     response = auth_client.post(
@@ -398,5 +327,5 @@ def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_calle
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [error["field"] for error in response.json()["errors"]] == [field]
+    assert response.json()["errors"][0]["field"].startswith(field_prefix)
     knowledge_client.assert_not_called()

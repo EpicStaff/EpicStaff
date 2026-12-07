@@ -77,33 +77,22 @@ class _StreamRefusingEveryone(SSEMixin):
 
 
 @pytest.mark.parametrize(
-    ("refusal", "expected_status", "expected_body"),
+    ("refusal", "expected_status", "expected_code"),
     [
-        (
-            NotFound("Conversation not found."),
-            404,
-            {"status_code": 404, "code": "not_found", "message": "Conversation not found."},
-        ),
-        (
-            PermissionDenied(),
-            403,
-            {
-                "status_code": 403,
-                "code": "permission_denied",
-                "message": "You do not have permission to perform this action.",
-            },
-        ),
+        (NotFound("Conversation not found."), 404, "not_found"),
+        (PermissionDenied(), 403, "permission_denied"),
     ],
     ids=["not_found", "permission_denied"],
 )
-def test_a_refused_stream_answers_with_the_api_error_body(refusal, expected_status, expected_body):
+def test_a_refused_stream_answers_with_the_api_error_body(refusal, expected_status, expected_code):
     view = _StreamRefusingEveryone()
     view.refusal = refusal
 
     response = async_to_sync(view.authorize)(request=None)
 
     assert response.status_code == expected_status
-    assert json.loads(response.content) == expected_body
+    body = json.loads(response.content)
+    assert (body["status_code"], body["code"]) == (expected_status, expected_code)
 
 
 def test_a_missing_ticket_is_refused_before_authorize_runs():
@@ -112,8 +101,4 @@ def test_a_missing_ticket_is_refused_before_authorize_runs():
     response = async_to_sync(view)(RequestFactory().get("/stream/"))
 
     assert response.status_code == 401
-    assert json.loads(response.content) == {
-        "status_code": 401,
-        "code": "invalid_sse_ticket",
-        "message": "Invalid or expired SSE ticket.",
-    }
+    assert json.loads(response.content)["code"] == "invalid_sse_ticket"

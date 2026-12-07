@@ -82,7 +82,7 @@ describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
 
     function clickSave(host: HTMLElement): void {
         Array.from(host.querySelectorAll<HTMLElement>('app-button'))
-            .find((button) => button.textContent!.includes('Save Changes'))!
+            .find((button) => button.textContent!.includes('Save changes'))!
             .click();
     }
 

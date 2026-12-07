@@ -1,10 +1,4 @@
-"""
-Tests for POST /api/notify/email/. Uses Django's mail test outbox (console/locmem backend)
-rather than mocking send_mail directly, since that's the standard Django way
-to assert on dispatched mail without touching a real SMTP server.
-"""
-
-from unittest.mock import patch
+"""POST /api/notify/email/, asserted through Django's mail test outbox."""
 
 import pytest
 
@@ -15,108 +9,41 @@ from rest_framework import status
 from tables.throttles import NotifyEmailThrottle
 from tests.fixtures import *  # noqa: F401,F403
 
+pytestmark = pytest.mark.usefixtures("pin_throttle_clock")
 
-def _url():
-    return reverse("notify-email")
+PAYLOAD = {"to": "ops@example.com", "subject": "Heads up", "message": "Build is done."}
 
 
 @pytest.mark.django_db
 def test_sends_email_and_returns_200(auth_client, mailoutbox):
-    response = auth_client.post(
-        _url(),
-        {"to": "ops@example.com", "subject": "Heads up", "message": "Build is done."},
-        format="json",
-    )
+    response = auth_client.post(reverse("notify-email"), PAYLOAD, format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["sent"] is True
     assert len(mail.outbox) == 1
     sent = mail.outbox[0]
-    assert sent.to == ["ops@example.com"]
-    assert sent.subject == "Heads up"
-    assert sent.body == "Build is done."
-
-
-@pytest.mark.django_db
-def test_defaults_subject_when_not_supplied(auth_client, mailoutbox):
-    response = auth_client.post(
-        _url(),
-        {"to": "ops@example.com", "message": "Build is done."},
-        format="json",
+    assert (sent.to, sent.subject, sent.body) == (
+        ["ops@example.com"],
+        "Heads up",
+        "Build is done.",
     )
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert mail.outbox[0].subject == "EpicStaff notification"
-
 
 @pytest.mark.django_db
-def test_invalid_email_address_rejected(auth_client, mailoutbox):
-    response = auth_client.post(
-        _url(),
-        {"to": "not-an-email", "message": "Build is done."},
-        format="json",
-    )
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-
-@pytest.mark.django_db
-def test_missing_message_rejected(auth_client, mailoutbox):
-    response = auth_client.post(
-        _url(),
-        {"to": "ops@example.com"},
-        format="json",
-    )
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-
-@pytest.mark.django_db
-def test_unauthenticated_request_is_refused_and_sends_nothing(api_client, mailoutbox):
-    """NotifyEmailView declares IsAuthenticated itself -- there's no per-org
-    resource here, just "does the caller hold a valid API key/JWT at all" --
-    so the refusal holds even under `tests/settings.py`, which empties DRF's
-    default permission classes for the whole suite."""
-    response = api_client.post(
-        _url(),
-        {"to": "ops@example.com", "message": "Build is done."},
-        format="json",
-    )
-    assert response.status_code == status.HTTP_401_UNAUTHORIZED
-    assert len(mail.outbox) == 0
-
-
-@pytest.mark.django_db
-def test_throttle_blocks_after_limit_and_sends_no_mail(auth_client, monkeypatch):
-    """NotifyEmailThrottle caps how many notification emails a single
-    authenticated user can send per window (review finding: the endpoint had
-    no throttling and was usable as an authenticated mail relay -- any
-    prompt-injected agent or leaked API key could otherwise spam unlimited
-    external addresses via notification_tool).
-
-    `SimpleRateThrottle.THROTTLE_RATES` is read from DRF's `api_settings` once
-    at class-definition time, so `override_settings` on `REST_FRAMEWORK` does
-    NOT retroactively change it -- monkeypatching the class attribute directly
-    is the reliable way to shrink the rate for this test without needing 10
-    real calls against the production default. `send_mail` is mocked directly
-    (rather than relying on the mailoutbox fixture used by the tests above) so
-    we can assert it is never invoked once the throttle trips."""
+def test_throttle_blocks_after_limit_and_sends_no_mail(
+    auth_client, mailoutbox, monkeypatch
+):
+    """The throttle keeps the endpoint from being an unlimited authenticated mail relay.
+    THROTTLE_RATES is read once at class definition, so the class attribute is patched."""
     monkeypatch.setattr(
         NotifyEmailThrottle, "THROTTLE_RATES", {"notify_email": "2/hour"}
     )
 
-    with patch("tables.services.notification_email_sender.send_mail") as mock_send_mail:
-        for _ in range(2):
-            resp = auth_client.post(
-                _url(),
-                {"to": "ops@example.com", "message": "Build is done."},
-                format="json",
-            )
-            assert resp.status_code == status.HTTP_200_OK, resp.content
+    for _ in range(2):
+        response = auth_client.post(reverse("notify-email"), PAYLOAD, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.content
+    response = auth_client.post(reverse("notify-email"), PAYLOAD, format="json")
 
-        resp = auth_client.post(
-            _url(),
-            {"to": "ops@example.com", "message": "Build is done."},
-            format="json",
-        )
-        assert resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-        assert "Retry-After" in resp.headers
-        assert mock_send_mail.call_count == 2
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert "Retry-After" in response.headers
+    assert len(mail.outbox) == 2

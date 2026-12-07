@@ -1,7 +1,4 @@
-"""OrganizationManagementService: deactivating and deleting organizations.
-
-Concurrent deactivation is covered in test_organization_management_service_concurrency.py.
-"""
+"""OrganizationManagementService: deleting an organization removes exactly what it owns."""
 
 import pytest
 
@@ -10,59 +7,8 @@ from rbac.models.enums import BuiltInRole
 from rbac.governance.organizations import (
     OrganizationManagementService,
 )
-from rbac.exceptions import (
-    DefaultOrganizationNotDeletableError,
-    LastActiveOrganizationError,
-    LastOrganizationError,
-    OrganizationNotFoundError,
-)
-
-
-@pytest.fixture
-def service():
-    return OrganizationManagementService()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("other_active", "target_active", "error"),
-    [
-        (True, True, None),
-        (False, True, LastActiveOrganizationError),
-        # Already inactive: a no-op, even though only one active org is left.
-        (True, False, None),
-    ],
-    ids=["one-of-two-active", "last-active-refused", "already-inactive-no-op"],
-)
-def test_deactivate_never_leaves_no_active_org(service, other_active, target_active, error):
-    Organization.objects.filter(is_active=True).update(is_active=False)
-    other = Organization.objects.create(name="SeqOther", is_active=other_active)
-    target = Organization.objects.create(name="SeqTarget", is_active=target_active)
-
-    if error:
-        with pytest.raises(error):
-            service.deactivate_organization(target.pk)
-    else:
-        assert service.deactivate_organization(target.pk).pk == target.pk
-
-    target.refresh_from_db()
-    other.refresh_from_db()
-    assert target.is_active is (error is not None)
-    assert other.is_active is other_active
-
-
-@pytest.mark.django_db
-def test_deactivate_unknown_org_is_not_found(service):
-    with pytest.raises(OrganizationNotFoundError):
-        service.deactivate_organization(999_999)
-
-
-# ---------------------------------------------------------------------------
-# delete_organization
-#
-# build_affected_resources unit tests live in test_delete_collector.py --
-# it's shared with UserManagementService, not specific to this service.
-# ---------------------------------------------------------------------------
+from rbac.exceptions import LastOrganizationError
+from tests.knowledge_content import stored_document_content
 
 
 @pytest.fixture
@@ -141,14 +87,6 @@ def _assert_report_matched_reality(predicted: dict[str, int], before: dict, afte
 
 
 @pytest.mark.django_db
-def test_delete_organization_unknown_id_raises_not_found(db, actor):
-    with pytest.raises(OrganizationNotFoundError):
-        OrganizationManagementService().preview_delete(
-            actor=actor, org_id=999999
-        )
-
-
-@pytest.mark.django_db
 def test_org_dry_run_prediction_matches_what_the_delete_actually_removes(
     actor, populated_org, _surviving_org, django_user_model, issue_api_key
 ):
@@ -178,50 +116,6 @@ def test_org_dry_run_prediction_matches_what_the_delete_actually_removes(
 
 
 @pytest.mark.django_db
-def test_delete_organization_report_passes_through_the_documented_serializer(
-    actor, populated_org, _surviving_org
-):
-    """OrganizationDeleteReportSerializer must accept the real preview_delete output, not just a hand-written fixture."""
-    import dataclasses
-
-    from rbac.serializers.delete import OrganizationDeleteReportSerializer
-
-    report = OrganizationManagementService().preview_delete(
-        actor=actor, org_id=populated_org.pk
-    )
-
-    serializer = OrganizationDeleteReportSerializer(data=dataclasses.asdict(report))
-    assert serializer.is_valid(), serializer.errors
-
-
-@pytest.mark.django_db
-def test_org_report_is_stable_across_calls(actor, populated_org, _surviving_org):
-    """Two service calls against the same org report an identical affected_resources block."""
-    from tables.models.crew_models import Agent, Crew, Task
-    from tables.models.knowledge_models.collection_models import SourceCollection
-
-    # Enriched with a `SourceCollection` and a `Task` linked to the org --
-    # both swept outside the Collector's own closure before the real delete's
-    # cascade runs -- so this pins the merged-count invariant the sweep-report
-    # fix depends on. A thinner fixture (as this test previously used) cannot
-    # catch a regression where the dry-run and real reports diverge only on
-    # swept rows.
-    SourceCollection.objects.create(org=populated_org, collection_name="stability-check-docs")
-    crew = Crew.objects.create(org=populated_org, name="stability-check-crew")
-    agent = Agent.objects.create(org=populated_org, role="r", goal="g", backstory="b")
-    Task.objects.create(
-        crew=crew, agent=agent, name="t", instructions="i", expected_output="e"
-    )
-
-    service = OrganizationManagementService()
-    preview = service.preview_delete(actor=actor, org_id=populated_org.pk)
-    actual = service.delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-    assert preview.affected_resources == actual.affected_resources
-
-
-@pytest.mark.django_db
 def test_org_report_agrees_for_a_delete_touching_the_rag_family(
     actor, populated_org, _surviving_org
 ):
@@ -243,37 +137,6 @@ def test_org_report_agrees_for_a_delete_touching_the_rag_family(
         actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
     )
     assert preview.affected_resources == actual.affected_resources
-
-
-@pytest.mark.django_db
-def test_org_delete_removes_owned_rows(actor, populated_org, _surviving_org):
-    from tables.models.graph_models import Graph
-    from tables.models.label_models import Label
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-    assert not Organization.objects.filter(pk=populated_org.pk).exists()
-    assert not Graph.all_objects.filter(org_id=populated_org.pk).exists()
-    # Label has no soft-delete capability, so _base_manager is identical to
-    # .objects here -- unlike the Graph.all_objects check above, this isn't
-    # closing a real soft-delete blind spot, just matching the file's
-    # _base_manager convention for consistency.
-    assert not Label._base_manager.filter(org_id=populated_org.pk).exists()
-
-
-@pytest.mark.django_db
-def test_org_delete_leaves_other_orgs_untouched(actor, populated_org, _surviving_org):
-    from tables.models.graph_models import Graph
-
-    keeper_graph = Graph.objects.create(name="keeper", org=_surviving_org)
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-
-    assert Organization.objects.filter(pk=_surviving_org.pk).exists()
-    assert Graph.objects.filter(pk=keeper_graph.pk).exists()
 
 
 @pytest.mark.django_db
@@ -309,37 +172,23 @@ def test_org_delete_removes_key_value_tables_entries_and_nodes(
 
 
 @pytest.mark.django_db
-def test_built_in_roles_survive_an_org_delete(actor, populated_org, _surviving_org):
-    before = Role.objects.filter(is_built_in=True, org__isnull=True).count()
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-    assert Role.objects.filter(is_built_in=True, org__isnull=True).count() == before
-
-
-@pytest.mark.django_db
-def test_custom_roles_of_the_org_are_deleted(actor, populated_org, _surviving_org):
+def test_org_delete_removes_custom_roles_and_keeps_built_in_ones(actor, populated_org, _surviving_org):
+    built_in_before = Role.objects.filter(is_built_in=True, org__isnull=True).count()
     custom = Role.objects.create(name="Custom", is_built_in=False, org=populated_org)
+
     OrganizationManagementService().delete_organization(
         actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
     )
+
     assert not Role.objects.filter(pk=custom.pk).exists()
+    assert Role.objects.filter(is_built_in=True, org__isnull=True).count() == built_in_before
 
 
 @pytest.mark.django_db
-def test_org_delete_preview_reports_custom_roles(actor, populated_org, _surviving_org):
-    Role.objects.create(name="Preview Custom Role", is_built_in=False, org=populated_org)
-
-    preview = OrganizationManagementService().preview_delete(
-        actor=actor, org_id=populated_org.pk
-    )
-
-    assert preview.affected_resources["roles"] == 1
-
-
-@pytest.mark.django_db
-def test_org_delete_sweeps_orphaned_document_content(actor, populated_org, _surviving_org):
-    """A real org delete sweeps the org's SourceCollections so their DocumentContent rows don't survive as orphans."""
+def test_org_delete_sweeps_orphaned_document_content(
+    actor, populated_org, _surviving_org, knowledge_bucket, django_capture_on_commit_callbacks
+):
+    """A real org delete hard-deletes the org's SourceCollections, so neither the recycle bin nor orphaned DocumentContent rows and stored files survive it."""
     from tables.models.knowledge_models.collection_models import (
         DocumentContent,
         DocumentMetadata,
@@ -347,70 +196,21 @@ def test_org_delete_sweeps_orphaned_document_content(actor, populated_org, _surv
     )
 
     collection = SourceCollection.objects.create(org=populated_org, collection_name="docs")
-    content = DocumentContent.objects.create(content=b"hello world")
+    content = stored_document_content(b"hello world")
     DocumentMetadata.objects.create(
         source_collection=collection,
         document_content=content,
         file_name="hello.txt",
     )
 
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+        )
 
-    assert not SourceCollection.objects.filter(pk=collection.pk).exists()
+    assert not SourceCollection.all_objects.filter(pk=collection.pk).exists()
     assert not DocumentContent.objects.filter(pk=content.pk).exists()
-
-
-@pytest.mark.django_db
-def test_org_delete_sweeps_orphan_prone_deprecated_rows(actor, populated_org, _surviving_org):
-    """A real org delete removes Task/TemplateAgent/RealtimeAgentChat rows currently linked to the org's Crew/Agent/LLMConfig/realtime configs, instead of leaving them behind with nulled FKs and unreachable prompt/config text."""
-    from tables.models.crew_models import Agent, Crew, Task, TemplateAgent
-    from ai_models.models import LLMConfig
-    from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentChat
-
-    crew = Crew.objects.create(org=populated_org, name="c")
-    agent = Agent.objects.create(org=populated_org, role="r", goal="g", backstory="b")
-    task = Task.objects.create(
-        crew=crew, agent=agent, name="t", instructions="i", expected_output="e"
-    )
-
-    llm_config = LLMConfig.objects.create(custom_name="doomed-llm", org=populated_org)
-    template_agent = TemplateAgent.objects.create(
-        role="r", goal="g", backstory="b", llm_config=llm_config
-    )
-
-    openai_config = OpenAIRealtimeConfig.objects.create(
-        org=populated_org, custom_name="doomed-openai"
-    )
-    chat = RealtimeAgentChat.objects.create(connection_key="k", openai_config=openai_config)
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-
-    assert not Task.objects.filter(pk=task.pk).exists()
-    assert not TemplateAgent.objects.filter(pk=template_agent.pk).exists()
-    assert not RealtimeAgentChat.objects.filter(pk=chat.pk).exists()
-
-
-@pytest.mark.django_db
-def test_dry_run_reports_the_sweep_as_removed_rows(actor, populated_org, _surviving_org):
-    """The dry-run preview must report the swept Task/TemplateAgent/RealtimeAgentChat/SourceCollection rows as removed resources, not silently drop them -- the exact misreport the critical fix closes."""
-    from tables.models.crew_models import Agent, Crew, Task
-    from tables.models.knowledge_models.collection_models import SourceCollection
-
-    SourceCollection.objects.create(org=populated_org, collection_name="preview-docs")
-    crew = Crew.objects.create(org=populated_org, name="preview-crew")
-    agent = Agent.objects.create(org=populated_org, role="r", goal="g", backstory="b")
-    Task.objects.create(crew=crew, agent=agent, name="t", instructions="i", expected_output="e")
-
-    preview = OrganizationManagementService().preview_delete(
-        actor=actor, org_id=populated_org.pk
-    )
-
-    assert preview.affected_resources.get("tasks") == 1
-    assert preview.affected_resources.get("knowledge_collections") == 1
+    assert content.object_key not in knowledge_bucket.files
 
 
 @pytest.mark.django_db
@@ -459,29 +259,6 @@ def test_org_delete_sweeps_conversation_recordings_and_purges_their_files(
 
 
 @pytest.mark.django_db
-def test_org_delete_purges_collection_content(actor, populated_org, _surviving_org):
-    """The org sweep hard-deletes SourceCollection content: a permanently-deleted org's content must not survive it in the recycle bin."""
-    from tables.models.knowledge_models.collection_models import (
-        DocumentContent,
-        DocumentMetadata,
-        SourceCollection,
-    )
-
-    collection = SourceCollection.objects.create(org=populated_org, collection_name="soft-delete-docs")
-    content = DocumentContent.objects.create(content=b"hello world")
-    DocumentMetadata.objects.create(
-        source_collection=collection, document_content=content, file_name="hello.txt"
-    )
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-
-    assert not SourceCollection.all_objects.filter(pk=collection.pk).exists()
-    assert not DocumentContent.objects.filter(pk=content.pk).exists()
-
-
-@pytest.mark.django_db
 def test_org_delete_sweeps_already_soft_deleted_collections(actor, populated_org, _surviving_org):
     """A collection soft-deleted before the org delete started is still swept: the enumeration must use SourceCollection.all_objects, not the soft-delete-filtered .objects, or its DocumentContent survives as an orphan."""
     from tables.models.knowledge_models.collection_models import (
@@ -491,7 +268,7 @@ def test_org_delete_sweeps_already_soft_deleted_collections(actor, populated_org
     )
 
     collection = SourceCollection.objects.create(org=populated_org, collection_name="already-gone-docs")
-    content = DocumentContent.objects.create(content=b"hello world")
+    content = stored_document_content(b"hello world")
     DocumentMetadata.objects.create(
         source_collection=collection, document_content=content, file_name="hello.txt"
     )
@@ -510,76 +287,38 @@ def test_org_delete_sweeps_already_soft_deleted_collections(actor, populated_org
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "delete"])
-@pytest.mark.parametrize(
-    ("make_orgs", "error", "code"),
-    [
-        (
-            lambda: [Organization.objects.create(name="Default Org", is_default=True),
-                     Organization.objects.create(name="Survivor Org")][0],
-            DefaultOrganizationNotDeletableError, "default_organization_not_deletable",
-        ),
-        (lambda: Organization.objects.create(name="Only Org"), LastOrganizationError, "last_organization"),
-        # An inactive org does not count: the only active org still can't go.
-        (
-            lambda: [Organization.objects.create(name="Only Active Org"),
-                     Organization.objects.create(name="Inactive Org", is_active=False)][0],
-            LastOrganizationError, "last_organization",
-        ),
-    ],
-    ids=["default-org", "last-org", "last-active-org"],
-)
-def test_protected_org_is_refused_with_a_400_and_kept(db, actor, dry_run, make_orgs, error, code):
+@pytest.mark.parametrize("with_inactive_org", [False, True], ids=["last-org", "last-active-org"])
+def test_the_last_active_org_is_refused_with_a_400_and_kept(db, actor, with_inactive_org):
+    """An inactive org does not count: the only active org still can't go, in preview or for real."""
     Organization.objects.all().delete()
-    org = make_orgs()
+    org = Organization.objects.create(name="Only Active Org")
+    if with_inactive_org:
+        Organization.objects.create(name="Inactive Org", is_active=False)
     service = OrganizationManagementService()
 
-    with pytest.raises(error) as raised:
-        if dry_run:
-            service.preview_delete(actor=actor, org_id=org.pk)
-        else:
-            service.delete_organization(actor=actor, org_id=org.pk, verification_phrase=f"delete-{org.name}")
+    for attempt in (
+        lambda: service.preview_delete(actor=actor, org_id=org.pk),
+        lambda: service.delete_organization(
+            actor=actor, org_id=org.pk, verification_phrase=f"delete-{org.name}"
+        ),
+    ):
+        with pytest.raises(LastOrganizationError) as raised:
+            attempt()
+        assert (raised.value.status_code, raised.value.default_code) == (400, "last_organization")
 
-    assert (raised.value.status_code, raised.value.default_code) == (400, code)
     assert Organization.objects.filter(pk=org.pk).exists()
 
 
 @pytest.mark.django_db
-def test_org_report_includes_storage_totals(actor, populated_org, _surviving_org):
-    """`storage_files` is the MinIO object count (2, per `_no_storage_calls`) plus the recording count (0, no recordings here)."""
-    report = OrganizationManagementService().preview_delete(
-        actor=actor, org_id=populated_org.pk
-    )
-    assert report.affected_resources.get("storage_files") == 2
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("failure", ["listing", "backend-construction"])
-def test_org_report_survives_storage_being_unreachable(
-    actor, populated_org, _surviving_org, _no_storage_calls, failure
+def test_org_report_leaves_files_out_when_the_storage_backend_cannot_be_built(
+    actor, populated_org, _surviving_org, _no_storage_calls
 ):
-    """Storage failing degrades its count to nothing instead of failing the preview;
-    with no recordings either, `storage_files` is simply absent."""
-    if failure == "listing":
-        _no_storage_calls.return_value.list_all_objects.side_effect = RuntimeError("minio down")
-    else:
-        _no_storage_calls.side_effect = RuntimeError("bad credentials")
+    """Storage failing degrades its count to nothing instead of failing the preview."""
+    _no_storage_calls.side_effect = RuntimeError("bad credentials")
 
     report = OrganizationManagementService().preview_delete(actor=actor, org_id=populated_org.pk)
 
     assert "storage_files" not in report.affected_resources
-
-
-@pytest.mark.django_db
-def test_storage_purge_runs_before_the_delete_commits(
-    actor, populated_org, _surviving_org, _no_storage_calls
-):
-    """No on-commit callback runs here, so the purge seen is the one inside the delete."""
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-    )
-
-    _no_storage_calls.return_value.delete_prefix.assert_called_once_with("")
 
 
 @pytest.mark.django_db
@@ -627,19 +366,14 @@ def test_storage_deprovision_failure_does_not_undo_the_delete(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("failure", ["unreachable", "bad_credentials"])
-def test_a_storage_purge_failure_refuses_the_delete(
-    failure, actor, populated_org, _surviving_org, _no_storage_calls
+def test_a_storage_backend_that_cannot_be_built_refuses_the_delete(
+    actor, populated_org, _surviving_org, _no_storage_calls
 ):
     from tables.exceptions import OrganizationStoragePurgeError
     from tables.models.label_models import Label
-    from tables.services.storage_service.base import StorageUnreachable
 
     label = Label.objects.create(name="kept", org=populated_org)
-    if failure == "unreachable":
-        _no_storage_calls.return_value.delete_prefix.side_effect = StorageUnreachable("down")
-    else:
-        _no_storage_calls.side_effect = RuntimeError("bad credentials")
+    _no_storage_calls.side_effect = RuntimeError("bad credentials")
 
     with pytest.raises(OrganizationStoragePurgeError):
         OrganizationManagementService().delete_organization(

@@ -63,6 +63,10 @@ upstream realtime_server {
 }
 
 # keepalive 0: as for backend_server; Uvicorn closes idle connections after 5 s.
+# WEBHOOK_HOST is webhook-upstream in the stack (src/docker-compose.yaml), the webhook service's
+# name on webhook-network alone: nginx then always connects from its address there, the one the
+# service's WEBHOOK_TRUSTED_PROXY_HOST (webhook-proxy) names and believes X-Real-IP from. The
+# service name, on every network both share, could pick another network and so another address.
 upstream webhook_server {
     zone webhook_server 64k;
     keepalive 0;
@@ -162,6 +166,11 @@ server {
     }
 
     location = /api/storage/upload/stream {
+        # nginx picks this location from the normalised URI (`//`, `/./` resolved) but forwards the
+        # original, so any other spelling is refused here, before an unlimited body is read.
+        if ($request_uri !~ "^/api/storage/upload/stream(\?|$)") {
+            return 404;
+        }
         # On least_conn backend_server, not backend_stream_server: an upload streams bytes the
         # whole time, so counting it as load is accurate, unlike an idle websocket or SSE
         # stream. Its own gate (UploadAdmission) bounds how many run.
@@ -271,8 +280,8 @@ server {
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
     }
 
-    # /webhooks/ and /voice/: also served by the tunnel listener below.
-    include /etc/nginx/conf.d/tunnel-routes.snippet;
+    # /webhooks/ and /voice/: the routes outside services call (public-routes.snippet).
+    include /etc/nginx/conf.d/public-routes.snippet;
 
     location /realtime/ {
         proxy_pass http://realtime_server;
@@ -373,40 +382,6 @@ server {
         access_log off;
         return 204;
     }
-
-    location / {
-        return 404;
-    }
-}
-
-# The webhook tunnel listener: what an organization's ngrok tunnel forwards to (the webhook
-# service's NGROK_TARGET_HOST:NGROK_TARGET_PORT, epicstaff-nginx:8083). A tunnel publishes its
-# target on a public URL, so it must never be EpicStaff's own server: that would put every
-# organization's login, API, admin and media behind it. This server serves only the tunnel routes
-# (tunnel-routes.snippet) and 404s everything else. Not published in src/docker-compose.yaml: only
-# containers on nginx's networks reach it.
-#
-# Always plain http, whatever NGINX_SSL_MODE: ngrok ends TLS at its edge and connects here over
-# http, so the TLS server's http->https redirect would send every request back out in a loop.
-server {
-    listen 8083;
-    server_name _;
-
-    include /etc/nginx/conf.d/plugins-tunnel-${PLUGINS_ENABLED}.snippet;
-
-    client_max_body_size 50M;
-
-    # nginx's own redirects (/webhooks to /webhooks/) keep the caller's scheme, host and port: an
-    # absolute one would name this listener's http and port 8083, which the tunnel's public URL
-    # does not have.
-    absolute_redirect off;
-
-    # No Strict-Transport-Security and no Content-Security-Policy: the tunnel's host is the
-    # organization's ngrok domain, not EpicStaff's, and its callers are services, not EpicStaff's
-    # pages.
-    include /etc/nginx/conf.d/security-headers.snippet;
-
-    include /etc/nginx/conf.d/tunnel-routes.snippet;
 
     location / {
         return 404;

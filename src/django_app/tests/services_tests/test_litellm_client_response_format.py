@@ -68,25 +68,25 @@ def make_client(
     )
 
 
+TOOLS = [
+    ToolSpec(
+        name="get_flow_overview",
+        description="Overview of the flow.",
+        parameters={"type": "object", "properties": {}},
+    )
+]
+
+
 @pytest.mark.parametrize("provider_name", ["deepseek", " DeepSeek "])
-def test_deepseek_with_schema_sends_json_object(provider_name):
-    client = make_client(provider_name, "deepseek-chat", output_schema=OUTPUT_SCHEMA)
-
-    kwargs = sent_request(client, MESSAGES, [])
-
-    assert kwargs["response_format"] == {"type": "json_object"}
-
-
-def test_deepseek_with_schema_prepends_schema_system_message_without_mutating_caller():
+def test_deepseek_with_schema_sends_json_object_and_the_schema_in_the_prompt(provider_name):
     caller_messages = copy.deepcopy(MESSAGES)
-    client = make_client("deepseek", "deepseek-chat", output_schema=OUTPUT_SCHEMA)
+    client = make_client(provider_name, "deepseek-chat", output_schema=OUTPUT_SCHEMA)
 
     kwargs = sent_request(client, caller_messages, [])
 
-    first_message = kwargs["messages"][0]
-    assert first_message["role"] == "system"
-    assert "json" in first_message["content"].lower()
-    assert json.dumps(OUTPUT_SCHEMA["schema"]) in first_message["content"]
+    assert kwargs["response_format"] == {"type": "json_object"}
+    assert kwargs["messages"][0]["role"] == "system"
+    assert json.dumps(OUTPUT_SCHEMA["schema"]) in kwargs["messages"][0]["content"]
     assert kwargs["messages"][1:] == MESSAGES
     assert caller_messages == MESSAGES
 
@@ -97,10 +97,13 @@ def test_deepseek_with_schema_prepends_schema_system_message_without_mutating_ca
         ("openai", "gpt-4o"),
         ("anthropic", "claude-3-5-sonnet-20241022"),
         ("azure", "gpt-4o"),
-        ("gemini", "gemini-1.5-pro"),
+        ("groq", "groq/llama-3.1-8b-instant"),
+        ("groq", "groq/openai/gpt-oss-120b"),
+        ("google_ai", "gemini-2.5-flash"),
+        ("gemini", "gemini-2.5-flash"),
     ],
 )
-def test_non_deepseek_with_schema_sends_unchanged_json_schema(provider_name, model_name):
+def test_with_schema_and_no_tools_sends_unchanged_json_schema(provider_name, model_name):
     client = make_client(provider_name, model_name, output_schema=OUTPUT_SCHEMA)
 
     kwargs = sent_request(client, MESSAGES, [])
@@ -110,58 +113,22 @@ def test_non_deepseek_with_schema_sends_unchanged_json_schema(provider_name, mod
         "json_schema": OUTPUT_SCHEMA,
     }
     assert kwargs["messages"] == MESSAGES
-
-
-TOOLS = [
-    ToolSpec(
-        name="get_flow_overview",
-        description="Overview of the flow.",
-        parameters={"type": "object", "properties": {}},
-    )
-]
-
-
-GROQ_MODELS = ["groq/llama-3.1-8b-instant", "groq/openai/gpt-oss-120b"]
 
 
 # Groq rejects response_format together with tools whether or not the model has native
-# structured outputs, so both kinds of model must get the schema through the prompt.
-@pytest.mark.parametrize("model_name", GROQ_MODELS)
-def test_groq_with_schema_and_tools_sends_schema_in_prompt_only(model_name):
-    client = make_client("groq", model_name, output_schema=OUTPUT_SCHEMA)
-
-    kwargs = sent_request(client, MESSAGES, TOOLS)
-
-    assert "response_format" not in kwargs
-    assert json.dumps(OUTPUT_SCHEMA["schema"]) in kwargs["messages"][0]["content"]
-    assert kwargs["messages"][1:] == MESSAGES
-    assert kwargs["tools"][0]["function"]["name"] == "get_flow_overview"
-
-
-@pytest.mark.parametrize("model_name", GROQ_MODELS)
-def test_groq_with_schema_and_no_tools_sends_json_schema(model_name):
-    client = make_client("groq", model_name, output_schema=OUTPUT_SCHEMA)
-
-    kwargs = sent_request(client, MESSAGES, [])
-
-    assert kwargs["response_format"] == {
-        "type": "json_schema",
-        "json_schema": OUTPUT_SCHEMA,
-    }
-    assert kwargs["messages"] == MESSAGES
-
-
-# Gemini rejects a JSON response mime type together with function calling, and a
-# google_ai row only matches the rule through the provider litellm routes it to.
-GEMINI_ROWS = [
-    ("google_ai", "gemini-2.5-flash"),
-    ("google_ai", "gemini/gemini-2.5-flash"),
-    ("gemini", "gemini-2.5-flash"),
-]
-
-
-@pytest.mark.parametrize("provider_name, model_name", GEMINI_ROWS)
-def test_gemini_with_schema_and_tools_sends_schema_in_prompt_only(provider_name, model_name):
+# structured outputs, and Gemini rejects a JSON response mime type together with function
+# calling (a google_ai row matches only through the provider litellm routes it to).
+@pytest.mark.parametrize(
+    "provider_name, model_name",
+    [
+        ("groq", "groq/llama-3.1-8b-instant"),
+        ("groq", "groq/openai/gpt-oss-120b"),
+        ("google_ai", "gemini-2.5-flash"),
+        ("google_ai", "gemini/gemini-2.5-flash"),
+        ("gemini", "gemini-2.5-flash"),
+    ],
+)
+def test_with_schema_and_tools_sends_schema_in_prompt_only(provider_name, model_name):
     client = make_client(provider_name, model_name, output_schema=OUTPUT_SCHEMA)
 
     kwargs = sent_request(client, MESSAGES, TOOLS)
@@ -170,19 +137,6 @@ def test_gemini_with_schema_and_tools_sends_schema_in_prompt_only(provider_name,
     assert json.dumps(OUTPUT_SCHEMA["schema"]) in kwargs["messages"][0]["content"]
     assert kwargs["messages"][1:] == MESSAGES
     assert kwargs["tools"][0]["function"]["name"] == "get_flow_overview"
-
-
-@pytest.mark.parametrize("provider_name, model_name", GEMINI_ROWS)
-def test_gemini_with_schema_and_no_tools_sends_json_schema(provider_name, model_name):
-    client = make_client(provider_name, model_name, output_schema=OUTPUT_SCHEMA)
-
-    kwargs = sent_request(client, MESSAGES, [])
-
-    assert kwargs["response_format"] == {
-        "type": "json_schema",
-        "json_schema": OUTPUT_SCHEMA,
-    }
-    assert kwargs["messages"] == MESSAGES
 
 
 # A row without a provider names it only in the model prefix, so the format rules must
@@ -219,6 +173,7 @@ def test_response_format_follows_the_routed_provider(model_name, tools, expected
         ("openrouter", "anthropic/claude-sonnet-4", "openrouter/anthropic/claude-sonnet-4"),
         ("novita_ai", "deepseek/deepseek-r1", "novita/deepseek/deepseek-r1"),
         ("cloudflare_workers_ai", "mistral/mistral-tiny", "cloudflare_workers_ai/mistral/mistral-tiny"),
+        (None, "gpt-4o", "gpt-4o"),
     ],
 )
 def test_model_string_routes_to_the_row_provider(provider_name, model_name, expected_model):
@@ -294,15 +249,6 @@ def test_unset_reasoning_effort_sends_no_key():
     assert "logit_bias" not in kwargs
 
 
-def test_azure_model_string_uses_the_deployment_id():
-    client = make_client("azure", "o3-mini", connection={"deployment_id": "my-o3-deployment"})
-
-    kwargs = sent_request(client, MESSAGES, [])
-
-    assert kwargs["model"] == "azure/my-o3-deployment"
-    assert "deployment_id" not in kwargs
-
-
 def test_transport_fields_come_from_the_config():
     client = make_client(
         "azure",
@@ -336,10 +282,6 @@ def test_the_resolved_key_is_sent_as_the_provider_s_main_secret(main_secret_argu
     kwargs = sent_request(client, MESSAGES, [])
 
     assert {name: kwargs[name] for name in ("api_key", "vertex_credentials") if name in kwargs} == expected
-
-
-def test_provider_less_model_uses_the_bare_model_name():
-    assert sent_request(make_client(None, "gpt-4o"), MESSAGES, [])["model"] == "gpt-4o"
 
 
 def test_empty_model_name_raises_unsupported_provider():

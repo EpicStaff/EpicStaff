@@ -46,3 +46,4 @@ export * from './transcription-llms/transcription-config-storage.service';
 export * from './transcription-llms/transcription-models.service';
 export * from './transcription-llms/transcription-models-storage.service';
 export * from './webhook-trigger/webhook-trigger.service';
+export * from './webhook-trigger/webhook-trigger-edit-permission.service';
