@@ -285,7 +285,8 @@ class SessionViewSet(
         for backend in list(self.filter_backends):
             queryset = backend().filter_queryset(request, queryset, self)
 
-        queryset = queryset.values("graph_id", "status").annotate(count=Count("status"))
+        # An explicit ordering would be added to GROUP BY and split the counts per session.
+        queryset = queryset.order_by().values("graph_id", "status").annotate(count=Count("status"))
         data = defaultdict(lambda: defaultdict(int))
         for row in queryset:
             data[row["graph_id"]][row["status"]] = row["count"]
