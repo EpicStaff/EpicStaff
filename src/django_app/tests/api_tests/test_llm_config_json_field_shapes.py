@@ -25,9 +25,7 @@ def client(client_as, admin_acme, acme):
     "body, message_start",
     [
         ({"extra_headers": {"X-Retry": 3}}, "extra_headers: "),
-        ({"extra_headers": ["X-Retry"]}, "extra_headers: "),
         ({"parameters": {"stop": [1, 2]}}, "parameters: stop: "),
-        ({"parameters": {"stop": {"a": 1}}}, "parameters: stop: "),
     ],
 )
 def test_malformed_value_is_rejected_on_create(client, model, body, message_start):

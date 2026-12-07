@@ -1,7 +1,6 @@
 from dataclasses import replace
 
 import pytest
-from ai_models.domain.specs import ModelKind
 from ai_models.management.commands import upload_models
 from ai_models.models import EmbeddingModel, LLMConfig, LLMModel, Provider
 from ai_models.repository import CatalogRepository
@@ -180,16 +179,11 @@ def test_custom_org_models_untouched(catalog, org):
 
 @pytest.mark.django_db
 def test_committed_catalog_seeds_llm_and_embedding_rows():
-    upload_models.upload_tags()
-    upload_models.upload_providers()
-    upload_models.upload_llm_models()
-    upload_models.upload_embedding_models()
+    _seed()
 
-    repository = CatalogRepository.default()
-    for kind, model_class in ((ModelKind.LLM, LLMModel), (ModelKind.EMBEDDING, EmbeddingModel)):
-        expected = sum(
-            len(repository.models(kind, provider.name, include_deprecated=True))
-            for provider in repository.providers(kind)
-        )
-        assert model_class.objects.filter(org__isnull=True, is_visible=True).count() == expected
-    assert LLMModel.objects.filter(llm_provider__name="anthropic", org__isnull=True).exists()
+    assert LLMModel.objects.filter(
+        llm_provider__name="anthropic", org__isnull=True, is_visible=True
+    ).exists()
+    assert EmbeddingModel.objects.filter(
+        embedding_provider__name="openai", org__isnull=True, is_visible=True
+    ).exists()

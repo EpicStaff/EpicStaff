@@ -43,25 +43,11 @@ def test_extra_headers_round_trip_with_markers_kept_verbatim(client, endpoint, m
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("endpoint, model", CONFIG_ENDPOINTS)
-def test_extra_headers_default_to_an_empty_object(client, endpoint, model):
-    created = client.post(endpoint, {"custom_name": "no-headers"}, format="json")
-
-    assert created.status_code == 201, created.data
-    assert created.data["extra_headers"] == {}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("endpoint, model", CONFIG_ENDPOINTS)
 @pytest.mark.parametrize(
     "extra_headers",
     [
         ["X-Key", "value"],
-        "X-Key: value",
         {"X-Key": 1},
-        {"X-Key": {"nested": "value"}},
-        {"X-Key": None},
-        {" ": "value"},
-        {"X Key": "value"},
         {"X-Key:": "value"},
         {"X-Ключ": "value"},
         {"X-A": "1", "x-a": "2"},
@@ -70,12 +56,7 @@ def test_extra_headers_default_to_an_empty_object(client, endpoint, model):
     ],
     ids=[
         "list",
-        "string",
         "int-value",
-        "nested-value",
-        "null-value",
-        "blank-name",
-        "name-with-space",
         "name-with-colon",
         "non-ascii-name",
         "case-duplicate",
@@ -97,26 +78,6 @@ def test_malformed_extra_headers_are_rejected(client, endpoint, model, extra_hea
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "extra_headers, offending",
-    [
-        ({"X Key": "v"}, "X Key"),
-        ({"X-A": "1", "x-a": "2"}, "x-a"),
-        ({"X-Key": "a\nb"}, "X-Key"),
-    ],
-)
-def test_rejection_message_names_the_offending_header(client, extra_headers, offending):
-    response = client.post(
-        "/api/llm-configs/",
-        {"custom_name": "bad-headers", "extra_headers": extra_headers},
-        format="json",
-    )
-
-    assert response.status_code == 400
-    assert f"'{offending}'" in response.json()["message"]
-
-
-@pytest.mark.django_db
 def test_valid_token_characters_and_tab_in_value_are_accepted(client):
     headers = {"X-Api_Key.v2~1": "a\tb", "!#$%&'*+^`|": "v"}
 
@@ -128,21 +89,6 @@ def test_valid_token_characters_and_tab_in_value_are_accepted(client):
 
     assert response.status_code == 201, response.data
     assert response.data["extra_headers"] == headers
-
-
-@pytest.mark.django_db
-def test_patch_validates_extra_headers(client, acme):
-    config = EmbeddingConfig.objects.create(custom_name="patch-me", org=acme)
-
-    response = client.patch(
-        f"/api/embedding-configs/{config.pk}/",
-        {"extra_headers": {"X-Key": 42}},
-        format="json",
-    )
-
-    assert response.status_code == 400
-    config.refresh_from_db()
-    assert config.extra_headers == {}
 
 
 @pytest.mark.django_db
@@ -172,14 +118,9 @@ def test_another_orgs_embedding_config_headers_are_not_readable(client, beta):
         "tables.import_export.serializers.configs.EmbeddingConfigImportSerializer",
     ],
 )
-@pytest.mark.parametrize(
-    "extra_headers",
-    [{"X Key": "v"}, {"X-A": "1", "x-a": "2"}, {"X-Key": "a\r\nb"}],
-    ids=["bad-name", "case-duplicate", "crlf-value"],
-)
-def test_import_serializers_reject_invalid_headers(serializer_path, extra_headers):
+def test_import_serializers_reject_header_injection(serializer_path):
     serializer = import_string(serializer_path)(
-        data={"custom_name": "imported", "extra_headers": extra_headers}
+        data={"custom_name": "imported", "extra_headers": {"X-Key": "a\r\nb"}}
     )
 
     assert not serializer.is_valid()

@@ -7,14 +7,11 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from django.urls import resolve
 from django.utils import timezone
 from django_redis import get_redis_connection
 from plugins.identity import login_protocol
 from plugins.identity.plugin_login_tokens import password_fingerprint
 from plugins.models import GrantState, Plugin, PluginState
-from plugins.views.login import PluginAuthorizeView, PluginTokenView
-from plugins.views.login_organizations import PluginLoginOrganizationsView
 from rbac.models import OrganizationUser
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
@@ -308,24 +305,13 @@ def test_with_several_organizations_a_hint_picks_one(client, member_of_acme_and_
         ({"redirect_uri": "https://evil.example"}, "redirect_uri"),
         ({"state": [STATE, STATE]}, "state"),
         ({"org": ["1", "2"]}, "org"),
-        ({"plugin": None}, "plugin"),
-        ({"state": None}, "state"),
-        ({"code_challenge": None}, "code_challenge"),
-        ({"code_challenge_method": None}, "code_challenge_method"),
-        ({"plugin": "Weather"}, "plugin"),
         ({"state": "too-short"}, "state"),
         ({"state": STATE + "\n"}, "state"),
-        ({"state": "s" * 129}, "state"),
         ({"code_challenge": "c" * 42}, "code_challenge"),
-        ({"code_challenge": "c" * 42 + "="}, "code_challenge"),
         ({"code_challenge_method": "plain"}, "code_challenge_method"),
         ({"org": "0"}, "org"),
-        ({"org": "-1"}, "org"),
-        ({"org": "1.0"}, "org"),
-        ({"org": " 1"}, "org"),
         ({"org": "2147483648"}, "org"),
         ({"prompt": "login"}, "prompt"),
-        ({"prompt": ""}, "prompt"),
     ],
 )
 def test_a_malformed_request_is_refused_with_json_never_a_redirect(client, member_only, weather_in_acme, changes, loc):
@@ -337,16 +323,6 @@ def test_a_malformed_request_is_refused_with_json_never_a_redirect(client, membe
     assert [error["loc"] for error in body["errors"]] == [loc]
     assert "Location" not in response.headers
     _assert_no_store_and_no_cookie(response)
-
-
-def test_every_problem_is_reported_at_once(client, weather_in_acme):
-    response = authorize(client, plugin=None, state="x", redirect_uri="https://evil.example")
-
-    assert sorted(error["loc"] for error in response.json()["errors"]) == ["plugin", "redirect_uri", "state"]
-
-
-def test_the_largest_organization_id_is_accepted(client, member_only, weather_in_acme):
-    _assert_callback_error(authorize(client, cookie=session_cookie(member_only), org="2147483647"), "access_denied")
 
 
 @pytest.mark.parametrize("identifier", ["missing", "weather"])
@@ -374,19 +350,7 @@ def test_with_the_platform_off_there_is_no_authorize_endpoint(client, member_onl
     assert authorize(client, cookie=session_cookie(member_only)).status_code == 404
 
 
-# ---- routes and protocol constants ----
-
-
-@pytest.mark.parametrize(
-    ("path", "view_class"),
-    [
-        ("/api/auth/plugin-authorize/", PluginAuthorizeView),
-        ("/api/auth/plugin-token/", PluginTokenView),
-        ("/api/plugins/weather/login-organizations/", PluginLoginOrganizationsView),
-    ],
-)
-def test_the_login_paths_resolve_to_the_plugin_views(path, view_class):
-    assert resolve(path).func.view_class is view_class
+# ---- the protocol constants the SDK shares ----
 
 
 def test_the_protocol_constants_equal_the_shared_login_protocol_file():

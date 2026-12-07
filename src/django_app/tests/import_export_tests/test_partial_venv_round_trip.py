@@ -1,9 +1,8 @@
 """Partial export-import cycle for nodes with custom virtual environments.
 
-Tests that a node exported from one org with a custom venv can be imported into
-another org, creating a new venv binding there with the same libraries. Re-importing
-the same file detects and reuses the existing environment instead of creating a
-duplicate.
+A node exported from one org with a custom venv imports into another org with a new
+venv binding there holding the same libraries. Re-importing the same file reuses that
+environment instead of creating a duplicate.
 """
 
 import pytest
@@ -21,179 +20,62 @@ from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.venv_fakes import upstream_venv
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-
-def _python_node_with_code(graph, node_name, python_code):
-    """Create a Python node with the given Python code."""
-    return PythonNode.objects.create(graph=graph, node_name=node_name, python_code=python_code)
-
-
-@pytest.fixture
-def source_graph(acme):
-    """A graph in org acme with a Python node using a custom venv."""
-    return Graph.objects.create(name="source-flow", org=acme)
+LIBRARIES = [
+    {"name": "pandas", "specification": ">=2.0"},
+    {"name": "numpy", "specification": ">=1.24"},
+]
 
 
 @pytest.fixture
-def target_graph(beta):
-    """A graph in org beta where we import nodes."""
-    graph = Graph.objects.create(name="target-flow", org=beta)
-    return graph
+def export_data(acme, sandbox):
+    source_graph = Graph.objects.create(name="source-flow", org=acme)
+    binding = upstream_venv(sandbox, acme, name="data-processor", libs=LIBRARIES, venv_id=4711)
+    node = PythonNode.objects.create(
+        graph=source_graph,
+        node_name="processor",
+        python_code=PythonCode.objects.create(
+            code="def main(): return 1", entrypoint="main", venv=binding
+        ),
+    )
+    result = GraphPartialExportService(entity_registry).export(
+        [NodeRef(EntityType.PYTHON_NODE, node.id)],
+        org_id=acme.id,
+        policy=UNRESTRICTED_EXPORT_POLICY,
+    )
+    assert not result.has_errors, result.errors
+    return result.data
+
+
+def _import_venv_id(export_data, org, user=None, target_name="target-flow"):
+    target_graph = Graph.objects.create(name=target_name, org=org)
+    result = PartialImportService(entity_registry).import_data(
+        export_data, target_graph, org_id=org.id, user=user
+    )
+    [imported_node] = result.content["python_node_list"]
+    return imported_node["python_code"]["venv_id"]
 
 
 @pytest.mark.django_db
-class TestPartialVenvRoundTrip:
-    """Export a node with a custom venv and import it across organizations."""
+def test_node_imported_into_another_org_gets_its_own_venv_with_the_same_libraries(
+    beta, sandbox, export_data
+):
+    venv_id = _import_venv_id(export_data, beta)
 
-    def test_node_with_venv_exports_and_imports_to_different_org(
-        self, acme, beta, source_graph, target_graph, sandbox
-    ):
-        """Export node from org1 with custom venv, import into org2.
+    binding = SandboxVenvBinding.objects.get(pk=venv_id)
+    assert binding.org_id == beta.id
+    venv = sandbox.venvs[int(binding.resource_id)]
+    assert venv["name"] == "data-processor"
+    assert sorted(
+        (library["name"], library["specification"]) for library in venv["libs"]
+    ) == [("numpy", ">=1.24"), ("pandas", ">=2.0")]
 
-        The new import gets a fresh venv binding for org2 with the same libraries.
-        """
-        # Setup: create venv in acme and bind a node to it
-        source_binding = upstream_venv(sandbox, acme, name="scraper-venv", venv_id=4711)
-        python_code = PythonCode.objects.create(
-            code="def main(): return 1", entrypoint="main", venv=source_binding
-        )
-        source_node = _python_node_with_code(source_graph, "scraper", python_code)
 
-        # Export the node from acme
-        export_result = GraphPartialExportService(entity_registry).export(
-            [NodeRef(EntityType.PYTHON_NODE, source_node.id)],
-            org_id=acme.id,
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        )
-        assert not export_result.has_errors
-        export_data = export_result.data
+@pytest.mark.django_db
+def test_reimporting_the_same_file_reuses_the_venv(beta, sandbox, export_data, regular_user):
+    first_venv_id = _import_venv_id(export_data, beta, regular_user)
+    bindings_after_first = SandboxVenvBinding.objects.filter(org_id=beta.id).count()
 
-        # Verify the export carries the venv
-        assert len(export_data[EntityType.VENV]) == 1
-        exported_venv = export_data[EntityType.VENV][0]
-        assert exported_venv["name"] == "scraper-venv"
-        assert exported_venv["libs"] == [{"name": "httpx", "specification": ">=0.28"}]
+    second_venv_id = _import_venv_id(export_data, beta, regular_user, target_name="target-flow-2")
 
-        # Import into beta: should create a new venv binding for beta
-        partial_import_service = PartialImportService(entity_registry)
-        result = partial_import_service.import_data(
-            export_data, target_graph, org_id=beta.id
-        )
-
-        # The import should succeed and return unsaved content
-        assert result.content
-        imported_nodes = result.content["python_node_list"]
-        assert len(imported_nodes) == 1
-        imported_node = imported_nodes[0]
-
-        # Verify the imported node references a new venv binding in beta
-        new_venv_id = imported_node["python_code"]["venv_id"]
-        assert new_venv_id is not None
-        new_binding = SandboxVenvBinding.objects.get(pk=new_venv_id)
-        assert new_binding.org_id == beta.id
-        # The sandbox should have a venv for this binding with the same name and libs
-        new_venv = sandbox.venvs[int(new_binding.resource_id)]
-        assert new_venv["name"] == "scraper-venv"
-        assert new_venv["libs"] == [{"name": "httpx", "specification": ">=0.28"}]
-
-    def test_reimporting_same_file_reuses_existing_venv(
-        self, acme, beta, source_graph, target_graph, sandbox, regular_user
-    ):
-        """Re-importing the same file into beta detects and reuses the existing venv.
-
-        First import creates a venv in beta. Second import finds it (name and libs match)
-        and attaches to the existing binding, not creating a new one.
-        """
-        # Setup: create venv in acme and bind a node to it
-        source_binding = upstream_venv(sandbox, acme, name="scraper-venv", venv_id=4711)
-        python_code = PythonCode.objects.create(
-            code="def main(): return 1", entrypoint="main", venv=source_binding
-        )
-        source_node = _python_node_with_code(source_graph, "scraper", python_code)
-
-        # Export the node from acme
-        export_result = GraphPartialExportService(entity_registry).export(
-            [NodeRef(EntityType.PYTHON_NODE, source_node.id)],
-            org_id=acme.id,
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        )
-        export_data = export_result.data
-
-        # First import: creates venv in beta
-        partial_import_service = PartialImportService(entity_registry)
-        result1 = partial_import_service.import_data(
-            export_data, target_graph, org_id=beta.id, user=regular_user
-        )
-        first_imported_nodes = result1.content["python_node_list"]
-        first_venv_id = first_imported_nodes[0]["python_code"]["venv_id"]
-        first_binding = SandboxVenvBinding.objects.get(pk=first_venv_id)
-
-        # Count venvs in beta before second import
-        venv_count_before = SandboxVenvBinding.objects.filter(org_id=beta.id).count()
-
-        # Second import: should detect and reuse the same venv
-        # (We need a new target graph for this import since the first one is already
-        # modified by the first import)
-        target_graph2 = Graph.objects.create(name="target-flow-2", org=beta)
-        result2 = partial_import_service.import_data(
-            export_data, target_graph2, org_id=beta.id, user=regular_user
-        )
-        second_imported_nodes = result2.content["python_node_list"]
-        second_venv_id = second_imported_nodes[0]["python_code"]["venv_id"]
-
-        # The second import should have reused the venv, not created a new one
-        assert second_venv_id == first_venv_id
-        venv_count_after = SandboxVenvBinding.objects.filter(org_id=beta.id).count()
-        assert venv_count_after == venv_count_before, "A duplicate venv was created"
-
-        # Verify the reused binding is still the same
-        reused_binding = SandboxVenvBinding.objects.get(pk=second_venv_id)
-        assert reused_binding.id == first_binding.id
-
-    def test_venv_is_created_in_sandbox_with_correct_name_and_libraries(
-        self, acme, beta, source_graph, target_graph, sandbox
-    ):
-        """The imported venv in sandbox has the same name and libraries as the source."""
-        # Setup: create venv in acme with specific libraries
-        source_binding = upstream_venv(
-            sandbox,
-            acme,
-            name="data-processor",
-            libs=[
-                {"name": "pandas", "specification": ">=2.0"},
-                {"name": "numpy", "specification": ">=1.24"},
-            ],
-            venv_id=4711,
-        )
-        python_code = PythonCode.objects.create(
-            code="def main(): return 1", entrypoint="main", venv=source_binding
-        )
-        source_node = _python_node_with_code(source_graph, "processor", python_code)
-
-        # Export and import
-        export_result = GraphPartialExportService(entity_registry).export(
-            [NodeRef(EntityType.PYTHON_NODE, source_node.id)],
-            org_id=acme.id,
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        )
-        export_data = export_result.data
-
-        partial_import_service = PartialImportService(entity_registry)
-        result = partial_import_service.import_data(
-            export_data, target_graph, org_id=beta.id
-        )
-
-        # Verify the sandbox venv has the correct name and libraries
-        imported_nodes = result.content["python_node_list"]
-        new_venv_id = imported_nodes[0]["python_code"]["venv_id"]
-        new_binding = SandboxVenvBinding.objects.get(pk=new_venv_id)
-        new_venv = sandbox.venvs[int(new_binding.resource_id)]
-
-        assert new_venv["name"] == "data-processor"
-        assert len(new_venv["libs"]) == 2
-        lib_names = {lib["name"] for lib in new_venv["libs"]}
-        assert lib_names == {"pandas", "numpy"}
-        lib_specs = {
-            (lib["name"], lib["specification"]) for lib in new_venv["libs"]
-        }
-        expected = {("pandas", ">=2.0"), ("numpy", ">=1.24")}
-        assert lib_specs == expected
+    assert second_venv_id == first_venv_id
+    assert SandboxVenvBinding.objects.filter(org_id=beta.id).count() == bindings_after_first

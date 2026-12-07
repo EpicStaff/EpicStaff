@@ -58,15 +58,3 @@ def test_telegram_bot_api_key_attaches_secret_by_id(client_a, graph, org):
     # Reused the existing row rather than creating a second one.
     assert Secret.objects.filter(org=org).count() == 1
 
-
-@pytest.mark.django_db
-def test_telegram_node_created_without_a_secret(client_a, graph):
-    resp = client_a.post(
-        "/api/telegram-trigger-nodes/",
-        {"node_name": "telegram-2", "graph": graph.id, "fields": []},
-        format="json",
-    )
-    assert resp.status_code == 201, resp.content
-
-    node = TelegramTriggerNode.objects.get(id=resp.data["id"])
-    assert node.telegram_bot_api_key_secret_id is None

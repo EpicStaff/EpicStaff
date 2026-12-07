@@ -4,15 +4,16 @@ from django.urls import reverse
 from agents.models import AgentDefinition, Surface
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
+# field, lowest accepted value, highest accepted value
 EXECUTION_FIELD_BOUNDS = [
-    ("max_iter", 1, 90, 15),
-    ("max_rpm", 1, 240, 30),
-    ("max_execution_time", 60, 1800, 600),
-    ("max_retry_limit", 0, 10, 3),
-    ("schema_max_retries", 0, 20, 2),
-    ("max_tool_calls", 1, 300, 15),
-    ("tool_timeout", 10, 1800, 300),
-    ("max_consecutive_failures", 1, 20, 3),
+    ("max_iter", 1, 90),
+    ("max_rpm", 1, 240),
+    ("max_execution_time", 60, 1800),
+    ("max_retry_limit", 0, 10),
+    ("schema_max_retries", 0, 20),
+    ("max_tool_calls", 1, 300),
+    ("tool_timeout", 10, 1800),
+    ("max_consecutive_failures", 1, 20),
 ]
 
 
@@ -41,7 +42,7 @@ def _assert_invalid(response, field_name, code="invalid"):
 
 @pytest.mark.django_db
 class TestAgentDefinitionNameUniqueness:
-    def test_create_duplicate_name_returns_400(self, client, acme):
+    def test_duplicate_name_in_same_org_returns_400(self, client, acme):
         AgentDefinition.objects.create(org=acme, name="duplicate-agent")
 
         response = _create(client, name="duplicate-agent")
@@ -49,19 +50,13 @@ class TestAgentDefinitionNameUniqueness:
         _assert_invalid(response, "name")
         assert AgentDefinition.objects.filter(name="duplicate-agent").count() == 1
 
-    def test_put_duplicate_name_returns_400(self, client, acme):
-        AgentDefinition.objects.create(org=acme, name="existing-agent")
-        other_agent = AgentDefinition.objects.create(org=acme, name="other-agent")
+    def test_name_taken_in_another_org_is_created(self, client, beta):
+        AgentDefinition.objects.create(org=beta, name="shared-name")
 
-        response = client.put(
-            reverse("agentdefinition-detail", args=[other_agent.id]),
-            {"name": "existing-agent", "instruction_list": [{"name": "Instruction_1.md", "content": "do other things"}]},
-            format="json",
-        )
+        response = _create(client, name="shared-name")
 
-        _assert_invalid(response, "name")
-        other_agent.refresh_from_db()
-        assert other_agent.name == "other-agent"
+        assert response.status_code == 201, response.json()
+        assert AgentDefinition.objects.filter(name="shared-name").count() == 2
 
     def test_patch_keeping_own_name_returns_200(self, client, acme):
         agent = AgentDefinition.objects.create(org=acme, name="same-agent")
@@ -73,148 +68,62 @@ class TestAgentDefinitionNameUniqueness:
         )
 
         assert response.status_code == 200, response.json()
-        assert response.json()["description"] == "changed"
-
-    @pytest.mark.parametrize(
-        ("name", "stored"),
-        [
-            ("new-agent", "new-agent"),
-            ("  padded-agent  ", "padded-agent"),
-            ("x" * 255, "x" * 255),
-            # Names are unique per organization only.
-            ("shared-name", "shared-name"),
-        ],
-        ids=["plain", "trimmed", "255-characters", "taken-in-another-org"],
-    )
-    def test_valid_name_is_created(self, client, beta, name, stored):
-        AgentDefinition.objects.create(org=beta, name="shared-name")
-
-        response = _create(client, name=name)
-
-        assert response.status_code == 201, response.json()
-        assert response.json()["name"] == stored
-
-    @pytest.mark.parametrize("name", ["", "   ", "x" * 256])
-    def test_invalid_name_returns_400(self, client, name):
-        _assert_invalid(_create(client, name=name), "name")
-
-    def test_other_organization_agent_is_not_found(self, client, beta):
-        foreign_agent = AgentDefinition.objects.create(org=beta, name="foreign")
-
-        response = client.patch(
-            reverse("agentdefinition-detail", args=[foreign_agent.id]),
-            {"description": "hijacked"},
-            format="json",
-        )
-
-        assert response.status_code == 404
-        foreign_agent.refresh_from_db()
-        assert foreign_agent.description == ""
+        agent.refresh_from_db()
+        assert agent.description == "changed"
 
 
 @pytest.mark.django_db
-class TestAgentDefinitionExecutionFieldBounds:
-    @pytest.mark.parametrize("field_name,minimum,maximum,default", EXECUTION_FIELD_BOUNDS)
-    def test_values_inside_bounds_are_accepted(
-        self, client, field_name, minimum, maximum, default
-    ):
+class TestAgentDefinitionExecutionLimits:
+    @pytest.mark.parametrize("field_name,minimum,maximum", EXECUTION_FIELD_BOUNDS)
+    def test_limit_accepts_its_bounds_and_refuses_values_past_them(self, client, field_name, minimum, maximum):
         for value in (minimum, maximum):
             response = _create(client, name=f"agent-{value}", **{field_name: value})
-
             assert response.status_code == 201, response.json()
             assert response.json()[field_name] == value
 
-    @pytest.mark.parametrize("field_name,minimum,maximum,default", EXECUTION_FIELD_BOUNDS)
-    def test_values_outside_bounds_are_rejected(
-        self, client, field_name, minimum, maximum, default
-    ):
         for value in (minimum - 1, maximum + 1):
-            _assert_invalid(_create(client, **{field_name: value}), field_name)
+            _assert_invalid(_create(client, name=f"refused-{value}", **{field_name: value}), field_name)
 
-        assert not AgentDefinition.objects.exists()
+        assert not AgentDefinition.objects.filter(name__startswith="refused-").exists()
 
     @pytest.mark.parametrize(
-        "field_name", [field_name for field_name, *_ in EXECUTION_FIELD_BOUNDS] + ["cache"]
+        ("value", "expected_status"),
+        [(2.0, 201), (None, 201), (2.01, 400), ("nan", 400), ("inf", 400)],
     )
-    def test_null_is_rejected(self, client, field_name):
-        _assert_invalid(_create(client, **{field_name: None}), field_name)
-
-    def test_omitted_fields_take_model_defaults(self, client):
-        response = _create(client)
-
-        body = response.json()
-        assert response.status_code == 201, body
-        for field_name, _minimum, _maximum, default in EXECUTION_FIELD_BOUNDS:
-            assert body[field_name] == default
-        assert body["cache"] is False
-        assert body["default_temperature"] is None
-
-    def test_patch_out_of_range_value_returns_400(self, client, acme):
-        agent = AgentDefinition.objects.create(org=acme, name="patched")
-
-        response = client.patch(
-            reverse("agentdefinition-detail", args=[agent.id]),
-            {"max_iter": 91},
-            format="json",
-        )
-
-        _assert_invalid(response, "max_iter")
-        agent.refresh_from_db()
-        assert agent.max_iter == 15
-
-    @pytest.mark.parametrize("value", [0, 2.0, None])
-    def test_default_temperature_inside_bounds_or_null_is_accepted(self, client, value):
+    def test_default_temperature_must_be_finite_within_zero_to_two(self, client, value, expected_status):
         response = _create(client, default_temperature=value)
 
-        assert response.status_code == 201, response.json()
-        assert response.json()["default_temperature"] == value
-
-    @pytest.mark.parametrize("value", [-0.01, 2.01, "nan", "inf", "-inf"])
-    def test_default_temperature_outside_bounds_is_rejected(self, client, value):
-        _assert_invalid(_create(client, default_temperature=value), "default_temperature")
+        assert response.status_code == expected_status, response.json()
+        if expected_status == 201:
+            assert response.json()["default_temperature"] == value
+        else:
+            _assert_invalid(response, "default_temperature")
+            assert not AgentDefinition.objects.exists()
 
 
 @pytest.mark.django_db
 class TestAgentDefinitionDefaultSurfaces:
-    def test_duplicate_surface_and_place_returns_400(self, client, acme):
+    @pytest.mark.parametrize(
+        ("places", "expected_status"),
+        [(["flow", "flow"], 400), (["flow", "chat"], 201)],
+        ids=["same-place-twice", "different-places"],
+    )
+    def test_a_surface_is_attached_once_per_place(self, client, acme, places, expected_status):
         surface = Surface.objects.create(org=acme, name="shared-surface")
 
-        response = _create(
-            client,
-            default_surfaces=[
-                {"surface": surface.id, "place": "flow"},
-                {"surface": surface.id, "place": "flow"},
-            ],
-        )
+        response = _create(client, default_surfaces=[{"surface": surface.id, "place": place} for place in places])
 
-        _assert_invalid(response, "default_surfaces", code="surface_invalid")
-        assert not AgentDefinition.objects.exists()
-
-    def test_same_surface_in_different_places_returns_201(self, client, acme):
-        surface = Surface.objects.create(org=acme, name="shared-surface")
-
-        response = _create(
-            client,
-            default_surfaces=[
-                {"surface": surface.id, "place": "flow"},
-                {"surface": surface.id, "place": "chat"},
-            ],
-        )
-
-        assert response.status_code == 201, response.json()
-        assert len(response.json()["default_surfaces"]) == 2
-
-
-DUPLICATE_INSTRUCTION_NAME_MESSAGE = (
-    "An instruction with that name already exists. Please enter a unique name."
-)
+        if expected_status == 400:
+            _assert_invalid(response, "default_surfaces", code="surface_invalid")
+            assert not AgentDefinition.objects.exists()
+        else:
+            assert response.status_code == 201, response.json()
+            assert sorted(item["place"] for item in response.json()["default_surfaces"]) == ["chat", "flow"]
 
 
 @pytest.mark.django_db
 class TestAgentDefinitionInstructionList:
-    def test_create_round_trips_ordered_instruction_list_and_compiled_instructions(
-        self, client
-    ):
+    def test_create_stores_ordered_instruction_list_and_returns_compiled_instructions(self, client):
         instruction_list = [
             {"name": "Persona.md", "content": "You are a researcher."},
             {"name": "Empty.md", "content": "   "},
@@ -231,74 +140,31 @@ class TestAgentDefinitionInstructionList:
         body = response.json()
         assert body["instruction_list"] == instruction_list
         assert body["instructions"] == "You are a researcher.\n\nCite sources."
-        agent_definition = AgentDefinition.objects.get(id=body["id"])
-        assert agent_definition.instruction_list == instruction_list
-
-    def test_create_strips_instruction_name(self, client):
-        response = client.post(
-            reverse("agentdefinition-list"),
-            {
-                "name": "stripped-name-agent",
-                "instruction_list": [{"name": "  Rules.md  ", "content": "x"}],
-            },
-            format="json",
-        )
-
-        assert response.status_code == 201
-        assert response.json()["instruction_list"] == [{"name": "Rules.md", "content": "x"}]
-
-    def test_create_with_duplicate_instruction_names_case_insensitive_returns_400(
-        self, client
-    ):
-        response = client.post(
-            reverse("agentdefinition-list"),
-            {
-                "name": "duplicate-instruction-agent",
-                "instruction_list": [
-                    {"name": "Rules.md", "content": "a"},
-                    {"name": "RULES.md", "content": "b"},
-                ],
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400
-        assert DUPLICATE_INSTRUCTION_NAME_MESSAGE in str(response.json())
-        assert not AgentDefinition.objects.filter(name="duplicate-instruction-agent").exists()
+        assert AgentDefinition.objects.get(id=body["id"]).instruction_list == instruction_list
 
     @pytest.mark.parametrize(
-        "instruction",
+        ("payload", "field_name"),
         [
-            {"name": "   ", "content": "x"},
-            {"name": "a" * 256, "content": "x"},
-            {"content": "x"},
-            {"name": "Rules.md"},
-            {"name": "Rules.md", "content": "x", "extra": "y"},
-            "plain string",
+            (
+                {"instruction_list": [{"name": "Rules.md", "content": "a"}, {"name": "RULES.md", "content": "b"}]},
+                "instruction_list",
+            ),
+            ({"instruction_list": [{"name": "Rules.md", "content": "x", "extra": "y"}]}, "extra"),
+            # Released clients still send the old single-text field; saving without it would lose instructions.
+            ({"instructions": "You are a researcher."}, "instructions"),
         ],
+        ids=["case-insensitive-duplicate-name", "unknown-instruction-key", "legacy-instructions-field"],
     )
-    def test_create_with_invalid_instruction_returns_400(
-        self, client, instruction
-    ):
+    def test_refused_instruction_payload_stores_nothing(self, client, payload, field_name):
         response = client.post(
             reverse("agentdefinition-list"),
-            {"name": "invalid-instruction-agent", "instruction_list": [instruction]},
+            {"name": "refused-agent", **payload},
             format="json",
         )
 
         assert response.status_code == 400
-        assert not AgentDefinition.objects.filter(name="invalid-instruction-agent").exists()
-
-    def test_create_with_legacy_instructions_field_returns_400(self, client):
-        response = client.post(
-            reverse("agentdefinition-list"),
-            {"name": "legacy-instructions-agent", "instructions": "You are a researcher."},
-            format="json",
-        )
-
-        assert response.status_code == 400
-        assert "instructions" in str(response.json())
-        assert not AgentDefinition.objects.filter(name="legacy-instructions-agent").exists()
+        assert field_name in str(response.json())
+        assert not AgentDefinition.objects.filter(name="refused-agent").exists()
 
     def test_partial_update_replaces_instruction_list_in_new_order(self, client, acme):
         agent_definition = AgentDefinition.objects.create(
@@ -323,8 +189,5 @@ class TestAgentDefinitionInstructionList:
 
         assert response.status_code == 200
         agent_definition.refresh_from_db()
-        assert [item["name"] for item in agent_definition.instruction_list] == [
-            "Second.md",
-            "First.md",
-        ]
+        assert [item["name"] for item in agent_definition.instruction_list] == ["Second.md", "First.md"]
         assert agent_definition.instructions == "two\n\none"

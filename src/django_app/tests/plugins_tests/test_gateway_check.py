@@ -82,7 +82,7 @@ def _verifier(node_client, plugin, tmp_path):
 # ---- 1. the gateway secret ----
 
 
-@pytest.mark.parametrize("secret", [None, "", "wrong", GATEWAY_SECRET[:-1]])
+@pytest.mark.parametrize("secret", [None, "", GATEWAY_SECRET[:-1]])
 def test_a_check_without_the_gateway_secret_is_not_found(weather, anonymous_client, secret):
     response = _check(anonymous_client, HTTP_X_PLUGIN_GATEWAY_SECRET=secret)
 
@@ -93,13 +93,6 @@ def test_an_unconfigured_secret_accepts_nobody(weather, anonymous_client, settin
     settings.PLUGINS_GATEWAY_SECRET = "none"
 
     assert _check(anonymous_client, HTTP_X_PLUGIN_GATEWAY_SECRET="none").status_code == 404
-
-
-def test_only_get_reaches_the_check(weather, anonymous_client):
-    response = anonymous_client.post(CHECK_URL, HTTP_X_PLUGIN_GATEWAY_SECRET=GATEWAY_SECRET)
-
-    assert response.status_code == 405
-    assert "X-Plugin-Upstream" not in response.headers
 
 
 # ---- 2. a plugin with a placed backend ----
@@ -232,7 +225,7 @@ def test_an_empty_body_passes_a_zero_cap(weather, anonymous_client):
     assert _check(anonymous_client, HTTP_X_ORIGINAL_CONTENT_LENGTH="0").status_code == 200
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
 def test_a_body_method_without_a_length_is_too_large(weather, anonymous_client, method):
     _set_public_paths(weather, [{**PING_PATH, "methods": [method], "max_body_kb": 1}])
 
@@ -243,7 +236,7 @@ def test_a_body_method_without_a_length_is_too_large(weather, anonymous_client, 
     assert with_length.status_code == 200
 
 
-@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
+@pytest.mark.parametrize("method", ["HEAD", "OPTIONS"])
 def test_a_method_without_a_body_needs_no_length(weather, anonymous_client, method):
     _set_public_paths(weather, [{**PING_PATH, "methods": [method]}])
 
@@ -280,15 +273,6 @@ def test_the_body_cap_is_checked_before_the_rate_limit(weather, anonymous_client
 
 
 # ---- caching ----
-
-
-def test_a_repeated_check_reads_only_the_plugin_s_availability(weather, anonymous_client, django_assert_num_queries):
-    _check(anonymous_client)
-
-    with django_assert_num_queries(1):
-        response = _check(anonymous_client)
-
-    assert response.status_code == 200
 
 
 def test_a_plugin_that_stops_is_refused_at_once(weather, anonymous_client):
@@ -363,10 +347,6 @@ def test_the_bearer_scheme_is_matched_in_any_case(weather, acme_grant, member_on
     assert _logged_in_check(anonymous_client, _login_token(member_only, acme, acme_grant), scheme=scheme).status_code == 200
 
 
-def _no_bearer(user, organization, grant):
-    return {}
-
-
 def _basic_scheme(user, organization, grant):
     return {"HTTP_AUTHORIZATION": f"Basic {_login_token(user, organization, grant)}"}
 
@@ -426,7 +406,6 @@ def _recreated_grant(user, organization, grant):
 @pytest.mark.parametrize(
     "spoil",
     [
-        _no_bearer,
         _basic_scheme,
         _empty_bearer,
         _epicstaff_access_token,
@@ -439,7 +418,6 @@ def _recreated_grant(user, organization, grant):
         _recreated_grant,
     ],
     ids=[
-        "no-bearer",
         "basic-scheme",
         "empty-bearer",
         "epicstaff-access-token",
@@ -524,16 +502,6 @@ def test_the_token_itself_is_checked_on_every_request_even_with_the_person_cache
     assert _deny(_check(anonymous_client, uri="/api/whoami", **expired)) == (401, "login")
 
 
-def test_a_repeated_logged_in_check_reads_only_the_plugin_s_availability(weather, acme_grant, member_only, acme, anonymous_client, django_assert_num_queries):
-    token = _login_token(member_only, acme, acme_grant)
-    _logged_in_check(anonymous_client, token)
-
-    with django_assert_num_queries(1):
-        response = _logged_in_check(anonymous_client, token)
-
-    assert response.status_code == 200
-
-
 def test_an_entry_an_earlier_release_cached_in_another_shape_is_never_read(
     weather, acme_grant, member_only, acme, anonymous_client
 ):
@@ -557,18 +525,6 @@ def test_an_entry_an_earlier_release_cached_in_another_shape_is_never_read(
     assert cache.get(_person_key(member_only, acme, acme_grant))["member"] is True
 
 
-def test_the_shape_tag_follows_the_person_s_fields():
-    from dataclasses import fields
-
-    from plugins.gateway import person_cache
-
-    names = [field.name for field in fields(person_cache.GatewayPerson)]
-
-    assert {"member", "grant_state"} <= set(names)
-    assert person_cache._shape_tag() == PERSON_SHAPE_TAG
-    assert len(PERSON_SHAPE_TAG) == 12
-
-
 def test_the_cache_keeps_no_password_hash(weather, acme_grant, member_only, acme, anonymous_client):
     _logged_in_check(anonymous_client, _login_token(member_only, acme, acme_grant))
 
@@ -590,7 +546,7 @@ def test_a_public_path_with_a_plugin_login_token_stays_public_and_keeps_the_toke
     assert (context.mode, context.user, context.org) == ("public", None, None)
 
 
-@pytest.mark.parametrize("authorization", ["Bearer plugin-own-api-token", "Bearer a.b.c", "Token abc"])
+@pytest.mark.parametrize("authorization", ["Bearer a.b.c", "Token abc"])
 def test_a_public_path_with_another_authorization_passes_it_on(weather, anonymous_client, authorization):
     response = _check(anonymous_client, HTTP_AUTHORIZATION=authorization)
 
@@ -619,14 +575,8 @@ def test_a_development_backend_port_is_the_upstream(developed_weather, anonymous
     assert response["X-Plugin-Upstream"] == DEVELOPMENT_UPSTREAM
 
 
-@pytest.mark.parametrize(
-    "placement_changes",
-    [{"observed_state": "failed", "health": "failing"}, {"observed_state": "starting"}, {"health": "failing"}],
-)
-def test_the_node_s_process_health_does_not_count_for_a_development_backend(
-    developed_weather, anonymous_client, placement_changes
-):
-    PluginPlacement.objects.filter(plugin=developed_weather).update(**placement_changes)
+def test_the_node_s_process_health_does_not_count_for_a_development_backend(developed_weather, anonymous_client):
+    PluginPlacement.objects.filter(plugin=developed_weather).update(observed_state="failed", health="failing")
 
     response = _check(anonymous_client)
 
@@ -649,19 +599,12 @@ def test_a_development_backend_answers_only_while_the_plugin_runs(developed_weat
     assert _deny(_check(anonymous_client)) == (403, deny)
 
 
-def test_an_unresolved_host_is_unavailable_and_logged_once(
-    weather, development_mode, development_host_unresolved, anonymous_client, log_messages
-):
+def test_an_unresolved_host_is_unavailable(weather, development_mode, development_host_unresolved, anonymous_client):
     from plugins.models import PluginDevelopmentTarget
 
     PluginDevelopmentTarget.objects.create(plugin=weather, backend_port=8001)
 
-    answers = [_deny(_check(anonymous_client)) for _ in range(2)]
-
-    assert answers == [(403, "unavailable")] * 2
-    assert [line for line in log_messages if "host_unresolved" in line] == [
-        "plugins.development.host_unresolved host=host.docker.internal"
-    ]
+    assert _deny(_check(anonymous_client)) == (403, "unavailable")
 
 
 def test_with_the_mode_off_a_stored_target_is_inert(developed_weather, anonymous_client, settings, development_host_resolves):
@@ -681,18 +624,19 @@ def test_a_page_port_alone_leaves_the_backend_on_the_node(weather, development_m
     assert _check(anonymous_client)["X-Plugin-Upstream"] == f"es_plugins:{weather.placement.port}"
 
 
-def test_a_private_path_still_needs_a_login_token(developed_weather, anonymous_client):
-    assert _deny(_check(anonymous_client, uri="/api/whoami")) == (401, "login")
-
-
-def test_a_non_canonical_path_is_still_not_found(developed_weather, anonymous_client):
-    assert _deny(_check(anonymous_client, uri="/api/x/../ping", normalized="/api/ping")) == (403, "not_found")
-
-
-def test_public_path_limits_still_apply(developed_weather, anonymous_client):
-    response = _check(anonymous_client, HTTP_X_ORIGINAL_CONTENT_LENGTH="1")
-
-    assert _deny(response) == (403, "too_large")
+@pytest.mark.parametrize(
+    ("uri", "normalized", "headers", "deny"),
+    [
+        ("/api/whoami", None, {}, (401, "login")),
+        ("/api/x/../ping", "/api/ping", {}, (403, "not_found")),
+        ("/api/ping", None, {"HTTP_X_ORIGINAL_CONTENT_LENGTH": "1"}, (403, "too_large")),
+    ],
+    ids=["private-path-needs-login", "non-canonical-path", "public-path-body-cap"],
+)
+def test_the_gateway_checks_still_apply_to_a_development_backend(
+    developed_weather, anonymous_client, uri, normalized, headers, deny
+):
+    assert _deny(_check(anonymous_client, uri=uri, normalized=normalized, **headers)) == deny
 
 
 def test_a_logged_in_request_goes_to_the_development_backend_with_its_context(

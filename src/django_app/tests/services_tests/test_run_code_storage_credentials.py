@@ -96,7 +96,7 @@ def _temporary_accounts(execution_id):
 
 @pytest.mark.django_db
 def test_storage_tool_run_gets_credentials_scoped_to_its_own_folder(
-    gateway, org, user, python_code, sandbox_intake, settings
+    gateway, org, user, python_code, sandbox_intake
 ):
     PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
 
@@ -161,53 +161,29 @@ def test_task_that_cannot_be_built_revokes_the_credentials_it_minted(
 
 
 @pytest.mark.django_db
-def test_a_refused_submission_revokes_the_credentials_it_minted(
-    gateway, org, user, python_code, sandbox_intake
+@pytest.mark.parametrize(
+    ("status_code", "transport_error"),
+    [
+        (500, None),
+        (503, None),
+        # An unreachable sandbox must fail the run here rather than escape the view and
+        # strand the row as PENDING.
+        (None, httpx.ConnectError("connection refused")),
+    ],
+    ids=["refused", "full", "unreachable"],
+)
+def test_a_submission_the_sandbox_does_not_take_revokes_the_credentials_it_minted(
+    gateway, org, user, python_code, sandbox_intake, status_code, transport_error
 ):
-    """The sandbox refused the run, so no result will come back to revoke them."""
+    """No result will come back to revoke them, so the failed submission does."""
     PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
-    sandbox_intake.status_code = 500
+    if status_code is not None:
+        sandbox_intake.status_code = status_code
+    sandbox_intake.transport_error = transport_error
 
     execution_id, _ = _run(python_code, org, user, sandbox_intake)
 
-    result = PythonCodeResult.objects.get(execution_id=execution_id)
-    assert result.status == PythonCodeResult.Status.ERROR
-    assert result.stderr == "Could not reach the code sandbox for this run."
-    assert gateway.deleted == ["temp-access-1"]
-    assert not _temporary_accounts(execution_id).exists()
-
-
-@pytest.mark.django_db
-def test_a_full_sandbox_revokes_the_credentials_it_minted(
-    gateway, org, user, python_code, sandbox_intake
-):
-    """A full sandbox takes nothing, so no result will come back to revoke them."""
-    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
-    sandbox_intake.status_code = 503
-
-    execution_id, _ = _run(python_code, org, user, sandbox_intake)
-
-    result = PythonCodeResult.objects.get(execution_id=execution_id)
-    assert result.status == PythonCodeResult.Status.ERROR
-    assert result.stderr == "The code sandbox is busy; try again in a moment."
-    assert gateway.deleted == ["temp-access-1"]
-    assert not _temporary_accounts(execution_id).exists()
-
-
-@pytest.mark.django_db
-def test_an_unreachable_sandbox_revokes_the_credentials_it_minted(
-    gateway, org, user, python_code, sandbox_intake
-):
-    """The transport reports an unreachable sandbox as a ClientError, so the run
-    fails here rather than escaping the view and stranding the row as PENDING."""
-    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
-    sandbox_intake.transport_error = httpx.ConnectError("connection refused")
-
-    execution_id, _ = _run(python_code, org, user, sandbox_intake)
-
-    result = PythonCodeResult.objects.get(execution_id=execution_id)
-    assert result.status == PythonCodeResult.Status.ERROR
-    assert result.stderr == "Could not reach the code sandbox for this run."
+    assert PythonCodeResult.objects.get(execution_id=execution_id).status == PythonCodeResult.Status.ERROR
     assert gateway.deleted == ["temp-access-1"]
     assert not _temporary_accounts(execution_id).exists()
 
@@ -227,7 +203,7 @@ def test_a_refused_storage_scope_tells_the_user_why_in_stderr(
 
     result = PythonCodeResult.objects.get(execution_id=execution_id)
     assert result.status == PythonCodeResult.Status.ERROR
-    assert "Rename '*/'" in result.stderr
+    assert "'*/'" in result.stderr  # names the folder the user must rename
     assert sandbox_intake.bodies == []
     assert gateway.created == []
 

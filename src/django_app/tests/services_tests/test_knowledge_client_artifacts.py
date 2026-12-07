@@ -8,6 +8,7 @@ import pytest
 
 from tables.clients.errors import (
     ClientBadGatewayError,
+    ClientConflictError,
     ClientNotAvailableError,
     ClientResourceNotFoundError,
     ClientTimeoutError,
@@ -60,7 +61,7 @@ def test_download_writes_the_whole_archive_into_the_destination():
 @pytest.mark.parametrize(
     ("status_code", "code", "expected_error"),
     [
-        pytest.param(409, "graph_artifacts_not_ready", ClientValidationError, id="409"),
+        pytest.param(409, "graph_artifacts_not_ready", ClientConflictError, id="409"),
         pytest.param(404, "not_found", ClientResourceNotFoundError, id="404"),
         pytest.param(503, "unavailable", ClientBadGatewayError, id="503"),
     ],

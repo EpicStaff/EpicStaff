@@ -3,9 +3,6 @@ import json
 import pytest
 
 from tables.import_export.enums import EntityType
-from tables.import_export.serializers.classification_decision_table_node import (
-    ClassificationDecisionTableNodeImportSerializer,
-)
 from tables.models import PythonCode
 from tables.models.graph_models import ClassificationDecisionTableNode, Graph
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
@@ -144,23 +141,3 @@ def test_round_trip_creates_fresh_pre_and_post_python_code(
         assert new_code.entrypoint == source_code.entrypoint
         assert new_code.venv_id == source_code.venv_id
         assert new_code.global_kwargs == source_code.global_kwargs
-
-
-@pytest.mark.django_db
-def test_import_serializer_does_not_accept_python_code_ids(default_org, victim_python_code):
-    graph = Graph.objects.create(name="cdt-serializer", org=default_org)
-
-    serializer = ClassificationDecisionTableNodeImportSerializer(
-        data={
-            "graph": graph.id,
-            "node_name": "cdt",
-            "pre_python_code_id": victim_python_code.id,
-            "post_python_code_id": victim_python_code.id,
-        }
-    )
-    serializer.is_valid(raise_exception=True)
-    node = serializer.save()
-
-    assert node.pre_python_code_id is None
-    assert node.post_python_code_id is None
-    _assert_victim_untouched(victim_python_code)

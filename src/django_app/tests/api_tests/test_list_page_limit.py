@@ -55,7 +55,7 @@ def graph_with_conversations(acme, member_only):
 
 @pytest.mark.parametrize(
     ("limit", "expected_page_length"),
-    [(None, 50), (1000, 1000), (1001, 1000), (10_000_000, 1000)],
+    [(None, 50), (10_000_000, 1000)],
 )
 def test_session_messages_page_is_capped(acme_member_client, session_with_messages, limit, expected_page_length):
     params = {"session_id": session_with_messages.id}

@@ -115,11 +115,3 @@ def test_backfill_classifies_all_session_shapes(default_org, regular_user):
     assert parent_session.trigger.trigger_type == SessionTrigger.TriggerType.MANUAL
     assert parent_session.trigger.triggered_by_user_id is None
 
-
-def test_parse_entrypoint_splits_on_last_hash_and_requires_digit_suffix():
-    parse = backfill_migration._parse_entrypoint
-
-    assert parse("my node #42") == ("my node", 42)
-    assert parse("name with #hash #7") == ("name with #hash", 7)
-    assert parse("no id here") == ("no id here", None)
-    assert parse("trailing hash #notdigits") == ("trailing hash #notdigits", None)

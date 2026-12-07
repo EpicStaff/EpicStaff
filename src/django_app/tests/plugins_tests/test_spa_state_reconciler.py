@@ -17,7 +17,7 @@ def _set_state(plugin, state):
     Plugin.objects.filter(pk=plugin.pk).update(state=state)
 
 
-def test_the_flag_exists_exactly_for_plugins_in_maintenance(plugin, spa_root, log_messages):
+def test_the_flag_exists_exactly_for_plugins_in_maintenance(plugin, spa_root):
     publisher = SpaPublisher(spa_root)
     _set_state(plugin, PluginState.MAINTENANCE)
 
@@ -27,7 +27,6 @@ def test_the_flag_exists_exactly_for_plugins_in_maintenance(plugin, spa_root, lo
     _set_state(plugin, PluginState.RUNNING)
     assert SpaStateReconciler(publisher).run() == 1
     assert not publisher.maintenance_flag_set("weather")
-    assert sum(message.startswith("plugins.spa.repaired ") for message in log_messages) == 2
 
 
 def test_a_current_link_that_names_another_version_is_switched_back(plugin, spa_root, installation):

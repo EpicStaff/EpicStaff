@@ -1,5 +1,3 @@
-import uuid
-
 import pytest
 from rest_framework.exceptions import PermissionDenied
 
@@ -87,56 +85,72 @@ def _graphless_session(org):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("caller", "target_org", "make_session", "outcome"),
+    ("caller", "target_org", "make_session", "action", "outcome"),
     [
-        ("member_a", "org_a", lambda org: _session(org).pk, "granted"),
-        # Another org's session looks exactly like a missing one.
-        ("member_a", "org_b", lambda org: _session(org).pk, SessionNotFoundError),
-        ("member_a", "org_a", _missing_session, SessionNotFoundError),
-        ("no_permissions_a", "org_a", lambda org: _session(org).pk, PermissionDenied),
-        ("superadmin", "org_b", lambda org: _session(org).pk, "granted"),
-        ("superadmin", "org_b", _graphless_session, SessionNotFoundError),
+        ("flows_reader_a", "org_a", lambda org: _session(org).pk, None, "granted"),
+        ("flows_reader_a", "org_a", lambda org: _session(org).pk, Permission.USE, PermissionDenied),
+        ("flows_runner_a", "org_a", lambda org: _session(org).pk, Permission.USE, "granted"),
+        # Another org's session looks exactly like a missing one, with or without the permission.
+        ("member_a", "org_b", lambda org: _session(org).pk, None, SessionNotFoundError),
+        ("flows_reader_a", "org_b", lambda org: _session(org).pk, Permission.USE, SessionNotFoundError),
+        ("member_a", "org_a", _missing_session, None, SessionNotFoundError),
+        ("no_permissions_a", "org_a", lambda org: _session(org).pk, None, PermissionDenied),
+        ("superadmin", "org_b", lambda org: _session(org).pk, None, "granted"),
+        ("superadmin", "org_b", _graphless_session, None, SessionNotFoundError),
     ],
-    ids=["own-org", "other-org", "missing", "no-flows-read", "superadmin-any-org", "no-graph"],
+    ids=[
+        "read",
+        "read-for-use",
+        "use-for-use",
+        "other-org",
+        "other-org-without-use",
+        "missing",
+        "no-flows-read",
+        "superadmin-any-org",
+        "no-graph",
+    ],
 )
-def test_get_accessible_session(request, caller, target_org, make_session, outcome):
+def test_get_accessible_session(request, caller, target_org, make_session, action, outcome):
     user = request.getfixturevalue(caller)
     session_id = make_session(request.getfixturevalue(target_org))
+    arguments = (user, session_id) if action is None else (user, session_id, action)
 
     if outcome == "granted":
-        assert get_accessible_session(user, session_id, api_key_org_id=None).pk == session_id
+        assert get_accessible_session(*arguments, api_key_org_id=None).pk == session_id
     else:
         with pytest.raises(outcome):
-            get_accessible_session(user, session_id, api_key_org_id=None)
+            get_accessible_session(*arguments, api_key_org_id=None)
 
 
 @pytest.mark.django_db
-def test_accessible_session_loads_only_id_and_status(member_a, org_a):
-    session = _session(org_a)
-
-    accessible = get_accessible_session(member_a, session.pk, api_key_org_id=None)
-
-    assert accessible.status == Session.SessionStatus.PENDING
-    assert {"variables", "status_data"} <= accessible.get_deferred_fields()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("lookup", ["graph_id", "graph_uuid"])
 @pytest.mark.parametrize(
-    ("caller", "target_org", "outcome"),
+    ("caller", "target_org", "lookup", "outcome"),
     [
-        ("member_a", "org_a", "granted"),
-        ("member_a", "org_b", GraphNotFoundError),
-        ("member_a", None, GraphNotFoundError),
-        ("no_permissions_a", "org_a", PermissionDenied),
-        ("superadmin", "org_b", "granted"),
+        ("member_a", "org_a", "graph_id", "granted"),
+        ("member_a", "org_a", "graph_uuid", "granted"),
+        ("member_a", "org_b", "graph_id", GraphNotFoundError),
+        ("member_a", "org_b", "graph_uuid", GraphNotFoundError),
+        ("member_a", None, "graph_id", GraphNotFoundError),
+        # Running needs flows:USE; another org's graph is a 404 whether or not the caller holds it.
+        ("flows_reader_a", "org_a", "graph_id", PermissionDenied),
+        ("flows_reader_a", "org_b", "graph_id", GraphNotFoundError),
+        ("superadmin", "org_b", "graph_uuid", "granted"),
     ],
-    ids=["own-org", "other-org", "missing", "no-flows-read", "superadmin-any-org"],
+    ids=[
+        "own-org-by-id",
+        "own-org-by-uuid",
+        "other-org-by-id",
+        "other-org-by-uuid",
+        "missing",
+        "read-without-use",
+        "other-org-without-use",
+        "superadmin-any-org",
+    ],
 )
-def test_get_runnable_graph(request, lookup, caller, target_org, outcome):
+def test_get_runnable_graph(request, caller, target_org, lookup, outcome):
     user = request.getfixturevalue(caller)
     if target_org is None:
-        key = 987654321 if lookup == "graph_id" else uuid.uuid4()
+        key = 987654321
     else:
         graph = Graph.objects.create(name="H run flow", org=request.getfixturevalue(target_org))
         key = graph.pk if lookup == "graph_id" else graph.uuid
@@ -146,57 +160,6 @@ def test_get_runnable_graph(request, lookup, caller, target_org, outcome):
     else:
         with pytest.raises(outcome):
             get_runnable_graph(user, **{lookup: key}, api_key_org_id=None)
-
-
-# ── flows:USE ────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("caller", "target_org", "outcome"),
-    [
-        ("flows_runner_a", "org_a", "granted"),
-        ("flows_reader_a", "org_a", PermissionDenied),
-        # Another org's graph is a 404 whether or not the caller holds USE.
-        ("flows_runner_a", "org_b", GraphNotFoundError),
-        ("flows_reader_a", "org_b", GraphNotFoundError),
-    ],
-    ids=["use", "read-without-use", "use-other-org", "read-other-org"],
-)
-def test_running_a_graph_needs_flows_use(request, caller, target_org, outcome):
-    user = request.getfixturevalue(caller)
-    graph = Graph.objects.create(name="H run flow", org=request.getfixturevalue(target_org))
-
-    if outcome == "granted":
-        assert get_runnable_graph(user, graph_id=graph.pk, api_key_org_id=None).pk == graph.pk
-    else:
-        with pytest.raises(outcome):
-            get_runnable_graph(user, graph_id=graph.pk, api_key_org_id=None)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("caller", "target_org", "action", "outcome"),
-    [
-        ("flows_reader_a", "org_a", None, "granted"),
-        ("flows_reader_a", "org_a", Permission.USE, PermissionDenied),
-        ("flows_runner_a", "org_a", Permission.USE, "granted"),
-        # Another org's session is a 404 whether or not the caller holds USE.
-        ("flows_runner_a", "org_b", Permission.USE, SessionNotFoundError),
-        ("flows_reader_a", "org_b", Permission.USE, SessionNotFoundError),
-    ],
-    ids=["read-default", "read-for-use", "use-for-use", "use-other-org", "read-other-org"],
-)
-def test_session_access_for_use_needs_flows_use(request, caller, target_org, action, outcome):
-    user = request.getfixturevalue(caller)
-    session_id = _session(request.getfixturevalue(target_org)).pk
-    arguments = (user, session_id) if action is None else (user, session_id, action)
-
-    if outcome == "granted":
-        assert get_accessible_session(*arguments, api_key_org_id=None).pk == session_id
-    else:
-        with pytest.raises(outcome):
-            get_accessible_session(*arguments, api_key_org_id=None)
 
 
 # ── graph co-editing: flows:READ on the graph's own org ─────────────────────

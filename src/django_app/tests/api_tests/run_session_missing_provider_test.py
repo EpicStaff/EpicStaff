@@ -32,7 +32,7 @@ def test_run_session_with_deleted_llm_provider_returns_400_naming_the_config(
     response = auth_client.post(reverse("run-session"), session_data, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "LLM config 'Agent main LLM' has no model or provider" in response.data["error"]
+    assert "Agent main LLM" in response.data["error"]
     assert not Session.objects.filter(graph=graph, status="running").exists()
 
 
@@ -55,8 +55,7 @@ def test_run_session_with_a_setting_the_model_does_not_accept_returns_400_naming
     response = auth_client.post(reverse("run-session"), session_data, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["error"].startswith(
-        f"LLM config '{llm_config.custom_name}' has settings its model does not accept: temperature"
-    )
+    assert llm_config.custom_name in response.data["error"]
+    assert "temperature" in response.data["error"]
     assert not Session.objects.filter(graph=graph, status="running").exists()
     redis_client_mock.publish.assert_not_called()

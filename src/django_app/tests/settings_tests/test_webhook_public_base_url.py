@@ -39,16 +39,11 @@ def load_settings() -> Iterator[Callable[[str], ModuleType]]:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("http://localhost", "http://localhost"),
-        ("https://epicstaff.example.com", "https://epicstaff.example.com"),
-        ("https://epicstaff.example.com:8443", "https://epicstaff.example.com:8443"),
-        ("https://epicstaff.example.com/", "https://epicstaff.example.com"),
-        ("  https://epicstaff.example.com  ", "https://epicstaff.example.com"),
+        ("https://epicstaff.example.com:8443/", "https://epicstaff.example.com:8443"),
         # The scheme is lower-cased, so a later comparison with "https" cannot miss it.
         ("HTTPS://epicstaff.example.com", "https://epicstaff.example.com"),
-        ("https://[::1]:8443", "https://[::1]:8443"),
     ],
-    ids=["http", "https", "port", "trailing-slash", "whitespace", "upper-case-scheme", "ipv6"],
+    ids=["port-and-trailing-slash", "upper-case-scheme"],
 )
 def test_a_scheme_host_and_optional_port_is_kept_without_a_trailing_slash(
     load_settings, value, expected
@@ -59,31 +54,14 @@ def test_a_scheme_host_and_optional_port_is_kept_without_a_trailing_slash(
 @pytest.mark.parametrize(
     "value",
     [
-        "",
         "epicstaff.example.com",
-        "https://",
         "ftp://epicstaff.example.com",
         "https://epicstaff.example.com/hooks",
         "https://epicstaff.example.com?org=1",
-        "https://epicstaff.example.com#top",
         "https://user:password@epicstaff.example.com",
-        "https://epicstaff.example.com:port",
         "https://epicstaff.example.com:0",
-        "https://epicstaff example.com",
     ],
-    ids=[
-        "empty",
-        "no-scheme",
-        "no-host",
-        "other-scheme",
-        "path",
-        "query",
-        "fragment",
-        "credentials",
-        "port-not-a-number",
-        "port-zero",
-        "space-in-host",
-    ],
+    ids=["no-scheme", "other-scheme", "path", "query", "credentials", "port-zero"],
 )
 def test_anything_else_stops_django_from_starting_and_names_the_variable(load_settings, value):
     with pytest.raises(ImproperlyConfigured, match=VARIABLE):

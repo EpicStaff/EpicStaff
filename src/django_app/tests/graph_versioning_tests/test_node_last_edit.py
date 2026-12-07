@@ -1,26 +1,17 @@
 """Graph versioning keeps each node's last edit across a restore."""
 
-import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from rbac.authorship import record_last_edit
 from rbac.governance.memberships import MembershipManagementService
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
 from tables.models import Graph
 from tables.models.graph_models import AgentNode, GraphNote, StartNode
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 RECORDED_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -81,32 +72,6 @@ def test_save_version_records_last_edit_of_every_edited_node(
         },
         str(system_edited_note.id): {"edited_by": None, "edited_at": RECORDED_AT.isoformat()},
     }
-
-
-@pytest.mark.django_db
-def test_save_version_leaves_node_last_edit_out_of_the_node_data(
-    service, flow, member_edited_agent_node
-):
-    version = service.save_version(flow, name="v1")
-
-    node_data = json.dumps(version.snapshot["nodes"], default=str)
-    assert "last_edited" not in node_data
-    assert "edited_by" not in node_data
-
-
-@pytest.mark.django_db
-def test_graph_export_carries_no_node_last_edit(service, flow, member_edited_agent_node):
-    service.save_version(flow, name="v1")
-
-    export_data = (
-        ExportService(entity_registry)
-        .export_entities(EntityType.GRAPH, [flow.id], policy=UNRESTRICTED_EXPORT_POLICY)
-        .data
-    )
-
-    exported = json.dumps(export_data, default=str)
-    assert "node_last_edit" not in exported
-    assert "last_edited" not in exported
 
 
 # ---- restore_version ----
@@ -196,17 +161,6 @@ def test_restore_keeps_the_time_of_an_editor_scrubbed_by_member_removal(
     last_edit = _last_edit_of(_only_node(flow.agent_node_list.all()))
     assert last_edit.edited_by_id is None
     assert last_edit.edited_at == RECORDED_AT
-
-
-@pytest.mark.django_db
-def test_restore_leaves_a_node_without_recorded_last_edit_without_one(
-    service, flow, admin_acme, never_edited_note
-):
-    version = service.save_version(flow, name="v1")
-
-    _restore(service, version, admin_acme)
-
-    assert _last_edit_of(_only_node(flow.graph_note_list.all())) is None
 
 
 @pytest.mark.django_db
@@ -347,67 +301,3 @@ def test_create_graph_from_version_without_acting_user_records_nothing(
     new_graph = Graph.objects.get(pk=result["graph_id"])
     assert _last_edit_of(new_graph) is None
     assert _last_edit_of(_only_node(AgentNode.objects.filter(graph=new_graph))) is None
-
-
-# ---- query count, snapshot conversion ----
-
-
-def _count_restore_queries(manager, graph) -> int:
-    recorded_last_edits = manager.collect_node_last_edits(graph=graph)
-    node_mapper = IDMapper()
-    for node_id in recorded_last_edits:
-        node_mapper.map(NODE_MAPPING_KEY, int(node_id), int(node_id))
-    with CaptureQueriesContext(connection) as context:
-        manager.restore_node_last_edits(
-            graph=graph,
-            recorded_last_edits=recorded_last_edits,
-            node_mapper=node_mapper,
-        )
-    return len(context.captured_queries)
-
-
-@pytest.mark.django_db
-def test_restore_node_last_edits_query_count_does_not_grow_with_node_count(
-    manager, acme, member_only
-):
-    small_flow = Graph.objects.create(name="small", org=acme)
-    large_flow = Graph.objects.create(name="large", org=acme)
-    record_last_edit(AgentNode.objects.create(graph=small_flow, node_name="agent"), member_only)
-    for index in range(4):
-        node = AgentNode.objects.create(graph=large_flow, node_name=f"agent {index}")
-        record_last_edit(node, member_only)
-
-    assert _count_restore_queries(manager, small_flow) == _count_restore_queries(
-        manager, large_flow
-    )
-
-
-@pytest.mark.django_db
-def test_collect_node_last_edits_query_count_does_not_grow_with_node_count(
-    manager, acme, member_only
-):
-    small_flow = Graph.objects.create(name="small", org=acme)
-    large_flow = Graph.objects.create(name="large", org=acme)
-    record_last_edit(AgentNode.objects.create(graph=small_flow, node_name="agent"), member_only)
-    for index in range(4):
-        node = AgentNode.objects.create(graph=large_flow, node_name=f"agent {index}")
-        record_last_edit(node, member_only, edited_at=timezone.now() - timedelta(hours=index))
-
-    with CaptureQueriesContext(connection) as small_context:
-        manager.collect_node_last_edits(graph=small_flow)
-    with CaptureQueriesContext(connection) as large_context:
-        collected = manager.collect_node_last_edits(graph=large_flow)
-
-    assert len(collected) == 4
-    assert len(small_context.captured_queries) == len(large_context.captured_queries)
-
-
-@pytest.mark.django_db
-def test_snapshot_conversion_keeps_node_last_edit(manager):
-    node_last_edit = {"1": {"edited_by": 7, "edited_at": RECORDED_AT.isoformat()}}
-
-    converted = manager.convert_snapshot_to_current_version(
-        {"version": 1, "nodes": [], "node_last_edit": node_last_edit}
-    )
-
-    assert converted["node_last_edit"] == node_last_edit

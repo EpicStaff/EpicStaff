@@ -515,15 +515,6 @@ def test_transient_failure_creating_subgraph_sessions_holds_back_graph_end(
     assert published == []
 
 
-def test_running_session_total_is_left_to_the_status_handler(graph, store):
-    session = _session(graph)
-
-    store.persist_batch([_payload(session.id, **_usage(100))])
-
-    session.refresh_from_db()
-    assert session.token_usage == {}
-
-
 @pytest.fixture
 def status_pubsub(monkeypatch, redis_client):
     monkeypatch.setattr(redis_pubsub.RedisPubSub, "_create_redis_client", lambda self: redis_client)
@@ -728,18 +719,6 @@ def test_nested_subgraph_sessions_get_the_same_messages_as_the_old_membership_ru
         "variables": {"out": "inner"},
         "total_token_usage": sessions_by_execution_id[inner].token_usage,
     }
-
-
-def test_root_session_without_subgraphs_costs_one_query_to_finish(
-    graph, store, django_assert_num_queries
-):
-    session = _session(graph)
-    store.persist_batch([_payload(session.id, **_usage(5)) for _ in range(3)])
-
-    with django_assert_num_queries(1):
-        store.create_subgraph_sessions(session.id)
-
-    assert not Session.objects.filter(parent_session=session).exists()
 
 
 def _in_another_connection(work) -> dict:

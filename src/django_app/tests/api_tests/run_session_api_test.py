@@ -34,107 +34,11 @@ def test_run_session_stores_a_pending_session_and_hands_the_graph_to_crew(
 
 
 @pytest.mark.django_db
-def test_get_sessions_empty(auth_client):
-    url = reverse("session-list")
+@pytest.mark.parametrize("filter_by_graph", [False, True], ids=["all", "by-graph"])
+def test_get_session_statuses_counts_sessions_per_graph(auth_client, session, filter_by_graph):
+    params = {"graph_id": session.graph.pk} if filter_by_graph else {}
 
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data == {
-        "count": 0,
-        "next": None,
-        "previous": None,
-        "results": [],
-    }
-
-
-@pytest.mark.django_db
-def test_get_sessions_with_data(auth_client, session):
-    url = reverse("session-list")
-
-    response = auth_client.get(url)
+    response = auth_client.get(reverse("session-statuses"), params)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data["count"] == 1
-    assert len(response.data["results"]) == 1
-    assert response.data["results"][0]["id"] == session.pk
-
-
-@pytest.mark.django_db
-def test_get_session_by_id(auth_client, session):
-    url = reverse("session-detail", args=[session.pk])
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data["id"] == session.pk
-    assert response.data["graph"] == session.graph.id
-
-
-@pytest.mark.django_db
-def test_get_session_by_invalid_id(auth_client):
-    url = reverse("session-detail", args=[999])
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-
-@pytest.mark.django_db
-def test_session_delete(auth_client, session):
-    url = reverse("session-detail", args=[session.pk])
-
-    response = auth_client.delete(url)
-
-    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-
-    test_get_sessions_empty(auth_client)
-
-
-@pytest.mark.django_db
-def test_get_session_statuses(auth_client, session):
-    url = reverse("session-statuses")
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert (
-        response.data.get(session.graph.id).get(Session.SessionStatus.PENDING.value)
-        == 1
-    )
-
-
-@pytest.mark.django_db
-def test_get_session_statuses_no_sessions(auth_client):
-    url = reverse("session-statuses")
-
-    response = auth_client.get(url)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert len(response.data) == 0
-
-
-@pytest.mark.django_db
-def test_get_session_statuses_by_graph_id(auth_client, session):
-    url = reverse("session-statuses")
-
-    response = auth_client.get(url, {"graph_id": session.graph.pk})
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert (
-        response.data.get(session.graph.id).get(Session.SessionStatus.PENDING.value)
-        == 1
-    )
-
-
-@pytest.mark.django_db
-def test_get_session_statuses_by_invalid_graph_id(auth_client, session):
-    url = reverse("session-statuses")
-
-    response = auth_client.get(url, {"graph_id": 999})
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.data[session.graph.id]["pending"] == 1

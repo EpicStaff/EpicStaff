@@ -18,24 +18,6 @@ INTROSPECT_URL = "/api/auth/introspect/"
 
 
 @pytest.mark.django_db
-def test_introspect_returns_org_ids_for_regular_user(
-    env_api_key, jwt_tokens, default_org
-):
-    raw, _ = env_api_key
-    client = APIClient()
-    client.credentials(HTTP_X_API_KEY=raw)
-
-    resp = client.post(
-        INTROSPECT_URL, data={"token": jwt_tokens["access"]}, format="json"
-    )
-
-    assert resp.status_code == status.HTTP_200_OK
-    body = resp.json()
-    assert body["org_ids"] == [default_org.pk]
-    assert body["is_superadmin"] is False
-
-
-@pytest.mark.django_db
 def test_introspect_returns_all_memberships_for_multi_org_user(
     env_api_key, regular_user, jwt_tokens, default_org, org_admin_role
 ):

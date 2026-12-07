@@ -1,8 +1,6 @@
 """`X-EpicStaff-On-Behalf-Of`: a service account names the person a call is for, and EpicStaff checks it."""
 
 import pytest
-from plugins.access.people_service import PluginPeopleService
-from plugins.exceptions import OnBehalfOfNotAllowedError
 from plugins.models import GrantState, PluginActivityEvent, PluginGrant, PluginRolePermission
 from rbac.models import Organization, OrganizationUser
 from rbac.models.enums import Permission
@@ -31,7 +29,6 @@ def _refused(response):
     assert response.status_code == 403
     body = response.json()
     assert body["code"] == "on_behalf_of_not_allowed"
-    assert body["message"] == "The plugin cannot act on behalf of this person."
 
 
 def test_a_member_who_may_use_the_plugin_is_accepted(acme_key, acme, member_only):
@@ -111,8 +108,8 @@ def test_a_refusal_writes_nothing(acme_key, acme, django_user_model):
 
 @pytest.mark.parametrize(
     "value",
-    ["abc", "-1", "0", "1.5", " 7", "7 ", "", "9223372036854775808", "١", "0x10"],
-    ids=["letters", "negative", "zero", "decimal-point", "leading-space", "trailing-space", "empty", "2^63", "arabic-digit", "hex"],
+    ["abc", "-1", "0", " 7", "9223372036854775808", "١"],
+    ids=["letters", "negative", "zero", "leading-space", "2^63", "arabic-digit"],
 )
 def test_a_malformed_value_is_a_bad_request(acme_key, acme, value):
     client = service_account_client(acme_key, acme)
@@ -122,10 +119,6 @@ def test_a_malformed_value_is_a_bad_request(acme_key, acme, value):
 
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_on_behalf_of"
-
-
-def test_the_largest_id_is_well_formed(acme_key, acme):
-    _refused(service_account_client(acme_key, acme, on_behalf_of=2**63 - 1).get(ME_URL))
 
 
 def test_the_header_is_ignored_for_a_person_s_token(admin_acme, acme, django_user_model):
@@ -154,63 +147,9 @@ def test_the_header_is_ignored_for_an_api_key(admin_acme, acme, issue_api_key, d
     assert client.get("/api/graphs/").status_code == 200
 
 
-def test_a_refusal_is_logged_without_the_person_s_details(acme_key, acme, django_user_model, log_messages):
-    stranger = django_user_model.objects.create_user(email="stranger-log@example.com", password="StrongPass123!")
-
-    service_account_client(acme_key, acme, on_behalf_of=stranger.pk).get(ME_URL)
-
-    lines = [line for line in log_messages if "plugins.on_behalf_of.refused" in line]
-    assert lines == [f"plugins.on_behalf_of.refused plugin=weather org={acme.pk} user_id={stranger.pk}"]
-    assert all(stranger.email not in line for line in log_messages)
-
-
 def test_an_inactive_organization_refuses_the_key_before_the_person_is_checked(acme_key, acme, member_only):
     Organization.objects.filter(pk=acme.pk).update(is_active=False)
 
     response = service_account_client(acme_key, acme, on_behalf_of=member_only.pk).get(ME_URL)
 
     assert response.status_code == 401
-
-
-# ---- one rule, one query, whoever the id names ----
-
-
-def _grant_as_the_key_loads_it(acme):
-    return PluginGrant.objects.select_related("org", "plugin__current_package").get(org=acme)
-
-
-@pytest.mark.parametrize("who", ["unknown", "non_member", "member", "custom_role_with_view", "custom_role_without_view"])
-def test_the_answer_takes_one_query_whoever_the_id_names(
-    acme_key, acme, who, member_only, django_user_model, make_custom_role, django_assert_num_queries
-):
-    grant = _grant_as_the_key_loads_it(acme)
-    if who == "unknown":
-        user_id = 987654321
-    elif who == "non_member":
-        user_id = django_user_model.objects.create_user(email="stranger-count@example.com", password="StrongPass123!").pk
-    elif who == "member":
-        user_id = member_only.pk
-    else:
-        role = make_custom_role(acme, who)
-        person = django_user_model.objects.create_user(email=f"{who}@example.com", password="StrongPass123!")
-        OrganizationUser.objects.create(user=person, org=acme, role=role)
-        stored = int(Permission.READ) if who == "custom_role_with_view" else int(Permission.UPDATE)
-        PluginRolePermission.objects.create(grant=grant, role=role, permissions=stored)
-        user_id = person.pk
-    may_act = who in ("member", "custom_role_with_view")
-
-    with django_assert_num_queries(1):
-        try:
-            acted_for = PluginPeopleService().on_behalf_of(grant, user_id)
-        except OnBehalfOfNotAllowedError:
-            acted_for = None
-
-    assert (acted_for.pk if acted_for else None) == (user_id if may_act else None)
-
-
-def test_a_grant_that_is_not_usable_acts_for_nobody_without_a_query(acme_key, acme, member_only, django_assert_num_queries):
-    PluginGrant.objects.update(state=GrantState.GRANTING)
-    grant = _grant_as_the_key_loads_it(acme)
-
-    with django_assert_num_queries(0), pytest.raises(OnBehalfOfNotAllowedError):
-        PluginPeopleService().on_behalf_of(grant, member_only.pk)

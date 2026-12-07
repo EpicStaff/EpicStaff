@@ -12,23 +12,15 @@ def _no_org_storage_provisioning(mocker):
 
 
 @pytest.mark.django_db
-def test_org_name_names_a_newly_created_organization():
-    result = FirstSetupService().setup(
-        email="admin@example.com", password="StrongPass123!", org_name="Acme Inc"
-    )
-    assert result.organization.name == "Acme Inc"
-    assert result.default_org_created is True
-    assert Organization.objects.get(is_default=True).name == "Acme Inc"
-
-
-@pytest.mark.django_db
-def test_newly_created_default_organization_gets_its_config_row():
+def test_org_name_names_a_newly_created_default_organization_with_its_config_row():
     """OrganizationResponseSerializer reads org.config; on a fresh install the
     migration backfill has no orgs to cover, so bootstrap must create the row."""
     result = FirstSetupService().setup(
         email="admin@example.com", password="StrongPass123!", org_name="Acme Inc"
     )
+
     assert result.default_org_created is True
+    assert Organization.objects.get(is_default=True).name == "Acme Inc"
     assert result.organization.config.audit_retention_days == 0
 
 
@@ -49,23 +41,17 @@ def test_org_name_is_ignored_when_a_default_org_already_exists():
 
 
 @pytest.mark.django_db
-@override_settings(DEFAULT_ORGANIZATION_NAME="Configured Co")
-def test_org_name_defaults_to_settings_when_omitted():
-    """Pinned with override_settings: DEFAULT_ORGANIZATION_NAME is read from
-    the environment, so asserting a bare default would fail on any machine
-    that exports it."""
-    result = FirstSetupService().setup(
-        email="admin@example.com", password="StrongPass123!"
-    )
-    assert result.organization.name == "Configured Co"
+@pytest.mark.parametrize(
+    ("configured_name", "expected_name"),
+    [
+        ("Configured Co", "Configured Co"),
+        # docker-compose forwards DEFAULT_ORGANIZATION_NAME unconditionally, so an
+        # operator with no value in .env used to get an organization named "".
+        ("", "Organization"),
+    ],
+)
+def test_omitted_org_name_falls_back_to_the_configured_name(configured_name, expected_name):
+    with override_settings(DEFAULT_ORGANIZATION_NAME=configured_name):
+        result = FirstSetupService().setup(email="admin@example.com", password="StrongPass123!")
 
-
-@pytest.mark.django_db
-@override_settings(DEFAULT_ORGANIZATION_NAME="")
-def test_blank_settings_org_name_falls_back_at_point_of_use():
-    """docker-compose forwards DEFAULT_ORGANIZATION_NAME unconditionally, so
-    an operator with no value in .env used to get an organization named ""."""
-    result = FirstSetupService().setup(
-        email="admin@example.com", password="StrongPass123!"
-    )
-    assert result.organization.name == "Organization"
+    assert result.organization.name == expected_name

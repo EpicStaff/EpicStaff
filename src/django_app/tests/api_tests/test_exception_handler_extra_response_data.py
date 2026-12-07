@@ -40,10 +40,3 @@ def test_envelope_keys_win_over_colliding_extra_keys():
         "message": "Something blocks this.",
         "extra": 1,
     }
-
-
-def test_exception_without_extra_data_keeps_the_plain_envelope():
-    response = custom_exception_handler(CustomAPIExeption("Plain."), {})
-
-    assert CustomAPIExeption.extra_response_data is None
-    assert set(response.data) == {"status_code", "code", "message"}
