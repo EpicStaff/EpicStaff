@@ -90,6 +90,8 @@ class StorageRecycleBinEntry:
     # Always empty: a folder holds only files, which the user already may read to see this bin.
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+    # A storage entry has no owner.
+    owner_in_bin: bool = False
 
 
 class StorageRecycleBinService:

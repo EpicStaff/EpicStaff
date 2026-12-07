@@ -21,10 +21,16 @@ _RESTORED_FIELDS = ["active", "soft_deleted_at", "soft_delete_batch"]
 
 @dataclass
 class RestoreResult:
-    """The restored root, and its old name when a restore had to rename it."""
+    """The restored root, and its old name when a restore had to rename it.
+
+    `created_owner` is the owner a row that can't exist without one came back under,
+    when its own owner was binned (a flow version's new flow); made by this restore or
+    by an earlier one in the same request.
+    """
 
     object: models.Model
     renamed_from: str | None
+    created_owner: models.Model | None = None
 
 
 @cache
@@ -40,22 +46,39 @@ class RestoreService:
     """Brings recycle-bin roots back with everything deleted in the same batch."""
 
     @classmethod
-    def restore(cls, root: models.Model) -> RestoreResult:
+    def restore(
+        cls,
+        root: models.Model,
+        *,
+        user=None,
+        new_owners: dict[int, models.Model] | None = None,
+    ) -> RestoreResult:
         """Bring a recycle-bin root back, with every row deleted in the same batch.
 
         Rows deleted on their own earlier (another batch) stay in the bin. If the
         root's name is taken among the org's live rows, it gets the next free
         "#N" name, the same pattern a copy uses. An owned row whose owner is
         still in the bin (a surface deleted with its agent) comes back on its
-        own, without its owner: see _detach_from_binned_owner. Its last edit
-        stays the deletion: "Last edited by" then shows who deleted it. Records the
-        root's restore as a user action, under the name it came back with.
+        own, without its owner: see _detach_from_binned_owner. A resource with
+        `restore_without_owner` (a flow version) comes back under the owner that
+        hook gives it instead. Its last edit stays the deletion: "Last edited by"
+        then shows who deleted it. Records the root's restore as a user action,
+        under the name it came back with.
+
+        Args:
+            user: The restoring user, passed to `restore_without_owner`.
+            new_owners: Shared by the restores of one request, so rows of one binned
+                owner come back under one new owner. Owners this restore makes are
+                added only when it succeeds.
 
         Raises:
             NotInRecycleBinError: The root isn't binned, or was binned before
                 batches existed (restoring it would match every such row).
         """
         resource = bin_resource_for(type(root))
+        # A copy, so an owner made by a restore that rolls back is never reused.
+        owners_after_restore = dict(new_owners) if new_owners is not None else {}
+        created_owner = None
         with transaction.atomic():
             cls._lock_owner(root, resource)
             stored = (
@@ -69,7 +92,13 @@ class RestoreService:
             # the row was reassigned to another owner meanwhile.
             cls._lock_owner(stored, resource)
             if cls._owner_is_binned(stored, resource):
-                cls._detach_from_binned_owner(stored, resource)
+                if resource.restore_without_owner is None:
+                    cls._detach_from_binned_owner(stored, resource)
+                else:
+                    created_owner = resource.restore_without_owner(
+                        stored, user, owners_after_restore
+                    )
+                    stored.refresh_from_db()
 
             batch = stored.soft_delete_batch
             renamed_from = cls._free_names(stored, resource, batch)
@@ -91,13 +120,15 @@ class RestoreService:
                 restored_root = stored
                 transaction.on_commit(lambda: resource.after_restore(restored_root))
 
+        if new_owners is not None:
+            new_owners.update(owners_after_restore)
         logger.info(
             "Restored {model} {pk} (batch {batch})",
             model=resource.model.__name__,
             pk=stored.pk,
             batch=batch,
         )
-        return RestoreResult(object=stored, renamed_from=renamed_from)
+        return RestoreResult(object=stored, renamed_from=renamed_from, created_owner=created_owner)
 
     @staticmethod
     def _lock_owner(owned: models.Model, resource: BinResource) -> None:

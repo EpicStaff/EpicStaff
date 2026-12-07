@@ -66,6 +66,15 @@ class RecycleBinEntryWithContents(RecycleBinEntry):
     contents: list[BinContent] = field(default_factory=list)
     hidden_contents: list[HiddenContents] = field(default_factory=list)
     contents_total: int = 0
+    # The entry's owner is in the bin too: a restore brings it back without that owner.
+    owner_in_bin: bool = False
+
+
+class EntryDetails(NamedTuple):
+    """Each entry's detail lines, keyed by entry id, and the ids whose owner is in the bin."""
+
+    lines: dict[int, list[BinDetail]]
+    owner_in_bin: set[int]
 
 
 class EntryContents(NamedTuple):
@@ -150,10 +159,11 @@ class BinContentsService:
         return [
             RecycleBinEntryWithContents(
                 **vars(entry),
-                details=details.get(entry.id, []),
+                details=details.lines.get(entry.id, []),
                 contents=contents.named.get(entry.id, []),
                 hidden_contents=contents.hidden.get(entry.id, []),
                 contents_total=contents.totals.get(entry.id, 0),
+                owner_in_bin=entry.id in details.owner_in_bin,
             )
             for entry in entries
         ]
@@ -275,7 +285,7 @@ class BinContentsService:
         ids: list[int],
         context: DetailContext,
         request,
-    ) -> dict[int, list[BinDetail]]:
+    ) -> EntryDetails:
         """Basic info per entry: who created and who deleted it first, then the tab's fields.
 
         Three queries for the whole list (the fields, the last edits, the users), plus
@@ -285,7 +295,7 @@ class BinContentsService:
         Only plain descriptive fields: never secrets, URLs with credentials or keys.
         """
         if not ids:
-            return {}
+            return EntryDetails({}, set())
         fields = presentation.detail_fields
         paths = {path for detail_field in fields for path in detail_field.paths}
         paths.add("soft_deleted_at")
@@ -318,6 +328,7 @@ class BinContentsService:
             deleted_with=_deleted_with_owner(resource, rows),
         )
         details: dict[int, list[BinDetail]] = {}
+        owner_in_bin: set[int] = set()
         for row in rows:
             lines = list(authorship[row["pk"]])
             for detail_field in fields:
@@ -330,17 +341,19 @@ class BinContentsService:
                 )
             lines += extra.get(row["pk"], [])
             # False only when there is an owner and it's binned (no owner gives None):
-            # RestoreService then brings the row back without its owner.
+            # RestoreService then brings the row back without its owner, or under the
+            # one the resource's restore_without_owner gives it.
             if resource.owner_field is not None and row[f"{resource.owner_field}__active"] is False:
+                owner_in_bin.add(row["pk"])
                 lines.append(
                     BinDetail(
                         label="Comes back as",
-                        value="Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own.",
+                        value=presentation.binned_owner_notice,
                         format="notice",
                     )
                 )
             details[row["pk"]] = lines
-        return details
+        return EntryDetails(details, owner_in_bin)
 
 
 def _deleted_with_owner(resource: BinResource, rows: list[dict]) -> dict[int, DeletedWith]:

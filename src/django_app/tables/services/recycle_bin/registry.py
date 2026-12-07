@@ -47,6 +47,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
+from typing import Any
 
 from django.db.models import Model, Q
 from rbac.models.enums import ResourceType
@@ -69,7 +70,7 @@ class BinResource:
         owner_field: An FK to another recycle-bin root that owns the row (a
             surface's `owner_agent`). Restoring the owner brings the row back
             with it; restoring the row on its own while its owner is binned
-            brings it back without an owner.
+            brings it back without an owner, or as `restore_without_owner` says.
         unique_names: False when the name isn't unique (voice channels), so a
             restore never renames.
         slug_names: The name can't hold "#" (a webhook path, a secret name): a
@@ -81,6 +82,14 @@ class BinResource:
         after_restore: Reconnects what the restore can't bring back by itself
             (a webhook trigger's Telegram bots). Called with the restored root
             once the restore has committed.
+        restore_without_owner: For a row that can't exist without its owner (a
+            flow version): restoring it on its own while its owner is binned calls
+            this instead of clearing the owner link. Called with the binned row,
+            the restoring user, and the owners made earlier in the same request
+            keyed by the binned owner's pk, inside the restore's transaction and
+            after the owner is locked. It gives the row a live owner (a new one, or
+            the one the dict holds for its binned owner, adding a new one to the
+            dict) and a soft-delete batch of its own, and returns that owner.
         before_purge: Deletes, in bounded batches, rows the purge's one cascade
             would load all at once (a flow's sessions). Called with the root inside
             the purge's transaction, before the root is purged.
@@ -97,6 +106,9 @@ class BinResource:
     slug_names: bool = field(default=False)
     before_restore: Callable[[Model, uuid.UUID], None] | None = field(default=None)
     after_restore: Callable[[Model], None] | None = field(default=None)
+    restore_without_owner: Callable[[Model, Any, dict[int, Model]], Model] | None = field(
+        default=None
+    )
     before_purge: Callable[[Model], None] | None = field(default=None)
 
     @property
@@ -109,6 +121,7 @@ class BinResource:
 def bin_resources() -> dict[RecycleBinSource, BinResource]:
     """Every recycle-bin resource, keyed by the name the bin API uses."""
     from agents.models import AgentDefinition, Surface
+    from tables.graph_versioning.bin_restore import restore_version_into_new_flow
     from tables.models import (
         Graph,
         GraphVersion,
@@ -139,6 +152,8 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             ResourceType.FLOWS,
             owner_field="graph",
             unique_names=False,
+            # A version can't exist without its flow.
+            restore_without_owner=restore_version_into_new_flow,
         ),
         RecycleBinSource.PYTHON_TOOL: BinResource(
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)

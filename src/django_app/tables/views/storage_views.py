@@ -666,6 +666,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
                             "renamed_from": restored.renamed_from,
                             # A file loses its links on delete (db_sync._delete_links_to).
                             "links_restored": False,
+                            "created_flow": None,
                         }
                         for restored in result.restored
                     ],

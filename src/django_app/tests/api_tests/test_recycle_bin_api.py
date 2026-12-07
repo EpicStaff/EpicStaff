@@ -156,6 +156,7 @@ class TestFlowRecycleBin:
             "contents",
             "hidden_contents",
             "contents_total",
+            "owner_in_bin",
         }
 
     def test_days_left_counts_down_from_the_retention_time(self, acme_admin_client, acme):
@@ -185,7 +186,7 @@ class TestFlowRecycleBin:
         response = acme_admin_client.post(f"{FLOWS_URL}{graph.pk}/restore/")
 
         assert response.status_code == 200, response.content
-        assert response.json() == {"id": graph.pk, "name": "Comeback", "renamed_from": None, "links_restored": False}
+        assert response.json() == {"id": graph.pk, "name": "Comeback", "renamed_from": None, "links_restored": False, "created_flow": None}
         assert acme_admin_client.get(f"{FLOWS_URL}{graph.pk}/").status_code == 200
         assert TaskNode.objects.filter(graph=graph).count() == 1
         assert _bin(acme_admin_client, FLOWS_URL) == []
@@ -203,6 +204,7 @@ class TestFlowRecycleBin:
             "name": "Report #2",
             "renamed_from": "Report",
             "links_restored": False,
+            "created_flow": None,
         }
 
     def test_purge_removes_the_flow_for_good(self, acme_admin_client, superadmin_in_acme, acme):
@@ -423,6 +425,7 @@ class TestEveryBinResource:
             "name": name,
             "renamed_from": None,
             "links_restored": case.links_restored,
+            "created_flow": None,
         }
         assert acme_admin_client.get(row_url).status_code == 200
         assert _bin(acme_admin_client, case.url) == []
@@ -1164,6 +1167,7 @@ class TestKeyValueTableBin:
             "name": "Prices #2",
             "renamed_from": "Prices",
             "links_restored": False,
+            "created_flow": None,
         }
 
     def test_flows_lose_the_deleted_table(self, acme_admin_client, acme):

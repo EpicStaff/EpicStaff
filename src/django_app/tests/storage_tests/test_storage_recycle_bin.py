@@ -243,6 +243,7 @@ class TestStorageBinApi:
             "contents",
             "hidden_contents",
             "contents_total",
+            "owner_in_bin",
         }
         folder_details = {detail["label"]: detail["value"] for detail in entries[0]["details"]}
         file_details = {detail["label"]: detail["value"] for detail in entries[1]["details"]}
@@ -315,8 +316,8 @@ class TestStorageBinApi:
         assert response.status_code == 200, response.content
         assert response.json() == {
             "restored": [
-                {"id": folder.pk, "name": "docs/", "renamed_from": None, "links_restored": False},
-                {"id": loose.pk, "name": "notes.txt", "renamed_from": None, "links_restored": False},
+                {"id": folder.pk, "name": "docs/", "renamed_from": None, "links_restored": False, "created_flow": None},
+                {"id": loose.pk, "name": "notes.txt", "renamed_from": None, "links_restored": False, "created_flow": None},
             ],
             "failed": [],
         }

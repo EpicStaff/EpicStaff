@@ -91,6 +91,11 @@ class RecycleBinEntrySerializer(serializers.Serializer):
     contents_total = serializers.IntegerField(
         help_text="How many items a restore brings back with it in all, hidden ones included"
     )
+    owner_in_bin = serializers.BooleanField(
+        help_text="True when the item's owner (a flow version's flow, a surface's agent) is in "
+        "the recycle bin too, so a restore brings the item back without it: a flow version "
+        "then comes back in a new flow. False for an item without an owner"
+    )
 
 
 class RecycleBinPageSerializer(serializers.Serializer):
@@ -102,6 +107,11 @@ class RecycleBinPageSerializer(serializers.Serializer):
     results = RecycleBinEntrySerializer(many=True)
 
 
+class CreatedFlowSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
 class RestoreResultSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
@@ -109,6 +119,13 @@ class RestoreResultSerializer(serializers.Serializer):
     links_restored = serializers.BooleanField(
         help_text="True when what used the item is connected to it again (it kept its links "
         "in the bin); false when the links were removed on delete and don't come back"
+    )
+    created_flow = CreatedFlowSerializer(
+        allow_null=True,
+        help_text="The flow a flow version came back in when its own flow is in the recycle "
+        "bin: made from the first version of that flow that comes back in the request (the "
+        "newest, unless its restore is refused), shared by its other versions there. Null "
+        "otherwise",
     )
 
 

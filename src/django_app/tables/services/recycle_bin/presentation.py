@@ -155,12 +155,17 @@ class BinPresentation:
             resource with nothing inside.
         named_contents: False to count the contents (contents_total) but never
             name them, e.g. a table's keys, which can be private data.
+        binned_owner_notice: The "Comes back as" line of an entry whose owner is in
+            the bin (BinResource.owner_field): how a restore brings it back then.
     """
 
     detail_fields: tuple[DetailField, ...]
     extra_details: ExtraDetails | None = None
     content_sources: tuple[ContentSource, ...] = ()
     named_contents: bool = True
+    binned_owner_notice: str = (
+        "Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own."
+    )
 
 
 # Backend node model -> frontend NodeType value
@@ -407,6 +412,7 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
                 DetailField("Description", ("description",)),
                 DetailField("Created", ("created_at",), "date"),
             ),
+            binned_owner_notice="A new flow. Its flow is in the recycle bin.",
         ),
         # Agents have no created/updated columns.
         RecycleBinSource.AGENT: BinPresentation(
