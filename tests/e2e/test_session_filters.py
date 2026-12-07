@@ -129,11 +129,6 @@ def test_light_rows_name_the_flow_and_the_trigger(
     assert row["trigger"]["is_test_run"] is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Product bug: /api/sessions/statuses/ applies the list's default ordering (-created_at, id) before "
-    "values().annotate(), so rows are grouped per session and a flow's count per status never exceeds 1",
-)
 def test_status_counts_per_flow(superadmin_client: ApiClient, session_dataset: SessionDataset) -> None:
     counts = superadmin_client.get(
         "/api/sessions/statuses/", params={"graph_id": session_dataset.mixed_flow.graph_id}
