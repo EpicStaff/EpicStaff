@@ -5,6 +5,7 @@
     tabindex="-1"
     [attr.aria-labelledby]="titleId"
     [attr.aria-describedby]="bodyId"
+    [style.width.px]="content().width"
     [style.max-width.px]="maxSize()?.width"
     [style.max-height.px]="maxSize()?.height"
 >
@@ -101,7 +102,7 @@
                 }
                 @if (buttons().skip; as skipLabel) {
                     <app-button
-                        type="ghost"
+                        [type]="buttons().back ? 'ghost' : 'outline-secondary'"
                         (click)="intent.emit('skip')"
                     >
                         {{ skipLabel }}

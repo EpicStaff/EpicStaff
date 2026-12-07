@@ -1,4 +1,4 @@
-import { computed, effect, inject, Injectable, Injector, Signal, signal } from '@angular/core';
+import { computed, effect, inject, Injectable, Injector, Signal, signal, untracked } from '@angular/core';
 
 import { GuidedTourService } from '../../core/guided-tour/engine/guided-tour.service';
 
@@ -62,6 +62,8 @@ const NAIVE_RAG_LOCKED_STEPS: ReadonlySet<string> = new Set([
 export class CreateKnowledgeTourActions {
     /** Signal the tour reads to decide the step-4 branch: true while there is at least one picked file. */
     readonly hasPickedFiles: Signal<boolean>;
+    /** True while any picked file fails validation (bad type or size). Read by the wizard-files step. */
+    readonly hasInvalidPickedFiles: Signal<boolean>;
     /** True while the wizard's RAG selection signal holds a non-empty value. Read by the wizard-rag-naive Next gate. */
     readonly hasSelectedRag: Signal<boolean>;
     /** True while the wizard's embedder selection signal holds a non-null value. Read by the wizard-rag-embedder Next gate. */
@@ -77,6 +79,8 @@ export class CreateKnowledgeTourActions {
     readonly isNaiveRagCardLockedByTour: Signal<boolean>;
 
     private readonly pickedFileCount = signal<Signal<number> | null>(null);
+    private readonly invalidPickedFileCount = signal<Signal<number> | null>(null);
+    private readonly invalidFilesRemover = signal<(() => void) | null>(null);
     private readonly selectedRag = signal<Signal<string | null> | null>(null);
     private readonly selectedEmbedder = signal<Signal<number | null> | null>(null);
     private readonly createCollectionCloser = signal<(() => void) | null>(null);
@@ -85,6 +89,7 @@ export class CreateKnowledgeTourActions {
 
     constructor() {
         this.hasPickedFiles = computed(() => (this.pickedFileCount()?.() ?? 0) > 0);
+        this.hasInvalidPickedFiles = computed(() => (this.invalidPickedFileCount()?.() ?? 0) > 0);
         this.hasSelectedRag = computed(() => {
             const value = this.selectedRag()?.();
             return value != null && value !== '';
@@ -125,6 +130,17 @@ export class CreateKnowledgeTourActions {
             previousStepId = id;
             if (id === 'collection-rag-types' && (was === 'wizard-save' || was === 'confirm-indexing')) {
                 this.closeCreateCollectionDialog();
+            }
+        });
+
+        // Cancel (or the dialog's X) closes the Confirm indexing dialog without moving the tour, which would strand
+        // the user on a step whose spotlighted dialog is gone. Watch for the closer being cleared while the tour is
+        // still on `confirm-indexing` and drive the tour back to `wizard-save`. The step's own Back handler closes
+        // the dialog, so the back-driven unregistration lands when stepId has already changed and skips this.
+        effect(() => {
+            const hasConfirmDialog = this.confirmIndexingCloser() !== null;
+            if (!hasConfirmDialog && untracked(() => getTour().activeStepId()) === 'confirm-indexing') {
+                getTour().back();
             }
         });
     }
@@ -185,6 +201,32 @@ export class CreateKnowledgeTourActions {
         return () => {
             if (this.pickedFileCount() === count) {
                 this.pickedFileCount.set(null);
+            }
+        };
+    }
+
+    /**
+     * Drops any invalid files the user picked, synchronously. No-op if none are registered or none are invalid.
+     * Called by the wizard-files step's Next-press onPress so the user can continue past the validation gate the
+     * wizard header enforces.
+     */
+    removeInvalidPickedFiles(): void {
+        this.invalidFilesRemover()?.();
+    }
+
+    /**
+     * Same shape as {@link registerPickedFileCount}, for a count of currently invalid picked files, plus a remover
+     * the tour calls on Next. Both are owned by the create-collection dialog, which holds the picked-files signal.
+     */
+    registerInvalidPickedFiles(count: Signal<number>, remove: () => void): () => void {
+        this.invalidPickedFileCount.set(count);
+        this.invalidFilesRemover.set(remove);
+        return () => {
+            if (this.invalidPickedFileCount() === count) {
+                this.invalidPickedFileCount.set(null);
+            }
+            if (this.invalidFilesRemover() === remove) {
+                this.invalidFilesRemover.set(null);
             }
         };
     }

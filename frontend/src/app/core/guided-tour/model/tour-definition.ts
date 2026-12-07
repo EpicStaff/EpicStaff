@@ -120,7 +120,16 @@ export type TourClickTiming = 'after-target' | 'before-target';
  */
 export type TourAdvance =
     | { readonly kind: 'next' }
-    | { readonly kind: 'target-click'; readonly timing: TourClickTiming }
+    | {
+          readonly kind: 'target-click';
+          readonly timing: TourClickTiming;
+          /**
+           * Anchor to watch for clicks. Defaults to the step's own `target.anchor`. Set when the step spotlights a
+           * container but only a specific child inside it should advance — e.g. a dialog highlighted as a whole whose
+           * one button is the real "go" action; without this override, clicks on the dialog's text would also advance.
+           */
+          readonly anchor?: string;
+      }
     | {
           readonly kind: 'anchor-appears';
           readonly anchor: string;
@@ -171,6 +180,14 @@ export interface TourBack {
     readonly onPress?: () => void;
 }
 
+/** The step-level Next button spec. See {@link TourButtons.next}. */
+export type TourButtonNext =
+    | string
+    | false
+    | { readonly label: string; readonly clicksTarget: true }
+    | { readonly label: string; readonly enabledWhen: () => boolean }
+    | { readonly label: string; readonly onPress: () => void };
+
 /** A label shows a button, `false` hides it; leaving one out keeps its default. */
 export interface TourButtons {
     /**
@@ -181,12 +198,16 @@ export interface TourButtons {
      * predicate is called synchronously when the step shows and reads app-level state, never the DOM; a throw fails
      * the run through the usual guarded path. Typically paired with `target-click` or `anchor-appears` so the
      * selection itself advances — the enabled Next is never actually pressed, just a visual affordance.
+     *
+     * When `onPress` is set, pressing Next runs the side effect first, then advances via the step's own `advance`.
+     * The handler is synchronous (a throw fails the run); use it for one-shot cleanups the step bundles into its
+     * Next press (e.g. drop invalid rows before moving on).
+     *
+     * A function form resolves the spec when the step shows — the renderer sees the resolved label/variant and stays
+     * static for that showing. Use for state-dependent labels (e.g. "Next" vs "Remove invalid files"). The resolver
+     * is synchronous, reads app-level state only, and a throw fails the run.
      */
-    readonly next?:
-        | string
-        | false
-        | { readonly label: string; readonly clicksTarget: true }
-        | { readonly label: string; readonly enabledWhen: () => boolean };
+    readonly next?: TourButtonNext | (() => TourButtonNext);
     /** Default `Back`. Never shown on the first step. */
     readonly back?: string | false;
     /** Ends the tour as skipped. Hidden by default. */

@@ -88,6 +88,15 @@ export class GuidedTourService {
         await this.launch(tour);
     }
 
+    /**
+     * Steps the active tour back as if the user pressed Back on the current step's popover. No-op when no tour is
+     * running or when the current step is not yet shown. Used by facades that drive the tour from app-level signals
+     * (e.g. a dialog the step relies on closes by Cancel instead of by the step's own advance).
+     */
+    back(): void {
+        this.session()?.run()?.requestBack();
+    }
+
     /** Ends the active tour without saving it as completed, e.g. when the app shell goes away on sign-out. */
     stop(): void {
         const session = this.session();

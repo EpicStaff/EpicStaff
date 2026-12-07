@@ -27,8 +27,8 @@ const TARGET_WAIT_MS = 1500;
  * tour is only offered once Quick Start is complete.
  *
  * Progress bar: counts the user-visible wizard-flow steps the user acts on (open-files through collection-list
- * and finale). The routing branch step `wizard-name` is not counted because it is an immediate goto that never
- * shows a popover. Registered with provideGuidedTours(), which runs this in an injection context.
+ * and finale), including `wizard-name` — its popover shows while the user types the collection name, and the
+ * goto only runs on Next. Registered with provideGuidedTours(), which runs this in an injection context.
  */
 export function createCreateKnowledgeTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
@@ -59,6 +59,7 @@ export function createCreateKnowledgeTour(): TourDefinition {
                         "Collections hold the files your agents can search. We'll create one together — give it a name, drop in your files and pick how it's indexed.",
                         "Indexing needs an AI model. Finish the Quick Start first if you haven't already.",
                     ],
+                    width: 460,
                 },
                 buttons: {
                     next: 'Get started',
@@ -100,7 +101,7 @@ export function createCreateKnowledgeTour(): TourDefinition {
                 },
                 advance: { kind: 'anchor-appears', anchor: CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardBasics },
                 back: { toStep: 'open-files' },
-                buttons: { back: 'Back', next: false },
+                buttons: { back: 'Back', next: { label: 'Next', clicksTarget: true } },
                 showProgress: true,
             },
             {
@@ -121,6 +122,7 @@ export function createCreateKnowledgeTour(): TourDefinition {
                     resolve: () => (tourActions.hasPickedFiles() ? 'wizard-files' : 'wizard-drop'),
                 },
                 buttons: { next: 'Next', back: false },
+                showProgress: true,
             },
             {
                 id: 'wizard-drop',
@@ -146,14 +148,31 @@ export function createCreateKnowledgeTour(): TourDefinition {
                     waitMs: TARGET_WAIT_MS,
                     interactive: false,
                 },
-                content: {
-                    title: 'Review your files',
-                    body: [
-                        'These are the files you picked. You can preview each file, drop in more or remove the ones you did not mean to add.',
-                    ],
-                },
+                // Content and the Next button both resolve at step-show time so the wizard header's validation gate
+                // (which blocks advancing while any file is invalid) does not leave the tour stranded: when invalid
+                // files are present, the step tells the user and swaps Next for a button that drops them and moves on.
+                content: () =>
+                    tourActions.hasInvalidPickedFiles()
+                        ? {
+                              title: 'Review your files',
+                              body: [
+                                  'Some files failed validation (wrong type or too large) and the wizard will not let you continue with them. Press Remove invalid files to drop them and move on.',
+                              ],
+                          }
+                        : {
+                              title: 'Review your files',
+                              body: [
+                                  'These are the files you picked. You can preview each file, drop in more or remove the ones you did not mean to add.',
+                              ],
+                          },
                 back: { toStep: 'wizard-name' },
-                buttons: { next: 'Next', back: 'Back' },
+                buttons: {
+                    next: () =>
+                        tourActions.hasInvalidPickedFiles()
+                            ? { label: 'Remove invalid files', onPress: () => tourActions.removeInvalidPickedFiles() }
+                            : 'Next',
+                    back: 'Back',
+                },
                 showProgress: true,
             },
             {
@@ -183,7 +202,7 @@ export function createCreateKnowledgeTour(): TourDefinition {
                     waitMs: TARGET_WAIT_MS,
                 },
                 content: {
-                    title: 'Start with Naive RAG',
+                    title: 'Press Naive RAG',
                     body: [
                         'Naive RAG is the simplest to set up and works well for most collections. Click the Naive RAG card to select it. Graph and Hybrid are for more advanced retrieval — you can try them later.',
                     ],
@@ -192,7 +211,7 @@ export function createCreateKnowledgeTour(): TourDefinition {
                 back: { toStep: 'wizard-next-to-rag' },
                 buttons: {
                     next: { label: 'Next', enabledWhen: () => tourActions.hasSelectedRag() },
-                    back: 'Back',
+                    back: false,
                 },
                 showProgress: true,
             },
@@ -299,7 +318,13 @@ export function createCreateKnowledgeTour(): TourDefinition {
                         'Press Start indexing to kick off the first indexing run, or step back to change the configuration.',
                     ],
                 },
-                advance: { kind: 'target-click', timing: 'after-target' },
+                // Spotlight the whole dialog, but only the Start button advances — a click on dialog text otherwise
+                // transitions to `collection-rag-types`, whose effect would then close the wizard underneath.
+                advance: {
+                    kind: 'target-click',
+                    timing: 'after-target',
+                    anchor: CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingStartButton,
+                },
                 back: {
                     toStep: 'wizard-save',
                     onPress: () => tourActions.closeConfirmIndexingDialog(),

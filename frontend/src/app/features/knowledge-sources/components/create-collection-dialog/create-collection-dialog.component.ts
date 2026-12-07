@@ -109,14 +109,25 @@ export class CreateCollectionDialogComponent {
 
     constructor() {
         const pickedFileCount = computed(() => this.selectedDocuments().length);
+        const invalidPickedFileCount = computed(
+            () => this.selectedDocuments().filter((d) => !d.isValidType || !d.isValidSize).length
+        );
+        const removeInvalidPickedFiles = () => {
+            this.selectedDocuments.update((docs) => docs.filter((d) => d.isValidType && d.isValidSize));
+        };
         const unregisterDialog = this.tourActions.registerCreateCollectionDialog(() => this.dialogRef.close());
         const unregisterCount = this.tourActions.registerPickedFileCount(pickedFileCount);
+        const unregisterInvalid = this.tourActions.registerInvalidPickedFiles(
+            invalidPickedFileCount,
+            removeInvalidPickedFiles
+        );
 
         const unregisterRag = this.tourActions.registerSelectedRag(this.selectedRagType);
         const unregisterEmbedder = this.tourActions.registerSelectedEmbedder(this.selectedEmbedder);
         this.destroyRef.onDestroy(() => {
             unregisterDialog();
             unregisterCount();
+            unregisterInvalid();
             unregisterRag();
             unregisterEmbedder();
         });

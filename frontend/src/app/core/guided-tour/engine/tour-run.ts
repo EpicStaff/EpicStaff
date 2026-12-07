@@ -5,7 +5,13 @@ import { map, Observable, Observer, of, Subscription, switchMap, take } from 'rx
 
 import { tourAnchorSelector } from '../model/tour-anchor';
 import { TourContent, TourFloatingPosition, TourSide } from '../model/tour-content';
-import { TourContentContext, TourDefinition, TourNavigationAdvance, TourStep } from '../model/tour-definition';
+import {
+    TourButtonNext,
+    TourContentContext,
+    TourDefinition,
+    TourNavigationAdvance,
+    TourStep,
+} from '../model/tour-definition';
 import { TourIntent, TourProgress, TourRenderer, TourStepButtons } from '../renderer/tour-renderer';
 import { isTourTargetVisible } from '../renderer/tour-target-visibility';
 import { TourNavigation } from './tour-navigation.service';
@@ -48,6 +54,12 @@ export class TourRun {
     private isStepShown = false;
     /** The buttons of the popover on screen, which may be the left step's; null before the first step shows. */
     private buttonsOnScreen: TourStepButtons | null = null;
+    /**
+     * Captured onPress of the step's Next spec as resolved at show time. The step definition's own spec may be a
+     * function; re-reading it on the intent could evaluate differently, so we freeze the handler alongside the label
+     * the renderer is drawing.
+     */
+    private nextOnPress: (() => void) | null = null;
     private isEnded = false;
     /**
      * False until the first enterStep call lands. Used to gate step-lifecycle hooks: onLeave never fires for a step
@@ -82,6 +94,18 @@ export class TourRun {
     /** Ends the run without saving it as completed. */
     stop(): void {
         this.end('stopped');
+    }
+
+    /**
+     * Steps back as if the Back button were pressed. Used by code outside the engine (e.g. a facade tracking a modal
+     * the step relies on) to undo an advance when its precondition disappears — pressing Cancel on a dialog the
+     * tour spotlighted. No-op while the current step is still waiting for its target or a dialog to close, so the
+     * Back it drives is always on the step the user sees.
+     */
+    requestBack(): void {
+        if (this.isStepShown) {
+            this.goBack();
+        }
     }
 
     private get currentStep(): TourStep {
@@ -193,10 +217,17 @@ export class TourRun {
         const anchor = step.target?.anchor;
         const enteredViaBack = this.isEnteringViaBack;
         this.isEnteringViaBack = false;
-        if (advance?.kind === 'target-click' && anchor) {
-            subscriptions.add(
-                anchorClicks(this.document, anchor, advance.timing).subscribe(this.guardedObserver(() => this.moveOn()))
-            );
+        if (advance?.kind === 'target-click') {
+            // `advance.anchor` lets a step spotlight a container while scoping the click-advance to a child inside it
+            // (e.g. a dialog whose only Start button actually moves the tour forward). Falls back to the target anchor.
+            const clickAnchor = advance.anchor ?? anchor;
+            if (clickAnchor) {
+                subscriptions.add(
+                    anchorClicks(this.document, clickAnchor, advance.timing).subscribe(
+                        this.guardedObserver(() => this.moveOn())
+                    )
+                );
+            }
         } else if (advance?.kind === 'anchor-appears') {
             const skipInitial = enteredViaBack || advance.requireTransition === true;
             subscriptions.add(
@@ -225,12 +256,21 @@ export class TourRun {
                 }
                 if (this.buttonsOnScreen?.nextProxiesTarget) {
                     this.proxyNextToTarget();
-                } else if (this.currentStep.advance?.kind === 'navigation') {
-                    this.navigate(this.currentStep.advance);
-                } else if (this.currentStep.advance?.kind === 'goto') {
-                    this.jumpToResolvedStep(this.currentStep.advance.resolve);
                 } else {
-                    this.moveOn();
+                    // onPress runs inside the same guarded scope as the advance that follows it: a throw fails the run
+                    // without leaving the user on a half-advanced step. navigate/jumpToResolvedStep guard themselves,
+                    // but moveOn does not — the shared guard covers both.
+                    const onPress = this.nextOnPress;
+                    this.guarded(() => {
+                        onPress?.();
+                        if (this.currentStep.advance?.kind === 'navigation') {
+                            this.navigate(this.currentStep.advance);
+                        } else if (this.currentStep.advance?.kind === 'goto') {
+                            this.jumpToResolvedStep(this.currentStep.advance.resolve);
+                        } else {
+                            this.moveOn();
+                        }
+                    });
                 }
                 return;
             case 'back':
@@ -415,19 +455,24 @@ export class TourRun {
         const index = this.tour.steps.indexOf(step);
         const isLast = index === this.tour.steps.length - 1;
         const buttons = step.buttons ?? {};
-        const nextSpec = buttons.next;
+        // The function form is resolved once per step show; a throw fails the run through the guarded enterStep path.
+        const rawNextSpec = buttons.next;
+        const nextSpec: TourButtonNext | undefined = typeof rawNextSpec === 'function' ? rawNextSpec() : rawNextSpec;
         let next: string | false;
         let nextProxiesTarget = false;
         let nextDisabled = false;
+        this.nextOnPress = null;
         if (nextSpec === undefined) {
             next = isLast ? 'Finish' : 'Next';
         } else if (typeof nextSpec === 'object') {
             next = nextSpec.label;
             if ('clicksTarget' in nextSpec) {
                 nextProxiesTarget = nextSpec.clicksTarget;
-            } else {
+            } else if ('enabledWhen' in nextSpec) {
                 // The predicate is called here, inside the guarded enterStep path, so a throw fails the run.
                 nextDisabled = !nextSpec.enabledWhen();
+            } else {
+                this.nextOnPress = nextSpec.onPress;
             }
         } else {
             next = nextSpec;
