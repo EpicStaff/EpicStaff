@@ -2,7 +2,9 @@ import { inject } from '@angular/core';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import type { TourDefinition } from '../../core/guided-tour';
+import { TOUR_PROGRESS_STORE } from '../../core/guided-tour';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CREATE_FLOW_TOUR_ANCHORS } from './create-flow-tour-anchors';
 
 export const CREATE_FLOW_TOUR_KEY = 'create-flow';
@@ -24,17 +26,20 @@ const TARGET_WAIT_MS = 1500;
  */
 export function createCreateFlowTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
+    const tourProgressStore = inject(TOUR_PROGRESS_STORE);
 
     return {
         key: CREATE_FLOW_TOUR_KEY,
-        label: 'Create Your First Flow',
+        label: 'Create Flow',
         icon: 'flows',
         autoStart: 'manual',
-        // The tour opens the Flows page, creates a flow there and edits it.
+        // The tour opens the Flows page, creates a flow there and edits it. Offered only once Quick Start is done:
+        // running the flow uses the default models Quick Start sets up.
         isAvailable: () =>
             permissionsService.can(ResourceCode.Flows, ActionCode.Read) &&
             permissionsService.can(ResourceCode.Flows, ActionCode.Create) &&
-            permissionsService.can(ResourceCode.Flows, ActionCode.Update),
+            permissionsService.can(ResourceCode.Flows, ActionCode.Update) &&
+            tourProgressStore.completedTourKeys().has(QUICK_START_TOUR_KEY),
         steps: [
             {
                 id: 'welcome',
@@ -46,6 +51,7 @@ export function createCreateFlowTour(): TourDefinition {
                         "We'll create one and show you around the editor.",
                     ],
                 },
+                floating: 'bottom-start',
                 buttons: { next: 'Get started', skip: 'Skip' },
             },
             {

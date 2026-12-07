@@ -21,7 +21,7 @@
                 class="collections-page__sidebar"
                 [style.width.px]="sidebarWidth()"
             >
-                <app-new-collection-drop-zone>
+                <app-new-collection-drop-zone [anchor]="CREATE_KNOWLEDGE_TOUR_ANCHORS.dropZone">
                     <app-collections-list-sidebar [collections]="collections()" />
                 </app-new-collection-drop-zone>
 

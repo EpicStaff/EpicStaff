@@ -161,7 +161,16 @@ describe('Quick Start tour definition', () => {
         expect(view().content.title).toBe('Welcome to Quick Start!');
         expect(view().content.titleEmoji).toBe('🚀');
         expect(view().content.media?.src).toBe('assets/quick-start-guide/quick-start-guide-welcome.webp');
-        expect(view().buttons).toEqual({ next: 'Get started', back: false, skip: 'Skip', close: true });
+        expect(view().buttons).toEqual({
+            next: 'Get started',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: 'Skip',
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toBeNull();
         press('skip');
         expect(testbed.progressStore.savedTourKeys).toEqual(['quick-start']);
@@ -235,7 +244,16 @@ describe('Quick Start tour definition', () => {
 
         clickAnchor(QUICK_START_TOUR_ANCHORS.quickstartProvider);
         expect(view().content.title).toBe('Select a provider');
-        expect(view().buttons).toEqual({ next: false, back: false, skip: false, close: true });
+        expect(view().buttons).toEqual({
+            next: false,
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: false,
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
 
         clickAnchor(QUICK_START_TOUR_ANCHORS.quickstartProviderList);
         expect(view().content.title).toBe('Add your provider key');
@@ -252,7 +270,16 @@ describe('Quick Start tour definition', () => {
         appendResultCard('activated');
         await domObserved();
 
-        expect(view().buttons).toEqual({ next: 'Finish', back: false, skip: false, close: true });
+        expect(view().buttons).toEqual({
+            next: 'Finish',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: false,
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toBeNull();
     });
 

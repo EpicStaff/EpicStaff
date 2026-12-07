@@ -7,6 +7,7 @@ import { tourAnchorSelector } from '../../core/guided-tour';
 import { TourIntent, TourStepView } from '../../core/guided-tour/renderer/tour-renderer';
 import { GuidedTourTestbed, setUpGuidedTourTestbed } from '../../core/guided-tour/testing/guided-tour-testing';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CREATE_AGENT_TOUR_KEY, createCreateAgentTour } from './create-agent-tour.definition';
 import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 
@@ -33,6 +34,8 @@ describe('Create Agent tour definition', () => {
                 },
             ],
         });
+        // The Agent tour is gated on Quick Start being complete: pre-complete it so permission tests see the tour.
+        testbed.progressStore.signIn(1, [QUICK_START_TOUR_KEY]);
         router = TestBed.inject(Router);
     });
 
@@ -141,6 +144,19 @@ describe('Create Agent tour definition', () => {
         expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-agent')).toBe(isAvailable);
     });
 
+    it('is hidden until Quick Start has been completed', () => {
+        // Sign a user back in without any completed tours: the Agent tour must not show in the Help menu.
+        testbed.progressStore.signIn(1, []);
+
+        expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-agent')).toBe(false);
+    });
+
+    it('appears once Quick Start is complete', () => {
+        testbed.progressStore.signIn(1, [QUICK_START_TOUR_KEY]);
+
+        expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-agent')).toBe(true);
+    });
+
     it('never starts by itself, only from the Help menu', async () => {
         testbed.connectAppShell();
 
@@ -156,7 +172,16 @@ describe('Create Agent tour definition', () => {
         expect(view().content.title).toBe('Create your first agent');
         expect(view().target).toBeNull();
         expect(view().floating).toBe('center');
-        expect(view().buttons).toEqual({ next: 'Get started', back: false, skip: 'Skip', close: true });
+        expect(view().buttons).toEqual({
+            next: 'Get started',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: 'Skip',
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toBeNull();
         press('skip');
         expect(testbed.progressStore.savedTourKeys).toEqual(['create-agent']);
@@ -221,7 +246,16 @@ describe('Create Agent tour definition', () => {
         await domObserved();
         expect(view().target).toBe(draft[0]);
         // Back would blur a typed name, which creates the agent behind the tour's back.
-        expect(view().buttons).toEqual({ next: false, back: false, skip: false, close: true });
+        expect(view().buttons).toEqual({
+            next: false,
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: false,
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toEqual({ current: 3, total: 6 });
 
         replaceDraftWithCreatedAgent(draft);
@@ -250,7 +284,16 @@ describe('Create Agent tour definition', () => {
         expect(view().content.title).toBe('Your agent is ready');
         expect(view().target).toBeNull();
         expect(view().floating).toBe('center');
-        expect(view().buttons).toEqual({ next: 'Finish', back: false, skip: false, close: true });
+        expect(view().buttons).toEqual({
+            next: 'Finish',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: false,
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toBeNull();
 
         press('next');

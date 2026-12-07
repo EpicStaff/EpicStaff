@@ -1,6 +1,7 @@
 import type { TourDefinitionFactory } from './core/guided-tour';
 import { createCreateAgentTour } from './features/create-agent-tour/create-agent-tour.definition';
 import { createCreateFlowTour } from './features/create-flow-tour/create-flow-tour.definition';
+import { createCreateKnowledgeTour } from './features/create-knowledge-tour/create-knowledge-tour.definition';
 import { createQuickStartTour } from './features/quick-start-tour/quick-start-tour.definition';
 
 /**
@@ -11,4 +12,5 @@ export const APP_TOURS: readonly TourDefinitionFactory[] = [
     createQuickStartTour,
     createCreateAgentTour,
     createCreateFlowTour,
+    createCreateKnowledgeTour,
 ];

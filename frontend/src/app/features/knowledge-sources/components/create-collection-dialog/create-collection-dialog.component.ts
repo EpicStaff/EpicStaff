@@ -7,6 +7,7 @@ import {
     Component,
     computed,
     DestroyRef,
+    EnvironmentInjector,
     inject,
     signal,
     ViewChild,
@@ -28,6 +29,8 @@ import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { RAG_TYPE_CONFIG } from '../../constants/constants';
 import { RagType } from '../../models/base-rag.model';
 import { CreateCollectionStep } from '../../models/collection.model';
@@ -77,6 +80,10 @@ export class CreateCollectionDialogComponent {
     private indexingConfirmation = inject(IndexingConfirmationDialogService);
     private ragDeleteRegistry = inject(RagDeleteRegistryService);
     private permissionService = inject(PermissionsService);
+    private tourActions = inject(CreateKnowledgeTourActions);
+    // Root environment injector — indexing kicks off fire-and-forget (see `handleIndexing`) and must
+    // outlive this dialog, which the tour closes the moment indexing starts.
+    private rootInjector = inject(EnvironmentInjector);
 
     currentStepIndex = signal(0);
     selectedRagType = signal<RagType | null>(null);
@@ -96,6 +103,24 @@ export class CreateCollectionDialogComponent {
     );
 
     isIndexing = computed(() => this.strategy()?.isIndexing() ?? false);
+
+    protected isTourLockingHeaderNext = this.tourActions.isHeaderNextLockedByTour;
+    protected isTourLockingHeaderBack = this.tourActions.isHeaderBackLockedByTour;
+
+    constructor() {
+        const pickedFileCount = computed(() => this.selectedDocuments().length);
+        const unregisterDialog = this.tourActions.registerCreateCollectionDialog(() => this.dialogRef.close());
+        const unregisterCount = this.tourActions.registerPickedFileCount(pickedFileCount);
+
+        const unregisterRag = this.tourActions.registerSelectedRag(this.selectedRagType);
+        const unregisterEmbedder = this.tourActions.registerSelectedEmbedder(this.selectedEmbedder);
+        this.destroyRef.onDestroy(() => {
+            unregisterDialog();
+            unregisterCount();
+            unregisterRag();
+            unregisterEmbedder();
+        });
+    }
 
     canProceedSelectRag = computed(() => {
         const type = this.selectedRagType();
@@ -126,7 +151,7 @@ export class CreateCollectionDialogComponent {
         {
             id: CreateCollectionStep.CONFIGURE,
             label: 'Configure',
-            proceedLabel: 'Save & run indexing',
+            proceedLabel: 'Index selected',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
             hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
@@ -294,16 +319,26 @@ export class CreateCollectionDialogComponent {
                     this.toastService.error('Some documents failed to save. Fix the errors and retry.');
                     return EMPTY;
                 }
-                return strategy.startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds }).pipe(
-                    catchError((err: HttpErrorResponse) => {
-                        if (err?.validationErrors?.length) {
-                            componentInstance.setServerValidationErrors?.(err.validationErrors);
-                            return of(false);
-                        }
-                        this.toastService.error(extractHttpErrorMessage(err, 'Indexing failed'));
-                        return of(false);
-                    })
-                );
+                // Fire-and-forget: the guided tour closes this dialog the moment indexing starts, so we return
+                // `true` immediately and let indexing finish in the background. The subscription is tied to the
+                // root `DestroyRef` (not the dialog's) so it survives dialog teardown; `ToastService` is also
+                // root-scoped, so error toasts from a backend failure still surface after close.
+                const rootDestroyRef = this.rootInjector.get(DestroyRef);
+                strategy
+                    .startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds })
+                    .pipe(
+                        takeUntilDestroyed(rootDestroyRef),
+                        catchError((err: HttpErrorResponse) => {
+                            if (err?.validationErrors?.length) {
+                                componentInstance.setServerValidationErrors?.(err.validationErrors);
+                                return of(null);
+                            }
+                            this.toastService.error(extractHttpErrorMessage(err, 'Indexing failed'));
+                            return of(null);
+                        })
+                    )
+                    .subscribe();
+                return of(true);
             })
         );
     }
@@ -353,4 +388,5 @@ export class CreateCollectionDialogComponent {
     }
 
     protected readonly CreateCollectionStep = CreateCollectionStep;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

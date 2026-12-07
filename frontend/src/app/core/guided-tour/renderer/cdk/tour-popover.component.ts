@@ -61,8 +61,8 @@ export class TourPopoverComponent {
         };
     });
     protected readonly hasFooter = computed<boolean>(() => {
-        const { next, back, skip } = this.buttons();
-        return next !== false || back !== false || skip !== false;
+        const { next, back, skip, skipTo } = this.buttons();
+        return next !== false || back !== false || skip !== false || skipTo !== false;
     });
 
     protected readonly titleId = `app-tour-popover-title-${nextPopoverId}`;

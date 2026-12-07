@@ -21,6 +21,12 @@ const TWO_STEPS: TourStep[] = [
     { id: 'done', content: { title: 'Done', body: [] } },
 ];
 
+const THREE_STEPS: TourStep[] = [
+    { id: 'step-1', content: { title: 'One', body: [] } },
+    { id: 'step-2', content: { title: 'Two', body: [] } },
+    { id: 'step-3', content: { title: 'Three', body: [] } },
+];
+
 /** Runs `action` as a production build would (no dev mode). */
 async function inProduction(action: () => void | Promise<void>): Promise<void> {
     vi.stubGlobal('ngDevMode', false);
@@ -75,6 +81,18 @@ describe('GuidedTourService', () => {
         return { ...introTour(), key: 'later', label: 'Later', isAvailable: () => true };
     }
 
+    /** Started by the user only; three steps, used by the activeStepId tests. */
+    function threeStepTour(): TourDefinition {
+        return {
+            key: 'three',
+            label: 'Three',
+            icon: 'help',
+            autoStart: 'manual',
+            isAvailable: () => true,
+            steps: THREE_STEPS,
+        };
+    }
+
     /** Started by the user only; Escape ends it where the close button shows, which the second step hides. */
     function escapableTour(): TourDefinition {
         return {
@@ -91,7 +109,7 @@ describe('GuidedTourService', () => {
         isIntroAvailable = signal(true);
         isGuideAvailable = signal(true);
         toursWithFailingAvailability = new Set();
-        testbed = setUpGuidedTourTestbed({ tours: [introTour, guideTour, laterTour, escapableTour] });
+        testbed = setUpGuidedTourTestbed({ tours: [introTour, guideTour, laterTour, escapableTour, threeStepTour] });
     });
 
     afterEach(() => testbed.cleanUp());
@@ -478,14 +496,51 @@ describe('GuidedTourService', () => {
         });
     });
 
+    describe('activeStepId', () => {
+        it('is null before the tour starts, reflects each step as it becomes current, and clears on end', async () => {
+            expect(testbed.service.activeStepId()).toBeNull();
+
+            await testbed.service.start('three');
+            expect(testbed.service.activeStepId()).toBe('step-1');
+
+            testbed.renderer().press('next');
+            expect(testbed.service.activeStepId()).toBe('step-2');
+
+            testbed.renderer().press('next');
+            expect(testbed.service.activeStepId()).toBe('step-3');
+
+            // Moving on past the last step ends the tour: the id clears.
+            testbed.renderer().press('next');
+            expect(testbed.service.activeStepId()).toBeNull();
+        });
+
+        it('clears on an exit (close) as well', async () => {
+            await testbed.service.start('three');
+
+            testbed.renderer().press('close');
+
+            expect(testbed.service.activeStepId()).toBeNull();
+        });
+    });
+
     describe('replayableTours', () => {
         it('lists the tours the user can take now, in registry order', () => {
             isGuideAvailable.set(false);
-            expect(testbed.service.replayableTours().map((tour) => tour.key)).toEqual(['intro', 'later', 'escapable']);
+            expect(testbed.service.replayableTours().map((tour) => tour.key)).toEqual([
+                'intro',
+                'later',
+                'escapable',
+                'three',
+            ]);
 
             isGuideAvailable.set(true);
             isIntroAvailable.set(false);
-            expect(testbed.service.replayableTours().map((tour) => tour.key)).toEqual(['guide', 'later', 'escapable']);
+            expect(testbed.service.replayableTours().map((tour) => tour.key)).toEqual([
+                'guide',
+                'later',
+                'escapable',
+                'three',
+            ]);
         });
     });
 
@@ -505,6 +560,7 @@ describe('GuidedTourService', () => {
                     'guide',
                     'later',
                     'escapable',
+                    'three',
                 ]);
                 await testbed.service.start('intro');
                 expect(testbed.renderers).toHaveLength(0);

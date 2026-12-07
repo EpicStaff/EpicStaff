@@ -107,14 +107,31 @@
                         {{ skipLabel }}
                     </app-button>
                 }
+                @if (buttons().skipTo; as skipToLabel) {
+                    @if (!buttons().skipToPrimary) {
+                        <app-button
+                            type="ghost"
+                            (click)="intent.emit('skip-to')"
+                        >
+                            {{ skipToLabel }}
+                        </app-button>
+                    }
+                }
             </div>
             @if (buttons().next; as nextLabel) {
                 <app-button
                     type="primary"
-                    [ariaDisabled]="pending()"
+                    [ariaDisabled]="pending() || buttons().nextDisabled"
                     (click)="intent.emit('next')"
                 >
                     {{ nextLabel }}
+                </app-button>
+            } @else if (buttons().skipToPrimary && buttons().skipTo; as primarySkipToLabel) {
+                <app-button
+                    type="primary"
+                    (click)="intent.emit('skip-to')"
+                >
+                    {{ primarySkipToLabel }}
                 </app-button>
             }
         </div>

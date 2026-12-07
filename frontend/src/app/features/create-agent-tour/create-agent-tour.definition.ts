@@ -2,7 +2,9 @@ import { inject } from '@angular/core';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import type { TourDefinition } from '../../core/guided-tour';
+import { TOUR_PROGRESS_STORE } from '../../core/guided-tour';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 
 export const CREATE_AGENT_TOUR_KEY = 'create-agent';
@@ -22,17 +24,20 @@ const TARGET_WAIT_MS = 1500;
  */
 export function createCreateAgentTour(): TourDefinition {
     const permissionsService = inject(PermissionsService);
+    const tourProgressStore = inject(TOUR_PROGRESS_STORE);
 
     return {
         key: CREATE_AGENT_TOUR_KEY,
-        label: 'Create Your First Agent',
+        label: 'Create Agent',
         icon: 'agents',
         autoStart: 'manual',
-        // The tour opens the Agents page, creates an agent there and edits it.
+        // The tour opens the Agents page, creates an agent there and edits it. Offered only once Quick Start is done,
+        // so the user already has a provider key and default models to pick from when the agent is created.
         isAvailable: () =>
             permissionsService.can(ResourceCode.Agents, ActionCode.Read) &&
             permissionsService.can(ResourceCode.Agents, ActionCode.Create) &&
-            permissionsService.can(ResourceCode.Agents, ActionCode.Update),
+            permissionsService.can(ResourceCode.Agents, ActionCode.Update) &&
+            tourProgressStore.completedTourKeys().has(QUICK_START_TOUR_KEY),
         steps: [
             {
                 id: 'welcome',

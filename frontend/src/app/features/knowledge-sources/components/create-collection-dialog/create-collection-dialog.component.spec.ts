@@ -6,6 +6,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 
+import { TOUR_PROGRESS_STORE } from '../../../../core/guided-tour/progress/tour-progress-store';
+import { FakeTourProgressStore } from '../../../../core/guided-tour/testing/guided-tour-testing';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { IndexingEstimate, RagType } from '../../models/base-rag.model';
@@ -45,6 +47,9 @@ describe('CreateCollectionDialogComponent in-flight guard', () => {
                 { provide: IndexingConfirmationDialogService, useValue: { confirm: vi.fn() } },
                 { provide: RagDeleteRegistryService, useValue: {} },
                 { provide: PermissionsService, useValue: { can: () => true } },
+                // The dialog injects GuidedTourService (root-provided), which injects TOUR_PROGRESS_STORE —
+                // the fake keeps the service construction self-contained in this unit spec.
+                { provide: TOUR_PROGRESS_STORE, useValue: new FakeTourProgressStore() },
             ],
         });
         const component = TestBed.runInInjectionContext(() => new CreateCollectionDialogComponent());
@@ -173,6 +178,7 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
                 },
                 { provide: RagDeleteRegistryService, useValue: {} },
                 { provide: PermissionsService, useValue: { can: () => true } },
+                { provide: TOUR_PROGRESS_STORE, useValue: new FakeTourProgressStore() },
             ],
         });
         // The collection as the wizard found it, before any RAG.
@@ -346,6 +352,7 @@ describe('CreateCollectionDialogComponent graph tabs', () => {
                 { provide: IndexingConfirmationDialogService, useValue: { confirm: vi.fn() } },
                 { provide: RagDeleteRegistryService, useValue: {} },
                 { provide: PermissionsService, useValue: { can: () => true } },
+                { provide: TOUR_PROGRESS_STORE, useValue: new FakeTourProgressStore() },
             ],
         });
         TestBed.overrideComponent(CreateCollectionDialogComponent, {

@@ -7,6 +7,8 @@ import { EmbeddingConfigsService, LLMConfigService } from '@shared/services';
 import { map } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../../../../create-knowledge-tour/create-knowledge-tour-actions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { RAG_TYPES } from '../../../../../constants/constants';
 import { Rag, RagType } from '../../../../../models/base-rag.model';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
@@ -33,6 +35,9 @@ export class StepSelectRagComponent implements OnInit {
     private embeddingConfigService = inject(EmbeddingConfigsService);
     private toastService = inject(ToastService);
     private llmConfigService = inject(LLMConfigService);
+    private readonly tourActions = inject(CreateKnowledgeTourActions);
+
+    protected readonly isKnowledgeTourLockingNaive = this.tourActions.isNaiveRagCardLockedByTour;
 
     ngOnInit() {
         this.getEmbeddingConfigs();
@@ -86,10 +91,15 @@ export class StepSelectRagComponent implements OnInit {
     }
 
     public onSelectRag(rag: Rag): void {
-        if (rag.disabled) return;
+        if (this.cardDisabled(rag)) return;
 
         this.selectedRag.set(rag.value);
     }
 
+    protected cardDisabled(rag: Rag): boolean {
+        return !!rag.disabled || (this.isKnowledgeTourLockingNaive() && rag.value !== 'naive');
+    }
+
     protected readonly RAG_TYPES = RAG_TYPES;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

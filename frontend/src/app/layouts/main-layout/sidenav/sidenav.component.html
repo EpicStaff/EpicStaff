@@ -184,7 +184,9 @@
                                 ? createAgentTourAnchors.sidenavAgents
                                 : item.id === 'flows'
                                   ? createFlowTourAnchors.sidenavFlows
-                                  : null
+                                  : item.id === 'files'
+                                    ? createKnowledgeTourAnchors.sidenavStorage
+                                    : null
                         "
                     >
                         <a

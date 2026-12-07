@@ -10,6 +10,7 @@ import {
     runInInjectionContext,
     signal,
     untracked,
+    WritableSignal,
 } from '@angular/core';
 
 import { TourDefinition } from '../model/tour-definition';
@@ -19,10 +20,13 @@ import { TOUR_RENDERER_LOADER, TourRenderer } from '../renderer/tour-renderer';
 import { findAutoStartTour } from './tour-eligibility';
 import { TourRun, TourRunEnd } from './tour-run';
 
-/** A tour from its start until it ends. `run` is set once the renderer has loaded. */
+/**
+ * A tour from its start until it ends. `run` is set once the renderer has loaded; a signal so `activeStepId` re-reads
+ * the run's step the moment it is assigned, not only when the session is swapped.
+ */
 interface TourSession {
     readonly tour: TourDefinition;
-    run: TourRun | null;
+    readonly run: WritableSignal<TourRun | null>;
 }
 
 /** The tours launched for one signed-in user, by auto-start or by the user. */
@@ -52,6 +56,7 @@ export class GuidedTourService {
 
     /** The tour starting or running; null while none is. */
     readonly activeTour = computed<TourDefinition | null>(() => this.session()?.tour ?? null);
+    readonly activeStepId = computed<string | null>(() => this.session()?.run()?.stepId() ?? null);
     /** The tours the user can take now, in registry order (e.g. for the Help menu). */
     readonly replayableTours = computed<readonly TourDefinition[]>(() =>
         this.registry.tours.filter((tour) => this.isTourAvailable(tour))
@@ -90,7 +95,7 @@ export class GuidedTourService {
             return;
         }
         this.session.set(null);
-        session.run?.stop();
+        session.run()?.stop();
     }
 
     /**
@@ -138,7 +143,7 @@ export class GuidedTourService {
     private async launch(tour: TourDefinition): Promise<void> {
         // However the run ends: its completion may still be on its way when auto-start looks again.
         this.launchedTourKeysOf(untracked(() => this.progressStore.userId())).add(tour.key);
-        const session: TourSession = { tour, run: null };
+        const session: TourSession = { tour, run: signal<TourRun | null>(null) };
         this.session.set(session);
         let renderer: TourRenderer | null = null;
         try {
@@ -153,12 +158,13 @@ export class GuidedTourService {
                 this.injector,
                 () => new TourRun(tour, loadedRenderer, (end) => this.onRunEnded(session, end))
             );
-            session.run = run;
+            session.run.set(run);
             run.start();
         } catch (error: unknown) {
             console.error(`[GuidedTour] Failed to start the tour "${tour.key}":`, error);
-            if (session.run) {
-                session.run.stop();
+            const run = session.run();
+            if (run) {
+                run.stop();
             } else {
                 renderer?.dispose();
             }

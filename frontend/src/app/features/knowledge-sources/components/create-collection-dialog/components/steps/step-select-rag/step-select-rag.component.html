@@ -1,4 +1,7 @@
-<div class="select-rag">
+<div
+    class="select-rag"
+    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardRagTypes"
+>
     <div class="select-rag__header">
         <h2 class="select-rag__title">Select RAG Type</h2>
         <p class="select-rag__description">Below are three main types of Retrieval-Augmented Generation (RAG).</p>
@@ -8,14 +11,18 @@
         @for (rag of RAG_TYPES; track rag.name) {
             <app-rag-type
                 class="select-rag__item"
-                [class.select-rag__item--disabled]="rag.disabled"
+                [class.select-rag__item--disabled]="cardDisabled(rag)"
                 [rag]="rag"
                 [selected]="selectedRag() === rag.value"
+                [attr.data-tour]="rag.value === 'naive' ? CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardNaiveRagCard : null"
                 (click)="onSelectRag(rag)"
             />
         }
     </section>
-    <section class="select-rag__config">
+    <section
+        class="select-rag__config"
+        [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardEmbedderRow"
+    >
         <h3 class="select-rag__config-title">AI Model Configuration</h3>
 
         <div class="select-rag__config-row">
@@ -38,6 +45,13 @@
                 [items]="embeddingConfigs()"
                 [(selectedValue)]="selectedEmbedder"
             />
+
+            @if (selectedEmbedder()) {
+                <span
+                    hidden
+                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardEmbedderSelected"
+                ></span>
+            }
         </div>
 
         @if (selectedRag() === 'graph') {

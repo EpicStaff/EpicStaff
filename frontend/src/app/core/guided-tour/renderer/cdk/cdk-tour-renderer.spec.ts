@@ -11,8 +11,18 @@ const WELCOME: TourStepView = {
     target: null,
     side: 'bottom',
     floating: 'center',
-    buttons: { next: 'Next', back: false, skip: false, close: true },
+    buttons: {
+        next: 'Next',
+        nextProxiesTarget: false,
+        nextDisabled: false,
+        back: false,
+        skip: false,
+        skipTo: false,
+        skipToPrimary: false,
+        close: true,
+    },
     progress: null,
+    targetInteractive: true,
 };
 
 const VIEWPORT_MARGIN = 8;
@@ -254,6 +264,217 @@ describe('CdkTourRenderer', () => {
         vi.advanceTimersByTime(100);
 
         expect(card().style.maxHeight).toBe('384px');
+    });
+
+    it('re-raises its top-layer overlays on every show(), so a later overlay (e.g. a dialog) does not cover the tour', () => {
+        // jsdom has neither the Popover API nor CDK's opt-in to it; stand in with a top-layer list the test controls,
+        // and mark the tour's overlay hosts as popovers so raise() does not skip them.
+        const topLayer: HTMLElement[] = [];
+        const originalHasAttribute = HTMLElement.prototype.hasAttribute;
+        const originalMatches = HTMLElement.prototype.matches;
+        vi.spyOn(HTMLElement.prototype, 'hasAttribute').mockImplementation(function (this: HTMLElement, name: string) {
+            if (name === 'popover' && this.querySelector('.cdk-overlay-pane') !== null) return true;
+            return originalHasAttribute.call(this, name);
+        });
+        vi.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (this: HTMLElement, selector: string) {
+            if (selector === ':popover-open') return topLayer.includes(this);
+            return originalMatches.call(this, selector);
+        });
+        const show = vi.fn(function (this: HTMLElement) {
+            const index = topLayer.indexOf(this);
+            if (index >= 0) topLayer.splice(index, 1);
+            topLayer.push(this);
+        });
+        const hide = vi.fn(function (this: HTMLElement) {
+            const index = topLayer.indexOf(this);
+            if (index >= 0) topLayer.splice(index, 1);
+        });
+        // vi.restoreAllMocks does not undo these, so put them back by hand once the test is done.
+        (HTMLElement.prototype as unknown as { showPopover: unknown }).showPopover = show;
+        (HTMLElement.prototype as unknown as { hidePopover: unknown }).hidePopover = hide;
+        try {
+            startRenderer().show(WELCOME);
+            const [tourSpotlightHost, tourPopoverHost] = [...topLayer];
+            expect(topLayer).toHaveLength(2);
+
+            // A later CDK overlay (a dialog) pushes itself on top of the tour.
+            const dialogHost = document.createElement('div');
+            document.body.appendChild(dialogHost);
+            (dialogHost as HTMLElement & { showPopover(): void }).showPopover();
+            expect(topLayer.at(-1)).toBe(dialogHost);
+
+            renderer?.show(WELCOME);
+
+            // After the next step, the tour's popover (then its spotlight below it) is back on top of the dialog.
+            expect(topLayer.at(-2)).toBe(tourSpotlightHost);
+            expect(topLayer.at(-1)).toBe(tourPopoverHost);
+            dialogHost.remove();
+        } finally {
+            delete (HTMLElement.prototype as unknown as { showPopover?: unknown }).showPopover;
+            delete (HTMLElement.prototype as unknown as { hidePopover?: unknown }).hidePopover;
+        }
+    });
+
+    /**
+     * Creates a `.cdk-overlay-pane` laid out at `box` (jsdom has no layout) and returns it. The pane is appended to the
+     * body so `closest('.cdk-overlay-pane')` walks through the real ancestor chain.
+     */
+    function appendPane(box: Box): HTMLElement {
+        const pane = document.createElement('div');
+        pane.className = 'cdk-overlay-pane';
+        pane.setAttribute('data-spec-target', '');
+        pane.getBoundingClientRect = () => ({
+            ...box,
+            right: box.left + box.width,
+            bottom: box.top + box.height,
+            x: box.left,
+            y: box.top,
+            toJSON: () => ({}),
+        });
+        Object.defineProperty(pane, 'clientWidth', { configurable: true, get: () => box.width });
+        Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => box.height });
+        document.body.appendChild(pane);
+        return pane;
+    }
+
+    function shield(): HTMLElement | null {
+        return document.querySelector<HTMLElement>('[data-tour-shield]');
+    }
+
+    /** Numbers in the first "H<x>V<y>H0Z" command of the shield SVG path — the outer pane rectangle bounds. */
+    function shieldPanePathBounds(path: SVGPathElement): { width: number; height: number } {
+        const d = path.getAttribute('d') ?? '';
+        const match = /^M0 0H(\d+(?:\.\d+)?)V(\d+(?:\.\d+)?)/.exec(d);
+        if (!match) {
+            throw new Error(`Could not parse shield path: ${d}`);
+        }
+        return { width: Number(match[1]), height: Number(match[2]) };
+    }
+
+    /** Starting point of the hole sub-path ("M<x> <y>") after the outer rectangle is closed. */
+    function shieldHoleStart(path: SVGPathElement): { x: number; y: number } {
+        const d = path.getAttribute('d') ?? '';
+        const match = /ZM(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)/.exec(d);
+        if (!match) {
+            throw new Error(`No hole in shield path: ${d}`);
+        }
+        return { x: Number(match[1]), y: Number(match[2]) };
+    }
+
+    it('attaches a click-swallowing shield inside the dialog pane, not as a body-level sibling', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+
+        startRenderer().show({ ...WELCOME, target, side: 'right' });
+
+        const paneShield = pane.querySelector<HTMLElement>('[data-tour-shield]');
+        expect(paneShield).not.toBeNull();
+        // The shield lives inside the pane — a dropdown opened later as its own CDK overlay (a sibling of this pane)
+        // stacks above the shield naturally and is not blocked by it.
+        expect(paneShield?.parentElement).toBe(pane);
+
+        // Clicks on the shield's hit-area are swallowed before any ancestor sees them.
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+        paneShield?.querySelector('path')?.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(true);
+    });
+
+    it('cuts the shield hole at the target rect in pane-local coordinates, with the dialog padding', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+
+        startRenderer().show({ ...WELCOME, target, side: 'right' });
+
+        const path = pane.querySelector<SVGPathElement>('[data-tour-shield] path');
+        expect(path).not.toBeNull();
+        // Outer rectangle matches the pane; the hole is at the padded target in pane-local coordinates.
+        expect(shieldPanePathBounds(path!)).toEqual({ width: 500, height: 400 });
+        // Target at viewport (300, 300); no overlay container in the test DOM, so tourHolePadding returns 0 — the hole
+        // fits the target exactly. Pane-local top-left is (200, 200); the path starts past the top-left corner radius.
+        expect(shieldHoleStart(path!)).toEqual({ x: 208, y: 200 });
+    });
+
+    it('removes the shield on dispose', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+        const localRenderer = startRenderer();
+        localRenderer.show({ ...WELCOME, target, side: 'right' });
+        expect(shield()).not.toBeNull();
+
+        localRenderer.dispose();
+
+        expect(shield()).toBeNull();
+    });
+
+    it('removes the shield when the next step targets an element on the page', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target: targetInPane } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(targetInPane);
+        const { target: targetOnPage } = appendTarget({ left: 700, top: 700, width: 40, height: 40 });
+        const localRenderer = startRenderer();
+
+        localRenderer.show({ ...WELCOME, target: targetInPane, side: 'right' });
+        expect(shield()).not.toBeNull();
+
+        localRenderer.show({ ...WELCOME, target: targetOnPage, side: 'right' });
+
+        expect(shield()).toBeNull();
+    });
+
+    it('removes the shield when the next step is floating', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+        const localRenderer = startRenderer();
+
+        localRenderer.show({ ...WELCOME, target, side: 'right' });
+        expect(shield()).not.toBeNull();
+
+        localRenderer.show(WELCOME);
+
+        expect(shield()).toBeNull();
+    });
+
+    it('covers the whole pane with the shield when the step is non-interactive, so clicks on the target are swallowed', () => {
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+
+        startRenderer().show({ ...WELCOME, target, side: 'right', targetInteractive: false });
+
+        const path = pane.querySelector<SVGPathElement>('[data-tour-shield] path');
+        expect(path).not.toBeNull();
+        expect(shieldPanePathBounds(path!)).toEqual({ width: 500, height: 400 });
+        // No hole: the whole pane is covered so a click on the target is swallowed the same as one on the shield.
+        expect(() => shieldHoleStart(path!)).toThrow();
+    });
+
+    it('moves the shield hole when the target moves inside the pane on scroll', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        resizeViewport(1280, 800);
+        const pane = appendPane({ left: 100, top: 100, width: 500, height: 400 });
+        const { target, moveTo } = appendTarget({ left: 300, top: 300, width: 40, height: 40 });
+        pane.appendChild(target);
+        startRenderer().show({ ...WELCOME, target, side: 'right' });
+        vi.advanceTimersByTime(5000);
+        const path = pane.querySelector<SVGPathElement>('[data-tour-shield] path');
+        const before = shieldHoleStart(path!);
+
+        moveTo({ left: 350, top: 320, width: 40, height: 40 });
+        document.dispatchEvent(new Event('scroll'));
+        vi.advanceTimersToNextFrame();
+
+        const after = shieldHoleStart(path!);
+        expect(after).not.toEqual(before);
     });
 
     it.each<[description: string, contentHeight: number, isTabStop: boolean]>([

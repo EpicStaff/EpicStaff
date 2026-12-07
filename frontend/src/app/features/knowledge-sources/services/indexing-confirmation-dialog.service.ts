@@ -26,6 +26,7 @@ export class IndexingConfirmationDialogService {
                 maxWidth: 'calc(100vw - 2rem)',
                 data,
                 ariaLabelledBy: INDEXING_CONFIRMATION_DIALOG_TITLE_ID,
+                disableClose: true,
             })
             .closed.pipe(map((result) => result ?? 'close'));
     }

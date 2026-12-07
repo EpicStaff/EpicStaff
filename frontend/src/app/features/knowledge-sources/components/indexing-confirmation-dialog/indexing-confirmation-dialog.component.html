@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingDialog"
     (appEnterSubmit)="onConfirm()"
 >
     <div class="dialog__header">
@@ -147,6 +148,7 @@
         </app-button>
         <app-button
             type="primary"
+            [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.confirmIndexingStartButton"
             (click)="onConfirm()"
         >
             {{ confirmText }}

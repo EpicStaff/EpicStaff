@@ -5,13 +5,20 @@ import { TourRect, TourViewportSize } from './tour-target-geometry';
 const HOLE_PADDING = 8;
 const HOLE_RADIUS = 8;
 const CDK_OVERLAY_PANE_SELECTOR = '.cdk-overlay-pane';
+const CDK_OVERLAY_CONTAINER_SELECTOR = '.cdk-overlay-container';
+const CDK_OVERLAY_SOLID_BACKDROP_SELECTOR = '.cdk-overlay-backdrop:not(.cdk-overlay-transparent-backdrop)';
 
-/**
- * Space between a target and the edge of its hole. None for a target inside a CDK overlay pane: around a dropdown the
- * padding would lie over the dropdown's transparent backdrop, and a click there would close the dropdown.
- */
+/** Corner radius used for the spotlight hole. Exported so the in-pane shield can match it. */
+export const TOUR_HOLE_RADIUS = HOLE_RADIUS;
+
 export function tourHolePadding(target: Element): number {
-    return target.closest(CDK_OVERLAY_PANE_SELECTOR) ? 0 : HOLE_PADDING;
+    const pane = target.closest(CDK_OVERLAY_PANE_SELECTOR);
+    if (!pane) {
+        return HOLE_PADDING;
+    }
+    const container = pane.closest(CDK_OVERLAY_CONTAINER_SELECTOR);
+    const hasSolidBackdrop = !!container?.querySelector(CDK_OVERLAY_SOLID_BACKDROP_SELECTOR);
+    return hasSolidBackdrop ? HOLE_PADDING : 0;
 }
 
 /**
@@ -32,6 +39,12 @@ export function tourHolePadding(target: Element): number {
                 fill-rule="evenodd"
                 [attr.d]="path()"
             />
+            @if (holeShieldPath(); as shield) {
+                <path
+                    class="tour-spotlight__hole-shield"
+                    [attr.d]="shield"
+                />
+            }
         </svg>
     `,
     styleUrl: './tour-spotlight.component.scss',
@@ -42,23 +55,39 @@ export class TourSpotlightComponent {
     /** The target's box in viewport coordinates; null for no hole. */
     readonly targetRect = input<TourRect | null>(null);
     readonly viewport = input.required<TourViewportSize>();
+    readonly interactive = input<boolean>(true);
 
     /** The viewport, then the hole: with the even-odd rule the second shape cuts the first. */
     protected readonly path = computed<string>(() => {
         const { width, height } = this.viewport();
         const viewportPath = `M0 0H${width}V${height}H0Z`;
+        const holePath = this.holePath();
+        if (!holePath) {
+            return viewportPath;
+        }
+        return `${viewportPath}${holePath}`;
+    });
+
+    protected readonly holeShieldPath = computed<string | null>(() => {
+        if (this.interactive()) {
+            return null;
+        }
+        return this.holePath();
+    });
+
+    private readonly holePath = computed<string | null>(() => {
         const target = this.target();
         const rect = this.targetRect();
         if (!target || !rect) {
-            return viewportPath;
+            return null;
         }
         const padding = tourHolePadding(target);
-        return `${viewportPath}${roundedRectPath(
+        return roundedRectPath(
             rect.left - padding,
             rect.top - padding,
             rect.width + padding * 2,
             rect.height + padding * 2
-        )}`;
+        );
     });
 }
 

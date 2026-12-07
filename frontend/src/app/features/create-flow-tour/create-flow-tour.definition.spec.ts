@@ -7,6 +7,7 @@ import { tourAnchorSelector } from '../../core/guided-tour';
 import { TourIntent, TourStepView } from '../../core/guided-tour/renderer/tour-renderer';
 import { GuidedTourTestbed, setUpGuidedTourTestbed } from '../../core/guided-tour/testing/guided-tour-testing';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CREATE_FLOW_TOUR_KEY, createCreateFlowTour } from './create-flow-tour.definition';
 import { CREATE_FLOW_TOUR_ANCHORS } from './create-flow-tour-anchors';
 
@@ -41,6 +42,8 @@ describe('Create Flow tour definition', () => {
                 },
             ],
         });
+        // The Flow tour is gated on Quick Start being complete: pre-complete it so permission tests see the tour.
+        testbed.progressStore.signIn(1, [QUICK_START_TOUR_KEY]);
         router = TestBed.inject(Router);
     });
 
@@ -139,6 +142,19 @@ describe('Create Flow tour definition', () => {
         expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-flow')).toBe(isAvailable);
     });
 
+    it('is hidden until Quick Start has been completed', () => {
+        // Sign a user back in without any completed tours: the Flow tour must not show in the Help menu.
+        testbed.progressStore.signIn(1, []);
+
+        expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-flow')).toBe(false);
+    });
+
+    it('appears once Quick Start is complete', () => {
+        testbed.progressStore.signIn(1, [QUICK_START_TOUR_KEY]);
+
+        expect(testbed.service.replayableTours().some((tour) => tour.key === 'create-flow')).toBe(true);
+    });
+
     it('never starts by itself, only from the Help menu', async () => {
         testbed.connectAppShell();
 
@@ -154,7 +170,16 @@ describe('Create Flow tour definition', () => {
         expect(view().content.title).toBe('Create your first flow');
         expect(view().target).toBeNull();
         expect(view().floating).toBe('bottom-start');
-        expect(view().buttons).toEqual({ next: 'Get started', back: false, skip: 'Skip', close: true });
+        expect(view().buttons).toEqual({
+            next: 'Get started',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: 'Skip',
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
         expect(view().progress).toBeNull();
 
         press('skip');
@@ -301,7 +326,16 @@ describe('Create Flow tour definition', () => {
         press('next');
         expect(view().content.title).toBe("You're ready to build");
         expect(view().target).toBeNull();
-        expect(view().buttons).toEqual({ next: 'Finish', back: false, skip: false, close: true });
+        expect(view().buttons).toEqual({
+            next: 'Finish',
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: false,
+            skipTo: false,
+            skipToPrimary: false,
+            close: true,
+        });
 
         press('next');
 

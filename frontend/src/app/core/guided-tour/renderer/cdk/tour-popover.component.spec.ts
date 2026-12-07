@@ -12,7 +12,16 @@ class ResizeObserverStub {
 }
 
 const CONTENT: TourContent = { title: 'Open Settings', body: ['Click the Settings icon.'] };
-const ALL_BUTTONS: TourStepButtons = { next: 'Next', back: 'Back', skip: 'Skip', close: true };
+const ALL_BUTTONS: TourStepButtons = {
+    next: 'Next',
+    nextProxiesTarget: false,
+    nextDisabled: false,
+    back: 'Back',
+    skip: 'Skip',
+    skipTo: false,
+    skipToPrimary: false,
+    close: true,
+};
 
 interface RenderedPopover {
     readonly element: HTMLElement;
@@ -129,6 +138,23 @@ describe('TourPopoverComponent', () => {
         expect(intents).toEqual([intent]);
     });
 
+    it('renders the skip-to button when one is set, and emits it as the skip-to intent', () => {
+        const { element, intents } = renderPopover(CONTENT, { ...ALL_BUTTONS, skipTo: 'Jump to end' });
+
+        buttonLabelled(element, 'Jump to end').click();
+
+        expect(intents).toEqual(['skip-to']);
+    });
+
+    it('does not render a skip-to button when none is set', () => {
+        const { element } = renderPopover();
+
+        const labels = Array.from(element.querySelectorAll('button')).map(
+            (button) => button.getAttribute('aria-label') ?? button.textContent?.trim()
+        );
+        expect(labels).not.toContain('Jump to end');
+    });
+
     it.each<[description: string, pending: boolean, disabledLabels: string[], emitted: TourIntent[]]>([
         [
             'disables Next and Back, keeping them focusable, while the step is pending',
@@ -153,7 +179,16 @@ describe('TourPopoverComponent', () => {
     });
 
     it('shows only the buttons the step asks for', () => {
-        const { element } = renderPopover(CONTENT, { next: false, back: false, skip: 'Skip tour', close: false });
+        const { element } = renderPopover(CONTENT, {
+            next: false,
+            nextProxiesTarget: false,
+            nextDisabled: false,
+            back: false,
+            skip: 'Skip tour',
+            skipTo: false,
+            skipToPrimary: false,
+            close: false,
+        });
 
         const labels = Array.from(element.querySelectorAll('button')).map(
             (button) => button.getAttribute('aria-label') ?? button.textContent?.trim()

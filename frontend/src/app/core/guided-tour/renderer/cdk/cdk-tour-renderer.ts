@@ -12,16 +12,20 @@ import { ComponentRef, inject, Injector, NgZone, runInInjectionContext } from '@
 import { Observable, Subject } from 'rxjs';
 
 import { TourFloatingPosition, TourSide } from '../../model/tour-content';
-import { TourIntent, TourRenderer, TourStepView } from '../tour-renderer';
+import { TourIntent, TourRenderer, TourStepButtons, TourStepView } from '../tour-renderer';
 import { isTourTargetVisible } from '../tour-target-visibility';
 import { tourAnnouncement } from './tour-announcement';
 import { TourFocusCycle } from './tour-focus-cycle';
 import { TourPopoverComponent, TourPopoverMaxSize } from './tour-popover.component';
-import { tourHolePadding, TourSpotlightComponent } from './tour-spotlight.component';
+import { TOUR_HOLE_RADIUS, tourHolePadding, TourSpotlightComponent } from './tour-spotlight.component';
 import { revealTourTarget, TourRect, TourTargetGeometry, TourViewportSize } from './tour-target-geometry';
 
 /** Space between the edge of the spotlight hole and the popover. */
 const POPOVER_GAP = 12;
+/** Selector of the CDK overlay pane the shield is attached inside. */
+const CDK_OVERLAY_PANE_SELECTOR = '.cdk-overlay-pane';
+/** Pointer events the shield intercepts and drops. */
+const SHIELD_SWALLOWED_EVENTS = ['pointerdown', 'mousedown', 'click', 'auxclick', 'dblclick', 'touchstart'] as const;
 /** The least space between the popover and the edge of the viewport. */
 const VIEWPORT_MARGIN = 8;
 /**
@@ -32,6 +36,12 @@ const VIEWPORT_MARGIN = 8;
 const FLOATING_START_INSET = 60;
 /** A `bottom-start` popover's distance from the viewport's bottom edge. */
 const FLOATING_BOTTOM_INSET = 24;
+/**
+ * In-pane shield z-index. One below the 32-bit signed max so stacking context next to it wins by default, yet
+ * still beats anything the hosting pane may stack internally — the shield must float above every control inside
+ * the CDK overlay pane so clicks outside the spotlight hole are absorbed, not routed to the live UI underneath.
+ */
+const SHIELD_Z_INDEX = '2147483646';
 
 /** The two overlays of a running tour: the dimmed spotlight, and the popover above it. */
 interface TourLayers {
@@ -75,6 +85,7 @@ class CdkTourRenderer implements TourRenderer {
     private layers: TourLayers | null = null;
     private view: TourStepView | null = null;
     private placement: TourPlacement | null = null;
+    private shield: HTMLElement | null = null;
     /** Gets the focus back when the tour ends while the focus is in its popover. */
     private focusBeforeTour: HTMLElement | null = null;
     private isDisposed = false;
@@ -97,6 +108,17 @@ class CdkTourRenderer implements TourRenderer {
         layers.popover.changeDetectorRef.detectChanges();
     }
 
+    setButtons(buttons: TourStepButtons): void {
+        const layers = this.layers;
+        const view = this.view;
+        if (this.isDisposed || !layers || !view) {
+            return;
+        }
+        this.view = { ...view, buttons };
+        layers.popover.setInput('buttons', buttons);
+        layers.popover.changeDetectorRef.detectChanges();
+    }
+
     dispose(): void {
         if (this.isDisposed) {
             return;
@@ -105,11 +127,12 @@ class CdkTourRenderer implements TourRenderer {
         const returnFocusTo = this.focusCycle.isFocusInPopover() ? this.focusBeforeTour : null;
         this.focusCycle.dispose();
         this.geometry.dispose();
+        this.removeShield();
         this.layers?.popoverOverlay.dispose();
         this.layers?.spotlightOverlay.dispose();
         this.layers = null;
         this.view = null;
-        if (returnFocusTo?.isConnected) {
+        if (returnFocusTo?.isConnected && !isUnderAriaHidden(returnFocusTo)) {
             returnFocusTo.focus({ preventScroll: true });
         }
         this.intentSubject.complete();
@@ -220,8 +243,94 @@ class CdkTourRenderer implements TourRenderer {
         layers.spotlight.setInput('target', anchor);
         layers.spotlight.setInput('targetRect', rect);
         layers.spotlight.setInput('viewport', this.geometry.viewport());
+        layers.spotlight.setInput('interactive', view.targetInteractive);
         // Drawn in the same frame the popover moves in, not on the next application tick (this runs on scroll).
         layers.spotlight.changeDetectorRef.detectChanges();
+        this.updateShield(anchor, rect, view.targetInteractive);
+    }
+
+    private updateShield(anchor: Element | null, rect: TourRect | null, interactive: boolean): void {
+        const pane = anchor?.closest<HTMLElement>(CDK_OVERLAY_PANE_SELECTOR) ?? null;
+        if (!pane || !rect || !anchor) {
+            this.removeShield();
+            return;
+        }
+        const { host, path } = this.ensureShield(pane);
+        const paneRect = pane.getBoundingClientRect();
+        const padding = tourHolePadding(anchor);
+        const paneWidth = pane.clientWidth;
+        const paneHeight = pane.clientHeight;
+        host.style.width = `${paneWidth}px`;
+        host.style.height = `${paneHeight}px`;
+        path.setAttribute(
+            'd',
+            interactive
+                ? shieldPath(
+                      paneWidth,
+                      paneHeight,
+                      rect.left - padding - paneRect.left,
+                      rect.top - padding - paneRect.top,
+                      rect.width + padding * 2,
+                      rect.height + padding * 2
+                  )
+                : solidShieldPath(paneWidth, paneHeight)
+        );
+    }
+
+    private ensureShield(pane: HTMLElement): { host: HTMLElement; path: SVGPathElement } {
+        const existing = this.shield;
+        if (existing && existing.parentElement === pane) {
+            const path = existing.querySelector<SVGPathElement>('path');
+            if (path) {
+                return { host: existing, path };
+            }
+        }
+        existing?.remove();
+        const host = this.document.createElement('div');
+        host.setAttribute('data-tour-shield', '');
+        host.setAttribute('aria-hidden', 'true');
+        host.style.position = 'absolute';
+        host.style.inset = '0';
+        // The host itself does not take clicks; the SVG path below does. That way a point outside the SVG (should never
+        // happen while we size the SVG to the pane) does not swallow events by accident.
+        host.style.pointerEvents = 'none';
+        host.style.zIndex = SHIELD_Z_INDEX;
+        const svgNamespace = 'http://www.w3.org/2000/svg';
+        const svg = this.document.createElementNS(svgNamespace, 'svg');
+        svg.setAttribute('width', '100%');
+        svg.setAttribute('height', '100%');
+        svg.style.display = 'block';
+        svg.style.pointerEvents = 'none';
+        const path = this.document.createElementNS(svgNamespace, 'path');
+        path.setAttribute('fill-rule', 'evenodd');
+        // Transparent fill is still hit-tested for `pointer-events: fill`, so clicks land on the shield outside the hole.
+        path.setAttribute('fill', 'transparent');
+        path.style.pointerEvents = 'fill';
+        svg.appendChild(path);
+        host.appendChild(svg);
+        this.ngZone.runOutsideAngular(() => {
+            for (const eventName of SHIELD_SWALLOWED_EVENTS) {
+                path.addEventListener(eventName, swallowEvent, { capture: true });
+            }
+        });
+        pane.appendChild(host);
+        this.shield = host;
+        return { host, path };
+    }
+
+    private removeShield(): void {
+        const shield = this.shield;
+        if (!shield) {
+            return;
+        }
+        const path = shield.querySelector('path');
+        if (path) {
+            for (const eventName of SHIELD_SWALLOWED_EVENTS) {
+                path.removeEventListener(eventName, swallowEvent, { capture: true });
+            }
+        }
+        shield.remove();
+        this.shield = null;
     }
 
     /**
@@ -313,7 +422,53 @@ function positionsFor(side: TourSide): ConnectedPosition[] {
     return order[side];
 }
 
+function swallowEvent(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    // Keeps a dialog's own backdrop-click dismissal and other capture-phase listeners from firing on the swallowed event.
+    event.stopImmediatePropagation();
+}
+
+function shieldPath(
+    paneWidth: number,
+    paneHeight: number,
+    holeLeft: number,
+    holeTop: number,
+    holeWidth: number,
+    holeHeight: number
+): string {
+    const radius = Math.min(TOUR_HOLE_RADIUS, holeWidth / 2, holeHeight / 2);
+    const paneRect = `M0 0H${paneWidth}V${paneHeight}H0Z`;
+    const right = holeLeft + holeWidth;
+    const bottom = holeTop + holeHeight;
+    const arc = `A${radius} ${radius} 0 0 1`;
+    const hole = [
+        `M${holeLeft + radius} ${holeTop}`,
+        `H${right - radius}`,
+        `${arc} ${right} ${holeTop + radius}`,
+        `V${bottom - radius}`,
+        `${arc} ${right - radius} ${bottom}`,
+        `H${holeLeft + radius}`,
+        `${arc} ${holeLeft} ${bottom - radius}`,
+        `V${holeTop + radius}`,
+        `${arc} ${holeLeft + radius} ${holeTop}`,
+        'Z',
+    ].join('');
+    return `${paneRect}${hole}`;
+}
+
+function solidShieldPath(paneWidth: number, paneHeight: number): string {
+    return `M0 0H${paneWidth}V${paneHeight}H0Z`;
+}
+
 function focusedElement(document: Document): HTMLElement | null {
     const focused = document.activeElement;
     return focused instanceof HTMLElement && focused !== document.body ? focused : null;
+}
+
+function isUnderAriaHidden(element: HTMLElement): boolean {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+        if (node.getAttribute('aria-hidden') === 'true') return true;
+    }
+    return false;
 }

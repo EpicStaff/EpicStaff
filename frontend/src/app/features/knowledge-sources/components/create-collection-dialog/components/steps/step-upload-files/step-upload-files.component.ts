@@ -43,6 +43,7 @@ import {
 } from 'rxjs';
 
 import { ToastService } from '../../../../../../../services/notifications';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { COLLECTION_DESCRIPTION_MAX_LENGTH, FILE_TYPES } from '../../../../../constants/constants';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
 import { DisplayedListDocument } from '../../../../../models/document.model';
@@ -260,4 +261,5 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
     protected readonly FILE_TYPES = FILE_TYPES;
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }
