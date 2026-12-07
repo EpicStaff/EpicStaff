@@ -6,7 +6,9 @@ from ai_models.services.config_parameters import (
 )
 from ai_models.services.connection_arguments import (
     embedding_config_connection,
+    embedding_config_main_secret_argument,
     llm_config_connection,
+    llm_config_main_secret_argument,
 )
 from django.db import transaction
 from loguru import logger
@@ -150,6 +152,10 @@ class IndexingService:
             "embedder_parameters": embedding_config_parameters(naive_rag.embedder),
             "llm_connection": None,
             "llm_parameters": None,
+            "embedder_main_secret_argument": embedding_config_main_secret_argument(
+                naive_rag.embedder
+            ),
+            "llm_main_secret_argument": "api_key",
         }
 
     @staticmethod
@@ -241,6 +247,10 @@ class IndexingService:
             "embedder_parameters": embedding_config_parameters(graph_rag.embedder),
             "llm_connection": llm_config_connection(graph_rag.llm),
             "llm_parameters": llm_config_parameters(graph_rag.llm),
+            "embedder_main_secret_argument": embedding_config_main_secret_argument(
+                graph_rag.embedder
+            ),
+            "llm_main_secret_argument": llm_config_main_secret_argument(graph_rag.llm),
         }
 
     @staticmethod

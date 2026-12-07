@@ -82,6 +82,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             extra_headers=secrets.embedding_extra_headers,
             connection=secrets.embedding_connection,
             call_arguments=embedding_arguments,
+            main_secret_argument=command.embedding_main_secret_argument,
         )
         apply_request_access(
             completion_model,
@@ -89,6 +90,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             extra_headers=secrets.llm_extra_headers,
             connection=secrets.llm_connection,
             call_arguments=completion_arguments,
+            main_secret_argument=command.llm_main_secret_argument,
         )
         config.cache = graph_rag_cache_config(
             rag.id,

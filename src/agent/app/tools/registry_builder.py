@@ -267,6 +267,7 @@ class ToolRegistryBuilder:
             embedder_extra_headers=entry.embedder.config.extra_headers,
             embedder_connection=entry.embedder.config.connection,
             embedder_parameters=entry.embedder.config.parameters,
+            embedder_main_secret_argument=entry.embedder.config.main_secret_argument,
         )
         spec = ToolSpec(
             name=candidate,
@@ -306,6 +307,10 @@ class ToolRegistryBuilder:
                 llm_connection=entry.llm.config.connection if entry.llm else None,
                 embedder_parameters=entry.embedder.config.parameters,
                 llm_parameters=entry.llm.config.parameters if entry.llm else None,
+                embedder_main_secret_argument=entry.embedder.config.main_secret_argument,
+                llm_main_secret_argument=(
+                    entry.llm.config.main_secret_argument if entry.llm else "api_key"
+                ),
             )
 
         methods = sorted(targets.keys())

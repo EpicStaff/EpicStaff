@@ -172,6 +172,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             update={
                 "extra_headers": command.embedding_extra_headers,
                 "connection": command.embedding_connection,
+                "main_secret_argument": command.embedding_main_secret_argument,
                 "parameters": command.embedding_parameters,
             }
         )

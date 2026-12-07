@@ -28,21 +28,15 @@ interface LoginProtocolContract {
 describe('login protocol constants equal plugin-sdk/contracts/login-protocol.json', () => {
     const contract = JSON.parse(readFileSync(CONTRACT_PATH, 'utf8')) as LoginProtocolContract;
 
-    it('the pages and the authorize path', () => {
+    it('the pages, the authorize parameters and the continue pattern', () => {
         expect(PLUGIN_LOGIN_PATHS).toEqual({
             authorize: contract.paths.authorize,
             loginContinue: contract.paths.login_continue,
             chooseOrg: contract.paths.choose_org,
         });
-    });
-
-    it('the authorize parameters the pages use', () => {
         for (const parameter of Object.values(PLUGIN_AUTHORIZE_PARAMETERS)) {
             expect(contract.authorize_params).toContain(parameter);
         }
-    });
-
-    it('the continue pattern', () => {
         // Compared as compiled patterns, because `RegExp#source` escapes every "/".
         expect(PLUGIN_LOGIN_CONTINUE_PATTERN.source).toBe(new RegExp(contract.patterns.continue).source);
     });

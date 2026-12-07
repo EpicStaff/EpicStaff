@@ -84,6 +84,11 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
 };
 /** Sample values for connection fields; neutral, as each provider's endpoint differs (a local Ollama is plain http). */
 const CONNECTION_PLACEHOLDERS: Record<string, string> = { base_url: 'e.g. https://your-endpoint.example.com' };
+/** The main secret field's text until the catalog names the chosen provider's own. */
+const DEFAULT_MAIN_SECRET = {
+    label: 'Provider key',
+    helpText: 'The stored secret that holds the provider key: the API key from your AI provider',
+};
 const SCHEMA_LOAD_ERROR = "Failed to load the model's settings.";
 const MODEL_SEARCH_DEBOUNCE_MS = 300;
 /** The model list's groups once the user has starred one of the provider's models; starred ones are listed twice. */
@@ -140,7 +145,7 @@ export class ModelConfigDialogComponent implements OnInit {
         provider: new FormControl<string | null>(null, Validators.required),
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
-        api_key_secret_id: new FormControl<number | null>(null, this.isLlm ? [] : [Validators.required]),
+        api_key_secret_id: new FormControl<number | null>(null),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(
@@ -228,8 +233,15 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly hasFavoriteModels = computed(() =>
         this.modelItems().some((item) => item.group === FAVORITES_GROUP)
     );
-    protected readonly allowsCustomModel = computed(
-        () => this.providers().find((provider) => provider.name === this.providerName())?.custom_models ?? false
+    private readonly selectedProvider = computed(() =>
+        this.providers().find((provider) => provider.name === this.providerName())
+    );
+    protected readonly allowsCustomModel = computed(() => this.selectedProvider()?.custom_models ?? false);
+    protected readonly mainSecretLabel = computed(
+        () => this.selectedProvider()?.main_secret_label ?? DEFAULT_MAIN_SECRET.label
+    );
+    protected readonly mainSecretHelpText = computed(
+        () => this.selectedProvider()?.main_secret_help_text ?? DEFAULT_MAIN_SECRET.helpText
     );
     protected readonly hasConnectionFields = computed(
         () => Object.keys(this.schemas()?.connection.properties ?? {}).length > 0

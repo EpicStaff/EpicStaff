@@ -1,30 +1,11 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { GetMeResponse } from '@shared/models';
 
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
-import { describeTourProgressStoreContract, TourProgressStoreHarness } from '../testing/tour-progress-store-contract';
 import { ProfileTourProgressStore } from './profile-tour-progress-store.service';
-
-const PROFILE_URL = '/api/profile/';
-const TOUR_SAVE_URL = /^\/api\/profile\/tours\/([^/]+)\/complete\/$/;
-/** Stands in for the auth token: the backend answers each request for the user who sent it, even after sign-out. */
-const SESSION_USER_HEADER = 'X-Session-User';
-
-/** What the backend answers once the user completed as many distinct tours as it keeps. */
-const TOUR_LIMIT_EXCEEDED = {
-    type: 'client_error',
-    errors: [
-        {
-            code: 'tour_limit_exceeded',
-            detail: 'Maximum number of completed tours reached (50).',
-            attr: null,
-            context: null,
-        },
-    ],
-};
 
 function profileOf(userId: number, completedTours: readonly string[]): GetMeResponse {
     return {
@@ -36,76 +17,80 @@ function profileOf(userId: number, completedTours: readonly string[]): GetMeResp
     } as unknown as GetMeResponse;
 }
 
-/** The backend of the current test; checked for unanswered requests after each one. */
-let httpMock: HttpTestingController | null = null;
+describe('ProfileTourProgressStore', () => {
+    let backend: HttpTestingController;
+    let profileService: ProfileService;
+    let store: ProfileTourProgressStore;
 
-/** The real store over ProfileService, with the backend played through HttpTestingController. */
-function createProfileStoreHarness(): TourProgressStoreHarness {
-    let sessionUserId: number | null = null;
-    /** The tours each user completed, as the backend keeps them: sorted. */
-    const storedTours = new Map<number, string[]>();
-
-    TestBed.configureTestingModule({
-        providers: [
-            provideHttpClient(
-                withInterceptors([
-                    (request, next) =>
-                        next(
-                            sessionUserId === null
-                                ? request
-                                : request.clone({ setHeaders: { [SESSION_USER_HEADER]: String(sessionUserId) } })
-                        ),
-                ])
-            ),
-            provideHttpClientTesting(),
-            { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-        ],
+    beforeEach(() => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+            ],
+        });
+        backend = TestBed.inject(HttpTestingController);
+        profileService = TestBed.inject(ProfileService);
+        store = TestBed.inject(ProfileTourProgressStore);
     });
-    const backend = TestBed.inject(HttpTestingController);
-    httpMock = backend;
-    const profileService = TestBed.inject(ProfileService);
 
-    const takePendingSaves = (): TestRequest[] =>
-        backend.match((request) => request.method === 'POST' && TOUR_SAVE_URL.test(request.url));
+    afterEach(() => backend.verify());
 
-    return {
-        store: TestBed.inject(ProfileTourProgressStore),
-        signIn: (userId, completedTourKeys) => {
-            sessionUserId = userId;
-            const tours = [...completedTourKeys].sort();
-            storedTours.set(userId, tours);
-            profileService.getCurrentUser().subscribe();
-            backend.expectOne({ method: 'GET', url: PROFILE_URL }).flush(profileOf(userId, tours));
-        },
-        signOut: () => {
-            sessionUserId = null;
-            profileService.clearCurrentUser();
-        },
-        landSaves: () => {
-            for (const save of takePendingSaves()) {
-                const sender = save.request.headers.get(SESSION_USER_HEADER);
-                if (sender === null) {
-                    save.flush(null, { status: 401, statusText: 'Unauthorized' });
-                    continue;
-                }
-                const userId = Number(sender);
-                const tourKey = decodeURIComponent(save.request.url.replace(TOUR_SAVE_URL, '$1'));
-                const tours = [...new Set([...(storedTours.get(userId) ?? []), tourKey])].sort();
-                storedTours.set(userId, tours);
-                save.flush(profileOf(userId, tours));
-            }
-        },
-        refuseSaves: () => {
-            takePendingSaves().forEach((save) =>
-                save.flush(TOUR_LIMIT_EXCEEDED, { status: 400, statusText: 'Bad Request' })
-            );
-        },
-    };
-}
+    function signIn(userId: number, completedTours: readonly string[]): void {
+        profileService.getCurrentUser().subscribe();
+        backend.expectOne({ method: 'GET', url: '/api/profile/' }).flush(profileOf(userId, completedTours));
+    }
 
-afterEach(() => {
-    httpMock?.verify();
-    httpMock = null;
+    it('saves a completion to the profile and reports the tours the backend returns', () => {
+        signIn(7, ['quick-start']);
+        const saved = vi.fn();
+
+        store.markCompleted('release-notes').subscribe(saved);
+        const save = backend.expectOne({ method: 'POST', url: '/api/profile/tours/release-notes/complete/' });
+        expect(save.request.body).toBeNull();
+        expect([...store.completedTourKeys()]).toEqual(['quick-start']);
+        save.flush(profileOf(7, ['quick-start', 'release-notes']));
+
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(store.userId()).toBe(7);
+        expect([...store.completedTourKeys()].sort()).toEqual(['quick-start', 'release-notes']);
+    });
+
+    it('keeps the tours of another user who signed in while a save was on its way', () => {
+        signIn(7, []);
+        store.markCompleted('release-notes').subscribe();
+        const save = backend.expectOne({ method: 'POST', url: '/api/profile/tours/release-notes/complete/' });
+
+        profileService.clearCurrentUser();
+        signIn(8, ['quick-start']);
+        save.flush(profileOf(7, ['release-notes']));
+
+        expect(store.userId()).toBe(8);
+        expect([...store.completedTourKeys()]).toEqual(['quick-start']);
+    });
+
+    it('fails, and leaves the tour not completed, when the backend refuses the save (tour limit reached)', () => {
+        signIn(7, []);
+        const failed = vi.fn();
+
+        store.markCompleted('release-notes').subscribe({ error: failed });
+        backend.expectOne({ method: 'POST', url: '/api/profile/tours/release-notes/complete/' }).flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'tour_limit_exceeded',
+                        detail: 'Maximum number of completed tours reached (50).',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+
+        expect(failed).toHaveBeenCalledTimes(1);
+        expect([...store.completedTourKeys()]).toEqual([]);
+    });
 });
-
-describeTourProgressStoreContract('ProfileTourProgressStore', createProfileStoreHarness);

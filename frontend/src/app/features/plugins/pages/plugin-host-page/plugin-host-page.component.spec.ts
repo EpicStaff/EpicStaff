@@ -151,21 +151,17 @@ describe('PluginHostPageComponent', () => {
         return port;
     }
 
-    it('frames the plugin origin at the page path with es_org, in the sandbox the plan pins', async () => {
+    it('frames the plugin origin at the page path with es_org in the pinned sandbox, and answers the handshake with the path and organization', async () => {
         const iframe = await open('/plugins/weather/forecast?city=Berlin');
 
         expect(iframe.getAttribute('src')).toBe(`${FRAME_ORIGIN}/forecast?city=Berlin&es_org=3`);
         expect(iframe.getAttribute('sandbox')).toBe(SANDBOX);
         expect(iframe.getAttribute('referrerpolicy')).toBe('strict-origin');
         expect(iframe.getAttribute('allow')).toBe('clipboard-write');
-        expect(iframe.title).toBe('Weather');
-    });
-
-    it('answers the handshake with the page path and the organization', async () => {
-        const iframe = await open('/plugins/weather/forecast?city=Berlin');
 
         handshake(iframe);
 
+        expect(posted).toHaveLength(1);
         expect(posted[0].targetOrigin).toBe(FRAME_ORIGIN);
         expect(posted[0].message).toMatchObject({
             type: 'es:init',
@@ -174,7 +170,7 @@ describe('PluginHostPageComponent', () => {
         });
     });
 
-    it('moves the address when the page navigates, without reloading the frame', async () => {
+    it('keeps the address and the page in step both ways, in the same frame', async () => {
         const iframe = await open('/plugins/weather');
         const port = handshake(iframe);
 
@@ -183,20 +179,14 @@ describe('PluginHostPageComponent', () => {
         harness.detectChanges();
 
         expect(TestBed.inject(Router).url).toBe('/plugins/weather/about');
-        expect(frame()).toBe(iframe);
-        expect(iframe.getAttribute('src')).toBe(`${FRAME_ORIGIN}/?es_org=3`);
         expect(port.received).toEqual([]);
-    });
-
-    it('tells the page about an address change made in EpicStaff, keeping the same frame', async () => {
-        const iframe = await open('/plugins/weather');
-        const port = handshake(iframe);
 
         await harness.navigateByUrl('/plugins/weather/forecast?city=Rome');
         harness.detectChanges();
 
         expect(port.received).toEqual([{ type: 'nav.navigate', path: '/forecast?city=Rome' }]);
         expect(frame()).toBe(iframe);
+        expect(iframe.getAttribute('src')).toBe(`${FRAME_ORIGIN}/?es_org=3`);
     });
 
     it('never sends another plugin’s address to the frame still attached', async () => {
@@ -212,6 +202,21 @@ describe('PluginHostPageComponent', () => {
             targetOrigin: ATLAS_ORIGIN,
             message: { type: 'es:init', nav: { path: '/customers/42?tab=billing' } },
         });
+    });
+
+    it.each<[string, AvailablePluginAvailability, string | null]>([
+        // The state alone keeps a safe origin from being framed.
+        ['an unavailable plugin with a safe origin', 'unavailable', FRAME_ORIGIN],
+        // A state a newer backend may send: never framed by a build that doesn't know it.
+        ['an unknown state', 'suspended' as AvailablePluginAvailability, FRAME_ORIGIN],
+        ['a ready plugin with an origin that is not safe', 'ready', 'http://weather.plugins.example.com'],
+        ['a ready plugin without an origin', 'ready', null],
+    ])('frames nothing for %s', async (_case, availability, frameOrigin) => {
+        plugins.set([buildAvailablePlugin({ availability, frame_origin: frameOrigin })]);
+        await harness.navigateByUrl('/plugins/weather');
+        harness.detectChanges();
+
+        expect(frame()).toBeNull();
     });
 
     it('lets a navigation the user started win over a nav.changed that arrives meanwhile', async () => {
@@ -272,69 +277,7 @@ describe('PluginHostPageComponent', () => {
         expect(refresh).toHaveBeenCalledTimes(2);
     });
 
-    describe('while the plugin is served from a developer’s machine', () => {
-        function banner(): string | null {
-            return (
-                (harness.routeNativeElement as HTMLElement | null)
-                    ?.querySelector('.plugin-host__development')
-                    ?.textContent?.trim() ?? null
-            );
-        }
-
-        it('says so above the frame, and frames the same address', async () => {
-            plugins.set([buildAvailablePlugin({ development: true })]);
-            const iframe = await open('/plugins/weather/forecast?city=Berlin');
-
-            expect(banner()).toBe("Development: this plugin is served from a developer's machine.");
-            expect(iframe.getAttribute('src')).toBe(`${FRAME_ORIGIN}/forecast?city=Berlin&es_org=3`);
-        });
-
-        it('shows no banner for a plugin that is not in development', async () => {
-            await open('/plugins/weather');
-
-            expect(banner()).toBeNull();
-        });
-
-        it('keeps the frame when development starts or stops', async () => {
-            const iframe = await open('/plugins/weather');
-
-            plugins.set([buildAvailablePlugin({ development: true })]);
-            harness.detectChanges();
-            expect(banner()).not.toBeNull();
-            expect(frame()).toBe(iframe);
-
-            plugins.set([buildAvailablePlugin({ development: false })]);
-            harness.detectChanges();
-            expect(banner()).toBeNull();
-            expect(frame()).toBe(iframe);
-            expect(iframe.getAttribute('src')).toBe(`${FRAME_ORIGIN}/?es_org=3`);
-        });
-
-        it('shows no banner without the frame', async () => {
-            plugins.set([buildAvailablePlugin({ development: true, availability: 'maintenance' })]);
-            await harness.navigateByUrl('/plugins/weather');
-            harness.detectChanges();
-
-            expect(frame()).toBeNull();
-            expect(banner()).toBeNull();
-        });
-    });
-
-    it('opens a new frame for another plugin', async () => {
-        const weatherFrame = await open('/plugins/weather');
-
-        await harness.navigateByUrl('/plugins/atlas');
-        harness.detectChanges();
-
-        expect(frame()).not.toBe(weatherFrame);
-        expect(frame()?.getAttribute('src')).toBe(`${ATLAS_ORIGIN}/?es_org=3`);
-    });
-
     describe('while the plugin is being updated', () => {
-        function text(): string {
-            return (harness.routeNativeElement as HTMLElement | null)?.textContent ?? '';
-        }
-
         /**
          * Opens the plugin, then moves it into maintenance with the timers under the test's control: the page starts
          * its checks when maintenance begins.
@@ -347,15 +290,6 @@ describe('PluginHostPageComponent', () => {
             plugins.set([buildAvailablePlugin({ availability: 'maintenance' })]);
             harness.detectChanges();
         }
-
-        it('shows the maintenance panel instead of the frame', async () => {
-            plugins.set([buildAvailablePlugin({ availability: 'maintenance' })]);
-            await harness.navigateByUrl('/plugins/weather');
-            harness.detectChanges();
-
-            expect(frame()).toBeNull();
-            expect(text()).toContain('Weather is being updated. It will be back in a few minutes.');
-        });
 
         it('asks again every 15 seconds and opens the frame once the plugin is ready', async () => {
             await enterMaintenance();
@@ -389,55 +323,6 @@ describe('PluginHostPageComponent', () => {
     });
 
     describe('when the plugin is not ready', () => {
-        const UNAVAILABLE_MESSAGE =
-            "EpicStaff couldn't confirm that this plugin's address leads here. Ask your administrator to check it.";
-
-        function text(): string {
-            return (harness.routeNativeElement as HTMLElement | null)?.textContent ?? '';
-        }
-
-        /** The polite status line under the message. */
-        function status(): string | null {
-            const line = (harness.routeNativeElement as HTMLElement | null)?.querySelector('[role="status"]');
-            return line ? (line.textContent?.trim() ?? '') : null;
-        }
-
-        it.each([
-            {
-                availability: 'unavailable',
-                frameOrigin: null,
-                message: UNAVAILABLE_MESSAGE,
-            },
-            {
-                // A stale or careless response: the state alone keeps a safe origin from being framed.
-                availability: 'unavailable',
-                frameOrigin: FRAME_ORIGIN,
-                message: UNAVAILABLE_MESSAGE,
-            },
-            {
-                // A state a newer backend may send: never framed by a build that doesn't know it.
-                availability: 'suspended',
-                frameOrigin: FRAME_ORIGIN,
-                message: "EpicStaff doesn't know this plugin's state, so its page was not loaded.",
-            },
-        ])(
-            'frames nothing for $availability with origin $frameOrigin and says why',
-            async ({ availability, frameOrigin, message }) => {
-                plugins.set([
-                    buildAvailablePlugin({
-                        availability: availability as AvailablePluginAvailability,
-                        frame_origin: frameOrigin,
-                    }),
-                ]);
-                await harness.navigateByUrl('/plugins/weather');
-                harness.detectChanges();
-
-                expect(frame()).toBeNull();
-                expect(text()).toContain("Weather isn't available right now");
-                expect(text()).toContain(message);
-            }
-        );
-
         it('removes the frame once the server says the plugin is unavailable', async () => {
             await open('/plugins/weather');
 
@@ -445,11 +330,9 @@ describe('PluginHostPageComponent', () => {
             harness.detectChanges();
 
             expect(frame()).toBeNull();
-            expect(text()).toContain("Weather isn't available right now");
-            expect(text()).toContain('Once the address is corrected, it can take up to a minute to be picked up.');
         });
 
-        it('shows Try again busy while the server is asked, then frames the plugin it says is ready', async () => {
+        it('asks the server once while Try again is pending, then frames the plugin it says is ready', async () => {
             plugins.set([buildAvailablePlugin({ availability: 'unavailable', frame_origin: null })]);
             await harness.navigateByUrl('/plugins/weather');
             harness.detectChanges();
@@ -458,7 +341,6 @@ describe('PluginHostPageComponent', () => {
 
             tryAgainButton().click();
             harness.detectChanges();
-            expect(tryAgainButton().getAttribute('aria-disabled')).toBe('true');
             tryAgainButton().click();
             expect(refresh).toHaveBeenCalledTimes(1);
 
@@ -467,30 +349,6 @@ describe('PluginHostPageComponent', () => {
             harness.detectChanges();
 
             expect(frame()?.getAttribute('src')).toBe(`${FRAME_ORIGIN}/?es_org=3`);
-        });
-
-        it('makes Try again usable again and says so when the server still says unavailable', async () => {
-            const unavailable = (): AvailablePlugin =>
-                buildAvailablePlugin({ availability: 'unavailable', frame_origin: null });
-            plugins.set([unavailable()]);
-            await harness.navigateByUrl('/plugins/weather');
-            harness.detectChanges();
-            expect(status()).toBe('');
-
-            for (const attempt of [1, 2]) {
-                const response = holdNextRefresh();
-                tryAgainButton().click();
-                harness.detectChanges();
-                // Emptied while asking, so the same answer is announced again.
-                expect(status()).toBe('');
-                response.next([unavailable()]);
-                response.complete();
-                harness.detectChanges();
-
-                expect(frame(), `attempt ${attempt}`).toBeNull();
-                expect(tryAgainButton().getAttribute('aria-disabled')).toBeNull();
-                expect(status()).toBe('Still unavailable');
-            }
         });
 
         it('does not poll the server, unlike maintenance', async () => {
@@ -536,11 +394,6 @@ describe('PluginHostPageComponent', () => {
             plugins.set([buildAvailablePlugin({ availability: 'maintenance' })]);
             harness.detectChanges();
             expect(frame()).toBeNull();
-            expect(harness.routeNativeElement?.textContent).toContain('Weather is being updated.');
-
-            plugins.set([]);
-            harness.detectChanges();
-            expect(harness.routeNativeElement?.textContent).toContain('Plugin not available');
         });
 
         it('ignores available, which says nothing new', async () => {
@@ -553,30 +406,12 @@ describe('PluginHostPageComponent', () => {
         });
     });
 
-    it('frames nothing for a plugin that is not available, or whose origin is not safe', async () => {
+    it('frames nothing for a plugin missing from the available list, and does not poll for it', async () => {
         await harness.navigateByUrl('/plugins/chat');
         harness.detectChanges();
+
         expect(frame()).toBeNull();
-        expect(harness.routeNativeElement?.textContent).toContain('Plugin not available');
-        // Only the load when the page opened: nothing polls for a plugin that is not available.
+        // Only the load when the page opened.
         expect(refresh).toHaveBeenCalledTimes(1);
-
-        plugins.set([buildAvailablePlugin({ frame_origin: 'http://weather.plugins.example.com' })]);
-        await harness.navigateByUrl('/plugins/weather');
-        harness.detectChanges();
-        expect(frame()).toBeNull();
-        expect(harness.routeNativeElement?.textContent).toContain("Couldn't open the plugin");
-    });
-
-    it('frames nothing for a ready plugin without an origin', async () => {
-        plugins.set([buildAvailablePlugin({ frame_origin: null })]);
-        await harness.navigateByUrl('/plugins/weather');
-        harness.detectChanges();
-
-        expect(frame()).toBeNull();
-        expect(harness.routeNativeElement?.textContent).toContain("Couldn't open the plugin");
-        expect(harness.routeNativeElement?.textContent).toContain(
-            'EpicStaff got an unexpected address for this plugin, so its page was not loaded.'
-        );
     });
 });

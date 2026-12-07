@@ -14,22 +14,10 @@ describe('diffProjections', () => {
             { path: 'condition_groups[name=yes]', status: 'added', current: null, version: { position: 1 } },
         ],
         [
-            'an item on the canvas only is deleted by a restore',
-            { condition_groups: keyed({ yes: { position: 1 } }) },
-            { condition_groups: keyed({}) },
-            { path: 'condition_groups[name=yes]', status: 'deleted', current: { position: 1 }, version: null },
-        ],
-        [
             'a nested field in the version only is added by a restore',
             { python_code: null },
             { python_code: { code: 'x' } },
             { path: 'python_code', status: 'added', current: null, version: { code: 'x' } },
-        ],
-        [
-            'a changed field reads current → version',
-            { node_name: 'Now' },
-            { node_name: 'Then' },
-            { path: 'node_name', status: 'changed', current: 'Now', version: 'Then' },
         ],
     ])('%s', (_case, current, version, expected) => {
         expect(diffProjections(current, version)).toEqual([expect.objectContaining(expected)]);

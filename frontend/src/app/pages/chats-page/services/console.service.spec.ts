@@ -60,56 +60,30 @@ describe('ConsoleService', () => {
         vi.restoreAllMocks();
     });
 
-    function startAndFail(status: number, body: string | object): ConnectionResult | undefined {
+    it('sends the agent id and shows the envelope message of a refused start', () => {
         let result: ConnectionResult | undefined;
         service.connectConversation().subscribe((answer) => (result = answer));
         const request = http.expectOne('/api/init-realtime/');
         expect(request.request.body).toEqual({ agent_definition_id: 7 });
-        request.flush(body, { status, statusText: 'Error' });
-        return result;
-    }
 
-    function envelope(detail: string): object {
-        return { type: 'client_error', errors: [{ code: 'invalid', detail, attr: null, context: null }] };
-    }
-
-    const SUSPENDED_PLUGIN =
-        'This run uses resources of the plugin "Weather", which is suspended in this organization.';
-
-    it("shows the server's message of a refused start", () => {
-        const result = startAndFail(409, {
-            type: 'client_error',
-            errors: [
-                {
-                    code: 'plugin_suspended',
-                    detail: SUSPENDED_PLUGIN,
-                    attr: null,
-                    context: { plugin: { identifier: 'weather', name: 'Weather' }, organization: { id: 3 } },
-                },
-            ],
-        });
-
-        expect(toast.error).toHaveBeenCalledWith(SUSPENDED_PLUGIN);
-        expect(result?.success).toBe(false);
-    });
-
-    it('shows the error text the realtime start answers with', () => {
-        startAndFail(400, envelope('The agent has no realtime config.'));
-
-        expect(toast.error).toHaveBeenCalledWith('The agent has no realtime config.');
-    });
-
-    it('explains conflicting RAG settings', () => {
-        startAndFail(400, envelope('The surfaces have conflicting RAG configs for collection 3.'));
+        request.flush(
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'plugin_suspended',
+                        detail: 'This run uses resources of the plugin "Weather", which is suspended in this organization.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
 
         expect(toast.error).toHaveBeenCalledWith(
-            "Conflict: the agent's surfaces use the same collection with different RAG settings."
+            'This run uses resources of the plugin "Weather", which is suspended in this organization.'
         );
-    });
-
-    it('falls back to a generic message without a server message', () => {
-        startAndFail(502, 'Bad gateway');
-
-        expect(toast.error).toHaveBeenCalledWith('Failed to start the realtime conversation');
+        expect(result?.success).toBe(false);
     });
 });

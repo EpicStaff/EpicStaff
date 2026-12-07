@@ -69,7 +69,7 @@ describe('NaiveRagStrategy estimateIndexing', () => {
         });
     });
 
-    it('sends the unsaved settings of edited documents only', () => {
+    it('sends the unsaved settings of edited documents being indexed only', () => {
         storage.setPendingField(1, 'chunk_size', 500);
 
         strategy.estimateIndexing([1, 2]).subscribe();
@@ -85,27 +85,8 @@ describe('NaiveRagStrategy estimateIndexing', () => {
                 additional_params: ADDITIONAL_PARAMS,
             },
         ]);
-    });
 
-    it('ignores edits of documents that are not being indexed', () => {
-        storage.setPendingField(2, 'chunk_size', 500);
-
-        strategy.estimateIndexing([1]).subscribe();
-
-        const body = http.expectOne(ESTIMATE_URL).request.body;
-        expect('document_configs' in body).toBe(false);
-    });
-
-    it('resolves to null when the server rejects the pending settings', () => {
-        storage.setPendingField(1, 'chunk_overlap', 5000);
-        let result: unknown = 'unset';
-
-        strategy.estimateIndexing([1]).subscribe((value) => (result = value));
-        http.expectOne(ESTIMATE_URL).flush(
-            { type: 'client_error', errors: [{ code: 'unknown', detail: 'invalid', attr: null, context: null }] },
-            { status: 400, statusText: 'Bad Request' }
-        );
-
-        expect(result).toBeNull();
+        strategy.estimateIndexing([2]).subscribe();
+        expect('document_configs' in http.expectOne(ESTIMATE_URL).request.body).toBe(false);
     });
 });

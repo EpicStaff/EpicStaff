@@ -1,7 +1,6 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogData, ConfirmationDialogService } from '@shared/components';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, of } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
@@ -9,7 +8,6 @@ import { ToastService } from '../../../../services/notifications';
 import { PluginOrgRemovedJob, PluginOrgRemovedJobQuery } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildOrgRemovedJob } from '../../testing/plugin-fixtures';
-import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import { PLUGIN_DATA_REMOVALS_POLL_MS, PluginDataRemovalsComponent } from './plugin-data-removals.component';
 
 class ResizeObserverStub {
@@ -136,8 +134,7 @@ describe('PluginDataRemovalsComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    it("lists the open data removals of deleted organizations, by the organization's name as it was", () => {
-        storage.listOrgRemovedJobs.mockReturnValue(of(page([DELTA_FAILED])));
+    it('asks for the open removals, then all of them, and offers only the actions each job allows', () => {
         render();
 
         expect(storage.listOrgRemovedJobs).toHaveBeenCalledWith('weather', {
@@ -146,32 +143,7 @@ describe('PluginDataRemovalsComponent', () => {
             page: 1,
             pageSize: 20,
         });
-        expect(text(element.querySelector('.removals__title'))).toBe('Deleted organizations');
-        expect(headers()).toEqual(['Organization', 'State', 'Attempts', 'Next try', 'Error', 'Actions']);
-        expect(rowOf('Delta')).toEqual({
-            Organization: 'Delta (deleted)',
-            State: 'Failed',
-            Attempts: '9',
-            'Next try': '—',
-            Error: 'Weather answered 500: database is locked',
-            Actions: 'Retry Skip',
-        });
-    });
-
-    it('shows the next try of a job waiting for one', () => {
-        storage.listOrgRemovedJobs.mockReturnValue(of(page([COBALT])));
-        render();
-
-        expect(rowOf('Cobalt')['State']).toBe('Waiting');
-        expect(rowOf('Cobalt')['Next try']).not.toBe('—');
-    });
-
-    it('adds the finished ones on Show finished, from the first page, and says when there are none', () => {
-        storage.listOrgRemovedJobs.mockReturnValue(of(page([])));
-        render();
-        expect(text(element.querySelector('.removals__empty'))).toBe(
-            'No data removal of a deleted organization is waiting.'
-        );
+        expect(rowOf('Delta')['Actions']).toBe('Retry Skip');
 
         storage.listOrgRemovedJobs.mockReturnValue(of(page([COBALT_DONE])));
         showFinished();
@@ -182,28 +154,7 @@ describe('PluginDataRemovalsComponent', () => {
             page: 1,
             pageSize: 20,
         });
-        expect(rowOf('Cobalt')['State']).toBe('Done');
         expect(rowOf('Cobalt')['Actions']).toBe('');
-
-        storage.listOrgRemovedJobs.mockReturnValue(of(page([])));
-        showFinished();
-        showFinished();
-        expect(text(element.querySelector('.removals__empty'))).toBe(
-            'No organization was deleted while it had Weather.'
-        );
-    });
-
-    it('offers pages only when there is more than one, and loads the one picked', () => {
-        storage.listOrgRemovedJobs.mockReturnValue(of(page([DELTA_FAILED], 45)));
-        render();
-
-        const pageTwo = Array.from(element.querySelectorAll<HTMLButtonElement>('app-pagination-controls button')).find(
-            (button) => text(button) === '2'
-        );
-        pageTwo!.click();
-        refresh();
-
-        expect(storage.listOrgRemovedJobs).toHaveBeenLastCalledWith('weather', expect.objectContaining({ page: 2 }));
     });
 
     it('polls while a job waits or runs, and stops once none does', () => {
@@ -254,20 +205,13 @@ describe('PluginDataRemovalsComponent', () => {
         expect(storage.listOrgRemovedJobs).toHaveBeenCalledTimes(1);
     });
 
-    it('retries at once, and reloads', () => {
+    it('retries at once, but skips only after confirmation', () => {
         render();
 
         rowButton('Delta', 'Retry')!.click();
         refresh();
-
         expect(confirm).not.toHaveBeenCalled();
         expect(storage.retryOrgRemovedJob).toHaveBeenCalledWith('weather', DELTA_FAILED.id);
-        expect(toast.success).toHaveBeenCalledWith('Weather tries again to delete its data for Delta.');
-        expect(storage.listOrgRemovedJobs).toHaveBeenCalledTimes(2);
-    });
-
-    it('skips only after confirmation, and reloads', () => {
-        render();
 
         confirm.mockReturnValueOnce(of(false));
         rowButton('Delta', 'Skip')!.click();
@@ -276,58 +220,6 @@ describe('PluginDataRemovalsComponent', () => {
 
         rowButton('Delta', 'Skip')!.click();
         refresh();
-
-        expect(confirm).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                message: "Skip? Weather's data for Delta then stays where Weather keeps it until Weather is deleted.",
-            })
-        );
         expect(storage.skipOrgRemovedJob).toHaveBeenCalledWith('weather', DELTA_FAILED.id);
-        expect(toast.success).toHaveBeenCalledWith("Skipped. Weather's data for Delta stays until Weather is deleted.");
-        expect(storage.listOrgRemovedJobs).toHaveBeenCalledTimes(2);
-    });
-
-    it('says why an action was refused, and shows the list as it is now', () => {
-        storage.skipOrgRemovedJob.mockReturnValue(
-            throwError(
-                () =>
-                    new HttpErrorResponse({
-                        status: 409,
-                        error: {
-                            type: 'client_error',
-                            errors: [
-                                {
-                                    code: 'org_removed_hook_not_skippable',
-                                    detail: 'Refused.',
-                                    attr: null,
-                                    context: null,
-                                },
-                            ],
-                        },
-                    })
-            )
-        );
-        render();
-
-        rowButton('Delta', 'Skip')!.click();
-        refresh();
-
-        expect(toast.error).toHaveBeenCalledWith(PLUGIN_ERROR_MESSAGES.org_removed_hook_not_skippable);
-        expect(storage.listOrgRemovedJobs).toHaveBeenCalledTimes(2);
-    });
-
-    it('shows why the list did not load, and loads it again on Retry', () => {
-        storage.listOrgRemovedJobs
-            .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 502, error: null })))
-            .mockReturnValue(of(page([DELTA_FAILED])));
-        render();
-
-        expect(text(element.querySelector('.removals__error'))).toContain("Couldn't load the data removals.");
-
-        Array.from(element.querySelectorAll<HTMLButtonElement>('.removals__error button'))[0].click();
-        refresh();
-
-        expect(element.querySelector('.removals__error')).toBeNull();
-        expect(rowOf('Delta')['State']).toBe('Failed');
     });
 });

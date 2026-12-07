@@ -15,6 +15,7 @@
             <input
                 #nameInput
                 class="presets__name-input"
+                data-test="tools-preset-name-input"
                 type="text"
                 placeholder="New preset name..."
                 aria-label="New preset name"
@@ -26,6 +27,7 @@
             <button
                 class="presets__btn presets__btn--accent"
                 type="button"
+                data-test="tools-preset-save-button"
                 [disabled]="!canSave()"
                 (click)="saveNewPreset()"
             >
@@ -58,7 +60,10 @@
     } @else {
         <div class="presets__list">
             @for (card of filteredCards(); track card.preset.id) {
-                <div class="preset-card">
+                <div
+                    class="preset-card"
+                    data-test="tools-preset-card"
+                >
                     @if (editingPresetId() === card.preset.id) {
                         <input
                             #renameInput
@@ -133,6 +138,7 @@
                             <button
                                 class="preset-card__action"
                                 type="button"
+                                data-test="tools-preset-delete-button"
                                 aria-label="Delete preset"
                                 matTooltip="Delete preset"
                                 (click)="confirmDelete(card.preset)"

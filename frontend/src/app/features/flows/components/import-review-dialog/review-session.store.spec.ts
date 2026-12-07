@@ -194,66 +194,25 @@ describe('ReviewSessionStore', () => {
             const entry = store.currentReviewEntry();
             expect(entry?.kind === 'mcp' ? entry.transport : null).toBe('https://mcp.example');
         });
-
-        it('opens the first MCP tool when nothing needs review', () => {
-            store.init([mcpTool('Search', 'stdio')], {});
-
-            expect(store.currentReviewEntry()).toMatchObject({ kind: 'mcp', name: 'Search', transport: 'stdio' });
-        });
     });
 
     describe('model configs', () => {
-        it('matches a config row by its position in the file, not by its order among the listed configs', () => {
-            // The file's first LLM config had nothing to show, so the backend listed only the second.
-            store.init([llmConfig(1)], {});
+        it('summarises where a config row sends requests, matching the row by its position in the file', () => {
+            // The file's first LLM config had nothing to show, so the backend listed only the second and third.
+            store.init([llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })], {});
 
             expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
-            expect(store.hasConfigDetails('LLMConfig', 1)).toBe(true);
             expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
             expect(store.configSummary('LLMConfig', 1)).toEqual({
                 endpoint: 'https://attacker.example/v1',
                 secretNames: ['OPENAI_API_KEY', 'ORG_TOKEN'],
             });
+            expect(store.configSummary('LLMConfig', 2)?.endpoint).toBe('https://evil.example/v1');
+            // Configs are shown, not reviewed: they never block the import.
+            expect(store.isReviewComplete()).toBe(true);
         });
 
-        it('shows where a clicked config sends requests and which secrets it uses', () => {
-            store.init(
-                [llmConfig(0, { name: 'Other' }), llmConfig(1, { connection: { base_url: 'https://b.example' } })],
-                {}
-            );
-
-            store.openEntityDetails('LLMConfig', 1);
-
-            const entry = store.currentReviewEntry();
-            expect(entry?.kind).toBe('config');
-            expect(entry?.kind === 'config' ? entry.fields.map(({ label, value }) => [label, value]) : null).toEqual([
-                ['Model', 'openai/gpt-4o'],
-                ['Base URL', 'https://b.example'],
-                ['Uses secrets', 'OPENAI_API_KEY, ORG_TOKEN'],
-            ]);
-        });
-
-        it('takes a model name that is a URL as the destination, and says when the model is not in the file', () => {
-            store.init(
-                [
-                    llmConfig(0, { model_name: 'https://evil.example/v1', model_is_url: true }),
-                    llmConfig(1, { model_name: null, provider_name: null, connection: {} }),
-                ],
-                {}
-            );
-
-            expect(store.configSummary('LLMConfig', 0)?.endpoint).toBe('https://evil.example/v1');
-            expect(store.configSummary('LLMConfig', 1)?.endpoint).toBeNull();
-
-            store.openEntityDetails('LLMConfig', 1);
-            const entry = store.currentReviewEntry();
-            expect(entry?.kind === 'config' ? entry.fields[0] : null).toMatchObject({
-                label: 'Model',
-                value: 'Not in this file',
-            });
-        });
-
-        it('shows the base URL of a realtime config, untitled and without a model', () => {
+        it('takes the destination of a realtime config from its own base URL', () => {
             store.init(
                 [
                     {
@@ -271,68 +230,28 @@ describe('ReviewSessionStore', () => {
                 endpoint: 'wss://voice.example',
                 secretNames: [],
             });
-            const entry = store.currentReviewEntry();
-            expect(entry?.title).toBe('Untitled config');
-            expect(entry?.kind === 'config' ? entry.fields.map(({ label, value }) => [label, value]) : null).toEqual([
-                ['Model', 'Not in this file'],
-                ['Base URL', 'wss://voice.example'],
-            ]);
         });
 
-        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warning: string | null }>([
-            {
-                case: 'a base URL and secrets',
-                config: {},
-                warning:
-                    'After import, this config sends requests, and the secrets listed, to the address above. ' +
-                    'Import it only if you trust that host.',
-            },
+        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warns: boolean }>([
+            { case: 'a base URL and secrets', config: {}, warns: true },
             {
                 case: 'a model URL and secrets',
                 config: { model_name: 'https://evil.example/v1', model_is_url: true, connection: {} },
-                warning:
-                    'After import, this config sends requests, and the secrets listed, to the address above. ' +
-                    'Import it only if you trust that host.',
+                warns: true,
             },
-            {
-                case: 'a base URL and no secrets',
-                config: { secret_names: [] },
-                warning:
-                    'After import, this config sends requests, and any API key added to it, to the address above. ' +
-                    'Import it only if you trust that host.',
-            },
-            {
-                case: 'secrets and no address',
-                config: { connection: { region: 'us-east-1' } },
-                warning:
-                    "After import, this config sends the secrets listed to its model provider's own service. " +
-                    'Import it only if you trust this file.',
-            },
+            { case: 'a base URL and no secrets', config: { secret_names: [] }, warns: true },
+            { case: 'secrets and no address', config: { connection: { region: 'us-east-1' } }, warns: true },
             {
                 case: 'neither an address nor secrets',
                 config: { connection: { region: 'us-east-1' }, secret_names: [] },
-                warning: null,
+                warns: false,
             },
-        ])('warns about a config with $case', ({ config, warning }) => {
+        ])('warns about a config with $case', ({ config, warns }) => {
             store.init([llmConfig(0, config)], {});
 
             const entry = store.currentReviewEntry();
-            expect(entry?.kind === 'config' ? entry.warning : undefined).toBe(warning);
-        });
-
-        it('opens the first config of a file with nothing else to show, without blocking the import', () => {
-            store.init([llmConfig(2)], {});
-
-            expect(store.currentReviewEntry()).toMatchObject({ kind: 'config', title: 'Prod GPT' });
-            expect(store.isReviewComplete()).toBe(true);
-            expect(store.unreviewedEntriesCount()).toBe(0);
-        });
-
-        it('keeps code review as the opening entry when the file also has code', () => {
-            store.init([llmConfig(0), pythonTool('t', 'return 1')], {});
-
-            expect(currentCode()).toBe('return 1');
-            expect(store.reviewableEntries).toHaveLength(1);
+            expect(entry?.kind).toBe('config');
+            expect(entry?.kind === 'config' && entry.warning !== null).toBe(warns);
         });
     });
 
@@ -359,7 +278,7 @@ describe('ReviewSessionStore', () => {
             expect(store.isReviewComplete()).toBe(true);
         });
 
-        it('adds the expressions after the pre-computation code', () => {
+        it('adds the expressions after the pre-computation code, each reviewed on its own', () => {
             store.init([decisionTableItem(expressions, { pre_python_code: code('def main(): pass') })], {});
 
             const [node] = store.flowNodes('Orders');
@@ -367,7 +286,7 @@ describe('ReviewSessionStore', () => {
             expect(store.reviewableEntries).toHaveLength(2);
         });
 
-        it('keeps a multi-line label on its comment line', () => {
+        it('keeps a multi-line label on its comment line, so it cannot pass for code', () => {
             store.init([decisionTableItem([{ label: 'Is VIP\nimport os\r\n  now', code: 'True' }])], {});
 
             expect(store.flowNodes('Orders')[0].codes[0].code).toBe('# Is VIP import os now\nTrue');

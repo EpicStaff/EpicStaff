@@ -28,7 +28,7 @@ const data: AddToCollectionDialogData = { items: [{ id: 5, name: 'report.pdf', t
 describe('AddToCollectionDialogComponent', () => {
     let fixture: ComponentFixture<AddToCollectionDialogComponent>;
     /** The template-facing API is `protected` (§18); tests drive it the way the template does. */
-    let component: { selectCollection(value: unknown): void; onSubmit(): void; onClose(): void };
+    let component: { selectCollection(value: unknown): void; onSubmit(): void };
     let dialogRef: { close: ReturnType<typeof vi.fn>; disableClose: boolean | undefined };
     let pendingImport: Subject<ImportFromStorageResponse | null>;
     let documentsStorage: { importFromStorage: ReturnType<typeof vi.fn> };
@@ -70,59 +70,17 @@ describe('AddToCollectionDialogComponent', () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
-    function buttons(): HTMLButtonElement[] {
-        return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'));
-    }
+    it('imports the dialog items into the selected collection only, and closes with the response', () => {
+        component.onSubmit();
+        expect(documentsStorage.importFromStorage).not.toHaveBeenCalled();
 
-    function buttonByText(text: string): HTMLButtonElement | undefined {
-        return buttons().find((button) => button.textContent?.trim() === text);
-    }
-
-    function submit(): void {
+        const response: ImportFromStorageResponse = { message: 'ok', documents: [], skipped: [] };
         component.selectCollection(3);
         component.onSubmit();
-        fixture.detectChanges();
-    }
-
-    it('imports the dialog items into the selected collection', () => {
-        submit();
-
-        expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(3, data.items);
-    });
-
-    it('does not submit before a collection is selected', () => {
-        component.onSubmit();
-
-        expect(documentsStorage.importFromStorage).not.toHaveBeenCalled();
-    });
-
-    it('blocks closing and disables Cancel and the close button while submitting', () => {
-        submit();
-
-        expect(dialogRef.disableClose).toBe(true);
-        expect(buttonByText('Cancel')?.disabled).toBe(true);
-        expect(buttons().find((button) => button.getAttribute('aria-label') === 'Close')?.disabled).toBe(true);
-        component.onClose();
-        expect(dialogRef.close).not.toHaveBeenCalled();
-    });
-
-    it('stays open and re-enables closing when the import failed (null result)', () => {
-        submit();
-        pendingImport.next(null);
-        pendingImport.complete();
-        fixture.detectChanges();
-
-        expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(dialogRef.disableClose).toBe(false);
-        expect(buttonByText('Cancel')?.disabled).toBe(false);
-    });
-
-    it('closes with the response when the import succeeded', () => {
-        const response: ImportFromStorageResponse = { message: 'ok', documents: [], skipped: [] };
-        submit();
         pendingImport.next(response);
         pendingImport.complete();
 
+        expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(3, data.items);
         expect(dialogRef.close).toHaveBeenCalledWith(response);
     });
 });

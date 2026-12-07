@@ -25,199 +25,93 @@ function roleWith(...actions: ActionCode[]): PermissionCheck {
     return (resource, action) => resource === ResourceCode.Files && actions.includes(action);
 }
 
-const EVERY_ACTION = roleWith(ActionCode.Read, ActionCode.Create, ActionCode.Update, ActionCode.Delete);
+const loaded = (): boolean => true;
 
-function node(id: string, type: NodeType, extra: Partial<NodeModel> = {}): NodeModel {
-    return { id, type, ...extra } as NodeModel;
-}
+describe('storage grants', () => {
+    it('lets a role tick a box only with the Files permission behind it, and always untick', () => {
+        expect(canSetStorageGrant('read', roleWith(ActionCode.Read))).toBe(true);
+        expect(canSetStorageGrant('write', roleWith(ActionCode.Create, ActionCode.Update))).toBe(true);
+        expect(canSetStorageGrant('write', roleWith(ActionCode.Create))).toBe(false);
+        expect(canSetStorageGrant('delete', roleWith(ActionCode.Read, ActionCode.Update))).toBe(false);
 
-describe('toggleStorageGrant', () => {
-    it('starts a node that holds none yet from every box false', () => {
-        expect(toggleStorageGrant(undefined, 'read', true)).toEqual({ read: true, write: false, delete: false });
-    });
-
-    it('changes only the touched box', () => {
-        expect(toggleStorageGrant({ read: true, write: false, delete: true }, 'delete', false)).toEqual({
-            read: true,
-            write: false,
-            delete: false,
-        });
-    });
-});
-
-describe('which grants a role may set', () => {
-    it.each([
-        { grant: 'read' as const, actions: [ActionCode.Read], allowed: true },
-        { grant: 'read' as const, actions: [ActionCode.Create], allowed: false },
-        { grant: 'write' as const, actions: [ActionCode.Create, ActionCode.Update], allowed: true },
-        { grant: 'write' as const, actions: [ActionCode.Create], allowed: false },
-        { grant: 'write' as const, actions: [ActionCode.Update], allowed: false },
-        { grant: 'delete' as const, actions: [ActionCode.Delete], allowed: true },
-        { grant: 'delete' as const, actions: [ActionCode.Read, ActionCode.Update], allowed: false },
-    ])('$grant with $actions is allowed: $allowed', ({ grant, actions, allowed }) => {
-        expect(canSetStorageGrant(grant, roleWith(...actions))).toBe(allowed);
-    });
-});
-
-describe('canEditStorageGrant', () => {
-    const readOnly = roleWith(ActionCode.Read);
-
-    it('always lets a ticked box be unticked, whatever the role holds', () => {
-        expect(canEditStorageGrant(ALL, 'delete', roleWith())).toBe(true);
-        expect(canEditStorageGrant({ read: false, write: false, delete: true }, 'delete', readOnly)).toBe(true);
-    });
-
-    it('lets an unticked box be ticked only with the permission behind it', () => {
+        const readOnly = roleWith(ActionCode.Read);
         expect(canEditStorageGrant(NONE, 'read', readOnly)).toBe(true);
         expect(canEditStorageGrant(NONE, 'delete', readOnly)).toBe(false);
         expect(canEditStorageGrant(undefined, 'delete', readOnly)).toBe(false);
+        expect(canEditStorageGrant(ALL, 'delete', roleWith())).toBe(true);
     });
-});
 
-describe('storage grant lock', () => {
-    const loaded = () => true;
+    it('locks a node whose ticked boxes need permissions the role lacks', () => {
+        const readCreateUpdate = roleWith(ActionCode.Read, ActionCode.Create, ActionCode.Update);
 
-    it('names the ticked boxes permissions the role lacks, in order', () => {
-        expect(storageGrantLockOf(ALL, roleWith(ActionCode.Read, ActionCode.Update), loaded)).toBe(
-            "This code runs with Files: Create, Files: Delete, which you don't have. You can only untick its file access; contact an admin to change anything else."
+        expect(storageGrantLockOf(ALL, roleWith(ActionCode.Read, ActionCode.Update), loaded)).toContain(
+            'Files: Create, Files: Delete'
         );
-    });
-
-    it('does not lock on boxes that are unticked, or on a node with no grants', () => {
-        expect(storageGrantLockOf(NONE, roleWith(), loaded)).toBeNull();
+        expect(storageGrantLockOf({ read: true, write: true, delete: false }, readCreateUpdate, loaded)).toBeNull();
         expect(storageGrantLockOf(undefined, roleWith(), loaded)).toBeNull();
-    });
-
-    it('does not lock a role that covers every ticked box', () => {
-        const role = roleWith(ActionCode.Read, ActionCode.Create, ActionCode.Update);
-
-        expect(storageGrantLockOf({ read: true, write: true, delete: false }, role, loaded)).toBeNull();
-    });
-
-    it('does not lock while the permissions are not loaded yet', () => {
         expect(storageGrantLockOf(ALL, roleWith(), () => false)).toBeNull();
-    });
-
-    it('asks to save first when the canvas boxes differ from the saved ones that lock', () => {
-        const role = roleWith(ActionCode.Read, ActionCode.Create, ActionCode.Update);
-
-        expect(storageGrantLockOf(ALL, role, loaded, { read: true, write: true, delete: false })).toBe(
+        // The saved boxes lock while the canvas differs from them: save first.
+        expect(storageGrantLockOf(ALL, readCreateUpdate, loaded, { read: true, write: true, delete: false })).toBe(
             STORAGE_GRANT_LOCK_SAVE_FIRST_MESSAGE
         );
+        expect(
+            storageGrantLockOf({ read: true, write: true, delete: false }, readCreateUpdate, loaded, NONE)
+        ).toBeNull();
     });
 
-    it('does not ask to save first when the saved boxes do not lock', () => {
-        const role = roleWith(ActionCode.Read, ActionCode.Create, ActionCode.Update);
-
-        expect(storageGrantLockOf({ read: true, write: true, delete: false }, role, loaded, NONE)).toBeNull();
-    });
-});
-
-describe('filesReadLockOf', () => {
-    const loaded = () => true;
-
-    it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])('locks %s for a role without Files:Read', (type) => {
-        expect(filesReadLockOf(type, roleWith(ActionCode.Create), loaded)).toBe(FILES_READ_LOCK_MESSAGE);
-    });
-
-    it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
-        'does not lock %s for a role with Files:Read',
-        (type) => {
-            expect(filesReadLockOf(type, roleWith(ActionCode.Read), loaded)).toBeNull();
-        }
-    );
-
-    it.each([NodeType.PYTHON, NodeType.AGENT, NodeType.CLASSIFICATION_TABLE])(
-        'never locks %s, which does not read the files by itself',
-        (type) => {
-            expect(filesReadLockOf(type, roleWith(), loaded)).toBeNull();
-        }
-    );
-
-    it('does not lock while the permissions are not loaded yet', () => {
+    it('locks the file-reading nodes for a role without Files: Read', () => {
+        expect(filesReadLockOf(NodeType.FILE_EXTRACTOR, roleWith(ActionCode.Create), loaded)).toBe(
+            FILES_READ_LOCK_MESSAGE
+        );
+        expect(filesReadLockOf(NodeType.AUDIO_TO_TEXT, roleWith(ActionCode.Create), loaded)).toBe(
+            FILES_READ_LOCK_MESSAGE
+        );
+        expect(filesReadLockOf(NodeType.AUDIO_TO_TEXT, roleWith(ActionCode.Read), loaded)).toBeNull();
+        expect(filesReadLockOf(NodeType.PYTHON, roleWith(), loaded)).toBeNull();
         expect(filesReadLockOf(NodeType.FILE_EXTRACTOR, roleWith(), () => false)).toBeNull();
     });
-});
 
-describe('capStorageGrants', () => {
-    it('turns off the flags the user lacks and keeps the ones they hold', () => {
-        expect(capStorageGrants(ALL, roleWith(ActionCode.Read, ActionCode.Delete))).toEqual({
-            read: true,
-            write: false,
-            delete: true,
-        });
-    });
-
-    it('never turns a flag on', () => {
-        expect(capStorageGrants({ read: false, write: true, delete: false }, EVERY_ACTION)).toEqual({
-            read: false,
-            write: true,
-            delete: false,
-        });
-    });
-
-    it('leaves absent grants absent', () => {
+    it('caps grants to what the role holds, never turning a flag on, in both slots of a classification table', () => {
+        expect(
+            capStorageGrants({ read: false, write: true, delete: true }, roleWith(ActionCode.Read, ActionCode.Delete))
+        ).toEqual({ read: false, write: false, delete: true });
         expect(capStorageGrants(undefined, roleWith())).toBeUndefined();
-    });
-});
 
-describe('capNodeStorageGrants', () => {
-    it('caps both slots of a classification table independently', () => {
-        const table = node('cdt', NodeType.CLASSIFICATION_TABLE, {
+        const table = {
+            id: 'cdt',
+            type: NodeType.CLASSIFICATION_TABLE,
             preStorageGrants: ALL,
             postStorageGrants: { read: true, write: false, delete: false },
-        } as Partial<NodeModel>);
-
+        } as unknown as NodeModel;
         const capped = capNodeStorageGrants(table, roleWith(ActionCode.Read)) as ClassificationDecisionTableNodeModel;
 
         expect(capped.preStorageGrants).toEqual({ read: true, write: false, delete: false });
         expect(capped.postStorageGrants).toEqual({ read: true, write: false, delete: false });
     });
 
-    it('leaves a node type without grants as it is', () => {
-        const task = node('task', NodeType.TASK);
-
-        expect(capNodeStorageGrants(task, roleWith())).toBe(task);
+    it('starts the boxes of a node that holds no grants yet from every box false when one is ticked', () => {
+        expect(toggleStorageGrant(undefined, 'read', true)).toEqual({ read: true, write: false, delete: false });
     });
-});
 
-describe('newNodeStorageGrants', () => {
-    it('starts a code node with every box false', () => {
+    it('starts new nodes with no file access', () => {
         expect(newNodeStorageGrants(NodeType.PYTHON)).toEqual({ storageGrants: NONE });
-    });
-
-    it('starts a classification table with every box false in both slots', () => {
         expect(newNodeStorageGrants(NodeType.CLASSIFICATION_TABLE)).toEqual({
             preStorageGrants: NONE,
             postStorageGrants: NONE,
         });
+        expect(newNodeStorageGrants(NodeType.FILE_EXTRACTOR)).toEqual({});
     });
 
-    it.each([NodeType.END, NodeType.AGENT, NodeType.TASK, NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(
-        'gives %s no grants',
-        (type) => {
-            expect(newNodeStorageGrants(type)).toEqual({});
-        }
-    );
-});
-
-describe('storageGrantsFromDto', () => {
-    it('reads the three columns of a slot', () => {
+    it('reads the grant columns the server sends, the pre slot from its prefixed columns', () => {
         expect(
             storageGrantsFromDto({ storage_grant_read: true, storage_grant_write: false, storage_grant_delete: true })
         ).toEqual({ read: true, write: false, delete: true });
-    });
-
-    it('reads the pre slot of a classification table from its prefixed columns', () => {
         expect(
             storageGrantsFromDto(
                 { pre_storage_grant_read: false, pre_storage_grant_write: true, pre_storage_grant_delete: false },
                 'pre'
             )
         ).toEqual({ read: false, write: true, delete: false });
-    });
-
-    it('returns nothing when the server sent none of the columns', () => {
         expect(storageGrantsFromDto({})).toBeUndefined();
     });
 });

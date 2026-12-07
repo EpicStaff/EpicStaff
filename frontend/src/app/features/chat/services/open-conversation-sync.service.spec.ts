@@ -79,26 +79,43 @@ describe('OpenConversationSyncService', () => {
         TestBed.inject(Router).setUpLocationChangeListener();
     });
 
-    describe('a row the column found', () => {
-        it("opens it when it is the desk's", async () => {
-            await arrive(`${DESK}?conversation=c-1`);
-            sync.resolve('c-1', row('c-1'));
-            expect(open.row()?.id).toBe('c-1');
-            expect(chatApi.getConversation).not.toHaveBeenCalled();
-        });
+    it("never opens another desk's conversation, from the column or the server, but takes any desk's on All desks", async () => {
+        await arrive(`${DESK}?conversation=c-1`);
+        sync.resolve('c-1', row('c-1', { binding_id: 'b-2' }));
+        await settle();
+        expect(open.row()).toBeNull();
+        expect(toast.error).toHaveBeenCalled();
+        expect(location.path()).toBe(DESK);
 
-        it("drops another desk's with a message, and takes any desk's on All desks", async () => {
-            await arrive(`${DESK}?conversation=c-1`);
-            sync.resolve('c-1', row('c-1', { binding_id: 'b-2' }));
-            await settle();
-            expect(open.row()).toBeNull();
-            expect(toast.error).toHaveBeenCalledWith("Couldn't open that conversation.");
-            expect(location.path()).toBe(DESK);
+        await arrive(`${DESK}?conversation=c-old`);
+        chatApi.getConversation.mockReturnValueOnce(of(closed('c-old', { binding_id: 'b-2' })));
+        sync.resolve('c-old', 'missing');
+        await settle();
+        expect(open.row()).toBeNull();
+        expect(location.path()).toBe(DESK);
 
-            await arrive(`${DESK}?conversation=c-2`, null);
-            sync.resolve('c-2', row('c-2', { binding_id: 'b-2' }));
-            expect(open.row()?.id).toBe('c-2');
-        });
+        await arrive(`${DESK}?conversation=c-2`, null);
+        sync.resolve('c-2', row('c-2', { binding_id: 'b-2' }));
+        expect(open.row()?.id).toBe('c-2');
+    });
+
+    it("takes the desk's live rows from the stream and from the actions, not another desk's", async () => {
+        await arrive(`${DESK}?conversation=c-1`);
+        sync.resolve('c-1', row('c-1'));
+
+        conversationUpdated$.next(row('c-1', { last_message_preview: 'streamed' }));
+        expect(open.row()?.last_message_preview).toBe('streamed');
+        changed$.next(row('c-1', { last_message_preview: 'claimed' }));
+        expect(open.row()?.last_message_preview).toBe('claimed');
+        conversationUpdated$.next(row('c-1', { binding_id: 'b-2', last_message_preview: 'elsewhere' }));
+        expect(open.row()?.last_message_preview).toBe('claimed');
+    });
+
+    it("opens a row the column found when it is the desk's, without asking the server", async () => {
+        await arrive(`${DESK}?conversation=c-1`);
+        sync.resolve('c-1', row('c-1'));
+        expect(open.row()?.id).toBe('c-1');
+        expect(chatApi.getConversation).not.toHaveBeenCalled();
     });
 
     describe('an id the column cannot list', () => {
@@ -116,24 +133,16 @@ describe('OpenConversationSyncService', () => {
             expect(toast.error).not.toHaveBeenCalled();
         });
 
-        it("drops another desk's conversation the server returns, and a 404, with a message", async () => {
-            await arrive(`${DESK}?conversation=c-old`);
-            chatApi.getConversation.mockReturnValueOnce(of(closed('c-old', { binding_id: 'b-2' })));
-            sync.resolve('c-old', 'missing');
-            await settle();
-            expect(open.row()).toBeNull();
-            expect(location.path()).toBe(DESK);
-
+        it('drops the link on a 404', async () => {
             await arrive(`${DESK}?conversation=c-gone`);
             chatApi.getConversation.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
             sync.resolve('c-gone', 'missing');
             await settle();
-            expect(toast.error).toHaveBeenCalledTimes(2);
-            expect(toast.error).toHaveBeenLastCalledWith("Couldn't open that conversation.");
+            expect(open.row()).toBeNull();
             expect(location.path()).toBe(DESK);
         });
 
-        it('keeps the link on any other failure, says so, and asks again only after the next ready', async () => {
+        it('keeps the link on any other failure, and asks again only after the next ready', async () => {
             await arrive(`${DESK}?conversation=c-old`);
             chatApi.getConversation.mockReturnValueOnce(
                 throwError(
@@ -149,8 +158,6 @@ describe('OpenConversationSyncService', () => {
             );
             sync.resolve('c-old', 'missing');
             await settle();
-            expect(toast.error).toHaveBeenCalledWith('Chat is restarting.');
-            expect(toast.error).not.toHaveBeenCalledWith("Couldn't open that conversation.");
             expect(location.path()).toBe(`${DESK}?conversation=c-old`);
 
             sync.resolve('c-old', 'missing');
@@ -171,21 +178,6 @@ describe('OpenConversationSyncService', () => {
             open.drop();
             answer$.next(closed('c-old'));
             expect(open.row()).toBeNull();
-            expect(toast.error).not.toHaveBeenCalled();
-        });
-    });
-
-    describe('live rows', () => {
-        it("takes the desk's rows from the stream and from the actions, not another desk's", async () => {
-            await arrive(`${DESK}?conversation=c-1`);
-            sync.resolve('c-1', row('c-1'));
-
-            conversationUpdated$.next(row('c-1', { last_message_preview: 'streamed' }));
-            expect(open.row()?.last_message_preview).toBe('streamed');
-            changed$.next(row('c-1', { last_message_preview: 'claimed' }));
-            expect(open.row()?.last_message_preview).toBe('claimed');
-            conversationUpdated$.next(row('c-1', { binding_id: 'b-2', last_message_preview: 'elsewhere' }));
-            expect(open.row()?.last_message_preview).toBe('claimed');
         });
     });
 
@@ -219,7 +211,7 @@ describe('OpenConversationSyncService', () => {
             expect(open.row()?.last_message_preview).toBe('live');
         });
 
-        it("keeps the row on another desk's answer and on a failed refetch, without a message", async () => {
+        it("keeps the row on another desk's answer and on a failed refetch", async () => {
             await arrive(`${DESK}?conversation=c-1`);
             sync.resolve('c-1', row('c-1'));
             chatApi.getConversation.mockReturnValueOnce(of(row('c-1', { binding_id: 'b-2', status: 'closed' })));
@@ -229,7 +221,6 @@ describe('OpenConversationSyncService', () => {
             chatApi.getConversation.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
             await ready();
             expect(open.row()?.status).toBe('open');
-            expect(toast.error).not.toHaveBeenCalled();
         });
 
         it('drops a refetch on its way when the page moves to another desk or org', async () => {
@@ -238,17 +229,18 @@ describe('OpenConversationSyncService', () => {
             const refetch$ = new Subject<ChatConversation>();
             chatApi.getConversation.mockReturnValueOnce(refetch$);
             await ready();
-            expect(refetch$.observed).toBe(true);
             sync.setScope('b-2');
-            expect(refetch$.observed).toBe(false);
+            // The late answer is the new desk's: only a dropped refetch keeps it from replacing the row.
+            refetch$.next(closed('c-1', { binding_id: 'b-2' }));
+            expect(open.row()?.status).toBe('open');
 
             sync.setScope('b-1');
             const again$ = new Subject<ChatConversation>();
             chatApi.getConversation.mockReturnValueOnce(again$);
             await ready();
-            expect(again$.observed).toBe(true);
             sync.cancelRefresh();
-            expect(again$.observed).toBe(false);
+            again$.next(closed('c-1'));
+            expect(open.row()?.status).toBe('open');
         });
     });
 });

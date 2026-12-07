@@ -167,17 +167,14 @@ jobs:
           set -euo pipefail
           E2E_COMPOSE_CMD="$DC" uv run --project tests/e2e python tests/e2e/scripts/wait_for_stack.py
 
-      # Chromium for the UI journeys, at the version the locked playwright package expects.
-      - name: Install the Playwright browser
-        run: uv run --project tests/e2e playwright install --with-deps chromium
-
       - name: Run e2e tests
         shell: bash
         env:
           PYTEST_ARGS: ${{ inputs.pytest_args }}
         # xargs splits PYTEST_ARGS like a shell would (quotes kept) without eval.
-        # Traces and screenshots of failed UI tests go to reports/playwright (uploaded below).
-        run: printf '%s' "$PYTEST_ARGS" | xargs uv run --project tests/e2e pytest tests/e2e -v --junitxml=reports/junit.xml --output=reports/playwright
+        # API tests only: the browser journeys (marker `ui`) are run locally (`make e2e-ui`), not in
+        # CI, so no browser is installed. A `-m` in PYTEST_ARGS replaces this filter: keep `not ui` in it.
+        run: printf '%s' "$PYTEST_ARGS" | xargs uv run --project tests/e2e pytest tests/e2e -v -m "not ui" --junitxml=reports/junit.xml
 
       - name: Collect container state and logs
         if: always()

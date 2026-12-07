@@ -7,7 +7,6 @@ from application.orchestrators.estimating.strategies import NaiveEstimateOrchest
 from domain.enums import (
     ChunkStrategyEnum,
     DocumentStatusEnum,
-    EmbedderProviderEnum,
     IndexStatusEnum,
     RAGStrategy,
 )
@@ -29,9 +28,9 @@ from infrastructure import token_estimation
 from tests.fakes.document_content_reader import FakeDocumentContentReader
 
 OPENAI_EMBEDDING = EmbeddingConfig(
-    provider=EmbedderProviderEnum.OPENAI, model="text-embedding-3-small"
+    provider="openai", model="text-embedding-3-small"
 )
-UNPRICED_EMBEDDING = EmbeddingConfig(provider=EmbedderProviderEnum.GEMINI, model="no-such-model-x")
+UNPRICED_EMBEDDING = EmbeddingConfig(provider="gemini", model="no-such-model-x")
 CHUNKING = ChunkingConfig(
     chunk_strategy=ChunkStrategyEnum.CHARACTER,
     chunk_size=50,
@@ -304,6 +303,27 @@ async def test_naive_unpriced_model_has_null_cost_and_inexact_tokens():
     assert result.embedding.cost_usd is None
     assert result.embedding.exact is False
     assert result.embedding.tokens > 0
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [
+        ("gemini", "gemini-embedding-001"),
+        # Prefixed as the catalog stores it: not prefixed a second time.
+        ("gemini", "gemini/gemini-embedding-001"),
+        # A row stored under an alias prices as the provider it names.
+        ("google_ai", "gemini/gemini-embedding-001"),
+    ],
+    ids=["bare", "prefixed", "alias-row"],
+)
+async def test_naive_prices_a_model_by_its_litellm_name(provider, model):
+    orchestrator, _ = _naive(
+        [_document(1)], embedding=EmbeddingConfig(provider=provider, model=model)
+    )
+
+    result = await orchestrator.execute(GetIndexEstimate(rag_id=1, document_ids=frozenset({1})))
+
+    assert result.embedding.cost_usd is not None
 
 
 async def test_naive_unknown_documents_raise():

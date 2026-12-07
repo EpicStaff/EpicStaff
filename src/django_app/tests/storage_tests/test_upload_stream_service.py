@@ -60,6 +60,13 @@ def _deflate64_zip() -> bytes:
     return bytes(raw)
 
 
+def _zip_compressed_with(method: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        archive.writestr("a.txt", b"data")
+    return buffer.getvalue()
+
+
 # --- plain files ---
 
 
@@ -341,6 +348,8 @@ async def test_upload_archive_rejects_a_bad_path_before_reading_the_body(org, fa
         ("broken.zip", _damaged_member_zip(), None),
         ("x.tar.gz", _long_name_bomb_tgz(), "tar header of"),
         ("d64.zip", _deflate64_zip(), "unsupported method"),
+        ("bz.zip", _zip_compressed_with(zipfile.ZIP_BZIP2), r"unsupported method \(bzip2\)"),
+        ("xz.zip", _zip_compressed_with(zipfile.ZIP_LZMA), r"unsupported method \(lzma\)"),
         (
             "slip.zip",
             zip_bytes({"fine.txt": b"ok", "../evil.txt": b"evil"}),
@@ -362,6 +371,8 @@ async def test_upload_archive_rejects_a_bad_path_before_reading_the_body(org, fa
         "damaged",
         "tar-header-bomb",
         "deflate64",
+        "bzip2",
+        "lzma",
         "zip-slip",
         "deep-zip-slip",
         "absolute",

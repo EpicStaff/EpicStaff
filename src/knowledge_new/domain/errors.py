@@ -88,7 +88,7 @@ class InvalidChunkingConfigError(KnowledgeError):
 
 class EmbeddingError(KnowledgeError):
     code = KnowledgeErrorCode.EMBEDDING_FAILED
-    message_template = "{embedder} failed to embed text."
+    message_template = "{embedder} failed to embed text with {provider} model '{model}'."
 
 
 class SecretDecryptError(KnowledgeError):

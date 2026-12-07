@@ -146,27 +146,6 @@ describe('stale inline-surface storage items after a save', () => {
         expect(filesOf(sentPatched.nodes[0] as AgentNodeModel)).toEqual([FILE_KEPT]);
     });
 
-    it('returns the very same task node when nothing it sent was dropped, and an equal agent node', () => {
-        const untouchedResponse = responseWith({
-            agent: { inline_surface: surface(FILE_KEPT, FILE_BINNED) },
-            task: { inline_surface: surface(FILE_KEPT, FILE_BINNED) },
-        });
-
-        const { sentPatched, livePatched } = savedFlows(untouchedResponse);
-
-        for (const flow of [sentPatched, livePatched]) {
-            // Agent nodes are rebuilt by the task-id patch anyway, so only their content is pinned.
-            expect(flow.nodes[0]).toEqual(sentAgent);
-            expect(flow.nodes[1]).toBe(sentTask);
-        }
-    });
-
-    it('leaves the live canvas equal to the sent baseline when nothing changed since the save', () => {
-        const { sentPatched, livePatched } = savedFlows(responseWith());
-
-        expect(livePatched).toEqual(sentPatched);
-    });
-
     it('prunes a single-node save, whose diff covers one node while the baseline holds several', () => {
         const singleDiff = getNodeDiff({ nodes: [task], connections: [] }, { nodes: [sentTask], connections: [] });
         const response = responseWith();

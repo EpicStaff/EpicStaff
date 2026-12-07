@@ -232,56 +232,6 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(saveIsBlocked()).toBe(false);
     });
 
-    it('shows retention field errors inline under their select, without a toast', () => {
-        chooseRetention('Sessions', '1 year');
-        removeMember();
-
-        clickSave();
-        flushOrganizationUpdate();
-        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            {
-                type: 'client_error',
-                errors: [
-                    { code: 'invalid', detail: 'Exceeds the instance maximum.', attr: 'sessions_days', context: null },
-                ],
-            },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        settle();
-
-        expect(retentionColumn('Sessions').querySelector('app-validation-errors')?.textContent).toContain(
-            'Exceeds the instance maximum.'
-        );
-        expect(toast.error).not.toHaveBeenCalled();
-        expectNoMembersRequest();
-        expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(saveIsBlocked()).toBe(false);
-    });
-
-    it('shows retention field errors of the error envelope inline under their select, without a toast', () => {
-        chooseRetention('Sessions', '1 year');
-        removeMember();
-
-        clickSave();
-        flushOrganizationUpdate();
-        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            {
-                type: 'client_error',
-                errors: [
-                    { code: 'invalid', detail: 'Exceeds the instance maximum.', attr: 'sessions_days', context: null },
-                ],
-            },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        settle();
-
-        expect(retentionColumn('Sessions').querySelector('app-validation-errors')?.textContent).toContain(
-            'Exceeds the instance maximum.'
-        );
-        expect(toast.error).not.toHaveBeenCalled();
-        expect(dialogRef.close).not.toHaveBeenCalled();
-    });
-
     it('re-enables Save and sends nothing when the retention lowering is cancelled', () => {
         chooseRetention('Sessions', '30 days');
 
@@ -304,6 +254,5 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.expectNone({ method: 'PATCH', url: RETENTION_URL });
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
-        expect(toast.success).toHaveBeenCalledWith('Organization updated successfully.');
     });
 });

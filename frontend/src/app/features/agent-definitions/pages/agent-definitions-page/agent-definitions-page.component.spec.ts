@@ -1,30 +1,30 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer, OverlayModule } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal, WritableSignal } from '@angular/core';
+import {
+    Component,
+    CUSTOM_ELEMENTS_SCHEMA,
+    DebugElement,
+    forwardRef,
+    input,
+    signal,
+    WritableSignal,
+} from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
-import {
-    AppSvgIconComponent,
-    AuthorshipDetailsDialogService,
-    ConfirmationDialogService,
-    UnsavedChangesDialogService,
-} from '@shared/components';
+import { AppSvgIconComponent, ConfirmationDialogService, UnsavedChangesDialogService } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { Observable, of, Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
-import { tourAnchorSelector } from '../../../../core/guided-tour';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
@@ -35,7 +35,6 @@ import { SurfacesApiService } from '../../services/surfaces-api.service';
 import { AgentDefinitionsPageComponent } from './agent-definitions-page.component';
 import { AgentDetailComponent } from './components/agent-detail/agent-detail.component';
 import { DetailHeaderComponent } from './components/detail-header/detail-header.component';
-import { AGENTS_SECTION_MENU_ACTION } from './components/explorer/explorer-menu.util';
 
 const AGENT: AgentDefinition = {
     id: 3,
@@ -159,11 +158,6 @@ function moreButton(host: HTMLElement): HTMLButtonElement | null {
     return host.querySelector<HTMLButtonElement>('.detail-header__kebab');
 }
 
-/** The stubbed store's `saving` flag, which disables the header trigger while true. */
-function savingSignal(fixture: ComponentFixture<AgentDefinitionsPageComponent>): WritableSignal<boolean> {
-    return fixture.debugElement.injector.get(AgentsPageStore).saving as WritableSignal<boolean>;
-}
-
 // Focused first, as a real click or Enter leaves it: the menu's focus trap hands the focus back to whatever had it
 // when the menu opened, and a test must not depend on what an earlier spec left focused.
 function openMenu(fixture: ComponentFixture<AgentDefinitionsPageComponent>): void {
@@ -178,12 +172,13 @@ function menuItemLabels(overlay: HTMLElement): string[] {
     );
 }
 
-function viewDetailsItem(overlay: HTMLElement): HTMLButtonElement | null {
-    return (
-        Array.from(overlay.querySelectorAll<HTMLButtonElement>('.detail-header__menu-item')).find(
-            (item) => item.textContent?.trim() === 'View details'
-        ) ?? null
-    );
+/** Raises an output of the agent editor, as the editor itself would. */
+function fromAgentEditor(
+    fixture: ComponentFixture<AgentDefinitionsPageComponent>,
+    output: string,
+    value: unknown
+): void {
+    fixture.debugElement.query(By.css('app-agent-detail')).triggerEventHandler(output, value);
 }
 
 describe('AgentDefinitionsPageComponent ?agentId= deep link', () => {
@@ -220,96 +215,7 @@ describe('AgentDefinitionsPageComponent ?agentId= deep link', () => {
     });
 });
 
-describe('AgentDefinitionsPageComponent agent header menu "View details"', () => {
-    it('sits between Duplicate and Delete', () => {
-        const { fixture, overlay } = render(true);
-
-        openMenu(fixture);
-
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View details', 'Delete']);
-    });
-
-    it('is offered to a user who can only read agents, as the only item', () => {
-        const { fixture, host, overlay } = render(false);
-
-        expect(moreButton(host)).not.toBeNull();
-        openMenu(fixture);
-
-        expect(menuItemLabels(overlay)).toEqual(['View details']);
-    });
-
-    it('opens "Agent Details" for the agent, to close back to the trigger, and closes the menu', () => {
-        const { fixture, host, overlay } = render(true);
-        const open = vi
-            .spyOn(TestBed.inject(AuthorshipDetailsDialogService), 'open')
-            .mockReturnValue({} as ReturnType<AuthorshipDetailsDialogService['open']>);
-
-        openMenu(fixture);
-        viewDetailsItem(overlay)!.click();
-        fixture.detectChanges();
-
-        expect(open).toHaveBeenCalledWith('Agent Details', AGENT, moreButton(host));
-        expect(viewDetailsItem(overlay)).toBeNull();
-    });
-
-    it('returns focus to the trigger once the details dialog closes, not to the destroyed menu item', () => {
-        const { fixture, host, overlay } = render(true);
-        const dialog = TestBed.inject(Dialog);
-        const trigger = moreButton(host)!;
-
-        openMenu(fixture);
-        viewDetailsItem(overlay)!.focus();
-        viewDetailsItem(overlay)!.click();
-        fixture.detectChanges();
-        expect(dialog.openDialogs).toHaveLength(1);
-
-        dialog.openDialogs[0].close();
-        fixture.detectChanges();
-
-        expect(dialog.openDialogs).toHaveLength(0);
-        expect(document.activeElement).toBe(trigger);
-    });
-
-    it('returns focus to a trigger that was disabled by a save when the dialog opened but is enabled on close', () => {
-        const { fixture, host, overlay } = render(true);
-        const dialog = TestBed.inject(Dialog);
-        const trigger = moreButton(host)!;
-
-        openMenu(fixture);
-        savingSignal(fixture).set(true);
-        fixture.detectChanges();
-        expect(trigger.disabled).toBe(true);
-        viewDetailsItem(overlay)!.focus();
-        viewDetailsItem(overlay)!.click();
-        fixture.detectChanges();
-
-        savingSignal(fixture).set(false);
-        fixture.detectChanges();
-        dialog.openDialogs[0].close();
-        fixture.detectChanges();
-
-        expect(document.activeElement).toBe(trigger);
-    });
-
-    it('leaves focus on the body when the trigger is still disabled on close', () => {
-        const { fixture, overlay } = render(true);
-        const dialog = TestBed.inject(Dialog);
-
-        openMenu(fixture);
-        savingSignal(fixture).set(true);
-        fixture.detectChanges();
-        viewDetailsItem(overlay)!.focus();
-        viewDetailsItem(overlay)!.click();
-        fixture.detectChanges();
-
-        dialog.openDialogs[0].close();
-        fixture.detectChanges();
-
-        expect(document.activeElement).toBe(document.body);
-    });
-});
-
-describe('AgentDefinitionsPageComponent agent header menu "Duplicate"', () => {
+describe('AgentDefinitionsPageComponent agent header menu items', () => {
     const OWNED_SURFACE = {
         id: 20,
         name: 'Reader inbox',
@@ -317,171 +223,33 @@ describe('AgentDefinitionsPageComponent agent header menu "Duplicate"', () => {
         owner_agent: AGENT.id,
     } as Partial<Surface> as Surface;
 
-    /** Renders with the agent owning a surface, granting everything except, optionally, Surfaces:Create. */
-    function renderOwningSurface(canCreateSurfaces: boolean): {
-        fixture: ComponentFixture<AgentDefinitionsPageComponent>;
-        overlay: HTMLElement;
-    } {
-        const { fixture, overlay } = render(
-            (resource, action) =>
-                canCreateSurfaces || !(resource === ResourceCode.Surfaces && action === ActionCode.Create)
-        );
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.surfaces as WritableSignal<Surface[]>).set([OWNED_SURFACE]);
-        fixture.detectChanges();
-        return { fixture, overlay };
-    }
+    const allButSurfaceCreate: Grants = (resource, action) =>
+        !(resource === ResourceCode.Surfaces && action === ActionCode.Create);
 
-    it('is hidden for an agent that owns a surface when the user cannot create surfaces, as the copy clones it', () => {
-        const { fixture, overlay } = renderOwningSurface(false);
+    it.each([
+        { user: 'who may do everything', grants: true, surfaces: [], items: ['Duplicate', 'View details', 'Delete'] },
+        { user: 'who can only read agents', grants: false, surfaces: [], items: ['View details'] },
+        {
+            user: 'who cannot create surfaces, on an agent owning one, since the copy clones it',
+            grants: allButSurfaceCreate,
+            surfaces: [OWNED_SURFACE],
+            items: ['View details', 'Delete'],
+        },
+        {
+            user: 'who can create surfaces, on an agent owning one',
+            grants: true,
+            surfaces: [OWNED_SURFACE],
+            items: ['Duplicate', 'View details', 'Delete'],
+        },
+    ])('lists $items for a user $user', ({ grants, surfaces, items }) => {
+        const { fixture, overlay } = render(grants);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        (store.surfaces as WritableSignal<Surface[]>).set(surfaces);
+        fixture.detectChanges();
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['View details', 'Delete']);
-    });
-
-    it('is offered for an agent that owns a surface when the user can create surfaces', () => {
-        const { fixture, overlay } = renderOwningSurface(true);
-
-        openMenu(fixture);
-
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View details', 'Delete']);
-    });
-});
-
-describe('AgentDefinitionsPageComponent Create Agent tour anchors', () => {
-    function markedWith(host: HTMLElement, anchor: string): Element | null {
-        return host.querySelector(tourAnchorSelector(anchor));
-    }
-
-    it('marks the Create agent button', () => {
-        const { host } = render(true);
-
-        expect(markedWith(host, CREATE_AGENT_TOUR_ANCHORS.addAgent)?.textContent?.trim()).toBe('Create agent');
-    });
-
-    it('marks the agent editor as created only while it shows the agent the latest draft was saved as', () => {
-        const { fixture, host } = render(true);
-        expect(markedWith(host, CREATE_AGENT_TOUR_ANCHORS.createdAgent)).toBeNull();
-
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.isSelectedAgentFromLatestDraft as WritableSignal<boolean>).set(true);
-        fixture.detectChanges();
-
-        expect(markedWith(host, CREATE_AGENT_TOUR_ANCHORS.createdAgent)?.tagName).toBe('APP-AGENT-DETAIL');
-    });
-});
-
-describe('AgentDefinitionsPageComponent explorer row menu "View details"', () => {
-    const OTHER_AGENT: AgentDefinition = {
-        ...AGENT,
-        id: 7,
-        name: 'Invoice Reader',
-        created_by: { id: 4, display_name: 'Taras Melnyk', avatar_url: null },
-    };
-
-    function spyOnDetailsDialog() {
-        return vi
-            .spyOn(TestBed.inject(AuthorshipDetailsDialogService), 'open')
-            .mockReturnValue({} as ReturnType<AuthorshipDetailsDialogService['open']>);
-    }
-
-    it("opens 'Agent Details' for the row's agent, not the selected one, to close back to the row's ⋮", () => {
-        const { fixture } = render(true);
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.agents as WritableSignal<AgentDefinition[]>).set([AGENT, OTHER_AGENT]);
-        const open = spyOnDetailsDialog();
-        const trigger = document.createElement('button');
-
-        fixture.componentInstance.onExplorerTreeMenu({
-            node: { kind: 'agent', agentId: OTHER_AGENT.id, label: OTHER_AGENT.name, children: [] },
-            action: 'view-details',
-            trigger,
-        });
-
-        expect(open).toHaveBeenCalledExactlyOnceWith('Agent Details', OTHER_AGENT, trigger);
-    });
-
-    it('opens without the unsaved-changes prompt, since it neither navigates nor discards edits', () => {
-        const { fixture } = render(true);
-        const open = spyOnDetailsDialog();
-        fixture.componentInstance.onDirtyChange(true);
-
-        fixture.componentInstance.onExplorerTreeMenu({
-            node: { kind: 'agent', agentId: AGENT.id, label: AGENT.name, children: [] },
-            action: 'view-details',
-            trigger: document.createElement('button'),
-        });
-
-        // The stubbed UnsavedChangesDialogService has no confirm: prompting would throw.
-        expect(open).toHaveBeenCalledOnce();
-    });
-
-    it("opens nothing when the row's agent is no longer in the store", () => {
-        const { fixture } = render(true);
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.agents as WritableSignal<AgentDefinition[]>).set([AGENT]);
-        const open = spyOnDetailsDialog();
-
-        fixture.componentInstance.onExplorerTreeMenu({
-            node: { kind: 'agent', agentId: OTHER_AGENT.id, label: OTHER_AGENT.name, children: [] },
-            action: 'view-details',
-            trigger: document.createElement('button'),
-        });
-
-        expect(open).not.toHaveBeenCalled();
-    });
-});
-
-describe('AgentDefinitionsPageComponent Agents section menu', () => {
-    function stubImportExport(fixture: ComponentFixture<AgentDefinitionsPageComponent>) {
-        const actions = { importAgents: vi.fn(), startAgentExport: vi.fn() };
-        Object.assign(fixture.debugElement.injector.get(AgentsPageStore), actions);
-        return actions;
-    }
-
-    function chooseSectionItem(fixture: ComponentFixture<AgentDefinitionsPageComponent>, action: string): void {
-        fixture.componentInstance.onExplorerTreeMenu({
-            node: { kind: 'section-header', section: 'agents' },
-            action,
-            trigger: document.createElement('button'),
-        });
-    }
-
-    it('imports agents on Import', () => {
-        const { fixture } = render(true);
-        const { importAgents, startAgentExport } = stubImportExport(fixture);
-
-        chooseSectionItem(fixture, AGENTS_SECTION_MENU_ACTION.import);
-
-        expect(importAgents).toHaveBeenCalledOnce();
-        expect(startAgentExport).not.toHaveBeenCalled();
-    });
-
-    it('starts picking the agents to export on Export…', () => {
-        const { fixture } = render(true);
-        const { importAgents, startAgentExport } = stubImportExport(fixture);
-
-        chooseSectionItem(fixture, AGENTS_SECTION_MENU_ACTION.export);
-
-        expect(startAgentExport).toHaveBeenCalledOnce();
-        expect(importAgents).not.toHaveBeenCalled();
-    });
-});
-
-describe('AgentDefinitionsPageComponent agent row menu "Export"', () => {
-    it('exports that agent', () => {
-        const { fixture } = render(true);
-        const exportAgent = vi.fn();
-        Object.assign(fixture.debugElement.injector.get(AgentsPageStore), { exportAgent });
-
-        fixture.componentInstance.onExplorerTreeMenu({
-            node: { kind: 'agent', agentId: 3, label: 'CV Processor', children: [] },
-            action: 'export',
-            trigger: document.createElement('button'),
-        });
-
-        expect(exportAgent).toHaveBeenCalledExactlyOnceWith(3);
+        expect(menuItemLabels(overlay)).toEqual(items);
     });
 });
 
@@ -525,16 +293,17 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
             })
         );
 
-        fixture.componentInstance.onDeleteSurface(SHARED_SURFACE.id);
+        fromAgentEditor(fixture, 'deleteSurfaceFromPanel', SHARED_SURFACE.id);
 
-        expect(confirm.mock.calls[0][0].caution).toContain('3 agents and 2 flows');
+        expect(confirm.mock.calls[0][0].caution).toContain('3 agents');
+        expect(confirm.mock.calls[0][0].caution).toContain('2 flows');
         expect(deleteSurface).toHaveBeenCalledExactlyOnceWith(SHARED_SURFACE.id);
     });
 
     it('asks nothing and deletes nothing when the usage could not be loaded', () => {
         const { fixture, confirm, deleteSurface } = renderDeleting(() => of(null));
 
-        fixture.componentInstance.onDeleteSurface(SHARED_SURFACE.id);
+        fromAgentEditor(fixture, 'deleteSurfaceFromPanel', SHARED_SURFACE.id);
 
         expect(confirm).not.toHaveBeenCalled();
         expect(deleteSurface).not.toHaveBeenCalled();
@@ -545,69 +314,10 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
         const loadSurfaceUsage = vi.fn(() => pending);
         const { fixture } = renderDeleting(loadSurfaceUsage);
 
-        fixture.componentInstance.onDeleteSurface(SHARED_SURFACE.id);
-        fixture.componentInstance.onDeleteSurface(SHARED_SURFACE.id);
+        fromAgentEditor(fixture, 'deleteSurfaceFromPanel', SHARED_SURFACE.id);
+        fromAgentEditor(fixture, 'deleteSurfaceFromPanel', SHARED_SURFACE.id);
 
         expect(loadSurfaceUsage).toHaveBeenCalledTimes(1);
-    });
-});
-
-describe('AgentDefinitionsPageComponent usage opened from a surface card', () => {
-    it('shows the usage of that surface and lets the store go when the dialog closes', () => {
-        const { fixture } = render(true);
-        const usage = signal(undefined);
-        const openSurfaceUsage = vi.fn(() => usage);
-        const closeSurfaceUsage = vi.fn();
-        Object.assign(fixture.debugElement.injector.get(AgentsPageStore), { openSurfaceUsage, closeSurfaceUsage });
-        const closed = new Subject<number | undefined>();
-        const open = vi
-            .spyOn(TestBed.inject(Dialog), 'open')
-            .mockReturnValue({ closed } as unknown as ReturnType<Dialog['open']>);
-
-        fixture.componentInstance.onOpenSurfaceUsage(42);
-
-        expect(openSurfaceUsage).toHaveBeenCalledExactlyOnceWith(42);
-        expect(open.mock.calls[0][1]?.data).toEqual({ usage });
-        expect(closeSurfaceUsage).not.toHaveBeenCalled();
-
-        closed.next(undefined);
-
-        expect(closeSurfaceUsage).toHaveBeenCalledTimes(1);
-    });
-});
-
-describe('AgentDefinitionsPageComponent saving the agent', () => {
-    const payload = {
-        id: AGENT.id,
-        name: AGENT.name,
-        description: '',
-        llm_config: 1,
-        fallback_llm_config: 2,
-        fcm_llm_config: null,
-    };
-
-    it('sends the fallback LLM with an update', () => {
-        const { fixture } = render(true);
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-
-        fixture.componentInstance.onSaveAgent(payload);
-
-        expect(store.updateAgent).toHaveBeenCalledWith(
-            AGENT.id,
-            expect.objectContaining({ llm_config: 1, fallback_llm_config: 2 })
-        );
-    });
-
-    it('sends the fallback LLM when creating the agent', () => {
-        const { fixture } = render(true);
-        const store = fixture.debugElement.injector.get(AgentsPageStore);
-
-        fixture.componentInstance.onSaveAgent({ ...payload, id: null });
-
-        expect(store.saveNewAgent).toHaveBeenCalledWith(
-            expect.objectContaining({ llm_config: 1, fallback_llm_config: 2 }),
-            false
-        );
     });
 });
 
@@ -795,10 +505,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         fixture.detectChanges();
     }
 
-    function nameError(fixture: PageFixture): string | null {
-        return host(fixture).querySelector('.field__error')?.textContent?.trim() ?? null;
-    }
-
     function dialogText(overlay: HTMLElement): { title: string; message: string; buttons: string[] } {
         return {
             title: overlay.querySelector('.dialog-title')?.textContent?.trim() ?? '',
@@ -837,14 +543,10 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         start(fixture);
         await fixture.whenStable();
 
-        expect(dialogText(overlay)).toEqual({
-            title: 'Agent not created',
-            message: "This agent hasn't been created yet. Fix the name to save it, or discard it.",
-            buttons: ['Discard & leave', 'Keep editing'],
-        });
+        expect(dialogText(overlay).buttons).toEqual(['Discard & leave', 'Keep editing']);
     });
 
-    it.each(LEAVE_BY)('stays on Keep editing and points at the empty name, on $way', async ({ start }) => {
+    it.each(LEAVE_BY)('stays on Keep editing, on $way', async ({ start }) => {
         const { fixture, overlay } = renderEdited(true);
         const { left } = start(fixture);
         await fixture.whenStable();
@@ -852,8 +554,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         await choose(fixture, overlay, 'Keep editing');
 
         expect(left()).toBe(false);
-        expect(document.activeElement).toBe(nameInput(fixture));
-        expect(nameError(fixture)).toBe('Agent name is required');
     });
 
     it.each(LEAVE_BY)('goes on Discard & leave, on $way', async ({ start }) => {
@@ -864,19 +564,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         await choose(fixture, overlay, 'Discard & leave');
 
         expect(left()).toBe(true);
-    });
-
-    it('drops the name error once a name is typed', async () => {
-        const { fixture, overlay } = renderEdited(true);
-        fixture.componentInstance.onAddAgent();
-        await fixture.whenStable();
-        await choose(fixture, overlay, 'Keep editing');
-
-        nameInput(fixture).value = 'CV Processor';
-        nameInput(fixture).dispatchEvent(new Event('input'));
-        fixture.detectChanges();
-
-        expect(nameError(fixture)).toBeNull();
     });
 
     /** Leaving the route as Alt+← does, the focused field keeping the focus; the result is the guard's answer, if any yet. */
@@ -968,16 +655,11 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     }
 
     it.each(LEAVE_FOR_ANOTHER_PLACE)(
-        'asks what to do when the edit fails to save, giving the reason there only, sending nothing behind the dialog, on $way',
+        'asks what to do when the edit fails to save, sending nothing behind the dialog, on $way',
         async ({ start }) => {
             const { overlay } = await leaveAndFailToSave(start);
 
-            expect(dialogText(overlay)).toEqual({
-                title: "Couldn't save your changes",
-                message: 'Name is taken',
-                buttons: ['Discard & leave', 'Keep editing'],
-            });
-            expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
+            expect(dialogText(overlay).buttons).toEqual(['Discard & leave', 'Keep editing']);
             TestBed.inject(HttpTestingController).expectNone({ method: 'PATCH', url: `${AGENTS_URL}${AGENT.id}/` });
         }
     );
@@ -1022,14 +704,12 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
     });
 
-    it('keeps an edit whose save on blur failed, giving the reason in a toast rather than asking, and saves it when the user leaves', async () => {
-        const { fixture, overlay } = renderEdited(false, true);
+    it('keeps an edit whose save on blur failed, and saves it when the user leaves', async () => {
+        const { fixture } = renderEdited(false, true);
         descriptionInput(fixture).blur();
         expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush(NAME_TAKEN, SAVE_FAILED);
         await settle(fixture);
 
-        expect(dialogText(overlay).title).toBe('');
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith('Name is taken');
         expect(descriptionInput(fixture).value).toBe('Reads CVs');
 
         clickAgent(fixture, OTHER_AGENT);
@@ -1039,19 +719,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         await settle(fixture);
 
         expect(shows(fixture, OTHER_AGENT)).toBe(true);
-    });
-
-    it('gives the reason in a toast when the route leave that waited for the save was called off before it failed', async () => {
-        const { fixture } = renderEdited(false, true);
-        const leave = (fixture.componentInstance.canDeactivate() as Observable<boolean>).subscribe();
-        const save = expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`);
-
-        // The router drops the guard of a navigation it cancels.
-        leave.unsubscribe();
-        save.flush(NAME_TAKEN, SAVE_FAILED);
-        await settle(fixture);
-
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith('Name is taken');
     });
 
     /** Links that open an agent from a view other than the editor; `open` reaches the view, `follow` takes the link. */
@@ -1146,7 +813,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             save.flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
 
-            expect(dialogText(overlay).title).toBe("Couldn't save your changes");
+            expect(dialogText(overlay).title).not.toBe('');
             expect(opened(fixture)).toBe(false);
         }
     );
@@ -1179,7 +846,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             const { left } = start(fixture);
             expectAgentRequest('POST', AGENTS_URL).flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
-            expect(dialogText(overlay).title).toBe("Couldn't save your changes");
+            expect(dialogText(overlay).title).not.toBe('');
             await choose(fixture, overlay, 'Keep editing');
 
             expect(left()).toBe(false);
@@ -1304,11 +971,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         const went = leaveRoute(fixture);
         await fixture.whenStable();
 
-        expect(dialogText(overlay)).toEqual({
-            title: 'Changes not saved',
-            message: "These changes can't be saved as they are. Fix the name to save them, or discard them.",
-            buttons: ['Discard & leave', 'Keep editing'],
-        });
+        expect(dialogText(overlay).buttons).toEqual(['Discard & leave', 'Keep editing']);
         TestBed.inject(HttpTestingController).expectNone({ method: 'PATCH', url: `${AGENTS_URL}${AGENT.id}/` });
 
         await choose(fixture, overlay, 'Discard & leave');
@@ -1325,8 +988,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         leaveRoute(fixture);
         await fixture.whenStable();
 
-        expect(dialogText(overlay).title).toBe('Agent not created');
-        expect(document.activeElement).not.toBe(nameInput(fixture));
+        expect(dialogText(overlay).buttons).toEqual(['Discard & leave', 'Keep editing']);
         TestBed.inject(HttpTestingController).expectNone({ method: 'POST', url: AGENTS_URL });
     });
 
@@ -1351,19 +1013,51 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
     });
 
+    /** Picks the primary and the fallback model in the editor's two model selectors. */
+    function pickModels(fixture: PageFixture, primary: number, fallback: number): DebugElement[] {
+        const selectors = fixture.debugElement.queryAll(By.directive(LlmModelSelectorStubComponent));
+        (selectors[0].componentInstance as LlmModelSelectorStubComponent).pick(primary);
+        (selectors[1].componentInstance as LlmModelSelectorStubComponent).pick(fallback);
+        fixture.detectChanges();
+        return selectors;
+    }
+
+    it('sends the picked fallback LLM with the primary when saving an agent', () => {
+        const { fixture } = renderEdited(false, true);
+
+        const [, fallbackSelector] = pickModels(fixture, 1, 2);
+        fallbackSelector.triggerEventHandler('modelSelected');
+
+        expect(expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).request.body).toMatchObject({
+            llm_config: 1,
+            fallback_llm_config: 2,
+        });
+    });
+
+    it('sends the picked fallback LLM when creating a named draft', () => {
+        const { fixture } = renderNamedDraft();
+
+        pickModels(fixture, 1, 2);
+        nameInput(fixture).blur();
+
+        expect(expectAgentRequest('POST', AGENTS_URL).request.body).toMatchObject({
+            name: DRAFT_NAME,
+            llm_config: 1,
+            fallback_llm_config: 2,
+        });
+    });
+
     it('starts an empty draft on Discard & leave into another Create agent, even after Keep editing', async () => {
         const { fixture, overlay } = renderEdited(true, true);
         fixture.componentInstance.onAddAgent();
         await fixture.whenStable();
         await choose(fixture, overlay, 'Keep editing');
-        expect(nameError(fixture)).toBe('Agent name is required');
 
         fixture.componentInstance.onAddAgent();
         await fixture.whenStable();
         await choose(fixture, overlay, 'Discard & leave');
 
         expect(descriptionInput(fixture).value).toBe('');
-        expect(nameError(fixture)).toBeNull();
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
     });
 });

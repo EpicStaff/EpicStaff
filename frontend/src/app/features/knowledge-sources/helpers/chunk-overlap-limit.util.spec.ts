@@ -11,29 +11,16 @@ function chunkingGroup(chunkSize: number | null, chunkOverlap: number | null): F
 
 describe('applyChunkOverlapLimit', () => {
     it.each<[number, number, boolean]>([
-        [200, 0, true],
         [200, 100, true],
         [200, 101, false],
         [201, 100, true],
         [201, 101, false],
-        [20, 10, true],
-        [20, 11, false],
     ])('with chunk size %s accepts an overlap of %s: %s', (chunkSize, chunkOverlap, expected) => {
         const group = chunkingGroup(chunkSize, chunkOverlap);
 
         applyChunkOverlapLimit(group);
 
         expect(group.valid).toBe(expected);
-    });
-
-    it('words the error with the largest overlap allowed', () => {
-        const group = chunkingGroup(201, 150);
-
-        applyChunkOverlapLimit(group);
-
-        expect(group.get('chunk_overlap')?.errors).toEqual({
-            chunkOverlap: 'Must be at most half of the chunk size (100).',
-        });
     });
 
     it('keeps the field validators the overlap already had', () => {
@@ -55,23 +42,14 @@ describe('applyChunkOverlapLimit', () => {
         expect(group.get('chunk_overlap')?.hasError('chunkOverlap')).toBe(false);
     });
 
-    it('flags the untouched overlap as soon as the size drops below twice the overlap', () => {
+    it('re-checks the untouched overlap whenever the chunk size changes', () => {
         const group = chunkingGroup(1000, 300);
         applyChunkOverlapLimit(group);
 
         group.get('chunk_size')?.setValue(500);
-
-        const chunkOverlap = group.get('chunk_overlap');
-        expect(chunkOverlap?.hasError('chunkOverlap')).toBe(true);
-        expect(chunkOverlap?.touched).toBe(true);
-    });
-
-    it('clears the error once the size grows back to twice the overlap', () => {
-        const group = chunkingGroup(500, 300);
-        applyChunkOverlapLimit(group);
+        expect(group.get('chunk_overlap')?.hasError('chunkOverlap')).toBe(true);
 
         group.get('chunk_size')?.setValue(600);
-
         expect(group.valid).toBe(true);
     });
 

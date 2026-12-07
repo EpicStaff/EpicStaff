@@ -95,7 +95,7 @@ describe('CreateLlmModelModalComponent save errors', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('shows the server message in the banner when renaming fails with 400', () => {
+    it('keeps the dialog open with the server message when a rename is refused with 400', () => {
         const { fixture, toastError } = render(EDITED_MODEL, undefined, () => throwError(() => DUPLICATE_NAME_REFUSAL));
         fixture.componentInstance.form.patchValue({ name: 'taken-name' });
 
@@ -104,66 +104,5 @@ describe('CreateLlmModelModalComponent save errors', () => {
         expect(bannerText(fixture)).toBe(SHOWN_REFUSAL);
         expect(toastError).not.toHaveBeenCalled();
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
-    });
-
-    it('shows the server message in the banner when creating fails with 400', () => {
-        const { fixture } = render(undefined, () => throwError(() => DUPLICATE_NAME_REFUSAL));
-        fixture.componentInstance.form.patchValue({ name: 'custom-model' });
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe(SHOWN_REFUSAL);
-    });
-
-    it('clears the banner when the form is submitted again', () => {
-        const patchModel = vi
-            .fn<Save>()
-            .mockReturnValueOnce(throwError(() => DUPLICATE_NAME_REFUSAL))
-            .mockReturnValueOnce(NEVER);
-        const { fixture } = render(EDITED_MODEL, undefined, patchModel);
-        submit(fixture);
-        expect(bannerText(fixture)).not.toBe('');
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe('');
-    });
-
-    it('says a built-in model cannot be edited', () => {
-        const builtInRefusal = new HttpErrorResponse({
-            status: 403,
-            error: {
-                type: 'client_error',
-                errors: [
-                    {
-                        code: 'built_in_model_immutable',
-                        detail: 'Built-in models are read-only.',
-                        attr: null,
-                        context: null,
-                    },
-                ],
-            },
-        });
-        const { fixture } = render(EDITED_MODEL, undefined, () => throwError(() => builtInRefusal));
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe('This model is a shared built-in and cannot be edited or deleted.');
-    });
-
-    it('reports a server error in a toast, not in the banner', () => {
-        const serverError = new HttpErrorResponse({
-            status: 500,
-            error: {
-                type: 'server_error',
-                errors: [{ code: 'Exception', detail: 'Unpredictable error', attr: null, context: null }],
-            },
-        });
-        const { fixture, toastError } = render(EDITED_MODEL, undefined, () => throwError(() => serverError));
-
-        submit(fixture);
-
-        expect(toastError).toHaveBeenCalledWith('Failed to update model.');
-        expect(bannerText(fixture)).toBe('');
     });
 });

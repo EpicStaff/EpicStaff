@@ -72,14 +72,6 @@ def test_provider_override_applies(registry):
     assert temperature.for_provider("openai").maximum == 2
 
 
-def test_embedding_kind_limited_to_runtime_providers(registry):
-    embedding_providers = {
-        provider.name for provider in registry.providers() if ModelKind.EMBEDDING in provider.kinds
-    }
-
-    assert embedding_providers == {"openai", "gemini", "cohere", "mistral", "together_ai"}
-
-
 def test_every_runtime_provider_declares_its_settings_for_custom_models(registry):
     for provider in registry.providers():
         assert set(provider.kinds) <= set(provider.common_parameters), provider.name
@@ -220,6 +212,10 @@ def test_providers_litellm_lists_no_models_for_take_typed_model_names(registry):
         "petals",
         "galadriel",
         "compactifai",
+        "xinference",
+        # LiteLLM lists LLM models for these, but no embedding models.
+        "sagemaker",
+        "watsonx",
     ):
         assert registry.provider(name).custom_models is True, name
 
@@ -259,3 +255,55 @@ def test_main_secret_argument_names_where_the_api_key_secret_goes(tmp_path, fiel
     data["providers"]["openai"].update(fields)
 
     assert _load_variant(tmp_path, data).provider("openai").main_secret_argument == argument
+
+
+REGION_FIELD = {"label": "Region", "litellm_argument": "oci_region"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "argument"),
+    [
+        ({}, "api_base"),
+        ({"providers__openai__connection_fields__region": REGION_FIELD}, "oci_region"),
+        ({}, "model"),
+        ({}, "api_version"),
+        ({}, "extra_headers"),
+        ({}, "input"),
+        ({}, "messages"),
+    ],
+    ids=["endpoint-field", "connection-field", "model", "api-version", "headers", "input", "messages"],
+)
+def test_a_main_secret_argument_another_argument_uses_is_refused(tmp_path, changes, argument):
+    data = _variant(**changes)
+    data["providers"]["openai"]["main_secret_argument"] = argument
+
+    with pytest.raises(ValueError, match=f"providers.openai.main_secret_argument: {argument} "):
+        _load_variant(tmp_path, data)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (
+            {},
+            (
+                "Provider key",
+                "The stored secret that holds the provider key: the API key from your AI provider",
+            ),
+        ),
+        (
+            {"main_secret_label": "Private key", "main_secret_help_text": "The PEM key"},
+            ("Private key", "The PEM key"),
+        ),
+    ],
+    ids=["default", "set"],
+)
+def test_main_secret_label_and_help_text_describe_the_secret_to_the_form(
+    tmp_path, fields, expected
+):
+    data = _variant()
+    data["providers"]["openai"].update(fields)
+
+    provider = _load_variant(tmp_path, data).provider("openai")
+
+    assert (provider.main_secret_label, provider.main_secret_help_text) == expected

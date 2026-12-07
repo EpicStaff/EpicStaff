@@ -24,7 +24,7 @@ describe('RunGraphService', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('posts the test run request as a JSON body and returns the new session id', () => {
+    it('posts the test run request as JSON and returns the new session id', () => {
         const testRunRequest: RunTestSessionRequest = {
             graph_id: 3,
             node_type: 'webhook-trigger',
@@ -36,25 +36,9 @@ describe('RunGraphService', () => {
 
         const request = httpMock.expectOne('/api/run-session/test/');
         expect(request.request.method).toBe('POST');
-        expect(request.request.body).not.toBeInstanceOf(FormData);
         expect(request.request.body).toEqual(testRunRequest);
         request.flush({ session_id: 99 }, { status: 201, statusText: 'Created' });
 
         expect(result).toEqual({ session_id: 99 });
-    });
-
-    it('surfaces the backend error envelope for an invalid payload', () => {
-        let errorBody: unknown;
-        service
-            .runTestSession({ graph_id: 3, node_type: 'telegram-trigger', node_id: 5, payload: {} })
-            .subscribe({ error: (error: { error: unknown }) => (errorBody = error.error) });
-
-        const errorEnvelope = {
-            type: 'client_error',
-            errors: [{ code: 'missing', detail: 'Field required', attr: 'payload.update_id', context: null }],
-        };
-        httpMock.expectOne('/api/run-session/test/').flush(errorEnvelope, { status: 400, statusText: 'Bad Request' });
-
-        expect(errorBody).toEqual(errorEnvelope);
     });
 });

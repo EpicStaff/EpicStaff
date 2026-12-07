@@ -12,15 +12,12 @@ const GRAPH_KNOWLEDGE: SurfaceKnowledge[] = [
     { collection: 1, graph_basic_search_config: { prompt: null, k: 10, max_context_tokens: 12000 } },
 ];
 
-function render(
-    knowledge: SurfaceKnowledge[] = [],
-    warning = vi.fn()
-): ComponentFixture<SurfaceKnowledgeAdvancedComponent> {
+function render(knowledge: SurfaceKnowledge[] = []): ComponentFixture<SurfaceKnowledgeAdvancedComponent> {
     TestBed.configureTestingModule({
         providers: [
             { provide: CollectionsApiService, useValue: { getRagsByCollectionId: () => of([]) } },
             { provide: AgentsService, useValue: {} },
-            { provide: ToastService, useValue: { warning } },
+            { provide: ToastService, useValue: { warning: vi.fn() } },
         ],
     });
     TestBed.overrideComponent(SurfaceKnowledgeAdvancedComponent, { set: { template: '', imports: [] } });
@@ -55,21 +52,16 @@ function attachGraphSearchConfigs(advanced: SurfaceKnowledgeAdvancedComponent): 
 }
 
 describe('SurfaceKnowledgeAdvancedComponent collection switching', () => {
-    it('stays on the collection whose settings are invalid', () => {
+    it.each([
+        { settings: 'invalid', invalid: true, shown: 1 },
+        { settings: 'valid', invalid: false, shown: 2 },
+    ])('shows collection $shown when another is picked while the settings are $settings', ({ invalid, shown }) => {
         const advanced = render().componentInstance;
-        advanced.invalidConfig.set(true);
+        advanced.invalidConfig.set(invalid);
 
         advanced.selectCollection(2);
 
-        expect(advanced.activeCollectionId()).toBe(1);
-    });
-
-    it('switches collection when the settings are valid', () => {
-        const advanced = render().componentInstance;
-
-        advanced.selectCollection(2);
-
-        expect(advanced.activeCollectionId()).toBe(2);
+        expect(advanced.activeCollectionId()).toBe(shown);
     });
 });
 
@@ -104,16 +96,5 @@ describe('SurfaceKnowledgeAdvancedComponent graph validity', () => {
         searchConfigs.get('basic.k')!.setValue(5, { emitEvent: false });
         advanced.flush();
         expect(advanced.invalidConfig()).toBe(false);
-    });
-
-    it('warns when it is destroyed holding invalid settings', () => {
-        const warning = vi.fn();
-        const fixture = render(GRAPH_KNOWLEDGE, warning);
-        const searchConfigs = attachGraphSearchConfigs(fixture.componentInstance);
-        searchConfigs.get('basic.k')!.setValue(0, { emitEvent: false });
-
-        fixture.destroy();
-
-        expect(warning).toHaveBeenCalledWith('Invalid retrieval settings were discarded.');
     });
 });

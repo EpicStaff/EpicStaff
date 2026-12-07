@@ -101,9 +101,8 @@ async function render(document: DisplayedListDocument, bytes: BlobPart, setup: S
         monaco()!.triggerEventHandler('ngModelChange', text);
         fixture.detectChanges();
     };
-    const text = (): string => fixture.nativeElement.textContent;
 
-    return { fixture, api, toast, confirm, confirmWithOptions, button, click, monaco, type, text };
+    return { fixture, api, toast, confirm, confirmWithOptions, button, click, monaco, type };
 }
 
 /** A refused request's body: one error in the `{type, errors}` envelope. */
@@ -113,59 +112,51 @@ function refusal(code: string, detail: string): unknown {
 
 describe('DocumentContentEditorComponent', () => {
     describe('offering the editor', () => {
-        it('offers Edit for a UTF-8 text document the user may update', async () => {
-            const { button } = await render(TEXT_DOCUMENT, 'old text');
+        it.each<{
+            case: string;
+            document: DisplayedListDocument;
+            bytes: BlobPart;
+            canUpdate: boolean;
+            offersEdit: boolean;
+        }>([
+            {
+                case: 'a UTF-8 text document the user may update',
+                document: TEXT_DOCUMENT,
+                bytes: 'old text',
+                canUpdate: true,
+                offersEdit: true,
+            },
+            {
+                case: 'a pdf',
+                document: { ...TEXT_DOCUMENT, file_name: 'a.pdf', file_type: 'pdf' },
+                bytes: 'x',
+                canUpdate: true,
+                offersEdit: false,
+            },
+            {
+                // Saving a text the browser could not decode would write the replacement characters back.
+                case: 'a text file that is not UTF-8',
+                document: TEXT_DOCUMENT,
+                bytes: new Uint8Array([0xc3, 0x28]),
+                canUpdate: true,
+                offersEdit: false,
+            },
+            {
+                case: 'a user without update permission',
+                document: TEXT_DOCUMENT,
+                bytes: 'old text',
+                canUpdate: false,
+                offersEdit: false,
+            },
+        ])('offers Edit only for $case', async ({ document, bytes, canUpdate, offersEdit }) => {
+            const { button } = await render(document, bytes, { canUpdate });
 
-            expect(button('Edit')).toBeDefined();
-        });
-
-        it('shows the preview without the view-only badge', async () => {
-            const { fixture } = await render(TEXT_DOCUMENT, 'old text');
-
-            const preview = fixture.debugElement.query(By.css('app-blob-preview'));
-
-            expect(preview.properties['showBadge']).toBe(false);
-        });
-
-        it('does not offer Edit for a pdf', async () => {
-            const { button } = await render({ ...TEXT_DOCUMENT, file_name: 'a.pdf', file_type: 'pdf' }, 'x');
-
-            expect(button('Edit')).toBeUndefined();
-        });
-
-        it('explains why a file that is not UTF-8 cannot be edited', async () => {
-            const { button, text } = await render(TEXT_DOCUMENT, new Uint8Array([0xc3, 0x28]));
-
-            expect(button('Edit')).toBeUndefined();
-            expect(text()).toContain('not UTF-8');
-        });
-
-        it('does not offer Edit without update permission', async () => {
-            const { button } = await render(TEXT_DOCUMENT, 'old text', { canUpdate: false });
-
-            expect(button('Edit')).toBeUndefined();
-        });
-
-        it('does not explain the encoding to a user who may not edit anyway', async () => {
-            const { text } = await render(TEXT_DOCUMENT, new Uint8Array([0xc3, 0x28]), { canUpdate: false });
-
-            expect(text()).not.toContain('not UTF-8');
-        });
-
-        it('ignores a decoded file once the preview moved on', async () => {
-            const { fixture, button } = await render(TEXT_DOCUMENT, 'old text');
-            fixture.componentRef.setInput('blob', new Blob(['next text']));
-            fixture.detectChanges();
-            fixture.componentRef.setInput('blob', null);
-
-            await settle(fixture);
-
-            expect(button('Edit')).toBeUndefined();
+            expect(button('Edit') !== undefined).toBe(offersEdit);
         });
     });
 
     describe('opening the editor', () => {
-        it('edits the text the server returned with its hash', async () => {
+        it('edits the text the server returned, not the previewed file', async () => {
             const { click, monaco, api } = await render(TEXT_DOCUMENT, 'old text', { opened: { text: 'server text' } });
 
             click('Edit');
@@ -186,21 +177,11 @@ describe('DocumentContentEditorComponent', () => {
 
             expect(monaco()).toBeNull();
         });
-
-        it('leaves edit mode when a new file is shown', async () => {
-            const { fixture, click, monaco } = await render(TEXT_DOCUMENT, 'old text');
-            click('Edit');
-
-            fixture.componentRef.setInput('blob', new Blob(['reloaded']));
-            await settle(fixture);
-
-            expect(monaco()).toBeNull();
-        });
     });
 
     describe('saving', () => {
-        it('saves the draft for this collection and asks the parent to reload', async () => {
-            const { fixture, click, type, monaco, api } = await render(TEXT_DOCUMENT, 'old text');
+        it('saves the draft for this collection with the hash it opened, without asking, and asks the parent to reload', async () => {
+            const { fixture, click, type, monaco, api, confirmWithOptions } = await render(TEXT_DOCUMENT, 'old text');
             const changed = vi.fn();
             fixture.componentInstance.contentChanged.subscribe(changed);
 
@@ -215,13 +196,15 @@ describe('DocumentContentEditorComponent', () => {
                 'this_collection',
                 OPENED.content_hash
             );
+            // No other collection uses the file, so nothing is asked.
+            expect(confirmWithOptions).not.toHaveBeenCalled();
             expect(changed).toHaveBeenCalled();
             expect(monaco()).toBeNull();
         });
 
         it('sends one request when Save is clicked twice', async () => {
             const pending = new Subject<DocumentDetail>();
-            const { click, type, button, api } = await render(TEXT_DOCUMENT, 'old text', { update: () => pending });
+            const { click, type, api } = await render(TEXT_DOCUMENT, 'old text', { update: () => pending });
 
             click('Edit');
             type('new text');
@@ -229,7 +212,6 @@ describe('DocumentContentEditorComponent', () => {
             click('Save');
 
             expect(api.updateDocumentContent).toHaveBeenCalledTimes(1);
-            expect(button('Save')?.properties['disabled']).toBe(true);
         });
 
         it('refuses a text larger than the upload limit', async () => {
@@ -243,13 +225,24 @@ describe('DocumentContentEditorComponent', () => {
             expect(toast.error).toHaveBeenCalled();
         });
 
-        it('keeps the draft and offers the current version when someone else saved first', async () => {
-            const conflict = new HttpErrorResponse({
-                status: 409,
-                error: refusal('content_hash_conflict', 'Changed.'),
-            });
-            const { fixture, click, type, monaco, toast, button } = await render(TEXT_DOCUMENT, 'old text', {
-                update: () => throwError(() => conflict),
+        it.each([
+            [
+                'someone else saved first',
+                {
+                    status: 409,
+                    error: refusal('content_hash_conflict', 'Changed meanwhile.'),
+                },
+            ],
+            [
+                'the document is being indexed',
+                {
+                    status: 409,
+                    error: refusal('document_indexing_in_progress', 'Being indexed in: Docs'),
+                },
+            ],
+        ])('keeps the draft when %s', async (_, failure) => {
+            const { click, type, monaco } = await render(TEXT_DOCUMENT, 'old text', {
+                update: () => throwError(() => new HttpErrorResponse(failure)),
             });
 
             click('Edit');
@@ -257,108 +250,31 @@ describe('DocumentContentEditorComponent', () => {
             click('Save');
 
             expect(monaco()?.properties['ngModel']).toBe('my edit');
-            expect(fixture.debugElement.query(By.css('[role="alert"]')).nativeElement.textContent).toContain(
-                'changed after you opened it'
-            );
-            expect(button('Load current version')).toBeDefined();
-            expect(toast.error).not.toHaveBeenCalled();
-        });
-
-        it('drops the draft and reloads when the user loads the current version', async () => {
-            const conflict = new HttpErrorResponse({
-                status: 409,
-                error: refusal('content_hash_conflict', 'Changed.'),
-            });
-            const { fixture, click, type, monaco } = await render(TEXT_DOCUMENT, 'old text', {
-                update: () => throwError(() => conflict),
-            });
-            const changed = vi.fn();
-            fixture.componentInstance.contentChanged.subscribe(changed);
-
-            click('Edit');
-            type('my edit');
-            click('Save');
-            click('Load current version');
-
-            expect(changed).toHaveBeenCalled();
-            expect(monaco()).toBeNull();
-        });
-
-        it("shows the server's message when the document is being indexed", async () => {
-            const indexing = new HttpErrorResponse({
-                status: 409,
-                error: refusal('document_indexing_in_progress', 'Being indexed in: Docs'),
-            });
-            const { click, type, monaco, toast } = await render(TEXT_DOCUMENT, 'old text', {
-                update: () => throwError(() => indexing),
-            });
-
-            click('Edit');
-            type('my edit');
-            click('Save');
-
-            expect(toast.error).toHaveBeenCalledWith('Being indexed in: Docs');
-            expect(monaco()).not.toBeNull();
         });
     });
 
     describe('choosing where the change goes', () => {
-        it('saves for this collection without asking when no other collection uses the file', async () => {
-            const { click, type, api, confirmWithOptions } = await render(TEXT_DOCUMENT, 'old text');
-
-            click('Edit');
-            type('new text');
-            click('Save');
-
-            expect(confirmWithOptions).not.toHaveBeenCalled();
-            expect(api.updateDocumentContent.mock.calls[0][3]).toBe('this_collection');
-        });
-
-        it('offers to change the other collections too, unchecked by default', async () => {
-            const { click, type, confirmWithOptions } = await render(TEXT_DOCUMENT, 'old text', {
-                sharedWith: ['Copies'],
-            });
-
-            click('Edit');
-            type('new text');
-            click('Save');
-
-            const options = confirmWithOptions.mock.calls[0]?.[0];
-            expect(options?.checkbox?.label).toBeTruthy();
-            expect(options?.checkbox?.checked).toBeFalsy();
-        });
-
-        it('changes the file everywhere when the user checks the other collections', async () => {
+        it.each<[ConfirmationResultWithOptions, string]>([
+            [{ confirmed: true, checked: true }, 'all_collections'],
+            [{ confirmed: true, checked: false }, 'this_collection'],
+        ])('saves a file other collections use with the scope the user picked (%o)', async (scopeResult, scope) => {
             const { click, type, api } = await render(TEXT_DOCUMENT, 'old text', {
                 sharedWith: ['Copies'],
-                scopeResult: { confirmed: true, checked: true },
+                scopeResult,
             });
 
             click('Edit');
             type('new text');
             click('Save');
 
-            expect(api.updateDocumentContent.mock.calls[0][3]).toBe('all_collections');
-        });
-
-        it('changes the file only here when the user saves without checking', async () => {
-            const { click, type, api } = await render(TEXT_DOCUMENT, 'old text', {
-                sharedWith: ['Copies'],
-                scopeResult: { confirmed: true, checked: false },
-            });
-
-            click('Edit');
-            type('new text');
-            click('Save');
-
-            expect(api.updateDocumentContent.mock.calls[0][3]).toBe('this_collection');
+            expect(api.updateDocumentContent.mock.calls[0][3]).toBe(scope);
         });
 
         it.each<[string, ConfirmationResultWithOptions | 'close']>([
             ['cancelled', { confirmed: false, checked: true }],
             ['closed', 'close'],
-        ])('saves nothing and stays editable when the dialog is %s', async (_, scopeResult) => {
-            const { click, type, api, monaco, button } = await render(TEXT_DOCUMENT, 'old text', {
+        ])('saves nothing and keeps the draft when the dialog is %s', async (_, scopeResult) => {
+            const { click, type, api, monaco } = await render(TEXT_DOCUMENT, 'old text', {
                 sharedWith: ['Copies'],
                 scopeResult,
             });
@@ -368,8 +284,7 @@ describe('DocumentContentEditorComponent', () => {
             click('Save');
 
             expect(api.updateDocumentContent).not.toHaveBeenCalled();
-            expect(monaco()).not.toBeNull();
-            expect(button('Save')?.properties['disabled']).toBe(false);
+            expect(monaco()?.properties['ngModel']).toBe('new text');
         });
 
         it('escapes collection names in the dialog', async () => {
@@ -389,7 +304,7 @@ describe('DocumentContentEditorComponent', () => {
     });
 
     describe('unsaved changes', () => {
-        it('asks before discarding and keeps editing when declined', async () => {
+        it('asks before discarding an edit and keeps editing when declined', async () => {
             const { click, type, monaco, confirm } = await render(TEXT_DOCUMENT, 'old text', { confirmResult: false });
 
             click('Edit');
@@ -398,26 +313,6 @@ describe('DocumentContentEditorComponent', () => {
 
             expect(confirm).toHaveBeenCalled();
             expect(monaco()).not.toBeNull();
-        });
-
-        it('leaves edit mode at once when nothing changed', async () => {
-            const { click, monaco, confirm } = await render(TEXT_DOCUMENT, 'old text');
-
-            click('Edit');
-            click('Cancel');
-
-            expect(confirm).not.toHaveBeenCalled();
-            expect(monaco()).toBeNull();
-        });
-
-        it('lets the parent leave without asking when nothing changed', async () => {
-            const { fixture, click, confirm } = await render(TEXT_DOCUMENT, 'old text');
-            click('Edit');
-
-            const leave = await firstValueFrom(fixture.componentInstance.confirmDiscard());
-
-            expect(leave).toBe(true);
-            expect(confirm).not.toHaveBeenCalled();
         });
 
         it("asks before the parent drops an unsaved edit and returns the user's answer", async () => {

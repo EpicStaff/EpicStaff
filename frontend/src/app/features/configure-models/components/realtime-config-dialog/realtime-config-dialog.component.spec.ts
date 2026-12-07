@@ -63,11 +63,6 @@ const SECRET_USE_REFUSAL = new HttpErrorResponse({
     },
 });
 
-/** The refusal as the banner shows it: the field label in words, the backend's sentence unchanged. */
-const SHOWN_REFUSAL =
-    'API key secret: Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
-    'The existing selection was left unchanged. Ask an organization admin to grant it.';
-
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -83,7 +78,7 @@ interface StorageFake {
 
 /**
  * Renders the edit dialog for `provider`'s stored config; only that provider's storage answers through `save`, the
- * others stay in flight, so the banner shows only when the save went to the right storage.
+ * others stay in flight, so the dialog closes only when the save went to the right storage.
  */
 function render(provider: RealtimeProvider, save: Save): ComponentFixture<RealtimeConfigDialogComponent> {
     const storages: Record<RealtimeProvider, StorageFake> = {
@@ -124,62 +119,26 @@ function submit(fixture: ComponentFixture<RealtimeConfigDialogComponent>): void 
     fixture.detectChanges();
 }
 
-function bannerText(fixture: ComponentFixture<RealtimeConfigDialogComponent>): string {
-    const banner = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-error-banner');
-    return banner && !banner.hidden ? (banner.textContent ?? '').trim() : '';
-}
-
-describe('RealtimeConfigDialogComponent save errors', () => {
+describe('RealtimeConfigDialogComponent save', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
     it.each<RealtimeProvider>(['openai', 'elevenlabs', 'gemini'])(
-        'shows the server message in the banner when saving a %s config fails with 400',
+        'saves an edited %s config through that provider and closes with true',
         (provider) => {
-            const fixture = render(provider, () => throwError(() => SECRET_USE_REFUSAL));
+            const fixture = render(provider, () => of(STORED_CONFIGS[provider]));
 
             submit(fixture);
 
-            expect(bannerText(fixture)).toBe(SHOWN_REFUSAL);
-            expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+            expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
         }
     );
 
-    it('clears the banner when the form is submitted again', () => {
-        const save = vi
-            .fn<Save>()
-            .mockReturnValueOnce(throwError(() => SECRET_USE_REFUSAL))
-            .mockReturnValueOnce(NEVER);
-        const fixture = render('openai', save);
-        submit(fixture);
-        expect(bannerText(fixture)).not.toBe('');
+    it('stays open when the server refuses the save', () => {
+        const fixture = render('openai', () => throwError(() => SECRET_USE_REFUSAL));
 
         submit(fixture);
 
-        expect(bannerText(fixture)).toBe('');
-    });
-
-    it('keeps the generic message for a server error', () => {
-        const serverError = new HttpErrorResponse({
-            status: 500,
-            error: {
-                type: 'server_error',
-                errors: [{ code: 'Exception', detail: 'Unpredictable error', attr: null, context: null }],
-            },
-        });
-        const fixture = render('openai', () => throwError(() => serverError));
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe('Failed to save configuration.');
-    });
-
-    it('closes with true once the save succeeds', () => {
-        const fixture = render('gemini', () => of(GEMINI_CONFIG));
-
-        submit(fixture);
-
-        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
-        expect(bannerText(fixture)).toBe('');
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 });

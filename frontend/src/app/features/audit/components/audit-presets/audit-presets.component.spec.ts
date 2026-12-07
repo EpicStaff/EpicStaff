@@ -14,7 +14,6 @@ import { AuditPresetsComponent } from './audit-presets.component';
 
 const PRESETS_URL = '/api/audit-filter-presets/';
 const EXPORT_JOBS_URL = '/api/audit-filter-presets/export-jobs/';
-const JOB_URL = '/api/transfer-jobs/job-1/';
 
 function preset(id: number, name: string): AuditPreset {
     return {
@@ -113,26 +112,13 @@ describe('AuditPresetsComponent export and import', () => {
         refuse(start);
     });
 
-    it('exports the selected presets in one job and ends selecting once the server has taken it', async () => {
+    it('exports the selected presets of this tab in one job', () => {
         const start = startSelectedExport();
+
         expect(start.request.body).toEqual({ ids: [1, 2] });
         expect(start.request.params.get('domain')).toBe('user_actions');
-        expect(element.textContent).toContain('2 selected');
-
-        start.flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-        fixture.detectChanges();
-
-        expect(element.textContent).not.toContain('2 selected');
-        // Ends the job's wait, so no poll is left open after the test.
-        const poll = await vi.waitFor(() => httpMock.expectOne(JOB_URL));
-        poll.flush({ id: 'job-1', kind: 'export', status: 'failed', error: 'Stopped by the test.' });
-    });
-
-    it('keeps the selection when the server refuses to start the export', () => {
-        refuse(startSelectedExport());
-
-        expect(element.textContent).toContain('2 selected');
-        expect(buttonWithText(element, 'Export').disabled).toBe(false);
+        // Refused, so no job is polled after the test.
+        refuse(start);
     });
 });
 

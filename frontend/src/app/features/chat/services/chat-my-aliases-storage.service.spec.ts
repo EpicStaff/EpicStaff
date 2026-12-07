@@ -106,6 +106,14 @@ describe('ChatMyAliasesStorageService', () => {
         expect(storage.aliasFor('b-1')).toBe('New');
     });
 
+    it('keeps the names it has when a load fails', () => {
+        storage.reload();
+        responses[0].next([{ binding_id: 'b-1', alias: 'Mike' }]);
+        storage.reload();
+        responses[1].error(new HttpErrorResponse({ status: 500 }));
+        expect(storage.aliasFor('b-1')).toBe('Mike');
+    });
+
     it('shows a save at once, and keeps it over a load that was already in flight', () => {
         storage.reload();
         responses[0].next([{ binding_id: 'b-1', alias: 'Mike' }]);
@@ -132,21 +140,7 @@ describe('ChatMyAliasesStorageService', () => {
         expect(storage.aliasFor('b-2')).toBeNull();
     });
 
-    it('keeps the names it has when a load fails', () => {
-        storage.reload();
-        responses[0].next([{ binding_id: 'b-1', alias: 'Mike' }]);
-        storage.reload();
-        responses[1].error(new HttpErrorResponse({ status: 500 }));
-        expect(storage.aliasFor('b-1')).toBe('Mike');
-    });
-
-    it('sends no request without an active org', () => {
-        TestBed.inject(ActiveOrgService).set(null);
-        storage.reload();
-        expect(chatApi.getMyAliases).not.toHaveBeenCalled();
-    });
-
-    it("is cleared on org switch and logout: the old org's names go, and a load in flight never lands", () => {
+    it("is cleared on org switch and logout: the old org's names go, a load in flight never lands, and none goes out without an org", () => {
         expect(TestBed.inject(APP_STORAGE)).toContain(storage);
         storage.reload();
         responses[0].next([{ binding_id: 'b-1', alias: 'Mike' }]);
@@ -160,5 +154,9 @@ describe('ChatMyAliasesStorageService', () => {
         // Nothing is known for the next org until its own load, or a save there, answers.
         expect(storage.visibleNameOn(desk('b-1'))).toBeNull();
         expect(storage.visibleNameOn(desk('b-2'))).toBeNull();
+
+        TestBed.inject(ActiveOrgService).set(null);
+        storage.reload();
+        expect(chatApi.getMyAliases).toHaveBeenCalledTimes(2);
     });
 });
