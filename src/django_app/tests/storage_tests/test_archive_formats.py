@@ -148,9 +148,7 @@ def _executables_zip() -> bytes:
 
 
 class TestInspectAccepts:
-    @pytest.mark.parametrize(
-        "method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA]
-    )
+    @pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
     def test_a_healthy_zip_in_every_supported_method(self, method):
         buffer = BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=method) as archive:
@@ -198,6 +196,9 @@ class TestInspectAccepts:
         # zipfile cannot extract deflate64: unpacking would fail with a 500, not a 400
         (_with_compression_method(9), "d64.zip", r"unsupported method \(deflate64\)"),
         (_with_compression_method(99), "odd.zip", r"unsupported method \(99\)"),
+        # zipfile inflates bzip2 and LZMA with no output limit, so one read can hold gigabytes
+        (_with_compression_method(zipfile.ZIP_BZIP2), "bz.zip", r"unsupported method \(bzip2\)"),
+        (_with_compression_method(zipfile.ZIP_LZMA), "xz.zip", r"unsupported method \(lzma\)"),
         (_pax_sparse_tar(), "sparse.tar.gz", "not a plain file or folder"),
         (_plain_tar_with_hostile_header(), "bomb.tar", "tar header of"),
     ],
@@ -214,6 +215,8 @@ class TestInspectAccepts:
         "file-and-folder-same-name",
         "deflate64",
         "unknown-method",
+        "bzip2",
+        "lzma",
         "pax-sparse",
         "hostile-header-in-plain-tar",
     ],

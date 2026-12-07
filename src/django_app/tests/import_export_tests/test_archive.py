@@ -168,6 +168,22 @@ def test_an_encrypted_member_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("method", "name"), [(zipfile.ZIP_BZIP2, "bzip2"), (zipfile.ZIP_LZMA, "lzma")]
+)
+def test_a_bzip2_or_lzma_member_is_refused(tmp_path, method, name):
+    # zipfile inflates bzip2 and LZMA with no output limit: a tiny member can fill memory.
+    path = tmp_path / "upload.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(ENVELOPE_MEMBER, "{}", compress_type=method)
+
+    with pytest.raises(InvalidArchiveError) as raised:
+        ImportArchive.open(str(path))
+
+    assert f"unsupported compression method ({name})" in raised.value.detail["detail"]
+    os.unlink(path)
+
+
+@pytest.mark.parametrize(
     "content",
     [pytest.param(b"definitely not a zip", id="not a zip"), pytest.param(b"", id="empty")],
 )
