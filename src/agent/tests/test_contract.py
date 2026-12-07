@@ -4,6 +4,7 @@ Contract tests: AgentRequest validation and DataLoader correlation_id injection.
 
 from __future__ import annotations
 
+import copy
 import json
 from unittest.mock import MagicMock
 
@@ -152,7 +153,7 @@ def test_agent_request_validates_example_blob():
 def test_agent_request_ignores_a_removed_agent_field():
     """A request written before the agent's function calling model was removed still
     carries `fcm_llm`; it must load, not fail validation, and the key is dropped."""
-    blob = json.loads(json.dumps(EXAMPLE_BLOB))
+    blob = copy.deepcopy(EXAMPLE_BLOB)
     blob["agents"][0]["fcm_llm"] = {"provider": "openai", "config": {"model": "gpt-4o-mini"}}
 
     request = AgentRequest(correlation_id="corr-1", **blob)
