@@ -9,7 +9,8 @@ What a person types that only they may (a password, a code) is never a field her
 asks for it, and the UI opens a masked dialog for that question.
 """
 
-from epicstaff_plugin.tui.engine import Asked, Choose, Fixed, Flow, Known, Step, Watch
+from epicstaff_plugin.cli.market_service.uploads import PASSING_STATES, REFUSED_STATES
+from epicstaff_plugin.tui.engine import Asked, Choose, Fixed, Flow, FromStep, Known, Step, Watch
 from epicstaff_plugin.tui.session import kept_profiles
 
 DEVELOPER = frozenset({"developer"})
@@ -243,7 +244,167 @@ ACCOUNT = Flow(
 )
 
 
-FLOWS: tuple[Flow, ...] = (SIGN_IN, ACCOUNT)
+# --- a signing key -------------------------------------------------------------------------------
+
+SIGNING_KEY = Flow(
+    key="signing-key",
+    title="Set up a signing key",
+    summary="pick or create a key, register it with the market, see your keys",
+    steps=(
+        Step(
+            "choose-key",
+            "Use a key you have",
+            None,
+            {"key": Asked(Known("key"), label="Secret key file (.key)", kind="file")},
+            explain="An unencrypted minisign secret key (`epicstaff-plugin keygen` writes one). "
+            "Only its path is remembered, never its content.",
+            remember={"key": "key"},
+        ),
+        Step(
+            "keygen",
+            "Or create a new key",
+            "keygen",
+            {"out": Asked(Known("key_prefix"))},
+            explain="Writes <prefix>.key and <prefix>.pub. Keep the .key to yourself, outside "
+            "the plugin's folder.",
+            remember={"key": "secret_key_path"},
+            optional=True,
+        ),
+        Step(
+            "register",
+            "Register it with the market",
+            "market dev keys register",
+            {
+                "key": Known("key"),
+                "purpose": Asked(Fixed("production")),
+                "label": Asked(Known("key_label")),
+            },
+            explain="Asks the market for a challenge, checks it names this market, signs it "
+            "with your key, and registers the public key, confirmed with your password (and a "
+            "code). Only production keys sign builds you upload.",
+        ),
+        Step(
+            "keys",
+            "Your registered keys",
+            "market dev keys list",
+            {"all": Fixed(True)},
+            choose=Choose(
+                remember={},
+                columns=("label", "purpose", "state", "uploads", "key_id", "id"),
+            ),
+        ),
+        Step(
+            "proof",
+            "Sign a challenge by hand (fallback)",
+            "market dev keys proof",
+            {
+                "key": Known("key"),
+                "challenge": Asked(label="The challenge the market's console shows"),
+            },
+            explain="Only when registering here does not work: paste the proof this prints and "
+            "your public key into the market's console. Check that the market and developer id "
+            "it names are yours first.",
+            optional=True,
+        ),
+    ),
+)
+
+
+# --- publish a version ----------------------------------------------------------------------------
+
+_RELEASE = {"release_id": Known("release")}
+
+PUBLISH = Flow(
+    key="publish",
+    title="Publish a version",
+    summary="validate, pack, upload, follow the market check, submit for review",
+    resume="check",
+    steps=(
+        Step(
+            "folder",
+            "Plugin folder",
+            None,
+            {
+                "folder": Asked(
+                    Known("folder"), label="Plugin folder (holds manifest.json)", kind="directory"
+                )
+            },
+            remember={"folder": "folder"},
+        ),
+        Step(
+            "validate",
+            "Validate",
+            "validate",
+            {
+                "target": Known("folder"),
+                "spa_dir": Asked(Known("spa_dir"), when="has_spa", only_when_missing=True),
+            },
+            explain="Checks the source as EpicStaff and the market would, the built app too.",
+        ),
+        Step(
+            "pack",
+            "Pack",
+            "pack",
+            {
+                "source": Known("folder"),
+                "spa_dir": Asked(Known("spa_dir"), when="has_spa", only_when_missing=True),
+                "key": Asked(
+                    Known("key"), label="Secret key to sign with (.key)", only_when_missing=True
+                ),
+                "out": Asked(Known("package")),
+                "download_wheels": Known("download_wheels"),
+                "local_wheels": Asked(
+                    Known("local_wheel"),
+                    label="The epicstaff-plugin wheel (.whl) to pin in the backend's lock",
+                    when="needs_local_wheel",
+                    only_when_missing=True,
+                ),
+            },
+            explain="Packs and signs the plugin on this computer, then verifies the package as "
+            "EpicStaff would install it.",
+            remember={"package_built": "path"},
+            then="verify",
+        ),
+        Step(
+            "verify",
+            "Verify the package",
+            "verify",
+            {"package": FromStep("pack", "path")},
+            inner=True,
+        ),
+        Step(
+            "upload",
+            "Upload",
+            "market dev upload",
+            {"package": Asked(Known("package_built"), only_when_missing=True)},
+            explain="Sends the signed package to the market, where it becomes a build.",
+            remember={"release": "release_id"},
+        ),
+        Step(
+            "check",
+            "Market check",
+            "market dev builds status",
+            _RELEASE,
+            explain="The market verifies the package and runs its checks. This follows it until "
+            "it is ready, failed or rejected; leave and come back to it any time.",
+            watch=Watch(field="state", waiting=PASSING_STATES, refused=REFUSED_STATES),
+            views=("findings", "permissions", "log"),
+        ),
+        Step("findings", "Findings", "market dev builds findings", _RELEASE, inner=True),
+        Step("permissions", "Permissions", "market dev builds permissions", _RELEASE, inner=True),
+        Step("log", "Market check log", "market dev builds log", _RELEASE, inner=True),
+        Step(
+            "submit",
+            "Submit for review",
+            "market dev builds submit",
+            _RELEASE,
+            confirm="Submit this build for review? A person at the market reviews it.",
+        ),
+    ),
+)
+
+
+FLOWS: tuple[Flow, ...] = (SIGN_IN, SIGNING_KEY, PUBLISH, ACCOUNT)
 
 
 def flow(key: str) -> Flow:

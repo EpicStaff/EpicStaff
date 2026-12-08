@@ -118,6 +118,9 @@ def detected_values(folder: PluginFolder, current: Path) -> dict[str, Any]:
     return {
         "folder": str(folder.path),
         "plugin": folder.plugin_id,
+        "has_spa": folder.has_spa,
+        # keygen makes no folder: the prefix is in the home folder, outside any source.
+        "key_prefix": str(Path.home() / f"{folder.plugin_id}-signing"),
         "spa_dir": _text(spa_build(folder)),
         "download_wheels": downloads_wheels(folder),
         "local_wheel": _text(wheel),

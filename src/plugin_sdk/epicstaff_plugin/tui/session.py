@@ -96,6 +96,7 @@ class Session:
             values.update(detect.detected_values(self.folder, self.current))
             values.update(self.state.values(self._folder_key))
         values.setdefault("key_label", _machine_name())
+        values.setdefault("key_prefix", str(Path.home() / "epicstaff-plugin-signing"))
         self.known.clear()
         self.known.update(values)
 

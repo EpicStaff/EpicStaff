@@ -56,6 +56,11 @@ class Asked:
     kind: str = TEXT
     """For a step without a command, the kind of value (`catalog`'s kinds); a command's
     argument has its own."""
+    when: str | None = None
+    """A known name: the value is given only while it is true (`needs_local_wheel`); else the
+    argument is left out and not asked."""
+    only_when_missing: bool = False
+    """Asked only when its default found nothing (a detected folder or file)."""
 
 
 Source = Fixed | Known | FromStep | Asked
@@ -80,6 +85,8 @@ class Watch:
 
     field: str
     waiting: frozenset[str]
+    refused: frozenset[str] = frozenset()
+    """Values that end the watch as a failure of the step (a failed or rejected build)."""
     first_seconds: float = 5.0
     max_seconds: float = 30.0
 
@@ -113,6 +120,9 @@ class Flow:
     title: str
     summary: str
     steps: tuple[Step, ...]
+    resume: str | None = None
+    """A step the flow opens at when it can run with what is remembered: a long wait left
+    earlier (the market check of an uploaded build)."""
 
     def step(self, key: str) -> Step:
         for step in self.steps:
@@ -187,7 +197,9 @@ class FlowRun:
         proposed = self.proposed(step)
         fields = []
         for name, source in step.arguments.items():
-            if not isinstance(source, Asked):
+            if not isinstance(source, Asked) or not self._applies(source):
+                continue
+            if source.only_when_missing and proposed[name] not in (None, "", []):
                 continue
             argument = (
                 command.argument(name) if command is not None else _choice_argument(name, source)
@@ -291,7 +303,6 @@ class FlowRun:
         *,
         listener: Listener | None = None,
         stopped: Callable[[], bool] = lambda: False,
-        sleep: Callable[[float], None] = time.sleep,
     ) -> CommandResult:
         """Run a watched step until its result leaves the waiting states, it fails, or
         `stopped` says the person left: every 5 seconds, backing off to 30."""
@@ -301,7 +312,7 @@ class FlowRun:
         while self.watching(step) and not stopped():
             waited = 0.0
             while waited < delay and not stopped():
-                sleep(min(1.0, delay - waited))
+                time.sleep(min(1.0, delay - waited))
                 waited += 1.0
             if stopped():
                 break
@@ -312,10 +323,21 @@ class FlowRun:
     def state(self, step: Step) -> str:
         result = self.results.get(step.key)
         if result is not None:
-            if not result.ok:
+            if not result.ok or self._refused(step, result):
                 return FAILED
             return WATCHING if self.watching(step) else DONE
+        if step.command is None and not self.missing(step):
+            # A choice made on this machine that is known already, from earlier or detected.
+            return DONE
         return BLOCKED if self.missing(step) and not self._asks(step) else READY
+
+    def first_step(self) -> Step:
+        """Where the flow opens: its resume step when it can run now, else the next one."""
+        if self.flow.resume is not None:
+            resume = self.flow.step(self.flow.resume)
+            if self.state(resume) == READY and not self.missing(resume):
+                return resume
+        return self.next_step() or self.steps()[0]
 
     def next_step(self) -> Step | None:
         """The first listed step on the usual path that has not succeeded."""
@@ -327,6 +349,13 @@ class FlowRun:
         return None
 
     # --- inside -----------------------------------------------------------------------------------
+
+    def _refused(self, step: Step, result: CommandResult) -> bool:
+        watch = step.watch
+        return watch is not None and lookup(result.data, watch.field) in watch.refused
+
+    def _applies(self, source: Asked) -> bool:
+        return source.when is None or bool(self.known.get(source.when))
 
     def _asks(self, step: Step) -> bool:
         return any(isinstance(source, Asked) for source in step.arguments.values())
@@ -343,7 +372,7 @@ class FlowRun:
                 result = self.results.get(key)
                 return lookup(result.data, name) if result is not None and result.ok else None
             case Asked(default=default):
-                return self._value(default)
+                return self._value(default) if self._applies(source) else None
         raise AssertionError(f"unknown source {source!r}")
 
     def _remember(self, names: Mapping[str, str], data: Any) -> None:

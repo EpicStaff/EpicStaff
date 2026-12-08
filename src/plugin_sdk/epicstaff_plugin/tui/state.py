@@ -1,8 +1,8 @@
 """What the terminal UI remembers per plugin folder, so the next visit starts where this one left.
 
 Per folder (its absolute path; `""` for none): the market and profile it signs in with, the
-secret key's path, the built app's folder, the SDK wheel, and the build or pending action being
-watched, which is how a long wait is resumed. Nothing else is written: never a password, a code,
+secret key's path, the built app's folder, the SDK wheel, the package packed last, and the build
+or pending action being watched, which is how a long wait is resumed. Nothing else is written: never a password, a code,
 a token or a key's content, only the names in `REMEMBERED`, and never a value that looks like a
 market credential.
 
@@ -30,7 +30,17 @@ FILE_VERSION = 1
 MAX_STATE_FILE_BYTES = 1024 * 1024
 MAX_VALUE_LENGTH = 4096
 REMEMBERED = frozenset(
-    {"market", "profile", "key", "spa_dir", "local_wheel", "release", "pending_action", "plugin"}
+    {
+        "market",
+        "profile",
+        "key",
+        "spa_dir",
+        "local_wheel",
+        "package_built",
+        "release",
+        "pending_action",
+        "plugin",
+    }
 )
 NO_FOLDER = ""
 _PRIVATE_DIRECTORY_MODE = 0o700

@@ -261,7 +261,7 @@ class FlowScreen(Screen[None]):
         self.session = session
         self.flow = flow
         self.flow_run: FlowRun = session.flow_run(flow)
-        self.step: Step = self.flow_run.next_step() or self.flow_run.steps()[0]
+        self.step: Step = self.flow_run.first_step()
         self._stop_watching = threading.Event()
         self._command_running = False
         self._form_number = 0
@@ -357,7 +357,7 @@ class FlowScreen(Screen[None]):
         columns = step.choose.columns if step.choose is not None else ()
         rows = self.flow_run.rows(step)
         heading = ""
-        if result is not None and result.ok and step.choose is not None:
+        if result is not None and result.ok and step.choose is not None and step.choose.remember:
             heading = "Choose one (Enter):" if rows else ""
         self.query_one("#result", ResultView).show(
             result, heading=heading, rows=rows, columns=columns

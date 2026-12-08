@@ -1,21 +1,40 @@
 """The terminal UI's riskiest screens, driven headless with Textual's pilot against the fake
-market: a command that asks a person for a password and a code asks in masked dialogs, sends
-exactly what was typed, and nothing typed or issued is shown in the log or kept in the UI's state
-file."""
+market and the real local commands.
+
+- A command that asks a person for a password and a code asks in masked dialogs, sends exactly
+  what was typed, and nothing typed or issued is shown in the log or kept in the UI's state file.
+- Publishing a version runs validate, Pack (with the package verified inside the same step), the
+  upload of exactly that package, the market check until the build is ready, and the submit of
+  that build; reopened later, the flow resumes at the market check of the remembered build.
+"""
 
 import asyncio
 import json
+import shutil
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from epicstaff_plugin.cli.main import main
+from epicstaff_plugin.tui import engine as engine_module
 from epicstaff_plugin.tui.app import PluginApp
-from epicstaff_plugin.tui.flows import SIGN_IN
-from epicstaff_plugin.tui.screens import AnswerScreen, FlowScreen
+from epicstaff_plugin.tui.flows import PUBLISH, SIGN_IN
+from epicstaff_plugin.tui.screens import AnswerScreen, ConfirmScreen, FlowScreen
 from epicstaff_plugin.tui.session import Session
 from epicstaff_plugin.tui.state import StateFile, state_path
-from fake_market import ACCOUNT, CODE, ORIGIN, PASSWORD, SESSION, clean_user, install
+from fake_market import (
+    ACCOUNT,
+    CODE,
+    DEVELOPER_TOKEN,
+    ORIGIN,
+    PASSWORD,
+    SESSION,
+    clean_user,
+    install,
+    multipart_parts,
+)
 
 pytest.importorskip("textual")
 
@@ -91,3 +110,82 @@ def test_signing_in_asks_for_the_password_and_code_in_masked_dialogs_and_keeps_n
     for secret in (PASSWORD, CODE, SESSION):
         assert secret not in state
         assert secret not in log
+
+
+RELEASE_ID = "rel-1"
+
+
+def _build(state):
+    return httpx.Response(200, json={"release_id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "state": state})
+
+
+@pytest.fixture
+def publishing(plugin_source, tmp_path, monkeypatch, capsys):
+    """A plugin folder with its app built in `spa/dist`, a signing key remembered for it, and a
+    developer token for the fake market, which takes the upload and checks the build."""
+    clean_user(tmp_path, monkeypatch)
+    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
+    market, _terminal, _clock = install(monkeypatch)
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: None))
+    source, spa = plugin_source
+    shutil.copytree(spa, source / "spa" / "dist")
+    key_prefix = tmp_path / "signing"
+    assert main(["keygen", "--out", str(key_prefix)]) == 0
+    capsys.readouterr()
+    StateFile(state_path()).remember(None, {"market": ORIGIN})
+    StateFile(state_path()).remember(str(source.resolve()), {"key": str(key_prefix) + ".key"})
+    market.answer(
+        "POST", "/uploads", httpx.Response(202, json={"release_id": RELEASE_ID, "state": "verifying", "status_url": "x"})
+    )
+    market.answer("GET", f"/uploads/{RELEASE_ID}", _build("checking"), _build("ready"))
+    market.answer("POST", f"/developer/releases/{RELEASE_ID}/submit", httpx.Response(200, json={"state": "in_review"}))
+    return market, source
+
+
+async def _run_step(pilot, screen, key):
+    screen.show_step(PUBLISH.step(key))
+    await pilot.pause()
+    screen.query_one("#run").press()
+    await pilot.pause()
+    if isinstance(screen.app.screen, ConfirmScreen):
+        screen.app.screen.query_one("#yes").press()
+    await _until(pilot, lambda: key in screen.flow_run.results and not screen._command_running, key)
+    await pilot.pause()
+    return screen.flow_run.results[key]
+
+
+def test_publishing_packs_verifies_uploads_follows_the_market_check_and_submits(publishing):
+    market, source = publishing
+    session = Session(source, StateFile(state_path()))
+    app = PluginApp(session)
+
+    async def scenario():
+        async with app.run_test(size=(120, 50)) as pilot:
+            screen = FlowScreen(session, PUBLISH)
+            await app.push_screen(screen)
+            await pilot.pause()
+            opened_at = screen.step.key
+            validated = await _run_step(pilot, screen, "validate")
+            packed = await _run_step(pilot, screen, "pack")
+            inner = [str(widget.render()) for widget in screen.query_one("#inner-result").query("Static")]
+            uploaded = await _run_step(pilot, screen, "upload")
+            checked = await _run_step(pilot, screen, "check")
+            submitted = await _run_step(pilot, screen, "submit")
+            return opened_at, validated, packed, inner, uploaded, checked, submitted
+
+    opened_at, validated, packed, inner, uploaded, checked, submitted = asyncio.run(scenario())
+
+    assert opened_at == "validate"
+    assert validated.ok and packed.ok and packed.data["signed"] is True
+    assert inner[0] == "Verify the package" and f"path: {packed.data['path']}" in inner[1]
+    assert uploaded.ok
+    upload = next(request for request in market.requests if request.url.path == "/api/cli/uploads")
+    with open(packed.data["path"], "rb") as package:
+        assert multipart_parts(upload)["package"][2] == package.read()
+    assert checked.ok and checked.data["state"] == "ready"
+    assert [request.url.path for request in market.requests].count(f"/api/cli/uploads/{RELEASE_ID}") == 2
+    assert submitted.ok
+    assert market.requests[-1].url.path == f"/api/cli/developer/releases/{RELEASE_ID}/submit"
+
+    reopened = Session(source, StateFile(state_path())).flow_run(PUBLISH)
+    assert reopened.first_step().key == "check"
