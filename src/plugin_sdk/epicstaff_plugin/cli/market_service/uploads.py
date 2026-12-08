@@ -41,6 +41,7 @@ from epicstaff_plugin.cli.market_service.call import (
     Done,
 )
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
+from epicstaff_plugin.cli.market_service.profiles import market_option
 from epicstaff_plugin.cli.market_service.progress import LiveTerminal, StatusDisplay
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.market_service.verdict import verdict_lines
@@ -300,8 +301,7 @@ def _print_verdict(
 
 def market_command(call: Call, command: str) -> str:
     """`epicstaff-plugin <command>` for the market this call talks to."""
-    allow_http = " --allow-http" if call.origin.startswith("http://") else ""
-    return f"epicstaff-plugin {command} --market {call.origin}{allow_http}"
+    return f"epicstaff-plugin {command} {market_option(call.origin)}"
 
 
 def _outcome_unknown(call: Call, identifier: str, answer: dict[str, Any], reason: str) -> None:

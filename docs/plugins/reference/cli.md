@@ -814,7 +814,7 @@ Every market service command but `profiles` and `dev keys proof` takes:
 | Option | Meaning |
 |---|---|
 | `--market <url>` | The market's address, its origin alone, such as `https://market.example.com`. Default: `EPICSTAFF_MARKET_URL`, then the default market `login` kept. Only `https://` |
-| `--allow-http` | Accept an `http://` address on `localhost` or `127.0.0.1`, for a market in development |
+| `--allow-http` | Accept an `http://` address on `localhost` or `127.0.0.1`, for a market in development. Not needed again for the default market a `login --allow-http --default` kept: it is used as kept. Every hint that names an `http://` market (`market login --market ...`, `Next:`) includes `--allow-http` |
 | `--profile <name>` | The kept credential to use. Default: `EPICSTAFF_MARKET_PROFILE`, then the market's default profile |
 | `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_PLUGIN_OUTPUT=json` does the same |
 | `--no-input` | Never ask at the terminal: a value left out is a usage error (exit `2`), a password or code a person must give exits `6`, at once. Also implied by `--json`, a non-empty `CI` and a standard input that is not a terminal ([Asking for a value left out](#asking-for-a-value-left-out)) |

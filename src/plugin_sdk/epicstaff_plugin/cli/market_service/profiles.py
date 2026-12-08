@@ -236,6 +236,12 @@ def credentials_path(environment: Mapping[str, str] | None = None) -> Path:
     return base_path / CREDENTIALS_DIRECTORY_NAME / CREDENTIALS_FILE_NAME
 
 
+def market_option(origin: str) -> str:
+    """`--market <origin>` as a hint a person copies: with `--allow-http` for an `http://`
+    origin, without which the command they run is refused."""
+    return f"--market {origin}" + (" --allow-http" if origin.startswith("http://") else "")
+
+
 def resolve_market(flag: str | None, *, allow_http: bool) -> str | None:
     """The market a command talks to: `--market`, `EPICSTAFF_MARKET_URL`, then the default.
 
@@ -306,7 +312,7 @@ def kept_profile(origin: str, profile: str | None) -> Profile | None:
         if chosen is not None:
             raise SignInNeededError(
                 f"no profile {chosen} is kept for {origin} (it may have expired): log in with "
-                f"`epicstaff-plugin market login --market {origin} --profile {chosen}`"
+                f"`epicstaff-plugin market login {market_option(origin)} --profile {chosen}`"
             )
         return None
     return _profile(name, entry)

@@ -31,6 +31,7 @@ from epicstaff_plugin.cli.market_service.profiles import (
     FoundCredential,
     SignInNeededError,
     find_credential,
+    market_option,
     profile_name,
     resolve_market,
 )
@@ -335,7 +336,7 @@ class Call:
             if found is None:
                 raise CommandError(
                     f"nothing is kept for {self.origin}: run `epicstaff-plugin market login "
-                    f"--market {self.origin}`, or set {TOKEN_ENVIRONMENT_VARIABLE}",
+                    f"{market_option(self.origin)}`, or set {TOKEN_ENVIRONMENT_VARIABLE}",
                     code="not_signed_in",
                     exit_code=EXIT_SIGN_IN,
                 )

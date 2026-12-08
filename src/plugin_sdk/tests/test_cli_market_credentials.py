@@ -258,6 +258,23 @@ def test_a_kept_credential_is_never_sent_to_another_origin(fake, kept_token, mar
     assert fake[0].requests == []
 
 
+LOCAL_HTTP = "http://localhost:8090"
+
+
+def test_the_sign_in_hint_for_an_http_market_names_allow_http(fake, capsys):
+    assert _whoami("--allow-http", market=LOCAL_HTTP) == 4
+
+    assert f"market login --market {LOCAL_HTTP} --allow-http`" in capsys.readouterr().err
+
+
+def test_an_http_market_kept_as_the_default_is_used_without_allow_http_again(fake, monkeypatch, capsys):
+    assert _keep_token(monkeypatch, DEVELOPER_TOKEN, "--allow-http", "--default", market=LOCAL_HTTP) == 0
+
+    assert main(["market", "whoami"]) == 0
+
+    assert str(fake[0].requests[-1].url).startswith(f"{LOCAL_HTTP}/api/cli/whoami")
+
+
 def test_a_kept_credential_is_found_under_the_normalised_origin(fake, kept_token, capsys):
     assert _whoami(market="HTTPS://Market.Example.com:443/") == 0
 
