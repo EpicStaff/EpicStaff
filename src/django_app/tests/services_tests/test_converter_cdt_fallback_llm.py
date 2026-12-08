@@ -5,6 +5,7 @@ and never stops the run.
 """
 
 import pytest
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.models import ClassificationDecisionTableNode, Graph, Secret
 from tables.models.graph_models import ClassificationDecisionTablePrompt
@@ -58,7 +59,11 @@ def convert(node, **kwargs):
         "default_llm_config__model__llm_provider", "fallback_llm_config__model__llm_provider"
     ).get(pk=node.pk)
     return ConverterService().convert_classification_decision_table_node_to_pydantic(
-        node, resolver=NodeNameResolver(graph_id=node.graph_id), graph_id=node.graph_id, **kwargs
+        node,
+        resolver=NodeNameResolver(graph_id=node.graph_id),
+        graph_id=node.graph_id,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
+        **kwargs,
     )
 
 

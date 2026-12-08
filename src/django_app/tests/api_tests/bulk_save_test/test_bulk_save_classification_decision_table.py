@@ -5,6 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
+from ai_models.models import DefaultModels
+from rbac.models import Organization
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -480,3 +482,84 @@ def test_bulk_save_writes_and_clears_the_fallback_llm_config(auth_client, graph,
     assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
     stored.refresh_from_db()
     assert stored.fallback_llm_config_id is None
+
+
+# ---------------------------------------------------------------------------
+# The node's Default LLM: its own config or the organization default
+# ---------------------------------------------------------------------------
+
+
+def _cdt_default(org, config):
+    DefaultModels.objects.create(org=org, cdt_llm_config=config)
+
+
+def _agent_default_only(org, config):
+    DefaultModels.objects.create(org=org, agent_llm_config=config)
+
+
+def _another_org_cdt_default(org, config):
+    DefaultModels.objects.create(
+        org=Organization.objects.create(name="cdt-default-other-org"), cdt_llm_config=config
+    )
+
+
+@pytest.mark.parametrize(
+    "defaults, node_fields, expected",
+    [
+        (_cdt_default, {}, (True, None)),
+        (None, {}, (False, None)),
+        (_agent_default_only, {}, (False, None)),
+        (_another_org_cdt_default, {}, (False, None)),
+        # An explicit null is a choice: the node has no Default LLM.
+        (_cdt_default, {"default_llm_config": None}, (False, None)),
+    ],
+    ids=[
+        "org-default-and-nothing-chosen",
+        "no-default",
+        "only-the-agent-default",
+        "only-another-org-has-a-default",
+        "explicit-null-config",
+    ],
+)
+@pytest.mark.django_db
+def test_bulk_save_new_node_uses_the_org_default_when_it_chooses_nothing(
+    auth_client, graph, llm_config, defaults, node_fields, expected
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+
+    resp = _bulk_save(
+        auth_client, graph, {**_make_cdt_node_payload(graph.id, group_name="row"), **node_fields}
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    [saved] = resp.data["classification_decision_table_node_list"]
+    assert (saved["use_default_llm_config"], saved["default_llm_config"]) == expected
+    stored = ClassificationDecisionTableNode.objects.get(id=saved["id"])
+    assert (stored.use_default_llm_config, stored.default_llm_config_id) == expected
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [None, _agent_default_only, _another_org_cdt_default],
+    ids=["no-default", "only-the-agent-default", "only-another-org-has-a-default"],
+)
+@pytest.mark.django_db
+def test_bulk_save_choosing_the_org_default_without_one_is_rejected(
+    auth_client, graph, llm_config, defaults
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+    version_before = graph.save_version
+
+    resp = _bulk_save(
+        auth_client,
+        graph,
+        {**_make_cdt_node_payload(graph.id, group_name="row"), "use_default_llm_config": True},
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert "Your organization has no default model for this." in str(resp.content, "utf-8")
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
+    graph.refresh_from_db()
+    assert graph.save_version == version_before

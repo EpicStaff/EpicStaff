@@ -8,6 +8,7 @@ The rows are created through the ORM to stand in for that pre-existing data.
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.models import Edge, StartNode
 from tables.models.graph_models import (
     ConditionGroup,
@@ -69,7 +70,11 @@ def test_session_graph_data_does_not_expose_foreign_node_names(graph, local_node
     )
 
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, None, start_node=start_node
+        graph,
+        None,
+        None,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
 
     assert FOREIGN_NAME not in graph_data.model_dump_json()
@@ -78,4 +83,3 @@ def test_session_graph_data_does_not_expose_foreign_node_names(graph, local_node
     assert decision_table_data.default_next_node == unknown
     assert decision_table_data.conditional_group_list[0].next_node == unknown
     assert unknown in {edge.end_key for edge in graph_data.edge_list}
-

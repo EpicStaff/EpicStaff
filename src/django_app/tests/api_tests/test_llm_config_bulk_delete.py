@@ -15,7 +15,9 @@ import pytest
 
 from agents.models import AgentDefinition
 from tables.models import Graph
-from ai_models.models import LLMConfig
+from ai_models.models import DefaultModels, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
+from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.models.knowledge_models.collection_models import (
     BaseRagType,
@@ -278,4 +280,87 @@ def test_single_destroy_hidden_usage_blocked(django_user_model, org_a):
 
     assert resp.status_code == 403, resp.data
     assert resp.data["errors"][0]["code"] == "in_use_restricted"
+    assert LLMConfig.objects.filter(id=config.id).exists()
+
+
+# ---------------------------------------------------------------------------
+# A config that fills an organization default is used by what runs on it
+# ---------------------------------------------------------------------------
+
+
+def _agent_on_the_default(org, name):
+    agent = AgentDefinition.objects.create(org=org, name=name, use_default_llm_config=True)
+    return "agents", agent.id, name
+
+
+def _table_on_the_default(org, name):
+    graph = _graph(org, name)
+    ClassificationDecisionTableNode.objects.create(graph=graph, use_default_llm_config=True)
+    return "flows", graph.id, name
+
+
+def _assistant_on_the_default(org, name):
+    graph = _graph(org, name)
+    FlowAssistant.objects.create(graph=graph, llm_config=None)
+    return "flows", graph.id, name
+
+
+DEFAULT_USERS = {
+    DefaultModelRole.AGENT: _agent_on_the_default,
+    DefaultModelRole.CLASSIFICATION_DECISION_TABLE: _table_on_the_default,
+    DefaultModelRole.FLOW_ASSISTANT: _assistant_on_the_default,
+}
+
+
+@pytest.mark.parametrize("role", DEFAULT_USERS, ids=str)
+@pytest.mark.django_db
+def test_deleting_a_default_lists_what_runs_on_it(django_user_model, org_a, org_b, role):
+    client = org_admin_client(django_user_model, org_a, "admin@example.com")
+    config = _config(org_a, "default")
+    DefaultModels.objects.create(org=org_a, **{role: config})
+    resource_type, entity_id, name = DEFAULT_USERS[role](org_a, "on default")
+    # The same kind of user in another organization, on that organization's own default.
+    DefaultModels.objects.create(org=org_b, **{role: _config(org_b, "b default")})
+    DEFAULT_USERS[role](org_b, "foreign on default")
+
+    usage = by_type(_preview_usage(client, config.id), resource_type)
+
+    assert usage["visible_count"] == 1
+    assert usage["visible_sample"] == [_ref(resource_type, entity_id, name)]
+
+
+@pytest.mark.parametrize("role", DEFAULT_USERS, ids=str)
+@pytest.mark.django_db
+def test_deleting_a_config_that_fills_no_default_lists_no_default_user(
+    django_user_model, org_a, role
+):
+    client = org_admin_client(django_user_model, org_a, "admin@example.com")
+    config = _config(org_a, "not default")
+    DefaultModels.objects.create(org=org_a, **{role: _config(org_a, "default")})
+    DEFAULT_USERS[role](org_a, "on default")
+
+    usage = _preview_usage(client, config.id)
+
+    assert usage["blocked"] is False
+    assert [bucket["visible_count"] for bucket in usage["by_resource_type"]] == [0, 0, 0]
+
+
+@pytest.mark.django_db
+def test_deleting_the_agent_default_is_refused_to_a_caller_who_cannot_see_its_agents(
+    django_user_model, org_a
+):
+    client = custom_role_client(
+        django_user_model,
+        org_a,
+        "deleter@example.com",
+        **{ResourceType.LLM_CONFIGS: Permission.DELETE},
+    )
+    config = _config(org_a, "default")
+    DefaultModels.objects.create(org=org_a, agent_llm_config=config)
+    _agent_on_the_default(org_a, "hidden")
+
+    resp = client.post("/api/llm-configs/bulk-delete/", {"ids": [config.id]}, format="json")
+
+    assert resp.status_code == 207, resp.data
+    assert resp.data["skipped"] == [{"id": config.id, "reason": "in_use_restricted"}]
     assert LLMConfig.objects.filter(id=config.id).exists()

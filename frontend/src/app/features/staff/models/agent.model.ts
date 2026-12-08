@@ -35,7 +35,6 @@ export interface GetAgentRequest {
     mcp_tools: number[];
 
     llm_config: number | null;
-    fcm_llm_config: number | null;
 
     allow_delegation: boolean;
     memory: boolean;
@@ -70,7 +69,6 @@ export interface CreateAgentRequest {
     mcp_tools?: number[];
 
     llm_config?: number | null;
-    fcm_llm_config?: number | null;
 
     allow_delegation?: boolean;
     memory?: boolean;
@@ -104,7 +102,6 @@ export interface UpdateAgentRequest {
     mcp_tools: number[];
 
     llm_config: number | null;
-    fcm_llm_config: number | null;
 
     allow_delegation: boolean;
     memory: boolean;
