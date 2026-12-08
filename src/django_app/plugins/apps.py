@@ -8,9 +8,9 @@ class PluginsConfig(AppConfig):
     name = "plugins"
 
     def ready(self):
+        from dashboard.services.report import register_plugin_counter
         from rbac.governance.organization_deletion import register_participant
         from rbac.governance.role_assignment_checks import register_role_assignment_check
-        from tables.services.dashboard.report import register_plugin_counter
         from tables.services.run_admission import register_run_admission_check
 
         from plugins import checks  # noqa: F401

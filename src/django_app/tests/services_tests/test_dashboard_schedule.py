@@ -4,7 +4,7 @@ import pytest
 from django.db import IntegrityError
 from django.test import override_settings
 from rbac.models import Organization, OrganizationConfig
-from tables.services.dashboard.schedule import is_build_due, next_build_at, refresh_minutes
+from dashboard.services.schedule import is_build_due, next_build_at, refresh_minutes
 
 NOW = datetime(2026, 11, 23, 6, 10, tzinfo=UTC)
 

@@ -6,18 +6,9 @@ from ai_models.views.model_view_sets import (
     LLMModelReadWriteViewSet,
     ProviderReadWriteViewSet,
 )
-from django.conf import settings
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from tables.views.dashboard_views import (
-    DashboardActiveTriggersView,
-    DashboardFlowsView,
-    DashboardLiveView,
-    DashboardReportView,
-    DashboardSourcesView,
-    DashboardStatsView,
-)
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -490,39 +481,3 @@ urlpatterns = [
         name="flow-assistant-cancel",
     ),
 ]
-
-dashboard_urlpatterns = [
-    path(
-        "dashboard/report/",
-        DashboardReportView.as_view({"get": "list"}),
-        name="dashboard-report",
-    ),
-    path(
-        "dashboard/stats/",
-        DashboardStatsView.as_view({"get": "list"}),
-        name="dashboard-stats",
-    ),
-    path(
-        "dashboard/live/",
-        DashboardLiveView.as_view({"get": "list"}),
-        name="dashboard-live",
-    ),
-    path(
-        "dashboard/active-triggers/",
-        DashboardActiveTriggersView.as_view({"get": "list"}),
-        name="dashboard-active-triggers",
-    ),
-    path(
-        "dashboard/flows/",
-        DashboardFlowsView.as_view({"get": "list"}),
-        name="dashboard-flows",
-    ),
-    path(
-        "dashboard/sources/",
-        DashboardSourcesView.as_view({"get": "list"}),
-        name="dashboard-sources",
-    ),
-]
-
-if settings.DASHBOARD_ENABLED:
-    urlpatterns += dashboard_urlpatterns

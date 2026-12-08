@@ -123,9 +123,8 @@ function toResourceCards(totals: DashboardTotals, pluginsEnabled: boolean): Dash
             label: 'Knowledge',
             value: totals.knowledge_total,
             details: [
-                { value: totals.knowledge_naive, label: 'Naive RAG' },
-                { value: totals.knowledge_graph, label: 'GraphRAG' },
-                { value: totals.knowledge_both, label: 'both' },
+                { value: totals.knowledge_naive, label: 'with Naive RAG' },
+                { value: totals.knowledge_graph, label: 'with GraphRAG' },
                 { value: totals.knowledge_not_indexed, label: 'no RAG' },
             ],
             link: '/storage/knowledge-sources',

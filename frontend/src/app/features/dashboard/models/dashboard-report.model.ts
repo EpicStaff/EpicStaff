@@ -13,7 +13,6 @@ export interface DashboardTotals {
     knowledge_total: number;
     knowledge_naive: number;
     knowledge_graph: number;
-    knowledge_both: number;
     knowledge_not_indexed: number;
     files: number;
     files_bytes: number;

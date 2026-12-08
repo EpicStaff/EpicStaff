@@ -38,7 +38,6 @@ class DashboardReport(models.Model):
     knowledge_total = models.PositiveIntegerField(default=0)
     knowledge_naive = models.PositiveIntegerField(default=0)
     knowledge_graph = models.PositiveIntegerField(default=0)
-    knowledge_both = models.PositiveIntegerField(default=0)
     knowledge_not_indexed = models.PositiveIntegerField(default=0)
     files = models.PositiveIntegerField(default=0)
     files_bytes = models.PositiveBigIntegerField(default=0)

@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand
-from tables.services.dashboard.build_request_consumer import DashboardBuildRequestConsumer
+
+from dashboard.services.build_request_consumer import DashboardBuildRequestConsumer
 
 
 class Command(BaseCommand):

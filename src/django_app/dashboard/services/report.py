@@ -12,11 +12,6 @@ from loguru import logger
 from rbac.models import Organization, OrganizationUser, Role
 from tables.models import (
     BaseRagType,
-    DashboardActiveTrigger,
-    DashboardKnowledgeUsage,
-    DashboardRagType,
-    DashboardReport,
-    DashboardTriggerType,
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     Graph,
@@ -32,8 +27,16 @@ from tables.models import (
     WebhookTriggerNode,
 )
 from tables.models.knowledge_models import GraphRag, NaiveRag
-from tables.services.dashboard.rollup import roll_up_since_last_build
-from tables.services.dashboard.schedule import is_build_due
+
+from dashboard.models import (
+    DashboardActiveTrigger,
+    DashboardKnowledgeUsage,
+    DashboardRagType,
+    DashboardReport,
+    DashboardTriggerType,
+)
+from dashboard.services.rollup import roll_up_since_last_build
+from dashboard.services.schedule import is_build_due
 
 DASHBOARD_BUILD_LOCK = 4684
 
@@ -59,7 +62,6 @@ def count_totals(org_id: int) -> dict[str, int]:
         "knowledge_total": knowledge["total"],
         "knowledge_naive": knowledge["naive"],
         "knowledge_graph": knowledge["graph"],
-        "knowledge_both": knowledge["both"],
         "knowledge_not_indexed": knowledge["not_indexed"],
         "files": files["count"],
         "files_bytes": files["size"] or 0,
@@ -76,23 +78,21 @@ def count_totals(org_id: int) -> dict[str, int]:
 
 
 def _count_knowledge(org_id: int) -> dict[str, int]:
-    def has_rag(rag_type: str) -> Exists:
-        return Exists(
-            BaseRagType.objects.filter(source_collection=OuterRef("pk"), rag_type=rag_type)
-        )
+    def has_rag(**filters) -> Exists:
+        return Exists(BaseRagType.objects.filter(source_collection=OuterRef("pk"), **filters))
 
     return (
         SourceCollection.objects.filter(org_id=org_id)
         .annotate(
-            has_naive=has_rag(BaseRagType.RagType.NAIVE),
-            has_graph=has_rag(BaseRagType.RagType.GRAPH),
+            has_naive=has_rag(rag_type=BaseRagType.RagType.NAIVE),
+            has_graph=has_rag(rag_type=BaseRagType.RagType.GRAPH),
+            has_any=has_rag(),
         )
         .aggregate(
             total=Count("pk"),
-            naive=Count("pk", filter=Q(has_naive=True, has_graph=False)),
-            graph=Count("pk", filter=Q(has_naive=False, has_graph=True)),
-            both=Count("pk", filter=Q(has_naive=True, has_graph=True)),
-            not_indexed=Count("pk", filter=Q(has_naive=False, has_graph=False)),
+            naive=Count("pk", filter=Q(has_naive=True)),
+            graph=Count("pk", filter=Q(has_graph=True)),
+            not_indexed=Count("pk", filter=Q(has_any=False)),
         )
     )
 

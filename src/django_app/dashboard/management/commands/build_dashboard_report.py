@@ -8,7 +8,7 @@ class Command(BaseCommand):
         parser.add_argument("--org", type=int, help="Build only this organization id.")
 
     def handle(self, *args, **options):
-        from tables.services.dashboard.report import build_all_reports, build_report
+        from dashboard.services.report import build_all_reports, build_report
 
         if options["org"]:
             report = build_report(options["org"])

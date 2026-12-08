@@ -7,8 +7,8 @@ from src.shared.redis_streams import (
     DASHBOARD_BUILD_REQUESTED_AT_FIELD,
     DASHBOARD_BUILD_STREAM,
 )
-from tables.services.dashboard import build_request_consumer as consumer_module
-from tables.services.dashboard.build_request_consumer import DashboardBuildRequestConsumer
+from dashboard.services import build_request_consumer as consumer_module
+from dashboard.services.build_request_consumer import DashboardBuildRequestConsumer
 
 pytestmark = pytest.mark.django_db
 

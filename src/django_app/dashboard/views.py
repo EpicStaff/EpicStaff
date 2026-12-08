@@ -6,8 +6,10 @@ from rbac.scoping.mixins import OrgScopedResolverMixin
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from tables.models import DashboardActiveTrigger, DashboardReport
-from tables.serializers.dashboard_serializers import (
+from utils.pagination import DefaultLimitOffsetPagination
+
+from dashboard.models import DashboardActiveTrigger, DashboardReport
+from dashboard.serializers import (
     ACTIVE_TRIGGER_ORDER,
     DashboardActiveTriggerSerializer,
     DashboardActiveTriggersQuerySerializer,
@@ -16,8 +18,8 @@ from tables.serializers.dashboard_serializers import (
     DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
-from tables.services.dashboard.report import live_sessions
-from tables.services.dashboard.stats import (
+from dashboard.services.report import live_sessions
+from dashboard.services.stats import (
     flow_rows,
     flow_stats,
     flow_summary,
@@ -27,7 +29,7 @@ from tables.services.dashboard.stats import (
     source_totals,
     trigger_stats,
 )
-from tables.swagger_schemas.dashboard_schemas import (
+from dashboard.swagger_schemas import (
     DASHBOARD_ACTIVE_TRIGGERS_GET,
     DASHBOARD_FLOWS_GET,
     DASHBOARD_LIVE_GET,
@@ -35,7 +37,6 @@ from tables.swagger_schemas.dashboard_schemas import (
     DASHBOARD_SOURCES_GET,
     DASHBOARD_STATS_GET,
 )
-from utils.pagination import DefaultLimitOffsetPagination
 
 
 class DashboardViewSet(OrgScopedResolverMixin, viewsets.ViewSet):

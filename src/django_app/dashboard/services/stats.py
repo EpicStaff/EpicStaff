@@ -15,10 +15,15 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Cast, Coalesce, TruncMonth, TruncYear
-from tables.models import DashboardSessionDailyStat, Session
-from tables.models.dashboard_models import DURATION_BUCKET_COUNT, DURATION_BUCKET_UPPER_SECONDS
+from tables.models import Session
 from tables.models.session_models import SessionPrincipal
-from tables.services.dashboard.rollup import FINAL_STATUSES
+
+from dashboard.models import (
+    DURATION_BUCKET_COUNT,
+    DURATION_BUCKET_UPPER_SECONDS,
+    DashboardSessionDailyStat,
+)
+from dashboard.services.rollup import FINAL_STATUSES
 
 PERIOD_GROUPS = {"day": F("day"), "month": TruncMonth("day"), "year": TruncYear("day")}
 

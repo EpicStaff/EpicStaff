@@ -3,11 +3,11 @@ from datetime import date
 import pytest
 from django.db import IntegrityError
 from rbac.models import Organization
-from tables.models import (
+from tables.models import Graph
+from dashboard.models import (
     DURATION_BUCKET_COUNT,
     DURATION_BUCKET_UPPER_SECONDS,
     DashboardSessionDailyStat,
-    Graph,
 )
 
 pytestmark = pytest.mark.django_db

@@ -2,9 +2,10 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.utils import timezone
 from src.shared.redis_streams import DASHBOARD_BUILD_CONSUMER_GROUP, DASHBOARD_BUILD_STREAM
-from tables.services.dashboard.report import build_due_reports
 from tables.services.stream_request_consumer import StreamRequestConsumer
 from utils.logger import logger
+
+from dashboard.services.report import build_due_reports
 
 
 class DashboardBuildRequestConsumer(StreamRequestConsumer):

@@ -7,20 +7,22 @@ from django.utils import timezone
 from rbac.models import Organization, Role
 from tables.models import (
     BaseRagType,
-    DashboardActiveTrigger,
-    DashboardKnowledgeUsage,
-    DashboardRagType,
-    DashboardReport,
-    DashboardSessionDailyStat,
     Graph,
     ScheduleTriggerNode,
     Session,
     SessionTrigger,
     SourceCollection,
 )
+from dashboard.models import (
+    DashboardActiveTrigger,
+    DashboardKnowledgeUsage,
+    DashboardRagType,
+    DashboardReport,
+    DashboardSessionDailyStat,
+)
 from tables.models.knowledge_models import NaiveRag
-from tables.services.dashboard import report as report_service
-from tables.services.dashboard.report import (
+from dashboard.services import report as report_service
+from dashboard.services.report import (
     DASHBOARD_BUILD_LOCK,
     build_all_reports,
     build_due_reports,
@@ -74,7 +76,7 @@ def test_roles_are_split_into_builtin_and_custom(org):
     assert report.roles_builtin == Role.objects.filter(is_built_in=True).count()
 
 
-def test_collection_with_both_rag_types_counts_only_as_both(org):
+def test_collection_with_several_rag_types_counts_under_each_type(org):
     _collection(org, "both", BaseRagType.RagType.NAIVE, BaseRagType.RagType.GRAPH)
     _collection(org, "naive", BaseRagType.RagType.NAIVE)
     _collection(org, "graph", BaseRagType.RagType.GRAPH)
@@ -83,9 +85,8 @@ def test_collection_with_both_rag_types_counts_only_as_both(org):
     report = build_report(org.id)
 
     assert report.knowledge_total == 4
-    assert report.knowledge_naive == 1
-    assert report.knowledge_graph == 1
-    assert report.knowledge_both == 1
+    assert report.knowledge_naive == 2
+    assert report.knowledge_graph == 2
     assert report.knowledge_not_indexed == 1
 
 

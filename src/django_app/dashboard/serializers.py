@@ -3,15 +3,16 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rbac.models import OrganizationConfig
 from rest_framework import serializers
-from tables.models import (
+from tables.models.session_models import SessionPrincipal
+
+from dashboard.models import (
     DashboardActiveTrigger,
     DashboardKnowledgeUsage,
     DashboardReport,
     DashboardTriggerType,
 )
-from tables.models.session_models import SessionPrincipal
-from tables.services.dashboard.schedule import next_build_at
-from tables.services.dashboard.stats import (
+from dashboard.services.schedule import next_build_at
+from dashboard.services.stats import (
     FLOW_ORDERINGS,
     PERIOD_GROUPS,
     RUN_TYPE_FILTERS,
@@ -30,7 +31,6 @@ TOTAL_FIELDS = (
     "knowledge_total",
     "knowledge_naive",
     "knowledge_graph",
-    "knowledge_both",
     "knowledge_not_indexed",
     "files",
     "files_bytes",

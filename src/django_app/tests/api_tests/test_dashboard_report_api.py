@@ -6,8 +6,9 @@ from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from rbac.models import OrganizationConfig
 from rest_framework import status
-from tables.models import DashboardActiveTrigger, DashboardReport, Graph
-from tables.services.dashboard.report import build_report
+from tables.models import Graph
+from dashboard.models import DashboardActiveTrigger, DashboardReport
+from dashboard.services.report import build_report
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db

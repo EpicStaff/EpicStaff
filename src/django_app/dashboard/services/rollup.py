@@ -22,13 +22,14 @@ from django.db.models import (
 )
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Extract, Greatest, TruncDate
-from tables.models import (
+from tables.models import Session
+from tables.models.session_models import SessionPrincipal
+
+from dashboard.models import (
     DURATION_BUCKET_COUNT,
     DURATION_BUCKET_UPPER_SECONDS,
     DashboardSessionDailyStat,
-    Session,
 )
-from tables.models.session_models import SessionPrincipal
 
 UNKNOWN = "unknown"
 

@@ -1,14 +1,14 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
-from tables.serializers.dashboard_serializers import (
+from dashboard.serializers import (
     DashboardActiveTriggersQuerySerializer,
     DashboardFlowsQuerySerializer,
     DashboardReportSerializer,
     DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 DASHBOARD_REPORT_GET = {
     "summary": "Get the dashboard summary",

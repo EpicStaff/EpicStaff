@@ -45,6 +45,9 @@ urlpatterns = [
 if settings.PLUGINS_ENABLED:
     urlpatterns.append(path("", include("plugins.urls")))
 
+if settings.DASHBOARD_ENABLED:
+    urlpatterns.append(path("api/dashboard/", include("dashboard.urls")))
+
 urlpatterns += doc_urls
 
 if settings.DEBUG:

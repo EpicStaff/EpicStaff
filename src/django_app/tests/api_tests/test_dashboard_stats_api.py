@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from django.urls import reverse
 from rest_framework import status
-from tables.models import DURATION_BUCKET_COUNT, DashboardSessionDailyStat
+from dashboard.models import DURATION_BUCKET_COUNT, DashboardSessionDailyStat
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db

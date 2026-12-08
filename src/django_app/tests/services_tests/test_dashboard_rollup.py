@@ -3,9 +3,10 @@ from decimal import Decimal
 
 import pytest
 from rbac.models import Organization
-from tables.models import DURATION_BUCKET_COUNT, DashboardSessionDailyStat, Graph, Session
+from tables.models import Graph, Session
+from dashboard.models import DURATION_BUCKET_COUNT, DashboardSessionDailyStat
 from tables.models.session_models import SessionPrincipal, SessionTrigger
-from tables.services.dashboard.rollup import (
+from dashboard.services.rollup import (
     earliest_finished_day,
     roll_up_days,
     roll_up_since_last_build,
