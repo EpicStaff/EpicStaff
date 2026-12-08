@@ -6,12 +6,13 @@ from django.db import transaction
 from django.utils import timezone
 from loguru import logger
 from rbac.authorship import resolve_author
-from rbac.exceptions import FormValidationError, OrganizationNotFoundError
+from rbac.exceptions import OrganizationNotFoundError
 from rbac.governance.cross_org_base import CrossOrgResourceService
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from rbac.validation.base import FieldError
+from rbac.validation.base import BaseRBACValidator, FieldError
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.settings import api_settings
 from src.shared.models import UserAction
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
@@ -32,13 +33,15 @@ _POLICY_FIELDS = (
 )
 
 
-class OrganizationModelPolicyService(CrossOrgResourceService):
+class OrganizationModelPolicyService(CrossOrgResourceService, BaseRBACValidator):
     """Read and change which catalog models an organization may use.
 
     Authorized like `OrganizationRetentionService`: the ORGANIZATIONS bits in the target
     organization; an organization the actor cannot see raises OrganizationNotFoundError
     (404), a visible one without the bit raises PermissionDenied (403). A missing policy
     row reads as unrestricted with custom models allowed and is created on the first write.
+    A refused PATCH raises one FormValidationError naming each rejected field once; a
+    submitted entry is never echoed back.
     """
 
     rbac_resource_type = ResourceType.ORGANIZATIONS
@@ -175,11 +178,15 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
             raise OrganizationNotFoundError()
         return organization
 
-    @staticmethod
-    def _sent_fields(data: Any) -> dict[str, Any]:
+    def _sent_fields(self, data: Any) -> dict[str, Any]:
         if not isinstance(data, dict) or not any(field in data for field in _POLICY_FIELDS):
-            _raise_if_any(
-                [FieldError("body", None, f"Send at least one of: {', '.join(_POLICY_FIELDS)}.")]
+            self._raise_if_any(
+                [
+                    FieldError(
+                        api_settings.NON_FIELD_ERRORS_KEY,
+                        f"Send at least one of: {', '.join(_POLICY_FIELDS)}.",
+                    )
+                ]
             )
         return {field: data[field] for field in _POLICY_FIELDS if field in data}
 
@@ -191,13 +198,13 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
             if isinstance(value, bool):
                 values["custom_models_allowed"] = value
             else:
-                errors.append(FieldError("custom_models_allowed", value, "Must be true or false."))
+                errors.append(FieldError("custom_models_allowed", "Must be true or false."))
         for kind, fields in LIST_FIELDS.items():
             for field in fields:
                 if field in sent:
                     values[field], field_errors = self._canonical_entries(kind, field, sent[field])
                     errors.extend(field_errors)
-        _raise_if_any(errors)
+        self._raise_if_any(errors)
         return values
 
     def _canonical_entries(
@@ -206,9 +213,9 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
         if value is None:
             return None, []
         if not isinstance(value, list):
-            return None, [FieldError(field, value, "Must be null or a list of {provider, model}.")]
+            return None, [FieldError(field, "Must be null or a list of {provider, model}.")]
         entries: list[dict] = []
-        errors: list[FieldError] = []
+        has_unknown_entry = False
         for entry in value:
             catalog_model = None
             if (
@@ -218,16 +225,18 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
             ):
                 catalog_model = self._repository.model(kind, entry["provider"], entry["model"])
             if catalog_model is None:
-                errors.append(FieldError(field, entry, f"Not a catalog {kind} model."))
+                has_unknown_entry = True
                 continue
             canonical = {"provider": catalog_model.provider, "model": catalog_model.name}
             if canonical not in entries:
                 entries.append(canonical)
-        return entries, errors
+        if not has_unknown_entry:
+            return entries, []
+        # Once per field: the entry is not echoed, so a repeat would say nothing new.
+        return entries, [FieldError(field, f"Not a catalog {kind} model.")]
 
-    @staticmethod
     def _apply_granted_limits(
-        policy: OrganizationModelPolicy, values: dict[str, Any]
+        self, policy: OrganizationModelPolicy, values: dict[str, Any]
     ) -> dict[str, int]:
         """Keep each enabled list within the resulting granted list; return the drops per kind.
 
@@ -243,11 +252,8 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
             if granted is None:
                 continue
             if enabled_field in values:
-                errors.extend(
-                    FieldError(enabled_field, entry, "Not in the granted models.")
-                    for entry in values[enabled_field] or []
-                    if entry not in granted
-                )
+                if any(entry not in granted for entry in values[enabled_field] or []):
+                    errors.append(FieldError(enabled_field, "Not in the granted models."))
                 continue
             stored_enabled = getattr(policy, enabled_field)
             if stored_enabled is None:
@@ -256,13 +262,5 @@ class OrganizationModelPolicyService(CrossOrgResourceService):
             if len(kept) != len(stored_enabled):
                 pruned[str(kind)] = len(stored_enabled) - len(kept)
                 values[enabled_field] = kept
-        _raise_if_any(errors)
+        self._raise_if_any(errors)
         return pruned
-
-
-def _raise_if_any(errors: list[FieldError]) -> None:
-    if errors:
-        raise FormValidationError(
-            [error.to_dict() for error in errors],
-            detail="Invalid " + ", ".join(sorted({error.field for error in errors})) + ".",
-        )

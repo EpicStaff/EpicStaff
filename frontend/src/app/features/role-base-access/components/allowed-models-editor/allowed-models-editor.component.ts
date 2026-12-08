@@ -17,7 +17,7 @@ import {
     WarningNoteComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { getProviderHeadingIcon, getProviderIconPath, pluralize } from '@shared/utils';
+import { extractFieldErrorMessages, getProviderHeadingIcon, getProviderIconPath, pluralize } from '@shared/utils';
 import { catchError, debounceTime, filter, finalize, forkJoin, map, Observable, of } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
@@ -460,12 +460,5 @@ function savedMessage(tier: ModelPolicyTier, policy: OrganizationModelPolicy): s
 /** A refused enabled list naming a model that is no longer granted: the editor was opened before a granted change. */
 function isNoLongerGranted(err: unknown): boolean {
     if (!(err instanceof HttpErrorResponse) || err.status !== 400) return false;
-    const errors = (err.error as { errors?: unknown } | null)?.errors;
-    return (
-        Array.isArray(errors) &&
-        errors.some(
-            (fieldError: { field?: unknown; reason?: unknown }) =>
-                ENABLED_LIST_FIELDS.includes(String(fieldError.field)) && fieldError.reason === NOT_GRANTED_REASON
-        )
-    );
+    return ENABLED_LIST_FIELDS.some((field) => extractFieldErrorMessages(err, field).includes(NOT_GRANTED_REASON));
 }

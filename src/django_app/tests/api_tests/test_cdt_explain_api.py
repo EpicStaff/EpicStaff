@@ -19,7 +19,7 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
-from tests.error_envelope import error_codes
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BLOCK_ID = "spine:pre-computation"
@@ -260,8 +260,8 @@ def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_wi
         response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["code"] == "cdt_explain_llm_config_invalid"
-    assert response.json()["message"] == (
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert error_text(response.json()) == (
         f"LLM config 'with-key' uses model '{MODEL_NAME}'. Model is not allowed in this "
         "organization. Choose another model in Settings → AI Models and try again."
     )

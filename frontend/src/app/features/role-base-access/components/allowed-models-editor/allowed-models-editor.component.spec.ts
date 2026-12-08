@@ -222,7 +222,10 @@ describe('AllowedModelsEditorComponent', () => {
     it('says the models could not be loaded when a load request fails', () => {
         create('granted');
 
-        http.expectOne(POLICY_URL).flush({ message: 'Server error' }, { status: 500, statusText: 'Error' });
+        http.expectOne(POLICY_URL).flush(
+            { type: 'server_error', errors: [{ code: 'error', detail: 'Server error', attr: null, context: null }] },
+            { status: 500, statusText: 'Error' }
+        );
         // the failed load drops the other two requests
         http.match(() => true);
         settle();
@@ -642,10 +645,18 @@ describe('AllowedModelsEditorComponent', () => {
         clickProviderBox('Anthropic');
 
         clickButton('Save');
-        expectPatch().flush({ message: 'An entry is not in the catalog.' }, { status: 400, statusText: 'Bad Request' });
+        expectPatch().flush(
+            {
+                type: 'client_error',
+                errors: [
+                    { code: 'invalid', detail: 'Not a catalog llm model.', attr: 'enabled_llm_models', context: null },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
         settle();
 
-        expect(toast.error).toHaveBeenCalledWith('An entry is not in the catalog.');
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Not a catalog llm model.'));
         expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
@@ -656,12 +667,13 @@ describe('AllowedModelsEditorComponent', () => {
         clickButton('Save');
         expectPatch().flush(
             {
-                message: 'Invalid enabled_llm_models.',
+                type: 'client_error',
                 errors: [
                     {
-                        field: 'enabled_llm_models',
-                        value: { provider: 'anthropic', model: 'claude-small' },
-                        reason: 'Not in the granted models.',
+                        code: 'invalid',
+                        detail: 'Not in the granted models.',
+                        attr: 'enabled_llm_models',
+                        context: null,
                     },
                 ],
             },

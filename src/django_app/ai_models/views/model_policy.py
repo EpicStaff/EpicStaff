@@ -1,10 +1,15 @@
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+)
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from rbac.views.cross_org_base import CrossOrgAdminViewSet
 from rest_framework.response import Response
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 from ai_models.domain.specs import ModelKind
 from ai_models.serializers.model_policy_serializers import (
@@ -87,11 +92,21 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
             400: OpenApiResponse(
                 response=OpenApiTypes.OBJECT,
                 description=(
-                    "FormValidationError: `errors` lists each rejected value as "
-                    "{field, value, reason}: no policy field sent, a list that is not a list "
-                    "or null, an entry the catalog does not have, an enabled entry outside "
-                    "the granted list, or a non-boolean switch."
+                    "One error item per rejected field, `attr` the field (null when no policy "
+                    "field was sent): a list that is not a list or null, an entry the catalog "
+                    "does not have, an enabled entry outside the granted list, or a "
+                    "non-boolean switch. The rejected entries are not sent back."
                 ),
+                examples=[
+                    OpenApiExample(
+                        "Enabled model not granted",
+                        value=error_example(
+                            "invalid", "Not in the granted models.", "enabled_llm_models"
+                        ),
+                        response_only=True,
+                        status_codes=["400"],
+                    ),
+                ],
             ),
             401: UNAUTHORIZED_401_RESPONSE,
             403: OpenApiResponse(

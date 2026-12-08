@@ -22,6 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from tables.models.secret_models import Secret
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -80,7 +81,7 @@ def _allow_only_second_model(kind, org, **fields):
 
 
 def _refused_with(response, field, reason):
-    return response.status_code == 400 and response.json()["message"] == f"{field}: {reason}"
+    return response.status_code == 400 and error_text(response.json()) == f"{field}: {reason}"
 
 
 # ---- config writes ----
@@ -319,7 +320,8 @@ def test_quickstart_refused_when_preset_blocked(client, acme, blocked_field):
     response = client.post("/api/quickstart/", {"provider": "openai", "api_key": "sk-test"}, format="json")
 
     assert response.status_code == 400, response.json()
-    assert MODEL_NOT_ALLOWED in response.json()["error"]
+    assert error_codes(response.json()) == ["quickstart_refused"]
+    assert MODEL_NOT_ALLOWED in error_text(response.json())
     assert not LLMConfig.objects.exists()
     assert not EmbeddingConfig.objects.exists()
     assert not Secret.objects.filter(org=acme).exists()

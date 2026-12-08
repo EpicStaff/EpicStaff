@@ -83,7 +83,8 @@ def test_run_session_with_a_model_the_organization_does_not_allow_returns_400_na
     response = auth_client.post(reverse("run-session"), session_data, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["error"] == (
+    assert error_codes(response.data) == ["model_not_allowed"]
+    assert error_text(response.data) == (
         f"LLM config '{llm_config.custom_name}' uses model 'gpt-4o'. Model is not allowed in "
         "this organization. Choose another model in Settings → AI Models and try again."
     )

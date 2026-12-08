@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 from src.shared.models import UserAction
 from user_audit import recorder
 
+from tests.error_envelope import attr_details, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 GPT_41 = {"provider": "openai", "model": "gpt-4.1"}
@@ -170,7 +171,7 @@ def test_org_admin_cannot_set_granted_or_switch(client_as, admin_acme, acme, bod
     response = client_as(admin_acme).patch(policy_url(acme.id), body, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json()) == ["permission_denied"]
     assert stored_policy(acme) is None
 
 
@@ -214,8 +215,9 @@ def test_enabled_outside_granted_is_refused(
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     (error,) = response.json()["errors"]
-    assert error["field"] == "enabled_llm_models"
-    assert error["value"] == refused_entry
+    assert (error["attr"], error["detail"]) == ("enabled_llm_models", "Not in the granted models.")
+    # The refused entry is not echoed back.
+    assert refused_entry["model"] not in response.content.decode()
     policy = stored_policy(acme)
     assert policy.granted_llm_models == stored_granted
     assert policy.enabled_llm_models is None
@@ -242,7 +244,29 @@ def test_unknown_entry_is_refused(client_as, admin_acme, acme, field, entry):
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     (error,) = response.json()["errors"]
-    assert (error["field"], error["value"]) == (field, entry)
+    kind = "llm" if field == "enabled_llm_models" else "embedding"
+    assert (error["attr"], error["detail"]) == (field, f"Not a catalog {kind} model.")
+    assert stored_policy(acme) is None
+
+
+@pytest.mark.django_db
+def test_several_unknown_entries_in_one_field_give_one_error(client_as, admin_acme, acme):
+    response = client_as(admin_acme).patch(
+        policy_url(acme.id),
+        {
+            "enabled_llm_models": [
+                {"provider": "openai", "model": "gpt-does-not-exist"},
+                {"provider": "openai", "model": "gpt-also-missing"},
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert attr_details(response.json()) == [
+        {"attr": "enabled_llm_models", "detail": "Not a catalog llm model."}
+    ]
+    assert "gpt-also-missing" not in response.content.decode()
     assert stored_policy(acme) is None
 
 
@@ -254,7 +278,7 @@ def test_list_field_that_is_not_a_list_or_null_is_refused(client_as, admin_acme,
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"] == "enabled_llm_models"
+    assert response.json()["errors"][0]["attr"] == "enabled_llm_models"
 
 
 @pytest.mark.django_db
@@ -265,7 +289,9 @@ def test_custom_models_switch_must_be_a_boolean(client_as, superadmin, acme, val
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"] == "custom_models_allowed"
+    assert attr_details(response.json()) == [
+        {"attr": "custom_models_allowed", "detail": "Must be true or false."}
+    ]
 
 
 @pytest.mark.django_db
@@ -274,6 +300,9 @@ def test_body_without_a_policy_field_is_refused(client_as, admin_acme, acme, bod
     response = client_as(admin_acme).patch(policy_url(acme.id), body, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+    (error,) = response.json()["errors"]
+    assert error["attr"] is None
+    assert error["detail"].startswith("Send at least one of:")
     assert stored_policy(acme) is None
 
 
@@ -430,7 +459,7 @@ def test_member_of_other_org_gets_404(client_as, admin_acme, beta, method):
         response = client.get(models_url(beta.id, "llm", "enabled"))
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "organization_not_found"
+    assert error_codes(response.json()) == ["organization_not_found"]
     assert stored_policy(beta) is None
 
 
@@ -477,7 +506,7 @@ def test_superadmin_gets_404_for_missing_org(client_as, superadmin, method):
         response = client.get(models_url(999_999, "llm", "granted"))
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "organization_not_found"
+    assert error_codes(response.json()) == ["organization_not_found"]
 
 
 @pytest.mark.django_db
@@ -491,7 +520,7 @@ def test_api_key_cannot_write(issue_api_key, admin_acme, acme):
 
     assert read.status_code == status.HTTP_200_OK
     assert write.status_code == status.HTTP_403_FORBIDDEN
-    assert write.json()["message"] == RestrictApiKeyToUserKeyReads.write_message
+    assert write.json()["errors"][0]["detail"] == RestrictApiKeyToUserKeyReads.write_message
     assert stored_policy(acme) is None
 
 

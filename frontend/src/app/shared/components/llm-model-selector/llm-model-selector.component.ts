@@ -400,6 +400,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 flex-direction: row;
                 align-items: center;
                 gap: 6px;
+                flex: 1;
                 min-width: 0;
                 overflow: hidden;
             }
@@ -413,9 +414,11 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 white-space: nowrap;
             }
 
-            /* The config name gives up its room first; the model name is cut only once it is gone. */
+            /* The config name gives up its room first; the model name is cut only once it is gone. On the right, as in
+               the list, with the review icon after it. */
             .model-text .custom-name {
                 flex-shrink: 1000;
+                margin-left: auto;
             }
 
             .model-name {
