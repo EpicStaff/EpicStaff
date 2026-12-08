@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from tables.models import Graph
 
+from tests.error_envelope import error_codes
 from tests.plugins_tests.conftest import service_account_client
 
 pytestmark = [pytest.mark.django_db]
@@ -28,7 +29,7 @@ def acme_key(weather, service_account_key, acme):
 def _refused(response):
     assert response.status_code == 403
     body = response.json()
-    assert body["code"] == "on_behalf_of_not_allowed"
+    assert error_codes(body) == ["on_behalf_of_not_allowed"]
 
 
 def test_a_member_who_may_use_the_plugin_is_accepted(acme_key, acme, member_only):
@@ -118,7 +119,7 @@ def test_a_malformed_value_is_a_bad_request(acme_key, acme, value):
     response = client.get(ME_URL)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_on_behalf_of"
+    assert response.json()["errors"][0]["code"] == "invalid_on_behalf_of"
 
 
 def test_the_header_is_ignored_for_a_person_s_token(admin_acme, acme, django_user_model):

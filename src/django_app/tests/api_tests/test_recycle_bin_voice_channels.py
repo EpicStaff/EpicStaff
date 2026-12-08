@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 from tables.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
+from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db

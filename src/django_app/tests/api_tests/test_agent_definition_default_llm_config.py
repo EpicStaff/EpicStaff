@@ -12,11 +12,8 @@ from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, LLMConfig
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-NO_DEFAULT_MESSAGE = (
-    "Your organization has no default model for this. Set one in Settings → AI Models, "
-    "or choose a model."
-)
-BOTH_MESSAGE = "Use either the organization default or a model, not both."
+NO_DEFAULT_CODE = "organization_default_model_missing"
+BOTH_CODE = "default_and_own_llm_config_both_set"
 
 
 @pytest.fixture
@@ -47,6 +44,12 @@ def _list_url():
 
 def _detail_url(agent):
     return reverse("agentdefinition-detail", args=[agent.id])
+
+
+def _errors(response):
+    """The 400's error items as `(attr, code)` pairs."""
+    assert response.status_code == 400, response.json()
+    return {(item["attr"], item["code"]) for item in response.json()["errors"]}
 
 
 def _stored(agent_id):
@@ -133,8 +136,7 @@ class TestCreate:
             _list_url(), {"name": "writer", "use_default_llm_config": True}, format="json"
         )
 
-        assert response.status_code == 400, response.json()
-        assert NO_DEFAULT_MESSAGE in response.json()["message"]
+        assert _errors(response) == {("use_default_llm_config", NO_DEFAULT_CODE)}
         assert not AgentDefinition.objects.filter(name="writer").exists()
 
     def test_choosing_both_the_default_and_an_own_config_is_rejected(
@@ -146,9 +148,10 @@ class TestCreate:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert "use_default_llm_config" in response.json()["message"]
-        assert BOTH_MESSAGE in response.json()["message"]
+        assert _errors(response) == {
+            ("use_default_llm_config", BOTH_CODE),
+            ("llm_config", BOTH_CODE),
+        }
         assert not AgentDefinition.objects.filter(name="writer").exists()
 
 
@@ -189,8 +192,7 @@ class TestUpdate:
 
         response = client.patch(_detail_url(agent), {"use_default_llm_config": True}, format="json")
 
-        assert response.status_code == 400, response.json()
-        assert NO_DEFAULT_MESSAGE in response.json()["message"]
+        assert _errors(response) == {("use_default_llm_config", NO_DEFAULT_CODE)}
         assert _stored(agent.id) == (False, own_config.id)
 
     def test_an_agent_on_a_removed_default_still_saves_other_edits(

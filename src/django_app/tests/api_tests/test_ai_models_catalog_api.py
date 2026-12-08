@@ -17,6 +17,7 @@ from rest_framework import status
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 

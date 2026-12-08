@@ -21,6 +21,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rbac.identity.passwords.token_repository import PasswordResetTokenRepository
 from rbac.models import PasswordResetToken
 
+from tests.error_envelope import details_by_attr, error_codes
+
 ACCOUNT_EMAIL = "jane.doe.kowalska@example.com"
 ORIGINAL_PASSWORD = "OriginalPass123!"
 STRONG_PASSWORD = "BrandNewPass456!"
@@ -53,9 +55,11 @@ def superadmin_client(superadmin_user):
 def _assert_rejected_for_similarity(response):
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid"
-    # The rejected password is masked, never echoed back.
-    assert {(error["field"], error["value"]) for error in body["errors"]} == {("new_password", "***")}
+    assert set(error_codes(body)) == {"invalid"}
+    assert set(details_by_attr(body)) == {"new_password"}
+    # The rejected password (either form the tests submit) is never echoed back.
+    assert PASSWORD_LIKE_THE_EMAIL not in response.content.decode()
+    assert ACCOUNT_EMAIL not in response.content.decode()
 
 
 def _assert_account_untouched(account, api_key):

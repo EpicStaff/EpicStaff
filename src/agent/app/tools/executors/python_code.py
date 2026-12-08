@@ -10,6 +10,7 @@ from app.sandbox.client import SandboxClient
 from shared.models.agent_service import ToolResult
 from shared.models.storage_scope import StorageCredentials
 from shared.models.tools import CodeTaskData, PythonCodeToolData
+from shared.sandbox_answers import sandbox_failure, stderr_with_failure
 from shared.sandbox_errors import SandboxError
 
 
@@ -83,6 +84,12 @@ class PythonCodeToolExecutor:
             # the request (and its secrets) into one, and a ConnectionError here is the
             # client's own "stopped" or "listener failed" notice.
             return ToolResult(tool_call_id="", content=str(error), is_error=True)
+
+        failure = sandbox_failure(result.model_dump(include={"execution_id", "error"}))
+        if failure is not None:
+            return ToolResult(
+                tool_call_id="", content=stderr_with_failure(result.stderr, failure), is_error=True
+            )
 
         if result.returncode != 0 or result.stderr:
             return ToolResult(

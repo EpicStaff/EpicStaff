@@ -1,6 +1,6 @@
 """DefaultModels gets one default per role without losing the agent defaults.
 
-ai_models 0009 adds the Flow Assistant, Classification Decision Table and embedding
+ai_models 0011 adds the Flow Assistant, Classification Decision Table and embedding
 defaults, starts the first two on the agent default and drops the project manager and
 memory defaults. The embedding default starts empty: the memory embedding default is not
 carried over. Migrating back keeps the agent defaults; the dropped defaults come back empty.
@@ -10,10 +10,10 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-BEFORE = [("ai_models", "0008_llmmodelfavorite")]
-# Stops at 0009: the later removal of the agent function calling default would hide
-# whether 0009 kept it.
-AFTER = [("ai_models", "0009_default_models_per_role")]
+BEFORE = [("ai_models", "0010_llmconfig_input_cost_cached_tokens_help_text")]
+# Stops at 0011: the later removal of the agent function calling default would hide
+# whether 0011 kept it.
+AFTER = [("ai_models", "0011_default_models_per_role")]
 
 
 def _migrate_to(targets):

@@ -111,6 +111,7 @@ class PiccoloVenvRepository(AbstractVenvRepository):
             libs=VenvMapper.dump_libs(obj.libs),
             hash=obj.hash,
             status=obj.status,
+            error_code=obj.error_code,
             error=obj.error,
             system_key=obj.system_key,
             scope=obj.scope,
@@ -126,6 +127,7 @@ class PiccoloVenvRepository(AbstractVenvRepository):
                     VenvTable.libs: VenvMapper.dump_libs(obj.libs),
                     VenvTable.hash: obj.hash,
                     VenvTable.status: obj.status,
+                    VenvTable.error_code: obj.error_code,
                     VenvTable.error: obj.error,
                     VenvTable.scope: obj.scope,
                 }
@@ -274,6 +276,7 @@ class PiccoloWheelRepository(AbstractWheelRepository):
             upload_sha256=obj.upload_sha256,
             version=obj.version,
             status=obj.status,
+            error_code=obj.error_code,
             error=obj.error,
             is_deleted=obj.is_deleted,
         )
@@ -289,6 +292,7 @@ class PiccoloWheelRepository(AbstractWheelRepository):
                     WheelTable.upload_sha256: obj.upload_sha256,
                     WheelTable.version: obj.version,
                     WheelTable.status: obj.status,
+                    WheelTable.error_code: obj.error_code,
                     WheelTable.error: obj.error,
                     WheelTable.is_deleted: obj.is_deleted,
                 }

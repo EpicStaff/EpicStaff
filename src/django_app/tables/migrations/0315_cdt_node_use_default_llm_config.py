@@ -6,8 +6,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0010_remove_defaultmodels_agent_fcm_llm_config'),
-        ('tables', '0313_session_trigger_dispatch_root_session'),
+        ('ai_models', '0012_remove_defaultmodels_agent_fcm_llm_config'),
+        ('tables', '0314_merge_20261204_1052'),
     ]
 
     operations = [

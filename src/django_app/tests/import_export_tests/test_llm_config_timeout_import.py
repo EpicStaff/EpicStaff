@@ -28,6 +28,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTableNode
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 
@@ -117,7 +118,7 @@ def test_non_numeric_timeout_rejects_a_full_import(
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "timeout" in response.data["message"]
+    assert "timeout" in error_text(response.json())
     assert Graph.objects.count() == graph_count_before
     assert LLMConfig.objects.count() == config_count_before
 
@@ -151,6 +152,6 @@ def test_non_numeric_timeout_rejects_a_partial_import(auth_client, gpt_4o_llm, d
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "timeout" in response.data["message"]
+    assert "timeout" in error_text(response.json())
     assert ClassificationDecisionTableNode.objects.count() == node_count_before
     assert LLMConfig.objects.count() == config_count_before

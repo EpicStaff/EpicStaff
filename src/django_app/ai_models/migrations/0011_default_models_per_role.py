@@ -20,7 +20,7 @@ def copy_agent_default_to_new_llm_roles(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0008_llmmodelfavorite'),
+        ('ai_models', '0010_llmconfig_input_cost_cached_tokens_help_text'),
     ]
 
     operations = [

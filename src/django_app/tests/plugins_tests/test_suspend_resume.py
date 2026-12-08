@@ -348,7 +348,7 @@ def test_a_suspended_grant_is_not_counted_and_granting_again_conflicts(grant, su
 
     assert superadmin_client.get("/api/admin/plugins/weather/").json()["grant_count"] == 0
     response = superadmin_client.post("/api/admin/plugins/weather/grants/", {"organization_id": acme.pk}, format="json")
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_already_granted")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_already_granted")
 
 
 def test_suspending_twice_conflicts(grant, superadmin_client):
@@ -356,13 +356,13 @@ def test_suspending_twice_conflicts(grant, superadmin_client):
 
     response = _suspend(superadmin_client, grant)
 
-    assert (response.status_code, response.json()["code"]) == (409, "grant_not_suspendable")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "grant_not_suspendable")
 
 
 def test_resuming_an_active_grant_conflicts(grant, superadmin_client):
     response = _resume(superadmin_client, grant)
 
-    assert (response.status_code, response.json()["code"]) == (409, "grant_not_suspended")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "grant_not_suspended")
 
 
 @pytest.mark.parametrize("action", ["suspend", "resume"])
@@ -371,7 +371,7 @@ def test_an_unknown_grant_or_one_of_another_plugin_is_not_found(grant, superadmi
 
     for url in (_url(grant.pk + 1000, action), _url(grant.pk, action, identifier="almanac"), _url(grant.pk, action, identifier="missing")):
         response = superadmin_client.post(url)
-        assert (response.status_code, response.json()["code"]) == (404, "grant_not_found"), url
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "grant_not_found"), url
 
 
 @pytest.mark.parametrize("action", ["suspend", "resume"])
@@ -427,7 +427,10 @@ def test_resuming_revokes_a_key_minted_during_the_suspension_and_the_next_fetch_
     assert service_account_client(old_key, acme).get(ME_URL).status_code == 401
 
 
-def test_after_resuming_the_plugin_s_flows_run_again(grant, superadmin_client, client_as, admin_acme, acme, redis_client_mock):
+def test_after_resuming_the_plugin_s_flows_run_again(
+    grant, superadmin_client, client_as, admin_acme, acme, org_storage, redis_client_mock
+):
+    org_storage(acme)
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     olga = _org_client(client_as, admin_acme, acme)

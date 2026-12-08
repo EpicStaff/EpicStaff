@@ -11,7 +11,8 @@ Covers:
   no explicit AgentDefaultSurface row are included (implicit ALL).
 - Graph-rag tie-break: basic search config wins over local when both are set.
 - Refusals: another org's definition answers like an unknown id (400); an
-  LLM config the model does not accept -> 400, nothing published.
+  LLM config the model does not accept -> 400, nothing published; a storage tool in an
+  org without its storage credential -> 500 org_storage_credential_missing.
 """
 
 import json
@@ -29,8 +30,10 @@ from agents.models.surface_models import (
     SurfaceKnowledge,
     SurfaceNaiveSearchConfig,
     SurfacePythonTool,
+    SurfaceStorageItem,
     ToolMode,
 )
+from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import (
     BaseRagType,
     SourceCollection,
@@ -39,6 +42,7 @@ from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -307,7 +311,7 @@ def test_init_realtime_refuses_another_orgs_definition_like_an_unknown_one(
     auth_client, org_b, redis_client_mock
 ):
     """Another org's id gets the same answer as an unknown id, so a guessed pk
-    reveals nothing (the view's broad except turns the missing-agent 404 into 400)."""
+    reveals nothing (both are refused as a nonexistent `agent_definition_id`)."""
     other_rt_agent_definition = RealtimeAgentDefinition.objects.create(
         agent_definition=AgentDefinition.objects.create(org=org_b, name="other-org-agent"),
         openai_config=OpenAIRealtimeConfig.objects.create(custom_name="other-org-openai-config", org=org_b),
@@ -325,6 +329,23 @@ def test_init_realtime_refuses_another_orgs_definition_like_an_unknown_one(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("with_realtime_part", [False, True], ids=["no-realtime-part", "no-provider-config"])
+def test_init_realtime_refuses_an_agent_without_a_usable_realtime_config(
+    agent_definition, auth_client, redis_client_mock, with_realtime_part
+):
+    if with_realtime_part:
+        RealtimeAgentDefinition.objects.create(agent_definition=agent_definition)
+
+    response = auth_client.post(
+        reverse("init-realtime"), data={"agent_definition_id": agent_definition.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["realtime_agent_not_configured"]
+    assert [item["attr"] for item in response.json()["errors"]] == ["agent_definition_id"]
+
+
+@pytest.mark.django_db
 def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_accept(
     rt_agent_definition, auth_client, redis_client_mock, llm_config
 ):
@@ -337,7 +358,38 @@ def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_a
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    error = response.json()["error"]
-    assert llm_config.custom_name in error
-    assert "temperature" in error
+    assert error_codes(response.json()) == ["config_needs_review"]
+    message = error_text(response.json())
+    assert llm_config.custom_name in message
+    assert "temperature" in message
+    redis_client_mock.publish.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_init_realtime_without_the_orgs_storage_credential_gets_the_missing_credential_code(
+    rt_agent_definition, auth_client, redis_client_mock
+):
+    agent_definition = rt_agent_definition.agent_definition
+    surface = Surface.objects.create(org=agent_definition.org, name="storage-surface")
+    storage_tool = PythonCodeTool.objects.create(
+        name="voice-storage-tool",
+        description="test",
+        python_code=PythonCode.objects.create(code="def main(): pass"),
+        use_storage=True,
+    )
+    SurfacePythonTool.objects.create(surface=surface, python_tool=storage_tool, mode=ToolMode.ALLOW)
+    report = StorageFile.objects.create(
+        org=agent_definition.org, name="report.txt", path="reports/report.txt"
+    )
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_view="allow")
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent_definition, surface=surface, place=SurfacePlace.REALTIME
+    )
+
+    response = auth_client.post(
+        reverse("init-realtime"), data={"agent_definition_id": rt_agent_definition.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, response.content
+    assert error_codes(response.json()) == ["org_storage_credential_missing"]
     redis_client_mock.publish.assert_not_called()

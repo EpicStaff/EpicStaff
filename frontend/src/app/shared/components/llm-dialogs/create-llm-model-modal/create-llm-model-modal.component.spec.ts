@@ -26,9 +26,15 @@ const EDITED_MODEL: LLMModel = {
 const DUPLICATE_NAME_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: {
-        status_code: 400,
-        code: 'invalid',
-        message: 'name: A model with this name already exists for this provider.',
+        type: 'client_error',
+        errors: [
+            {
+                code: 'invalid',
+                detail: 'A model with this name already exists for this provider.',
+                attr: 'name',
+                context: null,
+            },
+        ],
     },
 });
 

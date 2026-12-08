@@ -23,7 +23,7 @@ from rest_framework.test import APIRequestFactory
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, KeyValueTable, Secret, StorageFile
+from tables.models import Graph, KeyValueTable, Secret, StorageFile, SystemOneConfig
 from ai_models.models import LLMConfig, LLMModel
 from tables.models.graph_models import StartNode
 from tables.services.storage_service.db_sync import StorageFileSync
@@ -51,6 +51,8 @@ NOT_OWNABLE_MODELS = {
     "tables.Agent": "legacy crew model: no endpoint creates one any more",
     "tables.Crew": "legacy crew model: no endpoint creates one any more",
     "tables.AuditFilterPreset": "a person's own saved filter; refused to plugin credentials",
+    "tables.FlowFilterPreset": "a person's own saved filter; refused to plugin credentials",
+    "tables.ToolFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "ai_models.DefaultModels": "the organization's one settings row, created with the organization",
     "tables.Label": "a node of a shared label tree: the organization's own labels and flows hang under it, as under a storage folder",
     "tables.PythonCodeResult": "a run's result, written by the sandbox callback; its key is text",
@@ -104,6 +106,21 @@ def test_a_root_the_service_account_creates_is_owned(owner, acme, url, body, mod
     assert owned is not None
     assert (owned.org_id, owned.plugin_identifier, owned.on_behalf_of_id) == (acme.pk, "weather", None)
     assert owned.grant == PluginGrant.objects.get(org=acme)
+
+
+def test_a_system_one_config_the_service_account_creates_is_owned(owner, acme):
+    llm_config_id = owner.post("/api/llm-configs/", {"custom_name": "Weather summaries"}, format="json").json()["id"]
+
+    response = owner.post(
+        "/api/system-one-configs/",
+        {"custom_name": "Weather decisions", "provider": "llm", "llm_config": llm_config_id},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.content
+    owned = _owned(SystemOneConfig, response.json()["id"])
+    assert owned is not None
+    assert (owned.org_id, owned.plugin_identifier) == (acme.pk, "weather")
 
 
 def test_a_venv_the_service_account_creates_is_owned(owner, acme):

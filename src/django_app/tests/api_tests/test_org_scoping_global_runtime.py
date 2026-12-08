@@ -99,7 +99,7 @@ def test_default_models_write_rejects_other_orgs_config(
     )
 
     assert resp.status_code == 400, resp.data
-    assert field_name in resp.data
+    assert [item["attr"] for item in resp.data["errors"]] == [field_name]
     assert getattr(DefaultModels.load_for_org(org_a.id), f"{field_name}_id") is None
 
 

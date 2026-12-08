@@ -20,6 +20,7 @@ from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 MARKER_HEADERS = {"Authorization": "Bearer epicstaff_secret(GATEWAY_TOKEN)"}
 MARKER_CONNECTION = {
@@ -97,7 +98,7 @@ class TestGraphImportEndpoint:
         )
 
         assert response.status_code == 400, response.json()
-        assert marked_field in response.json()["message"]
+        assert marked_field in error_text(response.json())
         # The LLM model was created earlier in this import; it must be rolled back too.
         assert not LLMModel.objects.filter(name="marker-import-model").exists()
         assert LLMConfig.objects.count() == configs_before
@@ -165,7 +166,7 @@ def test_partial_import_of_a_new_marker_without_use_is_rejected_and_rolled_back(
     )
 
     assert response.status_code == 400, response.json()
-    assert marked_field in response.json()["message"]
+    assert marked_field in error_text(response.json())
     assert not LLMModel.objects.filter(name="marker-import-model").exists()
     assert LLMConfig.objects.count() == configs_before
     assert target.agent_node_list.count() == nodes_before

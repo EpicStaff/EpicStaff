@@ -2,12 +2,12 @@
 // "Select RAG" over HttpTestingController), the RAG strategy is a fake, and the collection cache is the real
 // CollectionsStorageService over a faked API.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, input, model, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
-import { Observable, of, Subject } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -286,6 +286,23 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
         clickButton('Save & run indexing');
 
         expect(startIndexing).toHaveBeenCalledTimes(startCount);
+    });
+
+    it('says in a toast why indexing was refused when the configuration cannot show the error', () => {
+        const refusal = new HttpErrorResponse({
+            status: 400,
+            error: {
+                type: 'validation_error',
+                errors: [{ code: 'invalid', detail: 'Unknown document.', attr: 'document_ids', context: null }],
+            },
+        });
+        render({ confirmationAnswer: true });
+        startIndexing.mockReturnValue(throwError(() => refusal));
+        walkToSelectRag('Naive RAG', true);
+
+        clickButton('Save & run indexing');
+
+        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('document_ids: Unknown document.');
     });
 });
 

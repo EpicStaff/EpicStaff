@@ -8,7 +8,9 @@ NO_ORGANIZATION_DEFAULT_MESSAGE = (
     "Your organization has no default model for this. Set one in Settings → AI Models, "
     "or choose a model."
 )
+NO_ORGANIZATION_DEFAULT_CODE = "organization_default_model_missing"
 DEFAULT_AND_OWN_CONFIG_MESSAGE = "Use either the organization default or a model, not both."
+DEFAULT_AND_OWN_CONFIG_CODE = "default_and_own_llm_config_both_set"
 
 
 class UsesDefaultModelConfigSerializerMixin:
@@ -52,7 +54,8 @@ class UsesDefaultModelConfigSerializerMixin:
                 {
                     USE_DEFAULT_LLM_CONFIG_FIELD: [DEFAULT_AND_OWN_CONFIG_MESSAGE],
                     config_field: [DEFAULT_AND_OWN_CONFIG_MESSAGE],
-                }
+                },
+                code=DEFAULT_AND_OWN_CONFIG_CODE,
             )
         if sent_config is not None:
             attrs[USE_DEFAULT_LLM_CONFIG_FIELD] = False
@@ -64,7 +67,8 @@ class UsesDefaultModelConfigSerializerMixin:
             )
             if not already_on and not self._organization_has_default(attrs):
                 raise serializers.ValidationError(
-                    {USE_DEFAULT_LLM_CONFIG_FIELD: [NO_ORGANIZATION_DEFAULT_MESSAGE]}
+                    {USE_DEFAULT_LLM_CONFIG_FIELD: [NO_ORGANIZATION_DEFAULT_MESSAGE]},
+                    code=NO_ORGANIZATION_DEFAULT_CODE,
                 )
             return attrs
         chose_nothing = (

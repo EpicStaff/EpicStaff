@@ -18,7 +18,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from agents.models import AgentDefinition
-from ai_models.models import DefaultModels, LLMConfig, LLMModel
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.registry import entity_registry
@@ -201,6 +201,46 @@ def test_an_agent_carrying_no_config_stays_on_the_default_in_an_org_without_one(
         imported.fallback_llm_config.org_id,
         imported.fallback_llm_config.custom_name,
     ) == (True, None, acme.id, "fallback config")
+
+
+def _claude_model():
+    """A model that takes prompt-cache markers."""
+    provider = Provider.objects.get_or_create(name="anthropic")[0]
+    return LLMModel.objects.get_or_create(name="claude-sonnet-5-5", llm_provider=provider)[0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("target_default_model", "expected"),
+    [("claude", True), ("gpt", False), (None, False)],
+    ids=["target-default-takes-markers", "target-default-takes-none", "target-has-no-default"],
+)
+def test_an_agent_on_the_default_keeps_prompt_caching_only_if_the_target_default_takes_markers(
+    agent_on_the_default,
+    exportable_graph_with_agent_node,
+    export_service,
+    acme_client,
+    acme,
+    gpt_4o_llm,
+    target_default_model,
+    expected,
+):
+    """The agent's own fallback takes no markers, so the target's default decides. A
+    second import of the flow reuses the agent the first created."""
+    agent_on_the_default.prompt_caching_enabled = True
+    agent_on_the_default.save()
+    if target_default_model is not None:
+        model = _claude_model() if target_default_model == "claude" else gpt_4o_llm
+        _give_defaults(acme, model, "acme default")
+    graph = exportable_graph_with_agent_node
+    data = _export(export_service, EntityType.GRAPH, graph.id, graph.org)
+
+    for _ in range(2):
+        response = _import(acme_client, "graphs-import-entity", data)
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+    imported = AgentDefinition.objects.get(org=acme)
+    assert (imported.use_default_llm_config, imported.prompt_caching_enabled) == (True, expected)
 
 
 @pytest.mark.django_db

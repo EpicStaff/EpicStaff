@@ -8,8 +8,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0021_remove_agentdefinition_fcm_llm_config'),
-        ('ai_models', '0010_remove_defaultmodels_agent_fcm_llm_config'),
+        ('agents', '0022_remove_agentdefinition_fcm_llm_config'),
+        ('ai_models', '0012_remove_defaultmodels_agent_fcm_llm_config'),
         ('rbac', '0016_secrets_update_permission'),
         ('tables', '0311_merge_20261203_1500'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),

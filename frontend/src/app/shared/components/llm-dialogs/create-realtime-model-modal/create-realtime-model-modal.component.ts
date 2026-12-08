@@ -16,6 +16,7 @@ import { ValidationErrorsComponent } from '../../app-validation-errors/validatio
 import { ButtonComponent } from '../../buttons';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { TooltipComponent } from '../../tooltip/tooltip.component';
+import { modelSaveErrorMessage } from '../model-save-error-message.util';
 
 export interface CreateRealtimeModelDialogData {
     provider: LLMProvider;
@@ -90,40 +91,9 @@ export class CreateRealtimeModelModalComponent implements OnInit {
                 this.dialogRef.close(result);
             },
             error: (error) => {
-                this.toastService.error(this.extractApiErrorMessage(error));
+                const fallback = this.isEditMode ? 'Failed to update model.' : 'Failed to create model.';
+                this.toastService.error(modelSaveErrorMessage(error, fallback));
             },
         });
-    }
-
-    private extractApiErrorMessage(error: unknown): string {
-        const fallback = this.isEditMode ? 'Failed to update model.' : 'Failed to create model.';
-        const httpError = error as { error?: unknown; message?: string };
-        const payload = httpError?.error;
-
-        if (typeof payload === 'string' && payload.trim()) {
-            return payload;
-        }
-
-        if (payload && typeof payload === 'object') {
-            const errorPayload = payload as Record<string, unknown>;
-            if (errorPayload['code'] === 'built_in_model_immutable') {
-                return 'This model is a shared built-in and cannot be edited or deleted.';
-            }
-
-            const entries = Object.entries(errorPayload);
-            if (entries.length > 0) {
-                const [field, value] = entries[0];
-                const normalized = Array.isArray(value) ? value[0] : value;
-                if (typeof normalized === 'string' && normalized.trim()) {
-                    return `${field}: ${normalized}`;
-                }
-            }
-        }
-
-        if (httpError?.message) {
-            return httpError.message;
-        }
-
-        return fallback;
     }
 }

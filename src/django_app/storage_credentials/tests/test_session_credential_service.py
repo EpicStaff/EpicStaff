@@ -17,12 +17,13 @@ from src.shared.models.storage_scope import StorageAction
 from src.shared.models.tools import PythonCodeData
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
+    OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Session
+from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Secret, Session
 
 GATEWAY = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 BUCKET = settings.STORAGE_BUCKET_NAME
@@ -279,3 +280,30 @@ def test_a_test_run_is_granted_only_folders_under_its_org(
     assert _object_resources(_minted_call(minting_gateway)["policy"]) == [
         f"arn:aws:s3:::{BUCKET}/org_{org.id}/{expected_folder}"
     ]
+
+
+def test_an_org_without_its_storage_credential_gets_the_missing_credential_error(session, gateway, org):
+    org_credential_store.delete(org_id=org.id)
+
+    with pytest.raises(OrgStorageCredentialMissingError):
+        session_credential_service.issue_for_session(
+            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_orm=session,
+            org=org,
+        )
+
+    assert gateway == []
+    assert not TemporaryStorageAccount.objects.exists()
+
+
+def test_an_unreadable_storage_credential_is_a_temporary_issue(session, gateway, org):
+    Secret.all_objects.filter(org=org, system=True).update(value="not-an-encrypted-value")
+
+    with pytest.raises(TemporaryCredentialIssueError):
+        session_credential_service.issue_for_session(
+            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_orm=session,
+            org=org,
+        )
+
+    assert gateway == []

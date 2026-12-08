@@ -71,7 +71,10 @@ const DELETING = buildPluginDetail({
 function notFound(): HttpErrorResponse {
     return new HttpErrorResponse({
         status: 404,
-        error: { status_code: 404, code: 'plugin_not_found', message: 'Not found.' },
+        error: {
+            type: 'client_error',
+            errors: [{ code: 'plugin_not_found', detail: 'Not found.', attr: null, context: null }],
+        },
     });
 }
 

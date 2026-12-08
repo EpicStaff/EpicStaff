@@ -54,7 +54,7 @@ const AGENT: AgentDefinition = {
     max_iter: 20,
     max_rpm: 10,
     max_execution_time: 60,
-    cache: true,
+    prompt_caching_enabled: true,
     max_retry_limit: 2,
     default_temperature: 0.7,
     max_tool_calls: 15,
@@ -622,6 +622,10 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     }
 
     const SAVE_FAILED = { status: 400, statusText: 'Bad Request' };
+    const NAME_TAKEN = {
+        type: 'client_error',
+        errors: [{ code: 'invalid', detail: 'Name is taken', attr: null, context: null }],
+    };
 
     it.each(LEAVE_FOR_ANOTHER_PLACE)(
         "saves a saved agent's pending edit without asking, and goes once it is saved, on $way",
@@ -647,7 +651,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     async function leaveAndFailToSave(start: (typeof LEAVE_FOR_ANOTHER_PLACE)[number]['start']) {
         const rendered = renderEdited(false, true);
         const { left } = start(rendered.fixture);
-        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush(NAME_TAKEN, SAVE_FAILED);
         await settle(rendered.fixture);
         return { ...rendered, left };
     }
@@ -705,7 +709,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     it('keeps an edit whose save on blur failed, and saves it when the user leaves', async () => {
         const { fixture } = renderEdited(false, true);
         descriptionInput(fixture).blur();
-        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+        expectAgentRequest('PATCH', `${AGENTS_URL}${AGENT.id}/`).flush(NAME_TAKEN, SAVE_FAILED);
         await settle(fixture);
 
         expect(descriptionInput(fixture).value).toBe('Reads CVs');
@@ -808,7 +812,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             const { fixture, overlay, save } = await renderSaving();
 
             follow(fixture);
-            save.flush({ detail: 'Name is taken' }, SAVE_FAILED);
+            save.flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
 
             expect(dialogText(overlay).title).not.toBe('');
@@ -842,7 +846,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             const { fixture, overlay } = renderNamedDraft();
 
             const { left } = start(fixture);
-            expectAgentRequest('POST', AGENTS_URL).flush({ detail: 'Name is taken' }, SAVE_FAILED);
+            expectAgentRequest('POST', AGENTS_URL).flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
             expect(dialogText(overlay).title).not.toBe('');
             await choose(fixture, overlay, 'Keep editing');

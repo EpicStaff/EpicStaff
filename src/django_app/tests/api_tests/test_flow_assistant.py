@@ -40,6 +40,7 @@ from tables.services.llm_clients.base import (
     TokenEvent,
     ToolCallEvent,
 )
+from tests.error_envelope import details_by_attr, error_codes
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -370,6 +371,8 @@ def test_cancel_endpoint_refuses_another_users_conversation(
     response = auth_client_b.post(url)
 
     assert response.status_code == 404, response.content
+    assert error_codes(response.json()) == ["not_found"]
+    assert details_by_attr(response.json()) == {None: ["Conversation not found."]}
 
 
 # ── Audit endpoint ────────────────────────────────────────────────────────────
@@ -887,7 +890,7 @@ async def _run_one_tool_call(graph, llm_config, user_a, org_a, default_role, too
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
     conversation = await sync_to_async(_make_conversation_with_messages)(
-        assistant, org_user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
+        assistant, org_user.user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
     )
     sent: list[list[dict]] = []
 
@@ -954,7 +957,7 @@ async def _messages_on_last_llm_call(graph, llm_config, user_a, org_a, default_r
     await sync_to_async(graph.save)()
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
-    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user, history)
+    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user.user, history)
     sent: list[list[dict]] = []
 
     async def fake_stream(messages, tools):
@@ -1644,6 +1647,36 @@ def test_get_session_messages_returns_trace_content(org_a):
         ("agent_node_stream", "my_agent", "I concluded the city is Berlin."),
         ("task_node_stream", "my_task", "Final output: Berlin confirmed."),
     ]
+
+
+@pytest.mark.django_db
+def test_get_session_messages_returns_the_error_item_of_an_error_card(org_a):
+    from django.utils import timezone
+
+    from tables.models.graph_models import GraphSessionMessage
+    from tables.models.session_models import Session
+    from tables.services.flow_assistant.tools import get_session_messages
+
+    graph = Graph.objects.create(name="Failed Flow", description="", org=org_a)
+    now = timezone.now()
+    session = Session.objects.create(graph=graph, status=Session.SessionStatus.ERROR, status_updated_at=now)
+    error_item = {
+        "code": "python_code_failed",
+        "detail": "ZeroDivisionError: division by zero",
+        "attr": None,
+        "context": None,
+    }
+    GraphSessionMessage.objects.create(
+        session=session,
+        name="python #1",
+        created_at=now,
+        uuid=uuid.uuid4(),
+        message_data={"message_type": "error", "error": error_item},
+    )
+
+    [message] = get_session_messages(graph.pk, session.pk)["messages"]
+
+    assert (message["kind"], message["content"], message["extras"]) == ("error", error_item, {})
 
 
 @pytest.mark.django_db

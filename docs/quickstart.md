@@ -121,13 +121,27 @@ Creates configs for the given provider and API key. Does **not** apply them to t
 
 ```json
 {
-  "provider": ["Provider 'xyz' does not exist."]
+  "type": "client_error",
+  "errors": [
+    {"code": "invalid", "detail": "Provider 'xyz' does not exist.", "attr": "provider", "context": null}
+  ]
+}
+```
+
+**Response `500 Internal Server Error`** — quickstart failed unexpectedly. Nothing is created, and the cause is only in the server log:
+
+```json
+{
+  "type": "server_error",
+  "errors": [
+    {"code": "quickstart_failed", "detail": "Quickstart failed. Please try again or contact support.", "attr": null, "context": null}
+  ]
 }
 ```
 
 **Notes:**
 - Quickstart attaches the key to the provider's built-in catalog model when one exists, and otherwise to the organization's own model of the same name. Its configs have an empty `connection`, so the key goes to the provider's own endpoint. An organization's own model row is locked until quickstart commits, so a concurrent rename of that model cannot redirect the key.
-- Instead of `api_key`, the body may carry `api_key_secret_id` to reuse an existing secret. Referencing a secret this way needs the `Use` permission on Secrets (a plain `api_key` does not); without it the response is a `400` whose `message` names `api_key_secret_id`.
+- Instead of `api_key`, the body may carry `api_key_secret_id` to reuse an existing secret. Referencing a secret this way needs the `Use` permission on Secrets (a plain `api_key` does not); without it the response is a `400` whose error item has `attr` `api_key_secret_id`.
 - After this call, `GET /api/quickstart/` will show `is_synced: false` until apply is called.
 - Each call creates a new set of configs with a unique name (see [Running Quickstart Multiple Times](#running-quickstart-multiple-times)).
 
@@ -178,7 +192,10 @@ The body may be omitted (same as `"overwrite": false`). The frontend sends `fals
 
 ```json
 {
-  "detail": "No quickstart config found. Run POST /quickstart/ first."
+  "type": "client_error",
+  "errors": [
+    {"code": "quickstart_not_found", "detail": "No quickstart config found. Run POST /quickstart/ first.", "attr": null, "context": null}
+  ]
 }
 ```
 

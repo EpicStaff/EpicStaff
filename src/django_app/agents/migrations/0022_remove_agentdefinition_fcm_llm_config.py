@@ -6,12 +6,12 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0009_default_models_per_role'),
+        ('agents', '0021_replace_cache_with_prompt_caching_enabled'),
     ]
 
     operations = [
         migrations.RemoveField(
-            model_name='defaultmodels',
-            name='agent_fcm_llm_config',
+            model_name='agentdefinition',
+            name='fcm_llm_config',
         ),
     ]

@@ -300,13 +300,21 @@ class SessionManagerService(metaclass=SingletonMeta):
         session_credential_service.revoke_for_session(session.pk)
 
     def _mark_session_error(self, session: Session, reason: str) -> None:
+        """Write the ERROR status to the row and to `session`, so the caller sees it too.
+
+        `update()`, not `save()`: a full-row save would write back this instance's other
+        columns, which are stale once crew has written to the row.
+        """
         now = timezone.now()
-        Session.objects.filter(pk=session.pk).update(
-            status=Session.SessionStatus.ERROR,
-            status_data={"reason": reason},
-            status_updated_at=now,
-            finished_at=now,
-        )
+        fields = {
+            "status": Session.SessionStatus.ERROR,
+            "status_data": {"reason": reason},
+            "status_updated_at": now,
+            "finished_at": now,
+        }
+        Session.objects.filter(pk=session.pk).update(**fields)
+        for name, value in fields.items():
+            setattr(session, name, value)
 
     def run_session(
         self,
@@ -574,7 +582,6 @@ class SessionManagerService(metaclass=SingletonMeta):
         *,
         start_node: StartNode | None,
         visiting_graph_ids: set[int] | None = None,
-        parent_graph: Graph | None = None,
         subflow_node: SubGraphNode | None = None,
         default_model_resolver: OrgDefaultModelResolver,
     ) -> GraphData:
@@ -587,10 +594,9 @@ class SessionManagerService(metaclass=SingletonMeta):
                 None when the graph has none.
             visiting_graph_ids: Set of graph IDs currently being visited in the recursion stack.
                 Used to detect cycles that bypass the validator.
-            parent_graph: The graph whose subgraph reference led to this call, used only to
-                name the offending edge if the re-entry guard below fires.
-            subflow_node: The Subflow node that uses this graph, named in the error when
-                nothing is connected to the graph's Start; None for the flow that was run.
+            subflow_node: The Subflow node that uses this graph, named if the re-entry
+                guard below fires; None for the flow that was run. Run errors about this
+                graph name it as a subflow when this is set.
             default_model_resolver: The session's resolver of the graph organization's
                 defaults. Agents and Classification Decision Tables that use the
                 organization default resolve their LLM from it; it reads the defaults only
@@ -601,11 +607,15 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         # Guard against re-entry into a graph currently being built
         if graph.pk in visiting_graph_ids:
-            parent_name = parent_graph.name if parent_graph else f"Flow {graph.pk}"
-            raise SubGraphValidationError(
-                f"Recursion detected: '{parent_name}' references '{graph.name}' which creates "
-                f"a cycle."
+            raise SubGraphValidationError.leads_to_loop(
+                node_label=node_label(
+                    node_name=subflow_node.node_name, node_number=subflow_node.node_number
+                ),
+                flow_name=graph.name,
             )
+
+        # Run errors name a subflow; the flow the user ran needs no naming.
+        flow_name = graph.name if subflow_node is not None else None
 
         visiting_graph_ids_for_recursion = visiting_graph_ids | {graph.pk}
         python_node_list = (
@@ -731,11 +741,17 @@ class SessionManagerService(metaclass=SingletonMeta):
         )
 
         if file_extractor_node_list:
-            self.file_node_validator.validate_file_nodes(file_extractor_node_list)
+            self.file_node_validator.validate_file_nodes(
+                file_extractor_node_list, flow_name=flow_name
+            )
         if audio_transcription_node_list:
-            self.file_node_validator.validate_file_nodes(audio_transcription_node_list)
+            self.file_node_validator.validate_file_nodes(
+                audio_transcription_node_list, flow_name=flow_name
+            )
         if knowledge_node_list:
-            self.knowledge_node_validator.validate_runnable(knowledge_node_list)
+            self.knowledge_node_validator.validate_runnable(
+                knowledge_node_list, flow_name=flow_name
+            )
 
         condition_group_next_ids = list(
             ConditionGroup.objects.filter(
@@ -933,7 +949,6 @@ class SessionManagerService(metaclass=SingletonMeta):
                     None,
                     start_node=subgraph_start_node,
                     visiting_graph_ids=visiting_graph_ids_for_recursion,
-                    parent_graph=graph,
                     subflow_node=item,
                     # A subflow is in its parent's organization; were it not, it gets a
                     # resolver of its own organization's defaults.
@@ -971,7 +986,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 )
             )
 
-        end_node = self.end_node_validator.validate(graph_id=graph.pk)
+        end_node = self.end_node_validator.validate(graph_id=graph.pk, flow_name=flow_name)
 
         # TODO: remove validation
         end_node_data = (

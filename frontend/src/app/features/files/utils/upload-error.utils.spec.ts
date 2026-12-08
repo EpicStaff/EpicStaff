@@ -12,7 +12,10 @@ function httpError(status: number, body: unknown): HttpErrorResponse {
 }
 
 function envelope(status: number, code: string): HttpErrorResponse {
-    return httpError(status, { status_code: status, code, message: 'server text' });
+    return httpError(status, {
+        type: 'client_error',
+        errors: [{ code, detail: 'server text', attr: null, context: null }],
+    });
 }
 
 describe('upload error handling', () => {

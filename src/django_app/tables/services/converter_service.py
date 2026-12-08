@@ -56,10 +56,7 @@ from src.shared.models import (
 )
 from src.shared.models.storage_scope import StorageGrant
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfigData
-from storage_credentials.exceptions import (
-    CredentialScopeValidationError,
-    TemporaryCredentialIssueError,
-)
+from storage_credentials.exceptions import StorageCredentialError, TemporaryCredentialIssueError
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
@@ -492,7 +489,8 @@ class ConverterService(metaclass=SingletonMeta):
                         org_id=ad.org_id,
                     )
                 )
-        except (TemporaryCredentialIssueError, CredentialScopeValidationError):
+        except StorageCredentialError:
+            # Already a coded storage error, such as a missing org credential.
             raise
         except Exception as error:
             logger.exception(

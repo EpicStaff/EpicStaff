@@ -218,7 +218,7 @@ class TestAgentFields:
             max_iter=20,
             max_rpm=40,
             max_execution_time=900,
-            cache=True,
+            prompt_caching_enabled=True,
             max_retry_limit=5,
             default_temperature=1.3,
             max_tool_calls=50,
@@ -241,7 +241,7 @@ class TestAgentFields:
             "max_iter": new_agent.max_iter,
             "max_rpm": new_agent.max_rpm,
             "max_execution_time": new_agent.max_execution_time,
-            "cache": new_agent.cache,
+            "prompt_caching_enabled": new_agent.prompt_caching_enabled,
             "max_retry_limit": new_agent.max_retry_limit,
             "default_temperature": new_agent.default_temperature,
             "max_tool_calls": new_agent.max_tool_calls,
@@ -258,7 +258,7 @@ class TestAgentFields:
             "max_iter": 20,
             "max_rpm": 40,
             "max_execution_time": 900,
-            "cache": True,
+            "prompt_caching_enabled": True,
             "max_retry_limit": 5,
             "default_temperature": 1.3,
             "max_tool_calls": 50,
@@ -383,7 +383,7 @@ class TestInvalidRequest:
         response = auth_client.post(_copy_url(source_agent.id), body, format="json")
 
         assert response.status_code == 400, response.data
-        assert response.data["message"].startswith("name: ")
+        assert response.data["errors"][0]["attr"] == "name"
         assert AgentDefinition.all_objects.count() == agents_before
         assert Surface.all_objects.count() == surfaces_before
 

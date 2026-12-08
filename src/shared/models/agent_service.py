@@ -14,7 +14,6 @@ Hierarchy
         ``SearchConfigEntry``   — one RAG strategy within a collection.
     ``S3FileSpec``          — pool entry for an S3-hosted file.
 ``RunType``             — execution-mode enum; kept here so no agent→shared dep exists.
-``LoopResult``          — summary returned by ``AgentLoop.run``.
 ``ToolResult``          — outcome of a single tool execution.
 ``ContextAttachment``   — message injected before the first LLM call.
 """
@@ -141,7 +140,7 @@ class AgentSpec(BaseModel):
     max_rpm: int | None = None
     max_execution_time: float | None = None
     """Wall-clock budget in seconds honored by ``DefaultAgentLoop``; ``None`` means no limit."""
-    cache: bool | None = None
+    prompt_caching_enabled: bool = False
     max_retry_limit: int | None = None
     """Maximum LLM call retry attempts; ``None`` uses the client default."""
     default_temperature: float | None = None
@@ -263,25 +262,3 @@ class TaskRunSummary(BaseModel):
     iterations: int = 0
     tool_invocations: int = 0
     stop_reason: str | None = None
-
-
-class LoopResult(BaseModel):
-    """Summary returned by ``AgentLoop.run`` after the tool-use cycle ends.
-
-    Consumed by ``Emitter.on_final`` to build the outbound result envelope
-    published to the run's own result stream (``agent_result_stream``).
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    final_text: str | None
-    tool_invocations: int
-    iterations: int
-    stop_reason: str
-    token_usage: TokenUsage = Field(default_factory=TokenUsage)
-    error: str | None = None
-    """Failure detail when stop_reason indicates a failure (llm_error/timeout); None on success."""
-    tasks: list[TaskRunSummary] | None = None
-    """Per-task summaries for ``LIST_OF_TASKS`` runs; ``None`` for ``SINGLE_TASK`` runs."""
-    structured_output: Any = None
-    """Validated output object when the task declared an ``output_schema``; ``None`` otherwise."""

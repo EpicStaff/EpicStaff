@@ -81,6 +81,29 @@ def test_reasoning_levels_come_from_litellm(entries):
     assert "reasoning_effort" not in entries[ModelKind.LLM][("openai", "gpt-4o")].options
 
 
+@pytest.mark.parametrize(
+    ("provider", "name", "takes_sampling"),
+    [
+        ("anthropic", "claude-sonnet-5-5", False),
+        ("bedrock", "us.anthropic.claude-sonnet-5-5", False),
+        ("vertex_ai", "vertex_ai/claude-opus-5-5", False),
+        ("bedrock", "us.openai.gpt-5.6-sol", False),
+        ("anthropic", "claude-sonnet-4-6", True),
+        # Marked `supports_sampling_params: false`, but LiteLLM still sends sampling to it.
+        ("gemini", "gemini/gemini-3.5-flash-lite", True),
+        ("vertex_ai", "vertex_ai/gemini-3.8-flash", True),
+    ],
+)
+def test_sampling_settings_are_offered_only_where_litellm_sends_them(
+    adapter, entries, provider, name, takes_sampling
+):
+    names = set(adapter.llm_parameters(entries[ModelKind.LLM][(provider, name)]))
+
+    sampling = names & {"temperature", "top_p", "top_k"}
+    assert {"temperature", "top_p"} <= sampling if takes_sampling else not sampling
+    assert "max_tokens" in names
+
+
 def test_embedding_parameters_without_a_litellm_config_class_are_none(adapter):
     # LiteLLM's generic call would answer the chat settings here; the adapter must not.
     assert adapter.embedding_parameters("openai") is None

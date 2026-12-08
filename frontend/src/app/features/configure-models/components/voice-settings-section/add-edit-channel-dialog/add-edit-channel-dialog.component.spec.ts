@@ -26,9 +26,15 @@ const CREATED_CHANNEL: RealtimeChannel = {
 const SECRET_USE_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: {
-        status_code: 400,
-        code: 'invalid',
-        message: 'auth_token_secret_id: Changing the secrets referenced here requires the "Use" permission on Secrets.',
+        type: 'client_error',
+        errors: [
+            {
+                code: 'invalid',
+                detail: 'Changing the secrets referenced here requires the "Use" permission on Secrets.',
+                attr: 'auth_token_secret_id',
+                context: null,
+            },
+        ],
     },
 });
 
@@ -38,12 +44,18 @@ const TWILIO_NEEDS_PUBLIC_HTTPS =
 /** The 400 the Twilio setup step answers while this server has no public https address. */
 const PUBLIC_HTTPS_REFUSAL = new HttpErrorResponse({
     status: 400,
-    error: { status_code: 400, code: 'invalid', message: TWILIO_NEEDS_PUBLIC_HTTPS },
+    error: {
+        type: 'client_error',
+        errors: [{ code: 'twilio_invalid_request', detail: TWILIO_NEEDS_PUBLIC_HTTPS, attr: null, context: null }],
+    },
 });
 
 const SERVER_ERROR = new HttpErrorResponse({
     status: 500,
-    error: { status_code: 500, code: 'Exception', message: 'Unpredictable error' },
+    error: {
+        type: 'server_error',
+        errors: [{ code: 'Exception', detail: 'Unpredictable error', attr: null, context: null }],
+    },
 });
 
 const VOICE_URL = 'https://staff.example.com/voice/channel-token';

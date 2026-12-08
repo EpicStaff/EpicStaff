@@ -30,7 +30,7 @@ from tests.plugins_tests.package_builder import (
 def _locs(data: bytes) -> list[str]:
     with pytest.raises(InvalidPluginError) as raised:
         read_uploaded_package(io.BytesIO(data))
-    return [error["loc"] for error in raised.value.errors]
+    return [loc for loc, messages in raised.value.detail.items() for _ in messages]
 
 
 def _read(data: bytes):

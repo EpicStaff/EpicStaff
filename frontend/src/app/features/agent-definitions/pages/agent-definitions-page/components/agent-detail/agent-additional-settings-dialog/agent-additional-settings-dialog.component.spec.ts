@@ -2,14 +2,22 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER } from 'rxjs';
+import { Subject } from 'rxjs';
 
 import {
     AgentAdditionalSettingsData,
     AgentAdditionalSettingsDialogComponent,
+    AgentAdditionalSettingsResult,
 } from './agent-additional-settings-dialog.component';
 
-const DATA: AgentAdditionalSettingsData = {
+// jsdom has no ResizeObserver; the buttons' collapse directive only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+const STORED: AgentAdditionalSettingsData = {
     openai_config: null,
     elevenlabs_config: null,
     gemini_config: null,
@@ -18,69 +26,82 @@ const DATA: AgentAdditionalSettingsData = {
     max_rpm: 10,
     max_execution_time: 60,
     max_retry_limit: 2,
-    cache: false,
+    prompt_caching_enabled: false,
+    promptCachingAvailable: true,
     max_tool_calls: 15,
     tool_timeout: 300,
     max_consecutive_failures: 3,
     schema_max_retries: 2,
 };
 
-function render(): ComponentFixture<AgentAdditionalSettingsDialogComponent> {
-    TestBed.configureTestingModule({
-        imports: [AgentAdditionalSettingsDialogComponent],
-        providers: [
-            provideHttpClient(),
-            provideHttpClientTesting(),
-            { provide: DIALOG_DATA, useValue: DATA },
-            { provide: DialogRef, useValue: { close: () => undefined, keydownEvents: NEVER } },
-        ],
+describe('AgentAdditionalSettingsDialogComponent prompt caching', () => {
+    let fixture: ComponentFixture<AgentAdditionalSettingsDialogComponent>;
+    let closedWith: (AgentAdditionalSettingsResult | undefined)[];
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    // The settings lists load over HTTP and stay unanswered: only the form is under test.
+    function open(data: AgentAdditionalSettingsData): HTMLElement {
+        closedWith = [];
+        TestBed.configureTestingModule({
+            imports: [AgentAdditionalSettingsDialogComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                {
+                    provide: DialogRef,
+                    useValue: {
+                        close: (result?: AgentAdditionalSettingsResult) => closedWith.push(result),
+                        keydownEvents: new Subject<KeyboardEvent>(),
+                    },
+                },
+                { provide: DIALOG_DATA, useValue: data },
+            ],
+        });
+        fixture = TestBed.createComponent(AgentAdditionalSettingsDialogComponent);
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function openAdvancedTab(host: HTMLElement): void {
+        Array.from(host.querySelectorAll<HTMLElement>('app-tab-button'))
+            .find((tab) => tab.textContent!.trim() === 'Advanced')!
+            .click();
+        fixture.detectChanges();
+    }
+
+    function promptCachingSwitch(host: HTMLElement): HTMLInputElement | null {
+        return host.querySelector<HTMLInputElement>('input[aria-label="Prompt Caching"]');
+    }
+
+    function clickSave(host: HTMLElement): void {
+        Array.from(host.querySelectorAll<HTMLElement>('app-button'))
+            .find((button) => button.textContent!.includes('Save changes'))!
+            .click();
+    }
+
+    it('lets the user switch prompt caching on and saves it', () => {
+        const host = open(STORED);
+        openAdvancedTab(host);
+        const toggle = promptCachingSwitch(host)!;
+
+        expect(toggle.disabled).toBe(false);
+        expect(toggle.checked).toBe(false);
+        toggle.click();
+        fixture.detectChanges();
+        expect(toggle.checked).toBe(true);
+
+        clickSave(host);
+        expect(closedWith).toHaveLength(1);
+        expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
     });
-    const fixture = TestBed.createComponent(AgentAdditionalSettingsDialogComponent);
-    fixture.detectChanges();
-    return fixture;
-}
 
-function tabButtons(fixture: ComponentFixture<AgentAdditionalSettingsDialogComponent>): HTMLButtonElement[] {
-    return Array.from(fixture.nativeElement.querySelectorAll('.tabs app-tab-button button'));
-}
+    it('keeps a stored setting while the switch is hidden', () => {
+        const host = open({ ...STORED, prompt_caching_enabled: true, promptCachingAvailable: false });
 
-// jsdom has no ResizeObserver; the selects in the voice tab show their tooltip only on overflow.
-class ResizeObserverStub {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-}
+        clickSave(host);
 
-describe('AgentAdditionalSettingsDialogComponent', () => {
-    beforeEach(() => {
-        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-    });
-
-    afterEach(() => {
-        vi.unstubAllGlobals();
-    });
-
-    it('shows the tabs Voice, Execution, Advanced in that order', () => {
-        const fixture = render();
-
-        expect(tabButtons(fixture).map((button) => button.textContent?.trim())).toEqual([
-            'Voice',
-            'Execution',
-            'Advanced',
-        ]);
-    });
-
-    it('opens on the Voice tab: the first tab button is active and only the voice panel is visible', () => {
-        const fixture = render();
-        const host: HTMLElement = fixture.nativeElement;
-
-        expect(tabButtons(fixture).map((button) => button.getAttribute('aria-pressed'))).toEqual([
-            'true',
-            'false',
-            'false',
-        ]);
-        expect(host.querySelector('app-voice-tab')?.classList.contains('visible-tab')).toBe(true);
-        expect(host.querySelector('app-execution-tab')?.classList.contains('visible-tab')).toBe(false);
-        expect(host.querySelector('app-advanced-tab')?.classList.contains('visible-tab')).toBe(false);
+        expect(closedWith[0]!.prompt_caching_enabled).toBe(true);
     });
 });

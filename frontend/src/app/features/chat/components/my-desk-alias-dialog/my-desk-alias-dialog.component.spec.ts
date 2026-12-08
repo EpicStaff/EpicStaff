@@ -146,17 +146,41 @@ describe('MyDeskAliasDialogComponent', () => {
     });
 
     it.each([
-        { case: 'a name taken on the desk', answer: refusal(409, { code: 'alias_taken', message: 'taken' }) },
-        { case: "the bot's name", answer: refusal(409, { code: 'alias_reserved', message: 'reserved' }) },
+        {
+            case: 'a name taken on the desk',
+            answer: refusal(409, {
+                type: 'client_error',
+                errors: [{ code: 'alias_taken', detail: 'taken', attr: null, context: null }],
+            }),
+        },
+        {
+            case: "the bot's name",
+            answer: refusal(409, {
+                type: 'client_error',
+                errors: [{ code: 'alias_reserved', detail: 'reserved', attr: null, context: null }],
+            }),
+        },
         {
             case: 'a validation error',
             answer: refusal(400, {
-                code: 'validation_error',
-                message: 'Validation failed',
-                errors: [{ message: 'Value error, Must be plain text: U+2800 is not allowed.', key: 'alias' }],
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'validation_error',
+                        detail: 'Value error, Must be plain text: U+2800 is not allowed.',
+                        attr: 'alias',
+                        context: null,
+                    },
+                ],
             }),
         },
-        { case: 'any other failure', answer: refusal(404, { code: 'not_found', message: 'Gone.' }) },
+        {
+            case: 'any other failure',
+            answer: refusal(404, {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Gone.', attr: null, context: null }],
+            }),
+        },
     ])('keeps the dialog open with the typed name on $case', ({ answer }) => {
         open();
         chatApi.setMyAlias.mockReturnValueOnce(answer);

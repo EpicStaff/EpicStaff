@@ -169,7 +169,7 @@ class TestAccess:
         response = no_webhooks_client.get(_flows_url(trigger))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == "permission_denied"
+        assert response.data["errors"][0]["code"] == "permission_denied"
 
     def test_superadmin_sees_the_names(self, superadmin_client, acme):
         trigger = _trigger(acme, "wtf-superadmin")
