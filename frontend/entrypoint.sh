@@ -73,6 +73,11 @@ else
   else
     plugins_enabled=false
   fi
+  if env_bool DASHBOARD_ENABLED true; then
+    dashboard_enabled=true
+  else
+    dashboard_enabled=false
+  fi
   cat <<EOF > "$CONFIG_PATH"
 {
   "apiUrl": "${API_URL}",
@@ -82,7 +87,8 @@ else
   "chatApiUrl": "${CHAT_API_URL:-/chat/}",
   "isSessionAuditEnabled": ${session_audit_enabled},
   "isUserAuditEnabled": ${user_audit_enabled},
-  "isPluginsEnabled": ${plugins_enabled}
+  "isPluginsEnabled": ${plugins_enabled},
+  "isDashboardEnabled": ${dashboard_enabled}
 }
 EOF
   echo "Config generated:"

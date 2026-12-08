@@ -20,6 +20,7 @@ def member_client(client_as, member_only):
     EPICSTAFF_GIT_SHA="3f9c2a1e" + "0" * 32,
     EPICSTAFF_COMMIT_DATE="2026-11-24T14:02:00+02:00",
     CHAT_ENABLED=True,
+    DASHBOARD_ENABLED=False,
     PLUGINS_ENABLED=False,
     SESSION_AUDIT_TRAIL_ENABLED=True,
     USER_AUDIT_TRAIL_ENABLED=False,
@@ -36,6 +37,7 @@ def test_a_member_reads_build_identity_and_feature_flags(member_client):
         "import_version": IMPORT_VERSION,
         "features": {
             "chats": True,
+            "dashboard": False,
             "plugins": False,
             "session_audit": True,
             "user_audit": False,
