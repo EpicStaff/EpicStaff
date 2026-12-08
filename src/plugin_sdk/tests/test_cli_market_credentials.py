@@ -75,68 +75,68 @@ def _authorizations(market):
 
 
 @pytest.mark.parametrize(
-    ("url", "allow_http", "origin"),
+    ("url", "origin"),
     [
-        ("https://market.example.com/", False, "https://market.example.com"),
-        ("HTTPS://Market.Example.COM:443/", False, "https://market.example.com"),
-        ("https://market.example.com:8443", False, "https://market.example.com:8443"),
-        ("http://localhost:8080", True, "http://localhost:8080"),
-        ("http://127.0.0.1:80/", True, "http://127.0.0.1"),
+        ("https://market.example.com/", "https://market.example.com"),
+        ("HTTPS://Market.Example.COM:443/", "https://market.example.com"),
+        ("https://market.example.com:8443", "https://market.example.com:8443"),
+        ("http://localhost:8090", "http://localhost:8090"),
+        ("http://127.0.0.1:80/", "http://127.0.0.1"),
+        ("http://[::1]:8090", "http://[::1]:8090"),
+        ("localhost:8090", "http://localhost:8090"),
+        ("market.example.com", "https://market.example.com"),
     ],
 )
-def test_a_market_address_is_normalised_to_its_origin(url, allow_http, origin):
-    assert market_origin(url, allow_http=allow_http) == origin
+def test_a_market_address_is_normalised_to_its_origin_without_any_flag(url, origin):
+    assert market_origin(url) == origin
 
 
 @pytest.mark.parametrize(
-    ("url", "allow_http"),
+    "url",
     [
-        ("http://localhost:8080", False),
-        ("http://market.example.com", True),
-        ("http://127.0.0.2", True),
-        ("ftp://market.example.com", False),
-        ("https://market.example.com/api", False),
-        ("https://market.example.com/?x=1", False),
-        ("https://alice:secret@market.example.com", False),
-        ("https://market.example.com:99999", False),
-        ("https://mårket.example.com", False),
-        ("https:// market.example.com", False),
+        "http://market.example.com",
+        "http://192.168.1.5",
+        "http://host.docker.internal:8090",
+        "http://printer.local",
+        "http://127.0.0.2",
+        "ftp://market.example.com",
+        "https://market.example.com/api",
+        "https://market.example.com/?x=1",
+        "https://alice:secret@market.example.com",
+        "https://market.example.com:99999",
+        "https://mårket.example.com",
+        "https:// market.example.com",
     ],
 )
-def test_an_address_that_is_not_an_https_origin_is_refused(url, allow_http):
+def test_an_address_that_is_not_a_market_origin_is_refused_even_with_allow_http(url):
     with pytest.raises(ValueError):
-        market_origin(url, allow_http=allow_http)
+        market_origin(url, allow_http=True)
 
 
 @pytest.mark.parametrize(
-    ("market", "options", "environment", "message"),
-    [
-        ("http://localhost:8080", [], None, "plain http:// is refused"),
-        ("http://market.example.com", ["--allow-http"], None, "http:// is allowed only for localhost and 127.0.0.1"),
-        (None, [], "http://localhost:8080", "EPICSTAFF_MARKET_URL: plain http:// is refused"),
-    ],
-    ids=["http without --allow-http", "http to another host", "http in the environment"],
+    ("market", "environment"),
+    [("http://192.168.1.5:8090", None), (None, "http://host.docker.internal:8090")],
+    ids=["option", "environment"],
 )
-def test_an_address_that_is_not_allowed_is_exit_2_before_anything_is_sent(
-    fake, monkeypatch, market, options, environment, message, capsys
-):
+def test_http_to_another_machine_is_exit_2_before_anything_is_sent(fake, monkeypatch, market, environment, capsys):
     monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
     if environment:
         monkeypatch.setenv("EPICSTAFF_MARKET_URL", environment)
-    arguments = ["market", "whoami", *(["--market", market] if market else []), *options]
+    arguments = ["market", "whoami", *(["--market", market] if market else []), "--allow-http"]
 
     assert main(arguments) == 2
 
-    assert message in capsys.readouterr().err
+    assert "plain http:// is refused for a market on another machine" in capsys.readouterr().err
     assert fake[0].requests == []
 
 
-def test_a_market_on_localhost_is_reached_over_http_with_allow_http(fake, monkeypatch, capsys):
-    assert _keep_token(monkeypatch, DEVELOPER_TOKEN, "--allow-http", market="http://localhost:8080") == 0
+def test_a_market_on_this_machine_is_reached_over_http_without_a_flag(fake, monkeypatch, capsys):
+    assert _keep_token(monkeypatch, DEVELOPER_TOKEN, market="localhost:8080") == 0
 
+    assert _whoami(market="http://localhost:8080") == 0
     assert _whoami("--allow-http", market="http://localhost:8080") == 0
 
-    assert [str(request.url) for request in fake[0].requests] == ["http://localhost:8080/api/cli/whoami"] * 2
+    assert [str(request.url) for request in fake[0].requests] == ["http://localhost:8080/api/cli/whoami"] * 3
 
 
 # --- signing in and where the credential is kept -----------------------------------------------
@@ -258,21 +258,12 @@ def test_a_kept_credential_is_never_sent_to_another_origin(fake, kept_token, mar
     assert fake[0].requests == []
 
 
-LOCAL_HTTP = "http://localhost:8090"
-
-
-def test_the_sign_in_hint_for_an_http_market_names_allow_http(fake, capsys):
-    assert _whoami("--allow-http", market=LOCAL_HTTP) == 4
-
-    assert f"market login --market {LOCAL_HTTP} --allow-http`" in capsys.readouterr().err
-
-
-def test_an_http_market_kept_as_the_default_is_used_without_allow_http_again(fake, monkeypatch, capsys):
-    assert _keep_token(monkeypatch, DEVELOPER_TOKEN, "--allow-http", "--default", market=LOCAL_HTTP) == 0
+def test_an_http_market_kept_as_the_default_is_used_without_naming_it(fake, monkeypatch, capsys):
+    assert _keep_token(monkeypatch, DEVELOPER_TOKEN, "--default", market="http://localhost:8090") == 0
 
     assert main(["market", "whoami"]) == 0
 
-    assert str(fake[0].requests[-1].url).startswith(f"{LOCAL_HTTP}/api/cli/whoami")
+    assert str(fake[0].requests[-1].url) == "http://localhost:8090/api/cli/whoami"
 
 
 def test_a_kept_credential_is_found_under_the_normalised_origin(fake, kept_token, capsys):

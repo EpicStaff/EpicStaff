@@ -41,7 +41,6 @@ from epicstaff_plugin.cli.market_service.call import (
     Done,
 )
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
-from epicstaff_plugin.cli.market_service.profiles import market_option
 from epicstaff_plugin.cli.market_service.progress import LiveTerminal, StatusDisplay
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.market_service.verdict import verdict_lines
@@ -301,7 +300,7 @@ def _print_verdict(
 
 def market_command(call: Call, command: str) -> str:
     """`epicstaff-plugin <command>` for the market this call talks to."""
-    return f"epicstaff-plugin {command} {market_option(call.origin)}"
+    return f"epicstaff-plugin {command} --market {call.origin}"
 
 
 def _outcome_unknown(call: Call, identifier: str, answer: dict[str, Any], reason: str) -> None:

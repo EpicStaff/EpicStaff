@@ -62,8 +62,8 @@ HUMAN_CONFIRMATION_REQUIRED = "human_confirmation_required"
 MARKET_NOT_HTTPS = ErrorCode(
     "market_not_https",
     EXIT_USAGE,
-    "the https:// market address answers plain http: give http:// with --allow-http for "
-    "localhost, else the right address",
+    "the https:// market address answers plain http: give http:// for localhost, else the "
+    "right address",
 )
 """A wrong address, not an unreachable market: asking again gets the same answer."""
 

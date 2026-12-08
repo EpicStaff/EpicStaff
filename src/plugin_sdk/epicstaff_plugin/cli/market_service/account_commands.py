@@ -13,7 +13,7 @@ from epicstaff_plugin.cli.command_info import ALWAYS, SOMETIMES
 from epicstaff_plugin.cli.market_service import columns
 from epicstaff_plugin.cli.market_service.call import Call, Done, group, leaf
 from epicstaff_plugin.cli.market_service.client import MarketClient, MarketError, segment
-from epicstaff_plugin.cli.market_service.profiles import market_option, market_origin
+from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.output import EXIT_INVALID, UsageError
 from epicstaff_plugin.cli.prompts import SECRET, prompted
@@ -140,7 +140,7 @@ def setup_account(call: Call) -> Any:
             "POST", "/account-setup", json_body={"token": token, "password": password}
         ).data
     call.output.note(
-        f"done: sign in with `epicstaff-plugin market login {market_option(origin)} --email {email}`"
+        f"done: sign in with `epicstaff-plugin market login --market {origin} --email {email}`"
     )
     return answer if answer is not None else {"account": account}
 

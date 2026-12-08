@@ -26,7 +26,6 @@ from epicstaff_plugin.cli.market_service.profiles import (
     forget_profile,
     kept_profile,
     list_profiles,
-    market_option,
     market_profiles,
     now_text,
     parse_secret,
@@ -126,7 +125,7 @@ def login(call: Call) -> Any:
     if token_in_environment():
         call.output.note(f"note: {TOKEN_ENVIRONMENT_VARIABLE} is set, and is used instead")
     profile_option = f" --profile {name}" if arguments.profile else ""
-    call.output.hint(f"epicstaff-plugin market whoami {market_option(origin)}{profile_option}")
+    call.output.hint(f"epicstaff-plugin market whoami --market {origin}{profile_option}")
     return {"market": origin, "profile": name, "kind": profile.kind, "file": str(path), **identity}
 
 

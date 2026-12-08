@@ -63,7 +63,9 @@ FILE_VERSION = 2
 CREDENTIALS_DIRECTORY_NAME = "epicstaff-plugin"
 CREDENTIALS_FILE_NAME = "market-credentials.json"
 MAX_CREDENTIALS_FILE_BYTES = 1024 * 1024
-LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+"""Loopback hosts: a market here is on this machine and may be spoken to over plain http."""
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 _HOST_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 _PRIVATE_DIRECTORY_MODE = 0o700
@@ -153,15 +155,21 @@ def market_origin(url: str, *, allow_http: bool = False) -> str:
     """Return the origin a market URL names, as credentials are stored under it.
 
     The scheme and host are lower-cased and a default port is dropped:
-    `HTTPS://Market.Example.com:443/` is `https://market.example.com`. Only `https://` is
-    accepted, and `http://` for `localhost` or `127.0.0.1` with `allow_http`, for a market run
-    on this machine.
+    `HTTPS://Market.Example.com:443/` is `https://market.example.com`. `https://` is accepted
+    for any host; `http://` only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), a
+    market on this machine. An address without a scheme is `http://` for a loopback host and
+    `https://` for any other: `localhost:8090` is `http://localhost:8090`.
+
+    `allow_http` (`--allow-http`) is accepted for compatibility and changes nothing: plain http
+    to a loopback host needs no flag, and to any other host it is refused either way.
 
     Raises:
         ValueError: The URL is not a market origin in that form.
     """
     if any(character.isspace() for character in url):
         raise ValueError("the market address must not contain spaces")
+    if url and not _SCHEME.match(url):
+        url = f"{_default_scheme(url)}://{url}"
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -177,20 +185,27 @@ def market_origin(url: str, *, allow_http: bool = False) -> str:
             "the market address is its origin alone, such as https://market.example.com"
         )
     host = parts.hostname or ""
-    if not _HOST_PATTERN.match(host):
+    if host not in LOCAL_HOSTS and not _HOST_PATTERN.match(host):
         raise ValueError(
             "the market address needs a host name of ASCII letters, digits, '.' and '-'"
         )
-    if scheme == "http":
-        if not allow_http:
-            raise ValueError(
-                "plain http:// is refused; use https://, or --allow-http for a market on "
-                "localhost or 127.0.0.1"
-            )
-        if host not in LOCAL_HOSTS:
-            raise ValueError("http:// is allowed only for localhost and 127.0.0.1")
+    if scheme == "http" and host not in LOCAL_HOSTS:
+        raise ValueError(
+            "plain http:// is refused for a market on another machine; use https://. Only "
+            "localhost, 127.0.0.1 and [::1] are spoken to over http"
+        )
+    shown_host = f"[{host}]" if ":" in host else host
     shown_port = "" if port is None or port == _DEFAULT_PORTS[scheme] else f":{port}"
-    return f"{scheme}://{host}{shown_port}"
+    return f"{scheme}://{shown_host}{shown_port}"
+
+
+def _default_scheme(address: str) -> str:
+    """The scheme of an address typed without one: http for a loopback host, else https."""
+    try:
+        host = urlsplit(f"//{address}").hostname or ""
+    except ValueError:
+        return "https"
+    return "http" if host in LOCAL_HOSTS else "https"
 
 
 def parse_secret(text: str) -> Secret:
@@ -234,12 +249,6 @@ def credentials_path(environment: Mapping[str, str] | None = None) -> Path:
     # The XDG specification ignores a relative path.
     base_path = Path(configured) if os.path.isabs(configured) else Path.home() / ".config"
     return base_path / CREDENTIALS_DIRECTORY_NAME / CREDENTIALS_FILE_NAME
-
-
-def market_option(origin: str) -> str:
-    """`--market <origin>` as a hint a person copies: with `--allow-http` for an `http://`
-    origin, without which the command they run is refused."""
-    return f"--market {origin}" + (" --allow-http" if origin.startswith("http://") else "")
 
 
 def resolve_market(flag: str | None, *, allow_http: bool) -> str | None:
@@ -312,7 +321,7 @@ def kept_profile(origin: str, profile: str | None) -> Profile | None:
         if chosen is not None:
             raise SignInNeededError(
                 f"no profile {chosen} is kept for {origin} (it may have expired): log in with "
-                f"`epicstaff-plugin market login {market_option(origin)} --profile {chosen}`"
+                f"`epicstaff-plugin market login --market {origin} --profile {chosen}`"
             )
         return None
     return _profile(name, entry)

@@ -225,7 +225,7 @@ def _answers_plain_http(request):
 @pytest.mark.parametrize(
     ("origin", "hint"),
     [
-        ("https://localhost:8090", "use http://localhost:8090 with --allow-http"),
+        ("https://localhost:8090", "use http://localhost:8090"),
         ("https://market.example.com", "the server does not speak https"),
     ],
     ids=["local", "remote"],
@@ -239,6 +239,7 @@ def test_an_https_address_that_answers_plain_http_is_a_usage_error_not_try_later
     failure = json.loads(capsys.readouterr().out)["error"]
     assert failure["code"] == "market_not_https"
     assert "answers plain http, not https" in failure["message"] and hint in failure["message"]
+    assert "--allow-http" not in failure["message"]
 
 
 def test_a_refusal_with_json_is_one_envelope_with_the_market_s_error(fake, monkeypatch, capsys):

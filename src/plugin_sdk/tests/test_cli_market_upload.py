@@ -404,7 +404,7 @@ def test_stopping_the_wait_shows_how_to_follow_the_upload_on_its_market(fake, pa
 
     assert (
         "see where it is with: epicstaff-plugin market dev builds status "
-        f"{RELEASE_ID} --market http://localhost:8080 --allow-http"
+        f"{RELEASE_ID} --market http://localhost:8080"
     ) in capsys.readouterr().err.splitlines()
 
 

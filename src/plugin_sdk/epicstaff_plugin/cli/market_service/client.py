@@ -2,7 +2,7 @@
 
 Every path a command gives is below `/api/cli`. How the credential is kept to its market:
 
-- only `https://` is spoken, or `http://` to `localhost`/`127.0.0.1` with `--allow-http`;
+- only `https://` is spoken, or `http://` to `localhost`, `127.0.0.1` or `[::1]`;
 - every request goes to that origin, and the bearer is attached only when the request's origin
   is that origin;
 - an `https://` address whose server answers plain http is a wrong address (`market_not_https`,
@@ -352,7 +352,7 @@ def _not_https(origin: str) -> CommandError:
     parts = urlsplit(origin)
     address = parts.netloc
     if (parts.hostname or "") in LOCAL_HOSTS:
-        hint = f"use http://{address} with --allow-http"
+        hint = f"use http://{address}"
     else:
         hint = "the server does not speak https: check the market's address"
     return CommandError(

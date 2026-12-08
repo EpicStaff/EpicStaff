@@ -31,7 +31,6 @@ from epicstaff_plugin.cli.market_service.profiles import (
     FoundCredential,
     SignInNeededError,
     find_credential,
-    market_option,
     profile_name,
     resolve_market,
 )
@@ -159,13 +158,15 @@ def leaf(
         parser.add_argument(
             "--market",
             metavar="URL",
-            help="the market's https:// address (default: EPICSTAFF_MARKET_URL, then the "
-            "default market of `market login`)",
+            help="the market's address: https://, or http:// for localhost, 127.0.0.1 or [::1]; "
+            "without a scheme, http for those and https for any other host (default: "
+            "EPICSTAFF_MARKET_URL, then the default market of `market login`)",
         )
         parser.add_argument(
             "--allow-http",
             action="store_true",
-            help="allow an http:// address on localhost or 127.0.0.1, for a market in development",
+            help="accepted for compatibility and changes nothing: http:// to localhost, "
+            "127.0.0.1 or [::1] no longer needs it, and to any other host is refused",
         )
         parser.add_argument(
             "--profile",
@@ -336,7 +337,7 @@ class Call:
             if found is None:
                 raise CommandError(
                     f"nothing is kept for {self.origin}: run `epicstaff-plugin market login "
-                    f"{market_option(self.origin)}`, or set {TOKEN_ENVIRONMENT_VARIABLE}",
+                    f"--market {self.origin}`, or set {TOKEN_ENVIRONMENT_VARIABLE}",
                     code="not_signed_in",
                     exit_code=EXIT_SIGN_IN,
                 )

@@ -813,8 +813,8 @@ Every market service command but `profiles` and `dev keys proof` takes:
 
 | Option | Meaning |
 |---|---|
-| `--market <url>` | The market's address, its origin alone, such as `https://market.example.com`. Default: `EPICSTAFF_MARKET_URL`, then the default market `login` kept. Only `https://` |
-| `--allow-http` | Accept an `http://` address on `localhost` or `127.0.0.1`, for a market in development. Not needed again for the default market a `login --allow-http --default` kept: it is used as kept. Every hint that names an `http://` market (`market login --market ...`, `Next:`) includes `--allow-http` |
+| `--market <url>` | The market's address, its origin alone, such as `https://market.example.com`. Default: `EPICSTAFF_MARKET_URL`, then the default market `login` kept. `https://`, or `http://` for a market on this machine (`localhost`, `127.0.0.1`, `[::1]`); `http://` to any other host (a LAN address, `host.docker.internal`, `*.local`) is refused. Without a scheme, `localhost:8090` is `http://localhost:8090` and `market.example.com` is `https://market.example.com` |
+| `--allow-http` | Accepted for compatibility and changes nothing: `http://` to `localhost`, `127.0.0.1` or `[::1]` no longer needs it, and to any other host is refused with or without it |
 | `--profile <name>` | The kept credential to use. Default: `EPICSTAFF_MARKET_PROFILE`, then the market's default profile |
 | `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_PLUGIN_OUTPUT=json` does the same |
 | `--no-input` | Never ask at the terminal: a value left out is a usage error (exit `2`), a password or code a person must give exits `6`, at once. Also implied by `--json`, a non-empty `CI` and a standard input that is not a terminal ([Asking for a value left out](#asking-for-a-value-left-out)) |
@@ -875,8 +875,8 @@ A person with an administrator account and a developer account keeps two profile
 The first profile kept for a market is its default, and the first market the file's default;
 `login --default` makes the new one both.
 
-**How a credential is sent.** Only `https://` is spoken (or `http://` to `localhost` with
-`--allow-http`); the credential goes only to the origin it was kept for, as
+**How a credential is sent.** Only `https://` is spoken (or `http://` to `localhost`,
+`127.0.0.1` or `[::1]`); the credential goes only to the origin it was kept for, as
 `Authorization: Bearer`; a redirect is never followed; no cookie is kept or sent; the credential
 is never printed, and log records of `httpx` and `httpcore` have every `esm_` secret masked.
 
@@ -884,7 +884,7 @@ is never printed, and log records of `httpx` and `httpcore` have every `esm_` se
 
 | Variable | Meaning |
 |---|---|
-| `EPICSTAFF_MARKET_URL` | The market, when `--market` is not given. `--allow-http` applies to it |
+| `EPICSTAFF_MARKET_URL` | The market, when `--market` is not given. Read as `--market` is: `http://` only for a market on this machine, a scheme added when there is none |
 | `EPICSTAFF_MARKET_PROFILE` | The profile, when `--profile` is not given |
 | `EPICSTAFF_MARKET_TOKEN` | A credential of any kind (`esm_cs_`, `esm_dt_`, `esm_at_`, told apart by its prefix) used instead of a kept one, for every market. Never written anywhere: set it from a secret in CI |
 
@@ -937,7 +937,7 @@ the terminal only.
 |---|---|---|
 | `0` | Done | Also: a token's request became a pending action (without `--wait`) |
 | `1` | Refused | A 4xx none of the rows below covers (`not_found`, `invalid_*`, conflicts, `confirmation_failed`, `too_many_pending_actions`, `not_pending`, `pending_action_expired`), a package or rule problem, an answer from the market this tool cannot use (`answer_invalid`, `answer_not_json`, `challenge_mismatch`). With `--wait`: the build failed or was rejected; the pending action was rejected, failed, cancelled or expired, or approved but its run did not succeed (`pending_action_approved`) |
-| `2` | Usage | A bad option, a missing file, an output that exists, an unusable credentials file, an `https://` market address whose server answers plain http (`market_not_https`: for `localhost` or `127.0.0.1`, give `http://` with `--allow-http`) |
+| `2` | Usage | A bad option, a missing file, an output that exists, an unusable credentials file, an `https://` market address whose server answers plain http (`market_not_https`: for a market on this machine, give `http://localhost:<port>`) |
 | `3` | Outcome unknown | `--wait` ended before a decision |
 | `4` | Sign in | Nothing kept for the market, a file from an earlier version, or a 401: `token_invalid`, `token_expired`, `token_revoked`, `developer_blocked`, `session_expired`, `invalid_credentials`, `invalid_code` |
 | `5` | Not permitted | `forbidden`, `scope_missing`, `personal_sign_in_required`, `plugin_not_in_token`, `two_factor_enrollment_required`, `two_factor_required_for_cli_decisions` |
