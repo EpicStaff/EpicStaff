@@ -157,8 +157,15 @@ def _child_output_as_notes(output: Output) -> Iterator[None]:
 
 
 def _forward_lines(descriptor: int, note: Callable[[str], None]) -> None:
+    """Read the pipe to its end whatever happens to the notes: a child whose output is no longer
+    read blocks once the pipe is full, and the command waiting on it never ends."""
+    forwarding = True
     with open(descriptor, "rb", buffering=0, closefd=False) as stream:
         for raw in iter(stream.readline, b""):
             line = raw.decode("utf-8", errors="replace").rstrip()
-            if line:
+            if not (forwarding and line):
+                continue
+            try:
                 note(line)
+            except Exception:  # the listener's fault (its screen closed): drain the rest unread
+                forwarding = False

@@ -6,6 +6,7 @@ they come, and a question it asks (a password, a code) opens `AnswerScreen` and 
 A masked field's text goes to the command and is cleared; it is never logged or kept.
 """
 
+import contextlib
 import threading
 from collections.abc import Mapping
 from typing import Any
@@ -428,7 +429,10 @@ class FlowScreen(Screen[None]):
 
     def _listener(self, event: dict[str, Any]) -> None:
         line = presenting.event_line(event)
-        if line is not None:
+        if line is None:
+            return
+        # RuntimeError: the application is not running any more; the command ends unseen.
+        with contextlib.suppress(RuntimeError):
             self.app.call_from_thread(self._log, line)
 
     def _log(self, line: str) -> None:

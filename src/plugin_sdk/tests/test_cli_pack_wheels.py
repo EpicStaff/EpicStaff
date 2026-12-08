@@ -1,14 +1,17 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
 import pytest
 
 from epicstaff_plugin.cli import backend_wheels
+from epicstaff_plugin.cli.invoke import invoke
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import read_package_file
 from package_helpers import problem_text
@@ -463,3 +466,33 @@ def test_pack_json_failure_keeps_the_warnings_given_before_it(backend_source, mo
     assert error["code"] == "package_invalid"
     assert [warning["code"] for warning in error["details"]["warnings"]] == ["spa_lock_missing"]
     assert error["details"]["problems"][0]["message"] == "pip could not download every wheel for manylinux_2_28_x86_64"
+
+
+class NoisyPip(FakePip):
+    """pip writing far more than a pipe holds, to the output it is given."""
+
+    def __call__(self, command, check, stdout=None, stderr=None):
+        assert stdout is not None
+        for _ in range(4096):
+            os.write(stdout, b"x" * 255 + b"\n")
+        return super().__call__(command, check)
+
+
+def test_a_listener_that_fails_does_not_stop_reading_pip_s_output(backend_source, monkeypatch, tmp_path):
+    """In the terminal UI pip's output goes through a pipe to a listener; a listener that fails
+    (its screen closed) must not leave pip blocked on a full pipe and the command hanging."""
+    source, spa, sdk_wheel = backend_source
+    monkeypatch.setattr(backend_wheels.subprocess, "run", NoisyPip())
+
+    def closed_screen(event):
+        if event["event"] == "note":
+            raise RuntimeError("App is not running")
+
+    command_line = ["pack", str(source), "--spa-dir", str(spa), "--out", str(tmp_path / "weather.esplugin")]
+    command_line += ["--download-wheels", "--local-wheel", str(sdk_wheel)]
+    results = []
+    worker = threading.Thread(target=lambda: results.append(invoke(command_line, listener=closed_screen)), daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+
+    assert not worker.is_alive(), "the command hung on pip's unread output"
