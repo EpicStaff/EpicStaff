@@ -118,6 +118,18 @@ app-input-number {
     max-width: 50%;
 }
 
+// Input | Output on the first row, cache read | cache write on the second; each field fills its cell.
+.dialog__price-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+
+    app-input-number,
+    .dialog__tooltip-host {
+        max-width: none;
+    }
+}
+
 // The cache prices' "why disabled" tooltip: a disabled input gets no mouse events, so it lives on this wrapper, which
 // takes the stepper's half width so the tooltip shows only over the field.
 .dialog__tooltip-host {

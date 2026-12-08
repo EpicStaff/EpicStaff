@@ -44,6 +44,7 @@ import {
     formatNodeLabel,
     generateUuid,
     httpFailureReason,
+    isSpendLimitRefusal,
     joinErrorMessages,
 } from '@shared/utils';
 import {
@@ -1586,7 +1587,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     public handleRunFlow(): void {
         this.runAfterSave(
             () => this.runGraphService.runGraph(this.graph.id, this.graph.start_node_list[0].variables),
-            (error) => this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`)
+            (error) =>
+                this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`, undefined, undefined, {
+                    fullText: isSpendLimitRefusal(error),
+                })
         );
     }
 
@@ -1644,7 +1648,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.toastService.error("You don't have permission to run tests on this flow.");
             return;
         }
-        this.toastService.error(`Couldn't start the test run. ${httpFailureReason(error)}`);
+        this.toastService.error(`Couldn't start the test run. ${httpFailureReason(error)}`, undefined, undefined, {
+            fullText: isSpendLimitRefusal(error),
+        });
     }
 
     /**

@@ -68,6 +68,8 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     stepSize = input<number>(1);
     /** Lets the user type a decimal point; by default only whole numbers can be typed. */
     allowDecimal = input<boolean>(false);
+    /** Shows the value with at least this many decimals (`100` as `100.00`), except while it is being typed. */
+    fractionDigits = input<number | null>(null);
     /**
      * Deferred-commit mode: keystrokes don't emit `changed`; the value is parsed, clamped to [min, max]
      * (empty/invalid → min) and committed only on blur or Enter. Lets the user freely clear and retype.
@@ -106,7 +108,7 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     protected readonly text = linkedSignal<number | null, string>({
         source: this.value,
         computation: (value, previous) =>
-            previous && parseGroupedNumber(previous.value) === value ? previous.value : formatGroupedValue(value),
+            previous && parseGroupedNumber(previous.value) === value ? previous.value : this.formatValue(value),
     });
 
     isAboveWarning = computed(() => {
@@ -167,6 +169,7 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     protected onInputBlur(): void {
         this.onTouched();
         if (this.commitOnBlur()) this.commitTypedValue();
+        else if (this.fractionDigits() !== null && !this.hasBadInput()) this.text.set(this.formatValue(this.value()));
     }
 
     protected onInputEnter(event: Event): void {
@@ -196,7 +199,7 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
         if (next !== this.value()) {
             this.updateValue(next);
         }
-        this.text.set(formatGroupedValue(next));
+        this.text.set(this.formatValue(next));
     }
 
     onStep(direction: 1 | -1 = 1) {
@@ -265,6 +268,14 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
         if (!wrapper.contains(event.relatedTarget as Node | null)) this.focusWithin.set(false);
     }
 
+    private formatValue(value: number | null): string {
+        const digits = this.fractionDigits();
+        if (value === null || digits === null) return formatGroupedValue(value);
+        // More precise values keep every digit: rounding them only on screen would hide what the form holds.
+        const decimals = String(value).split('.')[1]?.length ?? 0;
+        return formatGroupedNumber(decimals >= digits ? String(value) : value.toFixed(digits));
+    }
+
     private updateValue(value: number | null) {
         this.value.set(value);
         this.changed.emit(value);
@@ -274,7 +285,7 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     writeValue(value: number | null): void {
         this.hasBadInput.set(false);
         this.value.set(value);
-        this.text.set(formatGroupedValue(value));
+        this.text.set(this.formatValue(value));
     }
 
     validate(): ValidationErrors | null {

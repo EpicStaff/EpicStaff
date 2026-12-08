@@ -31,10 +31,20 @@
                         [ariaLabel]="row.label + ' limit (USD)'"
                         [min]="0"
                         [allowDecimal]="true"
+                        [fractionDigits]="2"
                         [formControlName]="row.period"
                         [invalid]="!!fieldErrors()[row.period]"
                         [errorMessage]="fieldErrors()[row.period] ?? ''"
                     />
+                    <app-button
+                        class="spending__no-limit"
+                        type="ghost"
+                        mod="small"
+                        [ariaLabel]="'No ' + row.lowercaseLabel + ' limit'"
+                        [disabled]="form.controls[row.period].value === null"
+                        (click)="clearLimit(row.period)"
+                        >No limit</app-button
+                    >
                     <div class="spending__usage text-body-small">
                         <span>
                             Spent {{ row.spent_usd | currency: 'USD' }}
@@ -48,6 +58,9 @@
                             >Resets {{ row.resets_at | date: 'MMM d, HH:mm' : 'UTC' }} UTC</span
                         >
                     </div>
+                    @if (limitOrderWarnings()[row.period]; as limitOrderWarning) {
+                        <app-warning-note>{{ limitOrderWarning }}</app-warning-note>
+                    }
                     @if (row.state === 'warning') {
                         <app-warning-note
                             >{{ row.usedPercent }}% of the {{ row.lowercaseLabel }} limit used</app-warning-note

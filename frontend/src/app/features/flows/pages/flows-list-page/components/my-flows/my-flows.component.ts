@@ -23,7 +23,7 @@ import {
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
 import { BulkDeleteService, LABELS_STORE } from '@shared/services';
-import { httpFailureReason } from '@shared/utils';
+import { httpFailureReason, isSpendLimitRefusal } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../services/notifications';
@@ -324,7 +324,14 @@ export class MyFlowsComponent implements AfterViewChecked {
             },
             error: (err: HttpErrorResponse) => {
                 console.error(`Error running flow ${flow.id}`, err);
-                this.toastService.error(`Couldn't run "${flow.name}". ${httpFailureReason(err)}`);
+                this.toastService.error(
+                    `Couldn't run "${flow.name}". ${httpFailureReason(err)}`,
+                    undefined,
+                    undefined,
+                    {
+                        fullText: isSpendLimitRefusal(err),
+                    }
+                );
             },
         });
     }

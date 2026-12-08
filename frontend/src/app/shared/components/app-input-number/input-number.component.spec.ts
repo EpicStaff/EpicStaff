@@ -113,6 +113,45 @@ describe('InputNumberComponent', () => {
     });
 });
 
+describe('InputNumberComponent with fractionDigits', () => {
+    let fixture: ComponentFixture<InputNumberComponent>;
+
+    function render(value: number | null): HTMLInputElement {
+        fixture = TestBed.createComponent(InputNumberComponent);
+        fixture.componentRef.setInput('allowDecimal', true);
+        fixture.componentRef.setInput('fractionDigits', 2);
+        fixture.componentInstance.writeValue(value);
+        fixture.detectChanges();
+        return fixture.nativeElement.querySelector('input');
+    }
+
+    it.each([
+        { value: 100, shown: '100.00' },
+        { value: 2.5, shown: '2.50' },
+        // A more precise value keeps every digit rather than hiding it behind a rounded display.
+        { value: 0.125, shown: '0.125' },
+        { value: null, shown: '' },
+    ])('shows a set value $value as "$shown"', ({ value, shown }) => {
+        expect(render(value).value).toBe(shown);
+    });
+
+    it('leaves typed text alone until blur, then pads it without changing the value', () => {
+        const input = render(null);
+        const emitted: (number | null)[] = [];
+        fixture.componentInstance.changed.subscribe((value) => emitted.push(value));
+
+        input.value = '1.5';
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(input.value).toBe('1.5');
+
+        input.dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+        expect(input.value).toBe('1.50');
+        expect(emitted).toEqual([1.5]);
+    });
+});
+
 describe('InputNumberComponent step buttons', () => {
     it.each<[string, number, 'plus' | 'minus', number[]]>([
         ['adds the step to a value off the step grid', 15, 'plus', [25]],

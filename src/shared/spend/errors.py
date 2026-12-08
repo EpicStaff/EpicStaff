@@ -42,13 +42,13 @@ class SpendLimitReached(Exception):  # noqa: N818
         the figures ``spend_refusal`` rebuilds the exception from. Only for an exception
         ``check`` raised: it needs every detail.
         """
-        period_adjective = {"day": "daily", "week": "weekly", "month": "monthly", "year": "yearly"}
+        period_adjective = {"day": "Daily", "week": "Weekly", "month": "Monthly", "year": "Yearly"}
         limit_usd = f"{self.limit_usd:.2f}"
         return ErrorDetailSchema(
             code=SPEND_LIMIT_REACHED_CODE,
             detail=(
-                f"This organization reached its {period_adjective[self.period]} spend limit "
-                f"(${limit_usd}). It resets on {self.resets_at:%Y-%m-%d %H:%M} UTC."
+                f"{period_adjective[self.period]} spend limit of ${limit_usd} reached. "
+                f"Resets {self.resets_at:%Y-%m-%d %H:%M} UTC."
             ),
             context={
                 "period": self.period,

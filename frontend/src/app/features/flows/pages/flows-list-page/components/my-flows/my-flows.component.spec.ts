@@ -206,6 +206,9 @@ describe('MyFlowsComponent run action', () => {
     ])('names the flow and states %s', (_case, error, expected) => {
         const toastError = runFailingWith(error);
 
-        expect(toastError).toHaveBeenCalledExactlyOnceWith(expected);
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe(expected);
+        expect(options?.fullText ?? false).toBe(false);
     });
 });

@@ -81,9 +81,12 @@ describe('ConsoleService', () => {
             { status: 409, statusText: 'Conflict' }
         );
 
-        expect(toast.error).toHaveBeenCalledWith(
+        expect(toast.error).toHaveBeenCalledOnce();
+        const [message, , , options] = vi.mocked(toast.error).mock.calls[0];
+        expect(message).toBe(
             'This run uses resources of the plugin "Weather", which is suspended in this organization.'
         );
+        expect(options?.fullText ?? false).toBe(false);
         expect(result?.success).toBe(false);
     });
 });

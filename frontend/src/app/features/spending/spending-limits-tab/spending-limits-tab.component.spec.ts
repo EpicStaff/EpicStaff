@@ -34,6 +34,19 @@ const SPEND = {
     ],
 };
 
+/** A period's limit field; a "No limit" checkbox, if the row has one, is not one. */
+const LIMIT_FIELD = 'input:not([type="checkbox"])';
+
+/** The spend of the active organisation after a save of these limits, each period at `state` 'ok' or 'none'. */
+function spendWithLimits(limits: Record<string, string | null>) {
+    return {
+        limits,
+        periods: SPEND.periods.map((summary) =>
+            period(summary.period, summary.starts_at, summary.resets_at, limits[summary.period])
+        ),
+    };
+}
+
 // jsdom has no ResizeObserver; the shared button's overflow directive only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -49,12 +62,12 @@ describe('SpendingLimitsTabComponent', () => {
     /** The row of one period: the largest element around its limit field that holds no other field. */
     function rowOf(periodLabel: string): HTMLElement {
         const host: HTMLElement = fixture.nativeElement;
-        const rows = Array.from(host.querySelectorAll<HTMLInputElement>('input')).map((input) => {
+        const rows = Array.from(host.querySelectorAll<HTMLInputElement>(LIMIT_FIELD)).map((input) => {
             let row: HTMLElement = input;
             while (
                 row.parentElement &&
                 row.parentElement !== host &&
-                row.parentElement.querySelectorAll('input').length === 1
+                row.parentElement.querySelectorAll(LIMIT_FIELD).length === 1
             ) {
                 row = row.parentElement;
             }
@@ -66,11 +79,39 @@ describe('SpendingLimitsTabComponent', () => {
     }
 
     function type(periodLabel: string, value: string): void {
-        const input = rowOf(periodLabel).querySelector('input') as HTMLInputElement;
+        const input = limitField(periodLabel);
         input.value = value;
         input.dispatchEvent(new Event('input'));
         input.dispatchEvent(new Event('blur'));
         fixture.detectChanges();
+    }
+
+    function limitField(periodLabel: string): HTMLInputElement {
+        return rowOf(periodLabel).querySelector<HTMLInputElement>(LIMIT_FIELD)!;
+    }
+
+    /** The row's "No limit" control, whatever form it takes: a button, a switch or a checkbox. */
+    function noLimitControl(periodLabel: string): HTMLElement {
+        const row = rowOf(periodLabel);
+        const controls = Array.from(
+            row.querySelectorAll<HTMLElement>('button, [role="switch"], [role="checkbox"], input[type="checkbox"]')
+        ).filter((control) => {
+            const name = [
+                control.textContent,
+                control.getAttribute('aria-label'),
+                control.closest('label')?.textContent,
+                control.id ? row.querySelector(`label[for="${control.id}"]`)?.textContent : null,
+            ].join(' ');
+            return /no limit/i.test(name);
+        });
+        expect(controls.length, `one "No limit" control in the ${periodLabel} row`).toBe(1);
+        return controls[0];
+    }
+
+    /** How often the page names a period beyond its own row label: a warning about that period does. */
+    function mentionsBeyondRowLabel(periodName: string): number {
+        const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+        return (text.match(new RegExp(periodName, 'gi')) ?? []).length - 1;
     }
 
     function save(): void {
@@ -154,5 +195,39 @@ describe('SpendingLimitsTabComponent', () => {
         for (const request of http.match({ method: 'PATCH', url: SPEND_URL })) {
             expect(String(request.request.body.limits.day)).not.toMatch(/^-/);
         }
+    });
+
+    it.each([
+        { limits: 'a daily limit above the weekly one', day: '100', week: '1', warned: true },
+        { limits: 'a daily limit below the weekly one', day: '10', week: '100', warned: false },
+    ])('saves $limits, warning that the daily limit can never apply: $warned', ({ day, week, warned }) => {
+        type('Daily', day);
+        type('Weekly', week);
+        save();
+
+        const update = http.expectOne({ method: 'PATCH', url: SPEND_URL });
+        const saved = { day: `${day}.00`, week: `${week}.00` };
+        expect(update.request.body).toEqual({ limits: saved });
+        update.flush(spendWithLimits({ ...SPEND.limits, ...saved }));
+        fixture.detectChanges();
+
+        expect(mentionsBeyondRowLabel('daily') > 0).toBe(warned);
+    });
+
+    it('shows money with two decimals: the spent amount, the limit and the limit fields', () => {
+        expect(rowOf('Daily').textContent).toContain('$12.00');
+        expect(rowOf('Daily').textContent).toContain('$50.00');
+        expect(limitField('Daily').value).toBe('50.00');
+        expect(limitField('Monthly').value).toBe('500.00');
+        expect(limitField('Weekly').value).toBe('');
+    });
+
+    it('removes a limit with the "No limit" control of its row, saving null for that period only', () => {
+        noLimitControl('Daily').click();
+        fixture.detectChanges();
+        save();
+
+        const request = http.expectOne({ method: 'PATCH', url: SPEND_URL });
+        expect(request.request.body).toEqual({ limits: { day: null } });
     });
 });

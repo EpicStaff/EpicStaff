@@ -776,6 +776,50 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
         });
+
+        it.each([
+            {
+                refusal: 'a reached spend limit',
+                status: 429,
+                code: 'spend_limit_reached',
+                detail: 'Daily spend limit of $100.00 reached. Resets 2026-12-09 00:00 UTC.',
+                shownInFull: true,
+            },
+            {
+                refusal: 'a rate limit that is not a spend limit',
+                status: 429,
+                code: 'throttled',
+                detail: 'Request was throttled. Expected available in 30 seconds.',
+                shownInFull: false,
+            },
+            {
+                refusal: 'any other refusal',
+                status: 400,
+                code: 'invalid',
+                detail: 'The flow has no start node.',
+                shownInFull: false,
+            },
+        ])(
+            'shows the server reason for $refusal of a run, in full: $shownInFull',
+            ({ status, code, detail, shownInFull }) => {
+                runGraph['runGraph'].mockReturnValue(
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status,
+                                error: { type: 'client_error', errors: [{ code, detail, attr: null }] },
+                            })
+                    )
+                );
+
+                press(CTRL_ENTER);
+
+                expect(toast['error']).toHaveBeenCalledOnce();
+                const [message, , , options] = toast['error'].mock.calls[0];
+                expect(message).toContain(detail);
+                expect(options?.fullText ?? false).toBe(shownInFull);
+            }
+        );
     });
 
     describe('Stop session key', () => {

@@ -1,7 +1,7 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
     ButtonComponent,
@@ -12,7 +12,7 @@ import {
     WarningNoteComponent,
 } from '@shared/components';
 import { extractFieldErrors, httpFailureReason, joinErrorMessages } from '@shared/utils';
-import { finalize } from 'rxjs';
+import { finalize, map } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
@@ -68,6 +68,12 @@ export class SpendingLimitsTabComponent implements OnInit {
         month: new FormControl<number | null>(null, Validators.min(0)),
         year: new FormControl<number | null>(null, Validators.min(0)),
     });
+
+    private readonly limitValues = toSignal(this.form.valueChanges.pipe(map(() => this.form.getRawValue())), {
+        initialValue: this.form.getRawValue(),
+    });
+    /** By period: why its limit never applies, while a longer period's limit is lower. */
+    protected readonly limitOrderWarnings = computed(() => limitOrderWarnings(this.limitValues()));
 
     private readonly api = inject(OrganizationSpendApiService);
     private readonly toast = inject(ToastService);
@@ -136,6 +142,12 @@ export class SpendingLimitsTabComponent implements OnInit {
             });
     }
 
+    protected clearLimit(period: SpendPeriod): void {
+        const control = this.form.controls[period];
+        control.setValue(null);
+        control.markAsDirty();
+    }
+
     private clearFieldError(period: SpendPeriod): void {
         if (!this.fieldErrors()[period]) return;
         this.fieldErrors.update((errors) => {
@@ -154,6 +166,25 @@ export class SpendingLimitsTabComponent implements OnInit {
         }
         this.form.reset(values);
     }
+}
+
+/** For each period whose limit is higher than a longer period's, the warning naming the first such period. */
+function limitOrderWarnings(values: LimitValues): Partial<Record<SpendPeriod, string>> {
+    const warnings: Partial<Record<SpendPeriod, string>> = {};
+    PERIODS.forEach((period, index) => {
+        const limit = values[period];
+        if (limit === null) return;
+        const lowerLonger = PERIODS.slice(index + 1).find((longer) => {
+            const longerLimit = values[longer];
+            return longerLimit !== null && longerLimit < limit;
+        });
+        if (lowerLonger) {
+            warnings[period] =
+                `The ${PERIOD_LABELS[period].toLowerCase()} limit is higher than the ` +
+                `${PERIOD_LABELS[lowerLonger].toLowerCase()} limit, so it will never apply.`;
+        }
+    });
+    return warnings;
 }
 
 /** The periods whose field differs from the saved limit, as two-decimal strings; null for a cleared field. */

@@ -29,7 +29,7 @@ class SpendLimitRefusedError(RunAdmissionRefusedError):
 
     status_code = 429
     default_code = SPEND_LIMIT_REACHED_CODE
-    default_detail = "This organization reached its spend limit."
+    default_detail = "Spend limit reached."
 
     def __init__(self, reached: SpendLimitReached):
         self.log_key = f"spend_limit_reached:{reached.period}"

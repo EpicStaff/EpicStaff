@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { DestroyRef, inject, Injectable, OnDestroy, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { extractServerMessage } from '@shared/utils';
+import { extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, from, fromEvent, Observable, of, Subject } from 'rxjs';
 import { catchError, delay, map, switchMap, tap } from 'rxjs/operators';
 
@@ -148,7 +148,7 @@ export class ConsoleService implements OnDestroy {
                     const message = backendMessage?.includes('conflicting RAG configs')
                         ? "Conflict: the agent's surfaces use the same collection with different RAG settings."
                         : (backendMessage ?? 'Failed to start the realtime conversation');
-                    this.toastService.error(message);
+                    this.toastService.error(message, undefined, undefined, { fullText: isSpendLimitRefusal(error) });
                     return of<ConnectionResult>({ success: false, error });
                 })
             );
