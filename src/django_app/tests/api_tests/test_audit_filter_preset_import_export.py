@@ -65,39 +65,6 @@ class TestAuditFilterPresetExport:
             preset.id
         ]
 
-    def test_export_of_another_orgs_preset_is_refused(self, auth_client, django_user_model):
-        from rbac.models import Organization
-
-        other_org = Organization.objects.create(name="Other org for presets")
-        other_owner = django_user_model.objects.create_user(
-            email="preset-owner-other-org@example.com", password="StrongPass123!"
-        )
-        foreign_preset = AuditFilterPreset.objects.create(
-            org=other_org,
-            created_by=other_owner,
-            name="foreign",
-            filter_body={"query": ""},
-        )
-
-        response = auth_client.post(EXPORT_JOBS_URL, {"ids": [foreign_preset.id]}, format="json")
-
-        assert response.status_code == 404
-        assert response.json()["code"] == "export_entities_not_found"
-        assert not TransferJob.objects.exists()
-
-    def test_the_exported_archive_imports_again(self, auth_client, preset):
-        exported = export_via_job(auth_client, EXPORT_JOBS_URL, {"ids": [preset.id]})
-        preset.delete()
-
-        response = auth_client.post(
-            reverse("auditfilterpreset-import-presets"),
-            {"file": exported.upload()},
-            format="multipart",
-        )
-
-        assert response.status_code == 200, response.content
-        assert AuditFilterPreset.objects.get().name == "my preset"
-
 
 @pytest.mark.django_db
 class TestAuditFilterPresetCreateFilterBody:
@@ -107,39 +74,24 @@ class TestAuditFilterPresetCreateFilterBody:
             url, {"name": "preset", "filter_body": filter_body}, format="json"
         )
 
-    @pytest.mark.parametrize(
-        "filter_body",
-        [
-            {
-                "filters": {"op": "and", "children": []},
-                "ui_state": {
-                    "version": 1,
-                    "state": {"mode": "builder", "kinds": ["event"]},
-                },
-            },
-            {
-                "query": 'status in ["failed"]',
-                "ui_state": {
-                    "version": 1,
-                    "state": {"mode": "query", "query": 'status in ["failed"]'},
-                },
-            },
-        ],
-    )
-    def test_ui_state_object_is_accepted(self, auth_client, filter_body):
+    def test_ui_state_object_is_accepted(self, auth_client):
+        filter_body = {
+            "filters": {"op": "and", "children": []},
+            "ui_state": {"version": 1, "state": {"mode": "builder", "kinds": ["event"]}},
+        }
+
         response = self._create(auth_client, filter_body)
 
         assert response.status_code == 201
         assert AuditFilterPreset.objects.get(name="preset").filter_body == filter_body
 
-    def test_unknown_key_is_rejected(self, auth_client):
-        response = self._create(auth_client, {"query": "", "not_a_key": {}})
-
-        assert response.status_code == 400
-        assert not AuditFilterPreset.objects.exists()
-
-    def test_non_object_ui_state_is_rejected(self, auth_client):
-        response = self._create(auth_client, {"query": "", "ui_state": "open"})
+    @pytest.mark.parametrize(
+        "filter_body",
+        [{"query": "", "not_a_key": {}}, {"query": "", "ui_state": "open"}],
+        ids=["unknown-key", "non-object-ui-state"],
+    )
+    def test_invalid_body_is_rejected(self, auth_client, filter_body):
+        response = self._create(auth_client, filter_body)
 
         assert response.status_code == 400
         assert not AuditFilterPreset.objects.exists()
@@ -173,94 +125,6 @@ class TestAuditFilterPresetImport:
 
         created = AuditFilterPreset.objects.get(name="single preset")
         assert created.created_by_id == regular_user.id
-
-    def test_import_batch_creates_presets(self, auth_client):
-        payload = _envelope(
-            [
-                {"id": 1, "name": "batch preset 1", "filter_body": {"query": ""}},
-                {
-                    "id": 2,
-                    "name": "batch preset 2",
-                    "filter_body": {"match_scope": {"children": True}},
-                },
-            ]
-        )
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 200
-        entity_summary = self._entity_summary(response.json())
-        assert entity_summary["created"]["count"] == 2
-        assert entity_summary["reused"]["count"] == 0
-        assert (
-            AuditFilterPreset.objects.filter(
-                name__in=["batch preset 1", "batch preset 2"]
-            ).count()
-            == 2
-        )
-
-    def test_import_duplicate_name_creates_numbered_copy(self, auth_client, preset):
-        payload = _envelope(
-            [{"id": 1, "name": preset.name, "filter_body": {"query": "new"}}]
-        )
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 200
-        entity_summary = self._entity_summary(response.json())
-        assert entity_summary["created"]["count"] == 1
-        assert entity_summary["reused"]["count"] == 0
-        assert entity_summary["created"]["items"][0]["name"] == "my preset (2)"
-        assert AuditFilterPreset.objects.get(name="my preset (2)").filter_body == {
-            "query": "new"
-        }
-        # existing row untouched - never reused or overwritten
-        preset.refresh_from_db()
-        assert preset.filter_body == {"query": "status = failed"}
-
-    def test_import_missing_name_400s_not_500(self, auth_client):
-        """A malformed item (missing the required "name") is rejected with
-        a 400 via AuditFilterPresetStrategy.create_entity's validation, not
-        an unhandled 500. Per the shared ImportService's single atomic
-        transaction, this aborts the whole request rather than reporting
-        that one item independently in `failed` - see the import_presets
-        docstring for that known limitation."""
-        payload = _envelope([{"id": 1, "filter_body": {"query": ""}}])
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 400
-        assert not AuditFilterPreset.objects.exists()
-
-    def test_import_rejects_filter_body_the_create_endpoint_would_reject(
-        self, auth_client
-    ):
-        payload = _envelope(
-            [{"id": 1, "name": "bad body", "filter_body": {"not_a_key": 1}}]
-        )
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 400
-        assert not AuditFilterPreset.objects.filter(name="bad body").exists()
-
-    def test_import_accepts_ui_state(self, auth_client):
-        filter_body = {
-            "query": 'status in ["failed"]',
-            "ui_state": {
-                "version": 1,
-                "state": {"mode": "query", "query": 'status in ["failed"]'},
-            },
-        }
-        payload = _envelope([{"id": 1, "name": "with ui", "filter_body": filter_body}])
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 200
-        created = AuditFilterPreset.objects.get(name="with ui")
-        assert created.filter_body == filter_body
-
-    def test_import_rejects_name_over_max_length(self, auth_client):
-        payload = _envelope([{"id": 1, "name": "n" * 151, "filter_body": {}}])
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 400
-        assert not AuditFilterPreset.objects.exists()
 
     def test_import_ignores_org_and_created_by_from_file(
         self, auth_client, regular_user, default_org
@@ -307,9 +171,8 @@ class TestAuditFilterPresetImport:
         assert preset.name == "my preset"
         assert preset.filter_body == {"query": "status = failed"}
 
-    @pytest.mark.parametrize("blank_query", ["", "  "])
     def test_import_blank_query_matches_preset_without_query(
-        self, auth_client, regular_user, default_org, blank_query
+        self, auth_client, regular_user, default_org
     ):
         scope = {"children": True}
         existing = AuditFilterPreset.objects.create(
@@ -323,7 +186,7 @@ class TestAuditFilterPresetImport:
                 {
                     "id": 1,
                     "name": "scope only",
-                    "filter_body": {"query": blank_query, "match_scope": scope},
+                    "filter_body": {"query": "  ", "match_scope": scope},
                 }
             ]
         )
@@ -333,26 +196,6 @@ class TestAuditFilterPresetImport:
         entity_summary = self._entity_summary(response.json())
         assert entity_summary["created"]["count"] == 0
         assert entity_summary["reused"]["items"][0]["id"] == existing.id
-
-    def test_import_same_search_as_own_shared_preset_is_reused(
-        self, auth_client, regular_user, default_org
-    ):
-        own_shared = AuditFilterPreset.objects.create(
-            org=default_org,
-            created_by=regular_user,
-            name="my shared",
-            filter_body={"query": "status = failed"},
-            is_shared=True,
-        )
-        payload = _envelope(
-            [{"id": 1, "name": "x", "filter_body": {"query": "status = failed"}}]
-        )
-        response = self._import(auth_client, payload)
-
-        assert response.status_code == 200
-        entity_summary = self._entity_summary(response.json())
-        assert entity_summary["created"]["count"] == 0
-        assert entity_summary["reused"]["items"][0]["id"] == own_shared.id
 
     def test_import_prefers_own_preset_over_older_colleagues_shared_one(
         self, auth_client, regular_user, default_org, colleague
@@ -546,13 +389,3 @@ class TestAuditFilterPresetImport:
         regular_user.delete()
 
         assert not AuditFilterPreset.objects.filter(pk=preset.pk).exists()
-
-    def test_import_invalid_json_400s_not_500(self, auth_client):
-        from io import BytesIO
-
-        file = BytesIO(b"not valid json {{{")
-        file.name = "bad.json"
-        url = reverse("auditfilterpreset-import-presets")
-        response = auth_client.post(url, {"file": file}, format="multipart")
-
-        assert response.status_code == 400

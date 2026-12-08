@@ -1,5 +1,7 @@
+from collections.abc import Callable
 from dataclasses import replace
 
+from agents.services.node_surface_service import NodeSurfaceService
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
@@ -58,6 +60,10 @@ from tables.models.session_models import (
 )
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService, secret_names_prefetch
+from tables.services.outdated_knowledge_warning_service import (
+    OutdatedKnowledgeWarning,
+    OutdatedKnowledgeWarningService,
+)
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
@@ -74,6 +80,7 @@ from tables.services.secrets import (
 )
 from tables.services.session_callbacks.service import SessionCallbackService
 from tables.services.surface_knowledge_warning_service import (
+    KnowledgeSearchConfigWarning,
     SurfaceKnowledgeWarningService,
 )
 from tables.services.task_node_payload_service import TaskNodePayloadService
@@ -107,6 +114,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.subgraph_validator = SubGraphValidator()
         self.persistent_variables_service = PersistentVariablesService()
         self.surface_knowledge_warning_service = SurfaceKnowledgeWarningService()
+        self.outdated_knowledge_warning_service = OutdatedKnowledgeWarningService()
 
     def get_session(self, session_id: int) -> Session:
         return Session.objects.get(id=session_id)
@@ -177,6 +185,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         api_key=None,
         callback_url: str | None = None,
         callback_secret: str | None = None,
+        principal_fields: dict | None = None,
+        on_session_created: Callable[[Session], None] | None = None,
     ) -> Session:
         if variables is None:
             variables = {}
@@ -215,7 +225,12 @@ class SessionManagerService(metaclass=SingletonMeta):
             )
             SessionTrigger.objects.create(session=session, **trigger.to_fields())
             SessionPrincipal.objects.create(
-                session=session, **self._resolve_principal_fields(user, api_key)
+                session=session,
+                **(
+                    principal_fields
+                    if principal_fields is not None
+                    else self._resolve_principal_fields(user, api_key)
+                ),
             )
             if callback_url is not None:
                 # Same transaction as the Session: the status listener must find the row
@@ -225,6 +240,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     url=callback_url,
                     encrypted_secret=secret_encryption.encrypt(text=callback_secret).encryptedtext,
                 )
+            if on_session_created is not None:
+                on_session_created(session)
         logger.log(
             BENCH_LEVEL, "bench {checkpoint}", checkpoint="session_created", session_id=session.pk
         )
@@ -277,13 +294,21 @@ class SessionManagerService(metaclass=SingletonMeta):
         session_credential_service.revoke_for_session(session.pk)
 
     def _mark_session_error(self, session: Session, reason: str) -> None:
+        """Write the ERROR status to the row and to `session`, so the caller sees it too.
+
+        `update()`, not `save()`: a full-row save would write back this instance's other
+        columns, which are stale once crew has written to the row.
+        """
         now = timezone.now()
-        Session.objects.filter(pk=session.pk).update(
-            status=Session.SessionStatus.ERROR,
-            status_data={"reason": reason},
-            status_updated_at=now,
-            finished_at=now,
-        )
+        fields = {
+            "status": Session.SessionStatus.ERROR,
+            "status_data": {"reason": reason},
+            "status_updated_at": now,
+            "finished_at": now,
+        }
+        Session.objects.filter(pk=session.pk).update(**fields)
+        for name, value in fields.items():
+            setattr(session, name, value)
 
     def run_session(
         self,
@@ -299,6 +324,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         callback_url: str | None = None,
         callback_secret: str | None = None,
         allow_persistent_override: bool = False,
+        principal_fields: dict | None = None,
+        on_session_created: Callable[[Session], None] | None = None,
     ) -> int:
         """Create a session and publish it to crew.
 
@@ -307,6 +334,14 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         Once crew has received the session, nothing raises: the run is live, and a caller
         retrying the error would start it a second time.
+
+        Args:
+            principal_fields: `SessionPrincipal` fields to store as they are, instead of
+                deriving them from `user` and `api_key`. For a run started on behalf of
+                another session's principal.
+            on_session_created: Called with the new session inside the transaction that
+                writes its rows, before anything is built or published. An exception it
+                raises rolls the rows back and reaches the caller.
 
         Raises:
             RunAdmissionRefusedError: The run is refused. Before the session is created,
@@ -350,6 +385,8 @@ class SessionManagerService(metaclass=SingletonMeta):
             api_key=api_key,
             callback_url=callback_url,
             callback_secret=callback_secret,
+            principal_fields=principal_fields,
+            on_session_created=on_session_created,
         )
         try:
             violations = secret_declaration_validator.violations(graph_id=graph_id)
@@ -418,25 +455,76 @@ class SessionManagerService(metaclass=SingletonMeta):
             except Exception as exc:  # a callback failure must never mask the session error
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
 
-        self._save_warnings(session=session, graph=graph, run_warnings=run_vars.warnings)
+        self._save_warnings(
+            session=session,
+            graph=graph,
+            subflow_ids=[subflow.id for subflow in session_data.unique_subgraph_list],
+            run_warnings=run_vars.warnings,
+        )
         return session.pk
 
-    def _save_warnings(self, *, session: Session, graph: Graph, run_warnings: list) -> None:
+    def _save_warnings(
+        self, *, session: Session, graph: Graph, subflow_ids: list[int], run_warnings: list
+    ) -> None:
         # Best effort: the session is already published, so a failure here must not reach
-        # the caller. The savepoint keeps a failed query from aborting a transaction
-        # run_session runs inside (the schedule trigger's), which would roll back the live
-        # session's row.
+        # the caller, and each step is isolated so a failing one drops only its own warnings.
+        # The run's own warnings come as they are; each knowledge warning is a dict with a
+        # `type` and the human-readable `reason` the UI shows.
+        warnings: list[str | KnowledgeSearchConfigWarning | OutdatedKnowledgeWarning] = list(
+            run_warnings
+        )
+        # Loaded once for both knowledge checks: combining surfaces is the costly part.
+        # If loading fails, both knowledge checks are skipped and only the run's warnings stay.
+        node_surfaces = self._run_warning_step(
+            session,
+            "load the node surfaces",
+            lambda: NodeSurfaceService.load_combined_surfaces([graph.pk, *subflow_ids]),
+        )
+        if node_surfaces is not None:
+            warnings += (
+                self._run_warning_step(
+                    session,
+                    "build the knowledge search config warnings",
+                    lambda: self.surface_knowledge_warning_service.build_warnings(
+                        graph, node_surfaces
+                    ),
+                )
+                or []
+            )
+            warnings += (
+                self._run_warning_step(
+                    session,
+                    "build the outdated knowledge warnings",
+                    lambda: self.outdated_knowledge_warning_service.build_warnings(
+                        graph, subflow_ids, node_surfaces
+                    ),
+                )
+                or []
+            )
+        if warnings:
+            self._run_warning_step(
+                session,
+                "save the warnings",
+                lambda: SessionWarningMessage.objects.create(
+                    session_id=session.pk, messages=warnings
+                ),
+            )
+
+    @staticmethod
+    def _run_warning_step[T](session: Session, step: str, run: Callable[[], T]) -> T | None:
+        """Run one step of saving a session's warnings; on failure log it and return None.
+
+        The savepoint keeps a failed query from aborting a transaction run_session runs
+        inside (the schedule trigger's), which would roll back the live session's row.
+        """
         try:
             with transaction.atomic():
-                warnings = run_warnings + self.surface_knowledge_warning_service.build_warnings(
-                    graph
-                )
-                if warnings:
-                    SessionWarningMessage.objects.create(session_id=session.pk, messages=warnings)
+                return run()
         except Exception as error:
-            logger.error(
-                "Session {} started, but its warnings were not saved: {}", session.pk, error
+            logger.opt(exception=error).error(
+                "Session {} started, but could not {} for it", session.pk, step
             )
+            return None
 
     # message_type values handled generically by the branch below: this is a
     # plain GraphSessionMessage row + redis republish. "user" is the original

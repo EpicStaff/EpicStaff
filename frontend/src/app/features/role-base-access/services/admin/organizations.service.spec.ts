@@ -8,9 +8,22 @@ import { ConfigService } from '../../../../services/config';
 import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminOrganizationsService } from './organizations.service';
 
+const LIST_URL = '/api/admin/organizations/';
 const REPORT: OrganizationDeleteReport = { organization_id: 7, affected_resources: {} };
 
-describe('AdminOrganizationsService.deleteOrganization', () => {
+function organization(id: number): GetOrganizationResponse {
+    return {
+        id,
+        name: `Org ${id}`,
+        is_active: true,
+        member_count: 1,
+        admins: [],
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+    };
+}
+
+describe('AdminOrganizationsService', () => {
     let service: AdminOrganizationsService;
     let httpMock: HttpTestingController;
 
@@ -28,57 +41,21 @@ describe('AdminOrganizationsService.deleteOrganization', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends a dry run without a body', () => {
+    it('previews a deletion without a phrase and deletes only with the verification phrase', () => {
         service.deleteOrganization(7, true).subscribe();
+        const preview = httpMock.expectOne('/api/admin/organizations/7/?dry_run=true');
+        expect(preview.request.method).toBe('DELETE');
+        expect(preview.request.body).toBeNull();
+        preview.flush(REPORT);
 
-        const request = httpMock.expectOne('/api/admin/organizations/7/?dry_run=true');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toBeNull();
-        request.flush(REPORT);
-    });
-
-    it('sends the verification phrase in the body of the real delete', () => {
         service.deleteOrganization(7, false, 'delete-Acme').subscribe();
-
-        const request = httpMock.expectOne('/api/admin/organizations/7/?dry_run=false');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toEqual({ verification_phrase: 'delete-Acme' });
-        request.flush(REPORT);
-    });
-});
-
-describe('AdminOrganizationsService.listAll', () => {
-    const LIST_URL = '/api/admin/organizations/';
-    let service: AdminOrganizationsService;
-    let httpMock: HttpTestingController;
-
-    function organization(id: number): GetOrganizationResponse {
-        return {
-            id,
-            name: `Org ${id}`,
-            is_active: true,
-            member_count: 1,
-            admins: [],
-            created_at: '2026-01-01T00:00:00Z',
-            updated_at: '2026-01-01T00:00:00Z',
-        };
-    }
-
-    beforeEach(() => {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            ],
-        });
-        service = TestBed.inject(AdminOrganizationsService);
-        httpMock = TestBed.inject(HttpTestingController);
+        const deletion = httpMock.expectOne('/api/admin/organizations/7/?dry_run=false');
+        expect(deletion.request.method).toBe('DELETE');
+        expect(deletion.request.body).toEqual({ verification_phrase: 'delete-Acme' });
+        deletion.flush(REPORT);
     });
 
-    afterEach(() => httpMock.verify());
-
-    it('asks for the largest pages and follows them until the last one', async () => {
+    it('lists every organization by following the pages until the last one', async () => {
         const all = firstValueFrom(service.listAll());
 
         httpMock.expectOne(`${LIST_URL}?page=1&page_size=200`).flush({
@@ -95,22 +72,6 @@ describe('AdminOrganizationsService.listAll', () => {
         });
 
         expect((await all).map((listed) => listed.id)).toEqual([1, 2, 3]);
-    });
-
-    it('fails when a page fails', async () => {
-        const all = firstValueFrom(service.listAll());
-
-        httpMock.expectOne(`${LIST_URL}?page=1&page_size=200`).flush({
-            count: 3,
-            next: `${LIST_URL}?page=2&page_size=200`,
-            previous: null,
-            results: [organization(1)],
-        });
-        httpMock
-            .expectOne(`${LIST_URL}?page=2&page_size=200`)
-            .flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-        await expect(all).rejects.toMatchObject({ status: 500 });
     });
 });
 

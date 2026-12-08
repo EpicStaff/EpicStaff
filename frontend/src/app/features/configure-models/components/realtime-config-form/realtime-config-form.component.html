@@ -3,6 +3,7 @@
         <h3 class="section-title">MODEL INFORMATION</h3>
         <div>
             <app-custom-input
+                data-test="realtime-config-name-input"
                 formControlName="custom_name"
                 label="Configuration Name"
                 placeholder="Enter a custom name"
@@ -62,6 +63,7 @@
         </div>
         <div>
             <app-custom-input
+                data-test="realtime-config-model-name-input"
                 formControlName="model_name"
                 label="Model Name"
                 [placeholder]="modelPlaceholder()"
@@ -77,6 +79,7 @@
             <section class="section">
                 <h3 class="section-title">API CONFIGURATION</h3>
                 <app-custom-input
+                    data-test="realtime-config-base-url-input"
                     formControlName="base_url"
                     label="Base URL (optional)"
                     placeholder="https://api.openai.com/v1"

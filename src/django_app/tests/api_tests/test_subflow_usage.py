@@ -41,90 +41,35 @@ def _url(graph_id):
 
 
 @pytest.mark.django_db
-class TestSubflowUsage:
-    def test_no_references(self, client_as, admin_acme, acme, target_graph):
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+def test_lists_each_live_parent_flow_once(
+    client_as, admin_acme, acme, target_graph, parent_graph_a, parent_graph_b
+):
+    binned_parent = Graph.objects.create(name="parent-binned-node", org=acme)
+    SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
+    SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
+    SubGraphNode.all_objects.create(graph=parent_graph_b, subgraph=target_graph)
+    SubGraphNode.all_objects.create(
+        graph=binned_parent,
+        subgraph=target_graph,
+        active=False,
+        soft_deleted_at=timezone.now(),
+    )
+    client = client_as(admin_acme)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
-        response = client.get(_url(target_graph.id))
+    response = client.get(_url(target_graph.id))
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"parent_flow_ids": []}
+    assert response.status_code == status.HTTP_200_OK
+    assert sorted(response.data["parent_flow_ids"]) == sorted(
+        [parent_graph_a.id, parent_graph_b.id]
+    )
 
-    def test_single_parent(
-        self, client_as, admin_acme, acme, target_graph, parent_graph_a
-    ):
-        SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
-        response = client.get(_url(target_graph.id))
+@pytest.mark.django_db
+def test_another_orgs_flow_is_404(client_as, admin_beta, beta, target_graph):
+    client = client_as(admin_beta)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["parent_flow_ids"] == [parent_graph_a.id]
+    response = client.get(_url(target_graph.id))
 
-    def test_multiple_parents(
-        self,
-        client_as,
-        admin_acme,
-        acme,
-        target_graph,
-        parent_graph_a,
-        parent_graph_b,
-    ):
-        SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
-        SubGraphNode.all_objects.create(graph=parent_graph_b, subgraph=target_graph)
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.get(_url(target_graph.id))
-
-        assert response.status_code == status.HTTP_200_OK
-        assert set(response.data["parent_flow_ids"]) == {
-            parent_graph_a.id,
-            parent_graph_b.id,
-        }
-
-    def test_deduplicates_same_parent(
-        self, client_as, admin_acme, acme, target_graph, parent_graph_a
-    ):
-        """Two SubGraphNodes in the same parent flow both reference the target.
-        The result should contain only one entry (distinct parent flows)."""
-        SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
-        SubGraphNode.all_objects.create(graph=parent_graph_a, subgraph=target_graph)
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.get(_url(target_graph.id))
-
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["parent_flow_ids"] == [parent_graph_a.id]
-
-    def test_soft_deleted_excluded(
-        self, client_as, admin_acme, acme, target_graph, parent_graph_a
-    ):
-        """A soft-deleted SubGraphNode should not be included."""
-        SubGraphNode.all_objects.create(
-            graph=parent_graph_a,
-            subgraph=target_graph,
-            active=False,
-            soft_deleted_at=timezone.now(),
-        )
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.get(_url(target_graph.id))
-
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"parent_flow_ids": []}
-
-    def test_cross_org_returns_404(
-        self, client_as, admin_beta, beta, target_graph
-    ):
-        """A user in beta org cannot see a graph owned by acme."""
-        client = client_as(admin_beta)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
-
-        response = client.get(_url(target_graph.id))
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.status_code == status.HTTP_404_NOT_FOUND

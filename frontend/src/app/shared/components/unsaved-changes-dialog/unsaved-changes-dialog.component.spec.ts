@@ -22,37 +22,22 @@ function open(data: UnsavedChangesDialogData): { overlay: HTMLElement; results: 
     return { overlay: TestBed.inject(OverlayContainer).getContainerElement(), results };
 }
 
-function buttonLabels(overlay: HTMLElement): string[] {
-    return Array.from(overlay.querySelectorAll('.dialog-actions button')).map(
-        (button) => button.textContent?.trim() ?? ''
-    );
-}
-
 function pressEnter(overlay: HTMLElement): void {
-    const container = overlay.querySelector<HTMLElement>('.dialog-container')!;
+    // The newest dialog, in case a closed one is still detaching.
+    const container = [...overlay.querySelectorAll<HTMLElement>('.dialog-container')].at(-1)!;
     container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     TestBed.tick();
 }
 
-describe('UnsavedChangesDialogComponent Save button', () => {
-    it('shows Save by default, and Enter saves', () => {
-        const { overlay, results } = open(DATA);
+describe('UnsavedChangesDialogComponent Enter key', () => {
+    it('saves on Enter, but leaves the dialog open when there is no Save to take', () => {
+        const withSave = open(DATA);
+        pressEnter(withSave.overlay);
+        expect(withSave.results).toEqual(['save']);
 
-        expect(buttonLabels(overlay)).toContain('Save & Leave');
-
-        pressEnter(overlay);
-
-        expect(results).toEqual(['save']);
-    });
-
-    it('hides Save when asked to, and Enter then leaves the dialog open', () => {
-        const { overlay, results } = open({ ...DATA, showSave: false });
-
-        expect(buttonLabels(overlay)).toEqual(['Discard & Leave', 'Keep Editing']);
-
-        pressEnter(overlay);
-
-        expect(results).toEqual([]);
-        expect(overlay.querySelector('.dialog-container')).not.toBeNull();
+        const withoutSave = open({ ...DATA, showSave: false });
+        pressEnter(withoutSave.overlay);
+        expect(withoutSave.results).toEqual([]);
+        expect(withoutSave.overlay.querySelector('.dialog-container')).not.toBeNull();
     });
 });

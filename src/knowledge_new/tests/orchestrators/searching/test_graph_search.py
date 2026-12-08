@@ -349,6 +349,26 @@ async def test_request_connection_and_settings_reach_both_graphrag_models(
     assert completion_model.call_args["temperature"] == 0.1
 
 
+async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(
+    orchestrator, index_tables, searcher
+):
+    calls = searcher(GraphSearchMethodEnum.BASIC)
+
+    await orchestrator.execute(
+        _request(
+            GraphBasicSearchConfig(),
+            embedding_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
+        )
+    )
+
+    config = calls[0]["config"]
+    embedding_model = config.embedding_models["default_embedding_model"]
+    completion_model = config.completion_models["default_completion_model"]
+    assert (embedding_model.api_key, embedding_model.call_args["oci_key"]) == (None, "sk-emb")
+    assert (completion_model.api_key, completion_model.call_args["oci_key"]) == (None, "sk-llm")
+
+
 async def test_no_extra_headers_leaves_call_args_without_headers(
     orchestrator, index_tables, searcher
 ):

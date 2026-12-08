@@ -26,21 +26,16 @@ describe('AdminUserService.deleteUser', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends a dry run without a body', () => {
+    it('sends a dry run without a body and a real delete with the verification phrase', () => {
         service.deleteUser(42, true).subscribe();
-
-        const request = httpMock.expectOne('/api/admin/users/42/?dry_run=true');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toBeNull();
-        request.flush(REPORT);
-    });
-
-    it('sends the verification phrase in the body of the real delete', () => {
         service.deleteUser(42, false, 'delete-jane@example.com').subscribe();
 
-        const request = httpMock.expectOne('/api/admin/users/42/?dry_run=false');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toEqual({ verification_phrase: 'delete-jane@example.com' });
-        request.flush(REPORT);
+        const dryRun = httpMock.expectOne('/api/admin/users/42/?dry_run=true');
+        const realDelete = httpMock.expectOne('/api/admin/users/42/?dry_run=false');
+        expect([dryRun.request.method, realDelete.request.method]).toEqual(['DELETE', 'DELETE']);
+        expect(dryRun.request.body).toBeNull();
+        expect(realDelete.request.body).toEqual({ verification_phrase: 'delete-jane@example.com' });
+        dryRun.flush(REPORT);
+        realDelete.flush(REPORT);
     });
 });

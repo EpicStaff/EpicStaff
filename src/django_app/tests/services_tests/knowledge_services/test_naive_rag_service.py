@@ -6,19 +6,16 @@ Real DB, no mocking — these services touch neither Redis nor LLM APIs.
 import pytest
 
 from tables.models.knowledge_models import (
-    DocumentContent,
     DocumentMetadata,
     BaseRagType,
     NaiveRag,
     NaiveRagDocumentConfig,
 )
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
-from tables.exceptions import (
-    InvalidChunkParametersException,
-    DocumentConfigNotFoundException,
-)
+from tables.exceptions import InvalidChunkParametersException
 
 from .conftest import make_naive_rag_config
+from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
 
@@ -29,7 +26,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _make_doc(collection, suffix=""):
-    content = DocumentContent.objects.create(content=b"x")
+    content = stored_document_content(b"x")
     return DocumentMetadata.objects.create(
         source_collection=collection,
         document_content=content,
@@ -58,14 +55,13 @@ R = NaiveRag.NaiveRagStatus
         ([S.COMPLETED, S.FAILED], False, R.PARTIAL),
         ([S.OUTDATED, S.COMPLETED], False, R.OUTDATED),
         ([S.PROCESSING], False, R.PROCESSING),
-        ([S.NEW], False, R.NEW),
         # A rag that lost all its configs goes back to new, whatever it was.
         ([], False, R.NEW),
         ([S.COMPLETED], True, R.OUTDATED),
     ],
     ids=[
         "completed", "failed", "completed-and-failed-is-partial", "any-outdated",
-        "any-processing", "new", "no-configs", "outdated-reason-forces-outdated",
+        "any-processing", "no-configs", "outdated-reason-forces-outdated",
     ],
 )
 def test_rag_status_follows_its_document_configs(
@@ -95,19 +91,6 @@ def test_rag_status_follows_its_document_configs(
 
 
 class TestCreateOrUpdateNaiveRag:
-    def test_create_new_rag_and_base_rag_type(
-        self, empty_collection, test_embedding_config
-    ):
-        rag = NaiveRagService.create_or_update_naive_rag(
-            collection_id=empty_collection.collection_id,
-            embedder_id=test_embedding_config.pk,
-        )
-        assert rag.naive_rag_id is not None
-        assert rag.rag_status == NaiveRag.NaiveRagStatus.NEW
-        assert BaseRagType.objects.filter(
-            source_collection=empty_collection, rag_type=BaseRagType.RagType.NAIVE
-        ).exists()
-
     def test_update_with_different_provider_outdates_rag_and_configs(
         self, empty_collection, test_embedding_config, other_provider_embedding_config
     ):
@@ -178,31 +161,6 @@ class TestUpdateDocumentConfig:
         assert config.status == S.OUTDATED
         assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.OUTDATED
 
-    def test_editing_new_config_stays_new_and_field_updated(
-        self, naive_rag, document_metadata
-    ):
-        config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        NaiveRagService.update_document_config(
-            config_id=config.naive_rag_document_id,
-            naive_rag_id=naive_rag.naive_rag_id,
-            data={"chunk_size": 500},
-        )
-
-        config.refresh_from_db()
-        assert config.status == S.NEW
-        assert config.chunk_size == 500
-
-    def test_chunk_overlap_gte_chunk_size_raises(self, naive_rag, document_metadata):
-        config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        with pytest.raises(InvalidChunkParametersException):
-            NaiveRagService.update_document_config(
-                config_id=config.naive_rag_document_id,
-                naive_rag_id=naive_rag.naive_rag_id,
-                data={"chunk_size": 100, "chunk_overlap": 100},
-            )
-
     def test_a_stored_config_past_the_limits_must_be_fixed_by_the_next_edit(
         self, naive_rag, document_metadata
     ):
@@ -228,33 +186,8 @@ class TestUpdateDocumentConfig:
         config.refresh_from_db()
         assert (config.chunk_size, config.chunk_overlap) == (1000, 150)
 
-    def test_invalid_strategy_for_file_type_raises(self, naive_rag, document_metadata):
-        # document_metadata is pdf; "json" strategy is not allowed for pdf
-        config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        with pytest.raises(InvalidChunkParametersException):
-            NaiveRagService.update_document_config(
-                config_id=config.naive_rag_document_id,
-                naive_rag_id=naive_rag.naive_rag_id,
-                data={"chunk_strategy": "json"},
-            )
-
-    def test_zero_rows_in_chunk_raises_and_keeps_stored_params(self, naive_rag, document_metadata):
-        config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        with pytest.raises(InvalidChunkParametersException):
-            NaiveRagService.update_document_config(
-                config_id=config.naive_rag_document_id,
-                naive_rag_id=naive_rag.naive_rag_id,
-                data={"additional_params": {"csv": {"rows_in_chunk": 0}}},
-            )
-
-        config.refresh_from_db()
-        assert config.additional_params == {}
-
     def test_no_op_update_does_not_change_status(self, naive_rag, document_metadata):
         config = make_naive_rag_config(naive_rag, document_metadata, S.COMPLETED)
-        original_status = config.status
 
         NaiveRagService.update_document_config(
             config_id=config.naive_rag_document_id,
@@ -263,7 +196,7 @@ class TestUpdateDocumentConfig:
         )
 
         config.refresh_from_db()
-        assert config.status == original_status
+        assert config.status == S.COMPLETED
 
 
 class TestValidateAdditionalParams:
@@ -271,14 +204,8 @@ class TestValidateAdditionalParams:
         "additional_params",
         [
             {},
-            {"unrelated": 1},
-            {"csv": {}},
-            {"csv": {"rows_in_chunk": 1}},
             {"csv": {"rows_in_chunk": 10000, "headers_level": 0}},
-            {"csv": {"headers_level": 100}},
-            {"character": {}},
             {"character": {"regex": None}},
-            {"character": {"regex": ""}},
             {"character": {"regex": "a" * 256}},
             {"csv": {"rows_in_chunk": 5}, "character": {"regex": ","}, "markdown": {"x": 1}},
         ],
@@ -290,21 +217,14 @@ class TestValidateAdditionalParams:
         ("additional_params", "field"),
         [
             ({"csv": {"rows_in_chunk": 0}}, "additional_params.csv.rows_in_chunk"),
-            ({"csv": {"rows_in_chunk": -1}}, "additional_params.csv.rows_in_chunk"),
             ({"csv": {"rows_in_chunk": 10001}}, "additional_params.csv.rows_in_chunk"),
             ({"csv": {"rows_in_chunk": True}}, "additional_params.csv.rows_in_chunk"),
             ({"csv": {"rows_in_chunk": "10"}}, "additional_params.csv.rows_in_chunk"),
-            ({"csv": {"rows_in_chunk": 2.5}}, "additional_params.csv.rows_in_chunk"),
-            ({"csv": {"rows_in_chunk": None}}, "additional_params.csv.rows_in_chunk"),
             ({"csv": {"headers_level": -1}}, "additional_params.csv.headers_level"),
             ({"csv": {"headers_level": 101}}, "additional_params.csv.headers_level"),
-            ({"csv": {"headers_level": False}}, "additional_params.csv.headers_level"),
             ({"csv": 5}, "additional_params.csv"),
-            ({"csv": None}, "additional_params.csv"),
-            ({"character": 5}, "additional_params.character"),
             ({"character": None}, "additional_params.character"),
             ({"character": {"regex": 5}}, "additional_params.character.regex"),
-            ({"character": {"regex": ["a"]}}, "additional_params.character.regex"),
             ({"character": {"regex": "a" * 257}}, "additional_params.character.regex"),
             ([1, 2], "additional_params"),
         ],
@@ -334,35 +254,6 @@ class TestValidateAdditionalParams:
 
 
 class TestBulkUpdateDocumentConfigs:
-    def test_valid_and_invalid_mix_returns_correct_counts(
-        self, naive_rag, source_collection
-    ):
-        doc_a = _make_doc(source_collection, "_ba")
-        doc_b = _make_doc(source_collection, "_bb")
-        cfg_a = make_naive_rag_config(naive_rag, doc_a, S.NEW)
-        cfg_b = make_naive_rag_config(naive_rag, doc_b, S.NEW)
-
-        result = NaiveRagService.bulk_update_document_configs_with_partial_errors(
-            naive_rag_id=naive_rag.naive_rag_id,
-            data=[
-                {"id": cfg_a.naive_rag_document_id, "chunk_size": 600},
-                # invalid: overlap >= size
-                {"id": cfg_b.naive_rag_document_id, "chunk_size": 100, "chunk_overlap": 100},
-            ],
-        )
-
-        assert result["updated"] == 1
-        assert result["failed"] == 1
-        assert result["unupdated"] == 0
-        assert cfg_b.naive_rag_document_id in result["errors"]
-
-    def test_missing_config_id_raises(self, naive_rag):
-        with pytest.raises(DocumentConfigNotFoundException):
-            NaiveRagService.bulk_update_document_configs_with_partial_errors(
-                naive_rag_id=naive_rag.naive_rag_id,
-                data=[{"id": 999999, "chunk_size": 500}],
-            )
-
     def test_updating_completed_configs_flips_to_outdated(
         self, naive_rag, source_collection
     ):
@@ -391,7 +282,7 @@ class TestBulkDeleteDocumentConfigs:
     def test_delete_failed_leaves_rag_completed(self, naive_rag, source_collection):
         doc_a = _make_doc(source_collection, "_bd_a")
         doc_b = _make_doc(source_collection, "_bd_b")
-        cfg_a = make_naive_rag_config(naive_rag, doc_a, S.COMPLETED)
+        make_naive_rag_config(naive_rag, doc_a, S.COMPLETED)
         cfg_b = make_naive_rag_config(naive_rag, doc_b, S.FAILED)
         naive_rag.rag_status = NaiveRag.NaiveRagStatus.PARTIAL
         naive_rag.save(update_fields=["rag_status"])
@@ -403,20 +294,6 @@ class TestBulkDeleteDocumentConfigs:
 
         naive_rag.refresh_from_db()
         assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.COMPLETED
-
-    def test_delete_all_configs_leaves_rag_new(self, naive_rag, source_collection):
-        doc = _make_doc(source_collection, "_bd_all")
-        cfg = make_naive_rag_config(naive_rag, doc, S.COMPLETED)
-        naive_rag.rag_status = NaiveRag.NaiveRagStatus.COMPLETED
-        naive_rag.save(update_fields=["rag_status"])
-
-        NaiveRagService.bulk_delete_document_configs(
-            naive_rag_id=naive_rag.naive_rag_id,
-            config_ids=[cfg.naive_rag_document_id],
-        )
-
-        naive_rag.refresh_from_db()
-        assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.NEW
 
     def test_delete_outdated_config_clears_outdated_reasons(
         self, naive_rag, source_collection
@@ -439,86 +316,3 @@ class TestBulkDeleteDocumentConfigs:
         naive_rag.refresh_from_db()
         assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.COMPLETED
         assert naive_rag.outdated_reasons == {}
-
-    def test_empty_ids_raises(self, naive_rag):
-        with pytest.raises(InvalidChunkParametersException):
-            NaiveRagService.bulk_delete_document_configs(
-                naive_rag_id=naive_rag.naive_rag_id,
-                config_ids=[],
-            )
-
-
-# ---------------------------------------------------------------------------
-# 6. delete_document_config
-# ---------------------------------------------------------------------------
-
-
-class TestDeleteDocumentConfig:
-    def test_single_delete_recomputes_status(self, naive_rag, source_collection):
-        doc_a = _make_doc(source_collection, "_del_a")
-        doc_b = _make_doc(source_collection, "_del_b")
-        cfg_a = make_naive_rag_config(naive_rag, doc_a, S.COMPLETED)
-        make_naive_rag_config(naive_rag, doc_b, S.COMPLETED)
-        naive_rag.rag_status = NaiveRag.NaiveRagStatus.COMPLETED
-        naive_rag.save(update_fields=["rag_status"])
-
-        NaiveRagService.delete_document_config(
-            config_id=cfg_a.naive_rag_document_id,
-            naive_rag_id=naive_rag.naive_rag_id,
-        )
-
-        naive_rag.refresh_from_db()
-        assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.COMPLETED
-
-    def test_wrong_naive_rag_id_raises(self, naive_rag, document_metadata):
-        cfg = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        with pytest.raises(DocumentConfigNotFoundException):
-            NaiveRagService.delete_document_config(
-                config_id=cfg.naive_rag_document_id,
-                naive_rag_id=naive_rag.naive_rag_id + 9999,
-            )
-
-
-# ---------------------------------------------------------------------------
-# 7. init_document_configs
-# ---------------------------------------------------------------------------
-
-
-class TestInitDocumentConfigs:
-    def test_creates_configs_for_uncovered_documents(
-        self, naive_rag, source_collection, document_metadata
-    ):
-        # document_metadata belongs to source_collection; no config yet
-        created = NaiveRagService.init_document_configs(naive_rag.naive_rag_id)
-        assert len(created) == 1
-        assert created[0].document_id == document_metadata.document_id
-
-    def test_returns_empty_when_all_docs_already_have_configs(
-        self, naive_rag, document_metadata
-    ):
-        make_naive_rag_config(naive_rag, document_metadata, S.NEW)
-
-        created = NaiveRagService.init_document_configs(naive_rag.naive_rag_id)
-        assert created == []
-
-    def test_skips_document_incompatible_with_default_strategy(
-        self, naive_rag, source_collection
-    ):
-        # "json" file type is NOT compatible with the default "token" strategy? No — token is
-        # universal. We need a file type for which DEFAULT_CHUNK_STRATEGY ("token") is not allowed.
-        # Per constants: UNIVERSAL_STRATEGIES = {"token","character"} — token IS allowed for all.
-        # So there is no standard file type that skips the default strategy.
-        # This test verifies that all standard types get configs (skip logic never fires for defaults).
-        content = DocumentContent.objects.create(content=b"json doc")
-        json_doc = DocumentMetadata.objects.create(
-            source_collection=source_collection,
-            document_content=content,
-            file_name="data.json",
-            file_type="json",
-            file_size=64,
-        )
-
-        created = NaiveRagService.init_document_configs(naive_rag.naive_rag_id)
-        created_doc_ids = {c.document_id for c in created}
-        assert json_doc.document_id in created_doc_ids

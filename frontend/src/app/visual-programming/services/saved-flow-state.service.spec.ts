@@ -33,13 +33,7 @@ describe('SavedFlowStateService — unsaved changes', () => {
         flowService.setFlow({ nodes: [node('keep', 11), node('removed', 12)], connections: [] });
     });
 
-    it('is clean right after the flow is saved', () => {
-        savedFlowState.setSavedFlow(flowService.getFlowState());
-
-        expect(savedFlowState.hasUnsavedChanges()).toBe(false);
-    });
-
-    it('is dirty when undo restores a node that a save already deleted, and it keeps its old backend id', () => {
+    it('is dirty when undo restores a node a save already deleted, keeping its backend id, and clean again after redo', () => {
         undoRedo.stateChanged();
         flowService.deleteSelections({ fNodeIds: ['removed'], fConnectionIds: [] });
         savedFlowState.setSavedFlow(flowService.getFlowState());
@@ -49,13 +43,6 @@ describe('SavedFlowStateService — unsaved changes', () => {
 
         expect(savedFlowState.hasUnsavedChanges()).toBe(true);
         expect(flowService.nodes().find((n) => n.id === 'removed')?.backendId).toBe(12);
-    });
-
-    it('is clean again once the restored node is removed again', () => {
-        undoRedo.stateChanged();
-        flowService.deleteSelections({ fNodeIds: ['removed'], fConnectionIds: [] });
-        savedFlowState.setSavedFlow(flowService.getFlowState());
-        undoRedo.onUndo();
 
         undoRedo.onRedo();
 

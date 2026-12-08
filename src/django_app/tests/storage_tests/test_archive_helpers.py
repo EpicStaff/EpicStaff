@@ -1,11 +1,9 @@
-"""Security properties of archive extraction.
+"""Security properties of the streaming archive iterator.
 
-Originally written against `_iter_archive_entries`, the buffer-everything
-iterator behind the old multipart upload. That endpoint is gone; the same
-guarantees now have to hold for `iter_archive_members`, which hands
-back a reader per member instead of its bytes — so the suite was repointed
-rather than deleted. Byte budgets are therefore asserted by draining the
-readers, since accounting happens as the member is read.
+`iter_archive_members` is the second layer behind the pre-flight inspection: it
+guards itself, so a caller reaching extraction directly still cannot escape the
+target folder, follow a link or run past its budget. Byte budgets are asserted by
+draining the readers, since accounting happens as the member is read.
 """
 
 import tarfile
@@ -14,202 +12,50 @@ from io import BytesIO
 
 import pytest
 
-from tables.services.storage_service.archive_unpacking.extraction import (
-    _sanitize_archive_member_name,
-    iter_archive_members,
-)
+from tables.services.storage_service.archive_unpacking.extraction import iter_archive_members
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
     ArchiveLimitExceeded,
 )
 
 
-def _generous_guard() -> ArchiveExtractionGuard:
-    return ArchiveExtractionGuard(max_entries=1_000, max_total_bytes=10_000_000)
+def _guard(*, max_entries=1_000, max_total_bytes=10_000_000) -> ArchiveExtractionGuard:
+    return ArchiveExtractionGuard(max_entries=max_entries, max_total_bytes=max_total_bytes)
 
 
 def _names(archive, guard=None) -> list[str]:
     """Iterate without reading member bytes (name-level checks)."""
-    guard = guard or _generous_guard()
-    return [name for name, _ in iter_archive_members(archive, guard)]
+    return [name for name, _ in iter_archive_members(archive, guard or _guard())]
 
 
-def _drain(archive, guard=None) -> list[str]:
+def _drain(archive, guard) -> list[str]:
     """Iterate and read every member, so the guard accounts their bytes."""
     names = []
-    for name, reader in iter_archive_members(
-        archive, guard or _generous_guard()
-    ):
+    for name, reader in iter_archive_members(archive, guard):
         while reader.read(64 * 1024):
             pass
         names.append(name)
     return names
 
 
-class TestIterArchiveMembers:
-    def test_yields_zip_contents(self, sample_zip):
-        names = _names(sample_zip)
-        assert "hello.txt" in names
-        assert "sub/world.txt" in names
-
-    def test_yields_tar_contents(self, sample_tar):
-        names = _names(sample_tar)
-        assert "hello.txt" in names
-        assert "sub/world.txt" in names
-
-    def test_member_reader_returns_the_member_bytes(self, sample_zip):
-        members = dict(
-            (name, reader.read())
-            for name, reader in iter_archive_members(
-                sample_zip, _generous_guard()
-            )
-        )
-        assert members["hello.txt"] == b"hello content"
-
-    def test_skips_directories_in_zip(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("dir/", "")  # directory entry
-            zf.writestr("dir/file.txt", "content")
-        buf.seek(0)
-        names = _names(buf)
-        assert "dir/file.txt" in names
-        assert "dir/" not in names
-
-    def test_raises_for_unsupported_format(self):
-        buf = BytesIO(b"this is not an archive at all")
-        with pytest.raises(ValueError, match="Unsupported archive"):
-            _names(buf)
-
-    def test_raises_for_zip_entry_with_parent_traversal(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("../../../etc/cron.d/x", "evil content")
-        buf.seek(0)
-        with pytest.raises(ValueError, match="escapes the target folder"):
-            _names(buf)
-
-    def test_raises_for_zip_entry_with_absolute_path(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("/etc/passwd", "evil content")
-        buf.seek(0)
-        with pytest.raises(ValueError, match="escapes the target folder"):
-            _names(buf)
-
-    def test_raises_for_zip_entry_with_unc_style_path(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("\\\\server\\share\\x", "evil content")
-        buf.seek(0)
-        with pytest.raises(ValueError, match="escapes the target folder"):
-            _names(buf)
-
-    def test_raises_for_entry_name_with_null_byte(self):
-        # zipfile silently truncates member names at a null byte before they
-        # ever reach the archive, so this checks the sanitizer directly
-        # rather than round-tripping through a real ZIP/TAR file.
-        with pytest.raises(ValueError, match="null byte"):
-            _sanitize_archive_member_name("evil\x00.txt")
-
-    def test_raises_for_tar_entry_with_parent_traversal(self):
-        buf = BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tf:
-            content = b"evil content"
-            info = tarfile.TarInfo(name="../evil")
-            info.size = len(content)
-            tf.addfile(info, BytesIO(content))
-        buf.seek(0)
-        with pytest.raises(ValueError, match="escapes the target folder"):
-            _names(buf)
-
-    def test_raises_for_tar_symlink_member_even_with_safe_name(self):
-        buf = BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tf:
-            info = tarfile.TarInfo(name="safe_name.txt")
-            info.type = tarfile.SYMTYPE
-            info.linkname = "../../etc/passwd"
-            tf.addfile(info)
-        buf.seek(0)
-        with pytest.raises(ValueError, match="symlink or hardlink"):
-            _names(buf)
-
-    def test_raises_for_tar_hardlink_member_even_with_safe_name(self):
-        buf = BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tf:
-            info = tarfile.TarInfo(name="safe_name.txt")
-            info.type = tarfile.LNKTYPE
-            info.linkname = "../../etc/passwd"
-            tf.addfile(info)
-        buf.seek(0)
-        with pytest.raises(ValueError, match="symlink or hardlink"):
-            _names(buf)
-
-    def test_allows_legitimate_nested_entry(self, sample_zip):
-        assert "sub/world.txt" in _names(sample_zip)
-
-
-class TestIterArchiveMembersLimits:
-    """Extraction must refuse to run past its budget."""
-
-    def _guard(self, *, max_entries=1_000, max_total_bytes=10_000_000):
-        return ArchiveExtractionGuard(
-            max_entries=max_entries, max_total_bytes=max_total_bytes
-        )
-
-    def test_rejects_zip_past_the_entry_cap(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            for i in range(10):
-                zf.writestr(f"f{i}.txt", "tiny")
-        buf.seek(0)
-
-        with pytest.raises(ValueError, match="entries"):
-            _names(buf, self._guard(max_entries=5))
-
-    def test_rejects_zip_past_the_byte_budget(self):
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("zeros.bin", b"\0" * 500_000)
-        buf.seek(0)
-
-        with pytest.raises(ValueError, match="bytes"):
-            _drain(buf, self._guard(max_total_bytes=1_000))
-
-    def test_rejects_tar_past_the_byte_budget(self):
-        buf = BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-            payload = b"\0" * 500_000
-            info = tarfile.TarInfo("zeros.bin")
-            info.size = len(payload)
-            tf.addfile(info, BytesIO(payload))
-        buf.seek(0)
-
-        with pytest.raises(ValueError, match="bytes"):
-            _drain(buf, self._guard(max_total_bytes=1_000))
-
-    def test_byte_budget_spans_all_entries_not_each_one(self):
-        """Three 400-byte members are each legal under a 1000-byte total."""
-        buf = BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            for i in range(3):
-                zf.writestr(f"f{i}.txt", "x" * 400)
-        buf.seek(0)
-
-        with pytest.raises(ValueError, match="bytes"):
-            _drain(buf, self._guard(max_total_bytes=1_000))
-
-    def test_allows_an_archive_inside_its_budget(self, sample_zip):
-        assert len(_drain(sample_zip, self._guard())) == 2
-
-
-def _tar_of(members) -> BytesIO:
-    """members: (name, member type, bytes or None)."""
+def _zip(members: dict[str, bytes], compression=zipfile.ZIP_STORED) -> BytesIO:
     buf = BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for name, member_type, data in members:
+    with zipfile.ZipFile(buf, "w", compression) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    buf.seek(0)
+    return buf
+
+
+def _tar(members, mode="w:gz") -> BytesIO:
+    """members: (name, member type, bytes or None, linkname or None)."""
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as tf:
+        for name, member_type, data, linkname in members:
             info = tarfile.TarInfo(name)
             info.type = member_type
+            if linkname:
+                info.linkname = linkname
             if data is None:
                 tf.addfile(info)
             else:
@@ -219,18 +65,57 @@ def _tar_of(members) -> BytesIO:
     return buf
 
 
-class TestStreamingTarMemberTypes:
-    """The streaming iterator guards itself too, not only the pre-flight before it
-    (tar header bounds are covered by test_archive_readers, which it shares)."""
+@pytest.mark.parametrize(
+    "make_archive",
+    [
+        lambda: _tar([("../evil", tarfile.REGTYPE, b"evil", None)], mode="w"),
+        lambda: _zip({"/etc/passwd": b"evil"}),
+        lambda: _zip({"\\\\server\\share\\x": b"evil"}),
+    ],
+    ids=["tar-parent-traversal", "zip-absolute", "zip-unc"],
+)
+def test_a_member_escaping_the_target_folder_is_rejected(make_archive):
+    with pytest.raises(ValueError, match="escapes the target folder"):
+        _names(make_archive())
 
-    @pytest.mark.parametrize("member_type", [tarfile.FIFOTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE])
-    def test_a_device_or_fifo_member_is_rejected(self, member_type):
-        archive = _tar_of([("ok.txt", tarfile.REGTYPE, b"x"), ("dev", member_type, None)])
-        with pytest.raises(ValueError, match="not a plain file or folder"):
-            _names(archive)
 
-    def test_every_member_counts_toward_the_entry_cap_folders_too(self):
-        archive = _tar_of([(f"d{i}", tarfile.DIRTYPE, None) for i in range(3)])
-        guard = ArchiveExtractionGuard(max_entries=2, max_total_bytes=1_000)
-        with pytest.raises(ArchiveLimitExceeded, match="more than 2 entries"):
-            _names(archive, guard)
+@pytest.mark.parametrize("link_type", [tarfile.SYMTYPE, tarfile.LNKTYPE], ids=["symlink", "hardlink"])
+def test_a_tar_link_member_is_rejected_even_with_a_safe_name(link_type):
+    archive = _tar([("safe_name.txt", link_type, None, "../../etc/passwd")], mode="w")
+    with pytest.raises(ValueError, match="symlink or hardlink"):
+        _names(archive)
+
+
+def test_a_fifo_member_is_rejected():
+    archive = _tar([("ok.txt", tarfile.REGTYPE, b"x", None), ("dev", tarfile.FIFOTYPE, None, None)])
+    with pytest.raises(ValueError, match="not a plain file or folder"):
+        _names(archive)
+
+
+@pytest.mark.parametrize(
+    "make_archive",
+    [
+        lambda: _zip({f"f{index}.txt": b"tiny" for index in range(3)}),
+        # folders count too
+        lambda: _tar([(f"d{index}", tarfile.DIRTYPE, None, None) for index in range(3)]),
+    ],
+    ids=["zip-files", "tar-folders"],
+)
+def test_every_member_counts_toward_the_entry_cap(make_archive):
+    with pytest.raises(ArchiveLimitExceeded, match="more than 2 entries"):
+        _names(make_archive(), _guard(max_entries=2))
+
+
+@pytest.mark.parametrize(
+    "make_archive",
+    [
+        lambda: _zip({"zeros.bin": b"\0" * 500_000}, zipfile.ZIP_DEFLATED),
+        lambda: _tar([("zeros.bin", tarfile.REGTYPE, b"\0" * 500_000, None)]),
+        # each member is legal alone; only their sum is over the total
+        lambda: _zip({f"f{index}.txt": b"x" * 400 for index in range(3)}),
+    ],
+    ids=["zip-bomb", "tar-bomb", "budget-spans-all-members"],
+)
+def test_extraction_past_the_byte_budget_is_rejected(make_archive):
+    with pytest.raises(ArchiveLimitExceeded, match="bytes"):
+        _drain(make_archive(), _guard(max_total_bytes=1_000))

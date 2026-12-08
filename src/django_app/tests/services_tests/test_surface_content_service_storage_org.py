@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from agents.exceptions import SurfaceValidationError
-from agents.models.agent_models import AgentDefinition
 from agents.models.surface_models import (
     AgentInlineSurfaceStorageItem,
     InlineSurface,

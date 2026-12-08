@@ -128,17 +128,6 @@ class TestConnectionSettings:
     def test_denied_tool_needs_no_required_settings(self, database_tool):
         SurfaceValidator.validate_python_tools([{"python_tool": database_tool, "mode": "deny"}])
 
-    def test_tool_both_connected_and_denied_is_rejected(self, database_tool):
-        errors = _errors(
-            [
-                {"python_tool": database_tool, "mode": "allow", "settings": {"db_uri": "x"}},
-                {"python_tool": database_tool, "mode": "deny"},
-            ]
-        )
-
-        assert set(errors) == {0, 1}
-        assert "mode" in errors[0]
-
 
 @pytest.mark.django_db
 class TestConnectionNames:

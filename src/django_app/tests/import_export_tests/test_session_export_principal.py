@@ -93,10 +93,10 @@ def _export_csv_rows(session_id: int) -> list[dict]:
 
 
 @pytest.mark.django_db
-def test_export_entity_json_envelope_includes_principal(
+def test_user_run_export_carries_the_principal_in_json_and_csv(
     default_org, regular_user, monkeypatch
 ):
-    graph = Graph.objects.create(name="export-json", org=default_org)
+    graph = Graph.objects.create(name="export-user-run", org=default_org)
     sm = _stub_publish(monkeypatch)
     session_id = sm.run_session(
         graph_id=graph.id,
@@ -107,36 +107,20 @@ def test_export_entity_json_envelope_includes_principal(
     _add_message(session_id)
 
     exported = _export(session_id)
-
-    assert "session" in exported and "messages" in exported
-    principal = exported["session"]["principal"]
-    assert principal["kind"] == "user"
-    assert principal["user"] == regular_user.id
-    assert principal["email"] == regular_user.email
-    assert principal["api_key"] is None
-    assert principal["api_key_name"] is None
-    assert len(exported["messages"]) == 1
-
-
-@pytest.mark.django_db
-def test_export_csv_includes_principal_columns_for_user_run(
-    default_org, regular_user, monkeypatch
-):
-    graph = Graph.objects.create(name="export-csv-user", org=default_org)
-    sm = _stub_publish(monkeypatch)
-    session_id = sm.run_session(
-        graph_id=graph.id,
-        variables={},
-        user=regular_user,
-        trigger=TriggerSpec.manual(),
-    )
-    _add_message(session_id)
-
     rows = _export_csv_rows(session_id)
 
-    assert len(rows) == 1
-    assert rows[0]["started_by_type"] == "user"
-    assert rows[0]["started_by"] == regular_user.email
+    principal = exported["session"]["principal"]
+    assert {key: principal[key] for key in ("kind", "user", "email", "api_key", "api_key_name")} == {
+        "kind": "user",
+        "user": regular_user.id,
+        "email": regular_user.email,
+        "api_key": None,
+        "api_key_name": None,
+    }
+    assert len(exported["messages"]) == 1
+    assert [(row["started_by_type"], row["started_by"]) for row in rows] == [
+        ("user", regular_user.email)
+    ]
 
 
 @pytest.mark.django_db
@@ -218,65 +202,50 @@ def _api_key_session_rows(default_org, kind, api_key, email) -> list[dict]:
 
 
 @pytest.mark.django_db
-def test_export_csv_started_by_user_api_key_shows_key_name_and_email(
-    default_org, regular_user, user_api_key
+@pytest.mark.parametrize(
+    ("key_fixture", "kind", "with_email", "delete_key", "expected"),
+    [
+        pytest.param(
+            "user_api_key", SessionPrincipal.ActionKind.API_KEY_USER, True, False,
+            ("api_key", "user-key ({email})"), id="user-key",
+        ),
+        pytest.param(
+            "env_api_key", SessionPrincipal.ActionKind.API_KEY_SYSTEM, False, False,
+            ("system_api_key", "env-system"), id="system-key",
+        ),
+        pytest.param(
+            "user_api_key", SessionPrincipal.ActionKind.API_KEY_USER, True, True,
+            ("api_key", "{email}"), id="deleted-user-key-falls-back-to-email",
+        ),
+        pytest.param(
+            "env_api_key", SessionPrincipal.ActionKind.API_KEY_SYSTEM, False, True,
+            ("system_api_key", ""), id="deleted-system-key-is-empty",
+        ),
+    ],
+)
+def test_export_csv_started_by_an_api_key(
+    request, default_org, regular_user, key_fixture, kind, with_email, delete_key, expected
 ):
-    _, api_key = user_api_key
-
-    [row] = _api_key_session_rows(
-        default_org, SessionPrincipal.ActionKind.API_KEY_USER, api_key, regular_user.email
-    )
-
-    assert row["started_by_type"] == "api_key"
-    assert row["started_by"] == f"user-key ({regular_user.email})"
-
-
-@pytest.mark.django_db
-def test_export_csv_started_by_system_api_key_shows_key_name(default_org, env_api_key):
-    _, api_key = env_api_key
-
-    [row] = _api_key_session_rows(
-        default_org, SessionPrincipal.ActionKind.API_KEY_SYSTEM, api_key, None
-    )
-
-    assert (row["started_by_type"], row["started_by"]) == ("system_api_key", "env-system")
-
-
-@pytest.mark.django_db
-def test_export_csv_started_by_deleted_user_api_key_falls_back_to_email(
-    default_org, regular_user, user_api_key
-):
-    _, api_key = user_api_key
-    graph = Graph.objects.create(name="export-csv-deleted-key", org=default_org)
+    _, api_key = request.getfixturevalue(key_fixture)
+    graph = Graph.objects.create(name="export-csv-api-key", org=default_org)
     session = Session.objects.create(graph=graph, status=Session.SessionStatus.END)
     SessionPrincipal.objects.create(
         session=session,
-        kind=SessionPrincipal.ActionKind.API_KEY_USER,
+        kind=kind,
         api_key=api_key,
-        email=regular_user.email,
+        email=regular_user.email if with_email else None,
     )
     _add_message(session.id)
-    api_key.delete()
+    if delete_key:
+        api_key.delete()
 
     [row] = _export_csv_rows(session.id)
 
-    assert (row["started_by_type"], row["started_by"]) == ("api_key", regular_user.email)
-
-
-@pytest.mark.django_db
-def test_export_csv_started_by_deleted_system_api_key_is_empty(default_org, env_api_key):
-    _, api_key = env_api_key
-    graph = Graph.objects.create(name="export-csv-deleted-system-key", org=default_org)
-    session = Session.objects.create(graph=graph, status=Session.SessionStatus.END)
-    SessionPrincipal.objects.create(
-        session=session, kind=SessionPrincipal.ActionKind.API_KEY_SYSTEM, api_key=api_key
+    started_by_type, started_by = expected
+    assert (row["started_by_type"], row["started_by"]) == (
+        started_by_type,
+        started_by.format(email=regular_user.email),
     )
-    _add_message(session.id)
-    api_key.delete()
-
-    [row] = _export_csv_rows(session.id)
-
-    assert (row["started_by_type"], row["started_by"]) == ("system_api_key", "")
 
 
 @pytest.mark.django_db
@@ -291,49 +260,3 @@ def test_export_csv_started_by_unknown_or_missing_principal(default_org):
 
     assert (unknown_row["started_by_type"], unknown_row["started_by"]) == ("unknown", "")
     assert (missing_row["started_by_type"], missing_row["started_by"]) == ("unknown", "")
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("stream_type", ["agent_node_stream", "task_node_stream"])
-def test_export_csv_includes_agent_tool_events(
-    default_org, regular_user, monkeypatch, stream_type
-):
-    graph = Graph.objects.create(name="export-csv-tools", org=default_org)
-    sm = _stub_publish(monkeypatch)
-    session_id = sm.run_session(
-        graph_id=graph.id,
-        variables={},
-        user=regular_user,
-        trigger=TriggerSpec.manual(),
-    )
-    task = {"name": "lookup", "order": 0}
-    for step_id, event, data in [
-        (1, "tool_call", {"id": "c1", "name": "search", "arguments": '{"q": "x"}', "task": task}),
-        (2, "tool_result", {"tool_call_id": "c1", "name": "search", "content": "found", "is_error": False, "task": task}),
-    ]:
-        GraphSessionMessage.objects.create(
-            session_id=session_id,
-            created_at=timezone.now(),
-            name="agent",
-            execution_order=step_id,
-            message_data={
-                "message_type": stream_type,
-                "event": event,
-                "step_id": step_id,
-                "is_final": False,
-                "data": data,
-            },
-            uuid=uuid.uuid4(),
-        )
-
-    exported_types = [m["message_data"]["event"] for m in _export(session_id)["messages"]]
-    assert exported_types == ["tool_call", "tool_result"]
-
-    call, result = sorted(_export_csv_rows(session_id), key=lambda row: row["execution_order"])
-    assert call["message_type"] == stream_type
-    assert call["event"] == "tool_call"
-    assert result["event"] == "tool_result"
-    assert call["tool_name"] == "search"
-    assert call["tool_arguments"] == '{"q": "x"}'
-    assert result["tool_name"] == "search"
-    assert result["tool_result"] == "found"

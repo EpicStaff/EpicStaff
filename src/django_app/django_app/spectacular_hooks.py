@@ -39,6 +39,8 @@ TAG_MAP = [
     ("api/graph-session-messages", "Sessions"),
     ("api/sessions", "Sessions"),
     ("api/run-session", "Sessions"),
+    # Internal session endpoint, whose key is `sessions`
+    ("/subflow-dispatch/", "Sessions"),
     ("api/providers", "Models & Configs"),
     ("api/ai-models", "Models & Configs"),
     ("api/llm-models", "Models & Configs"),
@@ -92,6 +94,8 @@ TAG_MAP = [
     ("api/storage", "Storage"),
     ("api/recycle-bin", "Recycle Bin"),
     ("api/audit", "Audit"),
+    # Internal endpoint the chat service writes user actions to
+    ("api/internal/user-actions", "Audit"),
     ("api/quickstart", "Quickstart"),
     ("api/key-value-tables", "Key Value Tables"),
     ("api/key-value-table-entries", "Key Value Tables"),

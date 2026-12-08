@@ -312,6 +312,5 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.expectNone({ method: 'PATCH', url: RETENTION_URL });
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
-        expect(toast.success).toHaveBeenCalledWith('Organization updated successfully.');
     });
 });

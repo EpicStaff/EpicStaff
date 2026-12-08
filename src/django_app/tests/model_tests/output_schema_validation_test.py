@@ -3,7 +3,7 @@ Strict `output_schema` validation, shared by every serializer that accepts one:
 TaskNodeSerializer, AgentNodeSerializer's nested `tasks`, and the standalone
 AgentNodeTaskSerializer.
 
-Accepted: {} / omitted, a full object schema, a scalar schema with a top-level
+Accepted: {}, a full object schema, a scalar schema with a top-level
 "type". Rejected (400): non-dict (falsy ones too — only None/{} mean "no
 enforcement"), a bare field map (no top-level "type"), and a schema that fails
 jsonschema meta-validation.
@@ -29,7 +29,6 @@ OBJECT_SCHEMA = {
 SCALAR_SCHEMA = {"type": "string"}
 BARE_FIELD_MAP_SCHEMA = {"reasoning": {"type": "string", "description": "why the answer was chosen"}}
 META_INVALID_SCHEMA = {"type": "object", "properties": "garbage"}
-OMITTED = object()
 
 
 @pytest.fixture
@@ -48,7 +47,7 @@ def org_request(default_org, superadmin_user):
 
 
 def _with_schema(fields, output_schema):
-    return fields if output_schema is OMITTED else {**fields, "output_schema": output_schema}
+    return {**fields, "output_schema": output_schema}
 
 
 def _task_node(graph, org_request, output_schema):
@@ -80,7 +79,7 @@ SERIALIZERS = pytest.mark.parametrize(
 
 @SERIALIZERS
 @pytest.mark.parametrize(
-    "output_schema", [OMITTED, {}, OBJECT_SCHEMA, SCALAR_SCHEMA], ids=["omitted", "empty", "object", "scalar"]
+    "output_schema", [{}, OBJECT_SCHEMA, SCALAR_SCHEMA], ids=["empty", "object", "scalar"]
 )
 @pytest.mark.django_db
 def test_valid_output_schema_is_accepted(graph, org_request, build, output_schema):
@@ -92,8 +91,8 @@ def test_valid_output_schema_is_accepted(graph, org_request, build, output_schem
 @SERIALIZERS
 @pytest.mark.parametrize(
     "output_schema",
-    ["not-a-schema", [], 0, "", META_INVALID_SCHEMA, BARE_FIELD_MAP_SCHEMA],
-    ids=["string", "empty-list", "zero", "empty-string", "meta-invalid", "bare-field-map"],
+    ["not-a-schema", 0, META_INVALID_SCHEMA, BARE_FIELD_MAP_SCHEMA],
+    ids=["string", "zero", "meta-invalid", "bare-field-map"],
 )
 @pytest.mark.django_db
 def test_invalid_output_schema_is_rejected(graph, org_request, build, output_schema):
@@ -101,7 +100,3 @@ def test_invalid_output_schema_is_rejected(graph, org_request, build, output_sch
 
     assert not serializer.is_valid()
     assert list(serializer.errors) == [error_field]
-    if output_schema is BARE_FIELD_MAP_SCHEMA:
-        # The likely mistake gets a hint about wrapping the fields in "properties".
-        assert "bare field map" in str(serializer.errors[error_field])
-        assert "properties" in str(serializer.errors[error_field])

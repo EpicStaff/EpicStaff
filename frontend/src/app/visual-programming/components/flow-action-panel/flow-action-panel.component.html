@@ -5,6 +5,7 @@
             <button
                 type="button"
                 class="action-button"
+                [attr.data-test]="'flow-editor-' + action.action + '-button'"
                 [attr.aria-label]="action.tooltip"
                 [matTooltip]="action.tooltip"
                 matTooltipPosition="right"

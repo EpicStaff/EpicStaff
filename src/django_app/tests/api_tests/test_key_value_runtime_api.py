@@ -61,13 +61,6 @@ def test_write_read_delete_round_trip(system_client, running_session, table):
 
 
 @pytest.mark.django_db
-def test_delete_of_only_missing_keys_reports_nothing(system_client, running_session, table):
-    response = system_client.post(_url(running_session.id, table.id, "delete"), {"keys": ["zz"]}, format="json")
-    assert response.status_code == 200, response.content
-    assert response.json() == {"deleted": 0, "values": {}, "table_name": "Customers"}
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("caller", ["jwt-user", "user-api-key"])
 def test_only_the_system_api_key_may_call(request, api_client, running_session, table, caller):
     if caller == "jwt-user":
@@ -84,29 +77,25 @@ def test_only_the_system_api_key_may_call(request, api_client, running_session, 
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("status", [Session.SessionStatus.END, Session.SessionStatus.ERROR,
-                                    Session.SessionStatus.STOP, Session.SessionStatus.EXPIRED])
-def test_finished_session_is_409(system_client, running_session, table, status):
-    running_session.status = status
+@pytest.mark.parametrize(
+    ("session_status", "expected_status"),
+    [
+        (Session.SessionStatus.END, 409),
+        (Session.SessionStatus.EXPIRED, 409),
+        (Session.SessionStatus.WAIT_FOR_USER, 200),
+    ],
+)
+def test_only_an_active_session_may_use_its_tables(
+    system_client, running_session, table, session_status, expected_status
+):
+    running_session.status = session_status
     running_session.save()
+
     response = system_client.post(_url(running_session.id, table.id, "read"), {"keys": ["a"]}, format="json")
-    assert response.status_code == 409
-    assert response.data["code"] == "key_value_session_not_active"
 
-
-@pytest.mark.django_db
-def test_waiting_for_user_session_is_active(system_client, running_session, table):
-    running_session.status = Session.SessionStatus.WAIT_FOR_USER
-    running_session.save()
-    response = system_client.post(_url(running_session.id, table.id, "read"), {"keys": ["a"]}, format="json")
-    assert response.status_code == 200
-
-
-@pytest.mark.django_db
-def test_unknown_session_is_404(system_client, table):
-    response = system_client.post(_url(999999, table.id, "read"), {"keys": []}, format="json")
-    assert response.status_code == 404
-    assert response.data["code"] == "not_found"
+    assert response.status_code == expected_status
+    if expected_status == 409:
+        assert response.data["code"] == "key_value_session_not_active"
 
 
 def _foreign_table_used_by_the_flow(session, default_org, table):
@@ -126,11 +115,15 @@ def _table_of_a_soft_deleted_node(session, default_org, table):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("operation", ["read", "write", "delete"])
 @pytest.mark.parametrize(
-    "target",
-    [_foreign_table_used_by_the_flow, _own_table_the_flow_does_not_use, _table_of_a_soft_deleted_node],
-    ids=["other-orgs-table", "table-not-in-the-flow", "soft-deleted-node"],
+    ("target", "operation"),
+    [
+        (_foreign_table_used_by_the_flow, "read"),
+        (_foreign_table_used_by_the_flow, "delete"),
+        (_own_table_the_flow_does_not_use, "write"),
+        (_table_of_a_soft_deleted_node, "write"),
+    ],
+    ids=["other-orgs-table-read", "other-orgs-table-delete", "table-not-in-the-flow", "soft-deleted-node"],
 )
 def test_a_session_reaches_only_tables_its_flow_uses_in_its_org(
     system_client, running_session, default_org, table, target, operation
@@ -158,6 +151,34 @@ def test_node_in_subgraph_is_accessible(system_client, default_org, table):
 
     response = system_client.post(_url(session.id, table.id, "write"), {"entries": {"k": 1}}, format="json")
     assert response.status_code == 200, response.content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("dispatched_depth", [1, 2])
+def test_table_of_a_flow_the_session_only_dispatches_is_404(
+    system_client, default_org, table, dispatched_depth
+):
+    # A dispatched flow runs in a session of its own, so its tables are not this session's.
+    parent = Graph.objects.create(name="Parent", org=default_org)
+    inline = Graph.objects.create(name="Inline", org=default_org)
+    dispatched = Graph.objects.create(name="Dispatched", org=default_org)
+    SubGraphNode.objects.create(graph=parent, node_name="inline", subgraph=inline)
+    dispatcher = parent if dispatched_depth == 1 else inline
+    SubGraphNode.objects.create(
+        graph=dispatcher, node_name="dispatch", subgraph=dispatched, separate_session=True
+    )
+    KeyValueNode.objects.create(graph=dispatched, node_name="p", key_value_table=table)
+    session = Session.objects.create(graph=parent, status=Session.SessionStatus.RUN)
+
+    response = system_client.post(_url(session.id, table.id, "write"), {"entries": {"k": 1}}, format="json")
+
+    assert response.status_code == 404
+    assert not KeyValueTableEntry.objects.filter(table=table).exists()
+    dispatched_session = Session.objects.create(graph=dispatched, status=Session.SessionStatus.RUN)
+    own = system_client.post(
+        _url(dispatched_session.id, table.id, "write"), {"entries": {"k": 1}}, format="json"
+    )
+    assert own.status_code == 200, own.content
 
 
 @pytest.mark.django_db

@@ -1,5 +1,6 @@
 <div
     class="dialog-container"
+    data-test="save-version-dialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="form.invalid"
 >
@@ -28,6 +29,7 @@
                 <input
                     type="text"
                     id="versionName"
+                    data-test="save-version-name-input"
                     cdkFocusInitial
                     formControlName="name"
                     class="form-control"
@@ -67,6 +69,7 @@
         >
         <app-button
             type="primary"
+            data-test="save-version-create-button"
             [disabled]="form.invalid"
             (click)="onSubmit()"
             >Create</app-button

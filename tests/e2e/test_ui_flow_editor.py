@@ -14,19 +14,18 @@ role suffix. Connections need real pointer moves (the library tracks mousedown/m
 import uuid
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Page, expect
 
 from helpers.api import ApiClient
 from helpers.bootstrap import unique_suffix
 from helpers.flows import CreatedFlow, create_flow
 from helpers.polling import poll
+from helpers.ui import center, drag_connection, input_port, output_port
 
 pytestmark = pytest.mark.ui
 
 SAVE_TIMEOUT_SECONDS = 30
 NODE_SPACING = 900
-# Pointer moves between press and release: the canvas needs intermediate moves to see a drag.
-DRAG_STEPS = 15
 # Below the two nodes: empty canvas, away from where the new connections will run.
 ADD_NODE_OFFSET_Y = 250
 
@@ -52,29 +51,6 @@ def unconnected_start_end_payload(graph_id: int, save_version: int) -> dict:
         ],
         "edge_list": [],
     }
-
-
-def output_port(page: Page, role: str) -> Locator:
-    return page.locator(f'[data-f-output-id$="_{role}"]')
-
-
-def input_port(page: Page, role: str) -> Locator:
-    return page.locator(f'[data-f-input-id$="_{role}"]')
-
-
-def center(locator: Locator) -> tuple[float, float]:
-    box = locator.bounding_box()
-    assert box is not None, f"{locator} has no box on screen"
-    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-
-
-def drag_connection(page: Page, source: Locator, target: Locator) -> None:
-    source_x, source_y = center(source)
-    target_x, target_y = center(target)
-    page.mouse.move(source_x, source_y)
-    page.mouse.down()
-    page.mouse.move(target_x, target_y, steps=DRAG_STEPS)
-    page.mouse.up()
 
 
 def stored_edges(client: ApiClient, flow: CreatedFlow) -> tuple[set[tuple[int, int]], dict]:

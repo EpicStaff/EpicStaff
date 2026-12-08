@@ -10,6 +10,7 @@
         <app-table-column-picker [table]="table" />
         <app-button
             #mainAction
+            data-test="users-create-button"
             *appHasPermissionInAnyOrg="[ResourceCode.Memberships, ActionCode.Create]"
             type="primary"
             leftIcon="plus"
@@ -159,6 +160,7 @@
         >
             @if (!isEditHidden(row)) {
                 <app-edit-button
+                    data-test="users-edit-button"
                     tooltip="Edit user"
                     (triggered)="onEditUser(row)"
                 />
@@ -186,6 +188,7 @@
             }
             @if (showHardDelete(row)) {
                 <app-delete-button
+                    data-test="users-hard-delete-button"
                     tooltip="Delete account permanently"
                     (triggered)="onHardDeleteUser(row)"
                 />

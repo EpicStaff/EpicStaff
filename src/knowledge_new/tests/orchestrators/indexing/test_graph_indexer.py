@@ -1,6 +1,9 @@
 import asyncio
+import hashlib
 import types
+from datetime import UTC, datetime
 from typing import Literal
+from uuid import uuid4
 
 import pandas
 import pytest
@@ -9,16 +12,22 @@ from application.orchestrators.indexing.strategies import graph_indexer
 from application.orchestrators.indexing.strategies.graph_indexer import GraphIndexOrchestrator
 from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
 from domain.errors import (
+    ContentStorageUnavailableError,
+    DocumentContentMissingError,
     DocumentNotFoundError,
     GraphRagConfigNotFoundError,
     InvalidChunkingConfigError,
     RagNotFoundError,
     SecretDecryptError,
 )
-from domain.models import EmbeddingConfig, GraphPricingConfig, Rag
+from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, Rag
 from domain.usage import IndexingRunUsage
-from graphrag_input import TextDocument
+from tests.fakes.document_content_reader import FakeDocumentContentReader
 from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
+
+# Files of the documents `_text_document` builds, under keys unique to each call.
+_STORED_FILES: dict[str, bytes] = {}
+CONTENT_READER = FakeDocumentContentReader(_STORED_FILES)
 
 
 def _result(workflow: str, error: BaseException | None = None) -> types.SimpleNamespace:
@@ -61,14 +70,18 @@ def _completed_rag(rag_id: int = 1) -> Rag:
     return Rag(id=rag_id, status=IndexStatusEnum.COMPLETED, indexing_document_ids=set())
 
 
-def _text_document(doc_id: int, *, status: str = "new", text: str = "hello world") -> TextDocument:
-    """Construct a real TextDocument as the repository does, with a controllable status field."""
-    return TextDocument(
-        id=str(doc_id),
-        text=text,
-        title=f"doc_{doc_id}.txt",
-        creation_date="2024-01-01T00:00:00",
-        raw_data={"status": status},
+def _text_document(doc_id: int, *, status: str = "new", text: str = "hello world") -> GraphDocument:
+    """A text file of the RAG, stored for the content reader, with a controllable status."""
+    content_key = f"documents/test/{uuid4().hex}"
+    _STORED_FILES[content_key] = text.encode()
+    return GraphDocument(
+        id=doc_id,
+        name=f"doc_{doc_id}.txt",
+        extension=".txt",
+        content_key=content_key,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        created_at=datetime(2024, 1, 1, tzinfo=UTC),
+        status=status,
     )
 
 
@@ -99,7 +112,7 @@ class FakeGraphRagRepo:
         *,
         rag: Rag | None,
         config: object | None,
-        documents: list[TextDocument],
+        documents: list[GraphDocument],
         has_indexed_db: bool = False,
         other_document_statuses: dict[int, str] | None = None,
         get_rag_raises: BaseException | None = None,
@@ -118,11 +131,15 @@ class FakeGraphRagRepo:
         self.rag_status_log: list[IndexStatusEnum] = []
         self.rag_slot_log: list[SlotEnum | None] = []
         self.status_updates: list[tuple[frozenset[int], str]] = []
+        self.indexed_content_hashes: dict[int, str | None] = {}
         self.build_index_call_count: int = 0
         self._document_statuses: dict[int, str] = dict(other_document_statuses or {})
         self.get_config_calls: list[tuple[int, SlotEnum | None]] = []
+        # What the run did, in order, with the unit of work's begin/commit/end.
+        self.events: list = []
 
-    async def get_rag(self, rag_id: int) -> Rag | None:
+    async def get_rag(self, rag_id: int, *, for_update: bool = False) -> Rag | None:
+        self.events.append(("get_rag", for_update))
         if self._get_rag_raises is not None:
             raise self._get_rag_raises
         return self._rag
@@ -137,20 +154,21 @@ class FakeGraphRagRepo:
         self.get_config_calls.append((rag_id, slot))
         return self._config
 
-    async def get_documents(self, rag_id: int, ids: frozenset[int]) -> list[TextDocument]:
+    async def get_documents(self, rag_id: int, ids: frozenset[int]) -> list[GraphDocument]:
         if self._get_documents_raises is not None:
             raise self._get_documents_raises
-        return [d for d in self._documents if int(d.id) in ids]
+        return [d for d in self._documents if d.id in ids]
 
     async def has_indexed_document(self, rag_id: int) -> bool:
         return self._has_indexed_db
 
     async def get_indexed_documents_excluding(
         self, rag_id: int, ids: frozenset[int]
-    ) -> list[TextDocument]:
-        return [d for d in self._documents if int(d.id) not in ids]
+    ) -> list[GraphDocument]:
+        return [d for d in self._documents if d.id not in ids]
 
     async def update_rag(self, rag: Rag) -> None:
+        self.events.append(("update_rag", rag.status, frozenset(rag.indexing_document_ids)))
         if not self.rag_status_log or self.rag_status_log[-1] != rag.status:
             self.rag_status_log.append(rag.status)
         self.rag_slot_log.append(rag.slot)
@@ -161,9 +179,16 @@ class FakeGraphRagRepo:
         ids: frozenset[int],
         status: Literal["new", "completed", "failed"],
     ) -> None:
+        self.events.append(("update_status_of_documents", status))
         self.status_updates.append((frozenset(ids), status))
         for doc_id in ids:
             self._document_statuses[doc_id] = status
+
+    async def record_indexed_content_hashes(
+        self, rag_id: int, content_hashes: dict[int, str | None]
+    ) -> None:
+        self.events.append(("record_indexed_content_hashes", frozenset(content_hashes)))
+        self.indexed_content_hashes.update(content_hashes)
 
     async def has_completed_document(self, rag_id: int) -> bool:
         return any(s == DocumentStatusEnum.COMPLETED for s in self._document_statuses.values())
@@ -182,13 +207,15 @@ class FakeUoW:
         self.graph_rag_repo = repo
 
     async def __aenter__(self):
+        self.graph_rag_repo.events.append("begin")
         return self
 
     async def __aexit__(self, *exc):
+        self.graph_rag_repo.events.append("end")
         return False
 
     async def commit(self):
-        pass
+        self.graph_rag_repo.events.append("commit")
 
 
 async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(monkeypatch):
@@ -208,13 +235,15 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({1, 2}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert captured["config"] is config
     assert config.embedding_models["default_embedding_model"].api_key == "sk-test"
     assert config.completion_models["default_completion_model"].api_key == "sk-llm"
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.COMPLETED]
     assert repo.status_updates == [(frozenset({1, 2}), DocumentStatusEnum.COMPLETED)]
+    # The graph remembers the content it was built from, so an edit undone can undo the outdating.
+    assert repo.indexed_content_hashes == {1: doc_a.content_hash, 2: doc_b.content_hash}
     assert rag.indexing_document_ids == set()
 
     df: pandas.DataFrame = captured["input_documents"]
@@ -224,6 +253,36 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     assert row_ids == {"1", "2"}
     row_texts = set(df["text"].tolist())
     assert row_texts == {"first document text", "second document text"}
+
+
+async def test_reindex_claims_its_documents_and_reads_every_file_in_one_transaction(
+    monkeypatch,
+):
+    """Files of documents the run reads but does not take are read before the claim commits.
+
+    Once it commits, an edit in django_app may replace those files.
+    """
+    _rag, _config, repo, uow, request = _make_full_reindex_setup()
+    _make_slot_monkeypatches(monkeypatch)
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    reader = FakeDocumentContentReader(_STORED_FILES, events=repo.events)
+
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, reader).execute(request)
+
+    claim = repo.events[: repo.events.index("end") + 1]
+    assert claim == [
+        "begin",
+        ("get_rag", True),
+        "read",
+        "read",
+        ("update_rag", IndexStatusEnum.PROCESSING, frozenset({10})),
+        "commit",
+        "end",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -265,7 +324,7 @@ async def test_is_update_run_computed_correctly(
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({10}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert captured_is_update_run == [expected_is_update_run]
 
@@ -288,9 +347,10 @@ async def test_indexing_errors_raise_exception_group_and_mark_rag_failed(monkeyp
     request = _make_request(frozenset({7}))
 
     with pytest.raises(ExceptionGroup):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.status_updates == [(frozenset({7}), DocumentStatusEnum.FAILED)]
+    assert repo.indexed_content_hashes == {}
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 
@@ -309,7 +369,7 @@ async def test_missing_rag_raises_and_marks_nothing(monkeypatch):
     request = _make_request(frozenset({1}))
 
     with pytest.raises(RagNotFoundError):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.rag_status_log == []
     assert build_index_called == []
@@ -332,7 +392,7 @@ async def test_missing_config_marks_rag_failed_and_reraises(monkeypatch):
     request = _make_request(frozenset({5}))
 
     with pytest.raises(GraphRagConfigNotFoundError):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
     assert build_index_called == []
@@ -354,7 +414,7 @@ async def test_no_documents_marks_rag_failed_and_reraises(monkeypatch):
     request = _make_request(frozenset({99}))
 
     with pytest.raises(DocumentNotFoundError):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
     assert build_index_called == []
@@ -370,7 +430,7 @@ async def test_cancellation_while_building_marks_rag_cancelled(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", cancelled_build_index)
 
     with pytest.raises(asyncio.CancelledError):
-        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({7}))
         )
 
@@ -397,7 +457,7 @@ async def test_graph_rag_never_resolves_to_partial_when_failed_doc_exists(monkey
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({7}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
     assert rag.status == IndexStatusEnum.COMPLETED
     assert IndexStatusEnum.PARTIAL not in repo.rag_status_log
 
@@ -421,7 +481,7 @@ async def test_outdated_doc_keeps_rag_outdated_and_preserves_reasons(monkeypatch
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({7}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert rag.status == IndexStatusEnum.OUTDATED
     assert rag.outdated_reasons == {"doc_99": "source_changed"}
@@ -441,7 +501,7 @@ async def test_outdated_reasons_cleared_when_no_outdated_document_remains(monkey
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({7}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert rag.outdated_reasons == {}
     assert rag.status == IndexStatusEnum.COMPLETED
@@ -502,7 +562,7 @@ async def test_full_reindex_builds_into_the_other_slot_then_switches_and_clears_
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.get_config_calls == [(rag.id, target_slot)]
     assert captured["config"] is config
@@ -524,7 +584,7 @@ async def test_full_reindex_cancelled_clears_target_and_keeps_slot(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     with pytest.raises(asyncio.CancelledError):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
     assert rag.slot == SlotEnum.A
     assert rag.status == IndexStatusEnum.CANCELLED
     assert cleared_prefixes == ["graphrag/rag_1/b"]
@@ -540,7 +600,7 @@ async def test_full_reindex_error_clears_target_and_keeps_slot(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     with pytest.raises(ExceptionGroup):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert rag.slot == SlotEnum.A
     assert rag.status == IndexStatusEnum.FAILED
@@ -564,7 +624,7 @@ async def test_first_index_touches_no_slot_storage(monkeypatch):
         return [_result("extract_graph")]
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(_make_request(frozenset({5})))
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(_make_request(frozenset({5})))
     assert rag.slot is None
     assert cleared_prefixes == []
 
@@ -594,7 +654,7 @@ async def test_request_headers_connection_and_settings_reach_both_graphrag_model
         embedding_parameters={"task_type": "retrieval_document"},
         llm_parameters={"temperature": 0.1, "stop": ["Observation:"]},
     )
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     sent = captured["config"]
     embedding_model = sent.embedding_models["default_embedding_model"]
@@ -620,7 +680,7 @@ async def _cache_prefix_of_run(monkeypatch, **command_fields) -> str:
         return [_result("extract_graph")]
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}), **command_fields)
     )
     return config.cache.storage.prefix
@@ -637,6 +697,37 @@ async def test_the_run_names_its_cache_by_the_settings_it_runs_with(monkeypatch)
     assert other_key == cooler
 
 
+async def test_a_key_sent_under_its_own_argument_rotates_without_a_new_cache(monkeypatch):
+    oci = {"embedding_main_secret_argument": "oci_key", "llm_main_secret_argument": "oci_key"}
+    first = await _cache_prefix_of_run(monkeypatch, **oci)
+    rotated = await _cache_prefix_of_run(monkeypatch, llm_api_key=seal("sk-rotated"), **oci)
+
+    assert rotated == first
+
+
+async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(monkeypatch):
+    config = _make_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(
+            frozenset({7}),
+            embedding_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
+        )
+    )
+
+    embedding_model = config.embedding_models["default_embedding_model"]
+    completion_model = config.completion_models["default_completion_model"]
+    assert (embedding_model.api_key, embedding_model.call_args["oci_key"]) == (None, "sk-test")
+    assert (completion_model.api_key, completion_model.call_args["oci_key"]) == (None, "sk-llm")
+
+
 async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypatch):
     config = _make_config()
     repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
@@ -646,7 +737,7 @@ async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypat
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}), llm_api_key=None)
     )
 
@@ -695,7 +786,7 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     with pytest.raises(SecretDecryptError):
-        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({7}), **command_fields)
         )
 
@@ -759,7 +850,7 @@ async def test_run_records_usage_reported_by_graphrag_models(monkeypatch):
         graph_indexer, "build_index", _calling_build_index(embeddings=2, completions=3)
     )
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 
@@ -782,7 +873,7 @@ async def test_run_prefers_custom_llm_prices_over_the_price_map(monkeypatch):
     )
     monkeypatch.setattr(graph_indexer, "embedding_cost", lambda model, tokens: 0.0)
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 
@@ -799,7 +890,7 @@ async def test_run_records_null_cost_when_the_llm_is_unpriced(monkeypatch):
         graph_indexer, "build_index", _calling_build_index(embeddings=1, completions=1)
     )
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 
@@ -817,7 +908,7 @@ async def test_failed_run_records_usage_consumed_before_the_failure(monkeypatch)
     )
 
     with pytest.raises(RuntimeError):
-        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({7}))
         )
 
@@ -842,10 +933,10 @@ async def test_concurrent_runs_keep_their_usage_apart(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
 
     await asyncio.gather(
-        GraphIndexOrchestrator(FakeUoW(first), CRYPTOGRAPHER).execute(
+        GraphIndexOrchestrator(FakeUoW(first), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({7}), rag_id=1)
         ),
-        GraphIndexOrchestrator(FakeUoW(second), CRYPTOGRAPHER).execute(
+        GraphIndexOrchestrator(FakeUoW(second), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({8}), rag_id=2)
         ),
     )
@@ -864,7 +955,7 @@ async def test_missing_pricing_config_leaves_cost_null_and_does_not_fail_the_run
         graph_indexer, "build_index", _calling_build_index(embeddings=1, completions=1)
     )
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 
@@ -882,7 +973,7 @@ async def test_run_without_model_calls_records_no_usage(monkeypatch):
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 
@@ -905,9 +996,54 @@ async def test_build_index_never_enables_graphrag_verbose_logging(monkeypatch):
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     request = _make_request(frozenset({1}))
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert captured.get("verbose", False) is False
+
+
+async def test_missing_files_fail_the_run_before_graphrag_starts(monkeypatch):
+    rag = _new_rag()
+    present = _text_document(1)
+    missing = [_text_document(2), _text_document(3)]
+    for document in missing:
+        del _STORED_FILES[document.content_key]
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[present, *missing])
+    build_index_calls = []
+
+    async def fake_build_index(**kwargs):
+        build_index_calls.append(kwargs)
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(DocumentContentMissingError) as raised:
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({1, 2, 3}))
+        )
+
+    assert build_index_calls == []
+    assert "'doc_2.txt', 'doc_3.txt'" in str(raised.value)
+    assert rag.status == IndexStatusEnum.FAILED
+
+
+async def test_unreachable_storage_fails_the_run_before_graphrag_starts(monkeypatch):
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(1)])
+    build_index_calls = []
+
+    async def fake_build_index(**kwargs):
+        build_index_calls.append(kwargs)
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(ContentStorageUnavailableError):
+        await GraphIndexOrchestrator(
+            FakeUoW(repo), CRYPTOGRAPHER, FakeDocumentContentReader(unavailable=True)
+        ).execute(_make_request(frozenset({1})))
+
+    assert build_index_calls == []
+    assert rag.status == IndexStatusEnum.FAILED
 
 
 @pytest.mark.parametrize(
@@ -930,7 +1066,7 @@ async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
     with pytest.raises(InvalidChunkingConfigError):
-        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
             _make_request(frozenset({7}))
         )
 
@@ -951,7 +1087,7 @@ async def test_chunking_at_the_limits_is_indexed(monkeypatch):
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
         _make_request(frozenset({7}))
     )
 

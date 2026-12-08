@@ -16,8 +16,6 @@ from django.utils import timezone
 from tables.models import Secret
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuthKind,
 )
@@ -29,10 +27,12 @@ from tables.services.webhook_trigger_service import WebhookTriggerService
 
 OLD_BOT_TOKEN = "111111111:AAOldBotTokenForBotChangeTests_xyz"
 NEW_BOT_TOKEN = "222222222:AANewBotTokenForBotChangeTests_xyz"
-THIRD_BOT_TOKEN = "333333333:AAThirdBotTokenForBotChangeTests_xyz"
 SECRET_TOKEN = "TelegramWebhookSecretForBotChangeTests0001"
-TUNNEL_URL = "https://tunnel.test"
-CALLBACK_URL = f"{TUNNEL_URL}/webhooks/bot-change/"
+PUBLIC_BASE_URL = "https://staff.example.com"
+
+
+def _callback_url(trigger: WebhookTrigger) -> str:
+    return f"{PUBLIC_BASE_URL}/webhooks/{trigger.public_id.hex}/{trigger.path}/"
 
 
 class _FakeResponse:
@@ -79,33 +79,17 @@ class FakeTelegram:
 
 
 @pytest.fixture
-def fake_telegram(monkeypatch) -> FakeTelegram:
+def fake_telegram(monkeypatch, settings) -> FakeTelegram:
     telegram = FakeTelegram()
+    settings.WEBHOOK_PUBLIC_BASE_URL = PUBLIC_BASE_URL
     monkeypatch.setattr(WebhookTriggerService, "register_webhooks", lambda self: True)
-    monkeypatch.setattr(
-        WebhookTriggerService,
-        "wait_for_tunnel_url_for_trigger",
-        lambda self, webhook_trigger: TUNNEL_URL,
-    )
-    monkeypatch.setattr(
-        WebhookTriggerService,
-        "get_tunnel_url_for_trigger",
-        lambda self, webhook_trigger: TUNNEL_URL,
-    )
     monkeypatch.setattr(telegram_trigger_module.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(telegram_trigger_module.requests, "request", telegram.request)
     return telegram
 
 
 def _create_telegram_trigger(org, path: str) -> WebhookTrigger:
-    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.NGROK, org=org)
-    NgrokWebhookConfig.objects.create(
-        name=f"cfg-{path}",
-        auth_token_secret=secret_service.create(
-            text="ngrok-token", org=org, name=f"{path}-ngrok-secret"
-        ),
-        trigger=trigger,
-    )
+    trigger = WebhookTrigger.objects.create(path=path, org=org)
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
         secret=secret_service.create(text=SECRET_TOKEN, org=org, name=f"{path}-telegram-secret"),
@@ -142,33 +126,33 @@ def bot_change_setup(default_org, fake_telegram):
     graph = Graph.objects.create(name="g-bot-change", org=default_org)
     secrets = {
         token: secret_service.create(text=token, org=default_org, name=f"bot-{token[:9]}")
-        for token in (OLD_BOT_TOKEN, NEW_BOT_TOKEN, THIRD_BOT_TOKEN)
+        for token in (OLD_BOT_TOKEN, NEW_BOT_TOKEN)
     }
     node = _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "bot-change-node")
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
     yield trigger, graph, node, secrets
 
 
 @pytest.mark.django_db
 def test_changing_the_bot_key_removes_the_old_bots_webhook(bot_change_setup, fake_telegram, switch_bot):
-    _trigger, _graph, node, secrets = bot_change_setup
+    trigger, _graph, node, secrets = bot_change_setup
 
     switch_bot(node, secrets[NEW_BOT_TOKEN])
 
-    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
     assert OLD_BOT_TOKEN not in fake_telegram.webhooks
 
 
 @pytest.mark.django_db
 def test_old_bot_webhook_held_by_another_url_is_kept(bot_change_setup, fake_telegram, switch_bot):
-    _trigger, _graph, node, secrets = bot_change_setup
+    trigger, _graph, node, secrets = bot_change_setup
     other_url = "https://elsewhere.test/webhooks/other-trigger/"
     fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] = other_url
 
     switch_bot(node, secrets[NEW_BOT_TOKEN])
 
     assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == other_url
-    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -180,8 +164,8 @@ def test_old_bot_still_used_by_another_node_on_the_trigger_keeps_its_webhook(
 
     switch_bot(node, secrets[NEW_BOT_TOKEN])
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
-    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -197,19 +181,8 @@ def test_saving_another_node_on_a_different_bot_keeps_the_first_nodes_webhook(
         second_node.node_name = "second-bot-node-renamed"
         second_node.save()
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
-    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == CALLBACK_URL
-
-
-@pytest.mark.django_db
-def test_changing_the_bot_twice_retires_each_replaced_bot(bot_change_setup, fake_telegram, switch_bot):
-    _trigger, _graph, node, secrets = bot_change_setup
-
-    switch_bot(node, secrets[NEW_BOT_TOKEN])
-    switch_bot(node, secrets[THIRD_BOT_TOKEN])
-
-    assert set(fake_telegram.webhooks) == {THIRD_BOT_TOKEN}
-    assert fake_telegram.webhooks[THIRD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -217,7 +190,7 @@ def test_a_rolled_back_bot_change_keeps_the_old_bots_webhook(
     bot_change_setup, fake_telegram, django_capture_on_commit_callbacks
 ):
     # The node still uses the old bot after the rollback, so its webhook must survive.
-    _trigger, _graph, node, secrets = bot_change_setup
+    trigger, _graph, node, secrets = bot_change_setup
 
     with django_capture_on_commit_callbacks(execute=True):
         with pytest.raises(RuntimeError), transaction.atomic():
@@ -227,14 +200,14 @@ def test_a_rolled_back_bot_change_keeps_the_old_bots_webhook(
 
     node.refresh_from_db()
     assert node.telegram_bot_api_key_secret_id == secrets[OLD_BOT_TOKEN].pk
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
 def test_switching_away_and_back_in_one_transaction_keeps_the_bots_webhook(
     bot_change_setup, fake_telegram, django_capture_on_commit_callbacks
 ):
-    _trigger, _graph, node, secrets = bot_change_setup
+    trigger, _graph, node, secrets = bot_change_setup
 
     with django_capture_on_commit_callbacks(execute=True):
         node.telegram_bot_api_key_secret = secrets[NEW_BOT_TOKEN]
@@ -242,7 +215,7 @@ def test_switching_away_and_back_in_one_transaction_keeps_the_bots_webhook(
         node.telegram_bot_api_key_secret = secrets[OLD_BOT_TOKEN]
         node.save()
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
     assert NEW_BOT_TOKEN not in fake_telegram.webhooks
 
 
@@ -267,15 +240,15 @@ def _bin_old_bot_secret(fake_telegram, secrets):
     ids=["get-webhook-info-fails", "delete-webhook-fails", "old-bot-secret-binned"],
 )
 def test_failed_retirement_never_fails_the_save(bot_change_setup, fake_telegram, break_retirement, switch_bot):
-    _trigger, _graph, node, secrets = bot_change_setup
+    trigger, _graph, node, secrets = bot_change_setup
     break_retirement(fake_telegram, secrets)
 
     switch_bot(node, secrets[NEW_BOT_TOKEN])
 
     node.refresh_from_db()
     assert node.telegram_bot_api_key_secret_id == secrets[NEW_BOT_TOKEN].pk
-    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == CALLBACK_URL
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -292,7 +265,7 @@ def test_moving_the_node_to_another_trigger_with_a_new_bot_retires_the_old_bot(
 
     assert OLD_BOT_TOKEN not in fake_telegram.webhooks
     assert (
-        fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == f"{TUNNEL_URL}/webhooks/bot-change-other/"
+        fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(other_trigger)
     )
 
 
@@ -318,19 +291,19 @@ def test_binning_the_node_keeps_a_webhook_another_node_on_the_trigger_uses(
     with django_capture_on_commit_callbacks(execute=True):
         DeleteService.delete(node)
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
 def test_binning_the_node_keeps_the_webhook_until_the_delete_commits(
     bot_change_setup, fake_telegram, django_capture_on_commit_callbacks
 ):
-    _trigger, _graph, node, _secrets = bot_change_setup
+    trigger, _graph, node, _secrets = bot_change_setup
 
     with django_capture_on_commit_callbacks(execute=False):
         DeleteService.delete(node)
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -349,7 +322,7 @@ def test_deleting_a_live_node_for_good_removes_its_bot_webhook(
 def test_restoring_a_binned_flow_registers_its_bot_again(
     bot_change_setup, fake_telegram, django_capture_on_commit_callbacks
 ):
-    _trigger, graph, _node, _secrets = bot_change_setup
+    trigger, graph, _node, _secrets = bot_change_setup
     with django_capture_on_commit_callbacks(execute=True):
         graph.delete()
     assert OLD_BOT_TOKEN not in fake_telegram.webhooks
@@ -357,4 +330,4 @@ def test_restoring_a_binned_flow_registers_its_bot_again(
     with django_capture_on_commit_callbacks(execute=True):
         RestoreService.restore(Graph.all_objects.get(pk=graph.pk))
 
-    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == CALLBACK_URL
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)

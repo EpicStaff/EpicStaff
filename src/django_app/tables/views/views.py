@@ -37,6 +37,7 @@ from rest_framework.views import APIView
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models import UserAction
+from storage_credentials.exceptions import StorageCredentialError
 from tables.clients import KnowledgeClient
 from tables.clients.errors import ClientResourceNotFoundError
 from tables.exceptions import (
@@ -240,8 +241,19 @@ class SessionViewSet(
         return SessionSerializer
 
     def get_queryset(self):
-        qs = Session.objects.visible_in_org(self.get_active_org_id()).select_related(
-            "graph", "trigger", "principal", "callback"
+        qs = (
+            Session.objects.visible_in_org(self.get_active_org_id())
+            .select_related(
+                "graph", "trigger__triggered_by_session__graph", "principal", "callback"
+            )
+            # The trigger only names the starting session's flow.
+            .defer(
+                "trigger__triggered_by_session__variables",
+                "trigger__triggered_by_session__status_data",
+                "trigger__triggered_by_session__token_usage",
+                "trigger__triggered_by_session__graph__description",
+                "trigger__triggered_by_session__graph__metadata",
+            )
         )
         detailed = self.request.query_params.get("detailed", "true").lower()
 
@@ -274,7 +286,8 @@ class SessionViewSet(
         for backend in list(self.filter_backends):
             queryset = backend().filter_queryset(request, queryset, self)
 
-        queryset = queryset.values("graph_id", "status").annotate(count=Count("status"))
+        # An explicit ordering would be added to GROUP BY and split the counts per session.
+        queryset = queryset.order_by().values("graph_id", "status").annotate(count=Count("status"))
         data = defaultdict(lambda: defaultdict(int))
         for row in queryset:
             data[row["graph_id"]][row["status"]] = row["count"]
@@ -756,6 +769,10 @@ class InitRealtimeAPIView(APIView):
                 user_id=user_id,
                 org_id=org_id,
             )
+        except StorageCredentialError:
+            # Keeps its own status and code, so a client can tell storage that is not set
+            # up for the org from a failure worth retrying.
+            raise
         except Exception as e:
             logger.exception(
                 f"Error occurred while creating realtime agent for agent_definition_id {agent_definition_id}"
@@ -1016,6 +1033,8 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 llm_connection=llm_connection,
                 embedding_parameters=indexing_data["embedder_parameters"],
                 llm_parameters=indexing_data["llm_parameters"],
+                embedding_main_secret_argument=indexing_data["embedder_main_secret_argument"],
+                llm_main_secret_argument=indexing_data["llm_main_secret_argument"],
             )
         record_rag_change(rag.base_rag_type.source_collection, changed=True)
 

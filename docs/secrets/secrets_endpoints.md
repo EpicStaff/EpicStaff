@@ -187,7 +187,7 @@ After the commit the change reaches the places that hold the value outside a run
 
 | Holder | What happens |
 |---|---|
-| Webhook tunnels | re-pushed by the secret's `post_save` handler |
+| Webhook trigger registry | re-pushed by the secret's `post_save` handler |
 | Telegram triggers (auth secret or bot key) | re-registered with Telegram; the registration record is cleared in the same transaction, so a failed push is retried by the next ordinary registration |
 | Twilio realtime channels | channel-config cache invalidated |
 
@@ -273,7 +273,7 @@ Secrets are selected by **id**, never by sending a plaintext key. Two shapes:
 | `/api/elevenlabs-realtime-configs/`, `/api/gemini-realtime-configs/` | `api_key_secret_id` |
 | `/api/mcp-tools/` | `auth_secret_id` |
 | `/api/twilio-channels/` | `auth_token_secret_id` |
-| `/api/webhook-triggers/` | `auth_secret_id` (write-only), `ngrok_config.auth_token_secret_id` |
+| `/api/webhook-triggers/` | `auth_secret_id` (write-only) |
 | telegram trigger nodes | `telegram_bot_api_key_secret_id` |
 
 `/api/openai-realtime-configs/` is the only one carrying two — a realtime session can use a
@@ -329,8 +329,7 @@ the field named in `message` (the frontend matches on that text):
 { "status_code": 400, "code": "invalid", "message": "auth_secret_id: Changing the secrets referenced here requires the \"Use\" permission on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it." }
 ```
 
-Nested fields are named along their path (`ngrok_config: auth_token_secret_id: …`,
-`python_code: secret_ids: …`). `POST /api/graphs/{id}/save/` reports the same denial per node
+Nested fields are named along their path (`python_code: secret_ids: …`). `POST /api/graphs/{id}/save/` reports the same denial per node
 instead, under that node's list key (`{"errors": {"python_node_list": [{"index": 0, "errors":
 {"python_code": {"secret_ids": ["…"]}}}]}}`).
 

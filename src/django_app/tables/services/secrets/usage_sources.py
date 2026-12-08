@@ -27,7 +27,6 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
     TwilioChannel,
     WebhookTriggerAuth,
 )
@@ -68,7 +67,6 @@ RESOURCE_TYPE_GEMINI_REALTIME_CONFIG = "gemini_realtime_config"
 RESOURCE_TYPE_MCP_TOOL = "mcp_tool"
 RESOURCE_TYPE_PYTHON_CODE_TOOL = "python_code_tool"
 RESOURCE_TYPE_TWILIO_CHANNEL = "twilio_channel"
-RESOURCE_TYPE_NGROK_WEBHOOK_CONFIG = "ngrok_webhook_config"
 RESOURCE_TYPE_WEBHOOK_TRIGGER_AUTH = "webhook_trigger_auth"
 
 #: Sentinels returned by `UsageSource.readability()` when no SQL is needed.
@@ -374,7 +372,7 @@ def _from_python_code_site(*, site: PythonCodeSite) -> UsageSource:
     )
 
 
-#: Flow and voice reach a WebhookTrigger only while a live row points at it; all three
+#: Flows reach a WebhookTrigger only while a live trigger node points at it; both
 #: back-references are SET_NULL, so deleting the referencing node produces an orphan.
 _WEBHOOK_CONDITIONAL_PATHS: tuple[ConditionalPath, ...] = (
     ConditionalPath(
@@ -392,13 +390,6 @@ _WEBHOOK_CONDITIONAL_PATHS: tuple[ConditionalPath, ...] = (
         outer_field="trigger_id",
         org_path="graph__org_id",
         extra_filter={"active": True},
-    ),
-    ConditionalPath(
-        resource_type=RBAC_VOICE,
-        model=TwilioChannel,
-        trigger_field="webhook_trigger_id",
-        outer_field="trigger_id",
-        org_path="channel__org_id",
     ),
 )
 
@@ -513,16 +504,6 @@ USAGE_SOURCES: tuple[UsageSource, ...] = (
         name_field="channel__name",
         rbac_resource_types=frozenset({RBAC_VOICE}),
         resource_type=RESOURCE_TYPE_TWILIO_CHANNEL,
-    ),
-    UsageSource(
-        model=NgrokWebhookConfig,
-        secret_path="auth_token_secret_id",
-        category=CATEGORY_CHANNELS,
-        org_path="trigger__org_id",
-        name_field="name",
-        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        conditional_paths=_WEBHOOK_CONDITIONAL_PATHS,
-        resource_type=RESOURCE_TYPE_NGROK_WEBHOOK_CONFIG,
     ),
     UsageSource(
         model=WebhookTriggerAuth,

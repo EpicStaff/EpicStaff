@@ -1,4 +1,5 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, model, output, viewChild } from '@angular/core';
 import { ControlContainer, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -37,8 +38,6 @@ export const TRIGGER_SWITCH_VIEW_ONLY_REASON =
     "You can't take this trigger online or offline because you can only view this flow.";
 
 /** Shown in place of the URL of a trigger that has none. */
-export const TRIGGER_OFFLINE_NO_URL_TEXT = 'No URL while the trigger is offline.';
-export const TRIGGER_TUNNEL_NOT_CONNECTED_TEXT = 'Tunnel not connected. Webhook service is not running.';
 export const TRIGGER_URL_NOT_AVAILABLE_TEXT = 'Webhook URL not available.';
 
 /** The node field the card edits; also the field its version diff mark and missing-reference note watch. */
@@ -61,6 +60,7 @@ const TRIGGER_FIELD: FieldName = 'webhook_trigger';
 @Component({
     selector: 'app-webhook-trigger-card',
     imports: [
+        NgTemplateOutlet,
         ReactiveFormsModule,
         MatTooltip,
         TooltipComponent,
@@ -86,7 +86,7 @@ export class WebhookTriggerCardComponent {
     readonly switched = output<WebhookTriggerModel>();
 
     // Read by `triggerNameFormat` while the fields are set up, so it must stay declared above that field.
-    private readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
+    protected readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
     private readonly copyButton = viewChild(CopyButtonComponent);
     private readonly enabledSwitch = viewChild(WebhookTriggerEnabledSwitchComponent);
 
@@ -96,14 +96,10 @@ export class WebhookTriggerCardComponent {
     });
     protected readonly statusLabel = computed(() => (this.isOffline() ? 'Offline' : 'Online'));
     protected readonly url = computed(() => this.trigger()?.live_url ?? null);
-    /** Why a picked trigger shows no URL. */
+    /** Why a picked trigger shows no URL: the server knows no public base URL to build it from. */
     protected readonly noUrlText = computed(() => {
         const trigger = this.trigger();
-        if (trigger == null || trigger.live_url) return null;
-        // Switched off: its URL answers 404 whatever the tunnel or address would say.
-        if (isWebhookTriggerOffline(trigger)) return TRIGGER_OFFLINE_NO_URL_TEXT;
-        // Only an ngrok trigger has a tunnel; a direct one is reached on the server's own address.
-        return trigger.provider_type === 'ngrok' ? TRIGGER_TUNNEL_NOT_CONNECTED_TEXT : TRIGGER_URL_NOT_AVAILABLE_TEXT;
+        return trigger == null || trigger.live_url ? null : TRIGGER_URL_NOT_AVAILABLE_TEXT;
     });
     /** Names the trigger, as the copy button of its card under Settings > Webhook Triggers does. */
     protected readonly copyUrlLabel = computed(() => {
@@ -129,6 +125,8 @@ export class WebhookTriggerCardComponent {
      * not light up on hover or focus as if it could.
      */
     protected readonly fieldNonInteractive = computed(() => !(this.triggerSelect()?.isInteractive() ?? false));
+    /** The select's warnings about the picked trigger, drawn by the card under its box. */
+    protected readonly selectMessages = computed(() => this.triggerSelect()?.messagesTemplate() ?? null);
     /** The list is open: focus is in its overlay, outside the card, which keeps its accent border meanwhile. */
     protected readonly listOpen = computed(() => this.triggerSelect()?.open() ?? false);
     /** The triggers the select listed name a changed trigger in the mark's tooltip; one not listed: `trigger #id`. */

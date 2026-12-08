@@ -1,5 +1,6 @@
 <div
     class="flow-card"
+    data-test="flow-card"
     [class.selected]="isSelected()"
     [class.select-mode]="selectMode()"
     [class.has-subflows]="hasSubflows"
@@ -80,6 +81,7 @@
                         @if (labelName) {
                             <span
                                 class="label-chip"
+                                data-test="flow-card-label"
                                 [ngStyle]="getLabelChipStyles(labelId)"
                                 [matTooltip]="getLabelFullPath(labelId)"
                                 matTooltipPosition="above"

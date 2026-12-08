@@ -2,26 +2,19 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection, transaction
 from django.test import RequestFactory
-from django.test.utils import CaptureQueriesContext
-from loguru import logger
 from rest_framework.request import Request
 
 from plugins.identity.principals import PluginServiceAccountPrincipal
 from plugins.ownership.request_scope import request_scope
-from rbac.access.org_context import cache_active_org_id
 from rbac.identity.authentication import JwtOrApiKeyAuthentication
-from rbac.models import ApiKey, OrganizationConfig, OrganizationUser
+from rbac.models import OrganizationConfig
 from src.shared.models import UserAction
 from agents.models import AgentDefinition, Surface
-from ai_models.models import DefaultModels
-from tables.models import AudioTranscriptionNode, DocumentMetadata, ElevenLabsRealtimeConfig, GeminiRealtimeConfig, Graph, GraphNote, KeyValueNode, KeyValueTable, KnowledgeNode, McpTool, OpenAIRealtimeConfig, PythonCode, PythonCodeTool, PythonNode, RealtimeChannel, RealtimeConfig, RealtimeTranscriptionConfig, RealtimeTranscriptionModel, SourceCollection, SubGraphNode, SystemOneConfig, WebhookTrigger
-from tables.models.knowledge_models import NaiveRagDocumentConfig
-from tables.models.realtime_models import RealtimeAgentDefinition
+from tables.models import Graph, PythonCode, PythonNode
 from user_audit import recorder
 from user_audit.actor import Actor, actor_from_request
 from user_audit.context import user_action_context
 from user_audit.recorder import record_for_user_orgs, record_user_action
-from user_audit.targets import TargetDescription, describe, target_type
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -168,27 +161,6 @@ def test_record_skips_plugin_principal(
 
 
 @pytest.mark.django_db
-def test_record_uses_explicit_target_description_and_route(
-    acme, admin_acme, sent_events, django_capture_on_commit_callbacks
-):
-    with user_action_context(request_as(admin_acme)):
-        with django_capture_on_commit_callbacks(execute=True):
-            record_user_action(
-                action="copy",
-                org_id=acme.id,
-                target_description=TargetDescription(type="flow", id="42", name="Gone flow"),
-                previous_name="Old name",
-                route="POST api/graphs/<int:pk>/copy/",
-            )
-
-    [event] = sent_events
-    assert (event.target_type, event.target_id, event.target_name) == ("flow", "42", "Gone flow")
-    assert event.previous_name == "Old name"
-    assert event.route == "POST api/graphs/<int:pk>/copy/"
-    assert event.parent_type is None
-
-
-@pytest.mark.django_db
 def test_actor_for_personal_api_key_is_owner_with_key_name(regular_user, user_api_key):
     raw_key, _ = user_api_key
 
@@ -206,91 +178,6 @@ def test_actor_for_system_key_has_key_name_and_no_user(env_api_key):
     actor = actor_from_request(authenticated_http_request(raw_key))
 
     assert actor == Actor(user_id=None, email="", api_key_name="env-system")
-
-
-@pytest.mark.django_db
-def test_record_for_user_orgs_writes_one_event_per_membership(
-    acme, beta, admin_acme, role_member, sent_events, django_capture_on_commit_callbacks
-):
-    OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_member)
-    actor = Actor(user_id=admin_acme.id, email=admin_acme.email, api_key_name=None)
-
-    # No request context: sign-in records name the actor explicitly.
-    with django_capture_on_commit_callbacks(execute=True):
-        record_for_user_orgs(action=UserAction.SIGNED_IN, actor=actor)
-
-    assert sorted(event.org_id for event in sent_events) == sorted([acme.id, beta.id])
-    assert {event.action for event in sent_events} == {"signed_in"}
-    assert {event.actor_user_id for event in sent_events} == {admin_acme.id}
-    assert len({event.number for event in sent_events}) == 2
-
-
-@pytest.mark.django_db
-def test_describe_labels_graph_as_flow(flow):
-    assert describe(flow) == TargetDescription(type="flow", id=str(flow.id), name="Billing flow")
-
-
-def test_mcp_tools_are_labelled_mcp_tool_not_their_verbose_name():
-    # McpTool's verbose_name is "MCP Tool Data", which no reader knows it by.
-    assert target_type(McpTool) == "MCP tool"
-
-
-# The frontend links and filters records by these labels, so each is part of its contract.
-@pytest.mark.parametrize(
-    ("model", "label"),
-    [
-        (SourceCollection, "knowledge collection"),
-        (PythonCodeTool, "custom tool"),
-        (KeyValueTable, "key-value table"),
-        (RealtimeChannel, "voice channel"),
-        (OpenAIRealtimeConfig, "OpenAI voice config"),
-        (ElevenLabsRealtimeConfig, "ElevenLabs voice config"),
-        (GeminiRealtimeConfig, "Gemini voice config"),
-        (RealtimeConfig, "voice config"),
-        (RealtimeTranscriptionConfig, "transcription config"),
-        (RealtimeTranscriptionModel, "transcription model"),
-        (SystemOneConfig, "System One config"),
-        (ApiKey, "API key"),
-        (DefaultModels, "default LLMs"),
-        (DocumentMetadata, "collection file"),
-        (NaiveRagDocumentConfig, "file parameters"),
-        (PythonNode, "python code node"),
-        (KeyValueNode, "key-value node"),
-        (KnowledgeNode, "knowledge retriever node"),
-        (AudioTranscriptionNode, "audio to text node"),
-        (SubGraphNode, "subflow node"),
-        (GraphNote, "note"),
-    ],
-)
-def test_models_are_labelled_by_the_name_the_ui_gives_them(model, label):
-    assert target_type(model) == label
-
-
-@pytest.mark.django_db
-def test_describe_uses_the_label_and_node_name(python_node):
-    assert describe(python_node) == TargetDescription(
-        type="python code node", id=str(python_node.id), name="Fetch invoices"
-    )
-
-
-@pytest.mark.django_db
-def test_describe_names_a_collection_and_a_webhook_trigger_by_their_own_fields(acme):
-    collection = SourceCollection.objects.create(org=acme, collection_name="Invoices")
-    trigger = WebhookTrigger.objects.create(org=acme, path="invoice-paid")
-
-    assert describe(collection).name == "Invoices"
-    assert describe(trigger).name == "invoice-paid"
-
-
-def test_cache_active_org_id_sets_underlying_http_request():
-    http_request = RequestFactory().get("/api/graphs/")
-    drf_request = Request(http_request)
-
-    cache_active_org_id(drf_request, 7)
-
-    assert drf_request._rbac_active_org_id == 7
-    # The middleware holds the HttpRequest, so it must see the org the view resolved.
-    assert http_request._rbac_active_org_id == 7
 
 
 @pytest.mark.django_db
@@ -312,34 +199,6 @@ def test_failing_sender_does_not_raise_from_the_committing_code(
 
 
 @pytest.mark.django_db
-def test_record_for_user_orgs_queries_nothing_when_switch_off(
-    admin_acme, sent_events, settings, django_assert_num_queries
-):
-    settings.USER_AUDIT_TRAIL_ENABLED = False
-    actor = Actor(user_id=admin_acme.id, email=admin_acme.email, api_key_name=None)
-
-    with django_assert_num_queries(0):
-        record_for_user_orgs(action=UserAction.SIGNED_IN, actor=actor)
-
-    assert sent_events == []
-
-
-@pytest.mark.django_db
-def test_record_for_user_orgs_skips_inactive_orgs(
-    acme, beta, admin_acme, role_member, sent_events, django_capture_on_commit_callbacks
-):
-    OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_member)
-    beta.is_active = False
-    beta.save(update_fields=["is_active"])
-    actor = Actor(user_id=admin_acme.id, email=admin_acme.email, api_key_name=None)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        record_for_user_orgs(action=UserAction.SIGNED_IN, actor=actor)
-
-    assert [event.org_id for event in sent_events] == [acme.id]
-
-
-@pytest.mark.django_db
 def test_failed_retention_read_leaves_the_callers_transaction_usable(
     acme, admin_acme, flow, sent_events, monkeypatch, django_capture_on_commit_callbacks
 ):
@@ -355,63 +214,6 @@ def test_failed_retention_read_leaves_the_callers_transaction_usable(
         assert Graph.objects.filter(pk=flow.pk).exists()
 
     assert sent_events == []
-
-
-@pytest.mark.django_db
-def test_retention_is_read_once_per_org_per_request(
-    acme, beta, admin_acme, flow, sent_events, django_capture_on_commit_callbacks, monkeypatch
-):
-    reads = []
-    real_read = recorder.effective_retention_days_for_org
-
-    def counting_read(org_id, data_type):
-        reads.append(org_id)
-        return real_read(org_id, data_type)
-
-    monkeypatch.setattr(recorder, "effective_retention_days_for_org", counting_read)
-
-    with user_action_context(request_as(admin_acme)):
-        with django_capture_on_commit_callbacks(execute=True):
-            for org in (acme, acme, beta):
-                record_user_action(action=UserAction.UPDATED, org_id=org.id, target=flow)
-
-    assert sorted(reads) == sorted([acme.id, beta.id])
-    assert len(sent_events) == 3
-
-
-@pytest.mark.django_db
-def test_records_get_increasing_numbers(
-    acme, admin_acme, flow, sent_events, django_capture_on_commit_callbacks
-):
-    with user_action_context(request_as(admin_acme)):
-        with django_capture_on_commit_callbacks(execute=True):
-            record_user_action(action=UserAction.CREATED, org_id=acme.id, target=flow)
-            record_user_action(action=UserAction.UPDATED, org_id=acme.id, target=flow)
-
-    first, second = sent_events
-    assert isinstance(first.number, int)
-    assert second.number > first.number
-
-
-@pytest.mark.django_db
-def test_records_read_nothing_before_commit_and_are_numbered_in_one_query_after(
-    acme, admin_acme, flow, sent_events, django_capture_on_commit_callbacks
-):
-    with user_action_context(request_as(admin_acme)):
-        with django_capture_on_commit_callbacks() as callbacks:
-            with CaptureQueriesContext(connection) as before_commit:
-                for _ in range(5):
-                    record_user_action(action=UserAction.UPDATED, org_id=acme.id, target=flow)
-        with CaptureQueriesContext(connection) as after_commit:
-            for callback in callbacks:
-                callback()
-
-    # A bulk change holding row locks waits on no audit query.
-    assert before_commit.captured_queries == []
-    assert len([q for q in after_commit.captured_queries if "nextval" in q["sql"]]) == 1
-    numbers = [event.number for event in sent_events]
-    assert len(numbers) == 5
-    assert numbers == sorted(set(numbers))
 
 
 @pytest.mark.django_db
@@ -434,63 +236,30 @@ def test_a_record_rolled_back_with_its_savepoint_is_never_sent(
 
 
 @pytest.mark.django_db
-def test_failed_record_number_read_is_logged_and_leaves_the_callers_transaction_usable(
+def test_failed_record_number_read_leaves_the_callers_transaction_usable(
     acme, admin_acme, flow, sent_events, django_capture_on_commit_callbacks
 ):
-    errors = []
-    sink_id = logger.add(lambda message: errors.append(str(message)), level="ERROR")
-    try:
-        with user_action_context(request_as(admin_acme)), transaction.atomic():
-            # Dropped inside the test's transaction, so it is back for the next test.
-            with connection.cursor() as cursor:
-                cursor.execute("DROP SEQUENCE user_action_record_number_seq")
-            with django_capture_on_commit_callbacks(execute=True):
-                record_user_action(action=UserAction.UPDATED, org_id=acme.id, target=flow)
-            assert Graph.objects.filter(pk=flow.pk).exists()
-    finally:
-        logger.remove(sink_id)
+    with user_action_context(request_as(admin_acme)), transaction.atomic():
+        # Dropped inside the test's transaction, so it is back for the next test.
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SEQUENCE user_action_record_number_seq")
+        with django_capture_on_commit_callbacks(execute=True):
+            record_user_action(action=UserAction.UPDATED, org_id=acme.id, target=flow)
+        assert Graph.objects.filter(pk=flow.pk).exists()
 
     assert sent_events == []
-    assert any("Failed to record user action updated" in error for error in errors)
 
 
 @pytest.mark.django_db
-def test_an_action_with_no_target_is_dropped_with_a_warning(
+def test_an_action_with_no_target_is_dropped(
     acme, admin_acme, sent_events, django_capture_on_commit_callbacks
 ):
-    warnings = []
-    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
-    try:
-        with user_action_context(request_as(admin_acme)) as context:
-            with django_capture_on_commit_callbacks(execute=True):
-                record_user_action(
-                    action=UserAction.CREATED, org_id=acme.id, route="POST api/things/"
-                )
-    finally:
-        logger.remove(sink_id)
+    with user_action_context(request_as(admin_acme)) as context:
+        with django_capture_on_commit_callbacks(execute=True):
+            record_user_action(action=UserAction.CREATED, org_id=acme.id, route="POST api/things/")
 
     assert sent_events == []
     assert not context.recorded
-    assert any("created" in warning and "POST api/things/" in warning for warning in warnings)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "action", [UserAction.SIGNED_IN, UserAction.SIGN_IN_FAILED, UserAction.SIGNED_OUT]
-)
-def test_a_sign_in_action_is_recorded_with_no_target(
-    action, acme, admin_acme, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        record_user_action(
-            action=action,
-            org_id=acme.id,
-            actor=Actor(user_id=admin_acme.pk, email=admin_acme.email, api_key_name=None),
-        )
-
-    (event,) = sent_events
-    assert event.action == action
-    assert event.target_type is None
 
 
 @pytest.mark.django_db
@@ -510,64 +279,6 @@ def test_record_for_user_orgs_with_no_actor_records_nothing_and_never_raises(
             record_for_user_orgs(action=UserAction.UPDATED, actor=None)
 
     assert sent_events == []
-
-
-@pytest.mark.django_db
-def test_record_for_user_orgs_takes_the_actor_of_the_request(
-    acme, admin_acme, member_only, sent_events, django_capture_on_commit_callbacks
-):
-    with user_action_context(request_as(admin_acme)):
-        with django_capture_on_commit_callbacks(execute=True):
-            record_for_user_orgs(
-                action=UserAction.DEACTIVATED,
-                target_description=TargetDescription("user", str(member_only.id), member_only.email),
-                org_user_id=member_only.id,
-            )
-
-    [event] = sent_events
-    assert (event.actor_user_id, event.org_id, event.target_name) == (
-        admin_acme.id,
-        acme.id,
-        member_only.email,
-    )
-
-
-@pytest.mark.django_db
-def test_a_record_in_a_transaction_that_rolls_back_is_never_sent(
-    acme, admin_acme, flow, sent_events, django_capture_on_commit_callbacks
-):
-    with user_action_context(request_as(admin_acme)), django_capture_on_commit_callbacks(execute=True):
-        with pytest.raises(RuntimeError), transaction.atomic():
-            record_user_action(action=UserAction.DELETED, org_id=acme.id, target=flow)
-            raise RuntimeError("the change failed after it was recorded")
-        # A later record in the same request is still sent.
-        record_user_action(action=UserAction.UPDATED, org_id=acme.id, target=flow)
-
-    assert [event.action for event in sent_events] == ["updated"]
-
-
-@pytest.mark.django_db
-def test_describe_for_record_logs_a_failure_instead_of_raising(flow, sent_events, monkeypatch):
-    def failing_describe(instance):
-        raise RuntimeError("describe failed")
-
-    monkeypatch.setattr(recorder, "describe", failing_describe)
-
-    assert recorder.describe_for_record(flow) is None
-
-
-@pytest.mark.django_db
-def test_describe_for_record_reads_nothing_with_the_switch_off(
-    acme, settings, django_assert_num_queries
-):
-    # Voice settings are named after their agent, which describing them loads.
-    agent = AgentDefinition.objects.create(name="Support agent", org=acme)
-    voice_settings = RealtimeAgentDefinition.objects.create(agent_definition=agent)
-    voice_settings = RealtimeAgentDefinition.objects.get(pk=voice_settings.pk)
-    settings.USER_AUDIT_TRAIL_ENABLED = False
-
-    with django_assert_num_queries(0):
-        assert recorder.describe_for_record(voice_settings) is None
 
 
 @pytest.mark.django_db

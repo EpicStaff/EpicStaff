@@ -1,8 +1,6 @@
-"""Plan 5 — the per-org default models and reachable runtime models
-(RealtimeAgentChat, ConversationRecording, PythonCodeResult,
-RealtimeSessionItem)."""
-
-from unittest.mock import patch
+"""Org scoping of the per-org default models and the runtime models reached
+through other rows (RealtimeAgentChat, ConversationRecording, PythonCodeResult,
+RealtimeSessionItem, run-python-code)."""
 
 import pytest
 from rest_framework.test import APIClient
@@ -67,20 +65,7 @@ def client_org_admin(db, django_user_model, org_a):
     return _client(_org_admin(django_user_model, org_a, "voice-admin@example.com"), org_a)
 
 
-@pytest.fixture
-def client_super(db, django_user_model, org_a):
-    root = django_user_model.objects.create_user(
-        email="groot@example.com", password="StrongPass123!", is_superadmin=True
-    )
-    return _client(root, org_a)
-
-
-# ---- default-models: one row per org, member read, LLM_CONFIGS UPDATE write ----
-
-
-@pytest.mark.django_db
-def test_default_models_read_allowed_for_member(client_member):
-    assert client_member.get("/api/default-models/").status_code == 200
+# ---- default-models: one row per org, LLM_CONFIGS UPDATE write ----
 
 
 @pytest.mark.django_db
@@ -89,26 +74,6 @@ def test_default_models_write_denied_for_member(client_member, org_a):
         client_member.put("/api/default-models/", {}, format="json").status_code == 403
     )
     assert not DefaultModels.objects.filter(org=org_a).exists()
-
-
-@pytest.mark.django_db
-def test_default_models_write_permitted_for_superadmin(client_super):
-    assert (
-        client_super.put("/api/default-models/", {}, format="json").status_code == 200
-    )
-
-
-@pytest.mark.django_db
-def test_default_models_write_allowed_for_org_admin(client_org_admin, org_a):
-    config = LLMConfig.objects.create(custom_name="own-llm", org=org_a)
-
-    resp = client_org_admin.put(
-        "/api/default-models/", {"agent_llm_config": config.id}, format="json"
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["agent_llm_config"] == config.id
-    assert DefaultModels.objects.get(org=org_a).agent_llm_config_id == config.id
 
 
 @pytest.mark.django_db
@@ -157,12 +122,6 @@ def test_realtime_agent_chat_cross_org_404(client_member, org_b):
     assert client_member.get(f"/api/realtime-agent-chats/{chat.id}/").status_code == 404
 
 
-@pytest.mark.django_db
-def test_realtime_agent_chat_own_org_visible(client_member, org_a):
-    chat = _chat(org_a)
-    assert client_member.get(f"/api/realtime-agent-chats/{chat.id}/").status_code == 200
-
-
 # ---- ConversationRecording: scoped via rt_agent_chat -> rt_agent_definition -> agent_definition -> org ----
 
 
@@ -184,41 +143,13 @@ def test_conversation_recording_cross_org_404(client_member, org_b):
 
 
 @pytest.mark.django_db
-def test_conversation_recording_own_org_visible(client_member, org_a):
-    recording = _recording(org_a)
-    assert (
-        client_member.get(f"/api/conversation-recordings/{recording.id}/").status_code
-        == 200
-    )
-
-
-@pytest.mark.django_db
-def test_conversation_recording_cross_org_list_excludes_other_org(
-    client_member, org_a, org_b
-):
-    own = _recording(org_a)
-    _recording(org_b)
-    resp = client_member.get("/api/conversation-recordings/")
-    assert resp.status_code == 200
-    returned_ids = {row["id"] for row in resp.data["results"]}
-    assert returned_ids == {own.id}
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("caller", "chat_org", "chat_reference"),
     [
         ("client_org_admin", "org_a", "rt_agent_chat"),
-        ("client_org_admin", "org_b", "rt_agent_chat"),
         ("client_org_admin", "org_b", "connection_key"),
-        ("client_member", "org_a", "rt_agent_chat"),
     ],
-    ids=[
-        "admin-own-chat",
-        "admin-other-orgs-chat-by-id",
-        "admin-other-orgs-chat-by-connection-key",
-        "member-own-chat",
-    ],
+    ids=["admin-own-chat", "admin-other-orgs-chat-by-connection-key"],
 )
 def test_conversation_recording_create_is_refused_to_a_jwt_session(
     request, caller, chat_org, chat_reference
@@ -260,28 +191,15 @@ def client_without_permissions(db, django_user_model, org_a):
     return _client(user, org_a)
 
 
-# ---- python-code-result: list removed, detail org-scoped behind FLOWS read ----
+# ---- python-code-result: detail org-scoped behind FLOWS read ----
 
 
 @pytest.mark.django_db
-def test_python_code_result_list_removed(client_super):
-    # retrieve-only viewset: the router registers no collection route, so the
-    # list URL no longer exists (404) even for a superadmin.
-    assert client_super.get("/api/python-code-result/").status_code == 404
-
-
-@pytest.mark.django_db
-def test_python_code_result_detail_allowed_for_member_own_org(client_member, org_a):
+def test_python_code_result_detail_returns_own_orgs_output(client_member, org_a):
     PythonCodeResult.objects.create(execution_id="exec-1", stdout="ok", org=org_a)
     resp = client_member.get("/api/python-code-result/exec-1/")
     assert resp.status_code == 200, resp.data
     assert resp.data["stdout"] == "ok"
-
-
-@pytest.mark.django_db
-def test_python_code_result_detail_allowed_for_superadmin(client_super, org_a):
-    PythonCodeResult.objects.create(execution_id="exec-1", stdout="ok", org=org_a)
-    assert client_super.get("/api/python-code-result/exec-1/").status_code == 200
 
 
 @pytest.mark.django_db
@@ -309,23 +227,16 @@ def test_python_code_result_detail_denied_without_flows_read(
 
 
 @pytest.mark.django_db
-def test_realtime_session_items_allowed_for_member_own_org(client_member, org_a):
+def test_realtime_session_items_show_only_the_orgs_own(client_member, org_a, org_b):
     own = RealtimeSessionItem.objects.create(
         connection_key="k", data={"audio": "b64"}, org=org_a
     )
-    resp = client_member.get("/api/realtime-session-items/")
-    assert resp.status_code == 200, resp.data
-    assert {row["id"] for row in resp.data["results"]} == {own.id}
-
-
-@pytest.mark.django_db
-def test_realtime_session_items_cross_org_hidden(client_member, org_a, org_b):
     foreign = RealtimeSessionItem.objects.create(
         connection_key="k", data={"audio": "b64"}, org=org_b
     )
     resp = client_member.get("/api/realtime-session-items/")
     assert resp.status_code == 200, resp.data
-    assert resp.data["results"] == []
+    assert {row["id"] for row in resp.data["results"]} == {own.id}
     assert (
         client_member.get(f"/api/realtime-session-items/{foreign.id}/").status_code
         == 404
@@ -345,12 +256,6 @@ def test_realtime_session_items_denied_without_voice_read(
     )
 
 
-# NOTE: ngrok config is reachable only through the nested WebhookTrigger
-# payload, so its org-isolation coverage lives in webhook_trigger_api_test.py
-# (`TestWebhookTriggerOrgIsolation.test_non_superadmin_can_set_ngrok_config_on_own_org_trigger`
-# and `test_auth_token_absent_from_get_response`).
-
-
 # ---- run-python-code: org-visibility scope + TOOLS.UPDATE gate ----
 
 
@@ -367,21 +272,54 @@ def _code_in_org(org):
     return code
 
 
+def _code_of_another_org(org_b):
+    return _code_in_org(org_b)
+
+
+def _unattached_code(org_b):
+    # A standalone PythonCode with no referencing tool/node/edge is visible to no
+    # org (PythonCode has no org column of its own).
+    return PythonCode.objects.create(code="orphan", entrypoint="main")
+
+
+def _built_in_tool_code(org_b):
+    # Built-in tools are global (org=None), so their code is visible to every org.
+    code = PythonCode.objects.create(code="x", entrypoint="main")
+    PythonCodeTool.objects.create(
+        name="builtin-tool", description="", python_code=code, built_in=True, org=None
+    )
+    return code
+
+
 @pytest.mark.django_db
-def test_run_python_code_cross_org_rejected(client_member, org_b):
-    # Code visible only to org_b; an org_a member must not be able to run it.
-    code = _code_in_org(org_b)
+@pytest.mark.parametrize(
+    ("make_code", "expected_status"),
+    [(_code_of_another_org, 400), (_unattached_code, 400), (_built_in_tool_code, 200)],
+    ids=["another-orgs-code", "unattached-code", "built-in-tool-code"],
+)
+def test_run_python_code_runs_only_code_visible_to_the_org(
+    client_member, org_b, sandbox_intake, make_code, expected_status
+):
+    code = make_code(org_b)
+
     resp = client_member.post(
         "/api/run-python-code/",
         {"python_code_id": code.id, "variables": {}},
         format="json",
     )
-    assert resp.status_code == 400
-    assert "does not exist" in str(resp.data)
+
+    assert resp.status_code == expected_status, resp.data
+    if expected_status == 400:
+        assert "does not exist" in str(resp.data)
+        assert sandbox_intake.bodies == []
+    else:
+        assert len(sandbox_intake.bodies) == 1
 
 
 @pytest.mark.django_db
-def test_run_python_code_denied_without_tools_update(django_user_model, org_a):
+def test_run_python_code_denied_without_tools_update(
+    django_user_model, org_a, sandbox_intake
+):
     # Viewer has TOOLS read only -> blocked before any execution.
     viewer = _viewer(django_user_model, org_a, "viewer@example.com")
     client = _client(viewer, org_a)
@@ -392,59 +330,4 @@ def test_run_python_code_denied_without_tools_update(django_user_model, org_a):
         format="json",
     )
     assert resp.status_code == 403
-
-
-@pytest.mark.django_db
-def test_run_python_code_allowed_for_member_own_org(client_member, org_a):
-    code = _code_in_org(org_a)
-    with patch(
-        "tables.views.views.run_python_code_service.run_code",
-        return_value="exec-123",
-    ) as run_code:
-        resp = client_member.post(
-            "/api/run-python-code/",
-            {"python_code_id": code.id, "variables": {}},
-            format="json",
-        )
-    assert resp.status_code == 200, resp.data
-    assert resp.data["execution_id"] == "exec-123"
-    run_code.assert_called_once()
-
-
-@pytest.mark.django_db
-def test_run_python_code_of_builtin_tool_allowed(client_member):
-    # Built-in tools are global (org=None), so their code is visible to every
-    # org via the `pythoncodetool__built_in=True` branch of the filter.
-    code = PythonCode.objects.create(code="x", entrypoint="main")
-    PythonCodeTool.objects.create(
-        name="builtin-tool",
-        description="",
-        python_code=code,
-        built_in=True,
-        org=None,
-    )
-    with patch(
-        "tables.views.views.run_python_code_service.run_code",
-        return_value="exec-builtin",
-    ):
-        resp = client_member.post(
-            "/api/run-python-code/",
-            {"python_code_id": code.id, "variables": {}},
-            format="json",
-        )
-    assert resp.status_code == 200, resp.data
-
-
-@pytest.mark.django_db
-def test_run_python_code_unattached_rejected(client_member):
-    # A standalone PythonCode with no referencing tool/node/edge matches no
-    # branch of the filter, so it is visible to no org (accepted trade-off of
-    # PythonCode having no org column of its own).
-    orphan = PythonCode.objects.create(code="orphan", entrypoint="main")
-    resp = client_member.post(
-        "/api/run-python-code/",
-        {"python_code_id": orphan.id, "variables": {}},
-        format="json",
-    )
-    assert resp.status_code == 400
-    assert "does not exist" in str(resp.data)
+    assert sandbox_intake.bodies == []

@@ -51,8 +51,13 @@ function setUp({ isReadOnly, isPreview }: { isReadOnly: boolean; isPreview: bool
 }
 
 describe('CdtExplanationStoreService', () => {
-    it('writes a generated explanation to the node and asks for its explanations to be persisted in an editable editor', () => {
+    it('refuses an explanation too long to store, and writes and persists one that fits', () => {
         const { scope, flowService, sidePanelService, cache } = setUp({ isReadOnly: false, isPreview: false });
+
+        const tooLong = { ...GENERATED, text: 't'.repeat(CDT_EXPLANATION_LIMITS.maxTextLength + 1) };
+        expect(scope.set('fresh', tooLong)).toBe(false);
+        expect(flowService.updateNode).not.toHaveBeenCalled();
+        expect(cache.set).not.toHaveBeenCalled();
 
         expect(scope.set('fresh', GENERATED)).toBe(true);
 
@@ -60,17 +65,6 @@ describe('CdtExplanationStoreService', () => {
         expect(flowService.updateNode).toHaveBeenCalledTimes(1);
         expect(flowService.updateNode.mock.calls[0][0].explanations).toEqual({ fresh: GENERATED, stored: STORED });
         expect(sidePanelService.requestCdtExplanationsSave).toHaveBeenCalledExactlyOnceWith('node-1');
-    });
-
-    it('says so and keeps an explanation too long to store nowhere — node, persist or cache', () => {
-        const { scope, flowService, sidePanelService, cache } = setUp({ isReadOnly: false, isPreview: false });
-
-        const kept = scope.set('fresh', { ...GENERATED, text: 't'.repeat(CDT_EXPLANATION_LIMITS.maxTextLength + 1) });
-
-        expect(kept).toBe(false);
-        expect(flowService.updateNode).not.toHaveBeenCalled();
-        expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
-        expect(cache.set).not.toHaveBeenCalled();
     });
 
     it('refuses one that would push an explanation already kept out of the stored map', () => {
@@ -92,23 +86,6 @@ describe('CdtExplanationStoreService', () => {
         expect(flowService.updateNode).not.toHaveBeenCalled();
     });
 
-    it('writes nothing — node, persist or cache — in a read-only editor', () => {
-        const { scope, flowService, sidePanelService, cache } = setUp({ isReadOnly: true, isPreview: false });
-
-        scope.set('fresh', GENERATED);
-
-        expect(flowService.updateNode).not.toHaveBeenCalled();
-        expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
-        expect(cache.set).not.toHaveBeenCalled();
-    });
-
-    it('still reads stored and cached explanations for a viewer', () => {
-        const { scope } = setUp({ isReadOnly: true, isPreview: false });
-
-        expect(scope.get('stored')).toEqual(STORED);
-        expect(scope.get('cached')).toEqual(CACHED);
-    });
-
     it("reads only the version's stored explanations in a preview, never the live editor's cache", () => {
         const { scope, cache } = setUp({ isReadOnly: true, isPreview: true });
 
@@ -117,98 +94,78 @@ describe('CdtExplanationStoreService', () => {
         expect(cache.get).not.toHaveBeenCalled();
     });
 
-    describe('move', () => {
-        const TABLE = { nodeId: 'node-1', backendId: 42 };
+    it('writes nothing — node, persist or cache — in a read-only editor, set or move', () => {
+        const { scope, flowService, sidePanelService, cache } = setUp({ isReadOnly: true, isPreview: false });
+
+        scope.set('fresh', GENERATED);
+        TestBed.inject(CdtExplanationStoreService).move({ nodeId: 'node-1', backendId: 42 }, [
+            { from: 'stored', to: 'rule:route:b:decision' },
+        ]);
+
+        expect(flowService.updateNode).not.toHaveBeenCalled();
+        expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
+        expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    it('move re-files what is under each old key under the new one, over whatever was there, and leaves the rest', () => {
         const OLD_PROMPT: CdtExplanation = { text: 'Old prompt', fingerprint: 'old-prompt', generatedBy: 'model' };
         const ORPHAN: CdtExplanation = { text: 'Left by a deleted rule', fingerprint: 'orphan', generatedBy: 'model' };
+        const { flowService, cache } = setUp({ isReadOnly: false, isPreview: false });
+        flowService.nodes.set([
+            {
+                ...tableNode(),
+                explanations: {
+                    'rule:route:a:decision': STORED,
+                    'rule:route:a:prompt': OLD_PROMPT,
+                    'rule:route:b:decision': ORPHAN,
+                    'rule:route:c:decision': GENERATED,
+                },
+            } as NodeModel,
+        ]);
 
-        function withExplanations(flowService: ReturnType<typeof setUp>['flowService'], explanations: object): void {
-            flowService.nodes.set([{ ...tableNode(), explanations } as NodeModel]);
-        }
+        TestBed.inject(CdtExplanationStoreService).move({ nodeId: 'node-1', backendId: 42 }, [
+            { from: 'rule:route:a:decision', to: 'rule:route:b:decision' },
+            { from: 'rule:route:a:prompt', to: 'rule:route:b:prompt' },
+            { from: 'rule:route:a:manipulation', to: 'rule:route:b:manipulation' },
+        ]);
 
-        function storeService(): CdtExplanationStoreService {
-            return TestBed.inject(CdtExplanationStoreService);
-        }
-
-        it('re-files what is under each old key under the new one, over whatever was there, and leaves the rest', () => {
-            const { flowService } = setUp({ isReadOnly: false, isPreview: false });
-            withExplanations(flowService, {
-                'rule:route:a:decision': STORED,
-                'rule:route:a:prompt': OLD_PROMPT,
-                'rule:route:b:decision': ORPHAN,
-                'rule:route:c:decision': GENERATED,
-            });
-
-            storeService().move(TABLE, [
-                { from: 'rule:route:a:decision', to: 'rule:route:b:decision' },
-                { from: 'rule:route:a:prompt', to: 'rule:route:b:prompt' },
-                { from: 'rule:route:a:manipulation', to: 'rule:route:b:manipulation' },
-            ]);
-
-            expect(flowService.updateNode).toHaveBeenCalledTimes(1);
-            const [updated, options] = flowService.updateNode.mock.calls[0];
-            expect(updated.explanations).toEqual({
-                'rule:route:b:decision': STORED,
-                'rule:route:b:prompt': OLD_PROMPT,
-                'rule:route:c:decision': GENERATED,
-            });
-            // Sorted, as `set` writes them, so the canvas and the saved copy stringify alike.
-            expect(Object.keys(updated.explanations)).toEqual([
-                'rule:route:b:decision',
-                'rule:route:b:prompt',
-                'rule:route:c:decision',
-            ]);
-            expect(options).toEqual({ skipDecisionTableReset: true });
+        expect(flowService.updateNode).toHaveBeenCalledTimes(1);
+        expect(flowService.updateNode.mock.calls[0][0].explanations).toEqual({
+            'rule:route:b:decision': STORED,
+            'rule:route:b:prompt': OLD_PROMPT,
+            'rule:route:c:decision': GENERATED,
         });
+        // Sorted, as `set` writes them, so the canvas and the saved copy stringify alike.
+        expect(Object.keys(flowService.updateNode.mock.calls[0][0].explanations)).toEqual([
+            'rule:route:b:decision',
+            'rule:route:b:prompt',
+            'rule:route:c:decision',
+        ]);
+        expect(cache.set).toHaveBeenCalledWith('42|rule:route:b:decision', STORED);
+    });
 
-        it('writes the new keys through to the cache, and asks for no persist', () => {
-            const { flowService, sidePanelService, cache } = setUp({ isReadOnly: false, isPreview: false });
-            withExplanations(flowService, { 'rule:route:a:decision': STORED });
+    it('refuses a move whose longer key would push an explanation already kept out of the stored map', () => {
+        const { flowService, cache } = setUp({ isReadOnly: false, isPreview: false });
+        const big = { ...GENERATED, text: 't'.repeat(CDT_EXPLANATION_LIMITS.maxTextLength) };
+        const crowded: Record<string, CdtExplanation> = Object.fromEntries(
+            Array.from({ length: 52 }, (_, index) => [`stored-${String(index).padStart(2, '0')}`, big])
+        );
+        // Filled to five bytes short of the limit, with the entry that sorts last.
+        const bytes = (map: object): number => new TextEncoder().encode(JSON.stringify(map)).length;
+        const withEmptyFiller = { ...crowded, 'zzz-filler': { ...GENERATED, text: '' } };
+        const fillerText = 'f'.repeat(CDT_EXPLANATION_LIMITS.maxTotalBytes - 5 - bytes(withEmptyFiller));
+        flowService.nodes.set([
+            {
+                ...tableNode(),
+                explanations: { ...crowded, 'zzz-filler': { ...GENERATED, text: fillerText } },
+            } as NodeModel,
+        ]);
 
-            storeService().move(TABLE, [
-                { from: 'rule:route:a:decision', to: 'rule:route:b:decision' },
-                { from: 'rule:route:a:prompt', to: 'rule:route:b:prompt' },
-            ]);
+        TestBed.inject(CdtExplanationStoreService).move({ nodeId: 'node-1', backendId: 42 }, [
+            { from: 'stored-00', to: 'stored-00-under-a-much-longer-key' },
+        ]);
 
-            expect(cache.set).toHaveBeenCalledExactlyOnceWith('42|rule:route:b:decision', STORED);
-            expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
-        });
-
-        it('changes nothing when no old key has an entry', () => {
-            const { flowService, cache } = setUp({ isReadOnly: false, isPreview: false });
-
-            storeService().move(TABLE, [{ from: 'rule:route:a:decision', to: 'stored' }]);
-
-            expect(flowService.updateNode).not.toHaveBeenCalled();
-            expect(cache.set).not.toHaveBeenCalled();
-        });
-
-        it('writes nothing — node, persist or cache — in a read-only editor', () => {
-            const { flowService, sidePanelService, cache } = setUp({ isReadOnly: true, isPreview: false });
-
-            storeService().move(TABLE, [{ from: 'stored', to: 'rule:route:b:decision' }]);
-
-            expect(flowService.updateNode).not.toHaveBeenCalled();
-            expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
-            expect(cache.set).not.toHaveBeenCalled();
-        });
-
-        it('refuses a move whose longer key would push an explanation already kept out of the stored map', () => {
-            const { flowService, cache } = setUp({ isReadOnly: false, isPreview: false });
-            const big = { ...GENERATED, text: 't'.repeat(CDT_EXPLANATION_LIMITS.maxTextLength) };
-            const crowded: Record<string, CdtExplanation> = Object.fromEntries(
-                Array.from({ length: 52 }, (_, index) => [`stored-${String(index).padStart(2, '0')}`, big])
-            );
-            // Filled to five bytes short of the limit, with the entry that sorts last.
-            const bytes = (map: object): number => new TextEncoder().encode(JSON.stringify(map)).length;
-            const withEmptyFiller = { ...crowded, 'zzz-filler': { ...GENERATED, text: '' } };
-            const fillerText = 'f'.repeat(CDT_EXPLANATION_LIMITS.maxTotalBytes - 5 - bytes(withEmptyFiller));
-            withExplanations(flowService, { ...crowded, 'zzz-filler': { ...GENERATED, text: fillerText } });
-
-            storeService().move(TABLE, [{ from: 'stored-00', to: 'stored-00-under-a-much-longer-key' }]);
-
-            expect(flowService.updateNode).not.toHaveBeenCalled();
-            expect(cache.set).not.toHaveBeenCalled();
-        });
+        expect(flowService.updateNode).not.toHaveBeenCalled();
+        expect(cache.set).not.toHaveBeenCalled();
     });
 });

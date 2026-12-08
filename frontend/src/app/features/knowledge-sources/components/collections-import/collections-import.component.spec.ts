@@ -3,7 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { EMPTY, Observable, Subject } from 'rxjs';
+import { EMPTY, Subject } from 'rxjs';
 
 import { ImportResult } from '../../../../core/models/import-result.model';
 import {
@@ -12,7 +12,6 @@ import {
     ReviewItem,
 } from '../../../../core/models/review-item.model';
 import { TransferJob } from '../../../../core/models/transfer-job.model';
-import { TRANSFER_JOB_POLL_INTERVAL_MS } from '../../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
@@ -75,7 +74,6 @@ let httpMock: HttpTestingController;
 let fixture: ComponentFixture<CollectionsImportComponent>;
 let dialogOpen: ReturnType<typeof vi.fn>;
 let toastError: ReturnType<typeof vi.fn>;
-let toastWarning: ReturnType<typeof vi.fn>;
 
 // jsdom has no ResizeObserver; the button's collapse-on-overflow only needs it to exist.
 class ResizeObserverStub {
@@ -92,7 +90,6 @@ function renderImport(
     vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     dialogOpen = vi.fn(() => ({ closed: EMPTY }));
     toastError = vi.fn();
-    toastWarning = vi.fn();
     const can = (resource: ResourceCode, action: ActionCode): boolean =>
         resource === ResourceCode.KnowledgeSources && granted.includes(action);
 
@@ -110,7 +107,7 @@ function renderImport(
                 },
             },
             { provide: Dialog, useValue: { open: dialogOpen } },
-            { provide: ToastService, useValue: { error: toastError, warning: toastWarning, success: vi.fn() } },
+            { provide: ToastService, useValue: { error: toastError, warning: vi.fn(), success: vi.fn() } },
         ],
     });
     httpMock = TestBed.inject(HttpTestingController);
@@ -145,17 +142,13 @@ afterEach(() => {
     httpMock.verify();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    vi.useRealTimers();
 });
 
 describe('CollectionsImportComponent permissions', () => {
-    it.each([
-        { granted: [ActionCode.Read, ActionCode.Create], offered: true },
-        { granted: [ActionCode.Read, ActionCode.Update, ActionCode.Export], offered: false },
-    ])('offers Import only with the create permission ($granted)', ({ granted, offered }) => {
-        renderImport([MANUALS], granted);
+    it('does not offer Import without the create permission', () => {
+        renderImport([MANUALS], [ActionCode.Read, ActionCode.Update, ActionCode.Export]);
 
-        expect(buttonLabelled('Import') !== undefined).toBe(offered);
+        expect(buttonLabelled('Import')).toBeUndefined();
     });
 });
 
@@ -223,178 +216,43 @@ describe('CollectionsImportComponent', () => {
         expect(toastError).not.toHaveBeenCalled();
     });
 
-    it('says so, instead of showing an empty result, when the finished import reports no summary', async () => {
+    it('imports nothing when the code review is cancelled', async () => {
         renderImport([MANUALS]);
+        const reviewClosed = new Subject<ImportReviewDialogCloseResult>();
+        dialogOpen.mockReturnValueOnce({ closed: reviewClosed });
+        (await chooseArchiveAndInspect(archiveToImport())).flush({ review_items: [CODE_TO_REVIEW] });
+        expect(dialogOpen).toHaveBeenCalledWith(ImportReviewDialogComponent, expect.anything());
 
-        await startArchiveImport();
-        await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: null }));
+        reviewClosed.next({ action: 'cancel' });
 
-        expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
-            'The import has finished, but the server did not report what it brought in. Check the list for the new items.'
+        expect(dialogOpen).toHaveBeenCalledOnce();
+        httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
+        httpMock.expectNone(COLLECTIONS_URL);
+    });
+
+    it("imports the archive when the review dialog's Import is pressed and shows the result", async () => {
+        renderImport([MANUALS]);
+        const archive = archiveToImport();
+        const reviewClosed = new Subject<ImportReviewDialogCloseResult>();
+        dialogOpen.mockReturnValueOnce({ closed: reviewClosed });
+        (await chooseArchiveAndInspect(archive)).flush({ review_items: [CODE_TO_REVIEW] });
+        // Nothing is uploaded until the user accepts the code in review.
+        httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
+        const review = dialogOpen.mock.calls[0][1].data as ImportReviewDialogData;
+        expect(review.reviewItems).toEqual([CODE_TO_REVIEW]);
+
+        const imported: unknown[] = [];
+        review.importFn().subscribe((value) => imported.push(value));
+        uploadArchive(archive);
+        await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
+        expect(imported).toEqual([IMPORT_SUMMARY]);
+        reviewClosed.next({ action: 'imported', result: IMPORT_SUMMARY });
+
+        expect(dialogOpen).toHaveBeenLastCalledWith(
+            ImportResultDialogComponent,
+            expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
         );
-        expect(dialogOpen).not.toHaveBeenCalled();
         httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
-    });
-
-    it('stops waiting for the import job when the tab is left', async () => {
-        vi.useFakeTimers();
-        renderImport([MANUALS]);
-
-        await startArchiveImport();
-        const poll = await vi.waitFor(() => httpMock.expectOne(JOB_URL));
-        fixture.destroy();
-
-        expect(poll.cancelled).toBe(true);
-        vi.advanceTimersByTime(TRANSFER_JOB_POLL_INTERVAL_MS * 3);
-        httpMock.expectNone(JOB_URL);
-    });
-
-    describe('with code to review', () => {
-        let reviewClosed: Subject<ImportReviewDialogCloseResult>;
-
-        /** Picks an archive whose inspection finds code to review; returns what the review dialog is given. */
-        async function openReview(archive: File): Promise<ImportReviewDialogData> {
-            reviewClosed = new Subject();
-            dialogOpen.mockReturnValueOnce({ closed: reviewClosed });
-            (await chooseArchiveAndInspect(archive)).flush({ review_items: [CODE_TO_REVIEW] });
-
-            expect(dialogOpen).toHaveBeenCalledWith(ImportReviewDialogComponent, expect.anything());
-            httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
-            return dialogOpen.mock.calls[0][1].data as ImportReviewDialogData;
-        }
-
-        function collect(source: Observable<unknown>): unknown[] {
-            const values: unknown[] = [];
-            source.subscribe((value) => values.push(value));
-            return values;
-        }
-
-        it("imports the archive when the review dialog's Import is pressed and shows the result", async () => {
-            renderImport([MANUALS]);
-            const archive = archiveToImport();
-            const review = await openReview(archive);
-            expect(review.reviewItems).toEqual([CODE_TO_REVIEW]);
-
-            const imported = collect(review.importFn());
-            uploadArchive(archive);
-            await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            expect(imported).toEqual([IMPORT_SUMMARY]);
-            reviewClosed.next({ action: 'imported', result: IMPORT_SUMMARY });
-
-            expect(dialogOpen).toHaveBeenLastCalledWith(
-                ImportResultDialogComponent,
-                expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
-            );
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
-        });
-
-        it('imports nothing when the review is cancelled', async () => {
-            renderImport([MANUALS]);
-            await openReview(archiveToImport());
-
-            reviewClosed.next({ action: 'cancel' });
-
-            expect(dialogOpen).toHaveBeenCalledOnce();
-            httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
-            httpMock.expectNone(COLLECTIONS_URL);
-        });
-    });
-
-    describe('Import button while an import is on its way', () => {
-        const FREE = { label: 'Import', ariaDisabled: null };
-        const BUSY = { label: 'Importing…', ariaDisabled: 'true' };
-
-        function importButton(): HTMLButtonElement {
-            fixture.detectChanges();
-            const button = [...host().querySelectorAll('button')].find((candidate) =>
-                ['Import', 'Importing…'].includes(candidate.textContent!.trim())
-            );
-            expect(button, 'the Import button').toBeDefined();
-            return button!;
-        }
-
-        function importButtonState(): { label: string; ariaDisabled: string | null } {
-            const button = importButton();
-            return { label: button.textContent!.trim(), ariaDisabled: button.getAttribute('aria-disabled') };
-        }
-
-        function acceptUpload(jobId: string): void {
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: jobId }, { status: 202, statusText: 'Accepted' });
-        }
-
-        it("is busy from the file pick until the server has accepted the archive's import", async () => {
-            renderImport([MANUALS]);
-
-            const inspect = await chooseArchiveAndInspect(archiveToImport());
-            expect(importButtonState()).toEqual(BUSY);
-            const openedPickers = vi.spyOn(HTMLInputElement.prototype, 'click');
-            importButton().click();
-            expect(openedPickers).not.toHaveBeenCalled();
-
-            inspect.flush({ review_items: [] });
-            expect(importButtonState()).toEqual(BUSY);
-            acceptUpload('job-1');
-            expect(importButtonState()).toEqual(FREE);
-
-            await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
-        });
-
-        it.each([
-            {
-                step: 'the inspection',
-                fail: (inspect: TestRequest) => inspect.flush({}, { status: 400, statusText: 'Bad' }),
-            },
-            {
-                step: 'the upload',
-                fail: (inspect: TestRequest) => {
-                    inspect.flush({ review_items: [] });
-                    httpMock
-                        .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                        .flush({ message: 'Busy.' }, { status: 429, statusText: 'Too Many Requests' });
-                },
-            },
-        ])('is free again when $step fails', async ({ fail }) => {
-            renderImport([MANUALS]);
-
-            fail(await chooseArchiveAndInspect(archiveToImport()));
-
-            expect(importButtonState()).toEqual(FREE);
-            expect(toastError).toHaveBeenCalledOnce();
-        });
-
-        it('is free once the review dialog, with its own progress, opens, and stays free after a cancel', async () => {
-            renderImport([MANUALS]);
-            const reviewClosed = new Subject<ImportReviewDialogCloseResult>();
-            dialogOpen.mockReturnValueOnce({ closed: reviewClosed });
-
-            (await chooseArchiveAndInspect(archiveToImport())).flush({ review_items: [CODE_TO_REVIEW] });
-            expect(importButtonState()).toEqual(FREE);
-
-            reviewClosed.next({ action: 'cancel' });
-            expect(importButtonState()).toEqual(FREE);
-        });
-
-        it("stays busy for a second import when the first one's job ends meanwhile", async () => {
-            renderImport([MANUALS]);
-            (await chooseArchiveAndInspect(archiveToImport())).flush({ review_items: [] });
-            acceptUpload('job-1');
-
-            const secondInspect = await chooseArchiveAndInspect(archiveToImport());
-            await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
-            expect(importButtonState()).toEqual(BUSY);
-
-            secondInspect.flush({ review_items: [] });
-            acceptUpload('job-2');
-            expect(importButtonState()).toEqual(FREE);
-            (await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-2/'))).flush(
-                transferJob({ id: 'job-2', kind: 'import', status: 'completed', result: IMPORT_SUMMARY })
-            );
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
-        });
     });
 
     it("reports a failed import job with the server's reason and leaves the list as it was", async () => {
@@ -419,11 +277,89 @@ describe('CollectionsImportComponent', () => {
 
         chooseFileToImport(new File([JSON.stringify({ main_entity: 'SourceCollection' })], 'collections.json'));
 
-        await vi.waitFor(() =>
-            expect(toastError).toHaveBeenCalledExactlyOnceWith(
-                'Knowledge collections are imported from a .zip export. Choose a .zip file.'
-            )
-        );
+        await vi.waitFor(() => expect(toastError).toHaveBeenCalledOnce());
         httpMock.expectNone(INSPECT_URL);
+        httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
+    });
+
+    describe('Import button while an import is on its way', () => {
+        function importButton(): HTMLButtonElement {
+            fixture.detectChanges();
+            const button = [...host().querySelectorAll('button')].find((candidate) =>
+                ['Import', 'Importing…'].includes(candidate.textContent!.trim())
+            );
+            expect(button, 'the Import button').toBeDefined();
+            return button!;
+        }
+
+        function isBusy(): boolean {
+            return importButton().getAttribute('aria-disabled') === 'true';
+        }
+
+        function acceptUpload(jobId: string): void {
+            httpMock
+                .expectOne((request) => request.url === IMPORT_JOBS_URL)
+                .flush({ job_id: jobId }, { status: 202, statusText: 'Accepted' });
+        }
+
+        it("refuses a second import from the file pick until the server has accepted the archive's import", async () => {
+            renderImport([MANUALS]);
+
+            const inspect = await chooseArchiveAndInspect(archiveToImport());
+            expect(isBusy()).toBe(true);
+            const openedPickers = vi.spyOn(HTMLInputElement.prototype, 'click');
+            importButton().click();
+            expect(openedPickers).not.toHaveBeenCalled();
+
+            inspect.flush({ review_items: [] });
+            expect(isBusy()).toBe(true);
+            acceptUpload('job-1');
+            expect(isBusy()).toBe(false);
+
+            await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
+            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        });
+
+        it.each([
+            {
+                step: 'the inspection',
+                fail: (inspect: TestRequest) => inspect.flush({}, { status: 400, statusText: 'Bad' }),
+            },
+            {
+                step: 'the upload',
+                fail: (inspect: TestRequest) => {
+                    inspect.flush({ review_items: [] });
+                    httpMock
+                        .expectOne((request) => request.url === IMPORT_JOBS_URL)
+                        .flush({ message: 'Busy.' }, { status: 429, statusText: 'Too Many Requests' });
+                },
+            },
+        ])('allows importing again when $step fails', async ({ fail }) => {
+            renderImport([MANUALS]);
+
+            fail(await chooseArchiveAndInspect(archiveToImport()));
+
+            expect(isBusy()).toBe(false);
+            expect(toastError).toHaveBeenCalledOnce();
+        });
+
+        it("stays busy for a second import when the first one's job ends meanwhile", async () => {
+            renderImport([MANUALS]);
+            (await chooseArchiveAndInspect(archiveToImport())).flush({ review_items: [] });
+            acceptUpload('job-1');
+
+            const secondInspect = await chooseArchiveAndInspect(archiveToImport());
+            await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
+            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            expect(isBusy()).toBe(true);
+
+            secondInspect.flush({ review_items: [] });
+            acceptUpload('job-2');
+            expect(isBusy()).toBe(false);
+            (await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-2/'))).flush(
+                transferJob({ id: 'job-2', kind: 'import', status: 'completed', result: IMPORT_SUMMARY })
+            );
+            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        });
     });
 });

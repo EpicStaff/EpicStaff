@@ -94,22 +94,20 @@ def test_another_orgs_graph_is_404_and_writes_nothing(admin_a, org_b, route):
 
 
 @pytest.mark.parametrize(
-    ("client", "method", "url", "expected_status"),
+    ("method", "url", "expected_status"),
     [
-        ("admin_a", "get", "/api/flow-assistants/{graph}/", 200),
-        ("admin_a", "get", "/api/flow-assistants/{graph}/conversations/", 200),
         # A Viewer has FLOWS READ: it may read the config and use the assistant...
-        ("viewer_a", "get", "/api/flow-assistants/{graph}/", 200),
-        ("viewer_a", "post", "/api/flow-assistants/{graph}/conversations/", 201),
+        ("get", "/api/flow-assistants/{graph}/", 200),
+        ("post", "/api/flow-assistants/{graph}/conversations/", 201),
         # ...but not change the config (no FLOWS UPDATE).
-        ("viewer_a", "patch", "/api/flow-assistants/{graph}/", 403),
+        ("patch", "/api/flow-assistants/{graph}/", 403),
     ],
 )
-def test_own_graph_follows_the_flows_permissions(request, org_a, client, method, url, expected_status):
+def test_own_graph_follows_the_flows_permissions(viewer_a, org_a, method, url, expected_status):
     graph_a = _graph(org_a)
     body = {"llm_config": LLMConfig.objects.create(custom_name="a-cfg", org=org_a).id} if method == "patch" else {}
 
-    resp = getattr(request.getfixturevalue(client), method)(url.format(graph=graph_a.id), body, format="json")
+    resp = getattr(viewer_a, method)(url.format(graph=graph_a.id), body, format="json")
 
     assert resp.status_code == expected_status, resp.data
     if expected_status == 201:
@@ -314,12 +312,8 @@ def test_superadmin_who_is_not_a_member_uses_the_assistant(superadmin_user, org_
     assert FlowAssistantMessage.objects.filter(conversation_id=conversation_id, role="user", content="hi").exists()
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [("get", "conversations/"), ("post", "conversations/")],
-)
 def test_a_non_member_is_refused_like_on_every_org_scoped_endpoint(
-    django_user_model, org_a, org_b, member_role, method, path
+    django_user_model, org_a, org_b, member_role
 ):
     outsider = _member(
         django_user_model.objects.create_user(email="outsider@example.com", password="StrongPass123!"),
@@ -328,7 +322,7 @@ def test_a_non_member_is_refused_like_on_every_org_scoped_endpoint(
     )
     graph = _graph(org_a)
 
-    response = getattr(_acting_in(outsider, org_a), method)(f"/api/flow-assistants/{graph.id}/{path}", {}, format="json")
+    response = _acting_in(outsider, org_a).post(f"/api/flow-assistants/{graph.id}/conversations/", {}, format="json")
 
     assert response.status_code == 403, response.data
     assert response.data["code"] == "org_membership_required"

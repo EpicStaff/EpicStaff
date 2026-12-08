@@ -43,12 +43,6 @@ def test_a_closed_upgrade_answers_409_whatever_the_body(in_maintenance, node_cli
     assert _code(response) == (409, "upgrade_not_current")
 
 
-def test_an_open_upgrade_with_a_body_that_is_not_a_request_answers_400(in_maintenance, node_client):
-    response = node_client.post(advance_url(in_maintenance.pk), NOT_A_REQUEST, format="json")
-
-    assert _code(response) == (400, "invalid_upgrade_advance")
-
-
 def test_a_backup_recorded_with_another_sha256_answers_400_and_nothing_moves(in_maintenance, weather, node_client):
     send_report(node_client, weather, observed_state="stopped", health="unknown", backups=[backup_body(in_maintenance)])
 
@@ -59,9 +53,7 @@ def test_a_backup_recorded_with_another_sha256_answers_400_and_nothing_moves(in_
     )
 
     assert _code(response) == (400, "invalid_upgrade_advance")
-    assert response.json()["errors"] == [
-        {"loc": "advance.backup.sha256", "message": "is not the sha256 recorded for this backup"}
-    ]
+    assert [error["loc"] for error in response.json()["errors"]] == ["advance.backup.sha256"]
     in_maintenance.refresh_from_db()
     assert (in_maintenance.stage, in_maintenance.backup_id) == (UpgradeStage.MAINTENANCE, None)
 

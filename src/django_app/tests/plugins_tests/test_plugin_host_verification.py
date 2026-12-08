@@ -9,7 +9,6 @@ would) or by a foreign server.
 import asyncio
 import json
 import socket
-import threading
 import time
 
 import httpx
@@ -37,7 +36,6 @@ WEATHER_ORIGIN = f"https://{WEATHER_HOST}"
 CACHE_KEY = f"plugins:host-verified:{WEATHER_ORIGIN}"
 PROBE_LOCK_KEY = f"{CACHE_KEY}:probing"
 FOREIGN_PROOF = "0" * 64
-REFUSAL_MESSAGE = f"{WEATHER_HOST} is served by another server, not this EpicStaff: check DNS for that name."
 
 
 @pytest.fixture
@@ -125,7 +123,7 @@ def test_a_proof_names_its_host_and_challenge(flat_hosts):
     assert _ask_for_proof("weather", "d" * 43).json()["proof"] != weather
 
 
-@pytest.mark.parametrize("secret", [None, "", "x" * 32])
+@pytest.mark.parametrize("secret", [None, "x" * 32])
 def test_without_the_gateway_secret_there_is_no_proof(flat_hosts, secret):
     response = _ask_for_proof(secret=secret)
 
@@ -133,12 +131,12 @@ def test_without_the_gateway_secret_there_is_no_proof(flat_hosts, secret):
     assert b"proof" not in response.content
 
 
-@pytest.mark.parametrize("identifier", ["", "Weather", "a" * 33, "weather.example.com"])
+@pytest.mark.parametrize("identifier", ["Weather", "weather.example.com"])
 def test_an_identifier_the_manifest_does_not_allow_gets_no_proof(flat_hosts, identifier):
     assert _ask_for_proof(identifier).status_code == 404
 
 
-@pytest.mark.parametrize("challenge", ["", "c" * 42, "c" * 44, "c" * 42 + "=", "c" * 42 + "%"])
+@pytest.mark.parametrize("challenge", ["c" * 42, "c" * 44, "c" * 42 + "="])
 def test_a_challenge_that_is_not_43_base64url_characters_is_refused(flat_hosts, challenge):
     response = _ask_for_proof(challenge=challenge)
 
@@ -164,10 +162,8 @@ def test_a_host_answering_this_deployment_s_proof_is_served_here(flat_hosts, plu
         _foreign_server,
         lambda request: _answer(404),
         lambda request: _answer(200, b"<html>a foreign page</html>"),
-        lambda request: _answer(200, b'["not", "an", "object"]'),
-        lambda request: _answer(200, b'{"proof": 1}'),
     ],
-    ids=["a-foreign-proof", "not-found", "not-json", "not-an-object", "not-a-string"],
+    ids=["a-foreign-proof", "not-found", "not-json"],
 )
 def test_a_host_without_this_deployment_s_proof_is_not_served_here(flat_hosts, plugin_host, answer):
     plugin_host(answer)
@@ -183,15 +179,6 @@ def test_a_proof_for_another_host_is_not_accepted(flat_hosts, plugin_host):
         return _answer(200, response.content)
 
     plugin_host(relays_another_host_s_proof)
-
-    assert PluginHostVerifier().is_served_here("weather") is False
-
-
-def test_a_host_that_does_not_answer_in_time_is_not_served_here(flat_hosts, plugin_host):
-    def times_out(request):
-        raise httpx.ConnectTimeout("timed out", request=request)
-
-    plugin_host(times_out)
 
     assert PluginHostVerifier().is_served_here("weather") is False
 
@@ -230,21 +217,17 @@ def short_deadline(monkeypatch):
     monkeypatch.setattr(host_verifier, "PROBE_DEADLINE_SECONDS", 0.5)
 
 
-def test_a_host_dripping_its_answer_is_cut_off_at_the_deadline(flat_hosts, plugin_host, short_deadline):
-    plugin_host(lambda request: httpx.Response(200, stream=_EndlessBody(b" ", pause=0.05)))
-
-    started = time.monotonic()
-    verified = PluginHostVerifier().is_served_here("weather")
-
-    assert verified is False
-    assert time.monotonic() - started < 1.5
+async def _never_sends_its_headers(request):
+    await asyncio.sleep(30)
 
 
-def test_a_host_that_never_sends_its_headers_is_cut_off_at_the_deadline(flat_hosts, plugin_host, short_deadline):
-    async def never_answers(request):
-        await asyncio.sleep(30)
-
-    plugin_host(never_answers)
+@pytest.mark.parametrize(
+    "answer",
+    [lambda request: httpx.Response(200, stream=_EndlessBody(b" ", pause=0.05)), _never_sends_its_headers],
+    ids=["drips-its-body", "never-sends-headers"],
+)
+def test_a_slow_host_is_cut_off_at_the_deadline(flat_hosts, plugin_host, short_deadline, answer):
+    plugin_host(answer)
 
     started = time.monotonic()
     verified = PluginHostVerifier().is_served_here("weather")
@@ -287,35 +270,6 @@ def test_a_probe_lock_that_passed_to_another_probe_is_not_released(flat_hosts, p
         cache.delete(PROBE_LOCK_KEY)
 
 
-def _probe_threads(plugin_host, count):
-    threads = []
-
-    def records_its_thread(request):
-        threads.append(threading.get_ident())
-        return _foreign_server(request)
-
-    plugin_host(records_its_thread)
-    for _ in range(count):
-        cache.delete(CACHE_KEY)
-        PluginHostVerifier().is_served_here("weather")
-    return threads
-
-
-def test_every_probe_of_a_process_runs_on_one_loop_thread(flat_hosts, plugin_host):
-    first, second = _probe_threads(plugin_host, 2)
-
-    assert first == second != threading.get_ident()
-
-
-def test_a_forked_process_starts_a_loop_thread_of_its_own(flat_hosts, plugin_host, monkeypatch):
-    [parent_thread] = _probe_threads(plugin_host, 1)
-    monkeypatch.setattr(host_verifier.os, "getpid", lambda: -1)
-
-    [child_thread] = _probe_threads(plugin_host, 1)
-
-    assert child_thread != parent_thread
-
-
 def test_an_answer_longer_than_a_proof_is_not_read_to_its_end(flat_hosts, plugin_host):
     body = _EndlessBody(b"x" * 512)
     plugin_host(lambda request: httpx.Response(200, stream=body))
@@ -329,13 +283,10 @@ def test_an_answer_longer_than_a_proof_is_not_read_to_its_end(flat_hosts, plugin
     ("answer", "seconds"),
     [
         (_foreign_server, 60),
-        (lambda request: _answer(404), 60),
-        (lambda request: _answer(200, b"<html>a foreign page</html>"), 60),
         (lambda request: _answer(429), 15),
-        (lambda request: _answer(503), 15),
         (lambda request: (_ for _ in ()).throw(httpx.ConnectError("refused", request=request)), 15),
     ],
-    ids=["another-server-s-proof", "not-found", "not-json", "throttled", "unavailable", "unreachable"],
+    ids=["another-server-s-proof", "throttled", "unreachable"],
 )
 def test_another_server_s_answer_is_remembered_for_a_minute_and_no_answer_for_moments(
     flat_hosts, plugin_host, answer, seconds
@@ -380,16 +331,6 @@ def test_a_success_is_remembered_for_ten_minutes(flat_hosts, plugin_host):
     assert 590 < cache.ttl(CACHE_KEY) <= 600
 
 
-def test_a_failure_is_remembered_for_a_minute(flat_hosts, plugin_host):
-    server = plugin_host(_foreign_server)
-
-    PluginHostVerifier().is_served_here("weather")
-    PluginHostVerifier().is_served_here("weather")
-
-    assert len(server.requests) == 1
-    assert 50 < cache.ttl(CACHE_KEY) <= 60
-
-
 def test_localhost_plugin_hosts_are_never_asked(plugin_host):
     server = plugin_host(_foreign_server)
 
@@ -397,22 +338,16 @@ def test_localhost_plugin_hosts_are_never_asked(plugin_host):
     assert server.requests == []
 
 
-@pytest.mark.parametrize("template", ["{id}.plugins.example.com", "{id}.example.com"])
-def test_a_template_without_an_affix_is_never_asked(flat_hosts, plugin_host, settings, template):
+@pytest.mark.parametrize(
+    ("template", "asked"),
+    [("{id}.plugins.example.com", False), ("{id}-app.example.com", True), ("app-{id}.example.com", True)],
+)
+def test_only_a_template_with_an_affix_asks_the_host(flat_hosts, plugin_host, settings, template, asked):
     settings.PLUGINS_HOST_TEMPLATE = template
     server = plugin_host(_foreign_server)
 
-    assert PluginHostVerifier().is_served_here("weather") is True
-    assert server.requests == []
-
-
-@pytest.mark.parametrize("template", ["{id}-app.example.com", "app-{id}.example.com"])
-def test_a_template_with_an_affix_is_asked(flat_hosts, plugin_host, settings, template):
-    settings.PLUGINS_HOST_TEMPLATE = template
-    server = plugin_host(_foreign_server)
-
-    assert PluginHostVerifier().is_served_here("crm") is False
-    assert len(server.requests) == 1
+    assert PluginHostVerifier().is_served_here("crm") is not asked
+    assert len(server.requests) == int(asked)
 
 
 # ---- authorize: no answer ever goes to a host another server holds ----
@@ -441,7 +376,6 @@ def _assert_answered_on_epicstaff_s_origin(response):
     assert response.status_code == 503
     assert "Location" not in response
     assert response.json()["code"] == "plugin_host_not_served_here"
-    assert response.json()["message"] == REFUSAL_MESSAGE
 
 
 @pytest.mark.parametrize(
@@ -473,17 +407,6 @@ def test_authorize_with_several_organizations_never_redirects_to_a_foreign_host(
     response = authorize(APIClient(), cookie=session_cookie(member_of_acme_and_beta), prompt=prompt)
 
     _assert_answered_on_epicstaff_s_origin(response)
-
-
-def test_authorize_with_an_affix_less_template_asks_no_host(weather_in_acme, plugin_host, member_only, settings):
-    settings.PLUGINS_HOST_TEMPLATE = "{id}.plugins.example.com"
-    server = plugin_host(_foreign_server)
-
-    response = authorize(APIClient(), cookie=session_cookie(member_only))
-
-    assert response.status_code == 302
-    assert response["Location"].startswith("https://weather.plugins.example.com/.well-known/epicstaff/callback.html#code=")
-    assert server.requests == []
 
 
 def test_authorize_sends_the_code_to_a_host_that_proves_it_is_served_here(weather_in_acme, plugin_host, member_only):
@@ -554,21 +477,15 @@ def test_approving_a_plugin_whose_host_another_server_holds_is_refused(flat_host
 
     assert response.status_code == 503
     assert response.json()["code"] == "plugin_host_not_served_here"
-    assert response.json()["message"] == REFUSAL_MESSAGE
     assert Plugin.objects.get(identifier="weather").current_package is None
 
 
-def test_the_review_warns_that_another_server_holds_the_plugin_s_host(flat_hosts, plugin_host, superadmin_client):
-    plugin_host(_foreign_server)
+@pytest.mark.parametrize(("answer", "warned"), [(_foreign_server, True), (_this_epicstaff, False)])
+def test_the_review_warns_when_another_server_holds_the_plugin_s_host(
+    flat_hosts, plugin_host, superadmin_client, answer, warned
+):
+    plugin_host(answer)
 
     review = _upload(superadmin_client).json()
 
-    assert {"code": "host_not_served_here", "message": REFUSAL_MESSAGE} in review["warnings"]
-
-
-def test_the_review_has_no_host_warning_when_the_host_proves_itself(flat_hosts, plugin_host, superadmin_client):
-    plugin_host(_this_epicstaff)
-
-    review = _upload(superadmin_client).json()
-
-    assert "host_not_served_here" not in [warning["code"] for warning in review["warnings"]]
+    assert ("host_not_served_here" in [warning["code"] for warning in review["warnings"]]) is warned

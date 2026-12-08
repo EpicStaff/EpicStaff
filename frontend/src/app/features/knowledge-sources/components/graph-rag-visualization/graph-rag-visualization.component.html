@@ -69,11 +69,21 @@
 
             <div class="visualization__stats">
                 <span class="visualization__toolbar-label"
-                    >of <span class="visualization__toolbar-value">{{ totalEntityCount() }}</span>
+                    >of
+                    <span
+                        class="visualization__toolbar-value"
+                        data-test="graph-rag-entity-total"
+                        >{{ totalEntityCount() }}</span
+                    >
                 </span>
                 <span class="divider">/</span>
                 <span class="visualization__toolbar-label"
-                    >Relationships: <span class="visualization__toolbar-value">{{ relationshipCount() }}</span>
+                    >Relationships:
+                    <span
+                        class="visualization__toolbar-value"
+                        data-test="graph-rag-relationship-count"
+                        >{{ relationshipCount() }}</span
+                    >
                 </span>
             </div>
 
