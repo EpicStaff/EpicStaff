@@ -49,6 +49,7 @@
             [attr.aria-label]="primaryTab.searchPlaceholder ?? 'Search'"
             [ngModel]="primarySearch()"
             (ngModelChange)="primarySearch.set($event)"
+            [ngModelOptions]="{ standalone: true }"
         />
 
         <div class="list">
@@ -86,6 +87,7 @@
             [attr.aria-label]="labelsTab.searchPlaceholder ?? 'Search label'"
             [ngModel]="labelSearch()"
             (ngModelChange)="labelSearch.set($event)"
+            [ngModelOptions]="{ standalone: true }"
         />
 
         <div class="list">
@@ -134,7 +136,7 @@
             type="outline-primary"
             (click)="toggleSelectAll()"
         >
-            {{ isAllSelected() ? 'Exclude All' : 'Select All' }}
+            {{ isAllSelected() ? 'Exclude all' : 'Select all' }}
         </app-button>
         <div class="footer-right">
             <app-button
@@ -147,7 +149,7 @@
                 type="primary"
                 (click)="save()"
             >
-                Save Changes
+                Save changes
             </app-button>
         </div>
     </footer>

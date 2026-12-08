@@ -1,23 +1,18 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { GlobalPositionStrategy } from '@angular/cdk/overlay';
-import { HttpErrorResponse } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
-import { of, throwError } from 'rxjs';
+import { Observable, of } from 'rxjs';
 
 import { PhoneLayoutService } from '../../../core/services/phone-layout.service';
+import { ActiveOrgService } from '../../../services/auth/active-org.service';
+import { ConfigService } from '../../../services/config';
 import { ToastService } from '../../../services/notifications';
-import { ChatBindingsDialogComponent } from '../components/chat-bindings-dialog/chat-bindings-dialog.component';
-import {
-    MY_DESK_ALIAS_TITLE_ID,
-    MyDeskAliasDialogComponent,
-} from '../components/my-desk-alias-dialog/my-desk-alias-dialog.component';
-import { CHAT_BINDING_DEFAULTS, ChatBinding, ChatMyAliasResult } from '../models/chat.model';
-import { ChatApiService } from './chat-api.service';
+import { CHAT_BINDING_DEFAULTS, ChatBinding } from '../models/chat.model';
 import { ChatBindingActionsService } from './chat-binding-actions.service';
-import { ChatDesksStorageService } from './chat-desks-storage.service';
 
 const binding: ChatBinding = {
     ...CHAT_BINDING_DEFAULTS,
@@ -40,144 +35,137 @@ const binding: ChatBinding = {
     updated_at: '',
 };
 
+const bindingsUrl = '/chat/operator/v1/bindings';
+
 describe('ChatBindingActionsService', () => {
     let service: ChatBindingActionsService;
-    const chatApi = { pauseBinding: vi.fn(), resumeBinding: vi.fn(), deleteBinding: vi.fn(), getSnippet: vi.fn() };
+    let httpMock: HttpTestingController;
     const confirmation = { confirm: vi.fn(), confirmDelete: vi.fn() };
     const toast = { error: vi.fn(), success: vi.fn() };
     const dialog = { open: vi.fn() };
     const isPhone = signal(false);
-    const desksStorage = { reload: vi.fn() };
     const router = { navigate: vi.fn(() => Promise.resolve(true)) };
 
-    function collect(source: ReturnType<ChatBindingActionsService['pause']>): boolean[] {
-        const values: boolean[] = [];
+    function collect<T>(source: Observable<T>): T[] {
+        const values: T[] = [];
         source.subscribe((value) => values.push(value));
         return values;
     }
+
+    const failWith = (url: string, method: string, body: object, status: number): void =>
+        httpMock.expectOne({ method, url }).flush(body, { status, statusText: 'Error' });
 
     beforeEach(() => {
         vi.clearAllMocks();
         isPhone.set(false);
         TestBed.configureTestingModule({
             providers: [
-                { provide: ChatApiService, useValue: chatApi },
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { chatApiUrl: '/chat/' } as unknown as ConfigService },
                 { provide: ConfirmationDialogService, useValue: confirmation },
                 { provide: ToastService, useValue: toast },
                 { provide: Dialog, useValue: dialog },
                 { provide: PhoneLayoutService, useValue: { isPhone } },
-                { provide: ChatDesksStorageService, useValue: desksStorage },
                 { provide: Router, useValue: router },
             ],
         });
+        TestBed.inject(ActiveOrgService).set(1);
         service = TestBed.inject(ChatBindingActionsService);
+        httpMock = TestBed.inject(HttpTestingController);
     });
 
-    it('opens the create dialog, emits the created desk or null, reloads the desks on every close and opens a created one', () => {
-        const results: (ChatBinding | null)[] = [];
-        dialog.open.mockReturnValueOnce({ closed: of(binding) });
-        service.create().subscribe((created) => results.push(created));
-        expect(dialog.open).toHaveBeenCalledWith(
-            ChatBindingsDialogComponent,
-            expect.objectContaining({ data: { binding: null } })
-        );
+    afterEach(() => {
+        httpMock.verify();
+        localStorage.clear();
+    });
 
-        dialog.open.mockReturnValueOnce({ closed: of(undefined) });
-        service.create().subscribe((created) => results.push(created));
-        expect(results).toEqual([binding, null]);
-        expect(desksStorage.reload).toHaveBeenCalledTimes(2);
-        expect(router.navigate).toHaveBeenCalledTimes(1);
+    it('creates a desk in the dialog, opens a created one, and reloads the desks on every close', () => {
+        dialog.open.mockReturnValueOnce({ closed: of(binding) }).mockReturnValueOnce({ closed: of(undefined) });
+
+        expect(collect(service.create())).toEqual([binding]);
         expect(router.navigate).toHaveBeenCalledWith(['/chat-bindings', 'b-1']);
+        httpMock.expectOne({ method: 'GET', url: bindingsUrl }).flush([binding]);
+
+        // Escape after a create that showed a secret closes without a result: the desks still reload.
+        expect(collect(service.create())).toEqual([null]);
+        expect(router.navigate).toHaveBeenCalledTimes(1);
+        httpMock.expectOne({ method: 'GET', url: bindingsUrl }).flush([binding]);
     });
 
-    it("opens a desk's settings and emits once when the dialog closes, saved or not", () => {
-        let closes = 0;
-        dialog.open.mockReturnValueOnce({ closed: of(undefined) }).mockReturnValueOnce({ closed: of(binding) });
-        service.openSettings(binding).subscribe(() => closes++);
-        service.openSettings(binding).subscribe(() => closes++);
-
-        expect(dialog.open.mock.calls.map(([component, config]) => [component, config.data])).toEqual([
-            [ChatBindingsDialogComponent, { binding }],
-            [ChatBindingsDialogComponent, { binding }],
-        ]);
-        expect(closes).toBe(2);
-    });
-
-    it('opens my name on a desk, named by its title, and emits what was saved, or null', () => {
-        const saved: ChatMyAliasResult = { binding_id: 'b-1', alias: 'Mike', visible_name: 'Mike' };
-        const results: (ChatMyAliasResult | null)[] = [];
-        dialog.open.mockReturnValueOnce({ closed: of(saved) }).mockReturnValueOnce({ closed: of(undefined) });
-
-        service.editMyAlias(binding).subscribe((result) => results.push(result));
-        service.editMyAlias(binding).subscribe((result) => results.push(result));
-
-        expect(dialog.open).toHaveBeenCalledWith(
-            MyDeskAliasDialogComponent,
-            expect.objectContaining({ data: { binding }, ariaLabelledBy: MY_DESK_ALIAS_TITLE_ID })
+    it('escapes the desk name in the pause confirmation, which is HTML', () => {
+        confirmation.confirm.mockReturnValueOnce(of(false));
+        collect(service.pause(binding));
+        expect(confirmation.confirm).toHaveBeenCalledWith(
+            expect.objectContaining({ message: expect.stringContaining('<strong>Q&amp;A</strong>') })
         );
-        expect(results).toEqual([saved, null]);
     });
 
-    it('opens the desk dialogs at their width on wider screens, and as full-width sheets from the bottom on phones', () => {
-        dialog.open.mockReturnValue({ closed: of(undefined) });
-        service.create().subscribe();
-        service.editMyAlias(binding).subscribe();
-        expect(dialog.open.mock.calls.map(([, config]) => config.width)).toEqual(['720px', '480px']);
-        expect(dialog.open.mock.calls.every(([, config]) => !config.positionStrategy)).toBe(true);
-
-        dialog.open.mockClear();
-        isPhone.set(true);
-        service.openSettings(binding).subscribe();
-        service.editMyAlias(binding).subscribe();
-        for (const [, config] of dialog.open.mock.calls) {
-            expect(config).toEqual(expect.objectContaining({ width: '100vw', maxWidth: '100vw' }));
-            expect(config.positionStrategy).toBeInstanceOf(GlobalPositionStrategy);
+    it.each([
+        { action: 'pause', confirm: 'confirm', url: `${bindingsUrl}/b-1/pause`, method: 'POST' },
+        { action: 'delete', confirm: 'confirmDelete', url: `${bindingsUrl}/b-1`, method: 'DELETE' },
+    ] as const)(
+        'reports no change when a confirmed $action fails, and toasts it',
+        ({ action, confirm, url, method }) => {
+            confirmation[confirm].mockReturnValueOnce(of(true));
+            const values = collect(service[action](binding));
+            failWith(
+                url,
+                method,
+                {
+                    type: 'server_error',
+                    errors: [{ code: 'internal_error', detail: 'Refused.', attr: null, context: null }],
+                },
+                500
+            );
+            expect(values).toEqual([]);
+            expect(toast.error).toHaveBeenCalled();
         }
+    );
+
+    it('resumes without asking and reports the change', () => {
+        const values = collect(service.resume(binding));
+        httpMock.expectOne({ method: 'POST', url: `${bindingsUrl}/b-1/resume` }).flush(binding);
+        expect(values).toEqual([true]);
+        expect(confirmation.confirm).not.toHaveBeenCalled();
     });
 
-    it('pauses only after a danger confirm naming the escaped binding, and sends nothing when cancelled', () => {
+    // A contract refusal stored the fresh errors on the desk, so the caller must reload it.
+    it.each([
+        { code: 'contract_failed', status: 400, reportsChange: true },
+        { code: 'unknown_flow', status: 400, reportsChange: true },
+        { code: 'internal_error', status: 500, reportsChange: false },
+    ])('toasts a $code resume refusal, reporting a change: $reportsChange', ({ code, status, reportsChange }) => {
+        const values = collect(service.resume(binding));
+        failWith(
+            `${bindingsUrl}/b-1/resume`,
+            'POST',
+            { type: 'client_error', errors: [{ code, detail: 'Resume refused.', attr: null, context: null }] },
+            status
+        );
+        expect(values).toEqual(reportsChange ? [true] : []);
+        expect(toast.error).toHaveBeenCalled();
+    });
+
+    it('pauses a desk only once confirmed', () => {
         confirmation.confirm.mockReturnValueOnce(of(false));
         expect(collect(service.pause(binding))).toEqual([]);
-        expect(chatApi.pauseBinding).not.toHaveBeenCalled();
+        httpMock.expectNone(`${bindingsUrl}/b-1/pause`);
 
         confirmation.confirm.mockReturnValueOnce(of(true));
-        chatApi.pauseBinding.mockReturnValue(of({ ...binding, is_active: false }));
-        expect(collect(service.pause(binding))).toEqual([true]);
-        expect(chatApi.pauseBinding).toHaveBeenCalledWith('b-1');
-        expect(confirmation.confirm.mock.calls[1][0]).toEqual(
-            expect.objectContaining({
-                title: 'Pause the desk?',
-                confirmText: 'Pause',
-                type: 'danger',
-                message: expect.stringContaining('Q&amp;A'),
-            })
-        );
+        const values = collect(service.pause(binding));
+        httpMock.expectOne({ method: 'POST', url: `${bindingsUrl}/b-1/pause` }).flush({ ...binding, is_active: false });
+        expect(values).toEqual([true]);
     });
 
-    it('resumes without a confirm and reports a refused resume as a change after toasting it', () => {
-        chatApi.resumeBinding.mockReturnValueOnce(of(binding));
-        expect(collect(service.resume(binding))).toEqual([true]);
-        expect(confirmation.confirm).not.toHaveBeenCalled();
-
-        chatApi.resumeBinding.mockReturnValueOnce(
-            throwError(() => new HttpErrorResponse({ status: 400, error: { code: 'contract_failed', message: 'No.' } }))
-        );
-        expect(collect(service.resume(binding))).toEqual([true]);
-        expect(toast.error).toHaveBeenCalled();
-
-        chatApi.resumeBinding.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
-        expect(collect(service.resume(binding))).toEqual([]);
-        expect(toast.error).toHaveBeenCalledTimes(2);
-    });
-
-    it('deletes after confirmDelete with the raw name, and toasts a failure without reporting a change', () => {
-        confirmation.confirmDelete.mockReturnValue(of(true));
-        chatApi.deleteBinding.mockReturnValueOnce(of(undefined));
-        expect(collect(service.delete(binding))).toEqual([true]);
-        expect(confirmation.confirmDelete).toHaveBeenCalledWith('Q&A');
-
-        chatApi.deleteBinding.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    it('deletes a desk only once confirmed', () => {
+        confirmation.confirmDelete.mockReturnValueOnce(of(false));
         expect(collect(service.delete(binding))).toEqual([]);
-        expect(toast.error).toHaveBeenCalled();
+        httpMock.expectNone(`${bindingsUrl}/b-1`);
+
+        confirmation.confirmDelete.mockReturnValueOnce(of(true));
+        const values = collect(service.delete(binding));
+        httpMock.expectOne({ method: 'DELETE', url: `${bindingsUrl}/b-1` }).flush(null);
+        expect(values).toEqual([true]);
     });
 });

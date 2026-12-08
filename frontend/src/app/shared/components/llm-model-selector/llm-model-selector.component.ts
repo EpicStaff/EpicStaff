@@ -138,6 +138,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                                 [ngModel]="searchTerm()"
                                 [ngModelOptions]="{ standalone: true }"
                                 (ngModelChange)="searchTerm.set($event)"
+                                data-test="llm-model-selector-search-input"
                                 placeholder="Search models..."
                                 aria-label="Search models"
                                 (click)="$event.stopPropagation()"
@@ -170,6 +171,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                                 </div>
                                 @for (config of group.configs; track config.id) {
                                     <app-llm-model-item
+                                        data-test="llm-model-selector-option"
                                         [config]="config"
                                         [isSelected]="selectedConfigId() === config.id"
                                         (selected)="selectConfig($event)"
@@ -450,7 +452,7 @@ const PANEL_MIN_WIDTH_PX = 280;
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValueAccessor {
-    @Input() placeholder: string = 'Select LLM model';
+    @Input() placeholder: string = 'Select AI model';
     @Input() loading: boolean = false;
 
     // Which pool of model configs to offer. Defaults to 'llm' so every existing
@@ -494,7 +496,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     );
 
     public readonly createButtonLabel = computed<string>(() =>
-        this.kind() === 'realtime' ? 'Create Realtime Model' : 'Create LLM Model'
+        this.kind() === 'realtime' ? 'Create realtime model' : 'Create AI model'
     );
 
     public readonly groupedConfigs = computed(() => {

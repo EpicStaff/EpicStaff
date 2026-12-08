@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from manager.domain.enums import WheelStatus
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.models import Wheel
 
 SHA256 = "a" * 64
@@ -88,14 +89,18 @@ def test_completing_records_the_built_file_and_drops_an_earlier_failure():
     assert wheel.error is None
 
 
-def test_failing_records_the_reason_in_words():
-    """The reason is what a client is told; it is read off the row, not the exception."""
+def test_failing_records_the_code_and_keeps_the_users_own_words():
+    """What a client reads is chosen from the code when the row is answered; the row
+    keeps the failure's own words only when they name nothing but the user's input."""
     wheel = make_wheel()
 
-    wheel.mark_as_failed(RuntimeError("Could not build a wheel from this source."))
+    wheel.mark_as_failed(EnvironmentBuildError("Could not build a wheel from this source."))
 
     assert wheel.status is WheelStatus.FAILED
-    assert wheel.error == "Could not build a wheel from this source."
+    assert (wheel.error_code, wheel.error) == (
+        "build_failed",
+        "Could not build a wheel from this source.",
+    )
 
 
 @pytest.mark.parametrize(
@@ -113,4 +118,4 @@ def test_taking_a_wheel_back_to_work_drops_the_reason_it_failed_before(transitio
     getattr(wheel, transition)()
 
     assert wheel.status is status
-    assert wheel.error is None
+    assert (wheel.error_code, wheel.error) == (None, None)

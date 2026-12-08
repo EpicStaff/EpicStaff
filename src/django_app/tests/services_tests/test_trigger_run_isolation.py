@@ -1,6 +1,6 @@
 import pytest
 
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 from tables.models import PythonCode
 from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTriggerNode
 from tables.models.session_models import Session
@@ -52,7 +52,9 @@ def _statuses(graphs):
 @pytest.mark.django_db
 @pytest.mark.usefixtures("no_registration_side_effects", "first_publish_fails")
 def test_webhook_trigger_starts_remaining_flows_after_one_fails(default_org):
-    webhook_trigger = WebhookTrigger.objects.create(path="shared-path", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="shared-path", org=default_org
+    )
     graphs = [
         Graph.objects.create(name=f"webhook flow {index}", org=default_org)
         for index in range(2)
@@ -65,7 +67,9 @@ def test_webhook_trigger_starts_remaining_flows_after_one_fails(default_org):
             python_code=PythonCode.objects.create(code="def main(): return None"),
         )
 
-    WebhookTriggerService().handle_webhook_trigger(path="shared-path", payload={"a": 1})
+    WebhookTriggerService().handle_webhook_trigger(
+        path="shared-path", payload={"a": 1}, config_id=trigger_config_id(default_org.id, "shared-path")
+    )
 
     assert _statuses(graphs) == [Session.SessionStatus.ERROR, Session.SessionStatus.PENDING]
 
@@ -73,7 +77,9 @@ def test_webhook_trigger_starts_remaining_flows_after_one_fails(default_org):
 @pytest.mark.django_db
 @pytest.mark.usefixtures("no_registration_side_effects", "first_publish_fails")
 def test_telegram_trigger_starts_remaining_flows_after_one_fails(default_org):
-    webhook_trigger = WebhookTrigger.objects.create(path="shared-tg-path", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="shared-tg-path", org=default_org
+    )
     graphs = [
         Graph.objects.create(name=f"telegram flow {index}", org=default_org)
         for index in range(2)
@@ -83,6 +89,10 @@ def test_telegram_trigger_starts_remaining_flows_after_one_fails(default_org):
             graph=graph, node_name="telegram", webhook_trigger=webhook_trigger
         )
 
-    TelegramTriggerService().handle_telegram_trigger(path="shared-tg-path", payload={"m": 1})
+    TelegramTriggerService().handle_telegram_trigger(
+        path="shared-tg-path",
+        payload={"m": 1},
+        config_id=trigger_config_id(default_org.id, "shared-tg-path"),
+    )
 
     assert _statuses(graphs) == [Session.SessionStatus.ERROR, Session.SessionStatus.PENDING]

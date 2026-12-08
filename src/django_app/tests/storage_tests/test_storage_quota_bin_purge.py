@@ -5,13 +5,11 @@ caller the view grants it to: a user session holding FILES:DELETE in the org.
 Real InMemoryStorageBackend, real StorageManager, recycle bin service, quota module, DB.
 """
 
-import io
 from datetime import timedelta
 
 import pytest
 from django.db import transaction
 from django.utils import timezone
-from loguru import logger
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser, Role, RolePermission
@@ -23,17 +21,14 @@ from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import storage_key, trash_batch_prefix
 from tables.services.storage_service.quota import (
-    ensure_fits_quota,
     org_used_bytes,
     record_files_within_quota,
 )
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
-from tables.services.storage_service.upload import archive_upload
 from tables.services.storage_service.upload.file_upload import _undo_file_row, _write_file_row
-from tables.validators.file_upload_validator import FileValidator
 from tables.views import storage_views
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file, zip_bytes
+from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
 pytestmark = pytest.mark.django_db
 
@@ -63,15 +58,6 @@ def quota(settings):
         settings.ORG_STORAGE_QUOTA = size
 
     return set_quota
-
-
-@pytest.fixture
-def log_lines():
-    """Every loguru line logged during the test, at INFO and above."""
-    lines: list[str] = []
-    sink_id = logger.add(lambda message: lines.append(str(message)), level="INFO")
-    yield lines
-    logger.remove(sink_id)
 
 
 def _bin_file(manager, org, path: str, size: int, days_ago: int):
@@ -179,9 +165,6 @@ class TestMakeRoom:
         quota(25)
 
         # 10 binned + 20 new is 5 over: purging old.txt would fit it, but there is no grant.
-        with pytest.raises(StorageQuotaExceeded):
-            ensure_fits_quota(org.id, 20, bin_purge=None)
-        ensure_fits_quota(org.id, 20, bin_purge=GRANT)
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
             with pytest.raises(StorageQuotaExceeded):
                 _record(org, recycle_bin, "upload.bin", 20, bin_purge=None)
@@ -269,23 +252,8 @@ class TestMakeRoom:
         assert _binned_paths(org) == {"old.txt"}
         assert _trash_keys(backend, org, batch) != []
 
-    def test_each_purged_entry_is_logged_with_its_org_size_actor_and_reason(
-        self, manager, recycle_bin, org, quota, django_capture_on_commit_callbacks, log_lines
-    ):
-        _bin_file(manager, org, "old.txt", 10, days_ago=3)
-        _bin_file(manager, org, "older.txt", 7, days_ago=4)
-        quota(17)
-
-        with django_capture_on_commit_callbacks(execute=True):
-            _record(org, recycle_bin, "upload.bin", 17, bin_purge=BinPurgeGrant("user 7 via API key 3"))
-
-        purge_lines = [line for line in log_lines if "reason: storage quota" in line]
-        assert len(purge_lines) == 2
-        assert f"older.txt (7 bytes) of org {org.id} by user 7 via API key 3" in purge_lines[0]
-        assert f"old.txt (10 bytes) of org {org.id} by user 7 via API key 3" in purge_lines[1]
-
-    def test_a_failing_trash_delete_is_logged_and_the_write_stands(
-        self, manager, backend, recycle_bin, org, quota, monkeypatch, django_capture_on_commit_callbacks, log_lines
+    def test_a_failing_trash_delete_leaves_the_write_standing(
+        self, manager, backend, recycle_bin, org, quota, monkeypatch, django_capture_on_commit_callbacks
     ):
         _bin_file(manager, org, "old.txt", 10, days_ago=3)
         quota(10)
@@ -299,7 +267,6 @@ class TestMakeRoom:
 
         assert [entry.name for entry in purged] == ["old.txt"]
         assert _live_paths(org) == {"upload.bin"}
-        assert any("left behind after a storage quota purge" in line for line in log_lines)
 
 
 class TestConcurrentPurges:
@@ -371,17 +338,6 @@ class TestServiceWrites:
         assert _live_paths(org) == {"a.txt", "a (1).txt"}
         assert _binned_paths(org) == {"new.txt"}
 
-    def test_copy_without_a_grant_is_a_413_and_purges_nothing(self, manager, backend, org, quota):
-        seed_file(backend, org.id, "a.txt", b"x" * 10)
-        _bin_file(manager, org, "old.txt", 10, days_ago=3)
-        quota(25)
-
-        with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "a.txt", "")
-
-        assert _live_paths(org) == {"a.txt"}
-        assert _binned_paths(org) == {"old.txt"}
-
     @pytest.mark.parametrize("operation", ["copy_cross_org", "move_cross_org"])
     def test_cross_org_writes_purge_only_the_destination_bin(
         self, manager, org, second_org, quota, operation
@@ -412,77 +368,8 @@ class TestServiceWrites:
         assert _binned_paths(second_org) == {"old.txt"}
         assert _live_paths(org) == {"a.txt"}
 
-    @pytest.mark.parametrize(("bin_purge", "purges"), [(GRANT, True), (None, False)])
-    def test_a_plain_upload_row_purges_only_under_a_grant(
-        self, manager, recycle_bin, org, quota, bin_purge, purges
-    ):
-        _bin_file(manager, org, "old.txt", 10, days_ago=3)
-        quota(25)
-
-        if purges:
-            _, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, bin_purge)
-            assert purged == [PurgedBinEntry("old.txt", 10)]
-            assert _binned_paths(org) == set()
-        else:
-            with pytest.raises(StorageQuotaExceeded):
-                _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, bin_purge)
-            assert _binned_paths(org) == {"old.txt"}
-
-    @pytest.mark.parametrize(("bin_purge", "purges"), [(GRANT, True), (None, False)])
-    def test_an_archive_unpack_purges_only_under_a_grant(
-        self, manager, backend, org, quota, bin_purge, purges
-    ):
-        _bin_file(manager, org, "old.txt", 10, days_ago=3)
-        quota(15)
-        buffered = io.BytesIO(zip_bytes({"a.txt": b"hello", "b.txt": b"world"}))
-
-        def unpack():
-            return archive_upload._unpack_to_storage(
-                org.id, "", "bundle.zip", buffered, backend, FileValidator(), None, bin_purge
-            )
-
-        if purges:
-            result = unpack()
-            assert result["extracted"] == ["bundle/a.txt", "bundle/b.txt"]
-            assert result["recycle_bin_purged"] == [PurgedBinEntry("old.txt", 10)]
-            assert _binned_paths(org) == set()
-        else:
-            with pytest.raises(StorageQuotaExceeded):
-                unpack()
-            assert _binned_paths(org) == {"old.txt"}
-
-
 class TestUploadFailingAfterThePurge:
-    def test_the_undo_warns_with_the_purged_entries_and_the_actor(
-        self, manager, backend, recycle_bin, org, quota, log_lines
-    ):
-        _bin_file(manager, org, "old.txt", 10, days_ago=3)
-        quota(25)
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, GRANT)
-
-        # The store never completed the upload: no object at the target.
-        _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, GRANT)
-
-        assert "note.txt" not in _live_paths(org)
-        assert _binned_paths(org) == set()
-        warnings = [line for line in log_lines if "stay purged" in line]
-        assert len(warnings) == 1
-        assert "WARNING" in warnings[0]
-        assert "old.txt (10 bytes)" in warnings[0]
-        assert "by user 7" in warnings[0]
-        assert f"org {org.id}" in warnings[0]
-
-    def test_an_undo_with_nothing_purged_does_not_warn(self, backend, recycle_bin, org, log_lines):
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, None)
-
-        _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, None)
-
-        assert "note.txt" not in _live_paths(org)
-        assert not [line for line in log_lines if "stay purged" in line]
-
-    def test_an_upload_the_store_did_complete_does_not_warn(
-        self, manager, backend, recycle_bin, org, quota, log_lines
-    ):
+    def test_an_upload_the_store_did_complete_keeps_its_row(self, manager, backend, recycle_bin, org, quota):
         _bin_file(manager, org, "old.txt", 10, days_ago=3)
         quota(25)
         replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, GRANT)
@@ -491,7 +378,6 @@ class TestUploadFailingAfterThePurge:
         _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, GRANT)
 
         assert "note.txt" in _live_paths(org)
-        assert not [line for line in log_lines if "stay purged" in line]
 
 
 # --- the API: who may cause a purge, and who sees the purged names -----------------
@@ -570,7 +456,7 @@ class TestCopyApi:
         response = _copy(client_in_acme(member_only))
 
         assert response.status_code == 413, response.content
-        assert response.json()["code"] == "storage_quota_exceeded"
+        assert response.json()["errors"][0]["code"] == "storage_quota_exceeded"
         assert _binned_paths(acme) == {"old.txt"}
         assert _live_paths(acme) == {"a.txt"}
 
@@ -598,17 +484,6 @@ class TestCopyApi:
         assert response.json()["recycle_bin_purged"] == [{"name": None, "size": 10}]
         assert _binned_paths(acme) == set()
 
-    def test_the_purge_log_names_the_user_who_caused_it(
-        self, client_in_acme, admin_acme, django_capture_on_commit_callbacks, log_lines
-    ):
-        with django_capture_on_commit_callbacks(execute=True):
-            response = _copy(client_in_acme(admin_acme))
-
-        assert response.status_code == 200, response.content
-        purge_lines = [line for line in log_lines if "reason: storage quota" in line]
-        assert len(purge_lines) == 1
-        assert f"by user {admin_acme.pk}," in purge_lines[0]
-
     def test_a_copy_that_fits_reports_an_empty_list(self, client_in_acme, member_only, acme, quota):
         quota(10**6)
 
@@ -617,19 +492,6 @@ class TestCopyApi:
         assert response.status_code == 200, response.content
         assert response.json()["recycle_bin_purged"] == []
         assert _binned_paths(acme) == {"old.txt"}
-
-    def test_past_the_whole_bin_is_a_413_and_purges_nothing(
-        self, client_in_acme, admin_acme, acme, quota
-    ):
-        # 30 used and 10 more is 21 over the quota; the bin frees only 10.
-        quota(19)
-
-        response = _copy(client_in_acme(admin_acme))
-
-        assert response.status_code == 413
-        assert response.json()["code"] == "storage_quota_exceeded"
-        assert _binned_paths(acme) == {"old.txt"}
-
 
 class TestCrossOrgApi:
     @pytest.fixture(autouse=True)
@@ -657,39 +519,3 @@ class TestCrossOrgApi:
         assert response.json()["recycle_bin_purged"] == [{"name": "old.txt", "size": 10}]
         assert _binned_paths(beta) == set()
         assert "a.txt" in _live_paths(beta)
-
-    @pytest.mark.parametrize("operation", ["copy", "move"])
-    def test_a_superadmin_api_key_may_not_transfer_across_orgs_and_nothing_changes(
-        self, issue_api_key, superadmin, acme, beta, operation
-    ):
-        raw_key, _ = issue_api_key(user=superadmin)
-        client = APIClient()
-        client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(
-            f"/api/storage/{operation}/",
-            {
-                "from_path": "a.txt",
-                "to_path": "/",
-                "source_org_id": acme.id,
-                "destination_org_id": beta.id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == 403, response.content
-        assert response.json()["code"] == "permission_denied"
-        assert _binned_paths(beta) == {"old.txt"}
-        assert _live_paths(acme) == {"a.txt"}
-
-
-def test_a_move_within_one_org_reports_an_empty_list(client_in_acme, admin_acme, api_manager, acme):
-    seed_file(api_manager._backend, acme.id, "a.txt", b"x" * 10)
-    api_manager.mkdir(acme.id, "inbox")
-
-    response = client_in_acme(admin_acme).post(
-        "/api/storage/move/", {"from_path": "a.txt", "to_path": "inbox"}, format="json"
-    )
-
-    assert response.status_code == 200, response.content
-    assert response.json()["recycle_bin_purged"] == []

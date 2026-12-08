@@ -50,7 +50,7 @@
                 }
                 <!-- Provider Selection; the dialog opens with the focus here, its first field. -->
                 <app-radio-button
-                    cdkFocusInitial
+                    [autofocus]="true"
                     label="Voice Provider"
                     tooltipText="Select which AI provider handles this agent's real-time voice calls."
                     [options]="providers"
@@ -62,12 +62,12 @@
                 @if (activeProvider() === 'openai') {
                     <div class="form-section">
                         <div class="section-header">
-                            <h3>OpenAI Config</h3>
+                            <h3>OpenAI model configuration</h3>
                         </div>
                         <app-select
                             formControlName="openai_config"
                             [items]="openaiConfigItems()"
-                            placeholder="Select OpenAI config"
+                            placeholder="Select OpenAI model configuration"
                         />
                     </div>
                 }
@@ -75,12 +75,12 @@
                 @if (activeProvider() === 'elevenlabs') {
                     <div class="form-section">
                         <div class="section-header">
-                            <h3>ElevenLabs Config</h3>
+                            <h3>ElevenLabs model configuration</h3>
                         </div>
                         <app-select
                             formControlName="elevenlabs_config"
                             [items]="elevenLabsConfigItems()"
-                            placeholder="Select ElevenLabs config"
+                            placeholder="Select ElevenLabs model configuration"
                         />
                     </div>
                 }
@@ -88,12 +88,12 @@
                 @if (activeProvider() === 'gemini') {
                     <div class="form-section">
                         <div class="section-header">
-                            <h3>Gemini Config</h3>
+                            <h3>Gemini model configuration</h3>
                         </div>
                         <app-select
                             formControlName="gemini_config"
                             [items]="geminiConfigItems()"
-                            placeholder="Select Gemini config"
+                            placeholder="Select Gemini model configuration"
                         />
                     </div>
                 }

@@ -24,8 +24,9 @@ import {
 } from '@shared/components';
 import { DEFAULT_STEP_SIZE } from '@shared/constants';
 import { ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
-import { ApiErrorItem } from '@shared/models';
+import { ApiErrorDetail } from '@shared/models';
 
+import { applyChunkOverlapLimit } from '../../../helpers/chunk-overlap-limit.util';
 import { GraphRagFileType, GraphRagIndexConfig } from '../../../models/graph-rag.model';
 
 const CONFIG_FIELDS = [
@@ -150,6 +151,8 @@ export class AppGraphRagParametersComponent implements OnInit {
                 [Validators.required, Validators.min(1), Validators.max(100)],
             ],
         });
+        const chunkOverlapLimit = applyChunkOverlapLimit(this.form);
+        this.destroyRef.onDestroy(() => chunkOverlapLimit?.unsubscribe());
         this.formValue.set(this.form.value);
         this.formSnapshot.set(this.form.value);
     }
@@ -172,8 +175,13 @@ export class AppGraphRagParametersComponent implements OnInit {
         this.reset.emit();
     }
 
-    setServerErrors(errors: ApiErrorItem[]): void {
+    setServerErrors(errors: ApiErrorDetail[]): void {
         this.serverErrorsRef.setErrors(errors);
+    }
+
+    /** Whether every error names a field of this form, so it is shown under that field. */
+    hasFieldsFor(errors: ApiErrorDetail[]): boolean {
+        return errors.every((error) => error.attr !== null && this.form.contains(error.attr));
     }
 
     onJsonValidChange(isValid: boolean): void {

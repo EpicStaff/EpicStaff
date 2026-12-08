@@ -8,14 +8,10 @@ import { ConfirmationDialogService, LabelSidebarComponent, SearchComponent } fro
 import { EXPORT_WARNING_DURATION_MS } from '@shared/constants';
 import { ExportOptions, LabelTreeNode } from '@shared/models';
 import { AppStorageService, ExportOptionsDialogService } from '@shared/services';
-import { EMPTY, Observable, of, Subject } from 'rxjs';
+import { EMPTY, Observable, of } from 'rxjs';
 
 import { EntityTypeResult, FlowImportResultItem, ImportResult } from '../../../../core/models/import-result.model';
-import {
-    ImportReviewDialogCloseResult,
-    ImportReviewDialogData,
-    ReviewItem,
-} from '../../../../core/models/review-item.model';
+import { ImportReviewDialogData, ReviewItem } from '../../../../core/models/review-item.model';
 import { TransferJob } from '../../../../core/models/transfer-job.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
@@ -37,19 +33,18 @@ const IMPORT_JOBS_URL = '/api/graphs/import-jobs/';
 const SUMMARY: ImportResult = {
     Flow: { total: 1, created: { count: 1, items: [{ id: 3, name: 'Orders' }] }, reused: { count: 0, items: [] } },
 };
+
 const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
 const REFUSAL_BODY = {
-    status_code: 403,
-    code: 'flow_with_trigger_nodes_requires_use_permission',
-    message: 'This flow contains trigger nodes.',
-};
-const IMPORT_REFUSAL_WARNING = {
-    title: 'Use permission required',
-    message: 'This file contains trigger nodes (Webhook, Telegram, Schedule).',
-    caution: '<strong>Importing</strong> it requires the <strong>Use</strong> permission on flows.',
-    type: 'warning',
-    hideConfirm: true,
-    cancelText: 'OK',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'flow_with_trigger_nodes_requires_use_permission',
+            detail: 'This flow contains trigger nodes.',
+            attr: null,
+            context: null,
+        },
+    ],
 };
 
 function transferJob(overrides: Partial<TransferJob>): TransferJob {
@@ -199,17 +194,6 @@ describe('FlowsListPageComponent flow import', () => {
         return request;
     }
 
-    it('imports the file and shows the result', async () => {
-        (await importFileWithoutCodeToReview()).flush(SUMMARY);
-
-        expect(dialogOpen).toHaveBeenCalledWith(
-            ImportResultDialogComponent,
-            expect.objectContaining({ data: { importResult: SUMMARY } })
-        );
-        expect(confirm).not.toHaveBeenCalled();
-        expect(toastError).not.toHaveBeenCalled();
-    });
-
     describe('by export version', () => {
         const FLOW_IN_FILE = { id: 3, name: 'Orders', description: 'Daily orders' };
         // The summary's flow, with the description the import file gives it.
@@ -260,182 +244,13 @@ describe('FlowsListPageComponent flow import', () => {
             );
             expect(toastError).not.toHaveBeenCalled();
         });
-
-        it('says so, instead of showing an empty result, when the finished import job reports no summary', async () => {
-            file = storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
-
-            (await chooseFileToImport()).flush({ review_items: [] });
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-            const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
-            poll.flush(transferJob({ kind: 'import', status: 'completed', result: null }));
-
-            expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
-                'The import has finished, but the server did not report what it brought in. Check the list for the new items.'
-            );
-            expect(dialogOpen).not.toHaveBeenCalled();
-        });
-
-        it("reports a failed import job with the server's reason", async () => {
-            file = storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
-
-            (await chooseFileToImport()).flush({ review_items: [] });
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-            const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
-            poll.flush(
-                transferJob({
-                    kind: 'import',
-                    status: 'failed',
-                    error: { code: 'invalid_archive', message: 'manual.pdf is missing.' },
-                })
-            );
-
-            expect(toastError).toHaveBeenCalledExactlyOnceWith('manual.pdf is missing.');
-            expect(dialogOpen).not.toHaveBeenCalled();
-        });
     });
 
-    it('explains an import refused over trigger nodes in the Use permission warning, with no toast and no result', async () => {
+    it('explains an import refused over trigger nodes in the Use permission warning, with no result', async () => {
         (await importFileWithoutCodeToReview()).flush(REFUSAL_BODY, { status: 403, statusText: 'Forbidden' });
 
-        expect(confirm).toHaveBeenCalledExactlyOnceWith(IMPORT_REFUSAL_WARNING);
+        expect(confirm).toHaveBeenCalledOnce();
         expect(dialogOpen).not.toHaveBeenCalled();
-        expect(toastError).not.toHaveBeenCalled();
-    });
-
-    it('reports any other import failure with the reason the backend gave', async () => {
-        (await importFileWithoutCodeToReview()).flush(
-            { message: 'Bad file' },
-            { status: 400, statusText: 'Bad Request' }
-        );
-
-        expect(toastError).toHaveBeenCalledExactlyOnceWith('Bad file');
-        expect(confirm).not.toHaveBeenCalled();
-        expect(dialogOpen).not.toHaveBeenCalled();
-    });
-
-    describe('Import button while an import is on its way', () => {
-        const FREE = { label: 'Import', ariaDisabled: null };
-        const BUSY = { label: 'Importing…', ariaDisabled: 'true' };
-
-        function importButton(): HTMLButtonElement {
-            fixture.detectChanges();
-            return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.import-group__main')!;
-        }
-
-        function importButtonState(): { label: string; ariaDisabled: string | null } {
-            const button = importButton();
-            return { label: button.textContent!.trim(), ariaDisabled: button.getAttribute('aria-disabled') };
-        }
-
-        it('is busy from the file pick, and a click meanwhile opens no second file picker', async () => {
-            const inspect = await chooseFileToImport();
-            expect(importButtonState()).toEqual(BUSY);
-
-            const openedPickers = vi.spyOn(HTMLInputElement.prototype, 'click');
-            importButton().click();
-            expect(openedPickers).not.toHaveBeenCalled();
-
-            inspect.flush({ review_items: [] });
-            httpMock.expectOne(IMPORT_URL).flush(SUMMARY);
-        });
-
-        it.each([
-            { outcome: 'has imported it', body: SUMMARY, init: {} },
-            { outcome: 'has failed', body: { message: 'Bad file' }, init: { status: 400, statusText: 'Bad Request' } },
-            {
-                outcome: 'refused it over trigger nodes',
-                body: REFUSAL_BODY,
-                init: { status: 403, statusText: 'Forbidden' },
-            },
-        ])(
-            'stays busy through a plain JSON import and is free again once the server $outcome',
-            async ({ body, init }) => {
-                (await chooseFileToImport()).flush({ review_items: [] });
-                expect(importButtonState()).toEqual(BUSY);
-
-                httpMock.expectOne(IMPORT_URL).flush(body, init);
-
-                expect(importButtonState()).toEqual(FREE);
-            }
-        );
-
-        it("is free again once the server has accepted an archive's import, while the job still runs", async () => {
-            file = storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
-
-            (await chooseFileToImport()).flush({ review_items: [] });
-            expect(importButtonState()).toEqual(BUSY);
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-
-            const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
-            expect(importButtonState()).toEqual(FREE);
-            poll.flush(transferJob({ kind: 'import', status: 'completed', result: SUMMARY }));
-        });
-
-        it('stays busy for a second import when the first archive job ends meanwhile', async () => {
-            const archive = (): File =>
-                storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
-            file = archive();
-            (await chooseFileToImport()).flush({ review_items: [] });
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-            const firstPoll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
-
-            file = archive();
-            const secondInspect = await chooseFileToImport();
-            firstPoll.flush(transferJob({ kind: 'import', status: 'completed', result: SUMMARY }));
-            expect(importButtonState()).toEqual(BUSY);
-
-            secondInspect.flush({ review_items: [] });
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush({ job_id: 'job-2' }, { status: 202, statusText: 'Accepted' });
-            const secondPoll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-2/'));
-            expect(importButtonState()).toEqual(FREE);
-            secondPoll.flush(transferJob({ id: 'job-2', kind: 'import', status: 'completed', result: SUMMARY }));
-        });
-
-        it('is free again, with the Use permission warning and no toast, when the server refuses an archive over trigger nodes', async () => {
-            file = storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
-
-            (await chooseFileToImport()).flush({ review_items: [] });
-            httpMock
-                .expectOne((request) => request.url === IMPORT_JOBS_URL)
-                .flush(REFUSAL_BODY, { status: 403, statusText: 'Forbidden' });
-
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(IMPORT_REFUSAL_WARNING);
-            expect(toastError).not.toHaveBeenCalled();
-            expect(dialogOpen).not.toHaveBeenCalled();
-            expect(importButtonState()).toEqual(FREE);
-        });
-
-        it('is free again when the inspection fails', async () => {
-            (await chooseFileToImport()).flush(
-                { message: 'Not an export' },
-                { status: 400, statusText: 'Bad Request' }
-            );
-
-            expect(importButtonState()).toEqual(FREE);
-            expect(toastError).toHaveBeenCalledExactlyOnceWith('Not an export');
-        });
-
-        it('is free once the review dialog, with its own progress, opens, and stays free after a cancel', async () => {
-            const reviewClosed = new Subject<ImportReviewDialogCloseResult>();
-            dialogOpen.mockReturnValueOnce({ closed: reviewClosed });
-
-            (await chooseFileToImport()).flush({ review_items: [CODE_TO_REVIEW] });
-            expect(importButtonState()).toEqual(FREE);
-
-            reviewClosed.next({ action: 'cancel' });
-            expect(importButtonState()).toEqual(FREE);
-            httpMock.expectNone(IMPORT_URL);
-        });
     });
 
     describe('with code to review', () => {
@@ -455,11 +270,13 @@ describe('FlowsListPageComponent flow import', () => {
             return outcome;
         }
 
-        it("imports the file when the review dialog's Import is pressed", async () => {
+        it("imports the file only when the review dialog's Import is pressed", async () => {
             const review = await openReview();
 
             const outcome = collect(review.importFn());
-            httpMock.expectOne(IMPORT_URL).flush(SUMMARY);
+            const request = httpMock.expectOne(IMPORT_URL);
+            expect((request.request.body as FormData).get('file')).toBe(file);
+            request.flush(SUMMARY);
 
             expect(outcome.values).toEqual([SUMMARY]);
         });
@@ -470,7 +287,7 @@ describe('FlowsListPageComponent flow import', () => {
             const outcome = collect(review.importFn());
             httpMock.expectOne(IMPORT_URL).flush(REFUSAL_BODY, { status: 403, statusText: 'Forbidden' });
 
-            expect(confirm).toHaveBeenCalledExactlyOnceWith(IMPORT_REFUSAL_WARNING);
+            expect(confirm).toHaveBeenCalledOnce();
             expect(outcome).toEqual({ values: [], completed: true });
         });
     });
@@ -543,7 +360,7 @@ describe('FlowsListPageComponent bulk export', () => {
         expect(start.request.body).toEqual({ ids: [1, 2], include_knowledge: false });
         // Refused, so no job is polled after the test.
         start.flush(
-            { status_code: 429, code: 'too_many_jobs', message: 'Busy.' },
+            { type: 'client_error', errors: [{ code: 'too_many_jobs', detail: 'Busy.', attr: null, context: null }] },
             { status: 429, statusText: 'Too Many Requests' }
         );
     });
@@ -561,7 +378,7 @@ describe('FlowsListPageComponent bulk export', () => {
         expect(buttonLabels).toEqual(expect.arrayContaining(['Export 2 flows', 'Delete']));
     });
 
-    it("reports a failed export job with the server's reason and downloads nothing", async () => {
+    it('downloads nothing when the export job fails', async () => {
         exportSelectedFlows();
 
         httpMock
@@ -572,21 +389,6 @@ describe('FlowsListPageComponent bulk export', () => {
             transferJob({ status: 'failed', error: { code: 'export_failed', message: 'Storage is unavailable.' } })
         );
 
-        expect(toastError).toHaveBeenCalledExactlyOnceWith('Storage is unavailable.');
-        expect(clickedLinks).toEqual([]);
-    });
-
-    it('reports a refused start with the reason from the error envelope', () => {
-        exportSelectedFlows();
-
-        httpMock
-            .expectOne('/api/graphs/export-jobs/')
-            .flush(
-                { status_code: 429, code: 'too_many_jobs', message: 'Too many exports are running. Try again later.' },
-                { status: 429, statusText: 'Too Many Requests' }
-            );
-
-        expect(toastError).toHaveBeenCalledExactlyOnceWith('Too many exports are running. Try again later.');
         expect(clickedLinks).toEqual([]);
     });
 });

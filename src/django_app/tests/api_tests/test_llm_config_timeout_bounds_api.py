@@ -1,0 +1,61 @@
+"""`timeout` of an LLM config saved through `/api/llm-configs/`.
+
+Invariant: a timeout is either null (no timeout of its own) or a finite number of seconds
+from 1 up to 600, the same range the configuration dialogs allow, both ends included.
+Anything else, NaN and Infinity included, is refused with 400 and nothing is stored.
+"""
+
+import pytest
+from ai_models.models import LLMConfig, LLMModel, Provider
+
+from tests.error_envelope import details_by_attr
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+
+@pytest.fixture
+def model(db):
+    provider, _ = Provider.objects.get_or_create(name="openai")
+    yield LLMModel.objects.create(name="epicstaff-timeout-model", llm_provider=provider)
+
+
+@pytest.fixture
+def acme_client(client_as, admin_acme, acme):
+    api_client = client_as(admin_acme)
+    api_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+    yield api_client
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "timeout",
+    [1, 600, None],
+    ids=["minimum", "maximum", "null"],
+)
+def test_timeout_within_the_bounds_is_saved(acme_client, model, timeout):
+    response = acme_client.post(
+        "/api/llm-configs/",
+        {"custom_name": "in-range", "model": model.id, "timeout": timeout},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    assert LLMConfig.objects.get(pk=response.data["id"]).timeout == timeout
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "timeout",
+    [0.99, 600.01, "nan", "inf"],
+    ids=["below-minimum", "just-above-maximum", "nan", "infinity"],
+)
+def test_timeout_outside_the_bounds_is_refused(acme_client, model, timeout):
+    response = acme_client.post(
+        "/api/llm-configs/",
+        {"custom_name": "out-of-range", "model": model.id, "timeout": timeout},
+        format="json",
+    )
+
+    assert response.status_code == 400, response.data
+    assert list(details_by_attr(response.json())) == ["timeout"]
+    assert not LLMConfig.objects.filter(custom_name="out-of-range").exists()
+

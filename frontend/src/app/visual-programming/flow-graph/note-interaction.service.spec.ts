@@ -40,27 +40,15 @@ describe('NoteInteractionService', () => {
         return TestBed.inject(NoteInteractionService);
     }
 
-    it('lets the area of a selected note be moved and resized in an editable flow', () => {
-        const service = createService();
-
-        expect(service.isNoteRegionResizable()).toBe(true);
-    });
-
     it('locks the area of a selected note while the flow is read-only, as in a version preview', () => {
         const service = createService();
-        isReadOnly.set(true);
+        expect(service.isNoteRegionResizable()).toBe(true);
 
-        expect(service.isNoteRegionResizable()).toBe(false);
-    });
-
-    it('ignores a drag that starts on the area while the flow is read-only', () => {
-        const service = createService();
         isReadOnly.set(true);
         const event = { stopPropagation: vi.fn(), preventDefault: vi.fn() } as unknown as PointerEvent;
-
         service.onRegionResizeStart(event, 'move', {} as FFlowComponent);
 
-        expect(event.preventDefault).not.toHaveBeenCalled();
+        expect(service.isNoteRegionResizable()).toBe(false);
         expect(service.regionResizeActive()).toBe(false);
     });
 });

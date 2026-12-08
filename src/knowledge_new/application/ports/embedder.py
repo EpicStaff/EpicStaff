@@ -7,7 +7,7 @@ from domain.models import Embedding, EmbeddingConfig
 class AbstractEmbedder(abc.ABC):
     """Abstract base for turning text into an embedding vector."""
 
-    def __init__(self, api_key: str, config: EmbeddingConfig):
+    def __init__(self, api_key: str | None, config: EmbeddingConfig):
         self.api_key = api_key
         self.config = config
 
@@ -23,7 +23,12 @@ class AbstractEmbedder(abc.ABC):
         try:
             return await self._embed(text)
         except Exception as e:
-            raise EmbeddingError(embedder=type(self).__name__) from e
+            # Provider and model only: the cause can carry the key or connection values.
+            raise EmbeddingError(
+                embedder=type(self).__name__,
+                provider=self.config.provider,
+                model=self.config.model,
+            ) from e
 
     @abc.abstractmethod
     async def _embed(self, text: str) -> Embedding:

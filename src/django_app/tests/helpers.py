@@ -7,6 +7,8 @@ from typing import Callable
 
 from django.db import connection
 
+from tables.models.graph_models import Edge, EndNode, Graph, StartNode
+
 
 def data_to_json_file(data, filename):
     json_bytes = json.dumps(data, indent=4).encode("utf-8")
@@ -14,6 +16,17 @@ def data_to_json_file(data, filename):
     file_obj.name = filename
     file_obj.seek(0)
     return file_obj
+
+
+def start_to_end_graph(name: str, org) -> Graph:
+    """A flow that runs and uses nothing: a start node wired to an end node.
+
+    run_session refuses a start node that leads nowhere."""
+    graph = Graph.objects.create(name=name, org=org)
+    start_node = StartNode.objects.create(graph=graph, variables={})
+    end_node = EndNode.objects.create(graph=graph, output_map={})
+    Edge.objects.create(graph=graph, start_node_id=start_node.pk, end_node_id=end_node.pk)
+    return graph
 
 
 def run_concurrently(targets: list[Callable]) -> list:

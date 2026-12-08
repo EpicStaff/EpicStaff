@@ -169,7 +169,7 @@ export class ClassificationDecisionTableNodeComponent {
 
     get errorMessages(): string[] {
         const errors: string[] = [];
-        if (this.hasMissingLlmConfig) errors.push('LLM config is missing or was deleted');
+        if (this.hasMissingLlmConfig) errors.push('Model configuration is missing or was deleted');
         if (this.hasMissingSystemOneConfig) errors.push('A System One entry needs a config');
         if (this.hasEmptyConditionName) errors.push('One or more condition groups have an empty Condition Name');
         return errors;
@@ -232,7 +232,12 @@ export class ClassificationDecisionTableNodeComponent {
         if (!this.llmConfigStorageService.isConfigsLoaded()) return false;
         const availableIds = new Set(this.llmConfigStorageService.configs().map((c) => c.id));
 
-        if (table.default_llm_config != null && !availableIds.has(table.default_llm_config)) {
+        // A deleted fallback fails the next save just like a deleted default.
+        if (
+            [table.default_llm_config, table.fallback_llm_config].some(
+                (configId) => configId != null && !availableIds.has(configId)
+            )
+        ) {
             return true;
         }
         if (table.prompts) {

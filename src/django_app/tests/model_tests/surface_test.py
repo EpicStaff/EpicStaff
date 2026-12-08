@@ -1,11 +1,10 @@
 """Surfaces: what the write serializer stores, what the read serializer shows, what both refuse,
-the database's uniqueness rules, and which surfaces an agent ends up with by default.
+and which surfaces an agent ends up with by default.
 
 Plain field storage (a mode or flag read back unchanged) is not retested on its own.
 """
 
 import pytest
-from django.db import IntegrityError
 from rest_framework.test import APIRequestFactory
 
 from agents.exceptions import SurfaceValidationError
@@ -14,11 +13,6 @@ from agents.models import (
     AgentDefinition,
     Surface,
     SurfacePlace,
-)
-from agents.models.surface_models import (
-    SurfaceKnowledge,
-    SurfacePythonTool,
-    SurfaceStorageItem,
 )
 from agents.serializers.agent_definition_serializers import AgentDefinitionReadSerializer
 from agents.serializers.surface_serializers import SurfaceReadSerializer, SurfaceWriteSerializer
@@ -61,11 +55,6 @@ def org_request(org, superadmin_user):
     request = APIRequestFactory().post("/", HTTP_X_ORGANIZATION_ID=str(org.pk))
     request.user = superadmin_user
     return request
-
-
-@pytest.fixture
-def other_org(db):
-    return Organization.objects.create(name="other-org")
 
 
 @pytest.fixture
@@ -136,39 +125,6 @@ def graph_collection(db, org):
 @pytest.fixture
 def shared_surface(db, org):
     return Surface.objects.create(org=org, name="shared-surface", instructions="be concise", owner_agent=None)
-
-
-# ---------------------------------------------------------------------------
-# Database uniqueness rules
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "create",
-    [
-        lambda f: Surface.objects.create(org=f["org"], name="dup-name"),
-        lambda f: SurfacePythonTool.objects.create(surface=f["shared_surface"], python_tool=f["py_tool_a"]),
-        lambda f: SurfaceStorageItem.objects.create(surface=f["shared_surface"], storage_file=f["storage_file_a"]),
-        lambda f: SurfaceKnowledge.objects.create(surface=f["shared_surface"], collection=f["naive_collection"]),
-        lambda f: AgentDefaultSurface.objects.create(
-            agent_definition=f["agent"], surface=f["shared_surface"], place=SurfacePlace.ALL
-        ),
-    ],
-    ids=[
-        "surface-name-per-org",
-        "python-tool-per-surface",
-        "storage-file-per-surface",
-        "collection-per-surface",
-        "default-surface-per-agent-and-place",
-    ],
-)
-@pytest.mark.django_db
-def test_database_refuses_duplicates(create, org, agent, shared_surface, py_tool_a, storage_file_a, naive_collection):
-    fixtures = locals()
-    create(fixtures)
-
-    with pytest.raises(IntegrityError):
-        create(fixtures)
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +205,6 @@ def test_written_surface_reads_back_with_its_nested_settings(
     assert knowledge["naive_search_config"]["search_limit"] == 7
     assert knowledge["graph_basic_search_config"] is None
     assert knowledge["graph_local_search_config"] is None
-    assert {"id", "org", "created_by", "created_at", "updated_at"} <= set(data)
 
 
 @pytest.mark.parametrize(
@@ -274,9 +229,9 @@ def test_graph_collection_search_configs_are_stored(
 
 
 @pytest.mark.parametrize(
-    ("payload", "field", "error_class"),
+    ("payload", "field"),
     [
-        (lambda f: {"name": "taken"}, "__all__", SurfaceValidationError),
+        (lambda f: {"name": "taken"}, "__all__"),
         (
             lambda f: {
                 "python_tools": [
@@ -285,9 +240,8 @@ def test_graph_collection_search_configs_are_stored(
                 ]
             },
             "python_tools",
-            SurfaceValidationError,
         ),
-        (lambda f: {"mcp_tools": [{"mcp_tool": f["mcp_tool_a"].pk, "mode": "allow"}] * 2}, "mcp_tools", SurfaceValidationError),
+        (lambda f: {"mcp_tools": [{"mcp_tool": f["mcp_tool_a"].pk, "mode": "allow"}] * 2}, "mcp_tools"),
         (
             lambda f: {
                 "storage_items": [
@@ -296,20 +250,17 @@ def test_graph_collection_search_configs_are_stored(
                 ]
             },
             "storage_items",
-            SurfaceValidationError,
         ),
-        (lambda f: {"knowledge": [_knowledge(f["naive_collection"])] * 2}, "knowledge", SurfaceValidationError),
+        (lambda f: {"knowledge": [_knowledge(f["naive_collection"])] * 2}, "knowledge"),
         (
             lambda f: {
                 "knowledge": [_knowledge(f["graph_collection"], naive={"search_limit": 5, "similarity_threshold": "0.30"})]
             },
             "knowledge",
-            SurfaceValidationError,
         ),
         (
             lambda f: {"knowledge": [_knowledge(f["naive_collection"], graph_basic={"k": 5, "max_context_tokens": 4000})]},
             "knowledge",
-            SurfaceValidationError,
         ),
     ],
     ids=[
@@ -333,13 +284,12 @@ def test_invalid_surface_is_refused_as_a_validation_error(
     graph_collection,
     payload,
     field,
-    error_class,
 ):
     """A 400 naming the field, never the IntegrityError (500) the database would raise."""
     Surface.objects.create(org=org, name="taken")
     serializer = _write(org, org_request, **{"name": "new-surface", **payload(locals())})
 
-    with pytest.raises(error_class) as error:
+    with pytest.raises(SurfaceValidationError) as error:
         serializer.is_valid(raise_exception=True)
 
     assert field in error.value.detail

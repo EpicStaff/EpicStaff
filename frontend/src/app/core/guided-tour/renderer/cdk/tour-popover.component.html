@@ -1,6 +1,7 @@
 <div
     #card
     class="tour-popover"
+    data-test="tour-popover"
     role="dialog"
     tabindex="-1"
     [attr.aria-labelledby]="titleId"
@@ -27,6 +28,7 @@
     @if (buttons().close) {
         <app-icon-button
             class="tour-popover__close"
+            data-test="tour-popover-close-button"
             icon="x"
             size="1.5rem"
             ariaLabel="Close tour"
@@ -102,6 +104,7 @@
                 @if (buttons().skip; as skipLabel) {
                     <app-button
                         type="ghost"
+                        data-test="tour-popover-skip-button"
                         (click)="intent.emit('skip')"
                     >
                         {{ skipLabel }}
@@ -111,6 +114,7 @@
             @if (buttons().next; as nextLabel) {
                 <app-button
                     type="primary"
+                    data-test="tour-popover-next-button"
                     [ariaDisabled]="pending()"
                     (click)="intent.emit('next')"
                 >

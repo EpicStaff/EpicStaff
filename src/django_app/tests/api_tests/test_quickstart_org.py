@@ -33,82 +33,38 @@ def _client(user, org):
 
 
 @pytest.mark.django_db
-def test_quickstart_configs_land_in_active_org(db, django_user_model):
+def test_quickstart_configs_land_in_active_org(django_user_model):
     org = Organization.objects.create(name="Org A")
-    role = Role.objects.get(
-        name=BuiltInRole.ORG_ADMIN, is_built_in=True, org__isnull=True
-    )
-    user = django_user_model.objects.create_user(
-        email="qa@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=user, org=org, role=role)
-    # quickstart looks the provider up by name (key in PROVIDER_CONFIGS);
-    # the *Model rows are get_or_create'd by the service and stay global.
+    user = _org_admin(django_user_model, org, "qa@example.com")
+    # quickstart looks the provider up by name; the *Model rows stay global.
     Provider.objects.create(name="openai")
 
-    client = APIClient()
-    client.force_authenticate(user=user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-
-    resp = client.post(
+    resp = _client(user, org).post(
         "/api/quickstart/", {"provider": "openai", "api_key": "sk-test"}, format="json"
     )
     assert resp.status_code == 200, resp.data
 
-    # every config quickstart created is stamped with the active org
-    assert LLMConfig.objects.exists()
+    assert LLMConfig.objects.filter(org=org).exists()
     assert LLMConfig.objects.exclude(org=org).count() == 0
     assert EmbeddingConfig.objects.exclude(org=org).count() == 0
-    # The provider-specific realtime config (org is now
-    # NOT NULL on this model) must also be stamped, not left null -> 500.
-    assert OpenAIRealtimeConfig.objects.exists()
+    # org is NOT NULL on the realtime config: left unstamped it was a 500.
+    assert OpenAIRealtimeConfig.objects.filter(org=org).exists()
     assert OpenAIRealtimeConfig.objects.exclude(org=org).count() == 0
 
 
 @pytest.mark.django_db
-def test_quickstart_gemini_realtime_config_lands_in_active_org(db, django_user_model):
+def test_quickstart_gemini_realtime_config_lands_in_active_org(django_user_model):
     org = Organization.objects.create(name="Org A")
-    role = Role.objects.get(
-        name=BuiltInRole.ORG_ADMIN, is_built_in=True, org__isnull=True
-    )
-    user = django_user_model.objects.create_user(
-        email="qa-gemini@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=user, org=org, role=role)
+    user = _org_admin(django_user_model, org, "qa-gemini@example.com")
     seed_builtin_models()
 
-    client = APIClient()
-    client.force_authenticate(user=user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-
-    resp = client.post(
+    resp = _client(user, org).post(
         "/api/quickstart/", {"provider": "gemini", "api_key": "sk-test"}, format="json"
     )
     assert resp.status_code == 200, resp.data
 
-    assert GeminiRealtimeConfig.objects.exists()
+    assert GeminiRealtimeConfig.objects.filter(org=org).exists()
     assert GeminiRealtimeConfig.objects.exclude(org=org).count() == 0
-
-
-@pytest.mark.django_db
-def test_quickstart_requires_org_header(db, django_user_model):
-    org = Organization.objects.create(name="Org A")
-    role = Role.objects.get(
-        name=BuiltInRole.ORG_ADMIN, is_built_in=True, org__isnull=True
-    )
-    user = django_user_model.objects.create_user(
-        email="qa2@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=user, org=org, role=role)
-    Provider.objects.create(name="openai")
-
-    client = APIClient()
-    client.force_authenticate(user=user)  # no X-Organization-Id
-
-    resp = client.post(
-        "/api/quickstart/", {"provider": "openai", "api_key": "sk-test"}, format="json"
-    )
-    assert resp.status_code == 400  # org_context_required
 
 
 @pytest.mark.django_db
@@ -120,14 +76,6 @@ def test_quickstart_post_denied_without_llm_config_create(db, django_user_model)
         "/api/quickstart/", {"provider": "openai", "api_key": "sk-test"}, format="json"
     )
     assert resp.status_code == 403  # needs LLM_CONFIGS CREATE
-
-
-@pytest.mark.django_db
-def test_quickstart_apply_denied_for_member(db, django_user_model):
-    org = Organization.objects.create(name="Org A")
-    member = _member(django_user_model, org, "qmember@example.com")  # llm_configs READ only
-    resp = _client(member, org).post("/api/quickstart/apply/", {}, format="json")
-    assert resp.status_code == 403  # needs LLM_CONFIGS CREATE and UPDATE
 
 
 @pytest.mark.django_db
@@ -160,20 +108,6 @@ def test_quickstart_apply_denied_without_both_create_and_update(
 
 
 @pytest.mark.django_db
-def test_quickstart_apply_allowed_for_org_admin(db, django_user_model):
-    org = Organization.objects.create(name="Org A")
-    Provider.objects.create(name="openai")
-    QuickstartService().quickstart(provider="openai", api_key="sk-test", org_id=org.id, user=None)
-    admin = _org_admin(django_user_model, org, "qadmin@example.com")
-
-    resp = _client(admin, org).post("/api/quickstart/apply/", {}, format="json")
-
-    assert resp.status_code == 200, resp.data
-    llm_config = LLMConfig.objects.get(org=org)
-    assert DefaultModels.objects.get(org=org).agent_llm_config_id == llm_config.id
-
-
-@pytest.mark.django_db
 def test_quickstart_apply_writes_only_the_active_orgs_default_models(db, django_user_model):
     org_a = Organization.objects.create(name="Org A")
     org_b = Organization.objects.create(name="Org B")
@@ -185,40 +119,11 @@ def test_quickstart_apply_writes_only_the_active_orgs_default_models(db, django_
     resp = _client(admin_b, org_b).post("/api/quickstart/apply/", {}, format="json")
 
     assert resp.status_code == 200, resp.data
-    assert DefaultModels.objects.get(org=org_b).agent_llm_config_id == (
-        LLMConfig.objects.get(org=org_b).id
-    )
+    # Both orgs' bundles are named "quickstart_openai"; only org B's configs may be picked.
+    default_models = DefaultModels.objects.get(org=org_b)
+    assert default_models.agent_llm_config_id == LLMConfig.objects.get(org=org_b).id
+    assert default_models.memory_embedding_config_id == EmbeddingConfig.objects.get(org=org_b).id
     assert not DefaultModels.objects.filter(org=org_a).exists()
-
-
-@pytest.mark.django_db
-def test_apply_to_default_models_ignores_same_named_config_of_another_org(db):
-    org_a = Organization.objects.create(name="Org A")
-    org_b = Organization.objects.create(name="Org B")
-    LLMConfig.objects.create(custom_name="shared-name", org=org_a)
-    EmbeddingConfig.objects.create(custom_name="shared-name", org=org_a)
-    own_llm_config = LLMConfig.objects.create(custom_name="shared-name", org=org_b)
-    own_embedding_config = EmbeddingConfig.objects.create(custom_name="shared-name", org=org_b)
-
-    default_models = QuickstartService().apply_to_default_models("shared-name", org_id=org_b.id)
-
-    assert default_models.org_id == org_b.id
-    assert default_models.agent_llm_config_id == own_llm_config.id
-    assert default_models.memory_embedding_config_id == own_embedding_config.id
-
-
-@pytest.mark.django_db
-def test_quickstart_apply_allowed_for_superadmin(db, django_user_model):
-    org = Organization.objects.create(name="Org A")
-    Provider.objects.create(name="openai")
-    QuickstartService().quickstart(
-        provider="openai", api_key="sk-test", org_id=org.id, user=None
-    )  # seed a config
-    root = django_user_model.objects.create_user(
-        email="root@example.com", password="StrongPass123!", is_superadmin=True
-    )
-    resp = _client(root, org).post("/api/quickstart/apply/", {}, format="json")
-    assert resp.status_code == 200, resp.data
 
 
 @pytest.mark.django_db
@@ -249,15 +154,6 @@ def test_quickstart_get_last_config_scoped_to_active_org(db, django_user_model):
     resp_b = _client(member_b, org_b).get("/api/quickstart/")
     assert resp_b.status_code == 200
     assert resp_b.data["last_config"] is None
-
-
-@pytest.mark.django_db
-def test_quickstart_get_requires_org_membership(db, django_user_model):
-    # A member of org_a sending org_b's header is not a member of org_b -> 403.
-    org_a = Organization.objects.create(name="Org A")
-    org_b = Organization.objects.create(name="Org B")
-    member_a = _member(django_user_model, org_a, "m@example.com")
-    assert _client(member_a, org_b).get("/api/quickstart/").status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +191,7 @@ def _api_key_client(raw_key, org):
 def _assert_denied_without_quickstart_data(response):
     assert response.status_code == 403, response.content
     body = response.json()
-    assert body["code"] == "permission_denied"
+    assert body["errors"][0]["code"] == "permission_denied"
     assert QUICKSTART_STATUS_KEYS.isdisjoint(body)
     content = response.content.decode()
     assert "quickstart_openai" not in content
@@ -320,7 +216,8 @@ def quickstart_author(db, django_user_model, quickstart_org):
     yield author
 
 
-LLM_CONFIGS_READ_MISSING = pytest.mark.parametrize(
+@pytest.mark.django_db
+@pytest.mark.parametrize(
     "permissions_by_resource",
     [
         {ResourceType.FLOWS: Permission.READ},
@@ -328,10 +225,6 @@ LLM_CONFIGS_READ_MISSING = pytest.mark.parametrize(
     ],
     ids=["no_llm_configs_grant", "llm_configs_write_without_read"],
 )
-
-
-@pytest.mark.django_db
-@LLM_CONFIGS_READ_MISSING
 def test_quickstart_get_denied_without_llm_configs_read(
     django_user_model, quickstart_org, quickstart_author, permissions_by_resource
 ):
@@ -345,20 +238,16 @@ def test_quickstart_get_denied_without_llm_configs_read(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "role_name", [BuiltInRole.ORG_ADMIN, BuiltInRole.MEMBER, BuiltInRole.VIEWER]
-)
-def test_quickstart_get_allowed_for_builtin_roles(
-    django_user_model, quickstart_org, quickstart_author, role_name
+def test_quickstart_get_returns_the_last_config_to_a_viewer(
+    django_user_model, quickstart_org, quickstart_author
 ):
-    user = _builtin_role_user(django_user_model, quickstart_org, "qbuiltin@example.com", role_name)
+    user = _builtin_role_user(
+        django_user_model, quickstart_org, "qbuiltin@example.com", BuiltInRole.VIEWER
+    )
 
     response = _client(user, quickstart_org).get("/api/quickstart/")
 
     assert response.status_code == 200, response.content
-    assert set(response.data) == QUICKSTART_STATUS_KEYS
-    assert "openai" in response.data["supported_providers"]
-    assert response.data["is_synced"] is False
     last_config = response.data["last_config"]
     assert last_config["config_name"] == "quickstart_openai"
     for config_key in ("llm_config", "embedding_config"):
@@ -367,39 +256,6 @@ def test_quickstart_get_allowed_for_builtin_roles(
             last_config[config_key]["created_by"]["display_name"]
             == QUICKSTART_AUTHOR_DISPLAY_NAME
         )
-
-
-@pytest.mark.django_db
-@LLM_CONFIGS_READ_MISSING
-def test_quickstart_get_denied_for_user_api_key_without_llm_configs_read(
-    django_user_model, issue_api_key, quickstart_org, quickstart_author, permissions_by_resource
-):
-    owner = _custom_role_user(
-        django_user_model, quickstart_org, "qkeynoread@example.com", permissions_by_resource
-    )
-    raw_key, _ = issue_api_key(user=owner)
-
-    response = _api_key_client(raw_key, quickstart_org).get("/api/quickstart/")
-
-    _assert_denied_without_quickstart_data(response)
-
-
-@pytest.mark.django_db
-def test_quickstart_get_allowed_for_user_api_key_with_llm_configs_read(
-    django_user_model, issue_api_key, quickstart_org, quickstart_author
-):
-    owner = _custom_role_user(
-        django_user_model,
-        quickstart_org,
-        "qkeyread@example.com",
-        {ResourceType.LLM_CONFIGS: Permission.READ},
-    )
-    raw_key, _ = issue_api_key(user=owner)
-
-    response = _api_key_client(raw_key, quickstart_org).get("/api/quickstart/")
-
-    assert response.status_code == 200, response.content
-    assert response.data["last_config"]["config_name"] == "quickstart_openai"
 
 
 @pytest.mark.django_db

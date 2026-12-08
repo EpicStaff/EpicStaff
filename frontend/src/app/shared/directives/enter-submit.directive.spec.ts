@@ -49,30 +49,19 @@ describe('EnterSubmitDirective', () => {
         return fixture;
     }
 
-    it('submits on Enter in a text field', () => {
-        const fixture = mount();
-
-        pressEnter(fixture.nativeElement.querySelector('input.name'));
-
-        expect(fixture.componentInstance.submits).toBe(1);
-    });
-
-    it('lets Enter on a toggle switch flip it without submitting', () => {
-        const fixture = mount();
-
-        pressEnter(fixture.nativeElement.querySelector('app-toggle-switch input'));
-
-        expect(fixture.componentInstance.checked).toBe(true);
-        expect(fixture.componentInstance.submits).toBe(0);
-    });
-
-    it('lets Enter in a code editor that takes text through EditContext insert a newline without submitting', () => {
+    it('submits on Enter in a text field, but not when Enter flips a toggle or types a newline in a code editor', () => {
         const fixture = mount();
         const editorInput: HTMLElement = fixture.nativeElement.querySelector('.code-editor-input');
         Object.defineProperty(editorInput, 'editContext', { value: {} });
 
+        pressEnter(fixture.nativeElement.querySelector('app-toggle-switch input'));
         pressEnter(editorInput);
 
+        expect(fixture.componentInstance.checked).toBe(true);
         expect(fixture.componentInstance.submits).toBe(0);
+
+        pressEnter(fixture.nativeElement.querySelector('input.name'));
+
+        expect(fixture.componentInstance.submits).toBe(1);
     });
 });

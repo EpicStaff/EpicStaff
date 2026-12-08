@@ -54,6 +54,7 @@
                                     [selected]="selectedAgentValue()"
                                     [readonly]="isReadOnly()"
                                     (selectionChange)="onAgentSelectionChange($event)"
+                                    (itemAction)="onOpenAgent($event)"
                                 >
                                     <button
                                         type="button"
@@ -85,9 +86,9 @@
                             class="field"
                         >
                             <div class="field__label-row">
-                                <label class="field__label">Surface (Group of Permissions)</label>
+                                <label class="field__label">Surface</label>
                                 <app-help-tooltip
-                                    text="Assign one or more surfaces (permission groups) this task's agent can use while executing. A collection may only appear in one surface per node."
+                                    text="Assign one or more surfaces this task's agent can use in this task. A collection may only appear in one surface per node."
                                     position="right"
                                     size="18px"
                                 />
@@ -129,7 +130,7 @@
                                         icon="sum"
                                         size="12px"
                                     />
-                                    View Summary
+                                    View summary
                                 </button>
                             </div>
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
@@ -434,6 +435,7 @@
                                 [readonly]="isReadOnly()"
                                 [selected]="selectedAgentValue()"
                                 (selectionChange)="onAgentSelectionChange($event)"
+                                (itemAction)="onOpenAgent($event)"
                             >
                                 <button
                                     type="button"
@@ -465,9 +467,9 @@
                         class="field"
                     >
                         <div class="field__label-row">
-                            <label class="field__label">Surface (Group of Permissions)</label>
+                            <label class="field__label">Surface</label>
                             <app-help-tooltip
-                                text="Assign one or more surfaces (permission groups) this task's agent can use while executing. A collection may only appear in one surface per node."
+                                text="Assign one or more surfaces this task's agent can use in this task. A collection may only appear in one surface per node."
                                 position="right"
                                 size="18px"
                             />
@@ -509,7 +511,7 @@
                                     icon="sum"
                                     size="12px"
                                 />
-                                View Summary
+                                View summary
                             </button>
                         </div>
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />

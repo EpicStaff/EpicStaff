@@ -50,20 +50,20 @@ both services):
   `payload: dict`.
 - **`AgentSpec`** — `id`, `name`, `instructions`, `llm`, `fcm_llm`, `max_iter`,
   `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`,
-  `cache`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
+  `prompt_caching_enabled`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
   lists `tool_refs` / `collection_refs` / `s3_refs` into the pools. A node runs
   **one** agent.
 - **`AgentTaskSpec`** (LIST_OF_TASKS payload entry) — `name`, `instructions`,
   `output_schema: dict|None`, `context: [str]` (names of earlier tasks whose
   output is injected).
-- **`LoopResult`** — `final_text: str|None`, `tool_invocations`, `iterations`,
-  `stop_reason: str`, `token_usage: TokenUsage`, `error: str|None`.
 - **`RunType`** — `SINGLE_TASK`, `LIST_OF_TASKS` (`CHAT`, `TEAM` reserved, not
   implemented).
 - **`StopReason`** — `completed`, `max_iter_reached`, `schema_satisfied`,
   `llm_error`, `timeout`, `max_consecutive_failures`.
   `FAILURE_STOP_REASONS = {llm_error, timeout}` — `max_consecutive_failures` is
   a graceful stop, not a failure.
+
+`LoopResult` is internal to the agent service (`app/loop/result.py`), not a shared model: `final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`, `tasks`, `structured_output`, and `failure: LoopTimedOut | LoopCallFailed | None`, set exactly when `stop_reason` is `llm_error` or `timeout`. A failure records what happened (the timeout's limit, or the LLM failure's kind and model), not text: the `{code, detail}` crew shows is worded only in `app/emitters/failure_details.py`.
 
 Per-`run_type` `payload` shapes:
 - `SINGLE_TASK`: `{ "task_instructions": str (or "prompt"), "output_schema"?: dict }`
@@ -177,10 +177,12 @@ LLM call + executing any tool calls it requested (tool errors are fed back as
   loop performs one graceful finalization: a single streamed LLM call with no
   tools available (`tool_choice` stripped from `model_config`) asking the
   model to summarize what it tried and why it failed. The result carries
-  `stop_reason="max_consecutive_failures"` and `error=None` — this is a
+  `stop_reason="max_consecutive_failures"` and `failure=None` — this is a
   graceful stop, not a failure. `None` disables the check.
 - LLM exceptions/timeouts are folded into `LoopResult(stop_reason="llm_error"|
-  "timeout", error=...)` and signalled up — the loop does not emit `on_error`.
+  "timeout", failure=...)` and signalled up — the loop does not emit `on_error`.
+  The failure is `LoopCallFailed(kind, model_name, secret)` (the kind is read from the
+  exception by `app/llm/failure_kinds.py`) or `LoopTimedOut(agent_name, time_limit_s)`.
 
 ## Structured output
 

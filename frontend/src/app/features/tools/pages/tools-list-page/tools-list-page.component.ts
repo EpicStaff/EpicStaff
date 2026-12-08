@@ -124,7 +124,7 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     private readonly noSelectionActions: ToolsBulkAction[] = [
         {
-            label: 'Select All',
+            label: 'Select all',
             kind: 'select-all',
             isPermitted: true,
         },
@@ -139,12 +139,12 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
     // not as a plain action here.
     private readonly selectionActions: ToolsBulkAction[] = [
         {
-            label: 'Select All',
+            label: 'Select all',
             kind: 'select-all',
             isPermitted: true,
         },
         {
-            label: 'Make Favorite',
+            label: 'Make favorite',
             kind: 'favorite',
             isPermitted: true,
         },
@@ -154,7 +154,7 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
             isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Create),
         },
         {
-            label: 'Export Selected',
+            label: 'Export selected',
             kind: 'export-selected',
             isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Export),
         },

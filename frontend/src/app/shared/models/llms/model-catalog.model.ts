@@ -10,6 +10,10 @@ export interface CatalogProvider {
     recommended: boolean;
     /** A model name the catalog does not know may be typed for this provider. */
     custom_models: boolean;
+    /** The name of the config's main secret field, e.g. "Private key" where the secret is a PEM key. */
+    main_secret_label: string;
+    /** What the main secret field's secret must hold. */
+    main_secret_help_text: string;
 }
 
 /** `GET ai-models/models/?kind=&provider=&search=`: one model; models past their deprecation date are left out. */
@@ -22,6 +26,8 @@ export interface CatalogModel {
     limits: Record<string, number>;
     /** The organization's own model, saved earlier under a typed name; listed before the catalog's. */
     custom: boolean;
+    /** The current user starred the model (`ModelCatalogService.setFavorite`); always false for an embedding model. */
+    is_favorite: boolean;
 }
 
 /** `GET ai-models/schemas/?kind=&provider=&model=`: what a config of one model may hold. */

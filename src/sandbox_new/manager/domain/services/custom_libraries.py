@@ -82,7 +82,9 @@ def summarize_wheels(wheels: list[Wheel]) -> LibraryBuildState:
     """
     failed = next((wheel for wheel in wheels if wheel.status is WheelStatus.FAILED), None)
     if failed is not None:
-        return LibraryBuildState(status=WheelStatus.FAILED, error=failed.error)
+        return LibraryBuildState(
+            status=WheelStatus.FAILED, error_code=failed.error_code, error=failed.error
+        )
 
     # Building before queued: the one under way is the more precise of the two.
     for status in (WheelStatus.PROCESSING, WheelStatus.DECLARED):

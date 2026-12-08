@@ -104,11 +104,21 @@
                                 size="1rem"
                             />
                             <div class="telegram-registration__warning-body">
-                                <span>
-                                    This bot key is registered to a different URL. Telegram delivers messages only to
-                                    the last registered URL, so this trigger will not receive messages.
-                                </span>
-                                @if (showsRegister()) {
+                                @if (isRegisteredAtLegacyUrl()) {
+                                    <span class="telegram-registration__legacy-registration">
+                                        This bot is registered at this trigger's old URL. It keeps receiving messages
+                                        while the old URL is active.
+                                        @if (showsRegister()) {
+                                            Press Register to move it to the new URL.
+                                        }
+                                    </span>
+                                } @else {
+                                    <span>
+                                        This bot key is registered to a different URL. Telegram delivers messages only
+                                        to the last registered URL, so this trigger will not receive messages.
+                                    </span>
+                                }
+                                @if (showsRegister() && !isRegisteredAtLegacyUrl()) {
                                     <span class="telegram-registration__takeover-hint">
                                         Telegram keeps only one webhook per bot key. Press Register to point it at this
                                         trigger instead (the other URL will stop receiving messages).
@@ -151,12 +161,6 @@
                             <span class="telegram-registration__muted telegram-registration__register-error">
                                 Couldn't register the webhook: Telegram did not accept it. Press Check to see the
                                 current status, then try again.
-                            </span>
-                        }
-                        @case ('failed-tunnel') {
-                            <span class="telegram-registration__muted telegram-registration__register-error">
-                                Couldn't register the webhook: the trigger's tunnel is not available yet. Check the
-                                trigger's tunnel and try again.
                             </span>
                         }
                         @case ('failed-bot-key-rejected') {

@@ -35,11 +35,6 @@ SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
     "TwilioChannelSerializer": "check_twilio_channel_write",
     "McpToolSerializer": "check_mcp_tool_write",
     "WebhookTriggerNestedSerializer": "check_webhook_trigger_write",
-    # Renders a trigger for the realtime service's lookup_by_token; nothing is written
-    # through it, and the trigger it renders is gated where it is written.
-    "_WebhookTriggerInternalSerializer": "check_webhook_trigger_write",
-    # Nested in WebhookTriggerNestedSerializer; the trigger check gates its token.
-    "NgrokConfigInlineSerializer": "check_webhook_trigger_write",
     "TelegramTriggerNodeSerializer": "check_telegram_trigger_node_write",
     "TelegramTriggerNodeReadSerializer": "check_telegram_trigger_node_write",
     # Graph bulk save: NodeTypeConfig.secret_use_check in the bulk-save registry.
@@ -217,27 +212,24 @@ def test_every_secret_field_has_a_secret_use_check_or_is_exempt():
         "reason: " + ", ".join(sorted(unchecked))
     )
 
-    stale = set(SECRET_USE_CHECK_BY_SERIALIZER) - discovered_serializers
-    assert not stale, (
-        "These SECRET_USE_CHECK_BY_SERIALIZER entries name a serializer that no longer "
-        "has a writable Secret-targeting field (or was renamed); remove or rename "
-        "them: " + ", ".join(sorted(stale))
-    )
-
-
-def test_every_mapped_secret_use_check_exists():
-    missing = sorted(
+    missing_checks = sorted(
         {
             check_name
             for check_name in SECRET_USE_CHECK_BY_SERIALIZER.values()
             if not callable(getattr(secret_use_checks, check_name, None))
         }
     )
-
-    assert not missing, (
+    assert not missing_checks, (
         "SECRET_USE_CHECK_BY_SERIALIZER maps serializers to checks that "
         "tables/services/secrets/secret_use_checks.py does not define: "
-        + ", ".join(missing)
+        + ", ".join(missing_checks)
+    )
+
+    stale = set(SECRET_USE_CHECK_BY_SERIALIZER) - discovered_serializers
+    assert not stale, (
+        "These SECRET_USE_CHECK_BY_SERIALIZER entries name a serializer that no longer "
+        "has a writable Secret-targeting field (or was renamed); remove or rename "
+        "them: " + ", ".join(sorted(stale))
     )
 
 

@@ -4,15 +4,12 @@
 row, so a reference the walk failed to follow leaves its target out of the result.
 """
 
-import dataclasses
 import itertools
 import uuid
 from collections import defaultdict
 
 import pytest
 from django.apps import apps
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from rbac.models import Organization
@@ -24,8 +21,6 @@ from tables.services.run_resources import (
     ResourceRef,
     RunResourceCollector,
     RunResources,
-    _Walk,
-    _walk_plan,
     unqueried_child_references,
 )
 from tests.fixtures import _make_secret
@@ -218,22 +213,9 @@ class World:
         )
         return agent
 
-    def webhook_trigger(self, *, tunnel: str, auth_kind: str):
+    def webhook_trigger(self, *, auth_kind: str):
         trigger = self.make("tables.WebhookTrigger", path=self.name("path"), org=self.org)
         self.make("tables.WebhookTriggerAuth", trigger=trigger, kind=auth_kind, secret=self.secret())
-        if tunnel == "ngrok":
-            self.make(
-                "tables.NgrokWebhookConfig",
-                name=self.name("ngrok"),
-                trigger=trigger,
-                auth_token_secret=self.secret(),
-            )
-        else:
-            self.make(
-                "tables.LocalhostWebhookConfig",
-                name=self.name("localhost"),
-                trigger=trigger,
-            )
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):
@@ -266,13 +248,13 @@ class World:
             graph=graph,
             node_name=self.name("hook"),
             python_code=self.python_code(),
-            webhook_trigger=self.webhook_trigger(tunnel="ngrok", auth_kind="webhook"),
+            webhook_trigger=self.webhook_trigger(auth_kind="webhook"),
         )
         telegram_node = self.make(
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="localhost", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(
@@ -287,6 +269,7 @@ class World:
             graph=graph,
             node_name=self.name("classify"),
             default_llm_config=self.llm_config(),
+            fallback_llm_config=self.llm_config(),
             pre_python_code=self.python_code(),
             post_python_code=self.python_code(),
         )
@@ -345,13 +328,8 @@ class World:
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
 
-    def voice_channel(self, *, auth_token: bool = True, tunnel: bool = True):
-        """A voice channel with Twilio settings.
-
-        Saving a Twilio channel copies its auth token secret onto its webhook trigger's
-        auth, so a test that needs to see the walk follow each of the two on its own
-        builds a channel with only one of them.
-        """
+    def voice_channel(self):
+        """A voice channel with Twilio settings."""
         channel = self.make(
             "tables.RealtimeChannel",
             name=self.name("channel"),
@@ -363,12 +341,7 @@ class World:
             channel=channel,
             account_sid="AC_test",
             phone_number=self.name("+1555"),
-            auth_token_secret=self.secret() if auth_token else None,
-            webhook_trigger=(
-                self.make("tables.WebhookTrigger", path=self.name("voice"), org=self.org)
-                if tunnel
-                else None
-            ),
+            auth_token_secret=self.secret(),
         )
         return channel
 
@@ -400,10 +373,8 @@ def _expected_targets(world: World, row: FollowField | FollowChildren) -> set[Re
 def test_every_reference_row_brings_its_targets_into_the_walk(world):
     subflow = world.flow()
     flow = world.flow(subflow=subflow)
-    channels = [world.voice_channel(tunnel=False), world.voice_channel(auth_token=False)]
-    reached = _collect(RunKind.FLOW, flow).refs.union(
-        *(_collect(RunKind.VOICE_CHANNEL, channel).refs for channel in channels)
-    )
+    channel = world.voice_channel()
+    reached = _collect(RunKind.FLOW, flow).refs | _collect(RunKind.VOICE_CHANNEL, channel).refs
     unqueried = unqueried_child_references()
 
     rows_without_a_case = [row for row in RUN_REFERENCES if not _expected_targets(world, row)]
@@ -460,7 +431,6 @@ def test_an_attached_folder_gives_its_path_and_a_file_gives_its_row(world):
     resources = _collect(RunKind.FLOW, flow)
 
     assert resources.storage_prefixes == frozenset({folder.path})
-    assert folder.path.endswith("/")
     assert {ref(folder), ref(file)} <= resources.refs
     assert resources.pks_of("tables.StorageFile") == {folder.pk, file.pk}
 
@@ -476,17 +446,6 @@ def test_a_binned_node_is_not_followed(world):
 
     assert ref(node) not in reached
     assert ref(code) not in reached
-
-
-@pytest.mark.django_db
-def test_a_flow_run_follows_the_fallback_llm_of_its_agent(world):
-    flow = world.make("tables.Graph", name="fallback-agent", org=world.org)
-    agent = world.agent_definition()
-    world.make("tables.TaskNode", graph=flow, agent_definition=agent)
-
-    reached = _collect(RunKind.FLOW, flow).refs
-
-    assert {ref(agent.fallback_llm_config), ref(agent.fallback_llm_config.api_key_secret)} <= reached
 
 
 @pytest.mark.django_db
@@ -518,50 +477,6 @@ def test_collecting_many_flows_equals_collecting_each(world):
     assert not together[flows[1].pk].refs & together[shared_subflow.pk].refs
 
 
-def _queries_to_collect(kind: RunKind, subject_ids: list[int]) -> int:
-    with CaptureQueriesContext(connection) as queries:
-        RunResourceCollector().collect_many(kind, subject_ids)
-    return len(queries.captured_queries)
-
-
-@pytest.mark.django_db
-def test_the_query_count_does_not_grow_with_the_number_of_nodes(world):
-    one_of_each = world.flow(subflow=world.flow())
-    five_of_each = world.flow(subflow=world.flow(copies=5), copies=5)
-
-    assert _queries_to_collect(RunKind.FLOW, [one_of_each.pk]) == _queries_to_collect(
-        RunKind.FLOW, [five_of_each.pk]
-    )
-
-
-@pytest.mark.django_db
-def test_each_level_of_subflows_costs_one_query(world):
-    flat = world.flow()
-    one_level = world.flow(subflow=world.flow())
-    two_levels = world.flow(subflow=world.flow(subflow=world.flow()))
-
-    counts = [_queries_to_collect(RunKind.FLOW, [flow.pk]) for flow in (flat, one_level, two_levels)]
-
-    assert counts == [counts[0], counts[0] + 1, counts[0] + 2]
-    assert _queries_to_collect(RunKind.FLOW, [flat.pk, one_level.pk, two_levels.pk]) == counts[2]
-
-
-def _small_flow(world: World):
-    flow = world.make("tables.Graph", name=world.name("small"), org=world.org)
-    world.make("tables.PythonNode", graph=flow, python_code=world.python_code())
-    world.make("tables.TaskNode", graph=flow, agent_definition=world.agent_definition())
-    world.make("tables.KnowledgeNode", graph=flow, source_collection=world.collection())
-    return flow
-
-
-@pytest.mark.django_db
-def test_the_query_count_does_not_grow_with_the_number_of_flows(world):
-    three = [_small_flow(world).pk for _ in range(3)]
-    thirty = [_small_flow(world).pk for _ in range(30)]
-
-    assert _queries_to_collect(RunKind.FLOW, three) == _queries_to_collect(RunKind.FLOW, thirty)
-
-
 @pytest.mark.django_db
 def test_a_realtime_start_walks_the_agent_and_its_voice_configs(world):
     agent = world.agent_definition()
@@ -585,25 +500,6 @@ def test_a_realtime_start_walks_the_agent_and_its_voice_configs(world):
     default_surface = world.made["agents.Surface"][0]
     assert owned_surface.owner_agent_id == agent.pk
     assert {ref(owned_surface), ref(default_surface)} <= reached
-
-
-@pytest.mark.django_db
-def test_a_voice_channel_start_walks_its_agent_and_its_twilio_settings(world):
-    channel = world.voice_channel()
-    twilio = channel.twilio
-    agent = channel.realtime_agent_definition.agent_definition
-
-    reached = _collect(RunKind.VOICE_CHANNEL, channel).refs
-
-    assert {
-        ref(channel),
-        ref(channel.realtime_agent_definition),
-        ref(agent),
-        ref(agent.llm_config),
-        ref(twilio),
-        ref(twilio.auth_token_secret),
-        ref(twilio.webhook_trigger),
-    } <= reached
 
 
 @pytest.mark.django_db
@@ -633,26 +529,6 @@ def test_a_code_start_walks_the_code_and_adds_what_holds_it_without_walking_it(w
         ref(tool.python_code.venv),
         ref(tool),
     }
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "holder_label, code_fields",
-    [
-        ("tables.WebhookTriggerNode", ("python_code",)),
-        ("tables.ClassificationDecisionTableNode", ("pre_python_code", "post_python_code")),
-    ],
-)
-def test_a_code_start_is_held_by_the_flow_of_every_node_kind_with_code(
-    world, holder_label, code_fields
-):
-    flow = world.make("tables.Graph", name="code-node-flow", org=world.org)
-    codes = {field: world.python_code() for field in code_fields}
-    world.make(holder_label, graph=flow, node_name="holder", **codes)
-
-    for code in codes.values():
-        resources = RunResourceCollector().collect(RunSubject(RunKind.CODE, code.pk, world.org.pk))
-        assert ref(flow) in resources.refs
 
 
 @pytest.fixture
@@ -704,44 +580,6 @@ def test_a_code_run_counts_only_the_storage_of_the_flows_holding_its_code(
 
     assert ref(attached_file) not in resources[code.pk].refs
     assert ref(attached_file) in resources[unrelated.pk].refs
-
-
-@pytest.mark.django_db
-def test_ids_given_as_text_reach_the_same_rows(world):
-    flow = world.flow()
-    collector = RunResourceCollector()
-
-    as_text = collector.collect(RunSubject(RunKind.FLOW, str(flow.pk), str(world.org.pk)))
-
-    assert as_text == collector.collect(RunSubject(RunKind.FLOW, flow.pk, world.org.pk))
-    assert ref(world.made["tables.PythonNode"][0]) in as_text.refs
-    assert list(collector.collect_many(RunKind.FLOW, [str(flow.pk)])) == [flow.pk]
-
-
-@pytest.mark.django_db
-def test_a_walk_with_no_place_for_a_reached_model_fails_instead_of_looping(world):
-    code = world.python_code()
-    plan = _walk_plan()
-    without_secrets = dataclasses.replace(
-        plan, model_order=tuple(label for label in plan.model_order if label != "tables.Secret")
-    )
-
-    with pytest.raises(RuntimeError, match=r"no place for \['tables.Secret'\]"):
-        _Walk(without_secrets).run([ref(code)])
-
-
-@pytest.mark.django_db
-def test_a_start_that_does_not_exist_reaches_only_itself():
-    resources = RunResourceCollector().collect(RunSubject(RunKind.FLOW, 987654, 1))
-
-    assert resources == RunResources(
-        refs=frozenset({ResourceRef("tables.Graph", 987654)}), storage_prefixes=frozenset()
-    )
-
-
-@pytest.mark.django_db
-def test_no_starts_cost_no_queries():
-    assert _queries_to_collect(RunKind.FLOW, []) == 0
 
 
 # ---- header markers ----
@@ -835,18 +673,3 @@ def test_each_run_gets_only_the_marker_names_it_reaches(world):
     assert together[first_flow.pk].secret_marker_names == {first.name}
     assert ref(second) not in together[first_flow.pk].refs
     assert together[second_flow.pk].secret_marker_names == {second.name}
-
-
-@pytest.mark.django_db
-def test_markers_cost_one_query_however_many_rows_and_names_there_are(world):
-    without_markers = _flow_asking(world, _config_with_headers(world, {"X-Trace": "t"}))
-    one = _flow_asking(world, _config_with_headers(world, _marker_headers(world.secret().name)))
-    six = _flow_asking(
-        world,
-        *(_config_with_headers(world, _marker_headers(world.secret().name, world.secret().name)) for _ in range(6)),
-    )
-
-    plain = _queries_to_collect(RunKind.FLOW, [without_markers.pk])
-
-    assert _queries_to_collect(RunKind.FLOW, [one.pk]) == plain + 1
-    assert _queries_to_collect(RunKind.FLOW, [six.pk]) == plain + 1

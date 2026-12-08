@@ -1,13 +1,15 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { signal, WritableSignal } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 import { McpToolDialogComponent } from './mcp-tool-dialog.component';
 
 const existingTool = {
@@ -20,17 +22,14 @@ const existingTool = {
     init_timeout: 10,
 } as GetMcpToolRequest;
 
-function create(canUseSecrets: WritableSignal<boolean>, selectedTool?: GetMcpToolRequest) {
-    const mcpToolsService = {
-        createMcpTool: vi.fn(() => of(existingTool)),
-        updateMcpTool: vi.fn(() => of(existingTool)),
-        getMcpTools: vi.fn(() => of([])),
-    };
+function create(canUseSecrets: boolean, selectedTool?: GetMcpToolRequest) {
     TestBed.configureTestingModule({
         providers: [
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } },
             { provide: DIALOG_DATA, useValue: { selectedTool } },
-            { provide: McpToolsService, useValue: mcpToolsService },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
             {
                 provide: SecretsStorageService,
@@ -46,75 +45,40 @@ function create(canUseSecrets: WritableSignal<boolean>, selectedTool?: GetMcpToo
                 provide: PermissionsService,
                 useValue: {
                     can: (resource: ResourceCode, action: ActionCode) =>
-                        resource === ResourceCode.Secrets && action === ActionCode.Use ? canUseSecrets() : true,
+                        resource === ResourceCode.Secrets && action === ActionCode.Use ? canUseSecrets : true,
                 },
             },
         ],
     });
+    // The form controls are driven directly: the shared select/input widgets are not under test here.
     TestBed.overrideComponent(McpToolDialogComponent, { set: { template: '', imports: [] } });
     const fixture = TestBed.createComponent(McpToolDialogComponent);
     fixture.detectChanges();
-    return { component: fixture.componentInstance, mcpToolsService };
+    return { component: fixture.componentInstance, httpMock: TestBed.inject(HttpTestingController) };
 }
 
-describe('McpToolDialogComponent secrets gating', () => {
-    it('keeps the stored auth secret on update when the user lacks secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(false), existingTool);
-        component.form.controls['auth_secret_id'].setValue(9);
+describe('McpToolDialogComponent auth secret on save', () => {
+    // The unique-name check waits 500 ms before querying; fake timers keep it from firing after the test.
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
 
-        component.onSave();
-
-        expect(component.canUseSecrets()).toBe(false);
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 7 }));
-    });
-
-    it('sends no auth secret on create when the user lacks secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(false));
+    it.each([
+        ['keeps the stored secret on update without secrets Use', false, existingTool, 9, 'PUT', 7],
+        ['sends no secret on create without secrets Use', false, undefined, 9, 'POST', null],
+        ['sends the picked secret with secrets Use', true, existingTool, 9, 'PUT', 9],
+        ['clears the secret with "No secret" when the user has secrets Use', true, existingTool, null, 'PUT', null],
+    ])('%s', (_name, canUseSecrets, selectedTool, pickedSecretId, method, expectedSecretId) => {
+        const { component, httpMock } = create(canUseSecrets, selectedTool);
         component.form.patchValue({
             name: 'Search',
             transport: 'https://mcp.example.com/sse',
             tool_name: 'search',
-            auth_secret_id: 9,
+            auth_secret_id: pickedSecretId,
         });
 
         component.onSave();
 
-        expect(mcpToolsService.createMcpTool).toHaveBeenCalledWith(expect.objectContaining({ auth_secret_id: null }));
-    });
-
-    it('sends the selected auth secret when the user has secrets Use', () => {
-        const { component, mcpToolsService } = create(signal(true), existingTool);
-        component.form.controls['auth_secret_id'].setValue(9);
-
-        component.onSave();
-
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 9 }));
-    });
-
-    it('lets a permitted user clear the auth secret with the "No secret" option', () => {
-        const { component, mcpToolsService } = create(signal(true), existingTool);
-        const noSecret = component.secretItems()[0];
-        component.form.controls['auth_secret_id'].setValue(noSecret.value);
-
-        component.onSave();
-
-        expect(noSecret).toEqual({ name: 'No secret', value: null });
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(
-            5,
-            expect.objectContaining({ auth_secret_id: null })
-        );
-    });
-
-    it('follows the secrets Use permission when it is granted after opening', () => {
-        const canUseSecrets = signal(false);
-        const { component, mcpToolsService } = create(canUseSecrets, existingTool);
-        component.form.controls['auth_secret_id'].setValue(9);
-        expect(component.canUseSecrets()).toBe(false);
-
-        canUseSecrets.set(true);
-        component.onSave();
-
-        expect(component.canUseSecrets()).toBe(true);
-        expect(mcpToolsService.updateMcpTool).toHaveBeenCalledWith(5, expect.objectContaining({ auth_secret_id: 9 }));
+        const request = httpMock.expectOne((req) => req.url.startsWith('/api/mcp-tools/') && req.method === method);
+        expect(request.request.body.auth_secret_id).toBe(expectedSecretId);
     });
 });

@@ -1233,21 +1233,16 @@ scheme.
 
 nginx then sees the proxy's address as every client's. The rate limit of a public path is counted
 per client address, so all clients share one count, and one busy client can use up a public
-path's rate for everyone. To count each client, have the proxy send the client's address in
-`X-Forwarded-For` and enable nginx's real-IP module for it, in a configuration file of your own at
-http level in the `epicstaff-nginx` container (under `/etc/nginx/conf.d/`):
+path's rate for everyone. To count each client, set `NGINX_REAL_IP_ENABLED=true` and have the
+proxy append the client's address to `X-Forwarded-For`. nginx then takes the client's address
+from that header on requests from the addresses in `NGINX_TRUSTED_PROXIES`, as
+[SSL: real client addresses](../../setup/ssl.md#real-client-addresses) describes.
 
-```nginx
-set_real_ip_from 192.0.2.10;    # your proxy's address, and nothing wider
-real_ip_header X-Forwarded-For;
-```
-
-Trust only your proxy's own address. Never list a range that contains `PLUGINS_NETWORK_SUBNET`
-(such as `10.0.0.0/8` or `0.0.0.0/0`): a plugin backend could then send any address in
-`X-Forwarded-For`, pass nginx's refusal of the plugins network, and spread its requests over
-made-up addresses. Keep the proxy in `NGINX_TRUSTED_PROXIES` too: nginx decides whom it believes
-about the scheme by the address a connection comes from, not by the client address the real-IP
-module puts in its place.
+Trust only your proxy's own addresses. Never list a range that overlaps `PLUGINS_NETWORK_SUBNET`
+(such as `10.0.0.0/8`): a plugin backend could then send any address in `X-Forwarded-For` and
+spread its requests over made-up addresses. With plugins on and `NGINX_REAL_IP_ENABLED=true`,
+nginx refuses to start with such a range. Whether a caller is on the plugins network always
+follows the address its connection comes from, never an address in `X-Forwarded-For`.
 
 The `epicstaff-nginx` service sets the `net.ipv4.tcp_tw_reuse` sysctl for its own container (no
 extra privileges). It lets nginx reuse closed connections' local ports, so a busy proxied route

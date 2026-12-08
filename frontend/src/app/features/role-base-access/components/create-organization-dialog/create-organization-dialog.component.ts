@@ -33,6 +33,7 @@ import {
     OrganizationRetentionUpdate,
     RetentionDataType,
 } from '@shared/models';
+import { extractFieldErrors } from '@shared/utils';
 import { catchError, EMPTY, filter, finalize, map, Observable, of, switchMap, tap, throwError } from 'rxjs';
 
 import { ProfileService } from '../../../../services/auth/profile.service';
@@ -325,9 +326,13 @@ export class CreateOrganizationDialogComponent implements OnInit {
         return this.organizationsApi.updateRetention(organizationId, update).pipe(
             tap((retention) => this.applyRetention(retention)),
             catchError((err: HttpErrorResponse) => {
-                const fieldErrors = err.validationErrors ?? [];
-                const retentionErrors = fieldErrors.filter((error) => error.field in this.retentionForm.controls);
-                const scheduleErrors = fieldErrors.filter((error) => error.field in this.scheduleForm.controls);
+                const fieldErrors = extractFieldErrors(err);
+                const retentionErrors = fieldErrors.filter(
+                    (error) => error.attr !== null && error.attr in this.retentionForm.controls
+                );
+                const scheduleErrors = fieldErrors.filter(
+                    (error) => error.attr !== null && error.attr in this.scheduleForm.controls
+                );
                 const isShownInline =
                     fieldErrors.length > 0 && retentionErrors.length + scheduleErrors.length === fieldErrors.length;
                 if (isShownInline) {

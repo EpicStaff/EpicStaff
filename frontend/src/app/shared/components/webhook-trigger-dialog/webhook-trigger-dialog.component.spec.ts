@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -9,24 +10,27 @@ import { ConfigService } from '../../../services/config';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
-const BANNER_TEXT = "You can't edit it because you don't have the Use permission on flows.";
 
 const TRIGGER: WebhookTriggerModel = {
     id: 4,
     path: 'orders',
-    provider_type: 'ngrok',
-    ngrok_config: { name: 'orders-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
-    localhost_config: null,
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: 7 },
+    is_enabled: true,
 };
 
 /** The 400 the backend sends when a write would change a secret reference and the caller lacks Secrets "Use". */
 const SECRET_USE_REFUSAL = {
-    status_code: 400,
-    code: 'invalid',
-    message:
-        'ngrok_config: auth_token_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
-        'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'invalid',
+            detail:
+                'Changing the secrets referenced here requires the "Use" permission on ' +
+                'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
+            attr: 'auth_secret_id',
+            context: null,
+        },
+    ],
 };
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
@@ -62,27 +66,44 @@ function render(data: WebhookTriggerDialogData): Setup {
     const fixture = TestBed.createComponent(WebhookTriggerDialogComponent);
     fixture.detectChanges();
     for (const request of httpMock.match((req) => req.url.includes('/secrets/'))) {
-        request.flush({ detail: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+        request.flush(
+            { type: 'client_error', errors: [{ code: 'unknown', detail: 'forbidden', attr: null, context: null }] },
+            { status: 403, statusText: 'Forbidden' }
+        );
     }
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
 }
 
 function buttons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.dialog__actions app-button'), (button) =>
+    return Array.from(host.querySelectorAll('.dialog__footer app-button'), (button) =>
         (button.textContent ?? '').trim()
     );
 }
 
 function clickButton(host: HTMLElement, label: string): void {
-    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__actions app-button')).find(
+    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__footer app-button')).find(
         (element) => (element.textContent ?? '').trim() === label
     );
     button!.querySelector('button')!.click();
 }
 
-function text(host: HTMLElement, selector: string): string {
-    return (host.querySelector(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+function typeInto(setup: Setup, controlName: string, value: string): void {
+    const input = setup.host.querySelector<HTMLInputElement>(`[formcontrolname="${controlName}"] input`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    setup.fixture.detectChanges();
+}
+
+function pick(setup: Setup, controlName: string, name: string): void {
+    setup.host.querySelector<HTMLButtonElement>(`app-select[formcontrolname="${controlName}"] .selector__btn`)!.click();
+    setup.fixture.detectChanges();
+    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+    const option = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.selector__option')).find(
+        (candidate) => candidate.querySelector('.selector__text')?.textContent?.trim() === name
+    );
+    option!.click();
+    setup.fixture.detectChanges();
 }
 
 function pressEnter(keydown: Subject<KeyboardEvent>, host: HTMLElement): void {
@@ -97,110 +118,162 @@ afterEach(() => vi.unstubAllGlobals());
 describe('WebhookTriggerDialogComponent', () => {
     afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-    describe('read-only', () => {
-        it('explains why the trigger cannot be edited, under the same title as editing', () => {
-            const { host } = render({ trigger: TRIGGER, readonly: true });
+    it('read-only: offers only Cancel, shows no inputs, and saves nothing on Enter', () => {
+        const { host, httpMock, close, keydown } = render({ trigger: TRIGGER, readonly: true });
 
-            expect(text(host, '.dialog__header')).toBe('Edit Webhook Trigger');
-            expect(text(host, '.dialog__readonly-banner')).toBe(BANNER_TEXT);
-            expect(
-                Array.from(host.querySelectorAll('.dialog__readonly-banner strong'), (strong) => strong.textContent)
-            ).toEqual(['edit', 'Use']);
-        });
+        expect(buttons(host)).toEqual(['Cancel']);
+        expect(host.querySelectorAll('.dialog__form input, .dialog__form .selector__btn')).toHaveLength(0);
 
-        it('shows the fields as plain text, with no inputs to change them', () => {
-            const { host } = render({ trigger: TRIGGER, readonly: true });
+        pressEnter(keydown, host);
 
-            expect(host.querySelectorAll('.dialog__form input, .dialog__form .selector__btn')).toHaveLength(0);
-        });
-
-        it('offers only Cancel, which closes without a result', () => {
-            const { host, close } = render({ trigger: TRIGGER, readonly: true });
-
-            expect(buttons(host)).toEqual(['Cancel']);
-            clickButton(host, 'Cancel');
-
-            expect(close).toHaveBeenCalledExactlyOnceWith(null);
-        });
-
-        it('saves nothing when Enter is pressed', () => {
-            const { host, httpMock, close, keydown } = render({ trigger: TRIGGER, readonly: true });
-
-            pressEnter(keydown, host);
-
-            httpMock.expectNone(TRIGGER_URL);
-            expect(close).not.toHaveBeenCalled();
-        });
+        httpMock.expectNone(TRIGGER_URL);
+        expect(close).not.toHaveBeenCalled();
     });
 
-    describe('editing', () => {
-        it('shows the fields as inputs and offers Save, without the read-only banner', () => {
-            const { host } = render({ trigger: TRIGGER });
+    it('creates a trigger with the path, auth strategy, senders and switched state, and closes with it', () => {
+        const setup = render({ trigger: null });
+        const saved: WebhookTriggerModel = {
+            id: 9,
+            path: 'invoices',
+            live_url: 'https://epicstaff.example.com/webhooks/invoices',
+            auth: { kind: 'webhook', secret_tail: null, secret_id: null },
+            is_enabled: false,
+        };
 
-            expect(host.querySelector('.dialog__readonly-banner')).toBeNull();
-            expect(
-                host.querySelectorAll('.dialog__form .readonly-value, .dialog__form .selector__readonly-value')
-            ).toHaveLength(0);
-            expect(buttons(host)).toEqual(['Cancel', 'Save']);
+        typeInto(setup, 'path', 'invoices');
+        pick(setup, 'auth_kind', 'Webhook Node');
+        setup.host.querySelector<HTMLInputElement>('.wt-online input[type="checkbox"]')!.click();
+        setup.fixture.detectChanges();
+        clickButton(setup.host, 'Create');
+
+        const request = setup.httpMock.expectOne('/api/webhook-triggers/');
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toEqual({
+            path: 'invoices',
+            auth_kind: 'webhook',
+            source_mode: 'any',
+            allowed_source_cidrs: [],
+            is_enabled: false,
         });
-
-        it('saves the trigger when Enter is pressed', () => {
-            const { host, httpMock, keydown } = render({ trigger: TRIGGER });
-
-            pressEnter(keydown, host);
-
-            expect(httpMock.expectOne(TRIGGER_URL).request.method).toBe('PATCH');
-        });
+        request.flush(saved);
+        expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
     });
 
-    describe('save errors', () => {
-        function save(setup: Setup): void {
+    it('keeps a stored sender mode the app does not write: neither sender field is sent', () => {
+        const unrecognisedModeTrigger = {
+            ...TRIGGER,
+            source_mode: 'unrecognised-mode',
+            allowed_source_cidrs: ['203.0.113.7/32'],
+        } as unknown as WebhookTriggerModel;
+        const setup = render({ trigger: unrecognisedModeTrigger });
+
+        typeInto(setup, 'path', 'orders-v2');
+        clickButton(setup.host, 'Save');
+
+        const request = setup.httpMock.expectOne(TRIGGER_URL);
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toMatchObject({ path: 'orders-v2' });
+        expect(request.request.body).not.toHaveProperty('source_mode');
+        expect(request.request.body).not.toHaveProperty('allowed_source_cidrs');
+        request.flush(unrecognisedModeTrigger);
+    });
+
+    it('saves the trigger when Enter is pressed while editing', () => {
+        const { host, httpMock, keydown } = render({ trigger: TRIGGER });
+
+        pressEnter(keydown, host);
+
+        const request = httpMock.expectOne(TRIGGER_URL);
+        expect(request.request.method).toBe('PATCH');
+        request.flush(TRIGGER);
+    });
+
+    describe('allowed senders', () => {
+        const LIST_TRIGGER: WebhookTriggerModel = {
+            id: 4,
+            path: 'orders',
+            auth: { kind: 'webhook', secret_tail: 'eqwe', secret_id: 7 },
+            source_mode: 'list',
+            allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
+            is_enabled: true,
+        };
+        const UNRECOGNISED_MODE_TRIGGER = {
+            ...LIST_TRIGGER,
+            source_mode: 'unrecognised-mode',
+        } as unknown as WebhookTriggerModel;
+
+        function pickSenders(setup: Setup, name: string): void {
+            Array.from(setup.host.querySelectorAll<HTMLButtonElement>('.wt-senders .segmented__option'))
+                .find((option) => option.textContent?.trim() === name)!
+                .click();
+            setup.fixture.detectChanges();
+        }
+
+        it('sends the same senders, as the form shows them, when an edited list trigger is saved unchanged', () => {
+            const setup = render({ trigger: LIST_TRIGGER });
+
             clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({
+                source_mode: 'list',
+                allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
+            });
+            request.flush(LIST_TRIGGER);
+        });
+
+        it.each<[string, WebhookTriggerModel]>([
+            ['a list trigger', LIST_TRIGGER],
+            ['a trigger with a stored mode the app does not write', UNRECOGNISED_MODE_TRIGGER],
+        ])('sends Any sender with an empty list when %s is switched to it', (_case, trigger) => {
+            const setup = render({ trigger });
+
+            pickSenders(setup, 'Any sender');
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({ source_mode: 'any', allowed_source_cidrs: [] });
+            request.flush({ ...LIST_TRIGGER, source_mode: 'any', allowed_source_cidrs: [] });
+        });
+    });
+
+    // Someone may have switched the trigger since the dialog was opened: sending the state it was loaded with would
+    // switch it back.
+    it.each<[string, boolean, number, Record<string, unknown> | null]>([
+        ['sends no state when only another field changed', true, 0, null],
+        ['sends no state for an offline trigger when only another field changed', false, 0, null],
+        ['takes an online trigger offline when the switch was pressed', true, 1, { is_enabled: false }],
+        ['brings an offline trigger back online when the switch was pressed', false, 1, { is_enabled: true }],
+        ['sends no state when the switch was pressed and pressed back', false, 2, null],
+    ])('%s', (_case, storedState, presses, expectedState) => {
+        const setup = render({ trigger: { ...TRIGGER, is_enabled: storedState } });
+        typeInto(setup, 'path', 'orders-v2');
+        for (let press = 0; press < presses; press++) {
+            setup.host.querySelector<HTMLInputElement>('.wt-online input[type="checkbox"]')!.click();
             setup.fixture.detectChanges();
         }
 
-        function answer(setup: Setup, body: object, status: number, statusText: string): void {
-            setup.httpMock.expectOne(TRIGGER_URL).flush(body, { status, statusText });
-            setup.fixture.detectChanges();
-        }
+        clickButton(setup.host, 'Save');
 
-        function bannerText(host: HTMLElement): string {
-            const banner = host.querySelector<HTMLElement>('app-error-banner');
-            return banner && !banner.hidden ? (banner.textContent ?? '').trim() : '';
-        }
+        const request = setup.httpMock.expectOne(TRIGGER_URL);
+        expect(request.request.body).toHaveProperty('path', 'orders-v2');
+        if (expectedState) expect(request.request.body).toMatchObject(expectedState);
+        else expect(request.request.body).not.toHaveProperty('is_enabled');
+        request.flush(TRIGGER);
+    });
 
-        it('shows the server message in the banner, field labels in words, when the save fails with 400', () => {
-            const setup = render({ trigger: TRIGGER });
+    it('stays open with the refusal under its field name when the save is refused', () => {
+        const setup = render({ trigger: TRIGGER });
 
-            save(setup);
-            answer(setup, SECRET_USE_REFUSAL, 400, 'Bad Request');
+        clickButton(setup.host, 'Save');
+        setup.fixture.detectChanges();
+        setup.httpMock.expectOne(TRIGGER_URL).flush(SECRET_USE_REFUSAL, { status: 400, statusText: 'Bad Request' });
+        setup.fixture.detectChanges();
 
-            expect(bannerText(setup.host)).toBe(
-                'Ngrok config: Auth token secret: Changing the secrets referenced here requires the "Use" permission ' +
-                    'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
-            );
-            expect(setup.close).not.toHaveBeenCalled();
-        });
-
-        it('clears the banner when the trigger is saved again', () => {
-            const setup = render({ trigger: TRIGGER });
-            save(setup);
-            answer(setup, SECRET_USE_REFUSAL, 400, 'Bad Request');
-            expect(bannerText(setup.host)).not.toBe('');
-
-            save(setup);
-
-            expect(bannerText(setup.host)).toBe('');
-            answer(setup, TRIGGER, 200, 'OK');
-        });
-
-        it('keeps the generic message for a server error', () => {
-            const setup = render({ trigger: TRIGGER });
-
-            save(setup);
-            answer(setup, { status_code: 500, code: 'Exception', message: 'Unpredictable error' }, 500, 'Server Error');
-
-            expect(bannerText(setup.host)).toBe('Failed to save webhook trigger.');
-        });
+        expect(setup.host.querySelector('app-error-banner')?.textContent?.trim()).toBe(
+            'Auth secret: Changing the secrets referenced here requires the "Use" permission ' +
+                'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
+        );
+        expect(setup.close).not.toHaveBeenCalled();
     });
 });

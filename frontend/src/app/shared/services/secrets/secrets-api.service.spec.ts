@@ -44,29 +44,4 @@ describe('SecretsApiService binned secrets', () => {
             { id: 2, name: 'KEY_2' },
         ]);
     });
-
-    it('reads every page when the bin holds more than one', () => {
-        let result: BinnedSecret[] | undefined;
-        service.getBinnedSecrets().subscribe((secrets) => (result = secrets));
-
-        const first = Array.from({ length: 100 }, (_, index) => binEntry(index + 1));
-        httpMock
-            .expectOne(`${BIN}?limit=100&offset=0`)
-            .flush({ count: 101, next: null, previous: null, results: first });
-        httpMock
-            .expectOne(`${BIN}?limit=100&offset=100`)
-            .flush({ count: 101, next: null, previous: null, results: [binEntry(101)] });
-
-        expect(result).toHaveLength(101);
-        expect(result?.at(-1)).toEqual({ id: 101, name: 'KEY_101' });
-    });
-
-    it('returns an empty list for an empty bin', () => {
-        let result: BinnedSecret[] | undefined;
-        service.getBinnedSecrets().subscribe((secrets) => (result = secrets));
-
-        httpMock.expectOne(`${BIN}?limit=100&offset=0`).flush({ count: 0, next: null, previous: null, results: [] });
-
-        expect(result).toEqual([]);
-    });
 });

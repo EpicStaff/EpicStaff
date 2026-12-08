@@ -65,6 +65,7 @@
                     [attr.aria-label]="firstValueLabel"
                     [matTooltip]="firstValueLabel"
                     [(ngModel)]="val1"
+                    [ngModelOptions]="{ standalone: true }"
                     (keydown.enter)="apply()"
                 />
                 @if (selectedOperator === 'between') {
@@ -78,6 +79,7 @@
                         aria-label="To"
                         matTooltip="To"
                         [(ngModel)]="val2"
+                        [ngModelOptions]="{ standalone: true }"
                         (keydown.enter)="apply()"
                     />
                 }

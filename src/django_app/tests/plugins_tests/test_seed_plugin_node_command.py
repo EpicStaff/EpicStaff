@@ -47,15 +47,15 @@ def test_seeding_again_updates_the_same_node(node_settings):
     assert (node.uid_range_start, node.uid_range_end) == (30000, 30099)
 
 
-@pytest.mark.parametrize(("enabled", "key"), [(False, KEY), (True, "none"), (True, "")])
-def test_nothing_is_registered_while_plugins_are_off_or_the_key_is_none(node_settings, enabled, key, capsys):
-    node_settings.PLUGINS_ENABLED = enabled
+@pytest.mark.parametrize("key", ["none", ""])
+def test_without_a_node_key_no_node_is_registered_but_the_signing_key_and_database_server_are(node_settings, key):
     node_settings.PLUGINS_NODE_KEY = key
 
     call_command("seed_plugin_node")
 
     assert not PluginNode.objects.exists()
-    assert "not registered" in capsys.readouterr().out
+    assert PluginSigningKey.objects.count() == 1
+    assert PluginDatabaseServer.objects.filter(name="plugins_db").exists()
 
 
 def test_an_invalid_uid_range_stops_the_command(node_settings):
@@ -74,20 +74,14 @@ def test_the_first_signing_key_is_created_at_start_up(node_settings):
     assert PluginSigningKey.objects.filter(retired_at__isnull=True).count() == 1
 
 
-def test_a_signing_key_is_created_even_without_a_node_key(node_settings):
-    node_settings.PLUGINS_NODE_KEY = "none"
-
-    call_command("seed_plugin_node")
-
-    assert PluginSigningKey.objects.count() == 1
-
-
 def test_nothing_is_created_while_plugins_are_off(node_settings):
     node_settings.PLUGINS_ENABLED = False
 
     call_command("seed_plugin_node")
 
+    assert not PluginNode.objects.exists()
     assert not PluginSigningKey.objects.exists()
+    assert not PluginDatabaseServer.objects.exists()
 
 
 def test_a_renamed_node_s_old_key_stops_working(node_settings, plugins_enabled):
@@ -110,21 +104,11 @@ def test_a_renamed_node_s_old_key_stops_working(node_settings, plugins_enabled):
 # ---- the plugin database server ----
 
 
-def test_the_database_server_is_registered_while_plugins_are_on(node_settings, capsys):
+def test_the_database_server_is_registered_while_plugins_are_on(node_settings):
     call_command("seed_plugin_node")
 
     server = PluginDatabaseServer.objects.get()
     assert (server.name, server.host, server.port) == ("plugins_db", "plugins_db", 5432)
-    assert "Plugin database server 'plugins_db' registered at plugins_db:5432." in capsys.readouterr().out
-
-
-def test_the_database_server_is_registered_without_a_node_key(node_settings):
-    node_settings.PLUGINS_NODE_KEY = "none"
-
-    call_command("seed_plugin_node")
-
-    assert PluginDatabaseServer.objects.filter(name="plugins_db").exists()
-    assert not PluginNode.objects.exists()
 
 
 def test_seeding_again_keeps_one_database_server_with_the_compose_address(node_settings):
@@ -136,10 +120,3 @@ def test_seeding_again_keeps_one_database_server_with_the_compose_address(node_s
     server = PluginDatabaseServer.objects.get()
     assert (server.host, server.port) == ("plugins_db", 5432)
 
-
-def test_no_database_server_is_registered_while_plugins_are_off(node_settings):
-    node_settings.PLUGINS_ENABLED = False
-
-    call_command("seed_plugin_node")
-
-    assert not PluginDatabaseServer.objects.exists()

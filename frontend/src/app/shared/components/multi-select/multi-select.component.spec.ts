@@ -84,7 +84,7 @@ describe('MultiSelectComponent select all', () => {
                 .querySelector('button')!;
         footerButton('Show All').click();
         fixture.detectChanges();
-        footerButton('Save Selection').click();
+        footerButton('Save selection').click();
 
         expect(saved).toEqual([['enabled', 'locked-on']]);
     });

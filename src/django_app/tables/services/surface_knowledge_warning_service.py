@@ -1,28 +1,24 @@
 from __future__ import annotations
 
-from agents.services.node_surface_service import NodeSurfaceService
-from src.shared.models import CombinedSurfaceData, CombinedSurfaceKnowledgeData
-from tables.models.graph_models import AgentNode, BaseNode, Graph, TaskNode
+from typing import Literal, TypedDict
+
+from agents.services.node_surface_service import NodeCombinedSurface
+from src.shared.models import CombinedSurfaceKnowledgeData
+from tables.models.graph_models import BaseNode, Graph
 from tables.models.knowledge_models.collection_models import SourceCollection
 
-_SURFACE_PREFETCH_FIELDS = (
-    "surface_list__python_tools",
-    "surface_list__mcp_tools",
-    "surface_list__storage_items",
-    "surface_list__knowledge__naive_search_config",
-    "surface_list__knowledge__graph_basic_search_config",
-    "surface_list__knowledge__graph_local_search_config",
-    "surface_list__knowledge__graph_global_search_config",
-    "surface_list__knowledge__graph_drift_search_config",
-    "inline_surface__python_tools",
-    "inline_surface__mcp_tools",
-    "inline_surface__storage_items",
-    "inline_surface__knowledge__naive_search_config",
-    "inline_surface__knowledge__graph_basic_search_config",
-    "inline_surface__knowledge__graph_local_search_config",
-    "inline_surface__knowledge__graph_global_search_config",
-    "inline_surface__knowledge__graph_drift_search_config",
-)
+
+class KnowledgeSearchConfigWarning(TypedDict):
+    """A session warning: a node's knowledge collection has no search config set."""
+
+    type: Literal["knowledge_collection_without_search_config"]
+    node_id: int
+    node_name: str
+    node_type: str
+    collection_id: int
+    # None when the collection could not be looked up; `reason` then names it by id.
+    collection_name: str | None
+    reason: str
 
 
 class SurfaceKnowledgeWarningService:
@@ -34,17 +30,23 @@ class SurfaceKnowledgeWarningService:
     warning instead.
     """
 
-    def build_warnings(self, graph: Graph) -> list[dict]:
-        task_node_list = TaskNode.objects.filter(graph=graph).prefetch_related(
-            *_SURFACE_PREFETCH_FIELDS
-        )
-        agent_node_list = AgentNode.objects.filter(graph=graph).prefetch_related(
-            *_SURFACE_PREFETCH_FIELDS
-        )
+    def build_warnings(
+        self, graph: Graph, node_surfaces: list[NodeCombinedSurface]
+    ) -> list[KnowledgeSearchConfigWarning]:
+        """Return one warning per node of the flow and collection it has no search config for.
 
-        unconfigured_entries = self._collect_unconfigured_entries(
-            task_node_list
-        ) + self._collect_unconfigured_entries(agent_node_list)
+        Args:
+            graph: The flow being run. Only its own nodes are checked, not its subflows'.
+            node_surfaces: The combined surfaces of the flow's task and agent nodes; those
+                of other flows (the run's subflows) are ignored.
+        """
+        unconfigured_entries = [
+            (node_surface.node, knowledge)
+            for node_surface in node_surfaces
+            if node_surface.node.graph_id == graph.pk
+            for knowledge in node_surface.surface.knowledge
+            if self._has_no_search_config(knowledge)
+        ]
 
         collection_names = self._resolve_collection_names(unconfigured_entries)
 
@@ -52,21 +54,6 @@ class SurfaceKnowledgeWarningService:
             self._build_warning(node, knowledge, collection_names)
             for node, knowledge in unconfigured_entries
         ]
-
-    def _collect_unconfigured_entries(
-        self, node_list
-    ) -> list[tuple[BaseNode, CombinedSurfaceKnowledgeData]]:
-        entries: list[tuple[BaseNode, CombinedSurfaceKnowledgeData]] = []
-
-        for node in node_list:
-            combined_surface = CombinedSurfaceData(
-                **NodeSurfaceService.build_combined_surface(node)
-            )
-            for knowledge in combined_surface.knowledge:
-                if self._has_no_search_config(knowledge):
-                    entries.append((node, knowledge))
-
-        return entries
 
     def _has_no_search_config(self, knowledge: CombinedSurfaceKnowledgeData) -> bool:
         return (
@@ -80,6 +67,8 @@ class SurfaceKnowledgeWarningService:
     def _resolve_collection_names(
         self, entries: list[tuple[BaseNode, CombinedSurfaceKnowledgeData]]
     ) -> dict[int, str]:
+        if not entries:
+            return {}
         collection_ids = {knowledge.collection for _, knowledge in entries}
         return dict(
             SourceCollection.objects.filter(pk__in=collection_ids).values_list(
@@ -92,20 +81,20 @@ class SurfaceKnowledgeWarningService:
         node: BaseNode,
         knowledge: CombinedSurfaceKnowledgeData,
         collection_names: dict[int, str],
-    ) -> dict:
-        node_name = node.node_name or node.__class__.__name__
+    ) -> KnowledgeSearchConfigWarning:
+        node_type = node.__class__.__name__
+        node_name = node.node_name or node_type
         collection_name = collection_names.get(knowledge.collection)
         collection_label = collection_name or f"#{knowledge.collection}"
-
         return {
             "type": "knowledge_collection_without_search_config",
-            "node_id": node.id,
+            "node_id": node.pk,
             "node_name": node_name,
-            "node_type": node.__class__.__name__,
+            "node_type": node_type,
             "collection_id": knowledge.collection,
             "collection_name": collection_name,
             "reason": (
-                f"Collection '{collection_label}' attached to '{node_name}' has "
+                f"Knowledge collection '{collection_label}', used by '{node_name}', has "
                 "no search configuration set and will not be available to the agent."
             ),
         }

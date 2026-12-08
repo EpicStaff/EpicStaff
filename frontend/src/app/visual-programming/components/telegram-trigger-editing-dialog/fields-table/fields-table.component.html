@@ -54,9 +54,25 @@
 
                         <!-- type -->
                         <div class="table__col table__col--small">
-                            <span class="table__item-text">
+                            <span
+                                [matTooltip]="item.field_type"
+                                matTooltipPosition="above"
+                                class="table__item-text table__item-text--bold"
+                            >
                                 {{ item.field_type }}
                             </span>
+                            <a
+                                class="table__type-link"
+                                [href]="docUrl(item.field_type)"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                [attr.aria-label]="'Open ' + item.field_type + ' documentation'"
+                            >
+                                <app-svg-icon
+                                    icon="arrow-up-right"
+                                    size="1rem"
+                                />
+                            </a>
                         </div>
 
                         <div class="table__col table__col--small">
@@ -100,9 +116,25 @@
 
                         <!-- type -->
                         <div class="table__col table__col--small">
-                            <span class="table__item-text">
+                            <span
+                                [matTooltip]="item.field_type"
+                                matTooltipPosition="above"
+                                class="table__item-text"
+                            >
                                 {{ item.field_type }}
                             </span>
+                            <a
+                                class="table__type-link"
+                                [href]="docUrl(item.field_type)"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                [attr.aria-label]="'Open ' + item.field_type + ' documentation'"
+                            >
+                                <app-svg-icon
+                                    icon="arrow-up-right"
+                                    size="1rem"
+                                />
+                            </a>
                         </div>
 
                         <div class="table__col table__col--small">

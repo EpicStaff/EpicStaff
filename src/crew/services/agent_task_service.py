@@ -33,8 +33,11 @@ import time
 import uuid
 from collections.abc import Callable
 
+from foundation.schemas import ErrorDetailSchema
 from loguru import logger
+from pydantic import ValidationError
 from services.graph.events import StopEvent
+from services.graph.exceptions import PublicError
 from services.redis_service import RedisService
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import AgentDefinitionData, AgentNodeData, TaskNodeData
@@ -61,10 +64,43 @@ LIVE_EVENT_TYPES = frozenset(
 """Envelope types forwarded live to ``on_event`` instead of ending the wait."""
 
 
-class AgentTaskError(Exception): ...
+class AgentTaskError(PublicError):
+    """The agent run failed. The message is user-safe: it is shown on the error card.
+
+    Raised directly only with the agent's own code (``llm_auth``, ``agent_timeout``,
+    ...); the class's ``code`` is only the base default every ``PublicError`` must have.
+    Crew raises its subclass ``AgentTaskTimeoutError`` itself, without an agent code,
+    when the agent doesn't answer in time, so that card shows ``agent_task_timeout``.
+    """
+
+    code = "agent_task_failed"
 
 
-class AgentTaskTimeoutError(AgentTaskError): ...
+class AgentTaskTimeoutError(AgentTaskError):
+    code = "agent_task_timeout"
+
+
+class AgentResultContractError(Exception):
+    """The agent reported a failure without the `{code, detail}` its contract promises.
+
+    Not a `PublicError`: whatever the agent sent instead can quote a provider's message,
+    so it is only logged and the card gets the fixed node-failed fact.
+    """
+
+
+def _agent_failure(error: object, correlation_id: str) -> AgentTaskError:
+    """Return the error to raise for the failure item of an agent envelope.
+
+    Raises:
+        AgentResultContractError: The item isn't a valid `{code, detail}`.
+    """
+    try:
+        failure = ErrorDetailSchema.model_validate(error)
+    except ValidationError as validation_error:
+        raise AgentResultContractError(
+            f"agent failure without code and detail correlation_id={correlation_id}"
+        ) from validation_error
+    return AgentTaskError(failure.detail, code=failure.code)
 
 
 class AgentTaskService:
@@ -178,9 +214,10 @@ class AgentTaskService:
 
             remaining_s = deadline - time.monotonic()
             if remaining_s <= 0:
-                raise AgentTaskTimeoutError(
-                    f"Timed out waiting for agent result, correlation_id={correlation_id}"
+                logger.warning(
+                    "timed out waiting for agent result correlation_id={}", correlation_id
                 )
+                raise AgentTaskTimeoutError("The agent service didn't answer in time.")
 
             block_ms = min(self.poll_block_ms, max(int(remaining_s * 1000), 1))
             response = await client.xread({result_stream: last_id}, block=block_ms)
@@ -205,14 +242,12 @@ class AgentTaskService:
                         continue
 
                     if envelope.type == "agent.error":
-                        raise AgentTaskError(envelope.payload.get("error", "agent error"))
+                        raise _agent_failure(envelope.payload.get("error"), correlation_id)
 
                     if envelope.type == "agent.result":
                         stop_reason = envelope.payload.get("stop_reason")
                         if stop_reason in FAILURE_STOP_REASONS:
-                            raise AgentTaskError(
-                                envelope.payload.get("error") or f"agent stop_reason={stop_reason}"
-                            )
+                            raise _agent_failure(envelope.payload.get("error"), correlation_id)
                         return envelope.payload
 
     def _build_agent_spec(
@@ -238,7 +273,7 @@ class AgentTaskService:
             schema_max_retries=agent_definition.schema_max_retries,
             max_rpm=agent_definition.max_rpm,
             max_execution_time=agent_definition.max_execution_time,
-            cache=agent_definition.cache,
+            prompt_caching_enabled=agent_definition.prompt_caching_enabled,
             max_retry_limit=agent_definition.max_retry_limit,
             default_temperature=agent_definition.default_temperature,
             max_tool_calls=agent_definition.max_tool_calls,

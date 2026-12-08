@@ -486,6 +486,25 @@ async def test_a_failed_migration_reports_the_step_and_the_ledger_it_left(upgrad
     assert [entry.name for entry in report.database.ledger] == ["001_places.sql"]
 
 
+async def test_the_old_version_started_after_a_failed_upgrade_provisioning_provisions_its_database_again(upgrading):
+    reconciler, django, launcher, _, state = upgrading
+    await run_current(reconciler, state)
+    await reconciler.apply(state("maintenance", backup="taken"))
+    await wait_until(lambda: advance_bodies(django))
+    state.provisioner.failures.append(
+        DatabaseProvisioningError("assertion", "the plugin database's permissions changed during its migrations: x")
+    )
+    await reconciler.apply(state("migrating", backup="taken"))
+    await wait_until(lambda: upgrade_report(reconciler).state == "failed")
+    provisions = len(state.provisioner.calls)
+
+    await reconciler.apply(state(generation=1))
+    await wait_until(lambda: running(reconciler))
+
+    assert len(state.provisioner.calls) == provisions + 1
+    assert sorted(migration.name for migration in state.provisioner.calls[-1]["migrations"]) == sorted(DATABASE_MIGRATIONS)
+
+
 async def test_a_target_whose_start_is_refused_fails_at_start(upgrading):
     from es_plugins.agent.launcher_client import LauncherError
 

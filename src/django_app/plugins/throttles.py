@@ -1,17 +1,15 @@
 import time
 
 from django.core.cache import cache
-from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
+from rest_framework.throttling import BaseThrottle
+from utils.throttling import FixedWindowRateThrottle, count_request_in_window
 
 from plugins.identity.principals import PluginServiceAccountPrincipal
 
 SERVICE_ACCOUNT_WINDOW_SECONDS = 60
-# The counter outlives its minute a little, so a request at the window's edge never meets
-# an expired counter between `add` and `incr`.
-SERVICE_ACCOUNT_COUNTER_TTL_SECONDS = 70
 
 
-class PluginTokenIpThrottle(SimpleRateThrottle):
+class PluginTokenIpThrottle(FixedWindowRateThrottle):
     """Throttle for `POST /api/auth/plugin-token/`, keyed on the client IP (`get_ident`).
 
     The endpoint is anonymous and cookie-blind, so the IP is the only stable key; each request
@@ -33,8 +31,9 @@ class PluginServiceAccountRateThrottle(BaseThrottle):
 
     One of DRF's default throttle classes. Counts only requests made with a service-account
     key; every other caller passes without touching the cache. A fixed one-minute window
-    per service account in Django's cache (shared by every worker): over the rate, DRF
-    answers 429 `throttled` with `Retry-After` set to the seconds left in the window.
+    per service account, counted by `count_request_in_window` like every other throttle
+    (the limit is per principal, so it is not a `FixedWindowRateThrottle`): over the rate,
+    DRF answers 429 `throttled` with `Retry-After` set to the seconds left in the window.
     """
 
     def __init__(self):
@@ -44,13 +43,15 @@ class PluginServiceAccountRateThrottle(BaseThrottle):
         principal = request.user
         if not isinstance(principal, PluginServiceAccountPrincipal):
             return True
-        now = time.time()
-        window = int(now // SERVICE_ACCOUNT_WINDOW_SECONDS)
-        key = f"plugins:sa_rate:{principal.service_account_id}:{window}"
-        cache.add(key, 0, timeout=SERVICE_ACCOUNT_COUNTER_TTL_SECONDS)
-        if cache.incr(key) <= principal.requests_per_minute:
+        count = count_request_in_window(
+            cache,
+            f"plugins:sa_rate:{principal.service_account_id}",
+            SERVICE_ACCOUNT_WINDOW_SECONDS,
+            time.time(),
+        )
+        if count.requests_in_window <= principal.requests_per_minute:
             return True
-        self._wait_seconds = (window + 1) * SERVICE_ACCOUNT_WINDOW_SECONDS - now
+        self._wait_seconds = count.seconds_until_next_window
         return False
 
     def wait(self) -> float | None:

@@ -28,7 +28,7 @@ import {
     ViewButtonComponent,
 } from '@shared/components';
 import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, extractServerMessage, roleDisplayName } from '@shared/utils';
 import { combineLatest, debounceTime, EMPTY, finalize, switchMap } from 'rxjs';
 import { catchError, distinctUntilChanged, tap } from 'rxjs/operators';
 
@@ -178,7 +178,7 @@ export class RolesTabComponent {
     private roleToRow(role: GetRoleResponse): TableRow {
         return {
             id: role.id,
-            name: role.name,
+            name: roleDisplayName(role.name),
             description: role.description ?? '',
             members: role.assigned_count,
             isBuiltIn: role.is_built_in,
@@ -299,7 +299,7 @@ export class RolesTabComponent {
                     );
                     this.mainAction()?.focus();
                 },
-                error: (e) => this.toast.error(e.error?.message ?? 'Failed to delete role'),
+                error: (e) => this.toast.error(extractServerMessage(e) ?? 'Failed to delete role'),
             });
     }
 }

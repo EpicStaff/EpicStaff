@@ -139,7 +139,7 @@ export class CustomLibraryDialogComponent {
         if (!library) return 'Create Custom Library';
         return library.name ?? 'Naming pending...';
     });
-    readonly submitLabel = computed(() => (this.isManaging() ? 'Save Changes' : 'Create Library'));
+    readonly submitLabel = computed(() => (this.isManaging() ? 'Save changes' : 'Create library'));
     readonly canSubmit = computed(
         () => this.uploadableFiles().length > 0 || (this.isManaging() && this.removedWheelIds().size > 0)
     );
@@ -148,7 +148,7 @@ export class CustomLibraryDialogComponent {
 
     protected readonly fileHint = 'Wheel (.whl) or source archive (.tar.gz, .zip) · Max 100 MB per file';
     protected readonly nameHint =
-        'Read off the first file you add and spelled the way a package index would. A venv installs the library under this name, which is why it cannot be typed or changed.';
+        'Read off the first file you add and spelled the way a package index would. A virtual environment installs the library under this name, which is why it cannot be typed or changed.';
     // Named without their dot: the drop overlay spells them out in capitals.
     protected readonly allowedTypes = WHEEL_FILE_SUFFIXES.map((suffix) => suffix.slice(1));
     protected readonly ResourceCode = ResourceCode;

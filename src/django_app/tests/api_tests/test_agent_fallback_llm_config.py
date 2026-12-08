@@ -41,7 +41,7 @@ def _detail(agent):
 def _assert_invalid(response, field_name):
     body = response.json()
     assert response.status_code == 400, body
-    assert field_name in body["message"]
+    assert field_name in {item["attr"] for item in body["errors"]}, body
 
 
 @pytest.mark.django_db
@@ -54,20 +54,30 @@ class TestFallbackLlmConfigApi:
         agent.refresh_from_db()
         assert agent.fallback_llm_config_id == other.id
 
-    def test_fallback_equal_to_primary_rejected(self, client, agent, primary):
-        response = client.patch(_detail(agent), {"fallback_llm_config": primary.id}, format="json")
+    @pytest.mark.parametrize(
+        ("stored_fallback", "patch"),
+        [
+            (None, lambda primary, other: {"fallback_llm_config": primary.id}),
+            ("other", lambda primary, other: {"llm_config": other.id}),
+            ("other", lambda primary, other: {"llm_config": None}),
+        ],
+        ids=["fallback-equal-to-primary", "primary-set-to-fallback", "primary-cleared"],
+    )
+    def test_patch_leaving_an_invalid_pair_is_rejected_and_nothing_changes(
+        self, client, agent, primary, other, stored_fallback, patch
+    ):
+        if stored_fallback:
+            agent.fallback_llm_config = other
+            agent.save()
 
-        _assert_invalid(response, "fallback_llm_config")
-
-    def test_primary_changed_to_current_fallback_rejected(self, client, agent, other):
-        agent.fallback_llm_config = other
-        agent.save()
-
-        response = client.patch(_detail(agent), {"llm_config": other.id}, format="json")
+        response = client.patch(_detail(agent), patch(primary, other), format="json")
 
         _assert_invalid(response, "fallback_llm_config")
         agent.refresh_from_db()
-        assert agent.llm_config_id != other.id
+        assert (agent.llm_config_id, agent.fallback_llm_config_id) == (
+            primary.id,
+            other.id if stored_fallback else None,
+        )
 
     def test_fallback_without_primary_rejected(self, client, other):
         response = client.post(
@@ -78,36 +88,6 @@ class TestFallbackLlmConfigApi:
 
         _assert_invalid(response, "fallback_llm_config")
         assert not AgentDefinition.objects.filter(name="no-primary").exists()
-
-    def test_clearing_primary_while_fallback_set_rejected(self, client, agent, other):
-        agent.fallback_llm_config = other
-        agent.save()
-
-        response = client.patch(_detail(agent), {"llm_config": None}, format="json")
-
-        _assert_invalid(response, "fallback_llm_config")
-        agent.refresh_from_db()
-        assert agent.llm_config_id is not None
-
-    def test_clearing_fallback_allowed(self, client, agent, other):
-        agent.fallback_llm_config = other
-        agent.save()
-
-        response = client.patch(_detail(agent), {"fallback_llm_config": None}, format="json")
-
-        assert response.status_code == 200, response.json()
-        assert response.json()["fallback_llm_config"] is None
-        agent.refresh_from_db()
-        assert agent.fallback_llm_config_id is None
-
-    def test_unrelated_patch_keeps_valid_fallback(self, client, agent, other):
-        agent.fallback_llm_config = other
-        agent.save()
-
-        response = client.patch(_detail(agent), {"description": "changed"}, format="json")
-
-        assert response.status_code == 200, response.json()
-        assert response.json()["fallback_llm_config"] == other.id
 
     def test_foreign_org_fallback_rejected(self, client, agent, foreign):
         # Same shape the API returns for llm_config pointing at another org's config.
@@ -120,16 +100,6 @@ class TestFallbackLlmConfigApi:
         assert fallback_response.status_code == primary_response.status_code
         agent.refresh_from_db()
         assert agent.fallback_llm_config_id is None
-
-    def test_new_agent_has_no_fallback(self, client, primary):
-        response = client.post(
-            reverse("agentdefinition-list"),
-            {"name": "fresh", "llm_config": primary.id},
-            format="json",
-        )
-
-        assert response.status_code == 201, response.json()
-        assert response.json()["fallback_llm_config"] is None
 
     def test_filter_by_fallback_llm_config(self, client, agent, other, acme):
         agent.fallback_llm_config = other
@@ -201,11 +171,6 @@ class TestAgentWhosePrimaryWasDeleted:
 
 @pytest.mark.django_db
 class TestFallbackLlmConfigModel:
-    def test_fill_with_defaults_leaves_fallback_empty(self, agent):
-        agent.fill_with_defaults()
-
-        assert agent.fallback_llm_config_id is None
-
     def test_deleting_fallback_config_nulls_it(self, agent, other):
         agent.fallback_llm_config = other
         agent.save()

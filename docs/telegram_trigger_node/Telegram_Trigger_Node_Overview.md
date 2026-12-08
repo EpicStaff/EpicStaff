@@ -15,7 +15,7 @@ The following database models persist configuration and mapping logic:
   - Does **not** store the bot API key as a plaintext field. It holds
     `telegram_bot_api_key_secret`, a `ForeignKey` to `Secret`
     (`on_delete=SET_NULL`) -- the same Secret-reference pattern used by
-    `TwilioChannel.auth_token_secret` and `NgrokWebhookConfig.auth_token_secret`.
+    `TwilioChannel.auth_token_secret`.
     The actual key is only resolved server-side at call time (e.g. via
     `secret_resolver.resolve(...)`), never returned as plaintext through the
     regular API.
@@ -23,11 +23,6 @@ The following database models persist configuration and mapping logic:
     `WebhookTrigger` entity.  
   - **Note**: The webhook path (a string, not a UUID) is managed by the
     parent `WebhookTrigger` entity, not directly on the node.
-
-- **NgrokWebhookConfig**  
-  - Stores tunneling details (domain, `auth_token_secret` -- a `ForeignKey`
-    to `Secret`, not a plaintext token -- region, etc.) for the webhook.  
-  - Determines which public URL will be used to receive Telegram updates.
 
 - **TelegramTriggerNodeField**  
   - Defines the data mapping strategy between the incoming Telegram payload
@@ -40,17 +35,18 @@ The following database models persist configuration and mapping logic:
 ----------------
 
 The `TelegramTriggerService` coordinates registration and event handling and
-works closely with the `WebhookTriggerService` for tunnel management.
+works closely with the `WebhookTriggerService`, which gives the trigger's public address.
 
 ### 2.1 Registration Flow
 
 The `register_telegram_trigger` method:
 
 1. Accepts a `TelegramTriggerNode` instance.
-2. Validates that the node has an associated `webhook_trigger` and a valid
-   `NgrokWebhookConfig`.
-3. Uses `WebhookTriggerService().get_tunnel_url()` to resolve the active
-   public tunnel URL.
+2. Validates that the node has an associated live, online `webhook_trigger` and
+   that `WEBHOOK_PUBLIC_BASE_URL` is a public https address (otherwise it reports
+   a registration blocker such as `public_url_not_https`).
+3. Uses `WebhookTriggerService().get_public_base_url()` to read the server's
+   public address and builds the URL `<address>/webhooks/<public_id>/<path>/`.
 4. Calls the Telegram Bot API `setWebhook` endpoint to register the webhook
    URL for the bot associated with `telegram_bot_api_key`.
 

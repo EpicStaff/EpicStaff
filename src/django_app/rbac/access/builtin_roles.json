@@ -18,7 +18,7 @@
       "files": [ "create", "read", "update", "delete", "export" ],
       "projects": [ "create", "read", "update", "delete", "export" ],
       "llm_configs": [ "create", "read", "update", "delete" ],
-      "secrets": [ "create", "read", "delete", "use" ],
+      "secrets": [ "create", "read", "update", "delete", "use" ],
       "voice": [ "create", "read", "update", "delete" ],
       "webhooks": [ "create", "read", "update", "delete" ],
       "key_value_tables": [ "create", "read", "update", "delete" ],
@@ -31,7 +31,7 @@
     }
   },
   "Member": {
-    "description": "Builds and edits workspace resources; no organization administration.",
+    "description": "Builds and edits organization resources; no organization administration.",
     "permissions": {
       "flows": [ "create", "read", "update", "use" ],
       "agents": [ "create", "read", "update" ],
@@ -50,7 +50,7 @@
     }
   },
   "Viewer": {
-    "description": "Read-only access to workspace resources.",
+    "description": "Read-only access to organization resources.",
     "permissions": {
       "flows": [ "read" ],
       "agents": [ "read" ],

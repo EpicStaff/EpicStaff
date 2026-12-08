@@ -49,7 +49,7 @@ export interface TelegramTriggerNodeField {
 export interface TelegramWebhookInfo {
     /** The URL Telegram currently delivers to for this bot key; null when nothing is registered. */
     registered_url: string | null;
-    /** This node's own callback URL; null when the tunnel URL is unavailable or no trigger is set. */
+    /** This node's own callback URL; null when no trigger is set or the trigger has no public https address. */
     expected_url: string | null;
     /** false when nothing is registered or a different URL is; null only when `expected_url` is unknown. */
     is_match: boolean | null;
@@ -70,8 +70,8 @@ export type TelegramRegistrationBlockerCode =
     | 'bot_key_in_recycle_bin'
     | 'no_webhook_trigger'
     | 'webhook_trigger_in_recycle_bin'
-    | 'no_tunnel_provider'
-    | 'localhost_provider'
+    | 'webhook_trigger_offline'
+    | 'public_url_not_https'
     | 'auth_kind_conflict'
     | 'no_telegram_secret'
     | 'invalid_telegram_secret'

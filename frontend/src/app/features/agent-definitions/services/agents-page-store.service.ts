@@ -3,7 +3,13 @@ import { computed, DestroyRef, inject, Injectable, ResourceRef, signal } from '@
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
-import { computeUniqueCopyName, computeUniqueName, movedToRecycleBinMessage } from '@shared/utils';
+import {
+    computeUniqueCopyName,
+    computeUniqueName,
+    extractApiErrors,
+    extractServerMessage,
+    movedToRecycleBinMessage,
+} from '@shared/utils';
 import { forkJoin, Observable, of, Subject } from 'rxjs';
 import { catchError, debounceTime, groupBy, map, mergeMap, shareReplay, switchMap, tap } from 'rxjs/operators';
 
@@ -72,6 +78,8 @@ export interface SelectedAgentDoc {
 const VISIBLE_SECTIONS_STORAGE_KEY = 'agents-explorer/visibleSections';
 
 const SURFACE_PATCH_DEBOUNCE_MS = 400;
+
+const INSTRUCTION_LIST_FIELD = 'instruction_list';
 
 /** Collapsed group blocks, per user: `<prefix>/<user id>` holds an array of `groupBlockKey`s. */
 const COLLAPSED_GROUPS_STORAGE_PREFIX = 'agents-explorer/collapsedGroups';
@@ -273,14 +281,14 @@ export class AgentsPageStore {
 
     readonly isDraftingAgent = computed<boolean>(() => this.selectedNode().kind === 'draft-agent');
 
-    /** Counts Add Agent starts: a new number is a new, empty draft, even when one was already open. */
+    /** Counts Create agent starts: a new number is a new, empty draft, even when one was already open. */
     private readonly agentDraftSequence = signal<number>(0);
     readonly agentDraftId = this.agentDraftSequence.asReadonly();
 
-    /** The agent the latest Add Agent draft was saved as; null until one is, and again once another draft begins. */
+    /** The agent the latest Create agent draft was saved as; null until one is, and again once another draft begins. */
     private readonly agentCreatedFromDraftId = signal<number | null>(null);
 
-    /** Whether the agent shown is the one the latest Add Agent draft was saved as. */
+    /** Whether the agent shown is the one the latest Create agent draft was saved as. */
     readonly isSelectedAgentFromLatestDraft = computed<boolean>(() => {
         const agent = this.selectedAgent();
         return agent !== null && agent.id === this.agentCreatedFromDraftId();
@@ -1405,12 +1413,12 @@ export class AgentsPageStore {
         });
     }
 
-    /** First message under `instruction_list` in a DRF error body (flat or nested per item), else null. */
-    /** The API envelope flattens field errors into `message` as "<field>: <text>". */
+    /** The first reason a failed save gives for `instruction_list` (the list or one of its items), else null. */
     private extractInstructionListError(err: unknown): string | null {
-        const message = (err as { error?: { message?: unknown } })?.error?.message;
-        const prefix = 'instruction_list: ';
-        return typeof message === 'string' && message.startsWith(prefix) ? message.slice(prefix.length) : null;
+        const fieldError = extractApiErrors(err).find(
+            ({ attr }) => attr === INSTRUCTION_LIST_FIELD || attr?.startsWith(`${INSTRUCTION_LIST_FIELD}.`)
+        );
+        return fieldError?.detail ?? null;
     }
 
     /**
@@ -1447,16 +1455,6 @@ export class AgentsPageStore {
     }
 
     private extractError(err: unknown, fallback: string): string {
-        const e = err as { error?: Record<string, unknown> };
-        const body = e?.error;
-        if (!body) return fallback;
-        if (typeof body === 'string') return body;
-        if (typeof body['detail'] === 'string') return body['detail'] as string;
-        if (typeof body['message'] === 'string') return body['message'] as string;
-        for (const v of Object.values(body)) {
-            if (typeof v === 'string') return v;
-            if (Array.isArray(v) && typeof v[0] === 'string') return v[0] as string;
-        }
-        return fallback;
+        return extractServerMessage(err) ?? fallback;
     }
 }

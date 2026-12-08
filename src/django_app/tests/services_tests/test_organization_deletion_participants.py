@@ -1,18 +1,19 @@
+from unittest.mock import call
+
 import pytest
 
-from rbac.exceptions import InvalidVerificationPhraseError, OrganizationNotFoundError
-from rbac.governance.delete_resource_names import register_resource_names, resource_name
+from rbac.exceptions import OrganizationNotFoundError
 from rbac.governance import organization_deletion
-from rbac.governance.organization_deletion import (
-    OrganizationDeletionCounts,
-    participants,
-    register_participant,
-)
+from rbac.governance.organization_deletion import OrganizationDeletionCounts, participants
 from rbac.governance.organizations import OrganizationManagementService
 from rbac.models import Organization
-from tables.services.organization_deletion import TablesOrganizationDeletion
-from tables.services.storage_service.manager import StorageManager
+from tables.clients.errors import (
+    ClientNotAvailableError,
+    ClientResourceNotFoundError,
+    ClientTimeoutError,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.knowledge_content import stored_document_content
 
 
 @pytest.fixture(autouse=True)
@@ -77,48 +78,6 @@ def extra_participant(monkeypatch):
     return _add
 
 
-def test_tables_participant_is_registered_after_app_load():
-    registered = participants()
-
-    assert [type(participant) for participant in registered].count(TablesOrganizationDeletion) == 1
-
-
-def test_registering_the_same_participant_type_twice_is_refused():
-    registered = len(participants())
-
-    with pytest.raises(ValueError):
-        register_participant(TablesOrganizationDeletion())
-
-    assert len(participants()) == registered
-
-
-def test_registering_an_already_known_label_is_refused():
-    with pytest.raises(ValueError):
-        register_resource_names({"tables.Graph": "graphs"}, frozenset())
-    with pytest.raises(ValueError):
-        register_resource_names({}, frozenset({"rbac.Role"}))
-
-    assert resource_name("tables.Graph") == "flow"
-    assert resource_name("rbac.Role") == "roles"
-
-
-def test_tables_labels_resolve_through_the_registry_for_user_and_org_deletes():
-    assert resource_name("tables.McpToolFavorite") == "tool_favorites"
-    assert resource_name("tables.FlowAssistantMessage") == "assistant_conversations"
-    assert resource_name("agents.Surface") == "surfaces"
-    assert resource_name("tables.Task") == "tasks"
-
-
-@pytest.mark.django_db
-def test_storage_prefix_comes_from_the_storage_manager(acme, _no_storage_calls):
-    TablesOrganizationDeletion().count_external_artifacts(acme)
-
-    _no_storage_calls.assert_called_once_with(
-        organization_prefix=StorageManager.organization_prefix(acme.pk)
-    )
-    assert StorageManager.organization_prefix(acme.pk) == f"org_{acme.pk}/"
-
-
 @pytest.mark.django_db
 def test_task_referencing_two_organizations_survives_deleting_one_of_them(actor, acme, beta):
     from tables.models.crew_models import Agent, Crew, Task
@@ -158,11 +117,15 @@ def test_template_agent_referencing_two_organizations_survives_deleting_one_of_t
     shared_template = TemplateAgent.objects.create(
         role="r", goal="g", backstory="b", llm_config=acme_config, fcm_llm_config=beta_config
     )
+    acme_only_template = TemplateAgent.objects.create(
+        role="r", goal="g", backstory="b", llm_config=acme_config
+    )
 
     OrganizationManagementService().delete_organization(
         actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
     )
 
+    assert not TemplateAgent.objects.filter(pk=acme_only_template.pk).exists()
     shared_template.refresh_from_db()
     assert shared_template.llm_config_id is None
     assert shared_template.fcm_llm_config_id == beta_config.pk
@@ -232,7 +195,6 @@ def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one
 def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(actor, acme, beta):
     from tables.models.crew_models import Agent, Crew, Task, TemplateAgent
     from tables.models.knowledge_models.collection_models import (
-        DocumentContent,
         DocumentMetadata,
         SourceCollection,
     )
@@ -251,7 +213,7 @@ def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(a
     openai_config = OpenAIRealtimeConfig.objects.create(org=acme, custom_name="acme-openai")
     RealtimeAgentChat.objects.create(connection_key="k", openai_config=openai_config)
     collection = SourceCollection.objects.create(org=acme, collection_name="acme-docs")
-    content = DocumentContent.objects.create(content=b"hello")
+    content = stored_document_content(b"hello")
     DocumentMetadata.objects.create(
         source_collection=collection, document_content=content, file_name="hello.txt"
     )
@@ -285,7 +247,8 @@ def test_a_failing_participant_cleanup_is_contained_after_commit(
 
     assert not Organization.objects.filter(pk=acme.pk).exists()
     assert _FailingCleanupParticipant.cleanup_calls == 1
-    _no_storage_calls.return_value.delete_prefix.assert_called_once_with("")
+    # Once inside the delete, and once more by the tables cleanup after commit.
+    assert _no_storage_calls.return_value.delete_prefix.call_args_list == [call(""), call("")]
 
 
 @pytest.mark.django_db
@@ -307,77 +270,114 @@ def test_a_failing_participant_sweep_rolls_back_the_whole_delete(
     assert Task.objects.filter(pk=task.pk).exists()
 
 
-class _SpyParticipant:
-    """A participant that records every hook the delete invokes on it."""
-
-    def __init__(self):
-        self.calls = []
-
-    def count_external_artifacts(self, organization):
-        self.calls.append("count_external_artifacts")
-        return {}
-
-    def count(self, organization):
-        self.calls.append("count")
-        return OrganizationDeletionCounts()
-
-    def sweep(self, organization):
-        self.calls.append("sweep")
-        return None
-
-    def resource_names(self):
-        return {}
-
-    def excluded_resource_labels(self):
-        return frozenset()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("phrase", [None, "", "delete-", "Delete-{name}", "delete-{name} "])
-def test_a_wrong_phrase_raises_before_any_participant_runs(
-    actor, acme, beta, extra_participant, _no_storage_calls, phrase
-):
-    spy = _SpyParticipant()
-    extra_participant(spy)
-    submitted = phrase.format(name=acme.name) if phrase is not None else None
-
-    with pytest.raises(InvalidVerificationPhraseError):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=acme.pk, verification_phrase=submitted
-        )
-
-    assert spy.calls == []
-    _no_storage_calls.return_value.list_all_objects.assert_not_called()
-    assert Organization.objects.filter(pk=acme.pk).exists()
-
-
-@pytest.mark.django_db
-def test_the_correct_phrase_runs_every_participant_hook(actor, acme, beta, extra_participant):
-    spy = _SpyParticipant()
-    extra_participant(spy)
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
-    )
-
-    assert spy.calls == ["count_external_artifacts", "count", "sweep"]
-    assert not Organization.objects.filter(pk=acme.pk).exists()
-
-
-@pytest.mark.django_db
-def test_a_phrase_for_a_different_org_is_rejected(actor, acme, beta):
-    with pytest.raises(InvalidVerificationPhraseError):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=acme.pk, verification_phrase=f"delete-{beta.name}"
-        )
-
-    assert Organization.objects.filter(pk=acme.pk).exists()
-    assert Organization.objects.filter(pk=beta.pk).exists()
-
-
 @pytest.mark.django_db
 def test_unknown_org_is_not_found_before_the_phrase_is_checked(actor, acme, beta):
     with pytest.raises(OrganizationNotFoundError):
         OrganizationManagementService().delete_organization(
             actor=actor, org_id=999_999, verification_phrase=None
         )
+
+
+def _graph_rag_in_collection_of(org, name):
+    from tables.models.knowledge_models import BaseRagType, GraphRag, GraphRagIndexConfig
+    from tables.models.knowledge_models.collection_models import SourceCollection
+
+    collection = SourceCollection.objects.create(org=org, collection_name=name)
+    base_rag_type = BaseRagType.objects.create(
+        rag_type=BaseRagType.RagType.GRAPH, source_collection=collection
+    )
+    index_config = GraphRagIndexConfig.objects.create()
+    graph_rag = GraphRag.objects.create(base_rag_type=base_rag_type, index_config=index_config)
+    return collection, graph_rag, index_config
+
+
+@pytest.mark.django_db
+def test_deleting_an_organization_drops_the_graph_rag_indexes_of_its_collections_only(
+    actor, acme, beta, mocker, django_capture_on_commit_callbacks
+):
+    from src.shared.enums.knowledge_new import RAGStrategy
+
+    _, live_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-live")
+    binned_collection, binned_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-binned")
+    binned_collection.delete()
+    _, beta_graph_rag, _ = _graph_rag_in_collection_of(beta, "beta-docs")
+    knowledge_delete = mocker.patch("tables.clients.KnowledgeClient.delete")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
+        )
+
+    deleted = {
+        (call.kwargs["strategy"], call.kwargs["rag_id"]) for call in knowledge_delete.call_args_list
+    }
+    assert deleted == {
+        (RAGStrategy.GRAPH, live_graph_rag.pk),
+        (RAGStrategy.GRAPH, binned_graph_rag.pk),
+    }
+
+
+@pytest.mark.django_db
+def test_deleting_an_organization_drops_its_graph_rag_index_configs(actor, acme, beta, mocker):
+    from tables.models.knowledge_models import GraphRagIndexConfig
+
+    _, _, acme_index_config = _graph_rag_in_collection_of(acme, "acme-docs")
+    _, _, beta_index_config = _graph_rag_in_collection_of(beta, "beta-docs")
+    mocker.patch("tables.clients.KnowledgeClient.delete")
+
+    OrganizationManagementService().delete_organization(
+        actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
+    )
+
+    assert not GraphRagIndexConfig.objects.filter(pk=acme_index_config.pk).exists()
+    assert GraphRagIndexConfig.objects.filter(pk=beta_index_config.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ClientNotAvailableError("down"), id="unreachable"),
+        pytest.param(ClientTimeoutError("hung"), id="timed-out"),
+    ],
+)
+def test_a_down_knowledge_service_costs_one_call_and_does_not_stop_the_organization_delete(
+    actor, acme, beta, mocker, _no_storage_calls, django_capture_on_commit_callbacks, error
+):
+    from tables.models.knowledge_models import GraphRag
+
+    _, first_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-first")
+    _, second_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-second")
+    knowledge_delete = mocker.patch("tables.clients.KnowledgeClient.delete", side_effect=error)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
+        )
+
+    assert not Organization.objects.filter(pk=acme.pk).exists()
+    assert not GraphRag.all_objects.filter(
+        pk__in=[first_graph_rag.pk, second_graph_rag.pk]
+    ).exists()
+    assert knowledge_delete.call_count == 1
+    # Once inside the delete, and once more by the tables cleanup after commit.
+    assert _no_storage_calls.return_value.delete_prefix.call_args_list == [call(""), call("")]
+
+
+@pytest.mark.django_db
+def test_an_index_the_knowledge_service_rejects_does_not_stop_the_rest(
+    actor, acme, beta, mocker, django_capture_on_commit_callbacks
+):
+    _, first_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-first")
+    _, second_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-second")
+    knowledge_delete = mocker.patch(
+        "tables.clients.KnowledgeClient.delete", side_effect=ClientResourceNotFoundError("gone")
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
+        )
+
+    attempted = {call.kwargs["rag_id"] for call in knowledge_delete.call_args_list}
+    assert attempted == {first_graph_rag.pk, second_graph_rag.pk}

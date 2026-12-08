@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.core import exceptions as dj_exceptions
 from django.db import transaction
 from rbac.authorship import resolve_author
+from tables.services.secrets.secret_use_service import SecretActor
 
 from agents.exceptions import SurfaceValidationError
 from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
@@ -70,10 +71,10 @@ class SurfaceService:
 
         surface = Surface.objects.create(org_id=org_id, **validated_data)
 
-        SurfaceService._replace_python_tools(surface, python_tools_data)
-        SurfaceService._replace_mcp_tools(surface, mcp_tools_data)
-        SurfaceService._replace_storage_items(surface, storage_items_data)
-        SurfaceService._replace_knowledge(surface, knowledge_data)
+        SurfaceService._sync_python_tools(surface, python_tools_data)
+        SurfaceService._sync_mcp_tools(surface, mcp_tools_data)
+        SurfaceService._sync_storage_items(surface, storage_items_data)
+        SurfaceService._sync_knowledge(surface, knowledge_data)
 
         return surface
 
@@ -104,16 +105,16 @@ class SurfaceService:
             instance.save()
 
         if python_tools_data is not None or not partial:
-            SurfaceService._replace_python_tools(instance, python_tools_data or [])
+            SurfaceService._sync_python_tools(instance, python_tools_data or [])
 
         if mcp_tools_data is not None or not partial:
-            SurfaceService._replace_mcp_tools(instance, mcp_tools_data or [])
+            SurfaceService._sync_mcp_tools(instance, mcp_tools_data or [])
 
         if storage_items_data is not None or not partial:
-            SurfaceService._replace_storage_items(instance, storage_items_data or [])
+            SurfaceService._sync_storage_items(instance, storage_items_data or [])
 
         if knowledge_data is not None or not partial:
-            SurfaceService._replace_knowledge(instance, knowledge_data or [])
+            SurfaceService._sync_knowledge(instance, knowledge_data or [])
 
         return instance
 
@@ -134,7 +135,11 @@ class SurfaceService:
             created_by=resolve_author(user),
         )
         SurfaceContentService.copy_content(
-            source, clone, CATALOG_SURFACE_CONTENT, org_id=source.org_id
+            source,
+            clone,
+            CATALOG_SURFACE_CONTENT,
+            org_id=source.org_id,
+            actor=SecretActor.for_user(user, source.org_id),
         )
         return clone
 
@@ -154,21 +159,21 @@ class SurfaceService:
         attrs["group"] = None
 
     @staticmethod
-    def _replace_python_tools(surface, items):
-        SurfaceContentService.replace_python_tools(surface, items, CATALOG_SURFACE_CONTENT)
+    def _sync_python_tools(surface, items):
+        SurfaceContentService.sync_python_tools(surface, items, CATALOG_SURFACE_CONTENT)
 
     @staticmethod
-    def _replace_mcp_tools(surface, items):
-        SurfaceContentService.replace_mcp_tools(surface, items, CATALOG_SURFACE_CONTENT)
+    def _sync_mcp_tools(surface, items):
+        SurfaceContentService.sync_mcp_tools(surface, items, CATALOG_SURFACE_CONTENT)
 
     @staticmethod
-    def _replace_storage_items(surface, items):
+    def _sync_storage_items(surface, items):
         SurfaceValidator.validate_storage_items_org(items, surface.org_id)
-        SurfaceContentService.replace_storage_items(surface, items, CATALOG_SURFACE_CONTENT)
+        SurfaceContentService.sync_storage_items(surface, items, CATALOG_SURFACE_CONTENT)
 
     @staticmethod
-    def _replace_knowledge(surface, items):
-        SurfaceContentService.replace_knowledge(surface, items, CATALOG_SURFACE_CONTENT)
+    def _sync_knowledge(surface, items):
+        SurfaceContentService.sync_knowledge(surface, items, CATALOG_SURFACE_CONTENT)
 
 
 class AgentDefinitionSurfaceService:

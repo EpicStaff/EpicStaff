@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,19 @@ class ToolData:
 
 BASE_FOLDER_PATH: Path = Path("../shared/tools").absolute().resolve()
 TOOL_DATA_FILE_NAME = "tool_data.yaml"
+REQUIREMENTS_FILE_NAME = "requirements.txt"
+
+# name[extra,extra]==version: the only form scripts/collect_builtin_tool_requirements.py
+# lets into a tool's requirements.txt.
+_PIN = re.compile(
+    r"^(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"(?:\[[A-Za-z0-9._-]+(?:\s*,\s*[A-Za-z0-9._-]+)*\])?)"
+    r"\s*==\s*(?P<version>[A-Za-z0-9.+!_-]+)$"
+)
+
+
+class ToolRequirementsError(ValueError):
+    """A built-in tool's requirements.txt holds a line that is not an exact pin."""
 
 
 def get_all_tool_paths() -> list[Path]:
@@ -60,6 +74,35 @@ def get_code_file(tool_path: Path, code_file_name: str) -> str:
     return code
 
 
+def get_libraries(tool_path: Path) -> list[dict]:
+    """Return the libraries a tool's requirements.txt pins, as venv libraries.
+
+    A tool without the file imports nothing outside the standard library: no libraries.
+
+    Raises:
+        ToolRequirementsError: A line is not an exact pin (name==version).
+    """
+    requirements_file = tool_path / REQUIREMENTS_FILE_NAME
+    if not requirements_file.is_file():
+        return []
+
+    libraries = []
+    lines = requirements_file.read_text(encoding="utf-8").splitlines()
+    for number, raw_line in enumerate(lines, start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        match = _PIN.match(line)
+        if match is None:
+            raise ToolRequirementsError(
+                f"{tool_path.name}/{REQUIREMENTS_FILE_NAME}:{number}: '{line}' is not an exact "
+                "pin (name==version)."
+            )
+        name = re.sub(r"\s+", "", match["name"])
+        libraries.append({"name": name, "specification": f"=={match['version']}"})
+    return libraries
+
+
 def args_schema_to_variables(args_schema: dict) -> list[dict]:
     return _shared_args_schema_to_variables(args_schema)
 
@@ -71,7 +114,9 @@ def create_or_update_python_tool(
     description: str,
     variables: list[dict],
     use_storage: bool = False,
+    libraries: list[dict] | None = None,
 ) -> PythonCodeTool:
+    libraries = libraries or []
     python_tool_obj = PythonCodeTool.objects.filter(name=name, built_in=True).first()
 
     if python_tool_obj is None:
@@ -83,6 +128,7 @@ def create_or_update_python_tool(
             variables=variables,
             built_in=True,
             use_storage=use_storage,
+            libraries=libraries,
         )
         return python_tool_obj
     else:
@@ -92,6 +138,7 @@ def create_or_update_python_tool(
         python_tool_obj.description = description
         python_tool_obj.variables = variables
         python_tool_obj.use_storage = use_storage
+        python_tool_obj.libraries = libraries
         python_tool_obj.save()
         python_code_obj.save()
         return python_tool_obj
@@ -119,6 +166,7 @@ def upload_tools():
                     description=description,
                     variables=variables,
                     use_storage=tool_data.use_storage,
+                    libraries=get_libraries(tool_path),
                 )
                 tool_name_set.add(name)
             except FileNotFoundError as e:

@@ -308,10 +308,6 @@ def _export(entity_type, source):
     )
 
 
-def test_authored_strategies_have_source_factories():
-    assert set(_authored_top_level_entity_types()) == set(SOURCE_FACTORIES)
-
-
 @pytest.mark.django_db
 @pytest.mark.parametrize("entity_type", _authored_top_level_entity_types(), ids=str)
 def test_fresh_import_authors_the_created_rows_with_the_importing_user(

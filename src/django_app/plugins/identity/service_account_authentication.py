@@ -24,7 +24,6 @@ from rest_framework.permissions import BasePermission
 
 from plugins.access.people_service import PluginPeopleService
 from plugins.audit import log_service_account_refused
-from plugins.configuration.limits import plugin_limits
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import InvalidOnBehalfOfError, ServiceAccountNotAuthenticatedError
 from plugins.identity.internal_listener import (
@@ -32,7 +31,7 @@ from plugins.identity.internal_listener import (
     came_through_development_listener,
     came_through_internal_listener,
 )
-from plugins.identity.principals import PluginServiceAccountPrincipal
+from plugins.identity.principals import service_account_principal_for
 from plugins.identity.service_account_keys import hash_service_account_key
 from plugins.models import (
     KEY_HOLDING_GRANT_STATES,
@@ -61,23 +60,17 @@ class PluginServiceAccountAuthentication(BaseAuthentication):
         _assert_usable(key, now, request)
         _mark_used(key, now)
         grant = key.service_account.grant
-        plugin = grant.plugin
-        package = plugin.current_package
-        principal = PluginServiceAccountPrincipal(
-            service_account_id=key.service_account_id,
-            grant_id=grant.pk,
-            pinned_org_id=grant.org_id,
-            plugin_identifier=plugin.identifier,
-            plugin_name=plugin.name,
-            package=package,
-            development_key=key.purpose == ServiceAccountKeyPurpose.DEVELOPMENT,
-            requests_per_minute=plugin_limits(plugin, package.parsed_manifest).effective[
-                "requests_per_minute"
-            ],
-        )
         on_behalf_of = _on_behalf_of_user_id(request)
-        if on_behalf_of is not None:
-            principal.person = PluginPeopleService().on_behalf_of(grant, on_behalf_of)
+        person = (
+            PluginPeopleService().on_behalf_of(grant, on_behalf_of)
+            if on_behalf_of is not None
+            else None
+        )
+        principal = service_account_principal_for(
+            grant,
+            person=person,
+            development_key=key.purpose == ServiceAccountKeyPurpose.DEVELOPMENT,
+        )
         scope_for_authentication().principal = principal
         return principal, key
 

@@ -1,0 +1,15 @@
+// The look of a disabled channel's badge in Settings > Voice Channels.
+:host {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: var(--text-body-small-large-size);
+    font-weight: var(--text-body-small-large-weight);
+    line-height: var(--text-body-small-large-line-height);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: var(--red-450-alpha-12);
+    color: var(--red-450);
+}

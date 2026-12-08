@@ -1,18 +1,15 @@
-"""Storage scope a python node's code gets from the converter: the graph's
-attached files, then the folders the run may write to — `sessions/<id>/` in a
-real run, the caller's extra folder in a run without a session."""
+"""Storage scope a python node's or webhook trigger node's code gets in a real run:
+the graph's attached files, then the session's own `sessions/<id>/` folder. A run
+without a session is pinned through the endpoint in
+tests/api_tests/test_run_python_code_target.py."""
 
 import pytest
 
 from rbac.models import Organization
-from tables.models import Graph, PythonCode, PythonNode
-from tables.models.graph_models import GraphStorageFile, StorageFile
+from tables.models import Edge, Graph, PythonCode, PythonNode, Session, StartNode
+from tables.models.graph_models import GraphStorageFile, StorageFile, WebhookTriggerNode
 from tables.services.converter_service import ConverterService
-
-
-@pytest.fixture
-def converter() -> ConverterService:
-    return ConverterService()
+from tables.services.session_manager_service import SessionManagerService
 
 
 @pytest.fixture
@@ -28,16 +25,36 @@ def graph(org):
     return graph
 
 
+def _python_code():
+    return PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
+
+
 def _python_node(graph):
-    python_code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
-    return PythonNode.objects.create(graph=graph, python_code=python_code)
+    return PythonNode.objects.create(graph=graph, python_code=_python_code())
+
+
+def _webhook_trigger_node(graph):
+    return WebhookTriggerNode.objects.create(
+        graph=graph, node_name="webhook_entry", python_code=_python_code()
+    )
+
+
+NODE_KINDS = [
+    pytest.param(_python_node, ConverterService.convert_python_node_to_pydantic, id="python_node"),
+    pytest.param(
+        _webhook_trigger_node,
+        ConverterService.convert_webhook_trigger_node_to_pydantic,
+        id="webhook_trigger_node",
+    ),
+]
 
 
 @pytest.mark.django_db
-def test_real_run_appends_the_session_folder(converter, org, graph):
-    node = _python_node(graph)
+@pytest.mark.parametrize(("make_node", "convert"), NODE_KINDS)
+def test_real_run_gets_attached_files_then_the_session_folder(org, graph, make_node, convert):
+    node = make_node(graph)
 
-    data = converter.convert_python_node_to_pydantic(node, graph_id=graph.pk, session_id=17)
+    data = convert(ConverterService(), node, graph_id=graph.pk, session_id=17)
 
     assert data.python_code.use_storage is True
     assert data.python_code.storage_allowed_paths == ["docs/input.csv", "sessions/17/"]
@@ -47,58 +64,36 @@ def test_real_run_appends_the_session_folder(converter, org, graph):
 
 
 @pytest.mark.django_db
-def test_run_without_session_appends_the_extra_folder(converter, org, graph):
-    node = _python_node(graph)
+@pytest.mark.parametrize(("make_node", "convert"), NODE_KINDS)
+def test_node_without_graph_id_gets_no_storage_scope(graph, make_node, convert):
+    node = make_node(graph)
 
-    data = converter.convert_python_node_to_pydantic(
-        node, graph_id=graph.pk, extra_storage_paths=["test-runs/python_node-5/"]
-    )
-
-    assert data.python_code.storage_allowed_paths == [
-        "docs/input.csv",
-        "test-runs/python_node-5/",
-    ]
-    assert data.python_code.storage_org_prefix == f"org_{org.pk}"
-    assert data.python_code.session_id is None
-
-
-@pytest.mark.django_db
-def test_node_with_no_box_ticked_still_gets_storage_scope(converter, org, graph):
-    node = _python_node(graph)
-    assert (node.storage_grant_read, node.storage_grant_write, node.storage_grant_delete) == (
-        False,
-        False,
-        False,
-    )
-
-    data = converter.convert_python_node_to_pydantic(node, graph_id=graph.pk, session_id=17)
-
-    assert data.python_code.use_storage is True
-    assert data.python_code.storage_allowed_paths == ["docs/input.csv", "sessions/17/"]
-    assert data.python_code.storage_org_prefix == f"org_{org.pk}"
-    assert data.python_code.storage_grant.model_dump() == {
-        "read": False,
-        "write": False,
-        "delete": False,
-    }
-
-
-@pytest.mark.django_db
-def test_node_without_graph_id_gets_no_storage_scope(converter, graph):
-    node = _python_node(graph)
-
-    data = converter.convert_python_node_to_pydantic(node, session_id=17)
+    data = convert(ConverterService(), node, session_id=17)
 
     assert data.python_code.storage_allowed_paths is None
     assert data.python_code.storage_org_prefix is None
 
 
 @pytest.mark.django_db
-def test_attached_paths_given_by_the_caller_are_used_instead_of_the_graphs(converter, graph):
-    node = _python_node(graph)
-
-    data = converter.convert_python_node_to_pydantic(
-        node, graph_id=graph.pk, session_id=17, attached_storage_paths=["given/by/caller.csv"]
+def test_session_graph_data_gives_a_webhook_trigger_node_its_session_folder(org, graph):
+    node = _webhook_trigger_node(graph)
+    # _build_graph_data requires a resolvable entrypoint before it will return.
+    start_node = StartNode.objects.create(graph=graph, variables={})
+    Edge.objects.create(graph=graph, start_node_id=start_node.id, end_node_id=node.id)
+    session = Session.objects.create(
+        graph=graph, status=Session.SessionStatus.PENDING, variables={}
     )
 
-    assert data.python_code.storage_allowed_paths == ["given/by/caller.csv", "sessions/17/"]
+    # _build_graph_data has no public wrapper; it is the unit that assembles GraphData.
+    graph_data = SessionManagerService()._build_graph_data(
+        graph, None, session, start_node=start_node
+    )
+
+    [node_data] = graph_data.webhook_trigger_node_data_list
+    assert node_data.python_code.storage_allowed_paths == [
+        "docs/input.csv",
+        f"sessions/{session.pk}/",
+    ]
+    assert node_data.python_code.storage_org_prefix == f"org_{org.pk}"
+    assert node_data.python_code.session_id == session.pk
+    assert node_data.python_code.org_id == org.pk

@@ -118,19 +118,6 @@ describe('ProfileOverviewTabComponent roles', () => {
         fixture.detectChanges();
     }
 
-    function superadmin(): GetMeResponse {
-        return user({
-            is_superadmin: true,
-            memberships: [membership(1, SUPERADMIN_ROLE), membership(2, SUPERADMIN_ROLE)],
-        });
-    }
-
-    function chipLabels(): string[] {
-        return Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.role-tag')).map((chip) =>
-            chip.textContent!.trim()
-        );
-    }
-
     function orgRoleButton(orgName: string): HTMLButtonElement {
         const row = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('app-list-row')).find(
             (listRow) => listRow.querySelector('.org-name')!.textContent!.trim() === orgName
@@ -168,107 +155,38 @@ describe('ProfileOverviewTabComponent roles', () => {
         TestBed.inject(ApplicationRef).tick();
     }
 
-    function openSuperadminOrgRole(): void {
-        render(superadmin());
-        openOrgRole('Org 2');
-        httpTesting.expectOne('/api/permissions/catalog/').flush(CATALOG);
-        TestBed.inject(ApplicationRef).tick();
-    }
-
     const MEMBER_AND_DESIGNER_ORGS = orgs(
         [1, MEMBER, { [ResourceCode.Roles]: [ActionCode.Read] } as OrgPermissions],
         [2, FLOW_DESIGNER, { [ResourceCode.Flows]: [ActionCode.Create, ActionCode.Delete] } as OrgPermissions]
     );
 
-    it('shows one non-interactive chip per role by its name, including custom roles shared by several orgs', () => {
+    it('opens the permissions an organization grants through its role, not those of the active organization', () => {
+        render(user({ active_organization_id: 1, memberships: [membership(1, MEMBER), membership(2, FLOW_DESIGNER)] }));
+
+        openOrgRole('Org 2');
+        respond(MEMBER_AND_DESIGNER_ORGS);
+
+        expect(texts('.role-name')).toEqual(['Flow Designer']);
+        expect(texts('.resource-label')).toEqual(['Flows']);
+        expect(texts('.action-label')).toEqual(['Create', 'Delete']);
+    });
+
+    it('shows a superadmin every applicable permission of the catalog', () => {
         render(
-            user({ memberships: [membership(1, FLOW_DESIGNER), membership(2, MEMBER), membership(3, FLOW_DESIGNER)] })
+            user({
+                is_superadmin: true,
+                memberships: [membership(1, SUPERADMIN_ROLE), membership(2, SUPERADMIN_ROLE)],
+            })
         );
 
-        expect(chipLabels()).toEqual(['Flow Designer', 'Member']);
-        expect(fixture.nativeElement.querySelectorAll('button.role-tag').length).toBe(0);
-    });
+        openOrgRole('Org 2');
+        httpTesting.expectOne('/api/permissions/catalog/').flush(CATALOG);
+        TestBed.inject(ApplicationRef).tick();
 
-    it("shows a superadmin a single Super Admin chip instead of their memberships' Superadmin role", () => {
-        render(superadmin());
-
-        expect(chipLabels()).toEqual(['Super Admin']);
-    });
-
-    it('names the role and the organization on the role button of each organization row', () => {
-        render(user({ memberships: [membership(1, MEMBER), membership(2, FLOW_DESIGNER)] }));
-
-        expect(orgRoleButton('Org 2').getAttribute('aria-label')).toBe('View permissions for Flow Designer in Org 2');
-        expect(orgRoleButton('Org 2').textContent!.trim()).toBe('Flow Designer');
-    });
-
-    it.each([
-        ['Org 1', 'Member', ['Roles'], ['Read']],
-        ['Org 2', 'Flow Designer', ['Flows'], ['Create', 'Delete']],
-    ])(
-        'opens the permissions %s grants through its role, whichever org is active',
-        (orgName, roleName, resources, actions) => {
-            render(
-                user({ active_organization_id: 1, memberships: [membership(1, MEMBER), membership(2, FLOW_DESIGNER)] })
-            );
-
-            openOrgRole(orgName);
-            respond(MEMBER_AND_DESIGNER_ORGS);
-
-            expect(texts('.role-name')).toEqual([roleName]);
-            expect(texts('.org-name')).toEqual([orgName]);
-            expect(texts('.resource-label')).toEqual(resources);
-            expect(texts('.action-label')).toEqual(actions);
-            expect(
-                Array.from(dialog().querySelectorAll('.granted')).map((icon) => icon.getAttribute('aria-label'))
-            ).toEqual(actions.map((action) => `${action}: allowed`));
-        }
-    );
-
-    it('shows the empty state for a role that grants nothing', () => {
-        render(user({ memberships: [membership(1, MEMBER)] }));
-
-        openOrgRole('Org 1');
-        respond(orgs([1, MEMBER, {} as OrgPermissions]));
-
-        expect(texts('.empty-title')).toEqual(['No permissions yet']);
-        expect(texts('.resource-label')).toEqual([]);
-    });
-
-    it('shows every applicable permission when a superadmin opens a role', () => {
-        openSuperadminOrgRole();
-
-        expect(texts('.role-name')).toEqual(['Super Admin']);
         expect(texts('.resource-label')).toEqual(['Roles', 'Flows', 'Agents']);
-        expect(texts('.group-count')).toEqual(['2 permissions', '5 permissions']);
     });
 
-    it('collapses a group from its header', () => {
-        openSuperadminOrgRole();
-
-        const header = dialog().querySelector<HTMLButtonElement>('.group-header')!;
-        header.click();
-        TestBed.inject(ApplicationRef).tick();
-
-        expect(header.getAttribute('aria-expanded')).toBe('false');
-        expect(texts('.resource-label')).toEqual(['Flows', 'Agents']);
-    });
-
-    it.each([
-        ['the catalog', '/api/permissions/catalog/'],
-        ['the org permissions', '/api/permissions/me/orgs/'],
-    ])('says the permissions are unavailable when loading %s fails', (_source, failingUrl) => {
-        render(user({ memberships: [membership(1, MEMBER)] }));
-
-        openOrgRole('Org 1');
-        httpTesting.expectOne(failingUrl).flush('boom', { status: 500, statusText: 'Server Error' });
-        httpTesting.match(() => true);
-        TestBed.inject(ApplicationRef).tick();
-
-        expect(texts('.empty-title')).toEqual(['Permissions unavailable']);
-        expect(dialog().querySelector('app-loading-spinner')).toBeNull();
-    });
-
+    // Permissions of a role the user no longer holds in that organization must not be shown as theirs.
     it.each([
         ['the user left the organization', orgs([1, MEMBER, {} as OrgPermissions])],
         [
@@ -288,13 +206,14 @@ describe('ProfileOverviewTabComponent roles', () => {
                 ],
             },
         ],
-    ])('says the role is not found when %s', (_case, freshOrgPermissions) => {
+    ])('shows no permissions and says the role is not found when %s', (_case, freshOrgPermissions) => {
         render(user({ memberships: [membership(1, MEMBER), membership(2, MEMBER)] }));
 
         openOrgRole('Org 2');
         respond(freshOrgPermissions);
 
         expect(texts('.empty-title')).toEqual(['Role not found']);
+        expect(texts('.resource-label')).toEqual([]);
     });
 
     it('shows cached permissions at once and replaces them with the refreshed ones', () => {

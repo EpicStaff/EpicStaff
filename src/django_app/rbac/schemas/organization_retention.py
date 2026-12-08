@@ -57,11 +57,11 @@ ORGANIZATION_RETENTION_PATCH = {
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
             description=(
-                "FormValidationError: `errors` lists each rejected field as "
-                "{field, value, reason}. Sent when no known field is present, a retention "
+                "FormValidationError: one error item per rejected field, its `attr` the "
+                "field. Sent when no known field is present (`attr` null), a retention "
                 "value is not null, not in the allowed list and not the stored value, the "
                 "dashboard interval is outside the policy, the daily time is not HH:MM, or "
-                "both schedule fields would be set."
+                "both schedule fields would be set (`attr` null)."
             ),
         ),
         401: UNAUTHORIZED_401_RESPONSE,

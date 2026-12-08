@@ -75,6 +75,8 @@ class KnowledgeClient:
                 "embedding_connection": target.embedder_connection or {},
                 "embedding_parameters": target.embedder_parameters or {},
                 "llm_connection": target.llm_connection or {},
+                "embedding_main_secret_argument": target.embedder_main_secret_argument,
+                "llm_main_secret_argument": target.llm_main_secret_argument,
                 "llm_parameters": target.llm_parameters or {},
             },
             timeout=timeout,

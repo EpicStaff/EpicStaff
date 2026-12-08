@@ -1,4 +1,7 @@
-<div class="page">
+<div
+    class="page"
+    data-test="unassigned-page"
+>
     <div class="card status">
         <app-svg-icon
             icon="logo"
@@ -18,10 +21,11 @@
         </div>
         <app-button
             class="btn"
+            data-test="unassigned-logout-button"
             type="outline-primary"
             (click)="onSignOut()"
         >
-            Sign out
+            Log Out
         </app-button>
     </div>
 </div>

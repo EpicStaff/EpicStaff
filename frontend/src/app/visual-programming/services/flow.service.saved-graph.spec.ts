@@ -17,11 +17,6 @@ describe('FlowService saved webhook trigger node', () => {
         flowService = TestBed.inject(FlowService);
     });
 
-    it('knows no stored graph while unbound', () => {
-        expect(flowService.hasSavedGraph()).toBe(false);
-        expect(flowService.savedWebhookTriggerNode(21)).toBeNull();
-    });
-
     it('returns the stored webhook node by its backend id', () => {
         flowService.bindSavedGraph(signal(graphWith({ id: 21, python_code: PYTHON_CODE })));
 

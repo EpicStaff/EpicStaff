@@ -1,20 +1,24 @@
 from typing import cast
 
+from application.chunking_limits import check_chunking_limits
 from application.commands import RunIndex
+from application.orchestrators.base import log_failure
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.ports import AbstractEmbedder
 from application.sealed_secrets import open_sealed_secrets
 from common.utils import utcnow
-from domain.enums import DocumentStatusEnum, IndexStatusEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode
 from domain.errors import (
     ChunksNotIndexedError,
-    DocumentNotFoundError,
+    ContentStorageUnavailableError,
+    DocumentContentMissingError,
     EmbeddingConfigNotFoundError,
     NoPreviewChunksProducedError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
     RepositoryError,
 )
-from domain.models import Document, IndexedChunk, Rag
+from domain.models import Document, IndexedChunk, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage, UsageTally
 from infrastructure.file_text_extractors import build_file_text_extractor
 from infrastructure.naive.chunkers import build_chunker
@@ -26,15 +30,19 @@ from loguru import logger
 
 class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
     async def on_execute(self, command: RunIndex) -> None:
+        # Claim the documents: load them and record them as taken by this run in one
+        # transaction under the RAG row lock, so an edit of their files either waits for
+        # the claim or is refused because of it. Their own statuses change only once
+        # each file is processed.
         async with self.uow:
-            rag = await self._get_rag_under_uow(command.rag_id)
+            rag = await self._get_rag_under_uow(command.rag_id, for_update=True)
             # After the RAG is loaded, so a secret that fails to decrypt fails the RAG.
             secrets = open_sealed_secrets(command, self.cryptographer)
             embedder = await self._get_embedder_under_uow(rag.id, secrets)
             documents = await self._get_documents_under_uow(rag.id, command.document_ids)
-
-        rag.mark_as_processing(command.document_ids)
-        await self._update_rag(rag)
+            rag.mark_as_processing(command.document_ids)
+            await self.uow.naive_rag_repo.update_rag(rag=rag)
+            await self.uow.commit()
 
         usage = self.state["usage"] = UsageTally()
         for document in documents:
@@ -58,9 +66,18 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._update_document(rag.id, document)
 
             try:
+                # Stored preview chunks skip the chunker, so the stored config is checked
+                # here too. Only the config is checked, not the chunks: a preview cut with
+                # other settings than the stored ones is not caught here.
+                check_chunking_limits(document.config)
                 if not document.preview_chunks or document.has_config_changed():
                     extractor = build_file_text_extractor(document.extension)
-                    text = await extractor.extract(document.content)
+                    try:
+                        content = await self.content_reader.read(document.content_key)
+                    except DocumentContentMissingError as error:
+                        # The reader knows only the key; the user knows the file name.
+                        raise DocumentContentMissingError(documents=f"'{document.name}'") from error
+                    text = await extractor.extract(content)
 
                     chuncker = build_chunker(document.config.chunk_strategy, document.config)
                     preview_chunks = await chuncker.chunk(text)
@@ -82,16 +99,18 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 if not indexed_chunks:
                     raise ChunksNotIndexedError(document_id=document.id, rag_id=rag.id)
 
-            except RepositoryError:
+            # An unreachable storage fails every document alike: the run fails instead.
+            except (RepositoryError, ContentStorageUnavailableError):
                 raise
 
             except Exception as e:
-                document.mark_as_failed(e)
-                logger.exception(
-                    "Failed indexing document(id={}) in RAG(id={}): {}",
+                document.mark_as_failed(IndexingFailure.from_error(e))
+                log_failure(
+                    e,
+                    "Refused indexing document(id={}) in RAG(id={})",
+                    "Failed indexing document(id={}) in RAG(id={})",
                     document.id,
                     rag.id,
-                    e,
                 )
             else:
                 document.mark_as_completed(indexed_chunks)
@@ -133,13 +152,13 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
 
         if (rag := self.state.get("rag")) is not None:
             rag = cast(Rag, rag)
-            rag.mark_as_failed(error)
+            rag.mark_as_failed(IndexingFailure.from_error(error))
             rag.finish_document(*command.document_ids)
             await self._update_rag(rag)
             await self._record_usage(rag.id)
 
-    async def _get_rag_under_uow(self, rag_id: int) -> Rag:
-        rag = await self.uow.naive_rag_repo.get_rag(rag_id=rag_id)
+    async def _get_rag_under_uow(self, rag_id: int, *, for_update: bool = False) -> Rag:
+        rag = await self.uow.naive_rag_repo.get_rag(rag_id=rag_id, for_update=for_update)
         if rag is None:
             raise RagNotFoundError(rag_id=rag_id)
         self.state["rag"] = rag
@@ -153,6 +172,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             update={
                 "extra_headers": command.embedding_extra_headers,
                 "connection": command.embedding_connection,
+                "main_secret_argument": command.embedding_main_secret_argument,
                 "parameters": command.embedding_parameters,
             }
         )
@@ -167,7 +187,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
         documents = await self.uow.naive_rag_repo.get_documents(rag_id=rag_id, ids=ids)
 
         if not documents:
-            raise DocumentNotFoundError(f"No Document found for RAG(id={rag_id}).")
+            raise RagHasNoDocumentsError(rag_id=rag_id)
         return documents
 
     async def _record_usage(self, rag_id: int):
@@ -230,7 +250,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             elif has_completed:
                 rag.mark_as_completed()
             elif has_failed:
-                rag.mark_as_failed("Failed to index all documents.")
+                rag.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED))
             else:
                 rag.mark_as_new()
 

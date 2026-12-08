@@ -1,0 +1,55 @@
+# The routes outside services call on EpicStaff's public address (WEBHOOK_PUBLIC_BASE_URL),
+# included in EpicStaff's own server (default.conf.template): the webhook service (generic webhooks
+# and the Telegram callback) and the realtime service's Twilio voice routes (the call webhook and
+# its MediaStream WebSocket). These are the only routes an operator needs to make reachable from
+# outside; add one here only when an outside service must call it.
+#
+# X-Real-IP is the sender, $remote_addr, which the webhook service checks a trigger's allowed
+# senders against, and never a header of the caller's: the dash spelling is set here, the
+# underscore ones are blanked. $remote_addr follows NGINX_REAL_IP_ENABLED like every other route's
+# (real-ip-true.snippet): the client's address behind a proxy in NGINX_TRUSTED_PROXIES with it on,
+# the proxy's with it off.
+
+location ^~ /webhooks/ {
+    proxy_pass http://webhook_server;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    proxy_set_header X-Forwarded-Host $host;
+}
+
+location ^~ /voice/ {
+    proxy_pass http://realtime_server;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location /voice/stream {
+    proxy_pass http://realtime_server;
+    include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+    include /etc/nginx/conf.d/cookie-free-upstream.snippet;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}

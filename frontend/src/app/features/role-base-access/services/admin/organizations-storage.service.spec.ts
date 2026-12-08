@@ -1,35 +1,108 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { OrganizationDeleteReport } from '@shared/models';
-import { firstValueFrom, of } from 'rxjs';
+import { GetOrganizationResponse } from '@shared/models';
+import { firstValueFrom } from 'rxjs';
 
-import { AdminOrganizationsService } from './organizations.service';
+import { ConfigService } from '../../../../services/config';
 import { OrganizationsStorageService } from './organizations-storage.service';
 
-const REPORT: OrganizationDeleteReport = { organization_id: 7, affected_resources: {} };
+describe('OrganizationsStorageService', () => {
+    const LIST_URL = '/api/admin/organizations/';
+    const ALPHA = organization(1, 'Alpha');
+    const BETA = organization(2, 'Beta');
 
-describe('OrganizationsStorageService.deleteOrganization', () => {
     let storage: OrganizationsStorageService;
-    let apiService: { deleteOrganization: ReturnType<typeof vi.fn> };
+    let http: HttpTestingController;
+
+    function organization(id: number, name: string): GetOrganizationResponse {
+        return {
+            id,
+            name,
+            is_active: true,
+            member_count: 1,
+            admins: [],
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+        };
+    }
+
+    function names(organizations: GetOrganizationResponse[]): string[] {
+        return organizations.map((listed) => listed.name);
+    }
+
+    /** Subscribes to `source` and answers the one list request it sends with `organizations`. */
+    async function answered(
+        source: Promise<GetOrganizationResponse[]>,
+        organizations: GetOrganizationResponse[]
+    ): Promise<GetOrganizationResponse[]> {
+        http.expectOne((request) => request.url === LIST_URL).flush({
+            count: organizations.length,
+            next: null,
+            previous: null,
+            results: organizations,
+        });
+        return source;
+    }
 
     beforeEach(() => {
-        apiService = { deleteOrganization: vi.fn(() => of(REPORT)) };
         TestBed.configureTestingModule({
             providers: [
-                { provide: AdminOrganizationsService, useValue: apiService as unknown as AdminOrganizationsService },
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
             ],
         });
         storage = TestBed.inject(OrganizationsStorageService);
+        http = TestBed.inject(HttpTestingController);
     });
 
-    it('forwards the verification phrase to the API service', async () => {
-        await firstValueFrom(storage.deleteOrganization(7, false, 'delete-Acme'));
+    afterEach(() => http.verify());
 
-        expect(apiService.deleteOrganization).toHaveBeenCalledWith(7, false, 'delete-Acme');
+    it('never lets a search result stand in for the unfiltered list, nor replace it once cached', async () => {
+        await answered(firstValueFrom(storage.listOrganizations({ search: 'al' })), [ALPHA]);
+        const all = await answered(firstValueFrom(storage.getOrganizations()), [ALPHA, BETA]);
+        await answered(firstValueFrom(storage.listOrganizations({ search: 'al' })), [ALPHA]);
+
+        const cached = await firstValueFrom(storage.getOrganizations());
+
+        expect(names(all)).toEqual(['Alpha', 'Beta']);
+        expect(names(cached)).toEqual(['Alpha', 'Beta']);
+        expect(names(storage.listedOrganizations())).toEqual(['Alpha']);
     });
 
-    it('forwards no phrase for a dry run', async () => {
-        await firstValueFrom(storage.deleteOrganization(7, true));
+    it('shows a deactivation in both lists', async () => {
+        await answered(firstValueFrom(storage.getOrganizations()), [ALPHA, BETA]);
+        await answered(firstValueFrom(storage.listOrganizations({ search: 'al' })), [ALPHA]);
 
-        expect(apiService.deleteOrganization).toHaveBeenCalledWith(7, true, undefined);
+        const deactivated = firstValueFrom(storage.deactivateOrganization(ALPHA.id));
+        http.expectOne(`${LIST_URL}${ALPHA.id}/deactivate/`).flush(null);
+        await deactivated;
+
+        const activity = (organizations: GetOrganizationResponse[]): [string, boolean][] =>
+            organizations.map((listed) => [listed.name, listed.is_active]);
+        expect(activity(storage.organizations())).toEqual([
+            ['Alpha', false],
+            ['Beta', true],
+        ]);
+        expect(activity(storage.listedOrganizations())).toEqual([['Alpha', false]]);
+    });
+
+    it.each([
+        { dryRun: true, remaining: ['Alpha', 'Beta'], listed: ['Alpha'] },
+        { dryRun: false, remaining: ['Beta'], listed: [] },
+    ])('after a delete with dry run $dryRun both lists hold $remaining', async ({ dryRun, remaining, listed }) => {
+        await answered(firstValueFrom(storage.getOrganizations()), [ALPHA, BETA]);
+        await answered(firstValueFrom(storage.listOrganizations({ search: 'al' })), [ALPHA]);
+
+        const deleted = firstValueFrom(storage.deleteOrganization(ALPHA.id, dryRun));
+        http.expectOne((request) => request.url === `${LIST_URL}${ALPHA.id}/`).flush({
+            organization_id: ALPHA.id,
+            affected_resources: {},
+        });
+        await deleted;
+
+        expect(names(storage.organizations())).toEqual(remaining);
+        expect(names(storage.listedOrganizations())).toEqual(listed);
     });
 });

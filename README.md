@@ -95,7 +95,7 @@ git clone -b main https://github.com/EpicStaff/EpicStaff.git && cd EpicStaff && 
 These blocks build every image locally from the cloned source (`docker compose up --build`). The signature and SBOM checks under [How to verify a release](#how-to-verify-a-release) apply only to images pulled from `ghcr.io/epicstaff`, never to images built on your machine. To run the signed, digest-pinned images of a release instead, see [Running a verified release](#running-a-verified-release).
 
 The blocks generate `src/.env` with `python scripts/envtool.py --setup --dev`, run inside a
-`python` container so only Docker is needed. It asks which optional features to turn on (chat,
+`python` container so only Docker is needed. It asks which optional features to turn on (Conversations,
 the audit trail and plugins) and fills in everything else. These are **development defaults, for trying
 EpicStaff on your own machine only**.
 

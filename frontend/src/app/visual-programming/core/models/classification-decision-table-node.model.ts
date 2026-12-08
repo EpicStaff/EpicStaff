@@ -97,6 +97,8 @@ export interface GetClassificationDecisionTableNodeRequest
     post_output_variable_path: string | null;
     prompt_configs: PromptConfigBackend[];
     default_llm_config: number | null;
+    /** Absent from a server that predates the fallback LLM. */
+    fallback_llm_config?: number | null;
     default_next_node_id: number | null;
     next_error_node_id: number | null;
     condition_groups: ClassificationConditionGroupBackend[];
@@ -115,6 +117,7 @@ export interface CreateClassificationDecisionTableNodeRequest extends CdtStorage
     post_output_variable_path: string | null;
     prompt_configs: CreatePromptConfigRequest[];
     default_llm_config: number | null;
+    fallback_llm_config: number | null;
     default_next_node_id?: number | null;
     default_next_node_temp_id?: string | null;
     next_error_node_id?: number | null;

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import time
 
 import httpx2
 import pytest
@@ -14,6 +15,7 @@ from app.logging_utils import (
     redact,
     redact_messages,
     redact_payload,
+    redact_secrets_in_text,
     redact_urls,
     redact_value,
     route_mcp_sdk_logs_to_loguru,
@@ -81,6 +83,132 @@ def test_redact_masks_storage_credentials():
     assert result["storage_credentials"]["secret_key"] == "***"
     assert result["storage_credentials"]["endpoint"] == "http://minio:9000"
     assert result["storage_scope"] == "org-1"
+
+
+@pytest.mark.parametrize(
+    ("key", "masked"),
+    [
+        ("openai_api_key", True),
+        ("access_token", True),
+        ("github_token", True),
+        ("client_secret", True),
+        ("x-api-key", True),
+        ("db_password", True),
+        ("API-KEY", True),
+        ("Authorization", True),
+        ("apiKey", True),
+        ("APIKey", True),
+        ("accessToken", True),
+        ("clientSecret", True),
+        ("privateKey", True),
+        ("private_key", True),
+        ("bearerToken", True),
+        ("PassWord", True),
+        ("apikey", True),
+        ("accesstoken", True),
+        ("Cookie", True),
+        ("credentials", True),
+        ("basic_auth", True),
+        ("Proxy-Authorization", True),
+        ("max_tokens", False),
+        ("maxTokens", False),
+        ("token_usage", False),
+        ("prompt_tokens", False),
+        ("author", False),
+        ("sort_key", False),
+        ("query", False),
+    ],
+)
+def test_redact_masks_a_value_by_its_key_name(key, masked):
+    assert redact({key: "value"}) == {key: "***" if masked else "value"}
+
+
+# Built from parts so CI's secret-scan (which ignores gitleaks:allow) does not flag these test inputs.
+_CURL_CMD = "curl"
+_FAKE_JWT = "eyJ0eXAi.e30.sig"
+_FAKE_PASS = "hunter2"
+_PEM_BEGIN = "-----BEGIN RSA " "PRIVATE KEY-----"
+_PEM_END = "-----END RSA " "PRIVATE KEY-----"
+_PEM_PLAIN_BEGIN = "-----BEGIN " "PRIVATE KEY-----"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://x.io/data?api_key=sk-abc", "https://x.io/data?api_key=***"),
+        (
+            f"{_CURL_CMD} -H 'Authorization: Bearer {_FAKE_JWT}' https://x.io",
+            f"{_CURL_CMD} -H 'Authorization: ***' https://x.io",
+        ),
+        ("?token=abc&page=2", "?token=***&page=2"),
+        ("deploy --api-key=abc --region=eu", "deploy --api-key=*** --region=eu"),
+        ("X-Api-Key: abc", "X-Api-Key: ***"),
+        ("Accept: text/plain X-Api-Key: abc", "Accept: text/plain X-Api-Key: ***"),
+        ("https://user:pw@host/x", "https://***@host/x"),
+        ("use Bearer eyJ0eXAi.e30.sig here", "use Bearer *** here"),
+        ("OPENAI_API_KEY=sk-abc python run.py", "OPENAI_API_KEY=*** python run.py"),
+        # Quoted values, spaces around the separator.
+        ("export OPENAI_API_KEY='sk-abc123'", "export OPENAI_API_KEY='***'"),
+        ('API_KEY = "sk-abc123"', 'API_KEY = "***"'),
+        ("client = OpenAI(api_key='sk-abc123')", "client = OpenAI(api_key='***')"),
+        ("params={'api_key': 'abcdef'}", "params={'api_key': '***'}"),
+        ('password: "hunter2"', 'password: "***"'),
+        ("Authorization: 'Bearer abcdef'", "Authorization: '***'"),
+        ("password = hunter2", "password = ***"),
+        # A harmless name does not swallow the pairs after it.
+        ("Server=x;Password=hunter2;", "Server=x;Password=***;"),
+        ("url=https://api.x.com/v1?api_key=abc123", "url=https://api.x.com/v1?api_key=***"),
+        ("host=x,password=y", "host=x,password=***"),
+        ("a=1;password=hunter2", "a=1;password=***"),
+        # CLI flags.
+        ("--password secret", "--password ***"),
+        ("--password 'secret'", "--password '***'"),
+        ("mysql --host db --api-key abc123 --verbose", "mysql --host db --api-key *** --verbose"),
+        (f"{_CURL_CMD} -u admin:{_FAKE_PASS} https://x", f"{_CURL_CMD} -u admin:*** https://x"),
+        ("curl --user 'admin:hunter2' https://x", "curl --user 'admin:***' https://x"),
+        # PEM private keys.
+        (f"{_PEM_BEGIN}\nMIIabc\n{_PEM_END}\nnext", "***\nnext"),
+        (f"privateKey: {_PEM_PLAIN_BEGIN}\nMIIabc", "privateKey: ***"),
+        # Kept as they are.
+        ("max_tokens=5", "max_tokens=5"),
+        ("page=2", "page=2"),
+        ("https://example.com/a?page=2", "https://example.com/a?page=2"),
+        ("author: Bob", "author: Bob"),
+        ("what does the basic plan include?", "what does the basic plan include?"),
+        ("The weather in Paris is mild today.", "The weather in Paris is mild today."),
+        ('She said "it\'s fine" and left.', 'She said "it\'s fine" and left.'),
+        ("--verbose --output 'file.txt'", "--verbose --output 'file.txt'"),
+        ("--password --verbose", "--password --verbose"),
+    ],
+)
+def test_redact_secrets_in_text_masks_only_the_named_secret(text, expected):
+    assert redact_secrets_in_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("A" * 50_000 + "a" * 50_000, "A" * 50_000 + "a" * 50_000, id="unbroken-run"),
+        pytest.param("k: 1, " * 5_000, "k: 1, " * 5_000, id="many-headers-on-one-line"),
+        pytest.param("a:" * 50_000, "a:" * 50_000, id="many-colons"),
+        pytest.param(
+            "k: 1, " * 5_000 + "token: abc", "k: 1, " * 5_000 + "token: ***", id="secret-after-many-headers"
+        ),
+        pytest.param("a=1;" * 25_000, "a=1;" * 25_000, id="many-assignments"),
+        pytest.param("a='" * 30_000, "a='" * 30_000, id="many-quoted-names"),
+        pytest.param("password='" + "\\'" * 50_000, "password='***", id="unclosed-escaped-secret"),
+        pytest.param("--a " * 25_000, "--a " * 25_000, id="many-flags"),
+        pytest.param("-u " * 30_000, "-u " * 30_000, id="many-curl-users"),
+        pytest.param("-----BEGIN " + "A" * 100_000, "-----BEGIN " + "A" * 100_000, id="unterminated-pem-header"),
+        pytest.param(_PEM_PLAIN_BEGIN * 5_000, "***", id="many-pem-headers"),
+    ],
+)
+def test_redact_secrets_in_text_scans_long_input_in_linear_time(text, expected):
+    # A quadratic scan takes over a minute on these and a recursive one runs out of
+    # stack; a linear one takes well under a second.
+    started = time.perf_counter()
+    assert redact_secrets_in_text(text) == expected
+    assert time.perf_counter() - started < 3.0
 
 
 def test_redact_value_reports_length_and_digest_format():

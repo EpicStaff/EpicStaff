@@ -1,14 +1,29 @@
 import asyncio
+import re
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
-
-from foundation.transport.http import ClientTimeoutError
+from dotdict import DotDict
+from loguru import logger
+from foundation.transport.http import (
+    ClientBadGatewayError,
+    ClientConflictError,
+    ClientConnectionError,
+    ClientNotFoundError,
+    ClientRateLimitError,
+    ClientServerError,
+    ClientTimeoutError,
+    ClientValidationError,
+)
 from services.graph.events import StopEvent
-from services.graph.exceptions import KnowledgeSearchError
+from services.graph.exceptions import (
+    KnowledgeSearchError,
+    RefusedTemplatePlaceholderError,
+    StopSession,
+)
 from services.graph.nodes.knowledge_node import KnowledgeNode
 from services.knowledge_search_service import KnowledgeSearchService
-from src.shared.flow_templates import RefusedPlaceholderError
 from src.shared.models import (
     FoundChunk,
     GraphRagBasicSearchParams,
@@ -44,6 +59,7 @@ def make_node(
     knowledge_search_service: KnowledgeSearchService,
     rag_type_id: str = "naive:2",
     rag_search_config=None,
+    continue_on_search_error: bool = False,
 ) -> KnowledgeNode:
     return KnowledgeNode(
         session_id=1,
@@ -56,6 +72,7 @@ def make_node(
         query="hello world",
         rag_search_config=rag_search_config or NaiveRagSearchConfig(),
         knowledge_search_service=knowledge_search_service,
+        continue_on_search_error=continue_on_search_error,
     )
 
 
@@ -155,9 +172,14 @@ def test_execute_forwards_extra_headers_and_connections_to_the_search():
         embedder_parameters={"dimensions": 256},
         llm_connection={"aws_region_name": "eu-west-1"},
         llm_parameters={"temperature": 0.1},
+        embedder_main_secret_argument="oci_key",
+        llm_main_secret_argument="oci_key",
     )
 
     asyncio.run(node.execute(state={}, writer=MagicMock(), execution_order=1, input_={}))
+
+    assert received["embedding_main_secret_argument"] == "oci_key"
+    assert received["llm_main_secret_argument"] == "oci_key"
 
     assert received["embedding_extra_headers"] == {"X-Emb": "emb-resolved"}
     assert received["llm_extra_headers"] == {"X-Llm": "llm-resolved"}
@@ -288,7 +310,7 @@ def test_refused_query_placeholder_fails_before_any_search():
     node = make_node(service)
     node.query_template = "Docs about {q._x}"
 
-    with pytest.raises(RefusedPlaceholderError):
+    with pytest.raises(RefusedTemplatePlaceholderError):
         asyncio.run(
             node.execute(state={}, writer=MagicMock(), execution_order=1, input_={"q": {"_x": "x"}})
         )
@@ -296,12 +318,211 @@ def test_refused_query_placeholder_fails_before_any_search():
     assert service.searches == []
 
 
-def test_search_timeout_fails_the_node_with_a_knowledge_search_error():
-    class TimingOutKnowledgeClient(FakeKnowledgeClient):
+def run_node(node: KnowledgeNode) -> list:
+    """Run the node through BaseNode.run and return the streamed message data."""
+    state = {"variables": DotDict({}), "state_history": [], "system_variables": {}}
+    messages = []
+    with pytest.raises(KnowledgeSearchError):
+        asyncio.run(node.run(state, writer=messages.append))
+    return [
+        message.message_data.error["detail"]
+        for message in messages
+        if getattr(message.message_data, "message_type", None) == "error"
+    ]
+
+
+def knowledge_response(status_code: int) -> httpx.Response:
+    return httpx.Response(status_code, request=httpx.Request("POST", "http://knowledge-internal:8001/search"))
+
+
+@pytest.fixture
+def captured_logs():
+    records: list[str] = []
+    sink_id = logger.add(records.append, level="WARNING")
+    yield records
+    logger.remove(sink_id)
+
+
+def test_empty_query_streams_the_fact_without_searching():
+    service = RecordingKnowledgeSearchService()
+    node = make_node(service)
+    node.node_name = "Search docs #1 #12"
+    node.query_template = "   "
+
+    assert run_node(node) == ['Knowledge Retriever node "Search docs #1" got an empty query.']
+    assert service.searches == []
+
+
+@pytest.mark.parametrize(
+    ("service_error", "logged_text"),
+    [
+        (
+            ClientBadGatewayError(
+                "<html>502 at http://knowledge-internal:8001 key=sk-abc123</html>",
+                response=knowledge_response(502),
+            ),
+            "knowledge-internal:8001",
+        ),
+        (
+            ClientValidationError(
+                '{"detail": "rag 2 at http://knowledge-internal:8001 not indexed"}',
+                response=knowledge_response(400),
+            ),
+            "knowledge-internal:8001",
+        ),
+        (
+            ClientConnectionError("Knowledge service is unreachable at knowledge-internal:8001."),
+            "knowledge-internal:8001",
+        ),
+        # KnowledgeSearchService turns a client timeout into its own TimeoutError text.
+        (ClientTimeoutError("knowledge-internal:8001 timed out"), "Knowledge search timeout"),
+    ],
+    ids=["5xx", "4xx", "unreachable", "timeout"],
+)
+def test_failed_search_streams_the_fact_and_logs_the_service_text(
+    captured_logs, service_error, logged_text
+):
+    class FailingKnowledgeClient(FakeKnowledgeClient):
         async def search_with_usage(self, **kwargs):
-            raise ClientTimeoutError
+            raise service_error
 
-    node = make_node(make_service(TimingOutKnowledgeClient()))
+    node = make_node(make_service(FailingKnowledgeClient()))
+    node.node_name = "Search docs #1 #12"
 
-    with pytest.raises(KnowledgeSearchError, match="Knowledge search timeout for naive:2"):
+    assert run_node(node) == [
+        'Knowledge Retriever node "Search docs #1" couldn\'t search its collection.'
+    ]
+    assert any(logged_text in record for record in captured_logs)
+
+
+RAW_RESPONSE_BODY = "embedding model broken: api_key=sk-raw-secret at http://internal-host"
+
+
+def status_error(error_class, status_code: int):
+    return error_class(
+        RAW_RESPONSE_BODY,
+        response=httpx.Response(status_code, text=RAW_RESPONSE_BODY),
+    )
+
+
+def server_error() -> ClientServerError:
+    return status_error(ClientServerError, 500)
+
+
+class FailingKnowledgeClient(FakeKnowledgeClient):
+    """Stand-in for a knowledge service that answers every search with `error`."""
+
+    def __init__(self, error: Exception):
+        self.error = error
+
+    async def search_with_usage(self, **kwargs):
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (
+            server_error(),
+            "the knowledge service could not run the search, "
+            "for example because the embedding model failed",
+        ),
+        (
+            ClientConnectionError("unreachable"),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            ClientTimeoutError(),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            status_error(ClientRateLimitError, 429),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            status_error(ClientConflictError, 409),
+            r"the knowledge base is not ready yet \(not indexed or still processing\)",
+        ),
+    ],
+    ids=["server-error", "unreachable", "timeout", "busy", "rag-not-ready"],
+)
+def test_failed_search_with_continue_on_search_error_outputs_a_note_and_reports_its_cause(
+    error, cause
+):
+    node = make_node(
+        make_service(FailingKnowledgeClient(error)), continue_on_search_error=True
+    )
+    writer = MagicMock()
+
+    output = asyncio.run(node.execute(state={}, writer=writer, execution_order=3, input_={}))
+
+    assert output == "Knowledge search is temporarily unavailable, so no results were retrieved."
+    writer.assert_called_once()
+    graph_message = writer.call_args[0][0]
+    assert (graph_message.session_id, graph_message.name, graph_message.execution_order) == (
+        1,
+        "knowledge_1",
+        3,
+    )
+    message_data = dict(graph_message.message_data)
+    error_text = message_data.pop("error")
+    assert re.fullmatch(
+        rf"Knowledge search failed: {cause}\.", error_text
+    )
+    assert message_data == {
+        "message_type": "extracted_chunks",
+        "rag_type": "naive",
+        "collection_id": 5,
+        "rag_id": 2,
+        "retrieved_chunks": 0,
+        "knowledge_query": "hello world",
+        "rag_search_config": {
+            "rag_strategy": "naive",
+            "search_limit": 3,
+            "similarity_threshold": 0.2,
+        },
+        "chunks": [],
+        "answer": None,
+        "token_usage": {},
+    }
+    assert "sk-raw-secret" not in str(graph_message.message_data)
+
+
+@pytest.mark.parametrize(
+    ("continue_on_search_error", "error"),
+    [(False, server_error()), (True, status_error(ClientNotFoundError, 404))],
+    ids=["switched-off", "switched-on-rag-not-found"],
+)
+def test_failed_search_fails_the_node(continue_on_search_error, error):
+    writer = MagicMock()
+    node = make_node(
+        make_service(FailingKnowledgeClient(error)),
+        continue_on_search_error=continue_on_search_error,
+    )
+
+    with pytest.raises(KnowledgeSearchError):
+        asyncio.run(node.execute(state={}, writer=writer, execution_order=1, input_={}))
+
+    writer.assert_not_called()
+
+
+def test_continue_on_search_error_does_not_skip_a_bad_rag_id():
+    node = make_node(make_service(), rag_type_id="naive:not-a-number", continue_on_search_error=True)
+
+    with pytest.raises(KnowledgeSearchError) as raised:
         asyncio.run(node.execute(state={}, writer=MagicMock(), execution_order=1, input_={}))
+
+    assert isinstance(raised.value.__cause__, ValueError)
+
+
+def test_continue_on_search_error_does_not_skip_a_stopped_session():
+    writer = MagicMock()
+    node = make_node(
+        make_service(FailingKnowledgeClient(server_error())), continue_on_search_error=True
+    )
+    node.stop_event.set()
+
+    with pytest.raises(StopSession):
+        asyncio.run(node.execute(state={}, writer=writer, execution_order=1, input_={}))
+
+    writer.assert_not_called()

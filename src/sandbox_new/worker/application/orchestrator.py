@@ -5,19 +5,38 @@ per-execution directory is removed and the result (and any captured mutations) a
 sent back. Storage credentials are not revoked here -- they are issued and revoked
 by django_app, which owns them. The pipeline never raises -- a failed run lands in
 the context -- so a result is always produced and sent.
+
+It is also where injected secret values are scrubbed from the output
+(src/shared/secret_scrubber.py). This is the last point that holds both the
+plaintext values and the process's output, so scrubbing here covers every
+downstream consumer -- PythonCodeResult, GraphSessionMessage, the SSE stream, the
+tool observation handed to the LLM, and both container logs -- with no change in
+Django or crew.
+
+Masking of the job's user secrets is gated by the SANDBOX_MASK_SECRET environment
+variable (default on), parsed into settings.MASK_SECRET and handed in as
+mask_secrets. Only an explicit false value turns it off; a malformed one fails
+startup. When it is false the user secrets are left out, so debugging can see real
+values -- and those plaintext credentials then reach every consumer listed above,
+including persisted rows and container logs. It is a development affordance, not
+something to carry into an environment holding real credentials. The flag does not
+cover values a pipeline step registers through ExecutionContext.mask_always() -- the
+per-run storage credentials -- which the author never chose to see and which are
+masked whatever the flag says.
 """
 
 import asyncio
 import shutil
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
+from src.shared.secret_scrubber import scrub
 
 from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
 from worker.application.ports.result_sink import AbstractResultSink
-from worker.application.secret_scrubber import scrub
-from worker.domain.models import ExecutionResult, Job, NotRunReason
+from worker.domain.models import ExecutionResult, Job
 
 __all__ = ["ExecutionOrchestrator"]
 
@@ -55,11 +74,10 @@ class ExecutionOrchestrator:
     async def fail(
         self,
         execution_id: str,
-        message: str,
+        failure: SandboxFailureCode,
         *,
         session_id: int | None,
         reply_to_crew_channel: bool,
-        not_run_reason: NotRunReason | None = None,
     ) -> None:
         """Send a failed result for a job without running it.
 
@@ -68,24 +86,20 @@ class ExecutionOrchestrator:
         marked as not run, so it does not count as a completed execution.
 
         Args:
-            message: Shown to the user as the run's stderr. A fixed text, never one
-                built from an exception, which could quote the job's secrets.
+            failure: Why the job was failed; the code of the result's error.
             session_id: The job's session, when known; names it in the manager's BENCH
                 checkpoint.
             reply_to_crew_channel: Echoed from the job, so the result goes to the
                 channel its producer listens on.
-            not_run_reason: Reported as the outcome of the manager's BENCH checkpoint;
-                None reports the result as an ordinary failed run.
         """
         await self._result_sink.send(
             ExecutionResult(
                 execution_id=execution_id,
-                stderr=message,
                 returncode=1,
+                failure=failure,
                 reply_to_crew_channel=reply_to_crew_channel,
                 ran=False,
                 session_id=session_id,
-                not_run_reason=not_run_reason,
             )
         )
 
@@ -112,6 +126,7 @@ class ExecutionOrchestrator:
             stdout=stdout,
             stderr=stderr,
             returncode=context.returncode if context.returncode is not None else 1,
+            failure=context.failure,
             reply_to_crew_channel=context.job.reply_to_crew_channel,
             ran=True,
             session_id=context.job.session_id,

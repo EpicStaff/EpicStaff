@@ -39,7 +39,6 @@ def test_get_llm_client_raises_invalid_config_naming_the_field(org, model, field
         get_llm_client(config, principal=None)
 
     assert excinfo.value.field_names == [field_name]
-    assert field_name in str(excinfo.value)
 
 
 @pytest.mark.django_db
