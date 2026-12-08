@@ -113,6 +113,7 @@ def graph_rag_orm_to_rag(orm_rag: GraphRag) -> Rag:
         error_message=orm_rag.error_message,
         outdated_reasons=orm_rag.outdated_reasons or {},
         slot=orm_rag.slot,
+        indexed_at=orm_rag.indexed_at,
     )
 
 
@@ -168,6 +169,7 @@ def graph_rag_update_values(rag: Rag) -> dict:
         "error_message": stored_error_message(rag),
         "outdated_reasons": rag.outdated_reasons or {},
         "slot": rag.slot,
+        "indexed_at": rag.indexed_at,
     }
 
 
