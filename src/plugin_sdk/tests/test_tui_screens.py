@@ -839,6 +839,116 @@ def test_a_destructive_confirmation_takes_only_y_and_a_failed_revoke_keeps_the_t
     assert seen["listed"] == ["tok-1"]
 
 
+# --- reading from the market --------------------------------------------------------------------
+
+
+def _gets(market, path, since=0):
+    return [request for request in market.requests[since:] if request.method == "GET" and request.url.path == f"/api/cli{path}"]
+
+
+def test_lists_shown_again_are_not_read_again_until_ctrl_r_or_a_change(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci")]}))
+    market.answer("GET", "/developer/keys", httpx.Response(200, json={"count": 0, "results": []}))
+    market.answer("POST", "/developer/tokens/tok-1/revoke", httpx.Response(200, json=_token("tok-1", "ci", state="revoked")))
+    app = _app(tmp_path)
+
+    async def scenario():
+        counts = {}
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            started = len(market.requests)
+            await _tokens_tab(pilot, app)
+            for _round in range(3):
+                # Around the five Account tabs back to Tokens, then to Keys and back.
+                await _press_through(pilot, app, ["right_square_bracket"] * 5)
+                await _idle(pilot, app)
+                await _press_through(pilot, app, ["3"])
+                await _idle(pilot, app)
+                await _press_through(pilot, app, ["4"])
+                await _idle(pilot, app)
+            counts["shown"] = (len(_gets(market, "/developer/tokens", started)), len(_gets(market, "/developer/keys", started)), len(_gets(market, "/whoami", started)))
+            await _press_through(pilot, app, ["ctrl+r"])
+            await _idle(pilot, app)
+            counts["ctrl+r"] = len(_gets(market, "/developer/tokens", started))
+            await _press_through(pilot, app, ["x", "y"])
+            await _until(pilot, lambda: len(_gets(market, "/developer/tokens", started)) == 3, "the list read after the revoke")
+            await _idle(pilot, app)
+            counts["revoked"] = len(_gets(market, "/developer/tokens", started))
+            return counts
+
+    counts = asyncio.run(scenario())
+
+    # The start's whoami is the Profile tab's: the market is not asked it again.
+    assert counts["shown"] == (1, 1, 0)
+    assert counts["ctrl+r"] == 2
+    assert counts["revoked"] == 3
+
+
+def test_a_list_refused_for_too_many_requests_is_read_once_more_after_the_wait_and_no_more(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    market.answer("GET", "/developer/keys", error(429, "too_many_requests", "Too many requests from this address.", headers={"Retry-After": "2"}))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            started = len(market.requests)
+            await pilot.press("3")
+            await _until(pilot, lambda: "wait 2s" in _message(app), "the wait")
+            waiting = _message(app), len(_gets(market, "/developer/keys", started))
+            await pilot.press("ctrl+r")  # asked again while it waits: dropped
+            await pilot.pause()
+            await _until(pilot, lambda: len(_gets(market, "/developer/keys", started)) == 2, "the retry", timeout=6)
+            await _idle(pilot, app)
+            await pilot.pause(2.5)
+            return waiting, len(_gets(market, "/developer/keys", started)), _message(app)
+
+    (message, before), after, last = asyncio.run(scenario())
+
+    assert "the market asks to wait 2s" in message and before == 1
+    assert after == 2 and "wait 2s" in last
+
+
+def test_another_account_never_sees_the_lists_read_for_the_one_before(market, tmp_path, monkeypatch, capsys):
+    other = "esm_dt_" + "E" * 43
+    market.secrets.add(other)
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    _keep_token(monkeypatch, other, capsys, profile="other")
+
+    def keys(request):
+        mine = request.headers["authorization"].endswith(other)
+        key = {"id": "key-2" if mine else "key-1", "key_id": "OTHER" if mine else "FIRST", "label": "k", "purpose": "production", "state": "active"}
+        return httpx.Response(200, json={"count": 1, "results": [key]})
+
+    market.answer("GET", "/developer/keys", keys)
+    app = _app(tmp_path)
+
+    def listed():
+        return [row.key for row in _screen(app).views["Keys"].query_one(Table).all_rows]
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("3")
+            await _idle(pilot, app)
+            first = listed()
+            await pilot.press("S")
+            await pilot.pause()
+            accounts = _screen(app).query_one("#accounts", Table).all_rows
+            index = next(position for position, row in enumerate(accounts) if "other" in row.cells)
+            await _press_through(pilot, app, ["home", *["down"] * index, "enter"])
+            await _idle(pilot, app)
+            await pilot.press("3")
+            await _idle(pilot, app)
+            return first, listed()
+
+    first, then = asyncio.run(scenario())
+
+    assert first == ["FIRST"] and then == ["OTHER"]
+
+
 # --- several accounts --------------------------------------------------------------------------
 
 

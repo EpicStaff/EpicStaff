@@ -14,6 +14,7 @@ import os
 import shlex
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -65,6 +66,11 @@ def paths(text: str) -> list[str]:
         found.append(match)
         index += 1
     return found
+
+
+KEPT_SECONDS = 60.0
+"""How long what the market listed is shown again without asking it again: switching views and
+tabs reads nothing within it. ctrl+r, a change you make and an account switch read at once."""
 
 
 def _expanded(path: str) -> Path:
@@ -185,6 +191,7 @@ class View(Vertical):
         super().__init__()
         self.main = main
         self.loaded = False
+        self.loaded_at = 0.0
 
     @property
     def session(self):
@@ -213,10 +220,15 @@ class View(Vertical):
         return False
 
     def shown(self) -> None:
-        """The view is now the work pane's: load it the first time."""
-        if not self.loaded:
-            self.loaded = True
+        """The view is now the work pane's: load it the first time, or again once what it shows
+        is older than `KEPT_SECONDS`. Otherwise it shows what it read."""
+        if not self.loaded or time.monotonic() - self.loaded_at >= KEPT_SECONDS:
+            self.mark_loaded()
             self.reload()
+
+    def mark_loaded(self) -> None:
+        self.loaded = True
+        self.loaded_at = time.monotonic()
 
     def reload(self) -> None:
         """Ask again for what the view shows."""
@@ -467,7 +479,7 @@ class FolderView(View):
         return package if package and Path(package).is_file() else None
 
     def action_reload(self) -> None:
-        self.reload()
+        self.main.action_reload()
 
     def action_open(self) -> None:
         self.main.ask(
@@ -543,7 +555,7 @@ class FolderView(View):
                 self.main.failed(result)
             self.reload()
 
-        self.main.run(command, busy="validating", done=done)
+        self.main.run(command, busy="validating", done=done, changes=False)
 
     def action_pack(self) -> None:
         keys = self.session.key_files()
@@ -788,7 +800,7 @@ class PluginsView(MarketView):
             self._load_build_tab()
 
     def action_reload(self) -> None:
-        self.reload()
+        self.main.action_reload()
 
     def _load_plugins(self) -> None:
         def done(result: CommandResult) -> None:
@@ -815,7 +827,7 @@ class PluginsView(MarketView):
                 ]
             )
 
-        self.main.run(["market", "dev", "plugins", "list"], busy="loading plugins", done=done)
+        self.main.load(["market", "dev", "plugins", "list"], busy="loading plugins", done=done)
 
     def _load_tab(self) -> None:
         tab = self._tab()
@@ -849,7 +861,9 @@ class PluginsView(MarketView):
                     self.watch_build(row.key)
             self.refresh_bindings_soon()
 
-        self.main.run(["market", "dev", "builds", "list", plugin], busy="loading builds", done=done)
+        self.main.load(
+            ["market", "dev", "builds", "list", plugin], busy="loading builds", done=done
+        )
 
     def _build_row(self, row: dict[str, Any]) -> Row:
         state = row.get("state")
@@ -910,7 +924,7 @@ class PluginsView(MarketView):
             if then is not None:
                 then()
 
-        self.main.run(
+        self.main.load(
             ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
         )
 
@@ -940,7 +954,7 @@ class PluginsView(MarketView):
             )
             self.refresh_bindings_soon()
 
-        self.main.run(
+        self.main.load(
             ["market", "dev", "plugins", "show", plugin], busy="loading versions", done=done
         )
 
@@ -1065,7 +1079,7 @@ class PluginsView(MarketView):
 
         pane.show("loading...", style=DIM)
         command = ["market", "dev", "builds", tab.lower(), build.key]
-        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
             self.not_loaded(pane)
 
     # --- watching -------------------------------------------------------------------------------
@@ -1324,7 +1338,7 @@ class PluginsView(MarketView):
             if self.plugin == plugin:
                 then(results(result.data))
 
-        self.main.run(
+        self.main.load(
             ["market", "dev", "builds", "list", plugin, "--all"], busy="loading builds", done=done
         )
 
@@ -1668,7 +1682,7 @@ class KeysView(MarketView):
                 self.main.failed(result)
             self._show(local, results(result.data) if result.ok else [])
 
-        self.main.run(["market", "dev", "keys", "list", "--all"], busy="loading keys", done=done)
+        self.main.load(["market", "dev", "keys", "list", "--all"], busy="loading keys", done=done)
 
     def _local_keys(self) -> dict[str, str]:
         """key id -> secret key file, for the key files known here."""
@@ -1736,7 +1750,7 @@ class KeysView(MarketView):
             if self.uploads and current is not None and current.key == row.key:
                 pane.show(result_lines(result))
 
-        if not self.main.run(
+        if not self.main.load(
             ["market", "dev", "keys", "uploads", row.key], busy="loading uploads", done=done
         ):
             self.not_loaded(pane)
@@ -2010,7 +2024,7 @@ class AccountView(MarketView):
                 if self._tab() == tab:
                     text.show(result_lines(result))
 
-            if not self.main.run(["market", "whoami"], busy="loading the account", done=profile):
+            if not self.main.load(["market", "whoami"], busy="loading the account", done=profile):
                 self.not_loaded(text)
         elif tab == "Two-factor":
 
@@ -2022,7 +2036,7 @@ class AccountView(MarketView):
                 text.show(result_lines(result))
                 self.refresh_bindings_soon()
 
-            if not self.main.run(
+            if not self.main.load(
                 ["market", "account", "two-factor", "status"], busy="loading two-factor", done=shown
             ):
                 self.not_loaded(text)
@@ -2095,7 +2109,7 @@ class AccountView(MarketView):
                 table.set_rows(rows)
             self.refresh_bindings_soon()
 
-        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
             table.set_rows([])
             table.set_empty("not loaded: another command is running; ctrl+r loads it")
 
@@ -2389,7 +2403,7 @@ class ReviewView(MarketView):
             )
             self.refresh_bindings_soon()
 
-        self.main.run(
+        self.main.load(
             ["market", "admin", "releases", "list", "--state", "in_review"],
             busy="loading the queue",
             done=done,
@@ -2427,7 +2441,7 @@ class ReviewView(MarketView):
 
         pane.show("loading...", style=DIM)
         command = ["market", "admin", "releases", tab.lower(), release.key]
-        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
             self.not_loaded(pane)
 
     def action_back(self) -> None:
@@ -2506,6 +2520,7 @@ class ReviewView(MarketView):
                         if not result.ok
                         else self.main.say(f"✓ saved {cell(path)}", GREEN)
                     ),
+                    changes=False,
                 )
 
             self.main.ask(

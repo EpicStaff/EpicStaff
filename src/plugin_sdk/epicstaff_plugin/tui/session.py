@@ -74,6 +74,8 @@ class Session:
         self.runner = runner
         self.account: Account | None = None
         self.problem: str | None = None
+        self.checked: tuple[Account, CommandResult] | None = None
+        """The last `market whoami` of a kept sign-in (`check`), and whose it was."""
         """Why the kept sign-ins cannot be read, when they cannot."""
         self.folder = detect.plugin_folder(current)
         if self.folder is not None:
@@ -136,8 +138,11 @@ class Session:
         return profile_name_for(email, [row for row in kept if row["market"] == market])
 
     def check(self, account: Account) -> CommandResult:
-        """Ask the market who the kept sign-in is (`market whoami`)."""
-        return self.runner(["market", "whoami", *_market_options(account)])
+        """Ask the market who the kept sign-in is (`market whoami`); the answer is kept in
+        `checked` for the main screen, which then does not ask again."""
+        result = self.runner(["market", "whoami", *_market_options(account)])
+        self.checked = (account, result)
+        return result
 
     def signed_in(self, account: Account) -> None:
         """Work as `account` from now on, here and, next time, in this folder."""

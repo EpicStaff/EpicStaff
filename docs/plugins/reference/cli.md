@@ -173,7 +173,7 @@ as typed.
 | | `enter` | Open the selected row, or drill into it |
 | | `esc` | Go back up a level, close help or command output; in a popup, go back a step or cancel |
 | | `/` | Filter the focused list |
-| | `ctrl+r` | Refresh (`r` too, in Folder and Plugins) |
+| | `ctrl+r` | Refresh: read again from the market what the view shows (`r` too, in Folder and Plugins) |
 | | `?` | Show this key map in the work pane |
 | | `:` | Command line: run any command; `tab` completes its words |
 | | `L` | Show or hide the log of the last commands |
@@ -243,6 +243,14 @@ the work pane, and `esc` closes it.
   When you reopen the UI and the build you uploaded from this folder is still being checked, it
   is watched again. Once that build is ready, failed, rejected or submitted, it is not. Quitting
   stops every watch at once.
+- **Read once, then kept.** What the market lists (plugins, builds, versions, keys, tokens,
+  sessions, the review queue) is read when a view or tab first shows it, and kept for 60
+  seconds: switching views and tabs within them reads nothing again. `ctrl+r`, a change you
+  make (create, revoke, submit, approve, and the refusals that say the list changed), and
+  another account read at once. A list is never asked for twice at the same time. When the
+  market refuses with `too_many_requests`, the key bar says how long it asks to wait, and the
+  list is read once more after that wait, not again. A change you make is never repeated by
+  itself: you try it again after the wait.
 - **A person, not exit `6`.** A command that needs a person asks you in a popup, so it does not
   end with exit `6`.
 

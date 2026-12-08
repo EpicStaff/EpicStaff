@@ -10,6 +10,7 @@ that work where the focus is, `?` shows them all.
 import contextlib
 import shlex
 import threading
+import time
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
@@ -34,6 +35,7 @@ from epicstaff_plugin.tui.popup import Ask, Confirm, Popup, Show, Step, Values
 from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, too_small
 from epicstaff_plugin.tui.session import FROM_ENVIRONMENT, Account, Session, account_of
 from epicstaff_plugin.tui.views import (
+    KEPT_SECONDS,
     AccountView,
     EditorError,
     FolderView,
@@ -70,6 +72,23 @@ DROPPED_WORDS = frozenset({"--json", "--no-input"})
 SPIN_SECONDS = 0.12
 NEW_ACCOUNT = "+new"
 """The accounts row that signs in to an account not kept yet."""
+
+TOO_MANY_REQUESTS = "too_many_requests"
+WHOAMI = ("market", "whoami")
+
+
+def retry_wait(result: CommandResult) -> int | None:
+    """The seconds a market that refused for too many requests asks to wait, or None."""
+    error = result.error or {}
+    if result.ok or error.get("code") != TOO_MANY_REQUESTS:
+        return None
+    wait = error.get("retry_after")
+    if isinstance(wait, str) and wait.isdigit():
+        return int(wait)
+    if isinstance(wait, int | float) and not isinstance(wait, bool) and wait >= 0:
+        return int(wait)
+    return None
+
 
 LOG_LINES = 500
 """How many lines the log strip keeps."""
@@ -187,6 +206,10 @@ class MainScreen(Screen[None]):
         """The popup whose answers started the running command: the command's own questions
         are added to it, and it closes when the command ends."""
         self._started = 0
+        self._kept: dict[tuple[str, ...], tuple[float, CommandResult]] = {}
+        """What the market answered to a read (`load`), with when, for this account."""
+        self._loading: set[tuple[str, ...]] = set()
+        """The reads asked now or waiting to be retried: asking one again is dropped."""
         """How many commands began: a popup sees whether its answers started one."""
 
     @property
@@ -228,6 +251,7 @@ class MainScreen(Screen[None]):
         self._resized(self.app.size.width, self.app.size.height)
         self.set_interval(SPIN_SECONDS, self._tick)
         self._header()
+        self._keep_check()
         self.action_focus_work()
         self._resume_watch()
 
@@ -402,7 +426,10 @@ class MainScreen(Screen[None]):
             self.action_focus_menu()
 
     def action_reload(self) -> None:
+        """ctrl+r: read again from the market what the view shows."""
+        self.forget_reads()
         if self.current is not None:
+            self.current.mark_loaded()
             self.current.reload()
 
     def _filter_target(self):
@@ -601,6 +628,9 @@ class MainScreen(Screen[None]):
     def failed(self, result: CommandResult, *, prefix: str = "") -> None:
         lines = presenting.failure_lines(result)
         self.say(prefix + lines[0], RED)
+        wait = retry_wait(result)
+        if wait is not None:
+            self.say(f"{prefix}the market asks to wait {wait}s; try again then", ORANGE)
         for line in lines:
             self.log_line(f"  {line}")
         if self.session.needs_sign_in(result) and self.session.account is not None:
@@ -657,20 +687,109 @@ class MainScreen(Screen[None]):
         self.screen.refresh_bindings()
 
     def run(
-        self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
+        self,
+        command: Sequence[str],
+        *,
+        busy: str,
+        done: Callable[[CommandResult], None],
+        changes: bool = True,
     ) -> bool:
         """Run a command, with the signed-in market for a market command; False when another
-        command runs, and this one does not."""
+        command runs, and this one does not. `changes`: it may change what the market lists,
+        so what was read (`load`) is read again once it ends, whatever its outcome (a refusal
+        such as `revision_conflict` says the lists are stale)."""
         if self.refused_while_busy():
             return False
         words = self.session.with_market(command)
         self.log_line(f"$ epicstaff-plugin {self.shown_command(words)}")
         runner = self.session.runner
+
+        def finished(result: CommandResult) -> None:
+            if changes:
+                self.forget_reads()
+            done(result)
+
         return self.run_work(
             lambda person, listener: runner(words, person=person, listener=listener),
             busy=busy,
-            done=done,
+            done=finished,
         )
+
+    # --- reading from the market -----------------------------------------------------------------
+
+    def load(
+        self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
+    ) -> bool:
+        """Read what the market lists. Within `KEPT_SECONDS` of the last read for this account,
+        `done` gets that answer and the market is not asked. A read already asked (or waiting to
+        be retried) is not asked twice: this one is dropped, and the one asked shows the answer.
+        A market that refuses for too many requests is asked once more after the wait it names.
+        False when another command runs, and nothing is read."""
+        key = tuple(command)
+        kept = self._kept.get(key)
+        if kept is not None and time.monotonic() - kept[0] < KEPT_SECONDS:
+            done(kept[1])
+            return True
+        if key in self._loading:
+            return True
+        return self._read(key, busy=busy, done=done, retried=False)
+
+    def _read(
+        self,
+        key: tuple[str, ...],
+        *,
+        busy: str,
+        done: Callable[[CommandResult], None],
+        retried: bool,
+    ) -> bool:
+        generation = self.account_generation
+
+        def finished(result: CommandResult) -> None:
+            self._loading.discard(key)
+            if generation != self.account_generation:
+                return  # read for the account before: not shown, not kept
+            wait = retry_wait(result)
+            if wait is not None and not retried:
+                self._loading.add(key)
+                self.say(f"the market asks to wait {wait}s; reading again then", ORANGE)
+                self.set_timer(wait, lambda: self._retry(key, busy, done, generation))
+                return
+            if result.ok:
+                self._kept[key] = (time.monotonic(), result)
+            done(result)
+
+        started = self.run(key, busy=busy, done=finished, changes=False)
+        if started:
+            self._loading.add(key)
+        return started
+
+    def _retry(
+        self,
+        key: tuple[str, ...],
+        busy: str,
+        done: Callable[[CommandResult], None],
+        generation: int,
+    ) -> None:
+        self._loading.discard(key)
+        if generation != self.account_generation:
+            return
+        if not self._read(key, busy=busy, done=done, retried=True):
+            self.say("not read again: another command is running; ctrl+r reads it", ORANGE)
+
+    def forget_reads(self) -> None:
+        """What was read is read again when next shown (a change, ctrl+r, another account)."""
+        self._kept.clear()
+
+    def _keep_check(self) -> None:
+        """The start's `market whoami` of this account is the Account view's first read."""
+        checked, account = self.session.checked, self.session.account
+        if (
+            checked is not None
+            and account is not None
+            and checked[1].ok
+            and (checked[0].market, checked[0].profile) == (account.market, account.profile)
+        ):
+            self._kept[WHOAMI] = (time.monotonic(), checked[1])
 
     def shown_command(self, words: Sequence[str]) -> str:
         """A command line as it may be shown: a command that takes a secret (a setup link's
@@ -861,6 +980,9 @@ class MainScreen(Screen[None]):
 
     def account_changed(self) -> None:
         self.account_generation += 1
+        self.forget_reads()
+        self._loading.clear()
+        self._keep_check()
         self._header()
         for view in self.views.values():
             view.account_changed()
@@ -897,7 +1019,7 @@ class MainScreen(Screen[None]):
         watched."""
         plugins = self.views[PluginsView.NAME]
         assert isinstance(plugins, PluginsView)
-        plugins.loaded = True
+        plugins.mark_loaded()
         names = self._menu_items()
         self.query_one(Menu).highlighted = names.index(PluginsView.NAME)
         self._show(PluginsView.NAME)
