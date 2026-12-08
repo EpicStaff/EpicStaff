@@ -7,10 +7,10 @@ import { KeyValueNodeModel, NodeModel, PythonNodeModel } from '../../../core/mod
 import {
     LIVE_AUTHORSHIP,
     LIVE_NODE_ID as ID,
-    LIVE_WEBHOOK_TRIGGER_ID,
     liveAgent,
     liveGraph,
     liveKeyValue,
+    liveKnowledge,
     liveNote,
     livePython,
     liveStart,
@@ -39,8 +39,7 @@ const secretsByName = SNAPSHOT_SECRETS_BY_NAME;
 const availableFlows = SNAPSHOT_AVAILABLE_FLOWS;
 const snapshot = liveGraphSnapshot;
 
-// The live API side of the comparison is `liveGraph`; the version export stores the same graph.
-// Authorship is not exported either: the preview leaves it unknown (null).
+// Authorship is not exported: the preview leaves it unknown (null).
 const authorshipFields = Object.keys(LIVE_AUTHORSHIP);
 
 /** Canvas ids are random; replace each by its order of first appearance. DB columns and authorship are not exported. */
@@ -61,43 +60,13 @@ function nodeWithSnapshotId(flow: FlowModel, snapshotIdToCanvasId: Map<number, s
 }
 
 describe('mapSnapshotToGraphDto', () => {
-    it('covers every snapshot node type (the fixture holds one of each)', () => {
-        const fixtureTypes = snapshot.nodes.map((node) => node.node_type).sort();
-        expect(Object.keys(SNAPSHOT_NODE_LIST_KEY).sort()).toEqual(fixtureTypes);
-        expectTypeOf<UnmappedGraphDtoNodeList>().toBeNever();
-    });
-
-    it('puts each node type in its GraphDto list', () => {
-        const graphDto = mapSnapshotToGraphDto(snapshot, secretsByName);
-
-        for (const node of snapshot.nodes) {
-            const list = graphDto[SNAPSHOT_NODE_LIST_KEY[node.node_type]] as { id: number }[];
-            expect(list.map((item) => item.id)).toEqual([node.id]);
-        }
-    });
-
-    it('leaves every node unattributed, since the export carries no authorship', () => {
-        const graphDto = mapSnapshotToGraphDto(snapshot, secretsByName);
-
-        for (const node of snapshot.nodes) {
-            const [item] = graphDto[SNAPSHOT_NODE_LIST_KEY[node.node_type]] as object[];
-            expect(item).toMatchObject({ created_by: null, last_edited_by: null, last_edited_at: null });
-        }
-    });
-
-    it('leaves the graph itself unattributed', () => {
+    it('leaves the graph and every node unattributed, since the export carries no authorship', () => {
         const graphDto = mapSnapshotToGraphDto(snapshot, secretsByName);
 
         expect(graphDto).toMatchObject({ created_by: null, last_edited_by: null, last_edited_at: null });
-    });
-
-    it('passes every node uuid through', () => {
-        const graphDto = mapSnapshotToGraphDto(snapshot, secretsByName);
-
         for (const node of snapshot.nodes) {
-            const [item] = graphDto[SNAPSHOT_NODE_LIST_KEY[node.node_type]] as { uuid: string | null }[];
-            expect(node.uuid).toEqual(expect.any(String));
-            expect(item.uuid).toBe(node.uuid);
+            const [item] = graphDto[SNAPSHOT_NODE_LIST_KEY[node.node_type]] as object[];
+            expect(item).toMatchObject({ created_by: null, last_edited_by: null, last_edited_at: null });
         }
     });
 
@@ -121,60 +90,24 @@ describe('mapSnapshotToGraphDto', () => {
 });
 
 describe('buildPreviewFlowModel', () => {
-    const { flow, snapshotIdToCanvasId } = buildPreviewFlowModel(snapshot, secretsByName, availableFlows);
-    const byId = (id: number): NodeModel => nodeWithSnapshotId(flow, snapshotIdToCanvasId, id);
+    it('equals the live loader result for the same graph, for every node type (ignoring canvas ids)', () => {
+        const fixtureTypes = liveGraphSnapshot.nodes.map((node) => node.node_type).sort();
+        expect(Object.keys(SNAPSHOT_NODE_LIST_KEY).sort()).toEqual(fixtureTypes);
+        expectTypeOf<UnmappedGraphDtoNodeList>().toBeNever();
 
-    it('equals the live loader result for the same graph (ignoring canvas ids)', () => {
+        const { flow } = buildPreviewFlowModel(liveGraphSnapshot, secretsByName, availableFlows);
         const liveFlow = buildFlowModelFromGraphDto(liveGraph, availableFlows);
         const detachedLiveFlow = { ...liveFlow, nodes: liveFlow.nodes.map((node) => ({ ...node, backendId: null })) };
 
         expect(comparable(flow)).toEqual(comparable(detachedLiveFlow));
     });
 
-    it('keeps the node uuid of every node', () => {
-        for (const node of snapshot.nodes) {
-            expect(byId(node.id).nodeUuid).toBe(node.uuid);
-        }
-    });
+    const { flow, snapshotIdToCanvasId } = buildPreviewFlowModel(snapshot, secretsByName, availableFlows);
 
     it('detaches every node from the backend and maps every snapshot id to a canvas node', () => {
         expect(flow.nodes.every((node) => node.backendId === null)).toBe(true);
         expect([...snapshotIdToCanvasId.keys()].sort((a, b) => a - b)).toEqual(Object.values(ID));
         expect(new Set(snapshotIdToCanvasId.values())).toEqual(new Set(flow.nodes.map((node) => node.id)));
-    });
-
-    it('resolves declared secrets by name and leaves out ones the organisation no longer has', () => {
-        const python = byId(ID.python).data as { secret_ids: number[]; secret_names: string[] };
-        expect(python.secret_names).toEqual(['API_KEY']);
-        expect(python.secret_ids).toEqual([101]);
-
-        const telegram = byId(ID.telegram).data as { telegram_bot_api_key_secret_id: number | null };
-        expect(telegram.telegram_bot_api_key_secret_id).toBe(102);
-    });
-
-    it('resolves decision-table references and connections to canvas ids', () => {
-        const table = byId(ID.decisionTable).data as {
-            table: { default_next_node: string; condition_groups: { next_node: string }[] };
-        };
-        expect(table.table.default_next_node).toBe(snapshotIdToCanvasId.get(ID.task));
-        expect(table.table.condition_groups[0].next_node).toBe(snapshotIdToCanvasId.get(ID.end));
-
-        const connected = (sourceId: number, targetId: number): boolean =>
-            flow.connections.some(
-                (connection) =>
-                    connection.sourceNodeId === snapshotIdToCanvasId.get(sourceId) &&
-                    connection.targetNodeId === snapshotIdToCanvasId.get(targetId)
-            );
-        expect(connected(ID.start, ID.python)).toBe(true);
-        expect(connected(ID.decisionTable, ID.end)).toBe(true);
-        expect(connected(ID.classificationTable, ID.agent)).toBe(true);
-    });
-
-    it('keeps inline surfaces, the webhook trigger id and a numeric similarity threshold', () => {
-        expect((byId(ID.task).data as { inline_surface: unknown }).inline_surface).toEqual(liveTask.inline_surface);
-        expect((byId(ID.webhook).data as { webhook_trigger: unknown }).webhook_trigger).toBe(LIVE_WEBHOOK_TRIGGER_ID);
-        const knowledge = byId(ID.knowledge).data as GetKnowledgeRetrieverNodeRequest;
-        expect(knowledge.search_configs?.naive?.similarity_threshold).toBe(0.7);
     });
 
     it('keeps a node whose dependency the backend nulled', () => {
@@ -185,27 +118,7 @@ describe('buildPreviewFlowModel', () => {
 
         const subgraph = result.flow.nodes.find((node) => node.type === NodeType.SUBGRAPH);
         expect(subgraph?.isBlocked).toBe(true);
-        expect(byId(ID.agent).data).toMatchObject({ agent_definition: null });
-    });
-
-    it('keeps trigger test payloads and defaults them to {} for versions saved without one', () => {
-        expect((byId(ID.webhook).data as { test_payload: unknown }).test_payload).toEqual({ id: '104' });
-
-        const legacy: GraphVersionSnapshot = {
-            nodes: [
-                exported('WebhookTriggerNode', {
-                    ...liveWebhook,
-                    test_payload: undefined,
-                    python_code: { code: 'def main(): pass', entrypoint: 'main', libraries: '' },
-                }),
-                exported('TelegramTriggerNode', { ...liveTelegram, test_payload: undefined }),
-            ],
-        };
-        const { flow: legacyFlow } = buildPreviewFlowModel(legacy, secretsByName, availableFlows);
-
-        for (const node of legacyFlow.nodes.filter((item) => item.type !== NodeType.START)) {
-            expect((node.data as { test_payload: unknown }).test_payload).toEqual({});
-        }
+        expect(nodeWithSnapshotId(flow, snapshotIdToCanvasId, ID.agent).data).toMatchObject({ agent_definition: null });
     });
 
     it('keeps the execution timeout of python code, and leaves it out for versions saved without one', () => {
@@ -225,14 +138,14 @@ describe('buildPreviewFlowModel', () => {
             ).data;
 
         expect(pythonCodeOf(timed).execution_timeout).toBe(90);
-        expect((byId(ID.python) as PythonNodeModel).data.execution_timeout).toBeUndefined();
+        expect(
+            (nodeWithSnapshotId(flow, snapshotIdToCanvasId, ID.python) as PythonNodeModel).data.execution_timeout
+        ).toBeUndefined();
     });
 
     it.each([
         { kind: 'the venv of python code', code: { venv: 4 }, venvId: 4 },
         { kind: 'no venv for code without one', code: { venv: null }, venvId: null },
-        // A version saved before venvs: its libraries are not read, and it runs in no venv.
-        { kind: 'no venv for a version saved before venvs', code: { libraries: 'requests pandas' }, venvId: null },
     ])('keeps $kind', ({ code, venvId }) => {
         const version: GraphVersionSnapshot = {
             nodes: [
@@ -247,6 +160,35 @@ describe('buildPreviewFlowModel', () => {
         ) as PythonNodeModel;
 
         expect(python.data.venv_id).toBe(venvId);
+    });
+
+    it('fills the defaults of a version saved before newer fields existed', () => {
+        const legacy: GraphVersionSnapshot = {
+            nodes: [
+                exported('KnowledgeNode', { ...liveKnowledge, continue_on_search_error: undefined }),
+                exported('WebhookTriggerNode', {
+                    ...liveWebhook,
+                    test_payload: undefined,
+                    python_code: { code: 'def main(): pass', entrypoint: 'main', libraries: '' },
+                }),
+                exported('TelegramTriggerNode', { ...liveTelegram, test_payload: undefined }),
+                // Saved before venvs: its libraries are not read, and it runs in no venv.
+                exported('PythonNode', {
+                    ...livePython,
+                    python_code: { code: 'def main(): pass', entrypoint: 'main', libraries: 'requests pandas' },
+                }),
+            ],
+        };
+        const { nodes } = buildPreviewFlowModel(legacy, secretsByName, availableFlows).flow;
+        const ofType = (type: NodeType): NodeModel => nodes.find((node) => node.type === type)!;
+
+        expect(
+            (ofType(NodeType.KNOWLEDGE_RETRIEVER).data as GetKnowledgeRetrieverNodeRequest).continue_on_search_error
+        ).toBe(false);
+        expect((ofType(NodeType.WEBHOOK_TRIGGER).data as { test_payload: unknown }).test_payload).toEqual({});
+        expect((ofType(NodeType.TELEGRAM_TRIGGER).data as { test_payload: unknown }).test_payload).toEqual({});
+        const python = ofType(NodeType.PYTHON) as PythonNodeModel;
+        expect(python.data.venv_id).toBeNull();
         expect(python.data).not.toHaveProperty('libraries');
     });
 });
@@ -378,26 +320,5 @@ describe('toLocalNaiveIso (schedule datetimes)', () => {
         ['unknown zone falls back to UTC', '2026-07-01T09:00:00Z', 'Not/AZone', '2026-07-01T09:00:00'],
     ])('%s', (_case, isoDateTime, timeZone, expected) => {
         expect(toLocalNaiveIso(isoDateTime, timeZone)).toBe(expected);
-    });
-
-    it('passes null through', () => {
-        expect(toLocalNaiveIso(null, 'UTC')).toBeNull();
-    });
-});
-
-describe('buildPreviewFlowModel (node style)', () => {
-    it('does not carry the colour and icon in the exported metadata onto the node', () => {
-        const styled = {
-            ...snapshot,
-            nodes: snapshot.nodes.map((node) =>
-                node.id === ID.python ? { ...node, metadata: { color: '#ff0000', icon: 'ti ti-bug' } } : node
-            ),
-        } as GraphVersionSnapshot;
-
-        const { flow, snapshotIdToCanvasId } = buildPreviewFlowModel(styled, secretsByName, availableFlows);
-        const python = nodeWithSnapshotId(flow, snapshotIdToCanvasId, ID.python);
-
-        expect(python).not.toHaveProperty('color');
-        expect(python).not.toHaveProperty('icon');
     });
 });

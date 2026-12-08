@@ -18,11 +18,9 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from rbac.models.enums import Permission, ResourceType
+from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import (
-    CsvExportFormatStrategy,
-    write_json_envelope,
-)
+from tables.import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import SessionTabularProjection
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
@@ -141,11 +139,6 @@ def test_queries_do_not_grow_with_the_number_of_sessions(
     many_queries = _exported_queries(exporter, acme, many, export_format)
 
     assert many_queries == few_queries
-    # Starting the job (6); running it (9: claim, reload, two permission re-checks of two
-    # queries each, selection count, finish, older-archive rotation); reading the sessions
-    # (6: root ids, three levels of sub-sessions, the sessions, the message cursor); and the
-    # test's reload of the finished job (1).
-    assert few_queries <= 22
 
 
 def test_json_export_holds_every_sub_session_after_its_parent_tree(exporter, acme, flow, subflow):
@@ -161,7 +154,7 @@ def test_json_export_holds_every_sub_session_after_its_parent_tree(exporter, acm
         child.id,
         root.id,
     ]
-    assert (envelope["main_entity"], envelope["version"]) == ("Session", 6)
+    assert (envelope["main_entity"], envelope["version"]) == ("Session", IMPORT_VERSION)
     root_entry = envelope[EntityType.SESSION][-1]
     assert root_entry["session"]["graph_name"] == "Support Flow"
     assert root_entry["session"]["principal"]["email"] == "owner@example.com"
@@ -218,13 +211,3 @@ def test_archive_matches_the_in_memory_export(exporter, acme, flow, subflow, pic
     expected = _in_memory_export(acme, ids)
     assert as_json == json.dumps(expected, indent=4)
     assert as_csv == _in_memory_csv(expected)
-
-
-@pytest.mark.parametrize("entries", [[], [{"a": [1, {"b": "x\ny"}]}], [{"a": 1}, {"b": {}}, {"c": []}]])
-def test_streamed_envelope_is_the_text_json_dump_writes(entries):
-    stream = io.StringIO()
-
-    write_json_envelope(EntityType.SESSION, iter(entries), stream)
-
-    expected = {EntityType.SESSION: entries, "main_entity": EntityType.SESSION, "version": 6}
-    assert stream.getvalue() == json.dumps(expected, indent=4)

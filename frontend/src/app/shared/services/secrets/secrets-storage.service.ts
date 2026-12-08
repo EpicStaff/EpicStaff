@@ -54,6 +54,12 @@ export class SecretsStorageService implements StorageService {
         return this.secretsApiService.createSecret(dto).pipe(tap((secret) => this.createOrUpdateSecretInCache(secret)));
     }
 
+    updateSecretValue(id: number, value: string): Observable<Secret> {
+        return this.secretsApiService
+            .updateSecretValue(id, value)
+            .pipe(tap((secret) => this.createOrUpdateSecretInCache(secret)));
+    }
+
     deleteSecret(id: number): Observable<void> {
         return this.secretsApiService.deleteSecret(id).pipe(tap(() => this.moveSecretToBin(id)));
     }

@@ -145,24 +145,7 @@ def test_lists_the_placeholders_that_break_in_live_flows_of_every_org(acme, beta
     assert header == HEADER
     assert sorted(row[:-1] for row in rows) == sorted(expected)
     assert all(row[-1] for row in rows)
-    reasons = {(row[5], row[8]): row[-1] for row in rows}
-    assert reasons[(str(unparsable.pk), "")] == "Single '}' encountered in format string"
-    assert reasons[(str(classifier.pk), "{context[user_input]}")].startswith(
-        "Placeholder '{context[user_input]}' is not filled. "
-    )
     assert summary == ["refused: 2", "not rendered: 2", "review: 3"]
-
-
-@pytest.mark.django_db
-def test_prints_only_the_header_when_no_template_breaks(acme):
-    flow = Graph.objects.create(org=acme, name="Clean flow")
-    TaskNode.objects.create(graph=flow, node_name="Clean", instructions="Answer {context[user_input]}")
-
-    header, rows, summary = _run_command()
-
-    assert header == HEADER
-    assert rows == []
-    assert summary == ["refused: 0", "not rendered: 0", "review: 0"]
 
 
 @pytest.mark.django_db

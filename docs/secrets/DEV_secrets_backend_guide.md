@@ -49,9 +49,11 @@ tests pass:
   plaintext exists only in the payload published to Redis. The caller's object stays
   unresolved; resolving in place would leave plaintext on it for any later code that logs
   or stores it.
-- **A Secret is immutable.** Create and delete only. Rotating a credential means creating a
-  new `Secret` and repointing references. `value` is `editable=False` and there is no update
-  endpoint. Several design decisions follow from this — see §7.
+- **A Secret's identity is immutable; its value changes only in place.** The name never
+  changes. Rotating a credential is `SecretService.change_value`
+  (`PUT /api/secrets/{id}/value/`), which keeps the id and the name, so no reference is
+  repointed. `value` is `editable=False`: no serializer writes it except through the service.
+  Several design decisions follow from this — see §7.
 - **Secrets are org-scoped, and the name is the stable key.** `UniqueConstraint(org, name)`.
   Every resolution path filters by org; a name that exists only in another org is treated as
   missing, never borrowed.
@@ -93,7 +95,6 @@ Two reference styles, and the distinction matters throughout the codebase:
 | `McpTool` | `auth_secret` |
 | `TelegramTriggerNode` | `telegram_bot_api_key_secret` |
 | `TwilioChannel` | `auth_token_secret` |
-| `NgrokWebhookConfig` | `auth_token_secret` |
 | `WebhookTriggerAuth` | `secret` |
 
 > This table is illustrative. `USAGE_SOURCES` ([secret_usage.md](secret_usage.md) §1) is the
@@ -124,16 +125,15 @@ allow-list**: it says which secrets that code may read at runtime. Five places o
 > (`tests/graph_versioning_tests/test_secret_declarations.py`) will fail until you also teach
 > versioning about it.
 
-### 2.2 Detail-row FK sites: ngrok, Twilio, webhook auth
+### 2.2 Detail-row FK sites: Twilio, webhook auth
 
 Most FK sites own an `org` column (`OrgScopedModel`), and flow nodes reach one through their
-mandatory `graph` FK (`graph__org_id`). Three are neither: they are **detail rows**, hanging
+mandatory `graph` FK (`graph__org_id`). Two are neither: they are **detail rows**, hanging
 off a parent by `OneToOneField`, and reach the org through that parent:
 
 | Model | Org path | Parent |
 |---|---|---|
 | `TwilioChannel` | `channel__org_id` | `RealtimeChannel` (`OneToOneField`, also its PK) |
-| `NgrokWebhookConfig` | `trigger__org_id` | `WebhookTrigger` (`OneToOneField`) |
 | `WebhookTriggerAuth` | `trigger__org_id` | `WebhookTrigger` (`OneToOneField`) |
 
 The parent link being non-nullable is what makes this safe: no row exists without a parent,
@@ -141,9 +141,8 @@ so none can slip past an org filter. The direction matters — scoping `Realtime
 *through* `TwilioChannel` would be unsafe, because it would hide every channel that has no
 Twilio detail row.
 
-`TwilioChannel.account_sid` and the ngrok `domain` / `region` are plain columns by design:
-they are identifiers and configuration, not credentials. Every credential on these three
-models is a `Secret` FK.
+`TwilioChannel.account_sid` is a plain column by design: it is an identifier, not a
+credential. Every credential on these two models is a `Secret` FK.
 
 ---
 
@@ -329,15 +328,24 @@ Consequences worth knowing:
 
 ---
 
-## 7. Consequences of immutability
+## 7. Consequences of a fixed identity
 
-`Secret` being create-and-delete-only is load-bearing in places that are easy to miss:
+A secret's id and name never change, and its value changes only in place. That is
+load-bearing in places that are easy to miss:
 
-- **Rotation is delete + recreate**, usually under the same name. Anything that remembers a
-  secret by **id** breaks on every rotation; anything that remembers it by **name** survives.
-  This is why graph version snapshots record declared secret *names*
-  ([secret_usage.md](secret_usage.md) covers the versioning fix) and why `resolve_named` is
-  name-keyed.
+- **Rotation keeps every reference.** `SecretService.change_value` re-encrypts the value on
+  the same row, so FK, name and header-marker bindings all resolve the new value on their
+  next run — `SecretResolver` reads the row every time. Deleting and recreating under the
+  same name is still possible; anything that remembers a secret by **id** breaks then, and
+  anything that remembers it by **name** survives. This is why graph version snapshots record
+  declared secret *names* ([secret_usage.md](secret_usage.md) covers the versioning fix) and
+  why `resolve_named` is name-keyed.
+- **A value held outside a run must be pushed on change.** The webhook trigger registry is re-pushed by
+  the secret's `post_save` handler; Telegram registrations and the Twilio realtime
+  channel-config cache are refreshed by `tables/services/secrets/value_change_propagation.py`
+  (`forget_telegram_registrations` inside the transaction, `push_changed_value` on commit).
+  A new integration that caches a secret's plaintext outside a run must be added there, or
+  it keeps the old value until restarted.
 - **Quickstart reuses** an existing secret rather than creating a duplicate per call, and
   `api_key` became optional there. Without reuse, every quickstart would leave another
   identical row behind, and `UniqueConstraint(org, name)` would start rejecting them.
@@ -426,7 +434,7 @@ All paths are relative to `src/django_app/` unless stated otherwise.
 | Usage visibility per role (readable/hidden) | `tests/services_tests/test_secret_usage_permission_filtering.py`, `tests/api_tests/test_secret_usage_permission_visibility.py` |
 | `secrets:USE` service: delta, marker and destination rules, fail-safe | `tests/services_tests/test_secret_use_service.py`, `test_secret_use_view_glue.py`, `test_secret_use_exception_handler.py` |
 | `secrets:USE` coverage — every Secret field mapped to a write-point check | `tests/services_tests/test_secret_reference_coverage.py` |
-| `secrets:USE` per endpoint family | `tests/api_tests/test_secret_use_fk_fields.py`, `test_secret_use_bulk_save.py`, `test_secret_use_ngrok_inline.py`, `test_secret_use_webhook_trigger_auth.py`, `test_secret_use_permission_plumbing.py`, `test_config_extra_headers_secret_use.py`, `test_config_connection_secret_use.py`, `tests/import_export_tests/test_config_marker_import_secret_use.py` |
+| `secrets:USE` per endpoint family | `tests/api_tests/test_secret_use_fk_fields.py`, `test_secret_use_bulk_save.py`, `test_secret_use_webhook_trigger_auth.py`, `test_secret_use_permission_plumbing.py`, `test_config_extra_headers_secret_use.py`, `test_config_connection_secret_use.py`, `tests/import_export_tests/test_config_marker_import_secret_use.py` |
 | `secrets:USE` destination (`connection` endpoints, `base_url`, MCP `transport`) | `tests/api_tests/test_secret_use_destination.py` |
 | Version round trip | `tests/graph_versioning_tests/test_secret_declarations.py`, `tests/api_tests/test_graph_version_secret_declarations.py` |
 | Sandbox delivery and scrubbing | `src/sandbox/tests/chain_tests/test_execute_code_handler_env.py`, `test_secret_scrubber.py` |

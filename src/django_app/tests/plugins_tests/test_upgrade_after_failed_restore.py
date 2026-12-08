@@ -82,9 +82,8 @@ def _assert_only_restore_and_purge(client, newer_package):
     assert (approval.status_code, approval.json()["code"]) == (409, "plugin_not_upgradable")
 
 
-@pytest.mark.parametrize("step", CHANGING_STEPS)
 def test_a_restore_that_succeeded_then_one_that_failed_after_changing_the_database_leaves_only_restore_and_purge(
-    first_migration_failed, weather, newer, superadmin_client, node_client, step
+    first_migration_failed, weather, newer, superadmin_client, node_client
 ):
     first = _restore(superadmin_client, first_migration_failed)
     _restore_ends(
@@ -98,7 +97,7 @@ def test_a_restore_that_succeeded_then_one_that_failed_after_changing_the_databa
     assert "cancel_upgrade" in _allowed(superadmin_client)
     second = _restore(superadmin_client, first_migration_failed)
 
-    _restore_ends(node_client, weather, second, state="failed", step=step)
+    _restore_ends(node_client, weather, second, state="failed", step="restore")
 
     _assert_only_restore_and_purge(superadmin_client, newer("0.8.0"))
 

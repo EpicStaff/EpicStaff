@@ -15,6 +15,7 @@ const EVENT_TYPE_LABELS = new Map<string, string>([
     ['extracted_chunks', 'Chunks'],
     ['subgraph_start', 'Subgraph start'],
     ['subgraph_finish', 'Subgraph finish'],
+    ['subgraph_dispatch', 'Subflow dispatch'],
     ['session_start', 'Session start'],
     ['session_end', 'Session end'],
 ]);

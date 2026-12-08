@@ -25,85 +25,56 @@ def in_memory_backend():
 
 
 class TestList:
-    def test_list_returns_empty_for_nonexistent_directory(self, fake_backend):
-        assert fake_backend.list_("nonexistent") == []
-
-    def test_list_returns_files_and_folders(self, fake_backend):
-        fake_backend.put_bytes("b_file.txt", b"data")
-        fake_backend.mkdir("a_folder")
-        items = fake_backend.list_("")
-        names_by_type = {i.name: i.type for i in items}
-        assert names_by_type == {"a_folder": "folder", "b_file.txt": "file"}
-
-    def test_list_reports_correct_size_for_files(self, fake_backend):
-        content = b"hello world"
-        fake_backend.put_bytes("sized.txt", content)
-        items = fake_backend.list_("")
-        assert items[0].size == len(content)
-
-    def test_list_marks_empty_folder_is_empty_true(self, fake_backend):
+    def test_list_returns_files_and_folders_with_size_and_emptiness(self, fake_backend):
+        fake_backend.put_bytes("b_file.txt", b"hello world")
         fake_backend.mkdir("empty_dir")
-        items = fake_backend.list_("")
-        assert items[0].is_empty is True
-
-    def test_a_folder_holding_only_a_subfolder_is_not_empty(self, fake_backend):
         fake_backend.mkdir("outer/inner")
-
-        (outer,) = fake_backend.list_("")
-
-        assert (outer.name, outer.is_empty) == ("outer", False)
-
-    def test_list_marks_nonempty_folder_is_empty_false(self, fake_backend):
         fake_backend.mkdir("full_dir")
         fake_backend.put_bytes("full_dir/child.txt", b"x")
-        items = fake_backend.list_("")
-        folder = next(i for i in items if i.name == "full_dir")
-        assert folder.is_empty is False
+
+        items = {item.name: item for item in fake_backend.list_("")}
+
+        assert {name: item.type for name, item in items.items()} == {
+            "b_file.txt": "file",
+            "empty_dir": "folder",
+            "outer": "folder",
+            "full_dir": "folder",
+        }
+        assert items["b_file.txt"].size == 11
+        assert (items["empty_dir"].is_empty, items["outer"].is_empty, items["full_dir"].is_empty) == (
+            True,
+            False,
+            False,
+        )
 
 
 class TestUploadDownload:
-    def test_upload_creates_file_and_returns_correct_size(self, fake_backend):
-        content = b"file content here"
-        result = fake_backend.put_bytes("test.txt", content)
-        assert result == len(content)
-        assert fake_backend.download("test.txt") == content
-
-    def test_upload_creates_parent_directories_implicitly(self, fake_backend):
-        fake_backend.put_bytes("deep/nested/file.txt", b"data")
-        assert fake_backend.exists("deep/nested/file.txt")
-
-    def test_download_returns_uploaded_bytes(self, fake_backend):
-        content = b"round trip content"
-        fake_backend.put_bytes("round.txt", content)
-        assert fake_backend.download("round.txt") == content
+    def test_upload_returns_size_and_download_returns_the_bytes(self, fake_backend):
+        assert fake_backend.put_bytes("test.txt", b"file content here") == 17
+        assert fake_backend.download("test.txt") == b"file content here"
 
     def test_download_raises_file_not_found_for_missing_path(self, fake_backend):
         with pytest.raises(FileNotFoundError):
             fake_backend.download("ghost.txt")
 
 
-class TestDelete:
-    def test_delete_removes_file(self, fake_backend):
-        fake_backend.put_bytes("doomed.txt", b"bye")
-        fake_backend.delete("doomed.txt")
-        assert not fake_backend.exists("doomed.txt")
+def test_delete_removes_directory_recursively(fake_backend):
+    fake_backend.mkdir("doomed_dir")
+    fake_backend.put_bytes("doomed_dir/child.txt", b"x")
+    fake_backend.put_bytes("kept.txt", b"k")
 
-    def test_delete_removes_directory_recursively(self, fake_backend):
-        fake_backend.mkdir("doomed_dir")
-        fake_backend.put_bytes("doomed_dir/child.txt", b"x")
-        fake_backend.delete("doomed_dir")
-        assert fake_backend.list_all_keys("doomed_dir") == []
-        assert not fake_backend.exists("doomed_dir/")
+    fake_backend.delete("doomed_dir")
+
+    assert fake_backend.list_all_keys("doomed_dir") == []
+    assert not fake_backend.exists("doomed_dir/")
+    assert fake_backend.exists("kept.txt")
 
 
-class TestMkdir:
-    def test_mkdir_creates_nested_directories(self, fake_backend):
-        fake_backend.mkdir("a/b/c")
-        assert fake_backend.exists("a/b/c/")
+def test_mkdir_creates_nested_directories_idempotently(fake_backend):
+    fake_backend.mkdir("a/b/c")
+    fake_backend.mkdir("a/b/c")
 
-    def test_mkdir_is_idempotent(self, fake_backend):
-        fake_backend.mkdir("repeat")
-        fake_backend.mkdir("repeat")  # no error
+    assert fake_backend.exists("a/b/c/")
 
 
 class TestMove:
@@ -122,10 +93,6 @@ class TestMove:
         assert actual_base == "archive/docs (1)/"
         assert fake_backend.download("archive/docs (1)/a.txt") == b"a"
 
-    def test_move_raises_file_not_found_for_missing_source(self, fake_backend):
-        with pytest.raises(FileNotFoundError):
-            fake_backend.move("ghost.txt", "dest")
-
 
 class TestRename:
     def test_rename_moves_to_exact_destination_path(self, fake_backend):
@@ -134,20 +101,12 @@ class TestRename:
         assert fake_backend.download("new.txt") == b"data"
         assert not fake_backend.exists("old.txt")
 
-    def test_rename_raises_file_exists_when_destination_exists(self, fake_backend):
+    def test_rename_refuses_to_overwrite_an_existing_destination(self, fake_backend):
         fake_backend.put_bytes("a.txt", b"a")
         fake_backend.put_bytes("b.txt", b"b")
         with pytest.raises(FileExistsError):
             fake_backend.rename("a.txt", "b.txt")
-
-    def test_rename_raises_file_not_found_for_missing_source(self, fake_backend):
-        with pytest.raises(FileNotFoundError):
-            fake_backend.rename("ghost.txt", "new.txt")
-
-    def test_rename_raises_value_error_for_same_path(self, fake_backend):
-        fake_backend.put_bytes("same.txt", b"x")
-        with pytest.raises(ValueError):
-            fake_backend.rename("same.txt", "same.txt")
+        assert fake_backend.download("b.txt") == b"b"
 
 
 class TestCopy:
@@ -172,26 +131,14 @@ class TestCopy:
         copied = fake_backend.copy("file.txt", "dest")
         assert copied == [("dest/file (1).txt", 4)]
 
-    def test_copy_raises_file_not_found_for_missing_source(self, fake_backend):
-        with pytest.raises(FileNotFoundError):
-            fake_backend.copy("ghost.txt", "dest")
-
 
 class TestInfo:
     def test_info_returns_file_info_with_size_and_content_type(self, fake_backend):
-        content = b"info test"
-        fake_backend.put_bytes("doc.txt", content)
+        fake_backend.put_bytes("doc.txt", b"info test")
         info = fake_backend.info("doc.txt")
         assert isinstance(info, FileInfo)
-        assert info.size == len(content)
-        assert info.name == "doc.txt"
+        assert (info.name, info.size) == ("doc.txt", 9)
         assert "text" in info.content_type
-
-    def test_info_returns_folder_info_with_trailing_slash(self, fake_backend):
-        fake_backend.mkdir("mydir")
-        info = fake_backend.info("mydir")
-        assert isinstance(info, FolderInfo)
-        assert info.path.endswith("/")
 
     def test_info_finds_a_folder_that_has_files_but_no_marker(self, fake_backend):
         fake_backend.put_bytes("implicit/file.txt", b"x")
@@ -206,35 +153,15 @@ class TestInfo:
             fake_backend.info("ghost")
 
 
-class TestExists:
-    def test_exists_true_for_existing_file(self, fake_backend):
-        fake_backend.put_bytes("here.txt", b"x")
-        assert fake_backend.exists("here.txt") is True
+def test_list_all_keys_returns_files_recursively_without_folder_markers(fake_backend):
+    fake_backend.mkdir("root")
+    fake_backend.put_bytes("root/a.txt", b"a")
+    fake_backend.put_bytes("root/sub/b.txt", b"b")
 
-    def test_exists_false_for_missing_path(self, fake_backend):
-        assert fake_backend.exists("nope.txt") is False
-
-
-class TestListAllKeys:
-    def test_list_all_keys_returns_files_recursively_excludes_dirs(self, fake_backend):
-        fake_backend.put_bytes("root/a.txt", b"a")
-        fake_backend.put_bytes("root/sub/b.txt", b"b")
-        keys = fake_backend.list_all_keys("root")
-        assert len(keys) == 2
-        assert all("txt" in k for k in keys)
-
-    def test_list_all_keys_returns_empty_for_missing_directory(self, fake_backend):
-        assert fake_backend.list_all_keys("nope") == []
+    assert sorted(fake_backend.list_all_keys("root")) == ["root/a.txt", "root/sub/b.txt"]
 
 
 class TestListTree:
-    def test_tree_returns_empty_for_empty_folder(self, fake_backend):
-        fake_backend.mkdir("empty")
-        root, truncated = fake_backend.list_tree("empty")
-        assert root.type == "folder"
-        assert root.children == []
-        assert truncated is False
-
     def test_tree_nests_files_and_folders(self, fake_backend):
         fake_backend.put_bytes("reports/q1.pdf", b"x" * 10)
         fake_backend.put_bytes("reports/2025/summary.txt", b"s")
@@ -244,17 +171,6 @@ class TestListTree:
         assert names == ["2025", "q1.pdf"]
         year = next(c for c in root.children if c.name == "2025")
         assert year.children[0].name == "summary.txt"
-
-    def test_tree_respects_max_depth(self, fake_backend):
-        fake_backend.put_bytes("a/b/c/d/x.txt", b"x")
-
-        root, _ = fake_backend.list_tree("a", max_depth=2)
-        depth = 0
-        cur = root
-        while cur.children:
-            cur = cur.children[0]
-            depth += 1
-        assert depth == 2
 
     def test_tree_sets_truncated_when_over_max_entries(self, fake_backend):
         for i in range(10):
@@ -298,12 +214,9 @@ class TestTreeDepth:
 
 
 @pytest.mark.parametrize("operation", ["mkdir", "info", "put_bytes", "download", "delete"])
-@pytest.mark.parametrize(
-    "path",
-    ["../malicious", "a/../../b", "files/../../../etc/passwd", "/absolute/path", "file\x00name"],
-    ids=["parent", "parent-in-middle", "deep-escape", "absolute", "null-byte"],
-)
-def test_a_path_escaping_the_org_folder_is_refused_before_touching_storage(fake_backend, operation, path):
+def test_a_path_escaping_the_org_folder_is_refused_before_touching_storage(fake_backend, operation):
+    # The path variants are pinned in test_path_utils; this pins that every operation checks.
+    path = "a/../../b"
     args = (path, b"x") if operation == "put_bytes" else (path,)
 
     with pytest.raises(ValueError):

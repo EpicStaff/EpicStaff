@@ -209,6 +209,7 @@ function toSubgraphComparable(node: SubGraphNodeModel): unknown {
         subgraph: node.data.id,
         input_map: node.input_map || {},
         output_variable_path: node.output_variable_path || null,
+        separate_session: node.separate_session ?? false,
         metadata: toNodeMetadata(node),
     };
 }
@@ -280,6 +281,7 @@ function toKnowledgeRetrieverComparable(node: KnowledgeRetrieverNodeModel): unkn
         query: data?.query ?? '',
         search_method: data?.search_method ?? null,
         search_configs: data?.search_configs ?? null,
+        continue_on_search_error: data?.continue_on_search_error ?? false,
         metadata: toNodeMetadata(node),
     };
 }

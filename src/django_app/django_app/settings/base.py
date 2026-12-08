@@ -173,8 +173,6 @@ def read_request_admission(environment: Env) -> tuple[int, float | None]:
 
 MAX_CONCURRENT_REQUESTS, REQUEST_ADMISSION_TIMEOUT = read_request_admission(env)
 
-TUNNEL_URLS_HASH_KEY = "tunnel_urls"
-
 MALLOC_TRIM_INTERVAL = env.time("DJANGO_MALLOC_TRIM_INTERVAL")
 
 

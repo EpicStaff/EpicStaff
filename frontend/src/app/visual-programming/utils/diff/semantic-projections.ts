@@ -231,7 +231,12 @@ export const SEMANTIC_PROJECTIONS = {
         ignored: {},
     },
     [NodeType.SUBGRAPH]: {
-        project: (node) => ({ node_name: nodeName(node), subgraph: node.data.id, ...inputOutput(node) }),
+        project: (node) => ({
+            node_name: nodeName(node),
+            subgraph: node.data.id,
+            ...inputOutput(node),
+            separate_session: node.separate_session ?? false,
+        }),
         ignored: {},
     },
     [NodeType.KNOWLEDGE_RETRIEVER]: {
@@ -244,6 +249,7 @@ export const SEMANTIC_PROJECTIONS = {
             query: storedText(node.data?.query ?? ''),
             search_method: node.data?.search_method,
             search_configs: normalizeSearchConfigs(node.data?.search_configs),
+            continue_on_search_error: node.data?.continue_on_search_error ?? false,
         }),
         ignored: {},
     },

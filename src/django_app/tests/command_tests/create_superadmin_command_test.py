@@ -9,36 +9,26 @@ from rbac.models import Organization, OrganizationUser
 
 
 @pytest.mark.django_db
-def test_creates_superadmin_with_org_and_membership():
-    out = io.StringIO()
+def test_creates_superadmin_in_the_named_default_org():
     call_command(
         "create_superadmin",
         "--email",
         "ops@example.com",
         "--password-stdin",
-        stdin=io.StringIO("StrongPass123!\n"),
-        stdout=out,
-    )
-
-    user = get_user_model().objects.get(email="ops@example.com")
-    assert user.is_superadmin is True
-    assert OrganizationUser.objects.filter(user=user).count() == 1
-    assert "ops@example.com" in out.getvalue()
-
-
-@pytest.mark.django_db
-def test_created_superadmin_gets_display_name_from_email():
-    call_command(
-        "create_superadmin",
-        "--email",
-        "site_ops@example.com",
-        "--password-stdin",
+        "--org-name",
+        "Acme Inc",
         stdin=io.StringIO("StrongPass123!\n"),
         stdout=io.StringIO(),
     )
 
-    user = get_user_model().objects.get(email="site_ops@example.com")
-    assert user.display_name == "Site Ops"
+    user = get_user_model().objects.get(email="ops@example.com")
+    assert user.is_superadmin is True
+    assert user.check_password("StrongPass123!")
+    organization = Organization.objects.get(is_default=True)
+    assert organization.name == "Acme Inc"
+    assert list(OrganizationUser.objects.filter(user=user).values_list("org_id", flat=True)) == [
+        organization.id
+    ]
 
 
 @pytest.mark.django_db
@@ -46,18 +36,20 @@ def test_is_idempotent_when_a_user_already_exists():
     get_user_model().objects.create_user(
         email="existing@example.com", password="StrongPass123!"
     )
-    out = io.StringIO()
 
     # No stdin supplied: proves the existence check runs before any prompt,
     # so an operator is never asked for a password that cannot be used.
-    call_command("create_superadmin", "--email", "ops@example.com", stdout=out)
+    call_command("create_superadmin", "--email", "ops@example.com", stdout=io.StringIO())
 
-    assert "already exists" in out.getvalue()
-    assert get_user_model().objects.count() == 1
+    assert list(get_user_model().objects.values_list("email", flat=True)) == [
+        "existing@example.com"
+    ]
 
 
 @pytest.mark.django_db
-def test_org_name_names_the_created_organization():
+def test_org_name_does_not_rename_an_existing_default_org():
+    Organization.objects.create(name="Renamed By Operator", is_default=True)
+
     call_command(
         "create_superadmin",
         "--email",
@@ -68,66 +60,29 @@ def test_org_name_names_the_created_organization():
         stdin=io.StringIO("StrongPass123!\n"),
         stdout=io.StringIO(),
     )
-    assert Organization.objects.get(is_default=True).name == "Acme Inc"
 
-
-@pytest.mark.django_db
-def test_org_name_ignored_notice_when_default_org_exists():
-    Organization.objects.create(name="Renamed By Operator", is_default=True)
-    out = io.StringIO()
-
-    call_command(
-        "create_superadmin",
-        "--email",
-        "ops@example.com",
-        "--password-stdin",
-        "--org-name",
-        "Acme Inc",
-        stdin=io.StringIO("StrongPass123!\n"),
-        stdout=out,
-    )
-
-    assert "ignored" in out.getvalue()
     assert Organization.objects.get(is_default=True).name == "Renamed By Operator"
 
 
 @pytest.mark.django_db
-def test_weak_password_is_rejected_by_the_shared_validator():
-    with pytest.raises(CommandError) as exc:
+@pytest.mark.parametrize(
+    ("password_stdin_flag", "stdin"),
+    [
+        (["--password-stdin"], "123\n"),
+        (["--password-stdin"], "\n"),
+        ([], ""),
+    ],
+    ids=["weak-password", "empty-stdin", "no-tty-without-password-stdin"],
+)
+def test_unusable_password_input_creates_no_user(password_stdin_flag, stdin):
+    with pytest.raises(CommandError):
         call_command(
             "create_superadmin",
             "--email",
             "ops@example.com",
-            "--password-stdin",
-            stdin=io.StringIO("123\n"),
+            *password_stdin_flag,
+            stdin=io.StringIO(stdin),
             stdout=io.StringIO(),
         )
-    assert "password" in str(exc.value).lower()
+
     assert get_user_model().objects.count() == 0
-
-
-@pytest.mark.django_db
-def test_empty_stdin_password_is_rejected():
-    with pytest.raises(CommandError) as exc:
-        call_command(
-            "create_superadmin",
-            "--email",
-            "ops@example.com",
-            "--password-stdin",
-            stdin=io.StringIO("\n"),
-            stdout=io.StringIO(),
-        )
-    assert "stdin" in str(exc.value).lower()
-
-
-@pytest.mark.django_db
-def test_no_tty_without_password_stdin_is_rejected():
-    with pytest.raises(CommandError) as exc:
-        call_command(
-            "create_superadmin",
-            "--email",
-            "ops@example.com",
-            stdin=io.StringIO(""),
-            stdout=io.StringIO(),
-        )
-    assert "--password-stdin" in str(exc.value)

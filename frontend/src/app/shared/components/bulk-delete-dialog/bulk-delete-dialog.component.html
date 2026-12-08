@@ -1,4 +1,7 @@
-<div class="dialog-container">
+<div
+    class="dialog-container"
+    data-test="bulk-delete-dialog"
+>
     <div class="dialog-header">
         <div class="dialog-title-row">
             <span class="dialog-icon">
@@ -118,12 +121,14 @@
             <button
                 type="button"
                 class="button cancel-button"
+                data-test="bulk-delete-dialog-cancel-button"
                 (click)="onCancel()"
             >
                 Cancel
             </button>
             <app-button
                 class="confirm-button"
+                data-test="bulk-delete-dialog-confirm-button"
                 type="danger"
                 (click)="onConfirm()"
             >

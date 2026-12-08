@@ -148,7 +148,7 @@ class TriggerNodeInspector:
     def has_any_attached_to_webhook_trigger(webhook_trigger: WebhookTrigger) -> bool:
         """Return whether a live trigger node receives deliveries through this trigger.
 
-        Changing such a trigger's auth, path or tunnel can bring those nodes live, so
+        Changing such a trigger's auth, path or switch can bring those nodes live, so
         it is a trigger-node write. Soft-deleted nodes don't count. One EXISTS query
         per trigger node type that can point at a webhook trigger.
         """

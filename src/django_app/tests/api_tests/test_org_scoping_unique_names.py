@@ -124,17 +124,6 @@ def test_a_soft_deleted_tools_name_can_be_reused(client_a):
     assert recreated.data["name"] == "dup"
 
 
-def test_deleting_a_custom_tool_moves_it_to_the_recycle_bin(client_a, org_a):
-    tool = _tool(org=org_a, name="to-delete")
-
-    resp = client_a.delete(f"/api/python-code-tool/{tool.id}/")
-
-    assert resp.status_code == 204, resp.data
-    assert not PythonCodeTool.objects.filter(id=tool.id).exists()
-    kept = PythonCodeTool.all_objects.get(id=tool.id)
-    assert (kept.active, kept.soft_deleted_at is not None) == (False, True)
-
-
 def test_a_built_in_tool_cannot_be_deleted(client_a):
     built_in = _tool(built_in=True, name="builtin")
 

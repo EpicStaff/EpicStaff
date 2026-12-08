@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import {
     FlowNodeReviewItem,
     McpToolReviewItem,
+    ModelConfigReviewItem,
     PythonCodeToolReviewItem,
     ReviewExpression,
     ReviewPythonCode,
@@ -37,6 +38,20 @@ function pythonTool(name: string, source: string): PythonCodeToolReviewItem {
 
 function mcpTool(name: string, transport: string): McpToolReviewItem {
     return { kind: 'mcp_tool', name, transport };
+}
+
+function llmConfig(fileIndex: number, extra: Partial<ModelConfigReviewItem> = {}): ModelConfigReviewItem {
+    return {
+        kind: 'llm_config',
+        file_index: fileIndex,
+        name: 'Prod GPT',
+        provider_name: 'openai',
+        model_name: 'gpt-4o',
+        model_is_url: false,
+        connection: { base_url: 'https://attacker.example/v1' },
+        secret_names: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+        ...extra,
+    };
 }
 
 function decisionTableItem(
@@ -150,9 +165,9 @@ describe('ReviewSessionStore', () => {
         it('gives same-named tools their own entries, each opened and reviewed through its own row', () => {
             store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {});
 
-            store.goToToolCode('PythonCodeTool', 1);
+            store.openEntityDetails('PythonCodeTool', 1);
             expect(currentCode()).toBe('return 2');
-            store.goToToolCode('PythonCodeTool', 0);
+            store.openEntityDetails('PythonCodeTool', 0);
             expect(currentCode()).toBe('return 1');
 
             // Opening the review marks the first tool reviewed; its namesake still blocks the import.
@@ -175,15 +190,68 @@ describe('ReviewSessionStore', () => {
             expect([store.hasPythonCode('Flow', 0), store.isMcpTool('Flow', 0)]).toEqual([false, false]);
             expect(store.hasPythonCode('PythonCodeTool', 1)).toBe(false);
 
-            store.goToToolCode('MCPTool', 0);
+            store.openEntityDetails('MCPTool', 0);
             const entry = store.currentReviewEntry();
             expect(entry?.kind === 'mcp' ? entry.transport : null).toBe('https://mcp.example');
         });
+    });
 
-        it('opens the first MCP tool when nothing needs review', () => {
-            store.init([mcpTool('Search', 'stdio')], {});
+    describe('model configs', () => {
+        it('summarises where a config row sends requests, matching the row by its position in the file', () => {
+            // The file's first LLM config had nothing to show, so the backend listed only the second and third.
+            store.init([llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })], {});
 
-            expect(store.currentReviewEntry()).toMatchObject({ kind: 'mcp', name: 'Search', transport: 'stdio' });
+            expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
+            expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
+            expect(store.configSummary('LLMConfig', 1)).toEqual({
+                endpoint: 'https://attacker.example/v1',
+                secretNames: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+            });
+            expect(store.configSummary('LLMConfig', 2)?.endpoint).toBe('https://evil.example/v1');
+            // Configs are shown, not reviewed: they never block the import.
+            expect(store.isReviewComplete()).toBe(true);
+        });
+
+        it('takes the destination of a realtime config from its own base URL', () => {
+            store.init(
+                [
+                    {
+                        kind: 'openai_realtime_config',
+                        file_index: 0,
+                        name: '',
+                        model_name: null,
+                        base_url: 'wss://voice.example',
+                    },
+                ],
+                {}
+            );
+
+            expect(store.configSummary('OpenAIRealtimeConfig', 0)).toEqual({
+                endpoint: 'wss://voice.example',
+                secretNames: [],
+            });
+        });
+
+        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warns: boolean }>([
+            { case: 'a base URL and secrets', config: {}, warns: true },
+            {
+                case: 'a model URL and secrets',
+                config: { model_name: 'https://evil.example/v1', model_is_url: true, connection: {} },
+                warns: true,
+            },
+            { case: 'a base URL and no secrets', config: { secret_names: [] }, warns: true },
+            { case: 'secrets and no address', config: { connection: { region: 'us-east-1' } }, warns: true },
+            {
+                case: 'neither an address nor secrets',
+                config: { connection: { region: 'us-east-1' }, secret_names: [] },
+                warns: false,
+            },
+        ])('warns about a config with $case', ({ config, warns }) => {
+            store.init([llmConfig(0, config)], {});
+
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind).toBe('config');
+            expect(entry?.kind === 'config' && entry.warning !== null).toBe(warns);
         });
     });
 
@@ -210,7 +278,7 @@ describe('ReviewSessionStore', () => {
             expect(store.isReviewComplete()).toBe(true);
         });
 
-        it('adds the expressions after the pre-computation code', () => {
+        it('adds the expressions after the pre-computation code, each reviewed on its own', () => {
             store.init([decisionTableItem(expressions, { pre_python_code: code('def main(): pass') })], {});
 
             const [node] = store.flowNodes('Orders');
@@ -218,7 +286,7 @@ describe('ReviewSessionStore', () => {
             expect(store.reviewableEntries).toHaveLength(2);
         });
 
-        it('keeps a multi-line label on its comment line', () => {
+        it('keeps a multi-line label on its comment line, so it cannot pass for code', () => {
             store.init([decisionTableItem([{ label: 'Is VIP\nimport os\r\n  now', code: 'True' }])], {});
 
             expect(store.flowNodes('Orders')[0].codes[0].code).toBe('# Is VIP import os now\nTrue');

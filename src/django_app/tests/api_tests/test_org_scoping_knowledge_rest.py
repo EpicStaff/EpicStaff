@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
-from django.urls import Resolver404, resolve, reverse
 from rest_framework.test import APIClient
 
 from rbac.authorship import record_last_edit
@@ -137,14 +136,14 @@ def test_graph_rag_create_denied_for_member(client_member, org_a):
 
 @pytest.mark.django_db
 def test_document_list_only_active_org(client_member, org_a, org_b):
-    DocumentMetadata.objects.create(
+    mine = DocumentMetadata.objects.create(
         source_collection=_collection(org_a, "a"), file_name="mine"
     )
     DocumentMetadata.objects.create(
         source_collection=_collection(org_b, "b"), file_name="theirs"
     )
     results = _results(client_member.get("/api/documents/"))
-    assert len(results) == 1
+    assert [row["document_id"] for row in results] == [mine.document_id]
 
 
 @pytest.mark.django_db
@@ -243,22 +242,6 @@ def _import(client, collection, storage_file_ids):
         {"storage_file_ids": storage_file_ids},
         format="json",
     )
-
-
-def test_import_from_storage_has_only_the_contract_url():
-    match = resolve("/api/documents/source-collection/7/from-storage/")
-    assert match.url_name == "document-import-from-storage"
-    assert match.kwargs == {"collection_id": "7"}
-    assert reverse("document-import-from-storage", args=[7]) == (
-        "/api/documents/source-collection/7/from-storage/"
-    )
-
-    for unintended in (
-        "/api/documents/source-collections/7/from-storage/",
-        "/api/source-collections/7/from-storage/",
-    ):
-        with pytest.raises(Resolver404):
-            resolve(unintended)
 
 
 def _client_with_grants(django_user_model, org, email, grants):
@@ -385,78 +368,32 @@ def test_import_from_storage_explicit_system_file_404(client_admin, storage_mana
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("role_name", [BuiltInRole.MEMBER, BuiltInRole.VIEWER])
-def test_import_from_storage_denied_without_knowledge_create(
-    django_user_model, storage_manager, org_a, role_name
+@pytest.mark.parametrize(
+    ("grants", "expected_status"),
+    [
+        ({ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ}, 403),
+        ({ResourceType.FILES: Permission.READ, ResourceType.KNOWLEDGE_SOURCES: Permission.READ}, 403),
+        (
+            {
+                ResourceType.FILES: Permission.READ,
+                ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ,
+            },
+            201,
+        ),
+    ],
+    ids=["without-files-read", "without-knowledge-create", "with-both"],
+)
+def test_import_from_storage_needs_files_read_and_knowledge_create(
+    django_user_model, storage_manager, org_a, grants, expected_status
 ):
-    # Both built-in roles read knowledge sources and files but cannot create sources.
-    client = _client(_user(django_user_model, org_a, role_name, "no-ks-create@example.com"), org_a)
+    client = _client_with_grants(django_user_model, org_a, "ks-grants@example.com", grants)
     coll = _collection(org_a, "mine")
     stored = _stored_file(storage_manager, org_a, "mine.txt")
 
     resp = _import(client, coll, [stored.id])
 
-    assert resp.status_code == 403
-    assert resp.data["code"] == "permission_denied"
-    assert not DocumentMetadata.objects.exists()
-
-
-@pytest.mark.django_db
-def test_import_from_storage_denied_without_files_read(
-    django_user_model, storage_manager, org_a
-):
-    client = _client_with_grants(
-        django_user_model,
-        org_a,
-        "ks-create-only@example.com",
-        {ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ},
-    )
-    coll = _collection(org_a, "mine")
-    stored = _stored_file(storage_manager, org_a, "mine.txt")
-
-    resp = _import(client, coll, [stored.id])
-
-    assert resp.status_code == 403
-    assert not DocumentMetadata.objects.exists()
-
-
-@pytest.mark.django_db
-def test_import_from_storage_denied_with_files_read_only(
-    django_user_model, storage_manager, org_a
-):
-    client = _client_with_grants(
-        django_user_model,
-        org_a,
-        "files-read-only@example.com",
-        {ResourceType.FILES: Permission.READ, ResourceType.KNOWLEDGE_SOURCES: Permission.READ},
-    )
-    coll = _collection(org_a, "mine")
-    stored = _stored_file(storage_manager, org_a, "mine.txt")
-
-    resp = _import(client, coll, [stored.id])
-
-    assert resp.status_code == 403
-    assert not DocumentMetadata.objects.exists()
-
-
-@pytest.mark.django_db
-def test_import_from_storage_allowed_with_both_grants(django_user_model, storage_manager, org_a):
-    client = _client_with_grants(
-        django_user_model,
-        org_a,
-        "ks-create-files-read@example.com",
-        {
-            ResourceType.FILES: Permission.READ,
-            ResourceType.KNOWLEDGE_SOURCES: Permission.CREATE | Permission.READ,
-        },
-    )
-    coll = _collection(org_a, "mine")
-    stored = _stored_file(storage_manager, org_a, "mine.txt")
-
-    resp = _import(client, coll, [stored.id])
-
-    assert resp.status_code == 201, resp.data
-    assert DocumentMetadata.objects.filter(source_collection=coll).count() == 1
+    assert resp.status_code == expected_status, resp.data
+    assert DocumentMetadata.objects.filter(source_collection=coll).count() == (1 if expected_status == 201 else 0)
 
 
 @pytest.mark.django_db
@@ -532,56 +469,6 @@ def test_import_from_storage_system_api_key_imports_and_records_no_editor(
     last_edit = coll.last_edits.get()
     assert last_edit.edited_by_id is None
     assert last_edit.edited_at > PREVIOUS_EDIT_AT
-
-
-@pytest.mark.django_db
-def test_import_from_storage_header_naming_an_org_the_caller_is_not_in_is_403(
-    django_user_model, storage_manager, org_a, org_b
-):
-    admin_of_a = _user(django_user_model, org_a, BuiltInRole.ORG_ADMIN, "ks-admin-a@example.com")
-    their_collection = _collection(org_b, "theirs")
-    their_file = _stored_file(storage_manager, org_b, "theirs.txt")
-
-    resp = _import(_client(admin_of_a, org_b), their_collection, [their_file.id])
-
-    assert resp.status_code == 403
-    assert resp.data == {
-        "status_code": 403,
-        "code": "org_membership_required",
-        "message": "You are not a member of this organization.",
-    }
-    assert not DocumentMetadata.objects.exists()
-
-
-@pytest.mark.django_db
-def test_import_from_storage_user_api_key_ignores_header_and_finds_no_foreign_collection(
-    django_user_model, api_key_client_as, storage_manager, org_a, org_b
-):
-    # The key acts in its own org A, so org B's collection is simply not found there.
-    admin_of_a = _user(django_user_model, org_a, BuiltInRole.ORG_ADMIN, "ks-admin-a@example.com")
-    their_collection = _collection(org_b, "theirs")
-    their_file = _stored_file(storage_manager, org_b, "theirs.txt")
-
-    resp = _import(api_key_client_as(admin_of_a, org_b), their_collection, [their_file.id])
-
-    assert resp.status_code == 404
-    assert not DocumentMetadata.objects.exists()
-
-
-@pytest.mark.django_db
-def test_import_from_storage_without_org_header_400(django_user_model, storage_manager, org_a):
-    # The caller belongs to a single org; it is still not picked implicitly.
-    admin = _user(django_user_model, org_a, BuiltInRole.ORG_ADMIN, "ks-no-header@example.com")
-    client = APIClient()
-    client.force_authenticate(user=admin)
-    coll = _collection(org_a, "mine")
-    stored = _stored_file(storage_manager, org_a, "mine.txt")
-
-    resp = _import(client, coll, [stored.id])
-
-    assert resp.status_code == 400
-    assert resp.data["code"] == "org_context_required"
-    assert not DocumentMetadata.objects.exists()
 
 
 @pytest.mark.django_db

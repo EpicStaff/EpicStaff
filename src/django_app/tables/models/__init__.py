@@ -138,11 +138,7 @@ from .tool_filter_preset_models import ToolFilterPreset
 from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
 from .webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
-    TunnelConfig,
     TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -185,7 +181,6 @@ __all__ = [
     "DefaultBaseModel",
     "DefaultCrewConfig",
     "DefaultRealtimeAgentConfig",
-    "DirectWebhookConfig",
     "DocumentContent",
     "DocumentMetadata",
     "Edge",
@@ -219,10 +214,8 @@ __all__ = [
     "MessageType",
     "MetadataMixin",
     "NextVal",
-    "NgrokWebhookConfig",
     "OpenAIRealtimeConfig",
     "Process",
-    "ProviderType",
     "PythonCode",
     "PythonCodeResult",
     "PythonCodeTool",
@@ -268,7 +261,6 @@ __all__ = [
     "TimestampMixin",
     "ToolFilterPreset",
     "TransferJob",
-    "TunnelConfig",
     "TwilioChannel",
     "User",
     "UserSessionMessage",

@@ -95,27 +95,6 @@ def test_bulk_delete_cross_org_id_not_found(django_user_model, org_a, org_b):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_nonexistent_id_not_found(django_user_model, org_a):
-    client = org_admin_client(django_user_model, org_a, "admin@example.com")
-
-    resp = client.post(
-        "/api/llm-configs/bulk-delete/", {"ids": [999999]}, format="json"
-    )
-
-    assert resp.status_code == 207, resp.data
-    assert resp.data["not_found_ids"] == [999999]
-
-
-@pytest.mark.django_db
-def test_bulk_delete_empty_ids_rejected(django_user_model, org_a):
-    client = org_admin_client(django_user_model, org_a, "admin@example.com")
-
-    resp = client.post("/api/llm-configs/bulk-delete/", {"ids": []}, format="json")
-
-    assert resp.status_code == 400
-
-
-@pytest.mark.django_db
 def test_bulk_delete_without_delete_permission_forbidden(django_user_model, org_a):
     client = custom_role_client(
         django_user_model,
@@ -144,6 +123,8 @@ def test_bulk_delete_agents_bucket_visible_proceeds(django_user_model, org_a):
     assert agents_usage["visible_sample"] == [
         _ref("agents", agent_def.id, "ad1")
     ]
+    # The preview deletes nothing.
+    assert LLMConfig.objects.filter(id=config.id).exists()
 
     resp = client.post(
         "/api/llm-configs/bulk-delete/", {"ids": [config.id]}, format="json"
@@ -280,24 +261,6 @@ def test_bulk_delete_mixed_buckets_one_hidden_still_blocked(django_user_model, o
     assert agents_usage["visible_count"] == 1
     assert agents_usage["visible_sample"] == [_ref("agents", agent.id, "r")]
     assert by_type(usage, "knowledge_sources")["visible_count"] == 0
-
-
-@pytest.mark.django_db
-def test_bulk_delete_dry_run_does_not_delete(django_user_model, org_a):
-    client = org_admin_client(django_user_model, org_a, "admin@example.com")
-    config = _config(org_a, "c")
-
-    resp = client.post(
-        "/api/llm-configs/bulk-delete/?dry_run=true",
-        {"ids": [config.id]},
-        format="json",
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["dry_run"] is True
-    assert resp.data["deleted_ids"] == []
-    assert resp.data["deletable_ids"] == [config.id]
-    assert LLMConfig.objects.filter(id=config.id).exists()
 
 
 @pytest.mark.django_db

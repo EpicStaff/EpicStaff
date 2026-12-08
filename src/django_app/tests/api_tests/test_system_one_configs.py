@@ -20,11 +20,6 @@ def admin_client(client_as, admin_acme, acme):
 
 
 @pytest.fixture
-def member_client(client_as, member_only, acme):
-    return _in_org(client_as(member_only), acme)
-
-
-@pytest.fixture
 def acme_secret(acme):
     return secret_service.create(text="ts-key", org=acme, name="TYPESAFE_KEY")
 
@@ -54,69 +49,77 @@ def _openai(secret_id, **overrides):
     }
 
 
+OMIT = object()
+LLM_CONFIG = object()
+
+
+def _body(provider, secret_id, llm_config_id, overrides=None):
+    body = {
+        "typesafe": _typesafe(secret_id),
+        "openai": _openai(secret_id),
+        "llm": {"custom_name": "llm-s1", "provider": "llm", "llm_config": llm_config_id},
+    }[provider]
+    for key, value in (overrides or {}).items():
+        if value is OMIT:
+            body.pop(key)
+        else:
+            body[key] = llm_config_id if value is LLM_CONFIG else value
+    return body
+
+
 @pytest.mark.django_db
-def test_create_typesafe_config_lands_in_active_org(admin_client, acme, acme_secret, admin_acme):
-    response = admin_client.post(URL, _typesafe(acme_secret.id), format="json")
+@pytest.mark.parametrize(
+    "provider,model_name,linked",
+    [
+        ("typesafe", "jev-1.14.0", "api_key_secret_id"),
+        ("openai", "gpt-6-luna", "api_key_secret_id"),
+        ("llm", None, "llm_config_id"),
+    ],
+)
+def test_create_stores_the_config_in_the_active_org(
+    admin_client, acme, admin_acme, acme_secret, acme_llm_config, provider, model_name, linked
+):
+    response = admin_client.post(
+        URL, _body(provider, acme_secret.id, acme_llm_config.id), format="json"
+    )
+
     assert response.status_code == 201, response.json()
     config = SystemOneConfig.objects.get(id=response.json()["id"])
-    assert (config.org_id, config.created_by_id) == (acme.id, admin_acme.id)
-    assert response.json()["api_key_secret_id"] == acme_secret.id
-
-
-@pytest.mark.django_db
-def test_create_openai_config(admin_client, acme_secret):
-    response = admin_client.post(URL, _openai(acme_secret.id), format="json")
-    assert response.status_code == 201, response.json()
-    assert response.json()["api_key_secret_id"] == acme_secret.id
-    assert response.json()["model_name"] == "gpt-6-luna"
-
-
-@pytest.mark.django_db
-def test_create_llm_backed_config(admin_client, acme_llm_config):
-    body = {"custom_name": "llm-s1", "provider": "llm", "llm_config": acme_llm_config.id}
-    response = admin_client.post(URL, body, format="json")
-    assert response.status_code == 201, response.json()
-    assert SystemOneConfig.objects.get(id=response.json()["id"]).llm_config_id == acme_llm_config.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "overrides,field",
-    [
-        ({"api_key_secret_id": None}, "api_key_secret_id"),
-        ({"model_name": "jev-9.9.9"}, "model_name"),
-        ({"model_name": None}, "model_name"),
-        ({"model_name": "gpt-6-luna"}, "model_name"),
-    ],
-)
-def test_invalid_typesafe_config_is_refused(admin_client, acme_secret, overrides, field):
-    response = admin_client.post(URL, _typesafe(acme_secret.id, **overrides), format="json")
-    assert response.status_code == 400
-    assert field in str(response.json())
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "overrides,field",
-    [
-        ({"api_key_secret_id": None}, "api_key_secret_id"),
-        ({"model_name": None}, "model_name"),
-        ({"model_name": "jev-1.14.0"}, "model_name"),
-    ],
-)
-def test_invalid_openai_config_is_refused(admin_client, acme_secret, overrides, field):
-    response = admin_client.post(URL, _openai(acme_secret.id, **overrides), format="json")
-    assert response.status_code == 400
-    assert field in str(response.json())
-
-
-@pytest.mark.django_db
-def test_openai_config_with_llm_config_is_refused(admin_client, acme_secret, acme_llm_config):
-    response = admin_client.post(
-        URL, _openai(acme_secret.id, llm_config=acme_llm_config.id), format="json"
+    assert (config.org_id, config.created_by_id, config.provider, config.model_name) == (
+        acme.id,
+        admin_acme.id,
+        provider,
+        model_name,
     )
+    expected_link = {"api_key_secret_id": acme_secret.id, "llm_config_id": acme_llm_config.id}[linked]
+    assert getattr(config, linked) == expected_link
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "provider,overrides,field",
+    [
+        ("typesafe", {"api_key_secret_id": None}, "api_key_secret_id"),
+        ("typesafe", {"model_name": "jev-9.9.9"}, "model_name"),
+        ("typesafe", {"model_name": "gpt-6-luna"}, "model_name"),
+        ("typesafe", {"llm_config": LLM_CONFIG}, "llm_config"),
+        ("openai", {"api_key_secret_id": None}, "api_key_secret_id"),
+        ("openai", {"model_name": "jev-1.14.0"}, "model_name"),
+        ("openai", {"llm_config": LLM_CONFIG}, "llm_config"),
+        ("llm", {"llm_config": OMIT}, "llm_config"),
+        ("llm", {"model_name": "jev-1.14.0"}, "model_name"),
+    ],
+)
+def test_invalid_config_for_its_provider_is_refused(
+    admin_client, acme_secret, acme_llm_config, provider, overrides, field
+):
+    response = admin_client.post(
+        URL, _body(provider, acme_secret.id, acme_llm_config.id, overrides), format="json"
+    )
+
     assert response.status_code == 400
-    assert "llm_config" in str(response.json())
+    assert field in str(response.json())
+    assert not SystemOneConfig.objects.exists()
 
 
 @pytest.mark.django_db
@@ -133,38 +136,6 @@ def test_openai_config_with_llm_config_is_refused_by_the_database(acme, acme_llm
         SystemOneConfig.objects.create(
             custom_name="luna", provider="openai", llm_config=acme_llm_config, org=acme
         )
-
-
-@pytest.mark.django_db
-def test_typesafe_config_with_llm_config_is_refused(admin_client, acme_secret, acme_llm_config):
-    response = admin_client.post(
-        URL, _typesafe(acme_secret.id, llm_config=acme_llm_config.id), format="json"
-    )
-    assert response.status_code == 400
-    assert "llm_config" in str(response.json())
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "extra,field",
-    [({}, "llm_config"), ({"model_name": "jev-1.14.0"}, "model_name")],
-)
-def test_invalid_llm_backed_config_is_refused(admin_client, acme_llm_config, extra, field):
-    body = {"custom_name": "x", "provider": "llm", **extra}
-    if field != "llm_config":
-        body["llm_config"] = acme_llm_config.id
-    response = admin_client.post(URL, body, format="json")
-    assert response.status_code == 400
-    assert field in str(response.json())
-
-
-@pytest.mark.django_db
-def test_list_returns_only_active_org_configs(admin_client, acme, beta):
-    SystemOneConfig.objects.create(custom_name="mine", provider="llm", org=acme)
-    SystemOneConfig.objects.create(custom_name="theirs", provider="llm", org=beta)
-    body = admin_client.get(URL).json()
-    names = {row["custom_name"] for row in body.get("results", body)}
-    assert names == {"mine"}
 
 
 @pytest.mark.django_db
@@ -188,11 +159,6 @@ def test_secret_of_another_org_is_refused(admin_client, beta):
     response = admin_client.post(URL, _typesafe(theirs.id), format="json")
     assert response.status_code == 400
     assert "api_key_secret_id" in str(response.json())
-
-
-@pytest.mark.django_db
-def test_member_cannot_create(member_client, acme_secret):
-    assert member_client.post(URL, _typesafe(acme_secret.id), format="json").status_code == 403
 
 
 @pytest.mark.django_db

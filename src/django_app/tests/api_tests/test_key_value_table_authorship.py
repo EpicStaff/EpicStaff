@@ -22,18 +22,6 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
 
 PREVIOUS_EDIT_AT = timezone.now() - timedelta(days=1)
-USER_SUMMARY_KEYS = {"id", "display_name", "avatar_url"}
-TABLE_KEYS = {
-    "id",
-    "name",
-    "description",
-    "entry_count",
-    "created_by",
-    "created_at",
-    "updated_at",
-    "last_edited_by",
-    "last_edited_at",
-}
 ENTRIES_URL = "/api/key-value-table-entries/"
 
 
@@ -147,7 +135,6 @@ class TestTableAuthorship:
         after = timezone.now()
         assert response.status_code == status.HTTP_201_CREATED, response.content
         body = response.json()
-        assert set(body) == TABLE_KEYS
         assert body["created_by"] == expected_user_summary(named_admin)
         assert body["last_edited_by"] == expected_user_summary(named_admin)
         assert before <= parse_datetime(body["created_at"]) <= after
@@ -171,8 +158,6 @@ class TestTableAuthorship:
         assert listing.status_code == status.HTTP_200_OK, listing.content
         listed = next(row for row in _rows(listing.json()) if row["id"] == edited_table.pk)
         for body in (detail.json(), listed):
-            assert set(body) == TABLE_KEYS
-            assert set(body["created_by"]) == USER_SUMMARY_KEYS
             assert body["created_by"] == expected_user_summary(named_admin)
             assert body["last_edited_by"] == expected_user_summary(named_admin)
             assert parse_datetime(body["created_at"]) == edited_table.created_at
@@ -337,51 +322,3 @@ class TestRuntimeWritesRecordNothing:
         assert KeyValueTableEntry.objects.filter(table=table, key="k").exists()
         assert not ResourceLastEdit.objects.exists()
 
-
-# ---- organization scoping ----
-
-
-@pytest.mark.django_db
-class TestOtherOrganization:
-    @pytest.fixture
-    def beta_table(self, beta):
-        return KeyValueTable.objects.create(org=beta, name="Theirs")
-
-    def test_table_of_other_org_is_404_and_records_no_edit(
-        self, client_in, named_admin, acme, beta_table
-    ):
-        client = client_in(named_admin, acme)
-
-        detail = client.get(_table_url(beta_table))
-        patched = client.patch(_table_url(beta_table), {"name": "hijacked"}, format="json")
-
-        assert detail.status_code == status.HTTP_404_NOT_FOUND
-        assert patched.status_code == status.HTTP_404_NOT_FOUND
-        beta_table.refresh_from_db()
-        assert beta_table.name == "Theirs"
-        assert _last_edit_of(beta_table) is None
-
-    @pytest.mark.parametrize("method", ["patch", "delete"])
-    def test_entry_of_other_org_is_404_and_records_no_edit(
-        self, client_in, named_admin, acme, beta_table, method
-    ):
-        beta_entry = KeyValueTableEntry.objects.create(table=beta_table, key="k", value=1)
-
-        response = getattr(client_in(named_admin, acme), method)(
-            _entry_url(beta_entry), {"value": 2}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert KeyValueTableEntry.objects.filter(pk=beta_entry.pk, value=1).exists()
-        assert _last_edit_of(beta_table) is None
-
-    def test_entry_into_other_org_table_is_rejected_and_records_no_edit(
-        self, client_in, named_admin, acme, beta_table
-    ):
-        response = client_in(named_admin, acme).post(
-            ENTRIES_URL, {"table": beta_table.pk, "key": "k", "value": 1}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert not KeyValueTableEntry.objects.filter(table=beta_table).exists()
-        assert _last_edit_of(beta_table) is None

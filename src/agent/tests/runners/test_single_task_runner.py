@@ -154,7 +154,13 @@ class FakeResolver:
     """Returns a ResolvedAgent with a real AgentContext and empty ToolRegistry."""
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         context = AgentContext(
             agent=agent,
@@ -174,7 +180,13 @@ class FakeResolverWithTools:
     """Returns a ResolvedAgent with one registered tool so has_tools=True."""
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         context = AgentContext(
             agent=agent,
@@ -207,7 +219,13 @@ class RaisingResolver:
         self._error_type = error_type
 
     async def resolve(
-        self, agent: AgentSpec, request: AgentRequest, knowledge_sink=None, *, is_cancelled
+        self,
+        agent: AgentSpec,
+        request: AgentRequest,
+        knowledge_sink=None,
+        *,
+        is_cancelled,
+        register_secret,
     ) -> ResolvedAgent:
         raise self._error_type(self._message)
 
@@ -558,8 +576,13 @@ Y_SCHEMA = {"type": "object", "properties": {"y": {"type": "integer"}}, "require
     [
         (Y_SCHEMA, '{"y": 42}', {"y": 42}),
         ({"type": "array", "items": {"type": "string"}}, '["a", "b"]', ["a", "b"]),
+        (
+            {"type": "object", "properties": {"meta": {"type": "object"}}, "required": ["meta"]},
+            '{"meta": "{\\"a\\": 1}"}',
+            {"meta": {"a": 1}},
+        ),
     ],
-    ids=["object", "non-object-schema"],
+    ids=["object", "non-object-schema", "json-encoded-nested-object"],
 )
 async def test_final_text_already_matching_the_schema_skips_enforcement(schema, final_text, expected):
     emitter = FakeEmitter()

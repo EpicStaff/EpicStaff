@@ -36,62 +36,38 @@ const conversation = (overrides: Partial<ChatConversation>): ChatConversation =>
 });
 
 describe('sectionOfConversation', () => {
-    it.each([
-        {
-            case: 'handed off and waiting, before any message',
-            overrides: { mode: 'awaiting_human' as const, handoff_at: HANDOFF_AT, visitor_waiting_since: HANDOFF_AT },
-            section: 'waiting',
-        },
-        {
-            case: 'taken over, with the visitor writing again',
-            overrides: {
-                mode: 'human' as const,
-                handoff_at: HANDOFF_AT,
-                visitor_waiting_since: MESSAGE_AT,
-                assigned_operator_id: 7,
-                last_message_at: MESSAGE_AT,
-            },
-            section: 'waiting',
-        },
-        {
-            // Whoever holds it: Mine's filter is not the section's.
-            case: 'taken over by another operator and answered',
-            overrides: {
-                mode: 'human' as const,
-                handoff_at: HANDOFF_AT,
-                assigned_operator_id: 7,
-                last_message_at: MESSAGE_AT,
-            },
-            section: 'in_progress',
-        },
-        { case: 'with the bot', overrides: { last_message_at: MESSAGE_AT }, section: 'bot' },
-        {
-            case: 'closed',
-            overrides: { status: 'closed' as const, closed_at: MESSAGE_AT, last_message_at: MESSAGE_AT },
-            section: 'closed',
-        },
-        { case: 'an open test', overrides: { is_test: true, last_message_at: MESSAGE_AT }, section: 'test_open' },
-        {
-            case: 'a closed test',
-            overrides: { is_test: true, status: 'closed' as const, last_message_at: MESSAGE_AT },
-            section: 'test_closed',
-        },
-        {
-            case: 'a waiting test, which Bot Testing keeps',
-            overrides: { is_test: true, visitor_waiting_since: MESSAGE_AT, last_message_at: MESSAGE_AT },
-            section: 'test_open',
-        },
-    ])('is $section for a conversation $case', ({ overrides, section }) => {
-        expect(sectionOfConversation(conversation(overrides))).toBe(section);
+    it('files a conversation by who must answer, keeping tests apart', () => {
+        const waiting = { mode: 'awaiting_human' as const, handoff_at: HANDOFF_AT, visitor_waiting_since: HANDOFF_AT };
+        const takenOver = {
+            mode: 'human' as const,
+            handoff_at: HANDOFF_AT,
+            assigned_operator_id: 7,
+            last_message_at: MESSAGE_AT,
+        };
+        expect(sectionOfConversation(conversation(waiting))).toBe('waiting');
+        expect(sectionOfConversation(conversation({ ...takenOver, visitor_waiting_since: MESSAGE_AT }))).toBe(
+            'waiting'
+        );
+        expect(sectionOfConversation(conversation(takenOver))).toBe('in_progress');
+        expect(sectionOfConversation(conversation({ last_message_at: MESSAGE_AT }))).toBe('bot');
+        expect(sectionOfConversation(conversation({ status: 'closed', last_message_at: MESSAGE_AT }))).toBe('closed');
+        expect(
+            sectionOfConversation(
+                conversation({ is_test: true, visitor_waiting_since: MESSAGE_AT, last_message_at: MESSAGE_AT })
+            )
+        ).toBe('test_open');
+        expect(
+            sectionOfConversation(conversation({ is_test: true, status: 'closed', last_message_at: MESSAGE_AT }))
+        ).toBe('test_closed');
     });
 
     // The server lists a conversation nowhere until its first message, outside Waiting: so does the column.
-    it.each([
-        { case: 'with the bot', overrides: {} },
-        { case: 'taken over', overrides: { mode: 'human' as const, handoff_at: HANDOFF_AT, assigned_operator_id: 7 } },
-        { case: 'closed', overrides: { status: 'closed' as const } },
-        { case: 'a test', overrides: { is_test: true } },
-    ])('is none for a conversation $case without a message yet', ({ overrides }) => {
-        expect(sectionOfConversation(conversation(overrides))).toBeNull();
+    it('files nothing outside Waiting before the first message', () => {
+        expect(sectionOfConversation(conversation({}))).toBeNull();
+        expect(sectionOfConversation(conversation({ status: 'closed' }))).toBeNull();
+        expect(
+            sectionOfConversation(conversation({ mode: 'human', handoff_at: HANDOFF_AT, assigned_operator_id: 7 }))
+        ).toBeNull();
+        expect(sectionOfConversation(conversation({ is_test: true }))).toBeNull();
     });
 });

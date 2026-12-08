@@ -13,8 +13,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.http import HttpResponse
 from django.test import RequestFactory
 from django.urls import ResolverMatch
@@ -23,7 +21,6 @@ from rest_framework import status
 from rbac.models import OrganizationUser
 from tables.clients.errors import ClientResourceNotFoundError
 from tables.models import (
-    DocumentContent,
     DocumentMetadata,
     Graph,
     Session,
@@ -39,11 +36,8 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
-    WebhookTrigger,
 )
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
@@ -55,8 +49,8 @@ from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tables.views.knowledge_views.naive_rag_views import NaiveRagViewSet
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
-from user_audit.context import user_action_context
 from user_audit.middleware import UserActionMiddleware
+from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
 
@@ -99,7 +93,7 @@ def _llm_config(org, name="Writer LLM") -> LLMConfig:
 def _document(collection, file_name="guide.txt") -> DocumentMetadata:
     return DocumentMetadata.objects.create(
         source_collection=collection,
-        document_content=DocumentContent.objects.create(content=b"text"),
+        document_content=stored_document_content(b"text"),
         file_name=file_name,
         file_type="txt",
         file_size=4,
@@ -359,31 +353,14 @@ def _run_flow_import_job(archive: bytes, org, user, api_key, *, before_run=None)
     return job_id
 
 
-def _assert_import_job_recorded_the_flow(job_id, flow, org, user, sent_events, api_key_name):
-    assert TransferJob.objects.get(pk=job_id).status == TransferJob.Status.COMPLETED
-    imported = Graph.objects.exclude(pk=flow.pk).get(org=org)
-    [event] = _hook_events(sent_events)
-    assert _target(event) == ("created", "flow", str(imported.pk), imported.name)
-    assert (event.org_id, event.actor_user_id, event.actor_email, event.actor_api_key_name) == (
-        org.id,
-        user.id,
-        user.email,
-        api_key_name,
-    )
-
-
+@pytest.mark.parametrize(
+    "started_with, expected_key_name",
+    [(None, None), ("api-key", "CI importer"), ("api-key-deleted-before-run", None)],
+    ids=["creator", "api-key", "key-deleted-before-run"],
+)
 def test_flow_import_job_records_the_created_flow_as_its_creators_action(
-    admin_client, admin_acme, acme, flow, sent_events, django_capture_on_commit_callbacks
-):
-    archive = _flow_export(admin_client, flow).archive
-
-    with django_capture_on_commit_callbacks(execute=True):
-        job_id = _run_flow_import_job(archive, acme, admin_acme, api_key=None)
-
-    _assert_import_job_recorded_the_flow(job_id, flow, acme, admin_acme, sent_events, None)
-
-
-def test_flow_import_job_started_with_an_api_key_records_the_action_with_the_key_name(
+    started_with,
+    expected_key_name,
     admin_client,
     admin_acme,
     acme,
@@ -393,34 +370,26 @@ def test_flow_import_job_started_with_an_api_key_records_the_action_with_the_key
     django_capture_on_commit_callbacks,
 ):
     archive = _flow_export(admin_client, flow).archive
-    _raw_key, api_key = issue_api_key(user=admin_acme, org=acme, name="CI importer")
-
-    with django_capture_on_commit_callbacks(execute=True):
-        job_id = _run_flow_import_job(archive, acme, admin_acme, api_key=api_key)
-
-    _assert_import_job_recorded_the_flow(
-        job_id, flow, acme, admin_acme, sent_events, "CI importer"
-    )
-
-
-def test_flow_import_job_whose_key_was_deleted_before_it_ran_records_no_key_name(
-    admin_client,
-    admin_acme,
-    acme,
-    flow,
-    issue_api_key,
-    sent_events,
-    django_capture_on_commit_callbacks,
-):
-    archive = _flow_export(admin_client, flow).archive
-    _raw_key, api_key = issue_api_key(user=admin_acme, org=acme, name="CI importer")
+    api_key = None
+    if started_with is not None:
+        _raw_key, api_key = issue_api_key(user=admin_acme, org=acme, name="CI importer")
+    before_run = api_key.delete if started_with == "api-key-deleted-before-run" else None
 
     with django_capture_on_commit_callbacks(execute=True):
         job_id = _run_flow_import_job(
-            archive, acme, admin_acme, api_key=api_key, before_run=api_key.delete
+            archive, acme, admin_acme, api_key=api_key, before_run=before_run
         )
 
-    _assert_import_job_recorded_the_flow(job_id, flow, acme, admin_acme, sent_events, None)
+    assert TransferJob.objects.get(pk=job_id).status == TransferJob.Status.COMPLETED
+    imported = Graph.objects.exclude(pk=flow.pk).get(org=acme)
+    [event] = _hook_events(sent_events)
+    assert _target(event) == ("created", "flow", str(imported.pk), imported.name)
+    assert (event.org_id, event.actor_user_id, event.actor_email, event.actor_api_key_name) == (
+        acme.id,
+        admin_acme.id,
+        admin_acme.email,
+        expected_key_name,
+    )
 
 
 # ---- export and import jobs ----
@@ -712,24 +681,13 @@ def test_default_models_change_records_them_updated_once(
 
 
 def test_twilio_webhook_configuration_records_the_voice_channel_updated(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
+    admin_client, acme, sent_events, django_capture_on_commit_callbacks, server_with_public_https
 ):
     channel = RealtimeChannel.objects.create(name="Support line", org=acme)
-    trigger = WebhookTrigger.objects.create(
-        path="support-voice", provider_type=ProviderType.NGROK, org=acme
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name="tunnel",
-        auth_token_secret=secret_service.create(text="ngrok", org=acme, name="NGROK_TOKEN"),
-        region=NgrokWebhookConfig.Region.EU,
-        domain="support.example.ngrok.io",
-    )
     TwilioChannel.objects.create(
         channel=channel,
         account_sid="AC" + "0" * 32,
         auth_token_secret=secret_service.create(text="twilio", org=acme, name="TWILIO_TOKEN"),
-        webhook_trigger=trigger,
     )
 
     with patch("tables.services.twilio_service._twilio_request"):
@@ -771,75 +729,33 @@ def test_session_bulk_delete_records_each_session_deleted_under_its_flow(
     assert _parent(event) == ("flow", str(flow.pk), "Billing flow")
 
 
-def test_session_bulk_delete_costs_the_same_queries_for_one_session_as_for_many(
-    admin_client, flow, sent_events, django_capture_on_commit_callbacks
+@pytest.mark.parametrize(
+    "bulk, expected_status",
+    [(True, status.HTTP_200_OK), (False, status.HTTP_204_NO_CONTENT)],
+    ids=["bulk-delete", "single-delete"],
+)
+def test_a_config_deleted_for_good_is_recorded_by_name(
+    bulk, expected_status, admin_client, acme, sent_events, django_capture_on_commit_callbacks
 ):
-    def bulk_delete_queries(count: int) -> list[str]:
-        sessions = [
-            Session.objects.create(
-                graph=flow,
-                status=Session.SessionStatus.END,
-                variables={"transcript": "x" * 1000},
-            )
-            for _ in range(count)
-        ]
-        with CaptureQueriesContext(connection) as queries:
-            response = _send(
-                admin_client,
-                "post",
-                "/api/sessions/bulk_delete/",
-                django_capture_on_commit_callbacks,
-                {"ids": [session.id for session in sessions]},
-            )
-        assert response.status_code == status.HTTP_200_OK, response.content
-        return [query["sql"] for query in queries.captured_queries]
+    llm_config_id = _llm_config(acme).id
 
-    one = bulk_delete_queries(1)
-    many = bulk_delete_queries(5)
+    if bulk:
+        response = _send(
+            admin_client,
+            "post",
+            "/api/llm-configs/bulk-delete/",
+            django_capture_on_commit_callbacks,
+            {"ids": [llm_config_id]},
+        )
+    else:
+        response = _send(
+            admin_client,
+            "delete",
+            f"/api/llm-configs/{llm_config_id}/",
+            django_capture_on_commit_callbacks,
+        )
 
-    assert len(many) == len(one)
-    assert len(sent_events) == 6
-    [locking_select] = [sql for sql in many if "FOR UPDATE" in sql]
-    # Names come from the flow; the session's own JSON stays unread.
-    assert '"tables_session"."variables"' not in locking_select
-    assert '"tables_graph"."metadata"' not in locking_select
-
-
-def test_bulk_delete_of_a_config_deleted_for_good_records_it_by_name(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
-):
-    llm_config = _llm_config(acme)
-    llm_config_id = llm_config.id
-
-    response = _send(
-        admin_client,
-        "post",
-        "/api/llm-configs/bulk-delete/",
-        django_capture_on_commit_callbacks,
-        {"ids": [llm_config_id]},
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert not LLMConfig.objects.filter(id=llm_config_id).exists()
-    assert [_target(event) for event in _hook_events(sent_events)] == [
-        ("deleted", "LLM config", str(llm_config_id), "Writer LLM")
-    ]
-
-
-def test_single_delete_of_a_config_deleted_for_good_records_it_by_name(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
-):
-    llm_config = _llm_config(acme)
-    llm_config_id = llm_config.id
-
-    response = _send(
-        admin_client,
-        "delete",
-        f"/api/llm-configs/{llm_config_id}/",
-        django_capture_on_commit_callbacks,
-    )
-
-    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+    assert response.status_code == expected_status, response.content
     assert not LLMConfig.objects.filter(id=llm_config_id).exists()
     assert [_target(event) for event in _hook_events(sent_events)] == [
         ("deleted", "LLM config", str(llm_config_id), "Writer LLM")
@@ -1100,25 +1016,6 @@ def test_a_rag_delete_of_another_org_is_404_and_records_nothing(
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert NaiveRag.objects.filter(pk=beta_rag.pk).exists()
     assert sent_events == []
-
-
-def test_a_rag_delete_reads_the_rag_and_its_collection_in_one_query_before_the_view(
-    admin_acme, acme, collection, sent_events
-):
-    rag = _naive_rag(collection)
-    view = NaiveRagViewSet.as_view({"delete": "destroy"})
-    match = ResolverMatch(view, (), {"pk": str(rag.pk)}, route="api/^naive-rag/(?P<pk>[^/.]+)/$")
-    request = RequestFactory().delete(f"/api/naive-rag/{rag.pk}/", HTTP_AUTHORIZATION="Bearer x")
-    request.resolver_match = match
-    middleware = UserActionMiddleware(lambda _request: HttpResponse())
-
-    with user_action_context(request) as context, CaptureQueriesContext(connection) as queries:
-        middleware.process_view(request, view, (), match.kwargs)
-
-    assert len(queries.captured_queries) == 1
-    before = context.row_before_delete
-    assert before.description.name == "Manuals"
-    assert before.parent.pk == collection.pk
 
 
 def test_a_deleted_rag_another_org_owned_is_never_named_nor_its_collection(

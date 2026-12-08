@@ -1,31 +1,47 @@
-// Holds the dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so opening
-// it does not grow this wrapper and the CDK overlay does not re-center the dialog.
+@use '../../../../../../styles/validation-message';
+
+// Holds the 560px dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so
+// opening it does not grow this wrapper and the CDK overlay does not re-center the dialog.
 .dialog-wrapper {
     position: relative;
-    display: block;
+    display: inline-block;
+    max-width: 100%;
     // The panel sits outside the dialog's box; the overlay pane must not clip it.
     overflow: visible;
 }
 
+// Same box as the model config and webhook trigger dialogs: 560 wide, as tall as its content but at most 800 (and
+// never past the viewport); header and footer fixed, the body scrolls.
 .dialog {
-    background-color: var(--color-modals-background);
-    border-radius: 8px;
-    width: 600px;
-    height: 90vh;
+    position: relative;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
     box-sizing: border-box;
+    width: 560px;
+    max-width: 100%;
+    max-height: min(800px, 90vh);
+    overflow: hidden;
+    background: var(--color-background-body);
+    border: 1px solid var(--color-ks-line);
+    border-radius: 10px;
     color: var(--color-text-primary);
 
     &__header {
         display: flex;
+        flex-shrink: 0;
         align-items: center;
         justify-content: space-between;
-        gap: 0.5rem;
-        padding: 1.25rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        flex-shrink: 0;
+        gap: 8px;
+        box-sizing: border-box;
+        height: 72px;
+        padding: 20px;
+        border-bottom: 1px solid var(--color-ks-line);
+    }
+
+    &__header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
     }
 
     &__title {
@@ -35,71 +51,57 @@
         line-height: var(--text-h3-line-height);
     }
 
-    &__header-actions {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
+    &__banner {
+        margin: 16px 20px 0;
     }
 
-    &__form {
-        flex: 1;
+    &__body {
         display: flex;
+        flex: 1 1 auto;
         flex-direction: column;
-        gap: 0.9rem;
-        padding: 1.25rem 1.25rem 1.5rem;
         min-height: 0;
         overflow-y: auto;
-        min-width: 0;
-
-        app-select,
-        app-custom-input {
-            display: block;
-            overflow: visible;
-        }
+        padding: 20px;
     }
 
-    &__section-divider {
+    // Sub-sections are split by a line with 24px above their title.
+    &__section {
         display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        padding-top: 0.25rem;
+        flex-direction: column;
+        gap: 16px;
 
-        &::before,
-        &::after {
-            content: '';
-            flex: 1;
-            border-top: 1px solid var(--color-divider-subtle);
+        & + & {
+            margin-top: 24px;
+            padding-top: 24px;
+            border-top: 1px solid var(--color-ks-line);
         }
     }
 
-    &__section-label {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--color-text-secondary);
-        white-space: nowrap;
+    &__section-title {
+        margin: 0;
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+        line-height: var(--text-body-medium-line-height);
     }
 
     &__field-error {
-        margin: -0.5rem 0 0;
-        font-size: 0.8rem;
-        color: var(--color-error);
+        @include validation-message.item;
+        margin: 8px 0 0;
     }
 
-    &__actions {
+    &__footer {
         display: flex;
-        justify-content: flex-end;
-        gap: 0.75rem;
-        padding: 1.25rem;
-        border-top: 1px solid var(--color-divider-subtle);
         flex-shrink: 0;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 16px 20px;
     }
 }
 
-// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` means
-// opening the panel does not grow the wrapper, so the CDK overlay has nothing to re-center against and the
-// dialog stays put. `max-height: 100%` caps it at the dialog's height while letting it shrink to fit a short list.
+// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` (whose box equals
+// the dialog's own, since it holds nothing else) means opening the panel does not grow the wrapper, so the CDK overlay
+// has nothing to re-center against and the dialog stays put. `max-height: 100%` caps the panel at the dialog's
+// height while letting it shrink to fit a short list of issues.
 .dialog-wrapper__panel {
     position: absolute;
     top: 0;
@@ -107,10 +109,13 @@
     max-height: 100%;
 }
 
+// On narrow viewports there's no room off the right edge; stack the panel under the dialog instead.
 @media (max-width: 920px) {
     .dialog-wrapper__panel {
         position: static;
-        margin-top: 0.75rem;
+        margin-top: 12px;
         height: auto;
+        width: 100%;
+        max-width: 100%;
     }
 }

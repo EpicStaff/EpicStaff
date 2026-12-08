@@ -1,6 +1,7 @@
 <div class="dialog-wrapper">
     <div
         class="dialog"
+        data-test="model-config-dialog"
         (appEnterSubmit)="onSave()"
         [appEnterSubmitDisabled]="isSaveDisabled()"
     >
@@ -45,6 +46,7 @@
                 <section class="dialog__section">
                     <div>
                         <app-custom-input
+                            data-test="model-config-name-input"
                             formControlName="custom_name"
                             label="Configuration Name"
                             placeholder="e.g. Support assistant"
@@ -57,6 +59,7 @@
                     <div>
                         <app-select
                             class="dialog__provider"
+                            data-test="model-config-provider-select"
                             formControlName="provider"
                             label="Provider"
                             variant="boxed"
@@ -73,6 +76,7 @@
                     <div>
                         <app-select
                             class="dialog__model"
+                            data-test="model-config-model-select"
                             formControlName="model_name"
                             label="Model"
                             variant="boxed"
@@ -102,13 +106,13 @@
                         <h3 class="dialog__section-title">Connection</h3>
                         <div>
                             <app-select
+                                data-test="model-config-secret-select"
                                 formControlName="api_key_secret_id"
-                                label="Provider key"
                                 variant="boxed"
                                 placeholder="Select a secret"
-                                tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
+                                [label]="mainSecretLabel()"
+                                [tooltipText]="mainSecretHelpText()"
                                 searchPlaceholder="Search a secret..."
-                                [required]="!isLlm"
                                 [showSearch]="true"
                                 [items]="secretItems()"
                             />
@@ -195,7 +199,7 @@
                                     [min]="0"
                                     [allowDecimal]="true"
                                     [alwaysShowSteps]="true"
-                                    [tooltipText]="TOKEN_PRICE_HINT"
+                                    [tooltipText]="INPUT_TOKEN_PRICE_HINT"
                                 />
                                 <app-validation-errors
                                     [control]="form.controls.pricing.controls.input_price_per_million"
@@ -233,6 +237,7 @@
             </app-button>
             <app-button
                 type="primary"
+                data-test="model-config-save-button"
                 [disabled]="isSaveDisabled()"
                 (click)="onSave()"
             >

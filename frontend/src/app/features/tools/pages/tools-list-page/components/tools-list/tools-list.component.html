@@ -41,6 +41,7 @@
                 } @else {
                     @for (card of cards(); track card.id) {
                         <app-tool-card
+                            data-test="tool-card"
                             data-selection-safe
                             [tool]="card"
                             [selected]="viewState.isSelected(card.id)"

@@ -1,11 +1,17 @@
 <div class="tab">
     <div class="tab__header">
         <div class="tab__header-left">
-            <h3 class="tab__title">Webhook Triggers</h3>
+            <h3
+                class="tab__title"
+                data-test="webhook-triggers-title"
+            >
+                Webhook Triggers
+            </h3>
             <p class="tab__subtitle">Create and manage webhook triggers reused by trigger nodes and channels.</p>
         </div>
         <app-button
             #addButton
+            data-test="webhooks-create-button"
             *appHasPermission="[ResourceCode.Webhooks, ActionCode.Create]"
             type="primary"
             [disabled]="status() === 'error'"
@@ -30,7 +36,10 @@
     } @else {
         <div class="trigger-list">
             @for (trigger of displayedTriggers(); track trigger.id) {
-                <div class="trigger-card">
+                <div
+                    class="trigger-card"
+                    data-test="webhook-trigger-card"
+                >
                     <div class="trigger-card__header">
                         <div class="trigger-card__name-row">
                             <!-- Dot and name in one unit, so a wrapping row never parts them. -->
@@ -45,6 +54,7 @@
                                 ></span>
                                 <span
                                     class="trigger-card__name"
+                                    data-test="webhook-trigger-card-name"
                                     appTooltipOnOverflow
                                     [matTooltip]="trigger.name"
                                     >{{ trigger.name }}</span
@@ -52,11 +62,7 @@
                             </span>
                             @if (trigger.auth) {
                                 <span class="trigger-card__badge">
-                                    {{
-                                        trigger.auth.kind === 'twilio' && trigger.auth.secret_tail == null
-                                            ? 'twilio (reserved)'
-                                            : trigger.auth.kind
-                                    }}
+                                    {{ trigger.auth.kind }}
                                 </span>
                             }
                             @if (trigger.sendersBadge) {
@@ -67,6 +73,7 @@
                             <!-- Not behind a permission: a read-only user sees the state, with why it is disabled. -->
                             <app-webhook-trigger-enabled-switch
                                 #enabledSwitch
+                                data-test="webhook-trigger-card-online-switch"
                                 class="trigger-card__switch"
                                 [trigger]="trigger"
                                 [canSwitch]="canUpdateTriggers()"
@@ -110,6 +117,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Update]"
                                 type="button"
                                 class="trigger-card__action"
+                                data-test="webhook-trigger-card-edit-button"
                                 [attr.aria-label]="'Edit ' + trigger.name"
                                 matTooltip="Edit"
                                 [attr.aria-disabled]="isEditCheckPending() || null"
@@ -124,6 +132,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Delete]"
                                 type="button"
                                 class="trigger-card__action trigger-card__action--delete"
+                                data-test="webhook-trigger-card-delete-button"
                                 [attr.aria-label]="'Delete ' + trigger.name"
                                 matTooltip="Delete"
                                 (click)="onDelete(trigger)"
@@ -148,11 +157,15 @@
                     @if (trigger.live_url; as liveUrl) {
                         <div class="trigger-card__meta">
                             <div class="trigger-card__meta-item">
-                                <!-- Also for an offline direct trigger, whose kept address answers 404 until it is back
+                                <!-- Also for an offline trigger, whose kept address answers 404 until it is back
                                      on: the status dot says which. -->
                                 <span class="trigger-card__meta-label">Live URL</span>
                                 <div class="trigger-card__meta-value-row">
-                                    <span class="trigger-card__meta-value">{{ liveUrl }}</span>
+                                    <span
+                                        class="trigger-card__meta-value"
+                                        data-test="webhook-trigger-live-url"
+                                        >{{ liveUrl }}</span
+                                    >
                                     <!-- Copying is not an edit: offered to read-only users too. -->
                                     <app-copy-button
                                         class="trigger-card__copy"

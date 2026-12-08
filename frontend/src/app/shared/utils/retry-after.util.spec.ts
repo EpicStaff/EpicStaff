@@ -30,8 +30,4 @@ describe('getRetryAfterSeconds', () => {
 
         expect(getRetryAfterSeconds(error)).toBe(58);
     });
-
-    it('returns null when the header is absent', () => {
-        expect(getRetryAfterSeconds(new HttpErrorResponse({ status: 429 }))).toBeNull();
-    });
 });

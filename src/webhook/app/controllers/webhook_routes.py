@@ -17,16 +17,15 @@ from app.services.sender_check import (
     get_trusted_proxy_resolver,
     is_sender_allowed,
 )
-from app.services.tunnel_config_listener import (
-    TunnelConfigListener,
-    get_tunnel_config_listener,
+from app.services.trigger_config_listener import (
+    TriggerConfigListener,
+    get_trigger_config_listener,
 )
-from app.services.tunnel_registry import (
+from app.services.trigger_registry import (
     AmbiguousWebhookPathError,
-    TunnelRegistry,
-    UnavailableWebhookPathError,
+    TriggerRegistry,
     UnregisteredWebhookPathError,
-    get_tunnel_registry,
+    get_trigger_registry,
 )
 
 router = APIRouter()
@@ -41,7 +40,7 @@ async def handle_webhook(
     request: Request,
     custom_path: str,
     redis: RedisService = Depends(get_redis_service),
-    registry: TunnelRegistry = Depends(get_tunnel_registry),
+    registry: TriggerRegistry = Depends(get_trigger_registry),
     proxy_resolver: TrustedProxyResolver = Depends(get_trusted_proxy_resolver),
 ):
     if not registry.has_full_config_set():
@@ -57,19 +56,11 @@ async def handle_webhook(
         )
 
     try:
-        config_id, config = await registry.resolve_by_path(custom_path)
+        config_id, config = registry.resolve_by_path(custom_path)
     except UnregisteredWebhookPathError as e:
         logger.warning(str(e))
         raise HTTPException(
             status_code=404, detail=f"No webhook registered for path '{custom_path}'"
-        ) from e
-    except UnavailableWebhookPathError as e:
-        logger.warning(str(e))
-        # Not 404 for the same reason as before the first sync: the path exists in Django.
-        raise HTTPException(
-            status_code=503,
-            detail="Webhook is temporarily unavailable",
-            headers={"Retry-After": RETRY_AFTER_SECONDS},
         ) from e
     except AmbiguousWebhookPathError as e:
         logger.error(str(e))
@@ -110,7 +101,7 @@ async def handle_webhook(
 
     # Django matches the event's path against the trigger path in `config_id`, so the
     # event carries that path, not the URL path with the trigger's public id.
-    trigger_path = config.name.strip("/")
+    trigger_path = config.path.strip("/")
 
     auth = config.auth
     if auth is None:
@@ -187,14 +178,12 @@ async def handle_webhook(
 
 
 @router.get("/")
-async def index(listener: TunnelConfigListener = Depends(get_tunnel_config_listener)):
+async def index(listener: TriggerConfigListener = Depends(get_trigger_config_listener)):
     """Health check route.
 
-    Fails once the tunnel config listener has gone too long without applying a config set
+    Fails once the trigger config listener has gone too long without applying a config set
     from Django over Redis: the registry then no longer follows Django, so rotated secrets
-    and deleted webhooks keep working and new webhooks are unknown. Configs of an applied
-    set that failed to register do not fail it: their paths answer 503 on their own, and
-    one organization's broken config must not mark the whole service unhealthy.
+    and deleted webhooks keep working and new webhooks are unknown.
     """
     if not listener.is_healthy():
         raise HTTPException(

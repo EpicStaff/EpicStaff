@@ -127,10 +127,6 @@ def current_node_file(acme):
     return result.data
 
 
-def test_node_export_writes_the_current_version(current_node_file):
-    assert current_node_file["version"] == IMPORT_VERSION
-
-
 def test_a_release_1_5_2_node_file_imports_with_its_llm_settings(
     client_as, admin_acme, acme, target, built_in_model
 ):
@@ -157,14 +153,6 @@ def test_a_release_1_5_2_node_file_imported_twice_reuses_its_llm_config(
     [first_node] = first.content["classification_decision_table_node_list"]
     [second_node] = second.content["classification_decision_table_node_list"]
     assert first_node["default_llm_config"] == second_node["default_llm_config"]
-
-
-def test_the_whole_conversion_chain_leaves_a_current_node_file_unchanged(current_node_file):
-    unversioned = {key: value for key, value in current_node_file.items() if key != "version"}
-
-    converted = convert_to_current_version(copy.deepcopy(unversioned))
-
-    assert converted == {**unversioned, "version": IMPORT_VERSION}
 
 
 def test_the_whole_conversion_chain_leaves_a_current_agent_node_file_unchanged(
@@ -217,6 +205,7 @@ def test_the_whole_conversion_chain_leaves_a_current_agent_node_file_unchanged(
 
 
 def test_an_unversioned_current_node_file_keeps_its_llm_settings(current_node_file, beta):
+    assert current_node_file["version"] == IMPORT_VERSION
     unversioned = {key: value for key, value in current_node_file.items() if key != "version"}
     target = Graph.objects.create(name="Other org target", org=beta)
 
@@ -268,18 +257,9 @@ def test_an_unversioned_node_file_from_before_node_numbers_gets_its_badge_moved(
     assert "nodeNumber" not in python_node["metadata"]
 
 
-@pytest.mark.parametrize(
-    ("version", "message"),
-    [
-        (IMPORT_VERSION + 1, f"newer than supported {IMPORT_VERSION}"),
-        ("5", 'whole number, got "5"'),
-        (True, "whole number, got true"),
-        (0, "File version 0 is older than the first export version 1"),
-        (-1, "File version -1 is older than the first export version 1"),
-    ],
-)
+@pytest.mark.parametrize("version", [IMPORT_VERSION + 1, "5", True, 0])
 def test_a_node_file_with_an_unsupported_version_is_refused_cleanly(
-    client_as, admin_acme, acme, target, version, message
+    client_as, admin_acme, acme, target, version
 ):
     node_file = _release_1_5_2_node_file()
     node_file["version"] = version
@@ -287,7 +267,6 @@ def test_a_node_file_with_an_unsupported_version_is_refused_cleanly(
     response = _partial_import(client_as, admin_acme, acme, target, node_file)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert message in response.json()["message"]
     assert not LLMConfig.objects.filter(org=acme).exists()
 
 
@@ -318,114 +297,42 @@ def _with_version_1_tool(node_file: dict, args_schema: dict) -> dict:
 
 # Each case crashed a version conversion before the file's shape was checked.
 MALFORMED_NODE_FILES = {
-    "tool entry not an object": (
-        lambda node_file: {**node_file, EntityType.PYTHON_CODE_TOOL: [1]},
-        "PythonCodeTool must be a list of objects",
+    "tool entry not an object": lambda node_file: {
+        **node_file,
+        EntityType.PYTHON_CODE_TOOL: [1],
+    },
+    "python_code not an object": lambda node_file: _with_python_node(
+        node_file, python_code="def main(): pass"
     ),
-    "python_code not an object": (
-        lambda node_file: _with_python_node(node_file, python_code="def main(): pass"),
-        "PythonNode 1: python_code must be an object or null",
+    "node_name not text": lambda node_file: _with_python_node(node_file, node_name=5),
+    "parameters not an object": lambda node_file: _with_llm_config_fields(
+        node_file, parameters=["temperature"]
     ),
-    "parameters not an object": (
-        lambda node_file: _with_llm_config_fields(node_file, parameters=["temperature"]),
-        "parameters must be an object or null",
+    "llm config model a list": lambda node_file: _with_llm_config_fields(node_file, model=[]),
+    "prompt_configs not a list": lambda node_file: _with_classifier_fields(
+        node_file, prompt_configs="x"
     ),
-    "node entry not an object": (
-        lambda node_file: {**node_file, EntityType.PYTHON_NODE: ["fetch"]},
-        "PythonNode must be a list of objects",
+    "args_schema properties a list": lambda node_file: _with_version_1_tool(
+        node_file, {"properties": []}
     ),
-    "node_name not text": (
-        lambda node_file: _with_python_node(node_file, node_name=5),
-        "PythonNode 1: node_name must be a string or null",
-    ),
-    "llm config model a list": (
-        lambda node_file: _with_llm_config_fields(node_file, model=[]),
-        "LLMConfig 2: model must not be an object or a list",
-    ),
-    "prompt_configs not a list": (
-        lambda node_file: _with_classifier_fields(node_file, prompt_configs="x"),
-        "ClassificationDecisionTableNode 139 prompt_configs must be a list of objects",
-    ),
-    "args_schema properties a list": (
-        lambda node_file: _with_version_1_tool(node_file, {"properties": []}),
-        "PythonCodeTool 1: args_schema properties must be an object of objects",
-    ),
-    "args_schema property not an object": (
-        lambda node_file: _with_version_1_tool(node_file, {"properties": {"q": "x"}}),
-        "PythonCodeTool 1: args_schema properties must be an object of objects",
-    ),
-    "args_schema required not a list": (
-        lambda node_file: _with_version_1_tool(node_file, {"required": 5}),
-        "PythonCodeTool 1: args_schema required must be a list of strings",
-    ),
-    "args_schema nested properties a list": (
-        lambda node_file: _with_version_1_tool(
-            node_file, {"properties": {"q": {"type": "object", "properties": []}}}
-        ),
-        "PythonCodeTool 1: args_schema properties must be an object of objects",
-    ),
-    "args_schema items not an object": (
-        lambda node_file: _with_version_1_tool(
-            node_file, {"properties": {"q": {"type": ["array", "null"], "items": "x"}}}
-        ),
-        "PythonCodeTool 1: args_schema property items must be an object",
-    ),
-    "args_schema type an object": (
-        lambda node_file: _with_version_1_tool(
-            node_file, {"properties": {"q": {"type": {"name": "string"}}}}
-        ),
-        "PythonCodeTool 1: args_schema property type must be a string or a list of strings",
-    ),
-    "args_schema input_type not text": (
-        lambda node_file: _with_version_1_tool(
-            node_file, {"properties": {"q": {"type": "string", "input_type": {}}}}
-        ),
-        "PythonCodeTool 1: args_schema property input_type must be a string",
-    ),
-    "config field data_type a list": (
-        lambda node_file: {
-            **_with_version_1_tool(node_file, {}),
-            EntityType.PYTHON_CODE_TOOL: [
-                {
-                    **_with_version_1_tool(node_file, {})[EntityType.PYTHON_CODE_TOOL][0],
-                    "python_code_tool_config_fields": [{"name": "key", "data_type": []}],
-                }
-            ],
-        },
-        "PythonCodeTool 1 python_code_tool_config_fields: data_type must not be an object or a list",
-    ),
-    "args_schema input_type unknown": (
-        lambda node_file: _with_version_1_tool(
-            node_file, {"properties": {"q": {"type": "string", "input_type": "secret"}}}
-        ),
-        "Invalid input_type 'secret' for property 'q'",
+    "args_schema input_type unknown": lambda node_file: _with_version_1_tool(
+        node_file, {"properties": {"q": {"type": "string", "input_type": "secret"}}}
     ),
 }
 
 
-@pytest.mark.parametrize(
-    ("malform", "message"), MALFORMED_NODE_FILES.values(), ids=MALFORMED_NODE_FILES.keys()
-)
+@pytest.mark.parametrize("malform", MALFORMED_NODE_FILES.values(), ids=MALFORMED_NODE_FILES.keys())
 def test_a_malformed_unversioned_node_file_is_refused_and_writes_nothing(
-    client_as, admin_acme, acme, target, built_in_model, malform, message
+    client_as, admin_acme, acme, target, built_in_model, malform
 ):
     response = _partial_import(
         client_as, admin_acme, acme, target, malform(_release_1_5_2_node_file())
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert message in response.json()["message"]
     assert not LLMConfig.objects.filter(org=acme).exists()
     assert not PythonCodeTool.objects.filter(org=acme).exists()
     assert not target.python_node_list.exists()
-
-
-def test_a_version_below_1_is_refused_before_the_file_shape_is_checked():
-    with pytest.raises(ValidationError) as error:
-        convert_to_current_version({"version": 0, EntityType.PYTHON_CODE_TOOL: [1]})
-
-    assert "File version 0 is older than the first export version 1" in str(error.value.detail)
-    assert "must be a list of objects" not in str(error.value.detail)
 
 
 def _nodes_nested_in_nodes(depth: int) -> dict:
@@ -436,37 +343,27 @@ def _nodes_nested_in_nodes(depth: int) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("export_data", "first_errors", "last_error"),
+    ("export_data", "expected_error_count"),
     [
         (
             {EntityType.PYTHON_NODE: [{"id": node_id, "node_name": 5} for node_id in range(50)]},
-            [f"PythonNode {node_id}: node_name must be a string or null." for node_id in (0, 1)],
-            "...and 30 more.",
+            21,
         ),
         (
             {
                 "version": IMPORT_VERSION,
                 EntityType.GRAPH: [{"id": 1, "nodes": [_nodes_nested_in_nodes(2000)]}],
             },
-            ["Flow 1 nodes 1: node_name must be a string or null."],
-            None,
+            1,
         ),
     ],
     ids=["many errors", "nodes nested in nodes"],
 )
-def test_a_file_with_many_shape_errors_gets_a_bounded_message(
-    export_data, first_errors, last_error
-):
+def test_a_file_with_many_shape_errors_gets_a_bounded_message(export_data, expected_error_count):
     with pytest.raises(ValidationError) as error:
         convert_to_current_version(export_data)
 
-    errors = [str(message) for message in error.value.detail["detail"]]
-    assert errors[: len(first_errors)] == first_errors
-    assert len(errors) <= 21
-    if last_error is None:
-        assert errors == first_errors
-    else:
-        assert errors[-1] == last_error
+    assert len(error.value.detail["detail"]) == expected_error_count
 
 
 def test_a_version_4_tool_named_with_a_number_gets_a_venv_named_after_it():

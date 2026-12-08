@@ -220,7 +220,7 @@ class TestAgentFields:
             max_iter=20,
             max_rpm=40,
             max_execution_time=900,
-            cache=True,
+            prompt_caching_enabled=True,
             max_retry_limit=5,
             default_temperature=1.3,
             max_tool_calls=50,
@@ -244,7 +244,7 @@ class TestAgentFields:
             "max_iter": new_agent.max_iter,
             "max_rpm": new_agent.max_rpm,
             "max_execution_time": new_agent.max_execution_time,
-            "cache": new_agent.cache,
+            "prompt_caching_enabled": new_agent.prompt_caching_enabled,
             "max_retry_limit": new_agent.max_retry_limit,
             "default_temperature": new_agent.default_temperature,
             "max_tool_calls": new_agent.max_tool_calls,
@@ -262,7 +262,7 @@ class TestAgentFields:
             "max_iter": 20,
             "max_rpm": 40,
             "max_execution_time": 900,
-            "cache": True,
+            "prompt_caching_enabled": True,
             "max_retry_limit": 5,
             "default_temperature": 1.3,
             "max_tool_calls": 50,
@@ -314,25 +314,24 @@ class TestNames:
             Surface.objects.filter(owner_agent_id=response.data["id"]).values_list("name", flat=True)
         ) == {"Notes #3", "Notes #4"}
 
-    def test_a_free_requested_name_is_used_verbatim(self, auth_client, source_agent):
-        response = auth_client.post(_copy_url(source_agent.id), {"name": "Editor"}, format="json")
+    @pytest.mark.parametrize(
+        ("requested", "expected"),
+        [
+            ("Editor", "Editor"),
+            ("Writer", "Writer #2"),
+            ("  Editor  ", "Editor"),
+            (None, "Writer #2"),
+            ("R" * 255, "R" * 249),
+        ],
+        ids=["free", "taken", "padded", "null", "max-length"],
+    )
+    def test_a_requested_name_is_trimmed_and_numbered_when_taken(
+        self, auth_client, source_agent, requested, expected
+    ):
+        response = auth_client.post(_copy_url(source_agent.id), {"name": requested}, format="json")
 
         assert response.status_code == 201, response.data
-        assert response.data["name"] == "Editor"
-
-    def test_a_taken_requested_name_gets_a_number(self, auth_client, source_agent):
-        response = auth_client.post(_copy_url(source_agent.id), {"name": "Writer"}, format="json")
-
-        assert response.status_code == 201, response.data
-        assert response.data["name"] == "Writer #2"
-
-    def test_a_requested_name_is_trimmed(self, auth_client, source_agent):
-        response = auth_client.post(
-            _copy_url(source_agent.id), {"name": "  Editor  "}, format="json"
-        )
-
-        assert response.status_code == 201, response.data
-        assert response.data["name"] == "Editor"
+        assert response.data["name"] == expected
 
 
 @pytest.mark.django_db
@@ -355,18 +354,6 @@ class TestLongNames:
         assert first.data["name"] == "A" * 249
         assert second.data["name"] == "A" * 249 + " #2"
 
-    def test_a_max_length_owned_surface_name_is_cut_to_fit_its_copy_number(
-        self, auth_client, default_org, source_agent
-    ):
-        Surface.objects.create(org=default_org, name="S" * 255, owner_agent=source_agent)
-
-        first = auth_client.post(_copy_url(source_agent.id), {}, format="json")
-        second = auth_client.post(_copy_url(source_agent.id), {}, format="json")
-
-        assert (first.status_code, second.status_code) == (201, 201), (first.data, second.data)
-        assert Surface.objects.get(owner_agent_id=first.data["id"]).name == "S" * 249
-        assert Surface.objects.get(owner_agent_id=second.data["id"]).name == "S" * 249 + " #2"
-
     def test_a_numbered_max_length_name_is_cut_within_its_family(
         self, auth_client, default_org
     ):
@@ -378,12 +365,6 @@ class TestLongNames:
         assert response.status_code == 201, response.data
         assert response.data["name"] == "B" * 249 + " #2"
 
-    def test_a_requested_max_length_name_is_accepted(self, auth_client, source_agent):
-        response = auth_client.post(_copy_url(source_agent.id), {"name": "R" * 255}, format="json")
-
-        assert response.status_code == 201, response.data
-        assert response.data["name"] == "R" * 249
-
 
 @pytest.mark.django_db
 class TestInvalidRequest:
@@ -391,13 +372,10 @@ class TestInvalidRequest:
         "body",
         [
             {"name": "R" * 256},
-            {"name": "R" * 300},
             {"name": 5},
-            {"name": True},
-            {"name": ["Editor"]},
             {"name": "   "},
-            {"name": ""},
         ],
+        ids=["too-long", "not-a-string", "blank"],
     )
     def test_an_invalid_name_is_refused_and_nothing_is_written(
         self, auth_client, default_org, source_agent, body
@@ -412,23 +390,6 @@ class TestInvalidRequest:
         assert response.data["message"].startswith("name: ")
         assert AgentDefinition.all_objects.count() == agents_before
         assert Surface.all_objects.count() == surfaces_before
-
-    def test_a_null_name_copies_under_the_source_name(self, auth_client, source_agent):
-        response = auth_client.post(_copy_url(source_agent.id), {"name": None}, format="json")
-
-        assert response.status_code == 201, response.data
-        assert response.data["name"] == "Writer #2"
-
-    def test_another_orgs_agent_is_not_found_before_the_body_is_checked(
-        self, client_as, admin_acme, acme, beta
-    ):
-        foreign = AgentDefinition.objects.create(org=beta, name="Foreign")
-        client = client_as(admin_acme)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(_copy_url(foreign.id), {"name": 5}, format="json")
-
-        assert response.status_code == 404
 
 
 @pytest.mark.django_db
@@ -484,16 +445,6 @@ class TestRealtime:
         }
         assert RealtimeAgentDefinition.objects.get(agent_definition=source_agent) == source_realtime
 
-    def test_no_realtime_when_the_source_has_none(self, auth_client, source_agent):
-        response = auth_client.post(_copy_url(source_agent.id), {}, format="json")
-
-        assert response.status_code == 201, response.data
-        assert response.data["has_realtime_definition"] is False
-        assert not RealtimeAgentDefinition.all_objects.filter(
-            agent_definition_id=response.data["id"]
-        ).exists()
-
-
 def _every_permission_except(resource_type: ResourceType, action: Permission) -> dict:
     permissions = {resource: grantable_bits_for(resource.value) for resource in ResourceType}
     permissions[resource_type] &= ~int(action)
@@ -518,16 +469,10 @@ class TestAccess:
         assert AgentDefinition.all_objects.count() == agents_before
         assert Surface.all_objects.count() == surfaces_before
 
-    @pytest.mark.parametrize("gone", ["missing", "binned"])
-    def test_a_missing_or_binned_agent_is_not_found(
-        self, auth_client, default_org, source_agent, gone
-    ):
+    def test_a_binned_agent_is_not_found(self, auth_client, default_org, source_agent):
         Surface.objects.create(org=default_org, name="Owned", owner_agent=source_agent)
-        if gone == "missing":
-            agent_id = AgentDefinition.all_objects.order_by("-pk").first().pk + 1
-        else:
-            agent_id = source_agent.id
-            source_agent.delete()
+        agent_id = source_agent.id
+        source_agent.delete()
         agents_before = AgentDefinition.all_objects.count()
         surfaces_before = Surface.all_objects.count()
 

@@ -398,8 +398,8 @@ derives everything else from them:
   `trigger_node_access` is the shared `TriggerNodeAccess` instance.
   Updating a `WebhookTrigger` that a live trigger node is attached to
   (`TriggerNodeInspector.has_any_attached_to_webhook_trigger`) goes through the same
-  check in `WebhookTriggerViewSet.update`, since re-keying, re-pathing or re-tunnelling
-  it can bring those nodes live. `GET /api/webhook-triggers/{id}/flows/`
+  check in `WebhookTriggerViewSet.update`, since re-keying, re-pathing or switching it
+  Online can bring those nodes live. `GET /api/webhook-triggers/{id}/flows/`
   (`flows_using_trigger`, webhooks READ) names those flows in advance, from
   `TriggerNodeInspector.graphs_attached_to_webhook_trigger`; it lists their names only
   when the caller also holds READ on flows, and always returns the count.

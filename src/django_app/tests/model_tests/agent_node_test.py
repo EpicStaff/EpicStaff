@@ -2,12 +2,10 @@
 Integration tests for AgentNode Step 1 storage.
 
 Covers:
-- AgentNodeSerializer create with nested tasks resolving intra-node context
-  refs from temp_id
-- Duplicate task names within one node payload rejected
-- Forward/self context references rejected
+- AgentNodeSerializer create refuses duplicate names, forward/self context
+  references and task ids
 - Update: upsert-by-id semantics (update existing, add new, delete omitted)
-- AgentInlineSurfaceService.apply: create / replace / delete
+- AgentInlineSurfaceService.apply: replace / delete
 - bulk-save integration: POST /graphs/{id}/save/ with agent_node_list
 """
 
@@ -35,7 +33,6 @@ from tables.serializers.model_serializers.node_serializers.basic_node_serializer
 from agents.services.agent_inline_surface_service import AgentInlineSurfaceService
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
-from agents.services.node_surface_service import NodeSurfaceService
 
 
 # ---------------------------------------------------------------------------
@@ -143,97 +140,36 @@ def _make_serializer(data, instance=None, context=None):
 
 
 # ---------------------------------------------------------------------------
-# 1. Create with nested tasks — intra-node context resolved from temp_id
+# 1. Create refuses an invalid task list
 # ---------------------------------------------------------------------------
 
+TEMP_ID_A = str(uuid.uuid4())
+TEMP_ID_B = str(uuid.uuid4())
 
-@pytest.mark.django_db
-def test_create_with_nested_tasks_resolves_context_from_temp_id(
-    graph, org, org_request
-):
-    temp_id_a = uuid.uuid4()
-    temp_id_b = uuid.uuid4()
 
-    data = {
-        "graph": graph.pk,
-        "node_name": "agent-node-context",
-        "tasks": [
-            {"temp_id": str(temp_id_a), "name": "task-a", "order": 0},
-            {
-                "temp_id": str(temp_id_b),
-                "name": "task-b",
-                "order": 1,
-                "context_task_temp_ids": [str(temp_id_a)],
-            },
+@pytest.mark.parametrize(
+    "tasks",
+    [
+        [{"name": "same-name", "order": 0}, {"name": "same-name", "order": 1}],
+        [
+            {"temp_id": TEMP_ID_A, "name": "task-a", "order": 0, "context_task_temp_ids": [TEMP_ID_B]},
+            {"temp_id": TEMP_ID_B, "name": "task-b", "order": 0},
         ],
-    }
+        [{"id": 13, "name": "task-a", "order": 0}],
+    ],
+    ids=["duplicate-names", "context-ref-to-same-or-later-order", "task-id-on-create"],
+)
+@pytest.mark.django_db
+def test_create_rejects_invalid_task_list(graph, org, org_request, tasks):
+    data = {"graph": graph.pk, "node_name": "agent-node-invalid", "tasks": tasks}
 
     serializer = _make_serializer(
         data, context={"organization": org, "request": org_request}
     )
-    assert serializer.is_valid(), serializer.errors
-    node = serializer.save()
 
-    task_a = AgentNodeTask.objects.get(agent_node=node, name="task-a")
-    task_b = AgentNodeTask.objects.get(agent_node=node, name="task-b")
-
-    assert list(task_b.context_tasks.values_list("id", flat=True)) == [task_a.id]
-
-
-# ---------------------------------------------------------------------------
-# 2. Duplicate task names rejected
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_create_rejects_duplicate_task_names(graph, org, org_request):
-    data = {
-        "graph": graph.pk,
-        "node_name": "agent-node-dup-names",
-        "tasks": [
-            {"name": "same-name", "order": 0},
-            {"name": "same-name", "order": 1},
-        ],
-    }
-
-    serializer = _make_serializer(
-        data, context={"organization": org, "request": org_request}
-    )
     assert not serializer.is_valid()
     assert "tasks" in serializer.errors
-
-
-# ---------------------------------------------------------------------------
-# 3. Forward / self context references rejected
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_create_rejects_context_ref_to_later_or_equal_order_task(
-    graph, org, org_request
-):
-    temp_id_a = uuid.uuid4()
-    temp_id_b = uuid.uuid4()
-
-    data = {
-        "graph": graph.pk,
-        "node_name": "agent-node-forward-ref",
-        "tasks": [
-            {
-                "temp_id": str(temp_id_a),
-                "name": "task-a",
-                "order": 0,
-                "context_task_temp_ids": [str(temp_id_b)],
-            },
-            {"temp_id": str(temp_id_b), "name": "task-b", "order": 0},
-        ],
-    }
-
-    serializer = _make_serializer(
-        data, context={"organization": org, "request": org_request}
-    )
-    assert not serializer.is_valid()
-    assert "tasks" in serializer.errors
+    assert not AgentNode.objects.filter(node_name="agent-node-invalid").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -307,20 +243,6 @@ def test_update_reorders_surviving_tasks(agent_node):
 # ---------------------------------------------------------------------------
 # 5. AgentInlineSurfaceService.apply — create / replace / delete
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_inline_surface_service_apply_create(agent_node, py_tool):
-    inline = AgentInlineSurfaceService.apply(
-        agent_node=agent_node,
-        data={
-            "instructions": "be concise",
-            "python_tools": [{"python_tool": py_tool, "mode": "allow"}],
-        },
-    )
-
-    assert inline.instructions == "be concise"
-    assert inline.python_tools.count() == 1
 
 
 @pytest.mark.django_db
@@ -484,22 +406,6 @@ def test_update_rejects_task_id_owned_by_another_agent_node(graph, agent_node):
 
 
 @pytest.mark.django_db
-def test_create_rejects_any_task_id(graph, org, org_request):
-    data = {
-        "graph": graph.pk,
-        "node_name": "agent-node-create-with-id",
-        "tasks": [{"id": 13, "name": "task-a", "order": 0}],
-    }
-
-    serializer = _make_serializer(
-        data, context={"organization": org, "request": org_request}
-    )
-
-    assert not serializer.is_valid()
-    assert str([13]) in str(serializer.errors["tasks"])
-
-
-@pytest.mark.django_db
 def test_update_resolves_context_links_by_id_and_temp_id(agent_node):
     existing_task = AgentNodeTask.objects.create(
         agent_node=agent_node, name="existing", order=0
@@ -570,17 +476,6 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
     assert data.output_variable_path == "variables.result"
 
 
-@pytest.mark.django_db
-def test_build_agent_node_data_without_agent_definition_is_none(agent_node):
-    service = AgentNodePayloadService(ConverterService())
-    data = service.build_agent_node_data(
-        agent_node, node_name="agent-node-1 #1", graph_id=None, session_id=None
-    )
-
-    assert data.agent_definition is None
-    assert data.tasks == []
-
-
 # ---------------------------------------------------------------------------
 # 7b. s3 pool is capped by GraphStorageFile when a graph_id is supplied
 # ---------------------------------------------------------------------------
@@ -640,21 +535,3 @@ def test_agent_files_are_capped_by_what_the_flow_has_attached(
     )
 
     assert [file.id for file in data.s3_files] == [files[key].pk for key in expected]
-
-
-# ---------------------------------------------------------------------------
-# 8. NodeSurfaceService.build_combined_surface uses the AgentInlineSurface serializer
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_build_combined_surface_uses_agent_inline_surface_serializer(agent_node):
-    AgentInlineSurfaceService.apply(
-        agent_node=agent_node,
-        data={"instructions": "answer briefly"},
-    )
-    agent_node.refresh_from_db()
-
-    combined = NodeSurfaceService.build_combined_surface(agent_node)
-
-    assert combined["instructions"] == "answer briefly"

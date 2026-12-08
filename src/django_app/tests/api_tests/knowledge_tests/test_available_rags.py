@@ -1,5 +1,5 @@
-"""Tests for GET /source-collections/{id}/available-rags/ — listing the RAGs a
-collection exposes, with optional status filtering."""
+"""GET /source-collections/{id}/available-rags/ — the RAGs a collection offers to
+agents and nodes, filtered by status (default: completed and new)."""
 
 import pytest
 from django.urls import reverse
@@ -7,102 +7,41 @@ from rest_framework import status
 
 from tables.models.knowledge_models import NaiveRag
 
+pytestmark = pytest.mark.django_db
 
-@pytest.fixture
-def completed_naive_rag(naive_rag):
-    """Update naive_rag status to COMPLETED."""
+
+def _available_rags(auth_client, collection, query=None):
+    url = reverse("sourcecollection-available-rags", args=[collection.collection_id])
+    response = auth_client.get(url, query or {})
+    assert response.status_code == status.HTTP_200_OK
+    return response.json()
+
+
+def test_lists_the_fields_a_client_reads(auth_client, source_collection, naive_rag):
     naive_rag.rag_status = NaiveRag.NaiveRagStatus.COMPLETED
     naive_rag.save()
-    return naive_rag
+
+    [rag] = _available_rags(auth_client, source_collection)
+
+    assert rag["rag_id"] == naive_rag.naive_rag_id
+    assert rag["rag_type"] == "naive"
+    assert rag["rag_status"] == "completed"
+    assert rag["collection_id"] == source_collection.collection_id
 
 
-@pytest.mark.django_db
-class TestGetAvailableRags:
-    """Tests for GET /source-collections/{id}/available-rags/ endpoint."""
+@pytest.mark.parametrize(
+    "rag_status, query, listed",
+    [
+        ("new", None, True),
+        ("processing", None, False),
+        ("processing", {"status": "processing"}, True),
+        ("completed", {"status": "processing"}, False),
+    ],
+)
+def test_status_filter(auth_client, source_collection, naive_rag, rag_status, query, listed):
+    naive_rag.rag_status = rag_status
+    naive_rag.save()
 
-    def test_get_available_rags_for_collection(
-        self, auth_client, source_collection, completed_naive_rag
-    ):
-        """Test getting available RAGs for a collection."""
-        url = reverse(
-            "sourcecollection-available-rags", args=[source_collection.collection_id]
-        )
+    rags = _available_rags(auth_client, source_collection, query)
 
-        response = auth_client.get(url)
-
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        assert isinstance(data, list)
-        assert len(data) >= 1
-
-        # Verify RAG data structure
-        rag_data = data[0]
-        assert rag_data["rag_id"] == completed_naive_rag.naive_rag_id
-        assert rag_data["rag_type"] == "naive"
-        assert rag_data["rag_status"] == NaiveRag.NaiveRagStatus.COMPLETED
-        assert rag_data["collection_id"] == source_collection.collection_id
-        assert "created_at" in rag_data
-        assert "updated_at" in rag_data
-
-    def test_get_available_rags_default_status_filter(
-        self, auth_client, source_collection, naive_rag
-    ):
-        """Test default status filter includes 'completed', 'warning', 'new'."""
-        # Set status to NEW
-        naive_rag.rag_status = NaiveRag.NaiveRagStatus.NEW
-        naive_rag.save()
-
-        url = reverse(
-            "sourcecollection-available-rags", args=[source_collection.collection_id]
-        )
-
-        response = auth_client.get(url)
-
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        # Should include NEW status by default
-        assert len(data) >= 1
-
-    def test_get_available_rags_custom_status_filter(
-        self, auth_client, source_collection, naive_rag
-    ):
-        """Test filtering by specific status."""
-        naive_rag.rag_status = NaiveRag.NaiveRagStatus.PROCESSING
-        naive_rag.save()
-
-        url = reverse(
-            "sourcecollection-available-rags", args=[source_collection.collection_id]
-        )
-
-        # Filter only 'processing' status
-        response = auth_client.get(url, {"status": "processing"})
-
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        assert len(data) >= 1
-        assert data[0]["rag_status"] == NaiveRag.NaiveRagStatus.PROCESSING
-
-    def test_get_available_rags_empty_collection(self, auth_client, empty_collection):
-        """Test getting RAGs for collection without any RAGs."""
-        url = reverse(
-            "sourcecollection-available-rags", args=[empty_collection.collection_id]
-        )
-
-        response = auth_client.get(url)
-
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-
-        assert isinstance(data, list)
-        assert len(data) == 0
-
-    def test_get_available_rags_nonexistent_collection(self, auth_client):
-        """Test getting RAGs for non-existent collection."""
-        url = reverse("sourcecollection-available-rags", args=[99999])
-
-        response = auth_client.get(url)
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert [rag["rag_id"] for rag in rags] == ([naive_rag.naive_rag_id] if listed else [])

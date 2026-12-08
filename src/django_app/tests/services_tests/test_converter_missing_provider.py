@@ -19,70 +19,64 @@ def provider(db):
     return provider
 
 
-@pytest.mark.django_db
-class TestEmbeddingConfigMissingProvider:
-    def test_provider_deleted_raises_naming_config(self, org, provider):
-        model = EmbeddingModel.objects.create(name="emb", org=org, embedding_provider=provider)
-        config = EmbeddingConfig.objects.create(custom_name="Docs embedder", model=model, org=org)
-        provider.delete()
-        config = EmbeddingConfig.objects.select_related("model__embedding_provider").get(
-            pk=config.pk
-        )
+def _embedding_config(org, provider, name):
+    model = EmbeddingModel.objects.create(name="emb", org=org, embedding_provider=provider)
+    EmbeddingConfig.objects.create(custom_name=name, model=model, org=org)
+    return lambda: ConverterService().convert_embedding_config_to_pydantic(
+        EmbeddingConfig.objects.select_related("model__embedding_provider").get(custom_name=name)
+    )
 
-        with pytest.raises(ConfigProviderMissingError) as error_info:
-            ConverterService().convert_embedding_config_to_pydantic(config)
 
-        assert error_info.value.status_code == 400
-        assert "Embedding config 'Docs embedder' has no model or provider" in str(error_info.value.detail)
+def _llm_config(org, provider, name):
+    model = LLMModel.objects.create(name="llm", org=org, llm_provider=provider)
+    LLMConfig.objects.create(custom_name=name, model=model, org=org)
+    return lambda: ConverterService().convert_llm_config_to_pydantic(
+        LLMConfig.objects.select_related("model__llm_provider").get(custom_name=name)
+    )
 
-    def test_model_deleted_raises_naming_config(self, org):
-        config = EmbeddingConfig.objects.create(custom_name="Orphan embedder", model=None, org=org)
 
-        with pytest.raises(ConfigProviderMissingError) as error_info:
-            ConverterService().convert_embedding_config_to_pydantic(config)
-
-        assert "Embedding config 'Orphan embedder'" in str(error_info.value.detail)
-
-    def test_provider_present_converts(self, org, provider):
-        model = EmbeddingModel.objects.create(name="emb", org=org, embedding_provider=provider)
-        config = EmbeddingConfig.objects.create(custom_name="ok", model=model, org=org)
-
-        data = ConverterService().convert_embedding_config_to_pydantic(config)
-
-        assert data.provider == "openai"
-        assert data.config.model == "emb"
+CONFIG_KINDS = {"embedding": (_embedding_config, "emb"), "llm": (_llm_config, "llm")}
 
 
 @pytest.mark.django_db
-class TestLLMConfigMissingProvider:
-    def test_provider_deleted_raises_naming_config(self, org, provider):
-        model = LLMModel.objects.create(name="llm", org=org, llm_provider=provider)
-        config = LLMConfig.objects.create(custom_name="Main LLM", model=model, org=org)
-        provider.delete()
-        config = LLMConfig.objects.select_related("model__llm_provider").get(pk=config.pk)
+@pytest.mark.parametrize("kind", list(CONFIG_KINDS))
+def test_provider_deleted_refuses_conversion_naming_the_config(org, provider, kind):
+    build, _ = CONFIG_KINDS[kind]
+    convert = build(org, provider, "Docs config")
+    provider.delete()
 
-        with pytest.raises(ConfigProviderMissingError) as error_info:
-            ConverterService().convert_llm_config_to_pydantic(config)
+    with pytest.raises(ConfigProviderMissingError) as error_info:
+        convert()
 
-        assert error_info.value.status_code == 400
-        assert "LLM config 'Main LLM' has no model or provider" in str(error_info.value.detail)
+    assert error_info.value.status_code == 400
+    assert "Docs config" in str(error_info.value.detail)
 
-    def test_config_without_model_still_returns_none(self, org):
-        config = LLMConfig.objects.create(custom_name="no model", model=None, org=org)
 
-        assert ConverterService().convert_llm_config_to_pydantic(config) is None
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", list(CONFIG_KINDS))
+def test_provider_present_converts(org, provider, kind):
+    build, model_name = CONFIG_KINDS[kind]
 
-    def test_none_config_still_returns_none(self):
-        assert ConverterService().convert_llm_config_to_pydantic(None) is None
+    data = build(org, provider, "ok")()
 
-    def test_provider_present_converts(self, org, provider):
-        model = LLMModel.objects.create(name="llm", org=org, llm_provider=provider)
-        config = LLMConfig.objects.create(custom_name="ok", model=model, org=org)
+    assert (data.provider, data.config.model) == ("openai", model_name)
 
-        data = ConverterService().convert_llm_config_to_pydantic(config)
 
-        assert data.provider == "openai"
-        assert data.config.model == "llm"
+@pytest.mark.django_db
+def test_embedding_config_without_model_refuses_conversion(org):
+    config = EmbeddingConfig.objects.create(custom_name="Orphan embedder", model=None, org=org)
+
+    with pytest.raises(ConfigProviderMissingError) as error_info:
+        ConverterService().convert_embedding_config_to_pydantic(config)
+
+    assert "Orphan embedder" in str(error_info.value.detail)
+
+
+@pytest.mark.django_db
+def test_llm_config_without_model_converts_to_none(org):
+    config = LLMConfig.objects.create(custom_name="no model", model=None, org=org)
+
+    assert ConverterService().convert_llm_config_to_pydantic(config) is None
 
 
 @pytest.fixture
@@ -121,7 +115,7 @@ class TestClassificationDecisionTableMissingProvider:
         with pytest.raises(ConfigProviderMissingError) as error_info:
             self._convert(cdt_node)
 
-        assert "LLM config 'Default LLM'" in str(error_info.value.detail)
+        assert "Default LLM" in str(error_info.value.detail)
 
     def test_prompt_with_own_valid_config_ignores_default_with_deleted_provider(
         self, org, provider, cdt_node

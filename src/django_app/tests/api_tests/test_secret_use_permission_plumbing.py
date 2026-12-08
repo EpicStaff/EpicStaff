@@ -29,22 +29,13 @@ def admin_client(db, django_user_model, org):
 
 @pytest.mark.django_db
 class TestUseIsReportedToTheFrontend:
-    def test_permissions_me_reports_use_for_an_org_admin(self, admin_client):
+    def test_permissions_me_reports_use_on_secrets_and_not_on_crud_only_resources(self, admin_client):
         response = admin_client.get("/api/permissions/me/")
 
         assert response.status_code == 200
-        assert "use" in response.json()["permissions"]["secrets"]
-
-    def test_permissions_me_reports_crud_without_use_on_key_value_tables(self, admin_client):
-        response = admin_client.get("/api/permissions/me/")
-
-        assert response.status_code == 200
-        assert response.json()["permissions"]["key_value_tables"] == [
-            "create",
-            "read",
-            "update",
-            "delete",
-        ]
+        permissions = response.json()["permissions"]
+        assert "use" in permissions["secrets"]
+        assert permissions["key_value_tables"] == ["create", "read", "update", "delete"]
 
     def test_catalog_lists_use_as_applicable_to_secrets_and_flows_only(self, admin_client):
         catalog = admin_client.get("/api/permissions/catalog/").json()

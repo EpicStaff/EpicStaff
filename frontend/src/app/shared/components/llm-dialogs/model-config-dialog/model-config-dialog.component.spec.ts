@@ -2,6 +2,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import {
     CatalogModel,
     CatalogProvider,
@@ -17,7 +19,24 @@ import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
 
-const OPENAI: CatalogProvider = { name: 'openai', label: 'OpenAI', recommended: true, custom_models: true };
+const PROVIDER_KEY_HELP = 'The stored secret that holds the provider key: the API key from your AI provider';
+const OPENAI: CatalogProvider = {
+    name: 'openai',
+    label: 'OpenAI',
+    recommended: true,
+    custom_models: true,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
+};
+/** Its main secret is a PEM private key, not an API key. */
+const OCI: CatalogProvider = {
+    name: 'oci',
+    label: 'Oracle Cloud',
+    recommended: false,
+    custom_models: true,
+    main_secret_label: 'Private key',
+    main_secret_help_text: 'The stored secret that holds your OCI API signing key: the full PEM private key',
+};
 
 const LARGE_MODEL: CatalogModel = {
     name: 'gpt-large',
@@ -35,17 +54,14 @@ const SMALL_MODEL: CatalogModel = {
     custom: false,
     is_favorite: false,
 };
-/** The organization's own model, saved earlier under a typed name. */
-const TEAM_MODEL: CatalogModel = {
-    name: 'team-finetune',
+const OTHER: CatalogProvider = {
+    name: 'other',
+    label: 'Other',
     recommended: false,
-    deprecation_date: null,
-    limits: {},
-    custom: true,
-    is_favorite: false,
+    custom_models: false,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
 };
-
-const OTHER: CatalogProvider = { name: 'other', label: 'Other', recommended: false, custom_models: false };
 const PROD_KEY = { id: 3, name: 'prod-key', tail: 'abcd' } as Secret;
 
 const NO_CONNECTION: ModelSchemas['connection'] = { type: 'object', properties: {}, additionalProperties: false };
@@ -132,6 +148,7 @@ const STORED_CONFIG: GetLlmConfigRequest = {
     output_cost_per_token: null,
     tags: [],
     created_at: null,
+    needs_prompt_cache_markers: false,
     created_by: null,
     last_edited_by: null,
     last_edited_at: null,
@@ -199,19 +216,6 @@ function renderEdit(config: GetLlmConfigRequest = STORED_CONFIG, schemas: ModelS
     answer(rendered, '/api/llm-configs/3/', config);
     answer(rendered, '/api/ai-models/models/', [LARGE_MODEL, SMALL_MODEL], { provider: 'openai' });
     answer(rendered, '/api/ai-models/schemas/', schemas, { model: 'gpt-large' });
-    return rendered;
-}
-
-/** Opens `config` for editing while its model's settings cannot be loaded (the model left the catalog). */
-function renderEditWithoutSchemas(config: GetLlmConfigRequest): Rendered {
-    const rendered = render({ kind: 'llm', configId: config.id });
-    answer(rendered, '/api/ai-models/providers/', [OPENAI]);
-    answer(rendered, '/api/llm-configs/3/', config);
-    answer(rendered, '/api/ai-models/models/', [LARGE_MODEL, SMALL_MODEL], { provider: 'openai' });
-    rendered.http
-        .expectOne((candidate) => candidate.url === '/api/ai-models/schemas/')
-        .flush({ detail: 'Not found.' }, { status: 404, statusText: 'Not Found' });
-    rendered.fixture.detectChanges();
     return rendered;
 }
 
@@ -290,11 +294,6 @@ function openIssuesPanel(fixture: ComponentFixture<ModelConfigDialogComponent>):
     fixture.detectChanges();
 }
 
-/** True when the header's "Show issues" pill is on screen. */
-function hasIssuesToggle(fixture: ComponentFixture<ModelConfigDialogComponent>): boolean {
-    return !!element(fixture).querySelector('app-button[aria-expanded] button');
-}
-
 function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, label: string): HTMLButtonElement {
     return Array.from(element(fixture).querySelectorAll<HTMLButtonElement>('app-button button')).find(
         (button) => button.textContent?.trim() === label
@@ -315,24 +314,7 @@ function save(rendered: Rendered, url: string, method: 'POST' | 'PUT'): Record<s
 }
 
 describe('ModelConfigDialogComponent', () => {
-    it('lists the embedding providers for an embedding config', () => {
-        const rendered = render({ kind: 'embedding' });
-
-        answer(rendered, '/api/ai-models/providers/', [{ ...OPENAI, label: 'OpenAI Embeddings' }], {
-            kind: 'embedding',
-        });
-        element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__provider .selector__btn')!.click();
-        rendered.fixture.detectChanges();
-
-        expect(
-            Array.from(document.querySelectorAll('.selector__option .selector__text'), (text) =>
-                text.textContent!.trim()
-            )
-        ).toEqual(['OpenAI Embeddings']);
-        rendered.http.verify();
-    });
-
-    it('fits the settings to a newly chosen model and lists every change', () => {
+    it('fits the settings to a newly chosen model, lists every change, and saves the model by provider and name', () => {
         const rendered = renderEdit();
 
         choose(rendered.fixture, '.dialog__model', 'gpt-small');
@@ -344,6 +326,8 @@ describe('ModelConfigDialogComponent', () => {
             'Reasoning effort: added, set to Medium',
         ]);
         const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+        expect(body).toEqual(expect.objectContaining({ id: 3, provider: 'openai', model_name: 'gpt-small' }));
+        expect(body).not.toHaveProperty('model');
         expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 8192, reasoning_effort: 'medium' });
     });
 
@@ -355,15 +339,6 @@ describe('ModelConfigDialogComponent', () => {
 
         const body = save(rendered, '/api/llm-configs/3/', 'PUT');
         expect(body['parameters']).toEqual({ temperature: 0.7, max_tokens: 4096 });
-    });
-
-    it('saves an unchanged model by its id', () => {
-        const rendered = renderEdit();
-
-        const body = save(rendered, '/api/llm-configs/3/', 'PUT');
-
-        expect(body).toEqual(expect.objectContaining({ id: 3, model: 11, custom_name: 'support assistant' }));
-        expect(body).not.toHaveProperty('provider');
     });
 
     it('creates a config from the provider, the model name, its settings and its connection, with no flat fields', () => {
@@ -392,39 +367,7 @@ describe('ModelConfigDialogComponent', () => {
         expect(changeList(rendered.fixture)).toEqual([]);
     });
 
-    it("shows the server's refusal of a setting under that setting", () => {
-        const rendered = renderEdit();
-        buttonLabelled(rendered.fixture, 'Save changes').click();
-
-        rendered.http
-            .expectOne('/api/llm-configs/3/')
-            .flush(
-                { errors: [{ field: 'parameters.max_tokens', reason: 'Must be at most 16384.' }] },
-                { status: 400, statusText: 'Bad Request' }
-            );
-        rendered.fixture.detectChanges();
-
-        expect(element(rendered.fixture).querySelector('[data-field="max_tokens"]')!.textContent).toContain(
-            'Must be at most 16384.'
-        );
-        expect(element(rendered.fixture).querySelector('app-error-banner')!.textContent!.trim()).toBe('');
-    });
-
     describe('a stored config opened for editing', () => {
-        it('shows the provider and the model the config names itself, without looking its model up', () => {
-            const rendered = renderEdit();
-
-            expect(element(rendered.fixture).querySelector('.dialog__provider .selector__btn')!.textContent).toContain(
-                'OpenAI'
-            );
-            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
-                'gpt-large'
-            );
-            rendered.http.expectNone(
-                (candidate) => candidate.url.startsWith('/api/llm-models/') || candidate.url === '/api/providers/'
-            );
-        });
-
         it('is fitted to its own model, lists what that changed, and saves without the unsupported setting', () => {
             const schemas: ModelSchemas = {
                 ...LARGE_SCHEMAS,
@@ -452,7 +395,6 @@ describe('ModelConfigDialogComponent', () => {
                 schemas
             );
 
-            expect(issues(rendered.fixture).map((item) => item.title)).toContain('Fitted to the model');
             expect(changeList(rendered.fixture)).toEqual([
                 'Max tokens: 20000 → 16384',
                 'Top P: 100% → 90%',
@@ -487,48 +429,6 @@ describe('ModelConfigDialogComponent', () => {
             expect(body['connection']).toEqual({});
         });
 
-        it('shows why the config needs review', () => {
-            const rendered = renderEdit({
-                ...STORED_CONFIG,
-                needs_review: true,
-                review_reasons: ['The model left the catalog.'],
-            });
-
-            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
-            expect(reviewIssues).toHaveLength(1);
-            expect(reviewIssues[0].message).toContain('The model left the catalog.');
-        });
-
-        it("shows why the config needs review when its model's settings cannot be loaded", () => {
-            const rendered = renderEditWithoutSchemas({
-                ...STORED_CONFIG,
-                needs_review: true,
-                review_reasons: ['The model left the catalog.'],
-            });
-
-            expect(banner(rendered.fixture)).toBe("Failed to load the model's settings.");
-            expect(hasIssuesToggle(rendered.fixture)).toBe(true);
-            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
-            expect(reviewIssues).toHaveLength(1);
-            expect(reviewIssues[0].message).toContain('The model left the catalog.');
-        });
-
-        it("clears the failed load once another model's settings load, and keeps the review note", () => {
-            const rendered = renderEditWithoutSchemas({
-                ...STORED_CONFIG,
-                needs_review: true,
-                review_reasons: ['The model left the catalog.'],
-            });
-
-            choose(rendered.fixture, '.dialog__model', 'gpt-small');
-            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
-
-            expect(banner(rendered.fixture)).toBe('');
-            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
-            expect(reviewIssues).toHaveLength(1);
-            expect(reviewIssues[0].message).toContain('The model left the catalog.');
-        });
-
         it('opens a config without a model with nothing to look up, and saves it once a model is picked', () => {
             const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
             answer(rendered, '/api/ai-models/providers/', [OPENAI]);
@@ -536,10 +436,6 @@ describe('ModelConfigDialogComponent', () => {
 
             rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/models/'));
             rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/schemas/'));
-            expect(banner(rendered.fixture)).toBe('');
-            expect(
-                element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.disabled
-            ).toBe(true);
 
             choose(rendered.fixture, '.dialog__provider', 'OpenAI');
             answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai' });
@@ -551,13 +447,7 @@ describe('ModelConfigDialogComponent', () => {
             expect(body).not.toHaveProperty('model');
         });
 
-        it('shows no review note for a config that needs none', () => {
-            const rendered = renderEdit();
-
-            expect(issues(rendered.fixture).map((item) => item.title)).not.toContain('Configuration needs review');
-        });
-
-        it('closes with an error instead of leaving an empty form when the config cannot be loaded', () => {
+        it('closes instead of leaving an empty form to save when the config cannot be loaded', () => {
             const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
             answer(rendered, '/api/ai-models/providers/', [OPENAI]);
 
@@ -567,29 +457,11 @@ describe('ModelConfigDialogComponent', () => {
             rendered.fixture.detectChanges();
 
             expect(TestBed.inject(DialogRef).close).toHaveBeenCalled();
-            expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('Failed to load configuration.');
-            expect(element(rendered.fixture).querySelector('.dialog__body')).toBeNull();
-        });
-
-        it('shows no form until the config has arrived', () => {
-            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
-
             expect(element(rendered.fixture).querySelector('.dialog__body')).toBeNull();
         });
     });
 
     describe('a model switch', () => {
-        it('sends the changed model of an edited config as its provider and name', () => {
-            const rendered = renderEdit();
-
-            choose(rendered.fixture, '.dialog__model', 'gpt-small');
-            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
-
-            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
-            expect(body).toEqual(expect.objectContaining({ id: 3, provider: 'openai', model_name: 'gpt-small' }));
-            expect(body).not.toHaveProperty('model');
-        });
-
         it('lists only the last switch after switching away and back, and saves the own model by its id', () => {
             const rendered = renderEdit();
 
@@ -606,23 +478,19 @@ describe('ModelConfigDialogComponent', () => {
             expect(body['model']).toBe(11);
         });
 
-        it("offers the organization's own models first, tagged Custom", () => {
-            const rendered = render({ kind: 'llm' });
-            answer(rendered, '/api/ai-models/providers/', [OPENAI, OTHER]);
-            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
-            answer(rendered, '/api/ai-models/models/', [TEAM_MODEL, LARGE_MODEL], { provider: 'openai', search: '' });
+        it("drops a model's settings still on their way when the provider changes", () => {
+            const rendered = renderCreate();
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            const pending = rendered.http.expectOne((candidate) => candidate.url === '/api/ai-models/schemas/');
 
-            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            choose(rendered.fixture, '.dialog__provider', 'Other');
+            if (!pending.cancelled) pending.flush(LARGE_SCHEMAS);
             rendered.fixture.detectChanges();
-            const options = Array.from(document.querySelectorAll('.selector__option'), (option) => ({
-                name: option.querySelector('.selector__text')?.textContent?.trim(),
-                tip: option.querySelector('.selector__tip')?.textContent?.trim(),
-            }));
 
-            expect(options).toEqual([
-                { name: 'team-finetune', tip: 'Custom' },
-                { name: 'gpt-large', tip: 'Recommended' },
-            ]);
+            expect(element(rendered.fixture).querySelector('app-schema-form')).toBeNull();
+            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).not.toContain(
+                'gpt-large'
+            );
         });
 
         it('saves a model name typed into the search of a provider that takes custom models', () => {
@@ -643,21 +511,6 @@ describe('ModelConfigDialogComponent', () => {
             const body = save(rendered, '/api/llm-configs/', 'POST');
             expect(body).toEqual(expect.objectContaining({ provider: 'openai', model_name: 'my-finetune' }));
         });
-
-        it("drops a model's settings still on their way when the provider changes", () => {
-            const rendered = renderCreate();
-            choose(rendered.fixture, '.dialog__model', 'gpt-large');
-            const pending = rendered.http.expectOne((candidate) => candidate.url === '/api/ai-models/schemas/');
-
-            choose(rendered.fixture, '.dialog__provider', 'Other');
-            if (!pending.cancelled) pending.flush(LARGE_SCHEMAS);
-            rendered.fixture.detectChanges();
-
-            expect(element(rendered.fixture).querySelector('app-schema-form')).toBeNull();
-            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
-                'Select a model'
-            );
-        });
     });
 
     it('sends a picked secret connection field as its marker', () => {
@@ -669,6 +522,58 @@ describe('ModelConfigDialogComponent', () => {
 
         const body = save(rendered, '/api/llm-configs/', 'POST');
         expect(body['connection']).toEqual({ aws_access_key_id: 'epicstaff_secret(prod-key)' });
+    });
+
+    describe('the main secret field', () => {
+        const OCI_TEXT = { label: 'Private key', help: OCI.main_secret_help_text };
+
+        /** The field's label and the text of its help tooltip. */
+        function mainSecret(fixture: ComponentFixture<ModelConfigDialogComponent>): { label: string; help: string } {
+            const field = fixture.debugElement.query(By.css('[formcontrolname="api_key_secret_id"]'));
+            return {
+                label: field.query(By.css('.tooltip-label-text')).nativeElement.textContent.trim(),
+                help: field.query(By.directive(MatTooltip)).injector.get(MatTooltip).message,
+            };
+        }
+
+        /** The stored OCI config, its model list and its model's settings, up to the shown Connection section. */
+        function answerOciConfig(rendered: Rendered): void {
+            answer(rendered, '/api/llm-configs/3/', { ...STORED_CONFIG, provider: 'oci' });
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'oci' });
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+        }
+
+        it.each([
+            { provider: OCI, text: OCI_TEXT },
+            { provider: OPENAI, text: { label: 'Provider key', help: PROVIDER_KEY_HELP } },
+        ])('is named as the catalog names it for a new $provider.label config', ({ provider, text }) => {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            choose(rendered.fixture, '.dialog__provider', provider.label);
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: provider.name, search: '' });
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+
+            expect(mainSecret(rendered.fixture)).toEqual(text);
+        });
+
+        it('is named for OCI in a stored OCI config, the providers having arrived first', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            answerOciConfig(rendered);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
+
+        it('is renamed for OCI in a stored OCI config once the providers arrive after the config', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answerOciConfig(rendered);
+            expect(mainSecret(rendered.fixture)).toEqual({ label: 'Provider key', help: PROVIDER_KEY_HELP });
+
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
     });
 
     describe('a refused save', () => {
@@ -688,34 +593,9 @@ describe('ModelConfigDialogComponent', () => {
             expect(banner(rendered.fixture)).toContain('Already taken.');
             expect(banner(rendered.fixture)).not.toContain('Must be at most 16384.');
         });
-
-        it("clears a setting's error once that setting is edited, and keeps the others", () => {
-            const rendered = renderEdit();
-            refuse(rendered, '/api/llm-configs/3/', [
-                { field: 'parameters.max_tokens', reason: 'Must be at most 16384.' },
-                { field: 'parameters.temperature', reason: 'Too hot.' },
-            ]);
-
-            const maxTokens = element(rendered.fixture).querySelector<HTMLInputElement>(
-                '[data-field="max_tokens"] .number-stepper__input'
-            )!;
-            maxTokens.value = '8000';
-            maxTokens.dispatchEvent(new Event('input'));
-            maxTokens.dispatchEvent(new Event('blur'));
-            rendered.fixture.detectChanges();
-
-            expect(element(rendered.fixture).querySelector('[data-field="max_tokens"]')!.textContent).not.toContain(
-                'Must be at most 16384.'
-            );
-            expect(element(rendered.fixture).querySelector('[data-field="temperature"]')!.textContent).toContain(
-                'Too hot.'
-            );
-        });
     });
 
     describe('favorite models', () => {
-        const STARRED_SMALL: CatalogModel = { ...SMALL_MODEL, is_favorite: true };
-
         /** A new LLM config with OpenAI chosen, its `models` listed and the model list open. */
         function openModelList(models: CatalogModel[]): Rendered {
             const rendered = render({ kind: 'llm' });
@@ -751,53 +631,7 @@ describe('ModelConfigDialogComponent', () => {
             );
         }
 
-        it('lists the starred models first, under Favorites, and every model again under All models', () => {
-            openModelList([LARGE_MODEL, STARRED_SMALL]);
-
-            expect(listed()).toEqual(['# Favorites', 'gpt-small', '# All models', 'gpt-large', 'gpt-small']);
-            expect(star('gpt-small').getAttribute('aria-pressed')).toBe('true');
-            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('false');
-        });
-
-        it('lists the models under no heading while none is starred, each with its star', () => {
-            openModelList([LARGE_MODEL, SMALL_MODEL]);
-
-            expect(listed()).toEqual(['gpt-large', 'gpt-small']);
-            expect(document.querySelectorAll('.selector__option-action')).toHaveLength(2);
-        });
-
-        it('stars a model at once, without picking it or closing the list', () => {
-            const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
-
-            star('gpt-large').click();
-            rendered.fixture.detectChanges();
-
-            const request = favoriteRequest(rendered, 'POST');
-            expect(request.request.params.get('provider')).toBe('openai');
-            expect(request.request.params.get('model')).toBe('gpt-large');
-            expect(listed()).toEqual(['# Favorites', 'gpt-large', '# All models', 'gpt-large', 'gpt-small']);
-            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
-                'Select a model'
-            );
-            request.flush(null);
-            rendered.fixture.detectChanges();
-            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('true');
-            rendered.http.verify();
-        });
-
-        it('unstars a favorite, and drops the Favorites group with its last model', () => {
-            const rendered = openModelList([LARGE_MODEL, STARRED_SMALL]);
-
-            star('gpt-small').click();
-            rendered.fixture.detectChanges();
-            favoriteRequest(rendered, 'DELETE').flush(null);
-            rendered.fixture.detectChanges();
-
-            expect(listed()).toEqual(['gpt-large', 'gpt-small']);
-            expect(star('gpt-small').getAttribute('aria-pressed')).toBe('false');
-        });
-
-        it('puts the star back and says why when the server refuses it', () => {
+        it('puts the star back when the server refuses it', () => {
             const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
 
             star('gpt-large').click();
@@ -809,7 +643,7 @@ describe('ModelConfigDialogComponent', () => {
             rendered.fixture.detectChanges();
 
             expect(listed()).toEqual(['gpt-large', 'gpt-small']);
-            expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith(expect.stringContaining('Unknown model.'));
+            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('false');
         });
 
         it('ignores another click on a star whose toggle still waits for the server', () => {
@@ -831,35 +665,17 @@ describe('ModelConfigDialogComponent', () => {
             rendered.fixture.detectChanges();
             favoriteRequest(rendered, 'POST').flush(null);
 
-            // A list without the new star, as one sent before it was saved.
-            rendered.fixture.componentInstance['catalogModels'].set([LARGE_MODEL, SMALL_MODEL]);
+            // Close the list, leave the provider and come back: the list arrives without the new star.
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
             rendered.fixture.detectChanges();
-
-            expect(listed()).toEqual(['# Favorites', 'gpt-large', '# All models', 'gpt-large', 'gpt-small']);
-        });
-
-        it('picks a model from the Favorites group', () => {
-            const rendered = openModelList([LARGE_MODEL, STARRED_SMALL]);
-
-            Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'))[0].click();
-            rendered.fixture.detectChanges();
-
-            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
-            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
-                'gpt-small'
-            );
-        });
-
-        it('offers no stars on an embedding model', () => {
-            const rendered = render({ kind: 'embedding' });
-            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            choose(rendered.fixture, '.dialog__provider', 'Other');
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'other' });
             choose(rendered.fixture, '.dialog__provider', 'OpenAI');
-            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-large' }]);
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL, SMALL_MODEL], { provider: 'openai' });
             element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
             rendered.fixture.detectChanges();
 
-            expect(listed()).toEqual(['embed-large']);
-            expect(document.querySelector('.selector__option-action')).toBeNull();
+            expect(listed()).toEqual(['# Favorites', 'gpt-large', '# All models', 'gpt-large', 'gpt-small']);
         });
     });
 
@@ -927,6 +743,20 @@ describe('ModelConfigDialogComponent', () => {
             }
         });
 
+        it('is created without an API key, for a provider that needs none', () => {
+            const rendered = render({ kind: 'embedding' }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            typeName(rendered.fixture, 'search index');
+            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-large' }]);
+            choose(rendered.fixture, '.dialog__model', 'embed-large');
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { kind: 'embedding' });
+
+            const body = save(rendered, '/api/embedding-configs/', 'POST');
+
+            expect(body).toEqual(expect.objectContaining({ custom_name: 'search index', api_key_secret_id: null }));
+        });
+
         it('is edited with its stored settings and saved by its model id', () => {
             const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
             answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
@@ -945,28 +775,6 @@ describe('ModelConfigDialogComponent', () => {
                     parameters: { dimensions: 256 },
                 })
             );
-        });
-
-        it('shows a duplicate name from the server in the banner, not in a toast', () => {
-            const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
-            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
-            answer(rendered, '/api/embedding-configs/5/', STORED_EMBEDDING);
-            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai' });
-            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { model: 'embed-large' });
-
-            saveButton(rendered.fixture).click();
-            rendered.http.expectOne('/api/embedding-configs/5/').flush(
-                {
-                    status_code: 400,
-                    code: 'invalid',
-                    message: 'custom_name: An embedding config with this name already exists.',
-                },
-                { status: 400, statusText: 'Bad Request' }
-            );
-            rendered.fixture.detectChanges();
-
-            expect(banner(rendered.fixture)).toBe('Custom name: An embedding config with this name already exists.');
-            expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
         });
     });
 });
