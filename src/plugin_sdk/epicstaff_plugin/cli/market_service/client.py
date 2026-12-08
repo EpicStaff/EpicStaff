@@ -5,6 +5,8 @@ Every path a command gives is below `/api/cli`. How the credential is kept to it
 - only `https://` is spoken, or `http://` to `localhost`/`127.0.0.1` with `--allow-http`;
 - every request goes to that origin, and the bearer is attached only when the request's origin
   is that origin;
+- an `https://` address whose server answers plain http is a wrong address (`market_not_https`,
+  exit 2), not a market to try again later;
 - a redirect is never followed: it is reported as a refusal;
 - cookies are neither kept nor sent, since the market refuses a CLI request that carries one;
 - the credential is never printed, and `httpx` and `httpcore` log records have every market
@@ -21,17 +23,18 @@ import logging
 import os
 import re
 import secrets
+import ssl
 from collections.abc import Iterator
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from typing import Any, BinaryIO, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
-from epicstaff_plugin.cli.market_service.profiles import Secret
-from epicstaff_plugin.cli.market_service.render import exit_code_for, shown
+from epicstaff_plugin.cli.market_service.profiles import LOCAL_HOSTS, Secret
+from epicstaff_plugin.cli.market_service.render import MARKET_NOT_HTTPS, exit_code_for, shown
 from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_TRY_LATER, EXIT_USAGE, CommandError
 
 API_ROOT = "/api/cli"
@@ -316,11 +319,46 @@ def _params(params: dict[str, str] | None) -> dict[str, str] | None:
     return {key: value for key, value in params.items() if value is not None}
 
 
-def _unreachable(origin: str, error: httpx.HTTPError) -> MarketError:
+def _unreachable(origin: str, error: httpx.HTTPError) -> CommandError:
+    if origin.startswith("https://") and _answers_plain_http(error):
+        return _not_https(origin)
     return MarketError(
         f"cannot reach the market at {origin}: {shown(str(error)) or type(error).__name__}",
         code="unreachable",
         unreachable=True,
+    )
+
+
+_PLAIN_HTTP_REASON = "WRONG_VERSION_NUMBER"
+
+
+def _answers_plain_http(error: BaseException) -> bool:
+    """Whether the TLS handshake failed because the server answered plain http: OpenSSL reads
+    an http answer as a record of an unknown TLS version (`WRONG_VERSION_NUMBER`)."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLError) and current.reason == _PLAIN_HTTP_REASON:
+            return True
+        if _PLAIN_HTTP_REASON in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _not_https(origin: str) -> CommandError:
+    """An https:// market address whose server speaks plain http: asking again never helps."""
+    parts = urlsplit(origin)
+    address = parts.netloc
+    if (parts.hostname or "") in LOCAL_HOSTS:
+        hint = f"use http://{address} with --allow-http"
+    else:
+        hint = "the server does not speak https: check the market's address"
+    return CommandError(
+        f"{address} answers plain http, not https; {hint}",
+        code=MARKET_NOT_HTTPS.name,
+        exit_code=MARKET_NOT_HTTPS.exit_code,
     )
 
 

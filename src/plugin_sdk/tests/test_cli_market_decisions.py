@@ -4,11 +4,13 @@ read from the terminal, a token never confirms, a token's request becomes a pend
 code its error code maps to."""
 
 import json
+import ssl
 
 import httpx
 import pytest
 
 from epicstaff_plugin.cli.main import main
+from epicstaff_plugin.cli.market_service import client as client_module
 from epicstaff_plugin.cli.market_service.render import exit_code_for
 from fake_market import ADMIN_TOKEN, CODE, DEVELOPER_TOKEN, ORIGIN, PASSWORD, SESSION, clean_user, error, install
 
@@ -209,6 +211,34 @@ def test_approving_a_pending_action_asks_for_password_and_code_and_reports_a_fai
 )
 def test_a_market_error_code_maps_to_its_documented_exit_code(code, status, unreachable, exit_code):
     assert exit_code_for(code, status, unreachable=unreachable) == exit_code
+
+
+def _answers_plain_http(request):
+    """What httpx raises when an https:// request reaches a server that speaks plain http."""
+    try:
+        raise ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)")
+    except ssl.SSLError as handshake:
+        handshake.reason = "WRONG_VERSION_NUMBER"
+        raise httpx.ConnectError(str(handshake), request=request) from handshake
+
+
+@pytest.mark.parametrize(
+    ("origin", "hint"),
+    [
+        ("https://localhost:8090", "use http://localhost:8090 with --allow-http"),
+        ("https://market.example.com", "the server does not speak https"),
+    ],
+    ids=["local", "remote"],
+)
+def test_an_https_address_that_answers_plain_http_is_a_usage_error_not_try_later(origin, hint, fake, monkeypatch, capsys):
+    _as(monkeypatch, DEVELOPER_TOKEN)
+    monkeypatch.setattr(client_module, "_create_transport", lambda: httpx.MockTransport(_answers_plain_http))
+
+    assert main(["market", "whoami", "--market", origin, "--json"]) == 2
+
+    failure = json.loads(capsys.readouterr().out)["error"]
+    assert failure["code"] == "market_not_https"
+    assert "answers plain http, not https" in failure["message"] and hint in failure["message"]
 
 
 def test_a_refusal_with_json_is_one_envelope_with_the_market_s_error(fake, monkeypatch, capsys):

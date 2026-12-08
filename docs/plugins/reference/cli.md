@@ -918,7 +918,7 @@ outside ASCII escaped):
 ```
 
 `code` is the market's error code, or one of this tool's: `usage`, `not_signed_in`,
-`unreachable`, `redirect`, `answer_invalid`, `human_confirmation_required`, `outcome_unknown`,
+`unreachable`, `market_not_https`, `redirect`, `answer_invalid`, `human_confirmation_required`, `outcome_unknown`,
 `pending_action_rejected` (`_failed`, `_cancelled`, `_expired`, and `_approved` when it
 was approved but its run answered other than 2xx, exit `1`), `build_failed`,
 `build_rejected`, `package_invalid`, `signature_invalid`. A wrong option is the `usage` document,
@@ -937,7 +937,7 @@ the terminal only.
 |---|---|---|
 | `0` | Done | Also: a token's request became a pending action (without `--wait`) |
 | `1` | Refused | A 4xx none of the rows below covers (`not_found`, `invalid_*`, conflicts, `confirmation_failed`, `too_many_pending_actions`, `not_pending`, `pending_action_expired`), a package or rule problem, an answer from the market this tool cannot use (`answer_invalid`, `answer_not_json`, `challenge_mismatch`). With `--wait`: the build failed or was rejected; the pending action was rejected, failed, cancelled or expired, or approved but its run did not succeed (`pending_action_approved`) |
-| `2` | Usage | A bad option, a missing file, an output that exists, an unusable credentials file |
+| `2` | Usage | A bad option, a missing file, an output that exists, an unusable credentials file, an `https://` market address whose server answers plain http (`market_not_https`: for `localhost` or `127.0.0.1`, give `http://` with `--allow-http`) |
 | `3` | Outcome unknown | `--wait` ended before a decision |
 | `4` | Sign in | Nothing kept for the market, a file from an earlier version, or a 401: `token_invalid`, `token_expired`, `token_revoked`, `developer_blocked`, `session_expired`, `invalid_credentials`, `invalid_code` |
 | `5` | Not permitted | `forbidden`, `scope_missing`, `personal_sign_in_required`, `plugin_not_in_token`, `two_factor_enrollment_required`, `two_factor_required_for_cli_decisions` |

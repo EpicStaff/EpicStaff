@@ -59,9 +59,18 @@ NOT_PERMITTED_CODES = frozenset(
 HUMAN_CONFIRMATION_REQUIRED = "human_confirmation_required"
 """The code of exit 6 when this tool, not the market, needed a person at a terminal."""
 
+MARKET_NOT_HTTPS = ErrorCode(
+    "market_not_https",
+    EXIT_USAGE,
+    "the https:// market address answers plain http: give http:// with --allow-http for "
+    "localhost, else the right address",
+)
+"""A wrong address, not an unreachable market: asking again gets the same answer."""
+
 MARKET_SERVICE_ERROR_CODES: tuple[ErrorCode, ...] = (
     ErrorCode("not_signed_in", EXIT_SIGN_IN, "nothing is kept for the market: market login"),
     ErrorCode("unreachable", EXIT_TRY_LATER, "the market could not be reached"),
+    MARKET_NOT_HTTPS,
     ErrorCode("try_later", EXIT_TRY_LATER, "the market could not finish: run it again later"),
     ErrorCode("redirect", EXIT_INVALID, "the market redirected; give its own address"),
     ErrorCode("answer_invalid", EXIT_INVALID, "an answer from the market this tool cannot use"),
