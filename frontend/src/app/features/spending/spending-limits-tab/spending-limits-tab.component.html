@@ -1,10 +1,20 @@
 <section class="spending">
     <header class="spending__header">
-        <h3 class="spending__title text-h3">Spending limits</h3>
-        <app-help-tooltip
-            ariaLabel="About cost accuracy"
-            text="Costs are estimates from token counts and model prices. They are close to your provider's bill but not exact."
-        />
+        <div class="spending__heading">
+            <h3 class="spending__title text-h3">Spending limits</h3>
+            <app-help-tooltip
+                ariaLabel="About cost accuracy"
+                text="Costs are estimates from token counts and model prices. They are close to your provider's bill but not exact."
+            />
+        </div>
+        @if (!loadFailed() && spend() !== null) {
+            <app-button
+                type="primary"
+                [disabled]="isSaving() || form.pristine || form.invalid"
+                (click)="save()"
+                >Save</app-button
+            >
+        }
     </header>
 
     @if (loadFailed()) {
@@ -78,13 +88,5 @@
         <p class="spending__note text-body-small">
             Models without a known price count as $0. Set token prices for them in AI Models.
         </p>
-
-        <app-button
-            class="spending__save"
-            type="primary"
-            [disabled]="isSaving() || form.pristine || form.invalid"
-            (click)="save()"
-            >Save</app-button
-        >
     }
 </section>
