@@ -894,7 +894,6 @@ Every market service command but `profiles` and `dev keys proof` takes:
 | Option | Meaning |
 |---|---|
 | `--market <url>` | The market's address, its origin alone, such as `https://market.example.com`. Default: `EPICSTAFF_MARKET_URL`, then the default market `login` kept. `https://`, or `http://` for a market on this machine (`localhost`, `127.0.0.1`, `[::1]`); `http://` to any other host (a LAN address, `host.docker.internal`, `*.local`) is refused. Without a scheme, `localhost:8090` is `http://localhost:8090` and `market.example.com` is `https://market.example.com` |
-| `--allow-http` | Accepted for compatibility and changes nothing: `http://` to `localhost`, `127.0.0.1` or `[::1]` no longer needs it, and to any other host is refused with or without it |
 | `--profile <name>` | The kept credential to use. Default: `EPICSTAFF_MARKET_PROFILE`, then the market's default profile |
 | `--json` | Print exactly one JSON document on standard output ([Output](#output-and---json)); `EPICSTAFF_PLUGIN_OUTPUT=json` does the same |
 | `--no-input` | Never ask at the terminal: a value left out is a usage error (exit `2`), a password or code a person must give exits `6`, at once. Also implied by `--json`, a non-empty `CI` and a standard input that is not a terminal ([Asking for a value left out](#asking-for-a-value-left-out)) |
@@ -1081,7 +1080,7 @@ Sign in to a market service with your e-mail, password and code (a CLI session f
 | `--token-stdin` | Keep an API token (esm_dt_ or esm_at_) read from standard input, instead of signing in |
 | `--token` | Keep an API token, asked at the terminal without echoing it |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** No credential. **Calls:** `POST /api/cli/session`, `POST /api/cli/session/two-factor`, `GET /api/cli/whoami`.
 
@@ -1097,7 +1096,7 @@ End the CLI session on the market and forget it here; a token is only forgotten.
 |---|---|
 | `--all` | Every profile kept for the market |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Any credential: a CLI session or a token. **Calls:** `DELETE /api/cli/session`.
 
@@ -1111,7 +1110,7 @@ Usage: `epicstaff-plugin market whoami [common options]`
 
 Ask the market who the credential belongs to and what it may do.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Any credential: a CLI session or a token. **Calls:** `GET /api/cli/whoami`.
 
@@ -1139,7 +1138,7 @@ Set up a new account from its one-time setup link, choosing its password.
 |---|---|
 | `<LINK>` | The setup link (`https://<market>/setup#<token>`) or its token; asked at the terminal when left out, which keeps it out of your shell history |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** No credential. **Calls:** `POST /api/cli/account-setup/inspect`, `POST /api/cli/account-setup`.
 
@@ -1151,7 +1150,7 @@ Usage: `epicstaff-plugin market account password [common options]`
 
 Change your password (asked at the terminal).
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `PUT /api/cli/account/password`.
 
@@ -1167,7 +1166,7 @@ Change your display name (developers).
 |---|---|
 | `<NAME>` | The new display name |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `PUT /api/cli/account/display-name`.
 
@@ -1179,7 +1178,7 @@ Usage: `epicstaff-plugin market account two-factor status [common options]`
 
 Whether two-factor sign-in is on.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `GET /api/cli/account/two-factor`.
 
@@ -1189,7 +1188,7 @@ Usage: `epicstaff-plugin market account two-factor enable [common options]`
 
 Turn two-factor sign-in on: shows the secret and recovery codes on the terminal only.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `POST /api/cli/account/two-factor`, `POST /api/cli/account/two-factor/confirm`.
 
@@ -1201,7 +1200,7 @@ Usage: `epicstaff-plugin market account two-factor disable [common options]`
 
 Turn two-factor sign-in off.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `DELETE /api/cli/account/two-factor`.
 
@@ -1213,7 +1212,7 @@ Usage: `epicstaff-plugin market account sessions list [common options]`
 
 List your active CLI sessions.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `GET /api/cli/account/cli-sessions`.
 
@@ -1228,7 +1227,7 @@ End one CLI session, or all of them.
 | `<ID>` | The session to end |
 | `--all` | Every CLI session, this one too |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `DELETE /api/cli/account/cli-sessions/{id}`, `DELETE /api/cli/account/cli-sessions`.
 
@@ -1244,7 +1243,7 @@ List your pending actions.
 |---|---|
 | `--status <pending|all>` | Pending only (default), or every action of the last days |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. Not while two-factor enrolment is required. **Calls:** `GET /api/cli/account/pending-actions`.
 
@@ -1260,7 +1259,7 @@ Show a pending action; its request body to its owner only.
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Its owner's CLI session, or the token that asked for it; anyone else gets `not_found`. The stored request body is shown to the owner only. **Calls:** `GET /api/cli/pending-actions/{id}`.
 
@@ -1274,7 +1273,7 @@ Approve a pending action: it runs as you (needs your password and a code).
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. Asks for your password and a two-factor code at the terminal (two-factor sign-in must be on). The action then runs as you, through the same route it asked for. **Calls:** `POST /api/cli/pending-actions/{id}/approve`.
 
@@ -1290,7 +1289,7 @@ Reject a pending action: nothing runs.
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. No confirmation: nothing runs. **Calls:** `POST /api/cli/pending-actions/{id}/reject`.
 
@@ -1304,7 +1303,7 @@ Cancel a pending action (its owner, or the token that asked).
 |---|---|
 | `<ID>` | The pending action's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Its owner's CLI session, or the token that asked for it. **Calls:** `POST /api/cli/pending-actions/{id}/cancel`.
 
@@ -1314,7 +1313,7 @@ Usage: `epicstaff-plugin market dev plugins list [common options]`
 
 List your plugins.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins`.
 
@@ -1328,7 +1327,7 @@ Show a plugin's App page: versions, builds.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`.
 
@@ -1338,7 +1337,7 @@ Usage: `epicstaff-plugin market dev plugin-ids list [common options]`
 
 List the plugin ids registered to you.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugin-ids`.
 
@@ -1352,7 +1351,7 @@ Register a plugin id to you.
 |---|---|
 | `<ID>` | The manifest's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:write` (or a higher level of that area). A token restricted to named plugins may not register an id (`plugin_not_in_token`). **Calls:** `POST /api/cli/developer/plugin-ids`.
 
@@ -1366,7 +1365,7 @@ List your releases.
 |---|---|
 | `--state <verifying|checking|ready|in_review|approved|published|failed|rejected>` | Only this state |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases`.
 
@@ -1382,7 +1381,7 @@ Upload a package you built and signed as a build.
 | `--repository <url>` | Https:// repository you built from, published as declared (needs --commit) |
 | `--commit <sha>` | The commit of --repository you built from |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). A token restricted to named plugins uploads only those (`plugin_not_in_token`). **Calls:** `POST /api/cli/uploads`, `GET /api/cli/uploads/{id}`, and with `--wait` once at the end `GET /api/cli/developer/releases/{id}`.
 
@@ -1407,7 +1406,7 @@ List a plugin's builds.
 | `<PLUGIN>` | The plugin id |
 | `--state <verifying|checking|ready|in_review|approved|published|failed|rejected>` | Only this state |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/builds`.
 
@@ -1421,7 +1420,7 @@ Show a build: state, checks, review.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}`.
 
@@ -1436,7 +1435,7 @@ Print a build's build log.
 | `<ID>` | The build's release id |
 | `--follow` | Keep reading until the build log is finished |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/build-log`.
 
@@ -1454,7 +1453,7 @@ List the findings of a build's checks.
 | `--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>` | One check's findings |
 | `--blocking` | Only the findings that block the release |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/findings`.
 
@@ -1468,7 +1467,7 @@ Show what a build asks for, against the published version.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/permission-diff`.
 
@@ -1482,7 +1481,7 @@ List the files of a build's package.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/files`.
 
@@ -1499,7 +1498,7 @@ Print one text file of a build's package, or save it.
 | `--out <file>` | The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/file?path=`.
 
@@ -1515,7 +1514,7 @@ Show what changed in a build's package since the baseline.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/releases/{id}/package/diff`.
 
@@ -1529,7 +1528,7 @@ Show an upload's state, as `upload --wait` does.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:read` (or a higher level of that area). **Calls:** `GET /api/cli/uploads/{id}`.
 
@@ -1545,7 +1544,7 @@ Submit a ready build for review.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/releases/{id}/submit`.
 
@@ -1559,7 +1558,7 @@ Take a build out of review.
 |---|---|
 | `<ID>` | The build's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/releases/{id}/withdraw`.
 
@@ -1569,7 +1568,7 @@ Usage: `epicstaff-plugin market dev keys list [common options] [--page <n> | --a
 
 List your signing keys.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/keys`.
 
@@ -1583,7 +1582,7 @@ List the uploads a key signed.
 |---|---|
 | `<ID>` | The key's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/keys/{id}/uploads`.
 
@@ -1599,7 +1598,7 @@ Register a public key: asks the market for a challenge, signs it with your secre
 | `--purpose <production|development>` | Required. Production keys sign builds you submit; development keys are refused for uploads |
 | `--label <label>` | Required. The key's name in your key list |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/developer/keys/challenge`, `POST /api/cli/developer/keys`.
 
@@ -1634,7 +1633,7 @@ Revoke one of your signing keys.
 | `<ID>` | The key's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/developer/keys/{id}/revoke`.
 
@@ -1644,7 +1643,7 @@ Usage: `epicstaff-plugin market dev tokens list [common options] [--page <n> | -
 
 List your tokens (never their secrets).
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/developer/tokens`.
 
@@ -1662,7 +1661,7 @@ Create a developer API token, confirmed with your password and code; shown once.
 | `--save-as <profile>` | Keep the token here as this profile instead of printing it |
 | `--plugin <id>` | Restrict the token to this plugin id; repeat for more (at most 25; default: every plugin of yours) (repeat for more) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/developer/tokens`.
 
@@ -1679,7 +1678,7 @@ Revoke one of your tokens.
 | `<ID>` | The token's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/developer/tokens/{id}/revoke`.
 
@@ -1693,7 +1692,7 @@ Show the Store page: published, draft, in review.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/listing`.
 
@@ -1707,7 +1706,7 @@ List the page's revisions.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/listing/history`.
 
@@ -1723,7 +1722,7 @@ Save the page's draft from a JSON file.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--file <file>` | Required. JSON file holding the draft's content, as `show` prints it under draft |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `PUT /api/cli/developer/plugins/{id}/listing/draft`.
 
@@ -1740,7 +1739,7 @@ Discard the page's draft.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `DELETE /api/cli/developer/plugins/{id}/listing/draft`.
 
@@ -1755,7 +1754,7 @@ Submit the draft for review.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/listing/draft/submit`.
 
@@ -1772,7 +1771,7 @@ Show the plugin in the Store, or hide it.
 | `--on` | Show it in the Store |
 | `--off` | Hide it from the Store |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developer/plugins/{id}/listing/listed`.
 
@@ -1788,7 +1787,7 @@ Upload an icon or a screenshot.
 | `<FILE>` | PNG, JPEG, WebP or SVG image |
 | `--kind <icon|screenshot>` | Required. What the image is |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/media?kind=`.
 
@@ -1807,7 +1806,7 @@ Save an image of the page.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}/media/{sha256}`.
 
@@ -1824,7 +1823,7 @@ Delete an image of the page.
 | `<PLUGIN>` | The plugin id |
 | `<SHA256>` | The image's SHA-256 |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `DELETE /api/cli/developer/plugins/{id}/media/{sha256}`.
 
@@ -1841,7 +1840,7 @@ Deprecate a published version, with a message for its users.
 | `<VERSION>` | The version |
 | `--message <message>` | Required. Why, shown in the Store |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developer/plugins/{id}/versions/{version}/deprecation`.
 
@@ -1857,7 +1856,7 @@ Withdraw a version's deprecation.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `<VERSION>` | The version |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** Your CLI session does it at once, with no confirmation. A token with `listing:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/developer/plugins/{id}/versions/{version}/deprecation`.
 
@@ -1871,7 +1870,7 @@ List releases, the review queue first.
 |---|---|
 | `--state <state>` | Only this state, such as in_review |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases`.
 
@@ -1885,7 +1884,7 @@ Show a release: state, checks, review.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}`.
 
@@ -1900,7 +1899,7 @@ Print a release's build log.
 | `<ID>` | The release's release id |
 | `--follow` | Keep reading until the build log is finished |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/build-log`.
 
@@ -1916,7 +1915,7 @@ List the findings of a release's checks.
 | `--kind <secrets|static_analysis|vulnerable_dependencies|licences|hidden_code|lockfiles>` | One check's findings |
 | `--blocking` | Only the findings that block the release |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/findings`.
 
@@ -1930,7 +1929,7 @@ Show what a release asks for, against the published version.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/permission-diff`.
 
@@ -1944,7 +1943,7 @@ List the files of a release's package.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/files`.
 
@@ -1961,7 +1960,7 @@ Print one text file of a release's package, or save it.
 | `--out <file>` | The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/file?path=`.
 
@@ -1977,7 +1976,7 @@ Show what changed in a release's package since the baseline.
 |---|---|
 | `<ID>` | The release's release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package/diff`.
 
@@ -1993,7 +1992,7 @@ Save a release's unsigned package to a file: never unpacked, never run.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}/package`.
 
@@ -2010,7 +2009,7 @@ Approve a release: it is published.
 | `<ID>` | The release id |
 | `--allow-similar <name>` | A look-alike plugin id the checks flagged that you allow; repeat for more (repeat for more) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/approve`.
 
@@ -2025,7 +2024,7 @@ Reject a release; final.
 | `<ID>` | The release id |
 | `--reason <reason>` | Required. Why, shown to the developer |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/reject`.
 
@@ -2039,7 +2038,7 @@ Run a release's checks again.
 |---|---|
 | `<ID>` | The release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/releases/{id}/checks/retry`.
 
@@ -2053,7 +2052,7 @@ Put a release back in the build queue.
 |---|---|
 | `<ID>` | The release id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/releases/{id}/requeue`.
 
@@ -2071,7 +2070,7 @@ Revoke a published release: EpicStaff refuses to install it.
 | `--replacement <version>` | A version to update to instead |
 | `--confirm-version <version>` | The release's version, as a check you name the right one (default: read from the market) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/revoke`.
 
@@ -2088,7 +2087,7 @@ List developers.
 | `--status <status>` | Only this status, such as active or blocked |
 | `--query <text>` | E-mail or name containing this |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers`.
 
@@ -2102,7 +2101,7 @@ Show a developer.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}`.
 
@@ -2116,7 +2115,7 @@ List a developer's account events.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}/history`.
 
@@ -2131,7 +2130,7 @@ List the uploads a developer's key signed.
 | `<DEVELOPER>` | The developer id |
 | `<KEY>` | The key id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `developers:read` (or a higher level of that area). **Calls:** `GET /api/cli/developers/{id}/keys/{key}/uploads`.
 
@@ -2146,7 +2145,7 @@ Invite a developer: prints their one-time setup link.
 | `--email <email>` | Required. Their e-mail address |
 | `--name <name>` | Required. Their display name |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers`.
 
@@ -2163,7 +2162,7 @@ Change a developer's display name.
 | `<ID>` | The developer id |
 | `--name <name>` | Required. Their new display name |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developers/{id}/display-name`.
 
@@ -2179,7 +2178,7 @@ Issue a new one-time setup link for a developer who has not set up yet.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/setup-link`.
 
@@ -2193,7 +2192,7 @@ Reset a developer's password and two-factor sign-in: prints a setup link.
 |---|---|
 | `<ID>` | The developer id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/reset`.
 
@@ -2208,7 +2207,7 @@ Block a developer.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/block`.
 
@@ -2223,7 +2222,7 @@ Lift a developer's block.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/unblock`.
 
@@ -2240,7 +2239,7 @@ Ban a developer.
 | `--revoke-category <security|malicious|broken|policy|legal|other>` | Also revoke what is published, in this category (needs --revoke-reason) |
 | `--revoke-reason <revoke_reason>` | Why the published versions are revoked |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/ban`.
 
@@ -2257,7 +2256,7 @@ Lift a developer's ban.
 | `<ID>` | The developer id |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/unban`.
 
@@ -2273,7 +2272,7 @@ Revoke a developer's signing key.
 | `<KEY>` | Its id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/keys/{key}/revoke`.
 
@@ -2289,7 +2288,7 @@ Revoke a developer's API token.
 | `<TOKEN>` | Its id |
 | `--reason <reason>` | Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/tokens/{token}/revoke`.
 
@@ -2306,7 +2305,7 @@ Revoke every published release a developer's key signed.
 | `--category <security|malicious|broken|policy|legal|other>` | Required. What kind of problem |
 | `--reason <reason>` | Required. Why, shown to every SuperAdmin affected |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers/{id}/keys/{key}/revoke-releases`.
 
@@ -2320,7 +2319,7 @@ List moderation decisions, newest first.
 |---|---|
 | `--kind <kind>` | Only this kind of decision |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/moderation-log`.
 
@@ -2330,7 +2329,7 @@ Usage: `epicstaff-plugin market admin moderation revocations [common options] [-
 
 List revoked releases.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/revocations`.
 
@@ -2340,7 +2339,7 @@ Usage: `epicstaff-plugin market admin plugins list [common options] [--page <n> 
 
 List the registered plugin ids.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins`.
 
@@ -2354,7 +2353,7 @@ Show a plugin's blocks and revocations.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `moderation:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/standing`.
 
@@ -2371,7 +2370,7 @@ Block a plugin: no new release is accepted.
 | `--revoke-category <security|malicious|broken|policy|legal|other>` | Also revoke what is published, in this category (needs --revoke-reason) |
 | `--revoke-reason <revoke_reason>` | Why the published versions are revoked |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/block`.
 
@@ -2388,7 +2387,7 @@ Lift a plugin's block.
 | `<PLUGIN>` | The plugin id |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/unblock`.
 
@@ -2404,7 +2403,7 @@ Revoke every published version of a plugin.
 | `--category <security|malicious|broken|policy|legal|other>` | Required. What kind of problem |
 | `--reason <reason>` | Required. Why, shown to every SuperAdmin affected |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `moderation:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/revoke`.
 
@@ -2414,7 +2413,7 @@ Usage: `epicstaff-plugin market admin admins list [common options]`
 
 List administrators.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/admins`.
 
@@ -2428,7 +2427,7 @@ List an administrator's account events.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/admins/{id}/history`.
 
@@ -2442,7 +2441,7 @@ Add an administrator: prints their one-time setup link.
 |---|---|
 | `--email <email>` | Required. Their e-mail address |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins`.
 
@@ -2456,7 +2455,7 @@ Remove an administrator; their tokens are revoked.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/admins/{id}`.
 
@@ -2470,7 +2469,7 @@ Restore a removed administrator.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins/{id}/restore`.
 
@@ -2484,7 +2483,7 @@ Issue a new one-time setup link for an administrator.
 |---|---|
 | `<ID>` | The administrator's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/admins/{id}/setup-link`.
 
@@ -2494,7 +2493,7 @@ Usage: `epicstaff-plugin market admin pages queue [common options] [--page <n> |
 
 List the pages waiting for review.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/page-reviews`.
 
@@ -2508,7 +2507,7 @@ Show a plugin's Store page.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/listing`.
 
@@ -2522,7 +2521,7 @@ List a page's revisions.
 |---|---|
 | `<PLUGIN>` | The plugin id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/listing/history`.
 
@@ -2538,7 +2537,7 @@ Approve a page revision: it is published in the Store.
 | `<N>` | The revision number |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/approve`.
 
@@ -2557,7 +2556,7 @@ Reject a page revision.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--reason <reason>` | Why, shown to the developer |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/reject`.
 
@@ -2573,7 +2572,7 @@ Save the page's draft from a JSON file.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `--file <file>` | Required. JSON file holding the draft's content, as `show` prints it under draft |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/listing/draft`.
 
@@ -2588,7 +2587,7 @@ Discard the page's draft.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/listing/draft`.
 
@@ -2603,7 +2602,7 @@ Submit the draft for review.
 | `<PLUGIN>` | The plugin id |
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `POST /api/cli/plugins/{id}/listing/draft/submit`.
 
@@ -2620,7 +2619,7 @@ Show the plugin in the Store, or hide it.
 | `--on` | Show it in the Store |
 | `--off` | Hide it from the Store |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/listing/listed`.
 
@@ -2636,7 +2635,7 @@ Upload an icon or a screenshot.
 | `<FILE>` | PNG, JPEG, WebP or SVG image |
 | `--kind <icon|screenshot>` | Required. What the image is |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `POST /api/cli/plugins/{id}/media?kind=`.
 
@@ -2653,7 +2652,7 @@ Save an image of the page.
 | `--out <file>` | Required. The file to write; never the market's file name |
 | `--force` | Replace --out if it exists |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:read` (or a higher level of that area). **Calls:** `GET /api/cli/plugins/{id}/media/{sha256}`.
 
@@ -2668,7 +2667,7 @@ Delete an image of the page.
 | `<PLUGIN>` | The plugin id |
 | `<SHA256>` | The image's SHA-256 |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/media/{sha256}`.
 
@@ -2685,7 +2684,7 @@ Deprecate a published version, with a message for its users.
 | `<VERSION>` | The version |
 | `--message <message>` | Required. Why, shown in the Store |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `PUT /api/cli/plugins/{id}/versions/{version}/deprecation`.
 
@@ -2701,7 +2700,7 @@ Withdraw a version's deprecation.
 | `--revision <n>` | The listing revision you saw (default: read it from the market first) |
 | `<VERSION>` | The version |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. For a market-owned plugin. **Calls:** `DELETE /api/cli/plugins/{id}/versions/{version}/deprecation`.
 
@@ -2711,7 +2710,7 @@ Usage: `epicstaff-plugin market admin check-exceptions list [common options] [--
 
 List check exceptions.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/check-exceptions`.
 
@@ -2727,7 +2726,7 @@ Allow one finding of a release's checks.
 | `--finding <n>` | Required. The finding's number |
 | `--reason <reason>` | Required. Why |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/check-exceptions`.
 
@@ -2741,7 +2740,7 @@ Revoke a check exception.
 |---|---|
 | `<ID>` | The exception's id |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `DELETE /api/cli/check-exceptions/{id}`.
 
@@ -2751,7 +2750,7 @@ Usage: `epicstaff-plugin market admin review-policy show [common options]`
 
 Show the review policy.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/review-policy`.
 
@@ -2761,7 +2760,7 @@ Usage: `epicstaff-plugin market admin review-policy history [common options] [--
 
 List the policy's versions.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--page` or `--all` for the pages.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/review-policy/history`.
 
@@ -2777,7 +2776,7 @@ Change the review policy from a JSON file.
 | `--reason <reason>` | Required. Why, kept with the new version |
 | `--expected-version <n>` | The version you changed (default: read it from the market first) |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/review-policy`.
 
@@ -2789,7 +2788,7 @@ Usage: `epicstaff-plugin market admin market show [common options]`
 
 Show the market's overview.
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/market`.
 
@@ -2803,7 +2802,7 @@ Switch who may read the market.
 |---|---|
 | `<mode>` | Public: anyone; token: a read token One of `public`, `token`. |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/market/access`.
 
@@ -2813,7 +2812,7 @@ Usage: `epicstaff-plugin market admin read-tokens list [common options]`
 
 List read tokens (labels and tails only).
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `governance:read` (or a higher level of that area). **Calls:** `GET /api/cli/market/read-tokens`.
 
@@ -2827,7 +2826,7 @@ Create a read token; shown once.
 |---|---|
 | `--label <label>` | Required. The token's name |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/market/read-tokens`.
 
@@ -2844,7 +2843,7 @@ Rename a read token.
 | `<ID>` | The read token's id |
 | `--label <label>` | Required. The new name |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `PATCH /api/cli/market/read-tokens/{id}`.
 
@@ -2859,7 +2858,7 @@ Revoke a read token.
 | `<ID>` | The read token's id |
 | `--note <note>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `governance:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/market/read-tokens/{id}/revoke`.
 
@@ -2869,7 +2868,7 @@ Usage: `epicstaff-plugin market admin tokens list [common options]`
 
 List your admin tokens (never their secrets).
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `GET /api/cli/admin-tokens`.
 
@@ -2886,7 +2885,7 @@ Create an admin API token, confirmed with your password and code; shown once.
 | `--scope <area:level>` | Required. What the token may do; repeat for more: plugins:read, builds:read, listing:read, reviews:read, reviews:request, moderation:read, moderation:request, developers:read, developers:request, governance:read, governance:request. One of `plugins:read`, `builds:read`, `listing:read`, `reviews:read`, `reviews:request`, `moderation:read`, `moderation:request`, `developers:read`, `developers:request`, `governance:read`, `governance:request` (repeat for more) |
 | `--save-as <profile>` | Keep the token here as this profile instead of printing it |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in only, confirmed with your password and, when two-factor sign-in is on, a code, both asked at the terminal. **Calls:** `POST /api/cli/admin-tokens`.
 
@@ -2903,7 +2902,7 @@ Revoke one of your admin tokens.
 | `<ID>` | The token's id |
 | `--reason <reason>` | Why, kept with the revocation |
 
-Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `POST /api/cli/admin-tokens/{id}/revoke`.
 

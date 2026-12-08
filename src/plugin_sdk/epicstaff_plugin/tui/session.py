@@ -16,7 +16,6 @@ from typing import Any
 from epicstaff_plugin.cli.events import Listener
 from epicstaff_plugin.cli.invoke import CommandResult, invoke
 from epicstaff_plugin.cli.market_service.confirm import Person
-from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.cli.output import EXIT_SIGN_IN
 from epicstaff_plugin.tui import detect
 from epicstaff_plugin.tui.catalog import Catalog
@@ -164,16 +163,6 @@ class Session:
         """Where keygen writes a new key by default: the home folder, outside any source."""
         name = self.folder.plugin_id if self.folder is not None else "epicstaff-plugin"
         return str(Path.home() / f"{name}-signing")
-
-
-def market_address(text: str) -> str:
-    """The market origin a person typed: `localhost:8090` is `http://localhost:8090`,
-    `market.example.com` is `https://market.example.com`.
-
-    Raises:
-        ValueError: It is not a market address (the message says why).
-    """
-    return market_origin(text.strip())
 
 
 def kept_profiles(data: Any) -> list[dict[str, Any]]:

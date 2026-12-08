@@ -213,33 +213,38 @@ def test_a_market_error_code_maps_to_its_documented_exit_code(code, status, unre
     assert exit_code_for(code, status, unreachable=unreachable) == exit_code
 
 
-def _answers_plain_http(request):
-    """What httpx raises when an https:// request reaches a server that speaks plain http."""
+def _handshake_failed_with_reason(request):
+    """An https:// request reaching a plain-http server: the TLS error carries the reason."""
     try:
-        raise ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)")
-    except ssl.SSLError as handshake:
+        handshake = ssl.SSLError(1, "handshake failed")
         handshake.reason = "WRONG_VERSION_NUMBER"
-        raise httpx.ConnectError(str(handshake), request=request) from handshake
+        raise handshake
+    except ssl.SSLError as error:
+        raise httpx.ConnectError("connection failed", request=request) from error
+
+
+def _handshake_failed_in_message(request):
+    """The same, as a transport that only words it: the reason is in the message alone."""
+    raise httpx.ConnectError("[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)", request=request)
 
 
 @pytest.mark.parametrize(
-    ("origin", "hint"),
+    ("origin", "hint", "transport"),
     [
-        ("https://localhost:8090", "use http://localhost:8090"),
-        ("https://market.example.com", "the server does not speak https"),
+        ("https://localhost:8090", "use http://localhost:8090", _handshake_failed_with_reason),
+        ("https://market.example.com", "the server does not speak https", _handshake_failed_in_message),
     ],
-    ids=["local", "remote"],
+    ids=["local-reason", "remote-message"],
 )
-def test_an_https_address_that_answers_plain_http_is_a_usage_error_not_try_later(origin, hint, fake, monkeypatch, capsys):
+def test_an_https_address_that_answers_plain_http_is_a_usage_error_not_try_later(origin, hint, transport, fake, monkeypatch, capsys):
     _as(monkeypatch, DEVELOPER_TOKEN)
-    monkeypatch.setattr(client_module, "_create_transport", lambda: httpx.MockTransport(_answers_plain_http))
+    monkeypatch.setattr(client_module, "_create_transport", lambda: httpx.MockTransport(transport))
 
     assert main(["market", "whoami", "--market", origin, "--json"]) == 2
 
     failure = json.loads(capsys.readouterr().out)["error"]
     assert failure["code"] == "market_not_https"
     assert "answers plain http, not https" in failure["message"] and hint in failure["message"]
-    assert "--allow-http" not in failure["message"]
 
 
 def test_a_refusal_with_json_is_one_envelope_with_the_market_s_error(fake, monkeypatch, capsys):

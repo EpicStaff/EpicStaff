@@ -400,7 +400,7 @@ def test_stopping_the_wait_shows_how_to_follow_the_upload_on_its_market(fake, pa
 
     monkeypatch.setattr(fake[1], "sleep", interrupted)
 
-    assert _upload(package, "--wait", "--allow-http", market="http://localhost:8080") == 3
+    assert _upload(package, "--wait", market="http://localhost:8080") == 3
 
     assert (
         "see where it is with: epicstaff-plugin market dev builds status "

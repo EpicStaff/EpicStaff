@@ -142,7 +142,7 @@ def leaf(
     """A command that talks to a market service, with the common options.
 
     `human_only`: it may become a pending action (`--wait`, `--wait-timeout`).
-    `paged`: it lists (`--page`, `--all`). `market`: it takes `--market`, `--allow-http` and
+    `paged`: it lists (`--page`, `--all`). `market`: it takes `--market` and
     `--profile` (only `market profiles` does not). `person` and `data`: what `describe` says
     (`command_info`). `columns`: what a person reads of a list (`columns`); without, every plain
     field.
@@ -161,12 +161,6 @@ def leaf(
             help="the market's address: https://, or http:// for localhost, 127.0.0.1 or [::1]; "
             "without a scheme, http for those and https for any other host (default: "
             "EPICSTAFF_MARKET_URL, then the default market of `market login`)",
-        )
-        parser.add_argument(
-            "--allow-http",
-            action="store_true",
-            help="accepted for compatibility and changes nothing: http:// to localhost, "
-            "127.0.0.1 or [::1] no longer needs it, and to any other host is refused",
         )
         parser.add_argument(
             "--profile",
@@ -292,10 +286,7 @@ class Call:
     def origin(self) -> str:
         if self._origin is None:
             try:
-                origin = resolve_market(
-                    getattr(self.arguments, "market", None),
-                    allow_http=getattr(self.arguments, "allow_http", False),
-                )
+                origin = resolve_market(getattr(self.arguments, "market", None))
             except ValueError as error:
                 raise UsageError(f"--market: {error}") from None
             except CredentialsError as error:
@@ -317,9 +308,7 @@ class Call:
             if answer is None:
                 return None
             try:
-                return resolve_market(
-                    answer.strip(), allow_http=getattr(self.arguments, "allow_http", False)
-                )
+                return resolve_market(answer.strip())
             except ValueError as error:
                 self.output.note(f"  {error}")
 

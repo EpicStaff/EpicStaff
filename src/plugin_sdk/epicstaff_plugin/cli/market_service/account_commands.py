@@ -149,14 +149,13 @@ def _setup_link(call: Call, text: str) -> tuple[str, str]:
     if not text.lower().startswith(("https://", "http://")):
         return call.origin, text
     parts = urlsplit(text)
-    allow_http = getattr(call.arguments, "allow_http", False)
     try:
-        origin = market_origin(f"{parts.scheme}://{parts.netloc}", allow_http=allow_http)
+        origin = market_origin(f"{parts.scheme}://{parts.netloc}")
     except ValueError as error:
         raise UsageError(f"the setup link: {error}") from None
     if call.arguments.market:
         try:
-            named = market_origin(call.arguments.market, allow_http=allow_http)
+            named = market_origin(call.arguments.market)
         except ValueError as error:
             raise UsageError(f"--market: {error}") from None
         if named != origin:

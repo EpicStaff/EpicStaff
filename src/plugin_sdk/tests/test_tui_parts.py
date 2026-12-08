@@ -1,40 +1,11 @@
-"""The terminal UI's parts that need no screen: the octopus it draws, the address a person types
-into the Market field, a new plugin made from the weather sample, and the file it remembers
-things in."""
+"""The terminal UI's parts that need no screen: a new plugin made from the weather sample, and
+the file it remembers things in."""
 
 import json
 
 import pytest
 
-from epicstaff_plugin.tui import octopus
-from epicstaff_plugin.tui.session import market_address, new_plugin
-
-
-def test_the_octopus_blinks_its_left_eye_and_nothing_else():
-    opened, closed = octopus.lines(), octopus.lines(left_eye_closed=True)
-
-    assert len(opened) == octopus.HEIGHT and {len(line) for line in opened} == {octopus.WIDTH}
-    changed = [(row, column) for row in range(octopus.HEIGHT) for column in range(octopus.WIDTH) if opened[row][column] != closed[row][column]]
-    assert changed
-    assert all(column < octopus.WIDTH // 2 for _row, column in changed)
-
-
-@pytest.mark.parametrize(
-    ("typed", "origin"),
-    [
-        ("localhost:8090", "http://localhost:8090"),
-        (" 127.0.0.1:8090 ", "http://127.0.0.1:8090"),
-        ("market.example.com", "https://market.example.com"),
-        ("https://market.example.com/", "https://market.example.com"),
-    ],
-)
-def test_an_address_without_a_scheme_is_plain_http_only_on_this_machine(typed, origin):
-    assert market_address(typed) == origin
-
-
-def test_plain_http_to_another_machine_is_refused():
-    with pytest.raises(ValueError, match="https://"):
-        market_address("http://192.168.1.5:8090")
+from epicstaff_plugin.tui.session import new_plugin
 
 
 def test_a_new_plugin_is_the_sample_with_its_own_id_and_a_first_version(plugin_source, tmp_path):

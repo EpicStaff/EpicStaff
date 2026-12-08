@@ -24,9 +24,10 @@ from textual.widgets.option_list import Option
 
 from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.engine import lookup
-from epicstaff_plugin.tui.session import Account, Session, market_address
+from epicstaff_plugin.tui.session import Account, Session
 from epicstaff_plugin.tui.widgets import (
     ACCENT,
     BACKGROUND,
@@ -376,7 +377,7 @@ class StartScreen(Screen[Account | None]):
 
     def _sign_in(self) -> None:
         try:
-            origin = market_address(self.query_one("#market", Input).value)
+            origin = market_origin(self.query_one("#market", Input).value)
         except ValueError as error:
             self._error(f"market: {error}")
             self.query_one("#market", Input).focus()

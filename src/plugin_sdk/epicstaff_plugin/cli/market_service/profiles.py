@@ -151,21 +151,20 @@ class FoundCredential:
         return self.kind == CLI_SESSION
 
 
-def market_origin(url: str, *, allow_http: bool = False) -> str:
+def market_origin(url: str) -> str:
     """Return the origin a market URL names, as credentials are stored under it.
 
     The scheme and host are lower-cased and a default port is dropped:
     `HTTPS://Market.Example.com:443/` is `https://market.example.com`. `https://` is accepted
     for any host; `http://` only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), a
     market on this machine. An address without a scheme is `http://` for a loopback host and
-    `https://` for any other: `localhost:8090` is `http://localhost:8090`.
-
-    `allow_http` (`--allow-http`) is accepted for compatibility and changes nothing: plain http
-    to a loopback host needs no flag, and to any other host it is refused either way.
+    `https://` for any other: `localhost:8090` is `http://localhost:8090`. Spaces around the
+    address are ignored.
 
     Raises:
         ValueError: The URL is not a market origin in that form.
     """
+    url = url.strip()
     if any(character.isspace() for character in url):
         raise ValueError("the market address must not contain spaces")
     if url and not _SCHEME.match(url):
@@ -251,7 +250,7 @@ def credentials_path(environment: Mapping[str, str] | None = None) -> Path:
     return base_path / CREDENTIALS_DIRECTORY_NAME / CREDENTIALS_FILE_NAME
 
 
-def resolve_market(flag: str | None, *, allow_http: bool) -> str | None:
+def resolve_market(flag: str | None) -> str | None:
     """The market a command talks to: `--market`, `EPICSTAFF_MARKET_URL`, then the default.
 
     Raises:
@@ -259,11 +258,11 @@ def resolve_market(flag: str | None, *, allow_http: bool) -> str | None:
         CredentialsError: The file cannot be used.
     """
     if flag:
-        return market_origin(flag, allow_http=allow_http)
+        return market_origin(flag)
     from_environment = os.environ.get(MARKET_ENVIRONMENT_VARIABLE, "")
     if from_environment:
         try:
-            return market_origin(from_environment, allow_http=allow_http)
+            return market_origin(from_environment)
         except ValueError as error:
             raise ValueError(f"{MARKET_ENVIRONMENT_VARIABLE}: {error}") from None
     default = _load(credentials_path(), replace_old=True).get("default_market")

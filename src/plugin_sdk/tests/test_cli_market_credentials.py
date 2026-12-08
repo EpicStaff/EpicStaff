@@ -85,9 +85,10 @@ def _authorizations(market):
         ("http://[::1]:8090", "http://[::1]:8090"),
         ("localhost:8090", "http://localhost:8090"),
         ("market.example.com", "https://market.example.com"),
+        (" 127.0.0.1:8090 ", "http://127.0.0.1:8090"),
     ],
 )
-def test_a_market_address_is_normalised_to_its_origin_without_any_flag(url, origin):
+def test_a_market_address_is_normalised_to_its_origin(url, origin):
     assert market_origin(url) == origin
 
 
@@ -108,9 +109,9 @@ def test_a_market_address_is_normalised_to_its_origin_without_any_flag(url, orig
         "https:// market.example.com",
     ],
 )
-def test_an_address_that_is_not_a_market_origin_is_refused_even_with_allow_http(url):
+def test_an_address_that_is_not_a_market_origin_is_refused(url):
     with pytest.raises(ValueError):
-        market_origin(url, allow_http=True)
+        market_origin(url)
 
 
 @pytest.mark.parametrize(
@@ -122,7 +123,7 @@ def test_http_to_another_machine_is_exit_2_before_anything_is_sent(fake, monkeyp
     monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
     if environment:
         monkeypatch.setenv("EPICSTAFF_MARKET_URL", environment)
-    arguments = ["market", "whoami", *(["--market", market] if market else []), "--allow-http"]
+    arguments = ["market", "whoami", *(["--market", market] if market else [])]
 
     assert main(arguments) == 2
 
@@ -134,9 +135,8 @@ def test_a_market_on_this_machine_is_reached_over_http_without_a_flag(fake, monk
     assert _keep_token(monkeypatch, DEVELOPER_TOKEN, market="localhost:8080") == 0
 
     assert _whoami(market="http://localhost:8080") == 0
-    assert _whoami("--allow-http", market="http://localhost:8080") == 0
 
-    assert [str(request.url) for request in fake[0].requests] == ["http://localhost:8080/api/cli/whoami"] * 3
+    assert [str(request.url) for request in fake[0].requests] == ["http://localhost:8080/api/cli/whoami"] * 2
 
 
 # --- signing in and where the credential is kept -----------------------------------------------
