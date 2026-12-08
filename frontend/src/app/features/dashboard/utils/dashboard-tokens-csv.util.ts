@@ -13,7 +13,7 @@ export interface DashboardTokensCsvData {
     knowledge: DashboardKnowledgeUsage[];
 }
 
-const USAGE_HEADER = ['Sessions', 'Prompt', 'Completion', 'Cached', 'Total', 'Cost USD', 'Sessions without price'];
+const USAGE_HEADER = ['Sessions', 'Input', 'Output', 'Cached input', 'Total', 'Cost USD', 'Sessions without price'];
 
 export function toTokensCsv({
     stats,
@@ -31,16 +31,16 @@ export function toTokensCsv({
                 ['From', toIsoDate(range.from)],
                 ['To', toIsoDate(range.to)],
                 ['Total tokens', sums.total],
-                ['Prompt tokens', sums.prompt],
-                ['Completion tokens', sums.completion],
-                ['Cached prompt tokens', sums.cached],
+                ['Input tokens', sums.prompt],
+                ['Output tokens', sums.completion],
+                ['Cached input tokens', sums.cached],
                 ['Estimated cost USD', sums.cost.toFixed(6)],
                 ['Sessions without price', sums.unknownCost],
             ],
         },
         {
             title: 'Tokens over time',
-            header: ['Period', 'Prompt', 'Completion', 'Cached', 'Total', 'Cost USD'],
+            header: ['Period', 'Input', 'Output', 'Cached input', 'Total', 'Cost USD'],
             rows: stats.periods.map(({ period, tokens }) => [
                 period,
                 tokens.prompt,

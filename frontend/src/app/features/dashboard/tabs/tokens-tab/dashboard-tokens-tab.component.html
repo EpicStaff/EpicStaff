@@ -22,11 +22,11 @@
             </app-kpi-card>
             <app-kpi-card
                 icon="ti-arrows-exchange"
-                label="Prompt / completion"
+                label="Input / output"
                 [value]="kpis.prompt"
                 [unit]="'/ ' + kpis.completion"
             >
-                {{ kpis.cachedShare }}% of prompt tokens cached
+                {{ kpis.cachedShare }}% of input tokens cached
             </app-kpi-card>
             <app-kpi-card
                 icon="ti-currency-dollar"
