@@ -95,9 +95,15 @@ KEY_MAP = (
     ("v / p / u", "validate / pack (and verify) / upload the last package"),
     ("Plugins", ""),
     ("[ ]", "previous / next tab: Builds │ Listing │ Versions, or a build's tabs"),
-    ("Builds", "enter details, s submit, w withdraw"),
+    ("Builds", "enter details: each upload of a version, by its number"),
     ("Listing", "e edit the draft in $EDITOR, m add media, x delete media, s submit, d discard"),
-    ("Versions", "D deprecate, U undeprecate"),
+    (
+        "Versions",
+        (
+            "n new, b choose its build, e What's new in $EDITOR, c rename, s submit, w withdraw, "
+            "x delete, D deprecate, U undeprecate"
+        ),
+    ),
     ("Keys", ""),
     ("n / r / x", "new key / register it / revoke it; enter lists its uploads"),
     ("R", "show or hide the revoked keys"),
@@ -690,15 +696,16 @@ class MainScreen(Screen[None]):
         self.watches.discard(name)
         finished()
 
-    def edit_text(self, text: str, suffix: str) -> str | None:
-        """Edit text in the person's editor, the UI suspended meanwhile."""
+    def edit_text(
+        self, text: str, suffix: str, *, instead: str = "`:market dev listing draft`"
+    ) -> str | None:
+        """Edit text in the person's editor, the UI suspended meanwhile. `instead`: the command
+        that does it where no editor can open."""
         try:
             with self.app.suspend():
                 return edit_in_editor(text, suffix)
         except SuspendNotSupported:
-            self.say(
-                "cannot open an editor here: edit the draft with `:market dev listing draft`", RED
-            )
+            self.say(f"cannot open an editor here: use {instead}", RED)
         except EditorError as error:
             self.say(f"not saved: {presenting.text(error)}", RED)
         return None

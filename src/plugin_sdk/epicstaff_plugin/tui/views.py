@@ -90,9 +90,61 @@ def state_mark(state: Any) -> str:
         return BUSY
     if state in BUILD_CHECK.refused or state in ("revoked", "withdrawn"):
         return FAILED
-    if state in ("ready", "in_review", "submitted", "approved", "published", "active"):
+    if state in ("ready", "in_review", "submitted", "approved", "published", "released", "active"):
         return OK
     return NONE
+
+
+EDITABLE_VERSION_STATES = frozenset({"draft", "rejected"})
+"""A version whose build, What's new and name may change: a draft, or a rejected one (a draft
+again). In review, approved and released versions are locked."""
+NO_BUILD = "no build"
+CHANGED_MEANWHILE = frozenset({"revision_conflict", "version_locked"})
+"""Refusals of a version change because the version changed since it was shown."""
+
+
+def version_allows(version: dict[str, Any], action: str) -> bool:
+    """Whether the market lets the person do `action` to `version` now, as its `can` says
+    (submit, rename, delete, withdraw, deprecate, undeprecate). `edit`, choosing the build or
+    editing What's new, which `can` does not name, follows the state. A version from an older
+    market's Store page has no `can`: only its deprecation changes."""
+    can = version.get("can")
+    if action == "edit":
+        return isinstance(can, dict) and version.get("state") in EDITABLE_VERSION_STATES
+    if isinstance(can, dict):
+        return can.get(action) is True
+    deprecated = bool(version.get("deprecated"))
+    return {"deprecate": not deprecated, "undeprecate": deprecated}.get(action, False)
+
+
+def version_core(version: Any) -> str:
+    """A build's version without its `+build` part: the version it is a build of."""
+    return cell(version).split("+", 1)[0]
+
+
+def build_label(build: dict[str, Any]) -> str:
+    """A build as a person picks it: `2.1.0 (3)`, or its release id from a market without
+    numbers."""
+    number = build.get("number")
+    if isinstance(number, int) and not isinstance(number, bool):
+        return f"{cell(build.get('version'))} ({number})"
+    return cell(build.get("release_id"))
+
+
+def build_choices(
+    builds: Sequence[dict[str, Any]], version: str | None
+) -> dict[str, dict[str, Any]]:
+    """The ready builds a version may choose, by `build_label`: not chosen by another version,
+    and, for a named `version`, builds of it."""
+    found = {}
+    for build in builds:
+        used_by = lookup(build, "used_by.version")
+        if build.get("state") != "ready" or (used_by and used_by != version):
+            continue
+        if version is not None and version_core(build.get("version")) != version:
+            continue
+        found[build_label(build)] = build
+    return found
 
 
 def result_lines(result: CommandResult) -> Text:
@@ -592,8 +644,13 @@ class PluginsView(MarketView):
     BINDINGS = [
         Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
         Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
-        Binding("s", "submit_build", "submit"),
-        Binding("w", "withdraw", "withdraw"),
+        Binding("n", "new_version", "new version"),
+        Binding("b", "choose_build", "build"),
+        Binding("e", "edit_whats_new", "what's new"),
+        Binding("c", "rename_version", "rename"),
+        Binding("s", "submit_version", "submit"),
+        Binding("w", "withdraw_version", "withdraw"),
+        Binding("x", "delete_version", "delete"),
         Binding("e", "edit_draft", "edit draft"),
         Binding("m", "add_media", "add media"),
         Binding("x", "delete_media", "delete media"),
@@ -611,6 +668,10 @@ class PluginsView(MarketView):
         self.plugin: str | None = None
         self.build: Row | None = None
         self.listing: dict[str, Any] = {}
+        self.market_has_versions: bool | None = None
+        """Whether the market keeps versions (`market dev plugins show` lists them); False for an
+        older one, whose Versions tab shows the Store page's published versions; None before the
+        plugin's versions are read."""
         self._watching: set[tuple[str, int]] = set()
         """(release, account generation) of each build followed: a switch of account begins
         new watches while the old ones end."""
@@ -620,11 +681,13 @@ class PluginsView(MarketView):
         yield Table(["PLUGIN", "NAME", "LATEST", "STATE"], id="plugin-list")
         with Vertical(id="plugin"):
             yield Tabs(PLUGIN_TABS, id="plugin-tabs")
-            yield Table(["VERSION", "STATE", "UPLOADED", "RELEASE ID"], id="builds")
+            yield Table(
+                ["VERSION", "NUMBER", "STATE", "UPLOADED", "USED BY", "RELEASE ID"], id="builds"
+            )
             with Vertical(id="listing"):
                 yield TextPane(id="listing-text", can_focus=False)
                 yield Table(["IMAGE SHA256", "TYPE", "SIZE", "FITS"], id="media", empty="no images")
-            yield Table(["VERSION", "CHANNEL", "PUBLISHED", "DEPRECATED"], id="versions")
+            yield Table(["VERSION", "STATE", "BUILD", "PUBLISHED", "NOTE"], id="versions")
         with Vertical(id="build"):
             yield Tabs(RELEASE_TABS, id="build-tabs")
             yield TextPane(id="build-text")
@@ -638,7 +701,9 @@ class PluginsView(MarketView):
             parts.append(cell(self.plugin))
             parts.append(self.query_one("#plugin-tabs", Tabs).current)
         if self.level == BUILD and self.build is not None:
-            parts.append(f"{self.build.cells[0]} {self.query_one('#build-tabs', Tabs).current}")
+            version, number = self.build.cells[0], self.build.cells[1]
+            label = version if number == "-" else f"{version} ({number})"
+            parts.append(f"{label} {self.query_one('#build-tabs', Tabs).current}")
         return CRUMB.join(parts)
 
     def enter_hint(self) -> str | None:
@@ -681,22 +746,29 @@ class PluginsView(MarketView):
         if not self.is_mounted:
             return True
         tab = self._tab()
-        on_build = self.level == PLUGIN and tab == "Builds"
         on_listing = self.level == PLUGIN and tab == "Listing"
         on_versions = self.level == PLUGIN and tab == "Versions"
-        state = self.build_row().data.get("state") if on_build and self.build_row() else None
+        version = self._version() if on_versions else None
+
+        def allows(action: str) -> bool:
+            return version is not None and version_allows(version, action)
+
         rules = {
             "tab": self.has_tabs(),
-            "submit_build": on_build and state == "ready",
-            "withdraw": on_build and state in ("in_review", "submitted"),
+            "new_version": on_versions and self.market_has_versions is True,
+            "choose_build": allows("edit"),
+            "edit_whats_new": allows("edit"),
+            "rename_version": allows("rename"),
+            "submit_version": allows("submit"),
+            "withdraw_version": allows("withdraw"),
+            "delete_version": allows("delete"),
             "edit_draft": on_listing,
             "add_media": on_listing,
             "delete_media": on_listing and self.query_one("#media", Table).current is not None,
             "submit_listing": on_listing and bool(self.listing.get("open")),
             "discard": on_listing and bool(self.listing.get("open")),
-            "deprecate": on_versions and self._version() is not None,
-            "undeprecate": on_versions
-            and bool(self._version() and self._version().get("deprecation")),
+            "deprecate": allows("deprecate"),
+            "undeprecate": allows("undeprecate"),
             "back": self.level != LIST,
             "reload": True,
         }
@@ -746,8 +818,11 @@ class PluginsView(MarketView):
         self.main.run(["market", "dev", "plugins", "list"], busy="loading plugins", done=done)
 
     def _load_tab(self) -> None:
-        if self._tab() == "Builds":
+        tab = self._tab()
+        if tab == "Builds":
             self._load_builds()
+        elif tab == "Versions":
+            self._load_versions()
         else:
             self._load_listing()
 
@@ -778,19 +853,23 @@ class PluginsView(MarketView):
 
     def _build_row(self, row: dict[str, Any]) -> Row:
         state = row.get("state")
+        used_by = lookup(row, "used_by.version")
         return Row(
             cell(row.get("release_id")),
             (
                 cell(row.get("version")),
+                cell(row.get("number")),
                 cell(state),
                 when(row.get("uploaded_at")),
+                f"{cell(used_by)} {cell(lookup(row, 'used_by.state'))}" if used_by else "-",
                 cell(row.get("release_id")),
             ),
             mark=state_mark(state),
             data=dict(row),
         )
 
-    def _load_listing(self) -> None:
+    def _load_listing(self, then: Callable[[], None] | None = None) -> None:
+        """Read the Store page; `then` runs once it is read, if it was."""
         plugin = self.plugin
         assert plugin is not None
 
@@ -819,26 +898,76 @@ class PluginsView(MarketView):
                     for media in results(self.listing.get("media"))
                 ]
             )
-            self.query_one("#versions", Table).set_rows(
-                [
-                    Row(
-                        cell(version.get("version")),
-                        (
-                            cell(version.get("version")),
-                            cell(version.get("channel")),
-                            when(version.get("published_at")),
-                            cell(lookup(version, "deprecation.message") or ""),
-                        ),
-                        mark=FAILED if version.get("deprecation") else OK,
-                        data=version,
-                    )
-                    for version in results(self.listing.get("versions"))
-                ]
+            if self.market_has_versions is False:
+                # A market older than versions: the Store page's published versions.
+                self.query_one("#versions", Table).set_rows(
+                    [
+                        self._version_row(version)
+                        for version in results(self.listing.get("versions"))
+                    ]
+                )
+            self.refresh_bindings_soon()
+            if then is not None:
+                then()
+
+        self.main.run(
+            ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
+        )
+
+    def _load_versions(self, *, select: str | None = None) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+
+        def done(result: CommandResult) -> None:
+            if self.plugin != plugin:
+                return
+            table = self.query_one("#versions", Table)
+            if not result.ok:
+                table.set_rows([])
+                table.set_empty(presenting.failure_lines(result)[0])
+                self.main.failed(result)
+                return
+            versions = lookup(result.data, "versions")
+            if not isinstance(versions, list):
+                self.market_has_versions = False
+                table.set_empty("no published versions")
+                self._load_listing()
+                return
+            self.market_has_versions = True
+            table.set_empty("no versions: n makes one")
+            table.set_rows(
+                [self._version_row(version) for version in results(versions)], select=select
             )
             self.refresh_bindings_soon()
 
         self.main.run(
-            ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
+            ["market", "dev", "plugins", "show", plugin], busy="loading versions", done=done
+        )
+
+    def _version_row(self, version: dict[str, Any]) -> Row:
+        """A version's row, from the plugin's `versions` or from an older market's Store page
+        (`version`, `deprecation`; published versions only)."""
+        name = cell(version.get("name") or version.get("version"))
+        state = version.get("state") or "released"
+        deprecated = version.get("deprecated") or version.get("deprecation")
+        build = version.get("build")
+        note = (
+            lookup(version, "rejection.reason")
+            or lookup(version, "revoked.reason")
+            or lookup(version, "deprecated.message")
+            or lookup(version, "deprecation.message")
+        )
+        return Row(
+            name,
+            (
+                name,
+                cell(state) + (" · deprecated" if deprecated else ""),
+                build_label({**build, "version": name}) if isinstance(build, dict) else "-",
+                when(version.get("published_at")),
+                cell(note) if note else "",
+            ),
+            mark=FAILED if deprecated or state == "rejected" else state_mark(state),
+            data={**version, "name": name, "state": state, "deprecated": deprecated},
         )
 
     def _listing_text(self) -> Text:
@@ -889,6 +1018,9 @@ class PluginsView(MarketView):
 
     def open_plugin(self, plugin: str, *, select: str | None = None) -> None:
         self.plugin = plugin
+        self.market_has_versions = None
+        # The Store page read during this visit only: another plugin's revision is never sent.
+        self.listing = {}
         self.level = PLUGIN
         self._pending_select = select
         self.query_one("#plugin-tabs", Tabs).show_tab("Builds")
@@ -1001,53 +1133,7 @@ class PluginsView(MarketView):
             self.main.say(f"build {cell(release)} is {state}", colour)
         self.refresh_bindings_soon()
 
-    # --- builds ---------------------------------------------------------------------------------
-
-    def action_submit_build(self) -> None:
-        row = self.build_row()
-        if row is None:
-            return
-        version = row.cells[0]
-
-        def submit() -> None:
-            def done(result: CommandResult) -> None:
-                if not result.ok:
-                    self.main.failed(result)
-                    return
-                if self.session.values().get("uploaded_release") == row.key:
-                    self.session.remember({"uploaded_release_state": "submitted"})
-                self.main.say(f"✓ {cell(self.plugin)} {version} submitted for review", GREEN)
-                self._load_builds()
-
-            self.main.run(
-                ["market", "dev", "builds", "submit", row.key], busy="submitting", done=done
-            )
-
-        self.main.confirm(
-            "Submit for review",
-            f"Submit {cell(self.plugin)} {version} for review?",
-            submit,
-            consequence="An administrator reviews the build; it is published once approved.",
-        )
-
-    def action_withdraw(self) -> None:
-        row = self.build_row()
-        if row is None:
-            return
-
-        def withdraw() -> None:
-            self.main.run(
-                ["market", "dev", "builds", "withdraw", row.key],
-                busy="withdrawing",
-                done=self._then_reload("withdrawn from review"),
-            )
-
-        self.main.confirm(
-            "Withdraw from review",
-            f"Take {cell(self.plugin)} {row.cells[0]} out of review?",
-            withdraw,
-            consequence="The review stops; submit the build again to restart it.",
-        )
+    # --- reloading ------------------------------------------------------------------------------
 
     def _then_reload(self, what: str) -> Callable[[CommandResult], None]:
         def done(result: CommandResult) -> None:
@@ -1063,8 +1149,9 @@ class PluginsView(MarketView):
     # --- listing ------------------------------------------------------------------------------
 
     def _revision(self) -> list[str]:
-        """`--revision` of the Store page the person saw: a page changed since is refused
-        (`revision_conflict`) instead of overwritten."""
+        """`--revision` of the Store page the person saw during this visit of the plugin: a page
+        changed since is refused (`revision_conflict`) instead of overwritten. None read: no
+        `--revision`, and the command reads the current one."""
         revision = self.listing.get("revision")
         if isinstance(revision, int) and not isinstance(revision, bool):
             return ["--revision", str(revision)]
@@ -1192,15 +1279,278 @@ class PluginsView(MarketView):
 
     # --- versions ----------------------------------------------------------------------------
 
+    def _version_command(self, action: str, *words: str) -> list[str]:
+        """`market dev versions <action> <plugin> <version> <words>` for the selected version,
+        with the revision the person saw: a version changed since is refused, not overwritten."""
+        version = self._version()
+        assert version is not None and self.plugin is not None
+        command = ["market", "dev", "versions", action, self.plugin, version["name"], *words]
+        revision = version.get("revision")
+        if isinstance(revision, int) and not isinstance(revision, bool):
+            command += ["--revision", str(revision)]
+        return command
+
+    def _then_versions(
+        self, what: str, select: str | None = None
+    ) -> Callable[[CommandResult], None]:
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                if result.code in CHANGED_MEANWHILE:
+                    self.main.say(
+                        f"{presenting.text(result.code)}: it changed meanwhile: reloaded, try again",
+                        RED,
+                    )
+                    self._load_versions(select=select)
+                return
+            if lookup(result.data, "build_cleared") is True:
+                what_now = f"{what}; its build was of another version: b chooses one"
+            else:
+                what_now = what
+            self.main.say(f"✓ {what_now}", GREEN)
+            self._load_versions(select=select)
+
+        return done
+
+    def _with_builds(self, then: Callable[[list[dict[str, Any]]], None]) -> None:
+        """Read every build of the plugin, then ask the person about them."""
+        plugin = self.plugin
+        assert plugin is not None
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                return
+            if self.plugin == plugin:
+                then(results(result.data))
+
+        self.main.run(
+            ["market", "dev", "builds", "list", plugin, "--all"], busy="loading builds", done=done
+        )
+
+    def _build_choice_list(self, ready: dict[str, dict[str, Any]], none_help: str) -> list[Choice]:
+        return [
+            *(
+                Choice(label, f"uploaded {when(build.get('uploaded_at'))}")
+                for label, build in ready.items()
+            ),
+            Choice(NO_BUILD, none_help),
+        ]
+
+    def action_new_version(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+
+        def ask(builds: list[dict[str, Any]]) -> None:
+            ready = build_choices(builds, None)
+
+            def suggested_name(values: dict[str, Any]) -> str:
+                build = ready.get(values.get("build", ""))
+                return version_core(build.get("version")) if build else ""
+
+            def create(values: dict[str, Any]) -> None:
+                name = values["name"].strip()
+                command = ["market", "dev", "versions", "create", plugin, name]
+                build = ready.get(values["build"])
+                if build is not None:
+                    command += ["--build", cell(build.get("release_id"))]
+                if values["whats_new"].strip():
+                    command += ["--whats-new", values["whats_new"].strip()]
+                self.main.run(
+                    command,
+                    busy="creating the version",
+                    done=self._then_versions(f"{cell(plugin)} {cell(name)} created", name),
+                )
+
+            self.main.popup(
+                "New version",
+                [
+                    Pick(
+                        "build",
+                        "Its build: a ready build that no other version chose",
+                        self._build_choice_list(ready, "choose one later with b"),
+                    ),
+                    Ask("name", "The version's name, such as 2.1.0:", value=suggested_name),
+                    Ask(
+                        "whats_new",
+                        "What's new, for its users (e edits it in $EDITOR later):",
+                        optional=True,
+                    ),
+                ],
+                create,
+            )
+
+        self._with_builds(ask)
+
+    def action_choose_build(self) -> None:
+        version = self._version()
+        if version is None:
+            return
+        name = version["name"]
+        current = lookup(version, "build.release_id")
+
+        def ask(builds: list[dict[str, Any]]) -> None:
+            ready = build_choices(builds, name)
+            if not ready and not current:
+                self.main.say(f"no ready build of {name}: upload one from Folder", RED)
+                return
+
+            def choose(values: dict[str, Any]) -> None:
+                build = ready.get(values["build"])
+                words = ["--build", cell(build.get("release_id"))] if build else ["--no-build"]
+                self.main.run(
+                    self._version_command("set", *words),
+                    busy="choosing the build",
+                    done=self._then_versions(f"{name}: build chosen", name),
+                )
+
+            chosen = next(
+                (label for label, build in ready.items() if build.get("release_id") == current),
+                None,
+            )
+            self.main.popup(
+                f"Build of {name}",
+                [
+                    Pick(
+                        "build",
+                        f"The build {name} is submitted with:",
+                        self._build_choice_list(ready, "clear the build chosen"),
+                        default=chosen,
+                    )
+                ],
+                choose,
+            )
+
+        self._with_builds(ask)
+
+    def action_edit_whats_new(self) -> None:
+        version = self._version()
+        if version is None or self.main.refused_while_busy():
+            return
+        name = version["name"]
+        before = version.get("whats_new") if isinstance(version.get("whats_new"), str) else ""
+        edited = self.main.edit_text(
+            before,
+            ".md",
+            instead=f"`:market dev versions set {cell(self.plugin)} {name} --whats-new-file`",
+        )
+        if edited is None:
+            return
+        if edited == before:
+            self.main.say("What's new is unchanged: nothing saved")
+            return
+        try:
+            handle, file_name = tempfile.mkstemp(suffix=".md", prefix="epicstaff-whats-new-")
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(edited)
+        except OSError as error:
+            self.main.say(f"not saved: cannot write What's new: {cell(error)}", RED)
+            return
+        saved = self._then_versions(f"{name}: What's new saved", name)
+
+        def done(result: CommandResult) -> None:
+            Path(file_name).unlink(missing_ok=True)
+            saved(result)
+
+        command = self._version_command("set", "--whats-new-file", file_name)
+        if not self.main.run(command, busy="saving What's new", done=done):
+            Path(file_name).unlink(missing_ok=True)
+
+    def action_rename_version(self) -> None:
+        version = self._version()
+        if version is None:
+            return
+        name = version["name"]
+
+        def rename(new_name: str) -> None:
+            new_name = new_name.strip()
+            self.main.run(
+                self._version_command("rename", new_name),
+                busy="renaming",
+                done=self._then_versions(f"{name} renamed {cell(new_name)}", new_name),
+            )
+
+        self.main.ask(
+            "Rename a version", f"The new name of {cell(self.plugin)} {name}:", rename, value=name
+        )
+
+    def action_submit_version(self) -> None:
+        version = self._version()
+        if version is None:
+            return
+        name = version["name"]
+        number = lookup(version, "build.number")
+        with_build = f" with build ({cell(number)})" if number is not None else ""
+        self.main.confirm(
+            "Submit for review",
+            f"Submit {cell(self.plugin)} {name}{with_build} for review?",
+            lambda: self.main.run(
+                self._version_command("submit"),
+                busy="submitting",
+                done=self._then_versions(f"{cell(self.plugin)} {name} submitted for review", name),
+            ),
+            consequence="An administrator reviews its build; it is published once approved.",
+        )
+
+    def action_withdraw_version(self) -> None:
+        version = self._version()
+        if version is None:
+            return
+        name = version["name"]
+        self.main.confirm(
+            "Withdraw from review",
+            f"Take {cell(self.plugin)} {name} out of review?",
+            lambda: self.main.run(
+                self._version_command("withdraw"),
+                busy="withdrawing",
+                done=self._then_versions(f"{name} withdrawn from review", name),
+            ),
+            consequence="The review stops and the version is a draft again; submit it to restart.",
+        )
+
+    def action_delete_version(self) -> None:
+        version = self._version()
+        if version is None:
+            return
+        name = version["name"]
+        self.main.confirm(
+            "Delete a version",
+            f"Delete the draft version {cell(self.plugin)} {name}?",
+            lambda: self.main.run(
+                self._version_command("delete"),
+                busy="deleting the version",
+                done=self._then_versions(f"{name} deleted"),
+            ),
+            consequence="The version is deleted; its builds stay, for another version to choose.",
+            destructive=True,
+        )
+
+    def _then_deprecation(self, what: str) -> Callable[[CommandResult], None]:
+        """After a deprecation changes the Store page: read the page again, for the revision the
+        next one sends, then the versions."""
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                return
+            pending = presenting.pending_action_line(result.data)
+            self.main.say(pending or f"✓ {what}", GREEN)
+            if self.market_has_versions:
+                self._load_listing(then=self._load_versions)
+            else:
+                self._load_listing()
+
+        return done
+
     def action_deprecate(self) -> None:
         version = self._version()
         plugin = self.plugin
         if version is None or plugin is None:
             return
-        number = cell(version.get("version"))
+        name = version["name"]
         self.main.ask(
             "Deprecate a version",
-            f"Deprecate {cell(plugin)} {number}. The message its users see:",
+            f"Deprecate {cell(plugin)} {name}. The message its users see:",
             lambda message: self.main.run(
                 [
                     "market",
@@ -1208,13 +1558,13 @@ class PluginsView(MarketView):
                     "versions",
                     "deprecate",
                     plugin,
-                    number,
+                    name,
                     "--message",
                     message,
                     *self._revision(),
                 ],
                 busy="deprecating",
-                done=self._then_reload(f"{number} deprecated"),
+                done=self._then_deprecation(f"{name} deprecated"),
             ),
         )
 
@@ -1223,14 +1573,14 @@ class PluginsView(MarketView):
         plugin = self.plugin
         if version is None or plugin is None:
             return
-        number = cell(version.get("version"))
+        name = version["name"]
         self.main.confirm(
             "Undeprecate a version",
-            f"Withdraw the deprecation of {cell(plugin)} {number}?",
+            f"Withdraw the deprecation of {cell(plugin)} {name}?",
             lambda: self.main.run(
-                ["market", "dev", "versions", "undeprecate", plugin, number, *self._revision()],
+                ["market", "dev", "versions", "undeprecate", plugin, name, *self._revision()],
                 busy="withdrawing the deprecation",
-                done=self._then_reload(f"{number} no longer deprecated"),
+                done=self._then_deprecation(f"{name} no longer deprecated"),
             ),
             consequence="Its users no longer see the deprecation message.",
         )

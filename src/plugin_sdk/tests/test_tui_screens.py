@@ -6,8 +6,12 @@ market and the real local commands.
   password is sent, the Password line becomes a Code line for the two-factor code, and neither
   the password, the code nor the session reaches the state file or the log.
 - From Folder, v validates, p packs and verifies, u uploads that package and lands on the new
-  build in Plugins, which is watched until ready; s and y submit it. A package whose
-  verification fails is not offered for upload.
+  build in Plugins, which is watched until ready; on Versions, n makes its version with that
+  build, and s and y submit the version. A package whose verification fails is not offered for
+  upload.
+- On Versions, the keys are what the market lets the person do to the selected version; a market
+  without versions shows its published ones, and only their deprecation changes. A deprecation
+  sends the Store page revision read during this visit of the plugin, or none.
 - Review is in the menu only for an administrator.
 - `:` runs any command, Tab completing its words.
 - Text from a market is shown as written, never read as markup.
@@ -201,13 +205,18 @@ def test_signing_in_takes_the_market_from_the_history_then_the_password_and_the_
 
 
 def _build(state):
-    return {"release_id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "state": state, "uploaded_at": "2099-01-01T00:00:00Z"}
+    return {"release_id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "number": 1, "state": state, "uploaded_at": "2099-01-01T00:00:00Z"}
+
+
+def _version(name, state, revision=1, **can):
+    return {"name": name, "state": state, "revision": revision, "build": {"release_id": RELEASE_ID, "number": 1, "state": "ready"}, "can": can}
 
 
 @pytest.fixture
 def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
     """A plugin folder with its app built and a signing key it remembers, signed in with a
-    developer token; the fake market takes the upload, checks the build and takes the submit."""
+    developer token; the fake market takes the upload, checks the build, makes its version and
+    takes the version's submit."""
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
     _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     source, spa = plugin_source
@@ -222,9 +231,17 @@ def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
         "GET",
         "/developer/plugins/weather/builds",
         httpx.Response(200, json={"results": [_build("checking")]}),
-        httpx.Response(200, json={"results": [_build("in_review")]}),
+        httpx.Response(200, json={"results": [_build("ready")]}),
     )
-    market.answer("POST", f"/developer/releases/{RELEASE_ID}/submit", httpx.Response(200, json={"state": "in_review"}))
+    market.answer(
+        "GET",
+        "/developer/plugins/weather",
+        httpx.Response(200, json={"id": "weather", "versions": []}),
+        httpx.Response(200, json={"id": "weather", "versions": [_version("0.1.0", "draft", submit=True, rename=True, delete=True)]}),
+        httpx.Response(200, json={"id": "weather", "versions": [_version("0.1.0", "in_review", 2, withdraw=True)]}),
+    )
+    market.answer("POST", "/developer/plugins/weather/versions", httpx.Response(201, json=_version("0.1.0", "draft")))
+    market.answer("POST", "/developer/plugins/weather/versions/0.1.0/submit", httpx.Response(200, json=_version("0.1.0", "in_review", 2)))
     return source
 
 
@@ -233,7 +250,7 @@ async def _idle(pilot, app):
     await pilot.pause()
 
 
-def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y_submits(publishing, market):
+def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_whose_version_n_makes_and_s_y_submits(publishing, market):
     app = _app(publishing)
 
     async def scenario():
@@ -256,26 +273,40 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y
             await _until(pilot, lambda: builds.current is not None and builds.current.data["state"] == "ready", "the build ready")
             await _idle(pilot, app)
             selected = builds.current.key
+            build_keys = _key_bar(app)
+            await pilot.press("left_square_bracket")
+            await _idle(pilot, app)
+            await pilot.press("n")
+            await _idle(pilot, app)
+            await _until(pilot, lambda: _popup(app) is not None, "the new version popup")
+            await pilot.press("enter")
+            await pilot.pause()
+            name = _field(app)
+            await pilot.press("enter", "enter")
+            await _idle(pilot, app)
             await pilot.press("s")
             await pilot.pause()
             question = _question(app), app.screen.query_one("#popup-box").border_title
             await pilot.press("y")
             await _until(pilot, lambda: any(request.url.path.endswith("/submit") for request in market.requests), "the submit")
             await _idle(pilot, app)
-            return validated, key_question, packed, selected, question
+            return validated, key_question, packed, selected, build_keys, name, question
 
-    validated, key_question, packed, selected, question = asyncio.run(scenario())
+    validated, key_question, packed, selected, build_keys, name, question = asyncio.run(scenario())
 
     assert "is valid" in validated and "packed and verified" in packed
     assert key_question[0].startswith("The secret key to sign the package with") and key_question[1].endswith("signing.key")
     paths = [request.url.path for request in market.requests]
     assert "/api/cli/uploads" in paths and f"/api/cli/uploads/{RELEASE_ID}" in paths
     assert selected == RELEASE_ID
-    assert question[0] == "Submit weather 0.1.0 for review?" and "Submit for review" in str(question[1])
-    assert paths.count(f"/api/cli/developer/releases/{RELEASE_ID}/submit") == 1
-    remembered = StateFile(state_path()).values(str(publishing.resolve()))
-    assert remembered["uploaded_release"] == RELEASE_ID
-    assert remembered["uploaded_release_state"] == "submitted"
+    assert "submit" not in build_keys
+    assert name == "0.1.0"
+    created = [json.loads(request.content) for request in market.requests if request.url.path == "/api/cli/developer/plugins/weather/versions"]
+    assert created == [{"name": "0.1.0", "release_id": RELEASE_ID}]
+    assert question[0] == "Submit weather 0.1.0 with build (1) for review?" and "Submit for review" in str(question[1])
+    submitted = [json.loads(request.content) for request in market.requests if request.url.path.endswith("/submit")]
+    assert submitted == [{"revision": 1}]
+    assert StateFile(state_path()).values(str(publishing.resolve()))["uploaded_release"] == RELEASE_ID
 
 
 def test_a_package_that_fails_its_verification_is_not_offered_for_upload(publishing, market):
@@ -323,6 +354,160 @@ def test_a_failed_build_status_read_leaves_what_is_remembered_of_the_build(publi
 
     assert message.startswith(f"build {RELEASE_ID}: ")
     assert StateFile(state_path()).values(str(publishing.resolve()))["uploaded_release_state"] == "verifying"
+
+
+# --- versions ---------------------------------------------------------------------------------
+
+
+VERSION_ACTIONS = frozenset({"new version", "build", "what's new", "rename", "submit", "withdraw", "delete", "deprecate", "undeprecate"})
+
+
+def _version_actions(keys):
+    """The version actions the key bar offers, by their whole labels (`U undeprecate` is not
+    `D deprecate`)."""
+    labels = {entry[4:] if entry.startswith("[ ] ") else entry.partition(" ")[2] for entry in keys.split("  ")}
+    return labels & VERSION_ACTIONS
+
+
+async def _open_versions(pilot, app):
+    await _main(pilot, app)
+    await pilot.press("2")
+    await _idle(pilot, app)
+    await pilot.press("enter")
+    await _idle(pilot, app)
+    await pilot.press("left_square_bracket")
+    await _idle(pilot, app)
+
+
+def _key_bars_per_row(market, tmp_path, monkeypatch, capsys, rows):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather", "name": "Weather"}]}))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_versions(pilot, app)
+            keys = []
+            for _ in range(rows):
+                keys.append(_version_actions(_key_bar(app)))
+                await pilot.press("down")
+                await pilot.pause()
+            return keys
+
+    return asyncio.run(scenario())
+
+
+def test_the_versions_keys_are_what_the_market_lets_the_person_do_to_the_selected_version(market, tmp_path, monkeypatch, capsys):
+    versions = [
+        _version("2.1.0", "draft", submit=True, rename=True, delete=True),
+        _version("2.0.2", "rejected", submit=True, rename=True, delete=True),
+        _version("2.0.1", "in_review", withdraw=True),
+        _version("2.0.0", "released", deprecate=True),
+        _version("1.0.0", "released", undeprecate=True),
+    ]
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": versions}))
+
+    keys = _key_bars_per_row(market, tmp_path, monkeypatch, capsys, len(versions))
+
+    editable = {"new version", "build", "what's new", "rename", "submit", "delete"}
+    assert keys == [
+        editable,
+        editable,
+        {"new version", "withdraw"},
+        {"new version", "deprecate"},
+        {"new version", "undeprecate"},
+    ]
+
+
+def test_a_market_without_versions_lists_the_published_ones_and_only_their_deprecation_changes(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather"}))
+    published = [{"version": "1.0.0", "deprecation": None}, {"version": "0.9.0", "deprecation": {"message": "old"}}]
+    market.answer("GET", "/developer/plugins/weather/listing", httpx.Response(200, json={**_listing(SEEN_REVISION), "versions": published}))
+
+    keys = _key_bars_per_row(market, tmp_path, monkeypatch, capsys, len(published))
+
+    assert keys == [{"deprecate"}, {"undeprecate"}]
+
+
+class _StorePages:
+    """The Store pages of two plugins with a revision each; a deprecation names the current one
+    or is refused, and raises it."""
+
+    def __init__(self, market):
+        self.revisions = {"weather": SEEN_REVISION, "sun": 3}
+        self.deprecated = set()
+        self.sent = []
+        for plugin in self.revisions:
+            base = f"/developer/plugins/{plugin}"
+            market.answer("GET", f"{base}/listing", lambda request, plugin=plugin: httpx.Response(200, json=_listing(self.revisions[plugin])))
+            market.answer("GET", base, lambda request, plugin=plugin: httpx.Response(200, json={"id": plugin, "versions": [self._version(plugin)]}))
+            for method in ("PUT", "DELETE"):
+                market.answer(method, f"{base}/versions/2.0.0/deprecation", lambda request, plugin=plugin: self._deprecation(plugin, request))
+
+    def _version(self, plugin):
+        deprecated = plugin in self.deprecated
+        return _version("2.0.0", "released", deprecate=not deprecated, undeprecate=deprecated)
+
+    def _deprecation(self, plugin, request):
+        revision = json.loads(request.content)["revision"]
+        self.sent.append((plugin, request.method, revision))
+        if revision != self.revisions[plugin]:
+            return error(409, "revision_conflict", "The page changed.")
+        self.revisions[plugin] += 1
+        (self.deprecated.add if request.method == "PUT" else self.deprecated.discard)(plugin)
+        return httpx.Response(200, json=_listing(self.revisions[plugin]))
+
+
+def test_d_then_u_send_the_store_page_s_current_revision_and_never_another_plugin_s(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather"}, {"id": "sun"}]}))
+    market.answer("GET", "/developer/plugins/weather/builds", httpx.Response(200, json={"results": []}))
+    market.answer("GET", "/developer/plugins/sun/builds", httpx.Response(200, json={"results": []}))
+    pages = _StorePages(market)
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def deprecate(pilot):
+        await pilot.press("D")
+        await pilot.pause()
+        await _type(pilot, "use 3.0.0")
+        await pilot.press("enter")
+        await _until(pilot, lambda: pages.sent and pages.sent[-1][1] == "PUT", "the deprecation")
+        await _idle(pilot, app)
+        await _idle(pilot, app)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("2")
+            await _idle(pilot, app)
+            # weather: its Store page read on this visit, then D and U on Versions.
+            await pilot.press("enter")
+            await _idle(pilot, app)
+            await pilot.press("right_square_bracket")
+            await _idle(pilot, app)
+            await pilot.press("right_square_bracket")
+            await _idle(pilot, app)
+            await deprecate(pilot)
+            await pilot.press("U")
+            await pilot.pause()
+            await pilot.press("y")
+            await _until(pilot, lambda: len(pages.sent) == 2, "the undeprecation")
+            await _idle(pilot, app)
+            await _idle(pilot, app)
+            # sun: its Store page never read; weather's revision must not travel to it.
+            await pilot.press("escape")
+            await _idle(pilot, app)
+            await pilot.press("down", "enter")
+            await _idle(pilot, app)
+            await pilot.press("left_square_bracket")
+            await _idle(pilot, app)
+            await deprecate(pilot)
+
+    asyncio.run(scenario())
+
+    assert pages.sent == [("weather", "PUT", SEEN_REVISION), ("weather", "DELETE", SEEN_REVISION + 1), ("sun", "PUT", 3)]
 
 
 # --- the Store page ---------------------------------------------------------------------------

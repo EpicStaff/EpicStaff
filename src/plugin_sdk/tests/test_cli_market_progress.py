@@ -194,14 +194,15 @@ ALL_REPORT_ONLY = [
     ("status", "release", "expected"),
     [
         (
-            {"state": "ready", "review": {"reasons": ["first_release", "code_running_access", "uploaded_package"]}},
+            # The version a build makes is its version without the +build part.
+            {"state": "ready", "version": "2.1.0+linux", "review": {"reasons": ["first_release", "code_running_access", "uploaded_package"]}},
             {"checks": {"policy_version": 2, "reduced": ALL_REPORT_ONLY, "kinds": _kinds(static_analysis=(0, 412), hidden_code=(0, 165), secrets=(0, 6))}},
             [
-                "✓ Ready to submit · checks passed under check policy v2",
+                "✓ Ready for a version · checks passed under check policy v2",
                 "  Checks reduced: all 6 steps report only",
                 "  Findings: 0 blocking · 583 reported  (static analysis 412 · hidden code 165 · secrets 6)",
                 "  A person reviews it: first release · code-running access · uploaded package",
-                f"  Next: epicstaff-plugin market dev builds submit {RELEASE_ID}",
+                f"  Next: epicstaff-plugin market dev versions create weather 2.1.0 --build {RELEASE_ID}",
                 f"  Details: {BUILD_PAGE}?tab=checks",
             ],
         ),
@@ -219,9 +220,9 @@ ALL_REPORT_ONLY = [
             {"state": "ready"},
             {"checks": {"policy_version": 1, "reduced": [], "kinds": _kinds(lockfiles=(0, 2))}},
             [
-                "✓ Ready to submit · checks passed under check policy v1",
+                "✓ Ready for a version · checks passed under check policy v1",
                 "  Findings: 0 blocking · 2 reported  (lockfiles 2)",
-                f"  Next: epicstaff-plugin market dev builds submit {RELEASE_ID}",
+                f"  Next: epicstaff-plugin market dev versions create weather <version> --build {RELEASE_ID}",
                 f"  Details: {BUILD_PAGE}?tab=checks",
             ],
         ),

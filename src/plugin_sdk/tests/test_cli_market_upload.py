@@ -431,9 +431,9 @@ PLAIN_READY = [
 ]
 DETAIL = {"release_id": RELEASE_ID, "checks": {"policy_version": 2, "reduced": [], "kinds": _check_kinds(static_analysis=(0, 4))}}
 VERDICT = [
-    "✓ Ready to submit · checks passed under check policy v2",
+    "✓ Ready for a version · checks passed under check policy v2",
     "  Findings: 0 blocking · 4 reported  (static analysis 4)",
-    f"  Next: epicstaff-plugin market dev builds submit {RELEASE_ID}",
+    f"  Next: epicstaff-plugin market dev versions create weather 0.1.0 --build {RELEASE_ID}",
     f"  Details: {BUILD_PAGE}?tab=checks",
 ]
 
@@ -459,7 +459,7 @@ def test_with_json_there_is_no_verdict_and_no_detail_read(fake, package, capsys)
 
     output = capsys.readouterr()
     assert json.loads(output.out)["data"]["state"] == "ready"
-    assert "Ready to submit ·" not in output.err
+    assert "Ready for a version ·" not in output.err
     assert [request.url.path for request in fake[0].requests] == ["/api/cli/uploads", f"/api/cli{STATUS_PATH}"]
 
 

@@ -414,7 +414,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         "market",
         help=(
             "create, fill, revoke from, re-key and check a plugin market folder, or work with a "
-            "market service: sign in, upload and submit builds, review and moderate"
+            "market service: sign in, upload builds and submit versions, review and moderate"
         ),
     )
     market_commands = market_command.add_subparsers(

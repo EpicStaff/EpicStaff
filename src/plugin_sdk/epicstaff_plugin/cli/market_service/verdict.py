@@ -1,11 +1,11 @@
 """The verdict `market dev upload --wait` prints when the market has decided a build, after the
 status lines, on standard error (never with `--json`):
 
-    ✓ Ready to submit · checks passed under check policy v2
+    ✓ Ready for a version · checks passed under check policy v2
       Checks reduced: all 6 steps report only
       Findings: 0 blocking · 507 reported  (static analysis 412 · hidden code 165 · ...)
       A person reviews it: first release · code-running access · uploaded package
-      Next: epicstaff-plugin market dev builds submit <id>
+      Next: epicstaff-plugin market dev versions create <plugin> <version> --build <id>
       Details: https://<market>/plugins/<plugin>/builds/<id>?tab=checks
 
     ✗ Check failed · 105 blocking findings
@@ -41,7 +41,7 @@ CHECK_KIND_NAMES = {
 STEP_MODE_NAMES = {"report_only": "report only", "off": "off"}
 REVIEW_REASON_NAMES = {"code_running_access": "code-running access"}
 _PASSED = {
-    "ready": "Ready to submit",
+    "ready": "Ready for a version",
     "in_review": "In review",
     "approved": "Approved",
     "published": "Published",
@@ -66,6 +66,15 @@ def verdict_lines(
             _plain(f"Upload a new build. Details: {details}"),
         ]
     return []
+
+
+def ready_command(status: dict[str, Any]) -> str:
+    """The command that makes a ready build a version: `market dev versions create <plugin>
+    <version> --build <id>`, the version's name the build's without its `+build` part."""
+    plugin = shown(status.get("plugin_id")) or "<plugin>"
+    version = shown(status.get("version")).split("+", 1)[0] or "<version>"
+    identifier = shown(status.get("release_id"))
+    return f"market dev versions create {plugin} {version} --build {identifier}"
 
 
 def _passed(
@@ -96,8 +105,7 @@ def _passed(
         )
         lines.append(_plain(f"A person reviews it: {named}"))
     if state == "ready":
-        identifier = shown(status.get("release_id"))
-        lines.append(_plain(f"Next: epicstaff-plugin market dev builds submit {identifier}"))
+        lines.append(_plain(f"Next: epicstaff-plugin {ready_command(status)}"))
     lines.append(_plain(f"Details: {_details_url(origin, status, 'checks')}"))
     return lines
 

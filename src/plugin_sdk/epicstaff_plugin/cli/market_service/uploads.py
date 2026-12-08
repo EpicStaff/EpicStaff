@@ -1,8 +1,9 @@
 """`market dev upload` and `market dev builds status`: hand a package you built and signed to a
 market, App Store Connect style.
 
-An upload becomes a build: the market verifies its signature and runs its checks, and a build
-that passed is `ready`, to submit with `market dev builds submit`. The single-page app's lock
+An upload becomes a build of its version: the market verifies its signature and runs its
+checks, and a build that passed is `ready`, for a version to choose (`market dev versions create
+<plugin> <version> --build <id>`, then `versions submit`). The single-page app's lock
 travels inside the signed package (`locks/spa/package-lock.json`, written by
 `epicstaff-plugin pack`), so the signature covers it.
 
@@ -43,7 +44,7 @@ from epicstaff_plugin.cli.market_service.call import (
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.progress import LiveTerminal, StatusDisplay
 from epicstaff_plugin.cli.market_service.render import shown
-from epicstaff_plugin.cli.market_service.verdict import verdict_lines
+from epicstaff_plugin.cli.market_service.verdict import ready_command, verdict_lines
 from epicstaff_plugin.cli.output import (
     EXIT_INVALID,
     EXIT_OK,
@@ -175,7 +176,7 @@ def status(call: Call) -> Any:
     answer = _status(call, identifier)
     _print_status(call, answer)
     if answer.get("state") == "ready":
-        call.output.hint(market_command(call, f"market dev builds submit {identifier}"))
+        call.output.hint(market_command(call, ready_command(answer)))
     raise Done(answer, EXIT_OK, printed=not call.output.json_mode)
 
 
@@ -321,7 +322,9 @@ def _print_status(call: Call, answer: dict[str, Any]) -> None:
     line(f"release: {shown(answer.get('release_id'))}")
     plugin = shown(answer.get("plugin_id"))
     if plugin:
-        line(f"plugin: {plugin} {shown(answer.get('version'))}".rstrip())
+        number = answer.get("number")
+        build = f" ({number})" if isinstance(number, int) and not isinstance(number, bool) else ""
+        line(f"plugin: {plugin} {shown(answer.get('version'))}{build}".rstrip())
     state = shown(answer.get("state"))
     line(f"state: {state}")
     failure = answer.get("failure")

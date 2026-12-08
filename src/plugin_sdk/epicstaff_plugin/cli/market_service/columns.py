@@ -108,15 +108,52 @@ def _token_state(row: Row, style: Style, now: datetime) -> str:
     return cell(_value(row, "state")) if _value(row, "state") else "active"
 
 
+def _used_by(row: Row, style: Style, now: datetime) -> str:
+    """The version a build is chosen by, and that version's state: `2.1.0 in_review`."""
+    version, state = _value(row, "used_by.version"), _value(row, "used_by.state")
+    if not version:
+        return "-"
+    return f"{cell(version)} {cell(state)}" if state else cell(version)
+
+
+def _version_build(row: Row, style: Style, now: datetime) -> str:
+    """A version's chosen build by its number, `(3)`, and the build's state."""
+    build = _value(row, "build")
+    if not isinstance(build, Mapping):
+        return "-"
+    number, state = build.get("number"), build.get("state")
+    text = f"({cell(number)})" if number is not None else cell(build.get("release_id"))
+    return f"{text} {cell(state)}" if state else text
+
+
+def _version_note(row: Row, style: Style, now: datetime) -> str:
+    """Why a version needs a look: its rejection, revocation or deprecation."""
+    for path in ("rejection.reason", "revoked.reason", "deprecated.message"):
+        text = _value(row, path)
+        if text:
+            return cell(text)
+    return ""
+
+
 CHECKS = Column("CHECKS", lambda row, style, now: checks_text(_value(row, "checks"), style))
 PLUGIN = Column("PLUGIN", _plugin_version)
 
 BUILDS = (
     field("VERSION", "version"),
+    field("NUMBER", "number"),
     field("STATE", "state"),
     moment("UPLOADED", "uploaded_at"),
     CHECKS,
+    Column("USED BY", _used_by),
     identifier("RELEASE ID", "release_id"),
+)
+VERSIONS = (
+    identifier("VERSION", "name"),
+    field("STATE", "state"),
+    Column("BUILD", _version_build),
+    field("CHANNEL", "channel"),
+    moment("PUBLISHED", "published_at"),
+    Column("NOTE", _version_note, free=True),
 )
 UPLOADS = (
     PLUGIN,

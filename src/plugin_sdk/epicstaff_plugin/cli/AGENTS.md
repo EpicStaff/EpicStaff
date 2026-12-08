@@ -68,4 +68,15 @@ A typical developer flow, each step with `--json --no-input`:
 1. `epicstaff-plugin validate <source> --spa-dir <built app>`
 2. `epicstaff-plugin pack <source> --spa-dir <built app> --key <secret key> --out <file>.esplugin`
 3. `epicstaff-plugin market dev upload <file>.esplugin --wait`
-4. `epicstaff-plugin market dev builds submit <release id>` when `data.state` is `ready`
+4. When `data.state` is `ready`: `epicstaff-plugin market dev versions create <plugin> <version>
+   --build <release id>` (the version is `data.version` without its `+build` part; for a draft
+   version that exists already, `market dev versions set <plugin> <version> --build <release id>`)
+5. `epicstaff-plugin market dev versions submit <plugin> <version>`
+
+Steps 4 and 5 need a token with `builds:write` and `plugins:read` (`plugins:read` reads the
+version's revision; give `--revision` to skip that read).
+
+A version (`2.1.0`) is what the Store shows; a build is one upload of it. `market dev builds
+submit` is deprecated. A market older than versions answers `versions_unsupported`: submit the
+build with `market dev builds submit <release id>` there. Removing a plugin
+(`market dev plugins remove`) is a person's: with a token it exits `5`, with `--json` `6`.

@@ -80,6 +80,16 @@ MARKET_SERVICE_ERROR_CODES: tuple[ErrorCode, ...] = (
     ErrorCode("cannot_write", EXIT_USAGE, "a download cannot be written where --out says"),
     ErrorCode("challenge_mismatch", EXIT_INVALID, "the key-proof challenge names another market"),
     ErrorCode(
+        "plugin_id_mismatch",
+        EXIT_INVALID,
+        "plugins remove: the id typed is not the plugin's; nothing was sent",
+    ),
+    ErrorCode(
+        "versions_unsupported",
+        EXIT_INVALID,
+        "the market keeps no versions: it is older than this tool; builds submit still works",
+    ),
+    ErrorCode(
         HUMAN_CONFIRMATION_REQUIRED,
         EXIT_HUMAN_REQUIRED,
         "a person must run details.command at a terminal",

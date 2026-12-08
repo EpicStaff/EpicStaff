@@ -4,7 +4,11 @@ this machine.
 
 A token reaches what its scopes name (`plugins`, `builds`, `listing`, each `read` or `write`;
 `listing:request` asks for the listed switch and deprecations). Keys and tokens are your personal
-sign-in's only.
+sign-in's only, and so is removing a plugin.
+
+A version (`2.1.0`) is what the Store shows; a build is one upload of it, numbered by the market
+(`version_commands`). `builds submit` and `builds withdraw` are kept as a shortcut to
+`versions submit` and `versions withdraw`.
 """
 
 import argparse
@@ -15,7 +19,13 @@ from typing import Any
 from epicstaff_plugin.cli.command_info import ALWAYS, describe_as
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.market_key_proof import market_key_proof
-from epicstaff_plugin.cli.market_service import columns, listing_commands, release_views, uploads
+from epicstaff_plugin.cli.market_service import (
+    columns,
+    listing_commands,
+    release_views,
+    uploads,
+    version_commands,
+)
 from epicstaff_plugin.cli.market_service.call import (
     DEFAULT_WAIT_MINUTES,
     Call,
@@ -33,7 +43,13 @@ from epicstaff_plugin.cli.market_service.profiles import (
     store_profile,
 )
 from epicstaff_plugin.cli.market_service.render import shown
-from epicstaff_plugin.cli.output import Output, UsageError, add_output_options
+from epicstaff_plugin.cli.output import (
+    EXIT_INVALID,
+    CommandError,
+    Output,
+    UsageError,
+    add_output_options,
+)
 from epicstaff_plugin.cli.prompts import FILE, TEXT, only_package_here, prompted
 from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
 
@@ -61,6 +77,13 @@ MAX_TOKEN_DAYS = 365
 MAX_RESTRICTED_PLUGINS = 25
 WHY_KEY = "registering a signing key needs your password and a code"
 WHY_TOKEN = "creating a token needs your password and a code"
+WHY_REMOVE = "removing a plugin needs your password and a code"
+REMOVAL_REFUSALS = {
+    "version_in_review": "a version of it is in review: withdraw it first with "
+    "`market dev versions withdraw`, or wait for the review",
+    "page_in_review": "a change of its Store page is in review: wait for the review first",
+    "already_removed": "it is removed already",
+}
 RELEASES = "/developer/releases"
 
 
@@ -76,6 +99,17 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     plugins = group(dev, "plugins", "your plugins", dest="plugins_command")
     leaf(plugins, "list", "list your plugins", lambda call: call.get("/developer/plugins"))
     _plugin(leaf(plugins, "show", "show a plugin's App page: versions, builds", plugin_show))
+    _plugin(
+        leaf(
+            plugins,
+            "remove",
+            "remove a plugin from the market: you type its id again, then your password and "
+            "code; installed copies keep working, the id stays yours",
+            plugin_remove,
+            person=ALWAYS,
+            data=("id", "removed_at"),
+        )
+    )
 
     plugin_ids = group(dev, "plugin-ids", "your registered plugin ids", dest="plugin_ids_command")
     leaf(plugin_ids, "list", "list the plugin ids registered to you", plugin_ids_list)
@@ -132,7 +166,12 @@ def register(market_commands: argparse._SubParsersAction) -> None:
         help=f"stop waiting after this many minutes, exit 3 (default: {DEFAULT_WAIT_MINUTES})",
     )
 
-    builds = group(dev, "builds", "your builds: read, follow, submit", dest="builds_command")
+    builds = group(
+        dev,
+        "builds",
+        "your builds, the uploads of your versions: read, follow",
+        dest="builds_command",
+    )
     builds_list = _plugin(
         leaf(
             builds,
@@ -150,8 +189,8 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     )
     status.add_argument("release_id", metavar="ID", help="the build's release id")
     for name, help_text in (
-        ("submit", "submit a ready build for review"),
-        ("withdraw", "take a build out of review"),
+        ("submit", "deprecated, use `versions submit`: submit a ready build for review"),
+        ("withdraw", "deprecated, use `versions withdraw`: take a build out of review"),
     ):
         command = leaf(builds, name, help_text, build_action)
         command.add_argument("release_id", metavar="ID", help="the build's release id")
@@ -261,7 +300,13 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     token_revoke.add_argument("--reason", help="why, kept with the revocation")
 
     listing = group(dev, "listing", "your plugins' Store pages", dest="listing_command")
-    versions = group(dev, "versions", "deprecate your published versions", dest="versions_command")
+    versions = group(
+        dev,
+        "versions",
+        "your plugins' versions: create, choose a build, submit, deprecate",
+        dest="versions_command",
+    )
+    version_commands.register(versions)
     listing_commands.register(listing, versions, "/developer/plugins", human_only=True, reads=True)
 
 
@@ -326,10 +371,37 @@ def builds_list_command(call: Call) -> Any:
     )
 
 
+def plugin_remove(call: Call) -> Any:
+    """Remove a plugin: a person types its id again, refused here when it differs, then confirms
+    with their password and code. Only a CLI session may; a token never."""
+    plugin = call.arguments.plugin
+    call.require_session(WHY_REMOVE)
+    typed = call.terminal.text(f"Type the plugin id ({plugin}) to remove it: ", why=WHY_REMOVE)
+    if typed.strip() != plugin:
+        raise CommandError(
+            f"the id typed is not {plugin}; nothing was removed",
+            code="plugin_id_mismatch",
+            exit_code=EXIT_INVALID,
+        )
+    path = f"/developer/plugins/{segment(plugin)}/removal"
+    try:
+        return call.confirmed("POST", path, {"plugin_id": plugin}, why=WHY_REMOVE)
+    except MarketError as error:
+        reason = REMOVAL_REFUSALS.get(error.code)
+        if reason is not None:
+            error.args = (f"{plugin} was not removed: {reason}",)
+        raise
+
+
 def build_action(call: Call) -> Any:
+    action = call.arguments.build_action
+    call.output.note(
+        f"note: `market dev builds {action}` is deprecated: use `market dev versions {action} "
+        "<plugin> <version>`"
+    )
     release = segment(call.arguments.release_id)
-    answer = call.send("POST", f"{RELEASES}/{release}/{call.arguments.build_action}")
-    if call.arguments.build_action == "submit":
+    answer = call.send("POST", f"{RELEASES}/{release}/{action}")
+    if action == "submit":
         call.output.hint(
             uploads.market_command(call, f"market dev builds status {call.arguments.release_id}")
         )

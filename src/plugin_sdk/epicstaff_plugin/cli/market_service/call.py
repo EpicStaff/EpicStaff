@@ -350,10 +350,12 @@ class Call:
             query["page"] = str(page)
         return self.client.paged(path, query, every_page=getattr(self.arguments, "all", False))
 
-    def send(self, method: str, path: str, body: Any = None) -> Any:
+    def send(
+        self, method: str, path: str, body: Any = None, *, params: dict[str, str] | None = None
+    ) -> Any:
         """A state-changing request that is not human-only; a pending action is still followed,
-        in case the market treats it as one."""
-        return self._finish(self._send(method, path, body))
+        in case the market treats it as one. `params`: its query (a `DELETE` has no body)."""
+        return self._finish(self._send(method, path, body, params=params))
 
     def confirmed(self, method: str, path: str, body: dict[str, Any], *, why: str) -> Any:
         """A request the market confirms on both channels (a key, a token): password and code."""
@@ -391,9 +393,11 @@ class Call:
             raise
         return self._finish(answer)
 
-    def _send(self, method: str, path: str, body: Any) -> Answer:
+    def _send(
+        self, method: str, path: str, body: Any, *, params: dict[str, str] | None = None
+    ) -> Answer:
         try:
-            return self.client.request_json(method, path, json_body=body)
+            return self.client.request_json(method, path, params=params, json_body=body)
         except MarketError as error:
             # A route the market confirms that this tool did not know to: ask once and retry.
             if (
@@ -405,7 +409,7 @@ class Call:
             why = "the market asks for your password and code"
             confirm = self.terminal.confirmation(code_required=False, why=why)
             return self.client.request_json(
-                method, path, json_body={**(body or {}), "confirm": confirm}
+                method, path, params=params, json_body={**(body or {}), "confirm": confirm}
             )
 
     def require_session(self, why: str) -> None:

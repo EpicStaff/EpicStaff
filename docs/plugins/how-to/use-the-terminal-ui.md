@@ -77,7 +77,16 @@ quits. The full key map is in
 4. Press `u` to upload. The UI opens the new build in **Plugins** and watches it through the
    market check. The header shows `watching 1 build(s)`, and the row's mark turns from `◐` to `✓`
    when the build is ready, or to `✗` when it is not.
-5. With the ready build selected, press `s`, then `y`, to submit it for review.
+5. Press `[` for **Versions**, then `n` to make the version: pick the ready build, accept the
+   name (filled with the build's version, such as `0.2.0`), and type What's new if you like.
+6. With the version selected, press `s`, then `y`, to submit it for review.
+
+A **version**, such as `0.2.0`, is what users see in the Store and install; a **build** is one
+upload of its package. The market numbers each version's builds, `0.2.0 (1)`, `0.2.0 (2)`, and a
+build that fails its checks costs nothing: upload a fixed one and press `b` on the version to
+choose it. On a draft version, `e` edits What's new in your `$EDITOR`, `c` renames it, and `x`
+deletes it; `w` withdraws a version from review. A rejected version shows the reviewer's reason
+and is a draft again. The keys shown are only those the market allows for the selected version.
 
 `enter` on a build shows its findings, permissions, diff, files and log; switch between them with
 `[` and `]`. You can leave while the market check runs, or quit. The next time you open the UI in
@@ -87,8 +96,9 @@ this folder, a build that is still being checked is watched again.
 
 In **Plugins**, open your plugin and press `]` for **Listing**. Press `e` to edit the draft in
 your `$EDITOR`; a draft you leave unchanged is not saved. Press `m` to add an image, `x` to
-delete the selected one, and `s` to submit the draft for review. `d` discards it. **Versions**
-(`]` again) deprecates a version with a message (`D`) or undeprecates it (`U`). If someone
+delete the selected one, and `s` to submit the draft for review. `d` discards it. On
+**Versions** (`]` again), `D` deprecates a released version with a message and `U` undeprecates
+it. If someone
 changed the page since you opened it, the market refuses the change: press `r` and try again.
 
 ## Your account

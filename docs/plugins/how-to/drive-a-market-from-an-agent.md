@@ -25,10 +25,10 @@ Scopes are `area:level`
 ([table](../reference/cli.md#credentials-and-profiles)): `read` looks, `write` acts, `request`
 prepares a human-only action for you to approve. Give the fewest.
 
-A developer's CI that uploads and submits builds of one plugin:
+A developer's CI that uploads builds of one plugin and submits its versions:
 
 ```bash
-epicstaff-plugin market dev tokens create --label ci-weather --days 90 --scope builds:write --plugin weather
+epicstaff-plugin market dev tokens create --label ci-weather --days 90 --scope builds:write --scope plugins:read --plugin weather
 ```
 
 An agent that drafts Store pages and may ask to list or deprecate, kept on this machine as the
