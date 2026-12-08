@@ -45,6 +45,42 @@
                 </span>
             </ng-template>
             <ng-template
+                appTableCell="kind"
+                let-row
+            >
+                {{ row['kind'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="sessions"
+                let-row
+            >
+                {{ row['sessions'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="prompt"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['prompt'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="completion"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['completion'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="cached"
+                let-row
+            >
+                <span class="token-usage-dialog__muted">{{ row['cached'] }}</span>
+            </ng-template>
+            <ng-template
+                appTableCell="total"
+                let-row
+            >
+                {{ row['total'] }}
+            </ng-template>
+            <ng-template
                 appTableCell="share"
                 let-row
             >
