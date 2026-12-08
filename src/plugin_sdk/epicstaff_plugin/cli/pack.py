@@ -97,6 +97,7 @@ def pack(
                     platforms=target_platforms,
                     local_wheels=local_wheels,
                     emit=output.emit,
+                    child_output=output.child_output,
                 )
             if problems := packed_requirement_problems(source, target_platforms):
                 raise PackageProblemsError(problems)

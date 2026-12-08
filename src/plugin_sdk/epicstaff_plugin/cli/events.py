@@ -147,19 +147,30 @@ EVENT_KINDS: tuple[EventKind, ...] = (
 KINDS = {kind.name: kind for kind in EVENT_KINDS}
 
 
+Listener = Callable[[dict[str, Any]], None]
+"""Takes each event as the object a JSON line would hold: `{"event": "<name>", ...fields}`."""
+
+
 class Events:
     """Where a command's events go: JSON lines on standard error with `--json`, else the text a
-    person reads for those that have one."""
+    person reads for those that have one. With a `listener` (a command run in this process, by
+    the terminal UI) each event is handed to it instead, as the object the JSON line would hold."""
 
-    def __init__(self, *, json_mode: bool, stream: TextIO | None = None):
+    def __init__(
+        self, *, json_mode: bool, stream: TextIO | None = None, listener: Listener | None = None
+    ):
         self.json_mode = json_mode
         self._stream = stream
+        self._listener = listener
         self._lock = threading.Lock()
 
     def emit(self, name: str, **fields: Any) -> None:
         kind = KINDS.get(name)
         if kind is None:
             raise AssertionError(f"an event this tool does not describe: {name}")
+        if self._listener is not None:
+            self._listener({"event": name, **fields})
+            return
         stream = self._stream or sys.stderr
         if self.json_mode:
             line = json.dumps({"event": name, **fields}, ensure_ascii=True, separators=(",", ":"))

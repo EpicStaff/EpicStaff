@@ -9,6 +9,9 @@ Every command takes `--json` (or `EPICSTAFF_PLUGIN_OUTPUT=json`): one JSON docum
 output, a command line the parser refuses included (`output`), and progress events on standard
 error (`events`). Run at a terminal without a value it requires, a command asks for it
 (`prompts`); `describe` tells an agent all of this from the parser itself (`describe`).
+
+`epicstaff-plugin` with no command at all opens the terminal UI, and only at a person's
+terminal (`epicstaff_plugin.tui.launch`); anywhere else it prints its usage and exits 2.
 """
 
 import argparse
@@ -89,14 +92,28 @@ from epicstaff_plugin.market_folder import (
     MarketMetadata,
     RevocationRequest,
 )
+from epicstaff_plugin.tui import launch
+
+
+class CommandLineRefusedError(Exception):
+    """A command line the parser refused, raised instead of exiting (`raise_errors`)."""
+
+    def __init__(self, message: str, usage: str):
+        self.usage = usage
+        super().__init__(message)
 
 
 class CommandLineParser(argparse.ArgumentParser):
     """argparse's parser, which with `json_errors` answers a command line it refuses with the
-    JSON document instead of its usage text; every subcommand's parser is one too."""
+    JSON document instead of its usage text, and with `raise_errors` raises
+    `CommandLineRefusedError` (a command run in this process); every subcommand's parser is one
+    too."""
 
-    def __init__(self, *args: Any, json_errors: bool = False, **kwargs: Any):
+    def __init__(
+        self, *args: Any, json_errors: bool = False, raise_errors: bool = False, **kwargs: Any
+    ):
         self.json_errors = json_errors
+        self.raise_errors = raise_errors
         # Whether to ask is decided from the words of the command line before it is parsed
         # (`prompting_allowed_for`), so `--no-in` must not pass for `--no-input`.
         kwargs.setdefault("allow_abbrev", False)
@@ -104,20 +121,28 @@ class CommandLineParser(argparse.ArgumentParser):
 
     def add_subparsers(self, **kwargs: Any) -> argparse._SubParsersAction:
         kwargs.setdefault(
-            "parser_class", functools.partial(CommandLineParser, json_errors=self.json_errors)
+            "parser_class",
+            functools.partial(
+                CommandLineParser, json_errors=self.json_errors, raise_errors=self.raise_errors
+            ),
         )
         return super().add_subparsers(**kwargs)
 
     def error(self, message: str) -> NoReturn:
+        if self.raise_errors:
+            raise CommandLineRefusedError(message, self.format_usage().strip())
         if not self.json_errors:
             super().error(message)
         print_json(usage_envelope(message, self.format_usage().strip()))
         self.exit(EXIT_USAGE)
 
 
-def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
+def build_parser(
+    *, json_errors: bool = False, raise_errors: bool = False
+) -> argparse.ArgumentParser:
     parser = CommandLineParser(
         json_errors=json_errors,
+        raise_errors=raise_errors,
         prog="epicstaff-plugin",
         description=(
             "Validate, package and sign EpicStaff plugins, run a backend for development, "
@@ -842,7 +867,7 @@ def _market_handler(arguments: argparse.Namespace) -> Handler:
     raise AssertionError(f"unhandled market command {arguments.market_command}")
 
 
-def _handler(arguments: argparse.Namespace) -> Handler:
+def local_handler(arguments: argparse.Namespace) -> Handler:
     """The command, other than a market service command, parsed into `arguments`."""
     match arguments.command:
         case "validate":
@@ -892,6 +917,10 @@ def main(argv: list[str] | None = None) -> int:
     usage text on standard error or, with `--json`, the JSON document on standard output.
     """
     command_line = list(sys.argv[1:] if argv is None else argv)
+    if launch.terminal_ui_wanted(command_line):
+        exit_code = launch.open_terminal_ui()
+        if exit_code is not None:
+            return exit_code
     parser = build_parser(json_errors=json_output_requested(_json_option_given(command_line)))
     asking = prompting_allowed_for(command_line)
     if asking:
@@ -909,7 +938,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "market" and market_service.handles(arguments):
         return market_service.run(arguments)
     return run_command(
-        _handler(arguments), json_mode=json_output_requested(getattr(arguments, "json", False))
+        local_handler(arguments), json_mode=json_output_requested(getattr(arguments, "json", False))
     )
 
 

@@ -82,6 +82,12 @@ class Done(Exception):  # noqa: N818 - a result that ends the command early, not
         self.message = message
         super().__init__(message)
 
+    def failure(self) -> CommandError:
+        """The failure envelope's error, for a non-zero exit code: the data as its details."""
+        return CommandError(
+            self.message, code=self.code, exit_code=self.exit_code, details=self.data
+        )
+
 
 def wait_minutes(text: str) -> int:
     """argparse type of `--wait-timeout`: whole minutes, 1 to `MAX_WAIT_MINUTES`."""
@@ -220,11 +226,8 @@ def run(arguments: argparse.Namespace) -> int:
         print_human(data, listing, output.style)
 
     try:
-        try:
-            with output.standard_output_reserved():
-                data = getattr(arguments, HANDLER_DEFAULT)(call)
-        finally:
-            call.close()
+        with output.standard_output_reserved():
+            data = execute(call)
     except Done as done:
         if done.exit_code == EXIT_OK or not output.json_mode:
             if not done.printed:
@@ -234,9 +237,7 @@ def run(arguments: argparse.Namespace) -> int:
             if done.exit_code != EXIT_OK:
                 output.note(f"epicstaff-plugin: {done.code}: {done.message}")
             return done.exit_code
-        return output.failure(
-            CommandError(done.message, code=done.code, exit_code=done.exit_code, details=done.data)
-        )
+        return output.failure(done.failure())
     except CommandError as error:
         return output.failure(error)
     except UsageError as error:
@@ -249,8 +250,23 @@ def run(arguments: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def execute(call: "Call") -> Any:
+    """Run the command `call` holds and close its client: its result.
+
+    Raises:
+        Done, CommandError, UsageError, KeyboardInterrupt: As the command ends.
+    """
+    try:
+        return getattr(call.arguments, HANDLER_DEFAULT)(call)
+    finally:
+        call.close()
+
+
 class Call:
-    """One run of a market service command: its arguments, market, credential and client."""
+    """One run of a market service command: its arguments, market, credential and client.
+
+    `arguments.person`, set only by the terminal UI, answers the questions a person is asked
+    (`confirm.Person`)."""
 
     def __init__(self, arguments: argparse.Namespace, output: Output):
         self.arguments = arguments
@@ -260,6 +276,7 @@ class Call:
                 no_input=getattr(arguments, "no_input", False), json_mode=output.json_mode
             ),
             argv=getattr(arguments, "command_line", None),
+            person=getattr(arguments, "person", None),
         )
         self._origin: str | None = None
         self._credential: FoundCredential | None = None
@@ -293,10 +310,8 @@ class Call:
 
     def _asked_market(self) -> str | None:
         """The market a person types when none is named or kept; None when nobody can be asked."""
-        if not self.terminal.allowed:
-            return None
         while True:
-            answer = prompts.read_answer("Market address (https://...): ", echo=True)
+            answer = self.terminal.line("Market address (https://...): ")
             if answer is None:
                 return None
             try:

@@ -309,10 +309,13 @@ class RefusedError(CommandError):
 class Output:
     """Where a command's result and notes go, for a person or, with `--json`, a program."""
 
-    def __init__(self, *, json_mode: bool):
+    def __init__(self, *, json_mode: bool, events: Events | None = None):
         self.json_mode = json_mode
         self.warnings: list[dict[str, str]] = []
-        self.events = Events(json_mode=json_mode)
+        self.events = events or Events(json_mode=json_mode)
+        self.child_output: int | None = None
+        """Where a child process (`pip`) writes: a file descriptor, or None to share this one's
+        standard output and error, as a command run from the command line does."""
         self._hint: str | None = None
         self._style: Style | None = None
         self._note_style: Style | None = None
@@ -423,25 +426,38 @@ def run_command(handler: Callable[[Output], Any], *, json_mode: bool) -> int:
         if not output.json_mode:
             error.print_for_person()
             return error.error_code.exit_code
-        return output.failure(_with_warnings(error.command_error(), output.warnings))
+        return output.failure(command_failure(error, output.warnings))
     except CommandError as error:
-        return output.failure(_with_warnings(error, output.warnings))
-    except KeyboardInterrupt:
-        stopped = CommandError("stopped", code=INTERRUPTED.name, exit_code=INTERRUPTED.exit_code)
-        return output.failure(_with_warnings(stopped, output.warnings))
+        return output.failure(command_failure(error, output.warnings))
+    except KeyboardInterrupt as error:
+        return output.failure(command_failure(error, output.warnings))
     # The last resort that keeps the one document.
     except Exception as error:
         if not output.json_mode:
             traceback.print_exc()
             return INTERNAL_ERROR.exit_code
-        fault = CommandError(
+        return output.failure(command_failure(error, output.warnings))
+    output.success(data)
+    return EXIT_OK
+
+
+def command_failure(error: BaseException, warnings: list[dict[str, str]]) -> CommandError:
+    """The failure a command that raised `error` ends with, in its JSON document: a usage error
+    or a command error as it is, Ctrl-C as `interrupted`, any other exception as
+    `internal_error`; the warnings it gave go into its `details`."""
+    if isinstance(error, UsageError):
+        failure = error.command_error()
+    elif isinstance(error, CommandError):
+        failure = error
+    elif isinstance(error, KeyboardInterrupt):
+        failure = CommandError("stopped", code=INTERRUPTED.name, exit_code=INTERRUPTED.exit_code)
+    else:
+        failure = CommandError(
             f"{type(error).__name__}: {error}",
             code=INTERNAL_ERROR.name,
             exit_code=INTERNAL_ERROR.exit_code,
         )
-        return output.failure(_with_warnings(fault, output.warnings))
-    output.success(data)
-    return EXIT_OK
+    return _with_warnings(failure, warnings)
 
 
 def print_problems(subject: str, problems: Iterable[Problem]) -> None:

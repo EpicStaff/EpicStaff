@@ -8,6 +8,7 @@ sign-in's only.
 """
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +33,7 @@ from epicstaff_plugin.cli.market_service.profiles import (
     store_profile,
 )
 from epicstaff_plugin.cli.market_service.render import shown
-from epicstaff_plugin.cli.output import (
-    UsageError,
-    add_output_options,
-    json_output_requested,
-    run_command,
-)
+from epicstaff_plugin.cli.output import Output, UsageError, add_output_options
 from epicstaff_plugin.cli.prompts import FILE, TEXT, only_package_here, prompted
 from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
 
@@ -230,7 +226,7 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     describe_as(
         key_proof, data=("proof", "origin", "developer", "key_id", "fingerprint", "public_key")
     )
-    key_proof.set_defaults(offline_handler=key_proof_offline)
+    key_proof.set_defaults(local_handler=key_proof_handler)
     key_revoke = leaf(keys, "revoke", "revoke one of your signing keys", key_revoke_command)
     key_revoke.add_argument("key_id", metavar="ID", help="the key's id")
     key_revoke.add_argument("--reason", help="why, kept with the revocation")
@@ -340,13 +336,10 @@ def build_action(call: Call) -> Any:
     return answer
 
 
-def key_proof_offline(arguments: argparse.Namespace) -> int:
+def key_proof_handler(arguments: argparse.Namespace) -> Callable[[Output], Any]:
     """`market dev keys proof`: works on this machine alone, so it is not a market `Call`."""
-    return run_command(
-        lambda output: market_key_proof(
-            arguments.key, arguments.challenge_file, arguments.challenge, output
-        ),
-        json_mode=json_output_requested(arguments.json),
+    return lambda output: market_key_proof(
+        arguments.key, arguments.challenge_file, arguments.challenge, output
     )
 
 

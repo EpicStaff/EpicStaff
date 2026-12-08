@@ -13,12 +13,17 @@ Nothing is asked where nothing may be (`prompts.prompting_allowed`: `--no-input`
 standard input that is not a terminal): a command that would ask exits 6 at once, so an agent never
 waits for a prompt. The questions are read with the same primitives as every other prompt
 (`prompts.read_answer`); Ctrl-C or Ctrl-D at one stops the command (`interrupted`).
+
+The terminal UI (`epicstaff_plugin.tui`) runs these commands in its own process, on the terminal
+it draws on, and hands them a `Person`: the questions are then asked in its masked fields and the
+text for the person's eyes is shown in its window. Only code in this process can hand one over;
+no option, variable or input stream can.
 """
 
 import shlex
 import sys
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from epicstaff_plugin.cli import prompts
 from epicstaff_plugin.cli.market_service.render import HUMAN_CONFIRMATION_REQUIRED
@@ -29,16 +34,32 @@ _TOKEN_FLAGS = frozenset({"--wait"})
 _VALUED_TOKEN_FLAGS = frozenset({"--profile", "--wait-timeout"})
 
 
+class Person(Protocol):
+    """The person at the terminal UI, which runs a command in its own process."""
+
+    def answer(self, prompt: str, *, secret: bool) -> str | None:
+        """What the person typed; None when they cancelled. `secret`: typed into a masked
+        field, never shown or kept."""
+
+    def show(self, text: str) -> None:
+        """Show text for the person's eyes only (a new two-factor secret, recovery codes) and
+        return once they have read it."""
+
+
 class Terminal:
     """The person at this machine's terminal, if there is one and asking is allowed."""
 
-    def __init__(self, *, allowed: bool, argv: Sequence[str] | None = None):
-        self._allowed = allowed
+    def __init__(
+        self, *, allowed: bool, argv: Sequence[str] | None = None, person: Person | None = None
+    ):
+        self._allowed = allowed or person is not None
+        self._person = person
         self._argv = list(sys.argv[1:] if argv is None else argv)
 
     @property
     def allowed(self) -> bool:
-        """Whether a person may be asked at all (`prompts.prompting_allowed`)."""
+        """Whether a person may be asked at all (`prompts.prompting_allowed`, or the terminal
+        UI's person)."""
         return self._allowed
 
     def command_line(self, *, for_another_credential: bool = False) -> str:
@@ -74,6 +95,8 @@ class Terminal:
         """Exit 6 now, before anything is sent, when nobody can be asked."""
         if not self._allowed:
             raise self.needed(why)
+        if self._person is not None:
+            return
         stream = prompts.open_terminal()
         if stream is None:
             raise self.needed(why)
@@ -118,6 +141,9 @@ class Terminal:
         """Write text for the person's eyes only: to the terminal, never to standard output."""
         if not self._allowed:
             raise self.needed(why)
+        if self._person is not None:
+            self._person.show(text)
+            return
         stream = prompts.open_terminal()
         if stream is None:
             raise self.needed(why)
@@ -125,10 +151,28 @@ class Terminal:
             stream.write(text if text.endswith("\n") else text + "\n")
             stream.flush()
 
+    def line(self, prompt: str) -> str | None:
+        """Read a line, echoed; None when nobody can be asked."""
+        if not self._allowed:
+            return None
+        if self._person is not None:
+            return self._answer(prompt, echo=True)
+        return prompts.read_answer(prompt, echo=True)
+
     def _read(self, prompt: str, *, echo: bool, why: str) -> str:
         if not self._allowed:
             raise self.needed(why)
+        if self._person is not None:
+            return self._answer(prompt, echo=echo)
         answer = prompts.read_answer(prompt, echo=echo)
         if answer is None:
             raise self.needed(why)
         return answer
+
+    def _answer(self, prompt: str, *, echo: bool) -> str:
+        """The terminal UI's person's answer; cancelling stops the command, as Ctrl-D does."""
+        assert self._person is not None
+        answer = self._person.answer(prompt, secret=not echo)
+        if answer is None:
+            raise prompts.PromptCancelled
+        return answer[: prompts.MAX_ANSWER_LENGTH]

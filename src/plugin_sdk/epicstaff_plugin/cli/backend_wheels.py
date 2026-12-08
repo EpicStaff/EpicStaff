@@ -196,10 +196,12 @@ def with_backend_wheels(
     platforms: Sequence[str],
     local_wheels: Sequence[LocalWheel],
     emit: Callable[..., None] = lambda event, **fields: None,
+    child_output: int | None = None,
 ) -> PackageSource:
     """Return `source` with the backend's wheels added and the local ones pinned in its lock.
 
     `emit` reports each platform's download as a `phase_started` and `phase_finished` event.
+    `child_output`: the file descriptor pip writes to; None shares this process's own.
 
     Downloads go to `work_directory`, as does the packaged lock: the source's lock with a
     `<name>==<version> --hash=sha256:<hex>` line appended for each local wheel. The source
@@ -241,7 +243,15 @@ def with_backend_wheels(
     if download:
         skipped = {wheel.name for wheel in local_wheels}
         wheels.update(
-            _download(lock, python, platforms, work_directory / "downloads", skipped, emit)
+            _download(
+                lock,
+                python,
+                platforms,
+                work_directory / "downloads",
+                skipped,
+                emit,
+                child_output,
+            )
         )
     wheels.update({wheel.path.name: wheel.path for wheel in local_wheels})
 
@@ -445,6 +455,7 @@ def _download(
     directory: Path,
     skipped: set[str],
     emit: Callable[..., None],
+    child_output: int | None = None,
 ) -> dict[str, Path]:
     if importlib.util.find_spec("pip") is None:
         raise UsageError("--download-wheels runs pip, which is not installed for this Python")
@@ -465,9 +476,14 @@ def _download(
         platform_directory.mkdir(parents=True)
         requirements_file = directory / f"{platform}.txt"
         requirements_file.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+        # Without `child_output`, pip shares this process's standard output and error.
+        redirected = (
+            {} if child_output is None else {"stdout": child_output, "stderr": child_output}
+        )
         completed = subprocess.run(
             _pip_download_command(python, platform, platform_directory, requirements_file),
             check=False,
+            **redirected,
         )
         if completed.returncode != 0:
             raise PackageProblemsError(
