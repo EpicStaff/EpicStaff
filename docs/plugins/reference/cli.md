@@ -126,8 +126,7 @@ as typed.
 │ 4 Account  ││ ✓ 0.1.0  ready     today 10:12  rel-…                               │
 │ 5 Review   ││                                                                     │
 ╰────────────╯╰─────────────────────────────────────────────────────────────────────╯
-<prompt line: messages, questions, y/n>
-<key bar: only the keys that work here>
+<key bar: only the keys that work here · the last message>
 ```
 
 - **Header.** One line with the market, your e-mail, role and profile, and the plugin folder you
@@ -138,10 +137,24 @@ as typed.
   the accent colour. The work pane's title is its path, for example
   `[2] Plugins › weather › Builds`. The selected row is a full-width accent bar.
 - **Marks.** `✓` passed or ready, `◐` in progress, `✗` failed or refused, `○` not done.
-- **Prompt line.** Messages, errors and questions appear on one line above the key bar. A
-  question takes the answer there: `enter` accepts, `esc` cancels. A password or code is masked,
-  cleared after use, and never shown, logged or kept. A yes/no question takes `y` or `n`.
-- **Key bar.** Only the keys that do something on the focused row are listed.
+- **Popups.** Every question opens a popup over the dimmed panes: a box with the action's
+  name in its border. An action that needs several answers asks them in one popup, one at a
+  time, and the border shows `step 2 of 5`. `esc` goes back a step, and on the first step it
+  cancels. While a popup is open, the key bar lists its keys. A popup can ask for:
+  - **Text**, such as a label, a reason or a message: `enter` accepts.
+  - **A path**, such as a folder, a key file, an image or where to save a download: `tab`
+    completes it, and several matches are listed under the field.
+  - **One choice** of a list: `↑` `↓` or `j` `k` move, and `enter` chooses.
+  - **Several choices**, as `[x]` boxes with a line of help each (a CI token's scopes): `space`
+    ticks the highlighted one, `a` ticks all or none, and `enter` accepts.
+  - **Yes or no**, naming what it acts on and what happens: `y` or `enter` for yes, `n` or `esc`
+    for no. One that destroys something (revoke, delete, discard) has a red border and says so.
+  - **Your password or a two-factor code**, when the command needs it: masked, cleared from the
+    field as soon as you press `enter`, and never shown, logged or kept.
+  - **Text shown once**, such as a new CI token, a two-factor secret or recovery codes: copy it,
+    then press `enter` to close it. It is not kept and not shown again.
+- **Key bar.** Only the keys that do something on the focused row are listed. The last message
+  (what runs, what was done, what failed) is on its right.
 - **Size.** The UI needs at least 80 × 24 cells. In a smaller terminal it shows a single line
   asking for a larger one.
 
@@ -153,7 +166,7 @@ as typed.
 | | `tab`, `shift+tab`, `h`, `l` | Move between the menu and the work pane |
 | | `↑` `↓`, `j` `k` | Move in a list |
 | | `enter` | Open the selected row, or drill into it |
-| | `esc` | Go back up a level, cancel a prompt, close help or command output |
+| | `esc` | Go back up a level, close help or command output; in a popup, go back a step or cancel |
 | | `/` | Filter the focused list |
 | | `ctrl+r` | Refresh (`r` too, in Folder and Plugins) |
 | | `?` | Show this key map in the work pane |
@@ -186,7 +199,7 @@ as typed.
 | Account › Two-factor | `e` / `d` | Turn two-factor sign-in on / off |
 | Account › Sessions | `x` | End the selected session |
 | Account › Pending | `a` / `r` / `c` | Approve / reject / cancel the selected pending action |
-| Account › Tokens | `n` | Create a CI token. It is shown once, read-only, and not kept |
+| Account › Tokens | `n` | Create a CI token: its label, the scopes it gets (ticked in a list) and the days it lasts, then your password and a code. It is shown once and not kept. To keep a token as a profile here, or restrict it to some plugins, use [`market dev tokens create`](#epicstaff-plugin-market-dev-tokens-create) with `--save-as` or `--plugin` |
 | | `x` | Revoke the selected token. It leaves the list at once |
 | | `R` | Show the revoked and expired tokens too, or hide them again. They are hidden by default, and hidden again when you leave the tab; the key bar says how many are hidden |
 | Account | `O` | Sign out of the current account; other kept accounts stay |
@@ -219,8 +232,8 @@ the work pane, and `esc` closes it.
   When you reopen the UI and the build you uploaded from this folder is still being checked, it
   is watched again. Once that build is ready, failed, rejected or submitted, it is not. Quitting
   stops every watch at once.
-- **A person, not exit `6`.** A command that needs a person asks you on the prompt line, so it
-  does not end with exit `6`.
+- **A person, not exit `6`.** A command that needs a person asks you in a popup, so it does not
+  end with exit `6`.
 
 ## Exit codes and output
 

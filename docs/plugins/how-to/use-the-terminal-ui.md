@@ -52,8 +52,12 @@ bottom adds one. `O` in **Account** signs out of the current account only.
 The menu on the left lists Folder, Plugins, Keys, Account and, for an administrator, Review.
 Press its number to jump there. `tab` moves between the menu and the work pane, `enter` opens
 the selected row, and `esc` goes back. `[` and `]` switch tabs, from the work pane or from the
-menu. The bottom line lists the keys that work where you are. `?` shows them all, and `:` runs
-any command by name, with `tab` completing it. The full key map is in
+menu. The bottom line lists the keys that work where you are, and the last message on its right.
+`?` shows them all, and `:` runs any command by name, with `tab` completing it.
+
+Every question opens a popup over the panes. In a popup, `enter` accepts, `esc` goes back a step
+or cancels, and `tab` completes a path. In a list of choices, `space` ticks one. A yes/no question
+takes `y` or `n`. Your password and two-factor codes are typed there masked, and never kept. The full key map is in
 [The terminal UI](../reference/cli.md#keys).
 
 ## Publish a version
@@ -62,7 +66,7 @@ any command by name, with `tab` completing it. The full key map is in
    `r` to register it with the market as a production key. The market confirms it with your
    password and a code.
 2. In **Folder** (`1`), press `v` to validate the source and the built app in `spa/dist`.
-3. Press `p` to pack. The prompt line asks for your secret key, filled with the one you used
+3. Press `p` to pack. A popup asks for your secret key, filled with the one you used
    last in this folder; press `enter`. The UI signs the plugin, then verifies the package as EpicStaff would
    install it. For a backend, it downloads the wheels the lock pins. Before your lock pins the
    SDK, it also adds the newest SDK wheel found in `dist/`. If verification fails, the pack has
@@ -87,8 +91,10 @@ changed the page since you opened it, the market refuses the change: press `r` a
 ## Your account
 
 **Account** (`4`) has the tabs Profile, Two-factor, Sessions, Pending and Tokens. The keys for
-each tab are shown at the bottom. A new CI token (`n` on Tokens) is shown once, read-only. Copy
-it then, because the UI does not keep it. Revoked and expired tokens are hidden; `R` shows them
+each tab are shown at the bottom. `n` on Tokens makes a CI token in one popup: a label, the
+scopes it gets (tick them with `space`), and the days it lasts (empty for the market's default),
+then your password and a code. The token is then shown once. Copy it before you press `enter`,
+because the UI does not keep it. Revoked and expired tokens are hidden; `R` shows them
 (the key bar says how many are hidden), and **Keys** hides revoked keys the same way. Sessions
 lists only the sessions that have not ended. `O` signs out.
 

@@ -1,5 +1,6 @@
 """The main screen: a one-line header, a menu pane and a work pane side by side (lazygit style),
-an optional log strip, the prompt line and the key bar.
+an optional log strip and the key bar, which also shows the last message. Every question is asked
+in a popup over the panes (`popup`).
 
 The menu lists things (Folder, Plugins, Keys, Account, and Review for an administrator); the work
 pane shows the selected one (`views`). Everything is done with keys: the key bar lists the ones
@@ -21,6 +22,7 @@ from textual.screen import Screen
 from textual.widgets import OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.cli.market_service.profiles import (
     TOKEN_ENVIRONMENT_VARIABLE,
@@ -28,7 +30,8 @@ from epicstaff_plugin.cli.market_service.profiles import (
 )
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.engine import still_checked
-from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, shown_once, too_small
+from epicstaff_plugin.tui.popup import Ask, Confirm, Popup, Show, Step, Values
+from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, too_small
 from epicstaff_plugin.tui.session import FROM_ENVIRONMENT, Account, Session, account_of
 from epicstaff_plugin.tui.views import (
     AccountView,
@@ -53,9 +56,7 @@ from epicstaff_plugin.tui.widgets import (
     ORANGE,
     RED,
     SPINNER,
-    Candidates,
     KeyBar,
-    PromptLine,
     Row,
     RowList,
     Table,
@@ -79,7 +80,7 @@ KEY_MAP = (
     ("tab / S-tab, h / l", "move between the menu and the work pane"),
     ("↑ ↓, j / k", "move"),
     ("enter", "open, drill in"),
-    ("esc", "back, up a level, cancel a prompt"),
+    ("esc", "back, up a level; in a popup, a step back or cancel"),
     ("[ ]", "switch tabs, from the work pane or the menu"),
     ("/", "filter the focused list"),
     ("^r", "refresh (r too in Folder and Plugins)"),
@@ -99,13 +100,14 @@ KEY_MAP = (
     ("Versions", "D deprecate, U undeprecate"),
     ("Keys", ""),
     ("n / r / x", "new key / register it / revoke it; enter lists its uploads"),
+    ("R", "show or hide the revoked keys"),
     ("Account", ""),
     ("[ ]", "Profile │ Two-factor │ Sessions │ Pending │ Tokens"),
     ("Profile", "e display name, P password"),
     ("Two-factor", "e enable, d disable"),
     ("Sessions", "x end"),
     ("Pending", "a approve, r reject, c cancel"),
-    ("Tokens", "n new CI token (shown once), x revoke"),
+    ("Tokens", "n new CI token (shown once), x revoke, R show or hide revoked and expired"),
     ("O", "sign out of this account (its profile only)"),
     ("Review (administrators)", ""),
     ("enter", "details: [ ] Findings │ Permissions │ Diff │ Files │ Log"),
@@ -175,7 +177,11 @@ class MainScreen(Screen[None]):
         """Moves on when the account changes: the watches begun for the account before end,
         and what they still bring back is dropped. A command cannot be running then: the
         account is not changed while one runs (`refused_while_busy`)."""
-        self._person_reply: Callable[[Any], None] | None = None
+        self._command_popup: Popup | None = None
+        """The popup whose answers started the running command: the command's own questions
+        are added to it, and it closes when the command ends."""
+        self._started = 0
+        """How many commands began: a popup sees whether its answers started one."""
 
     @property
     def closing(self) -> threading.Event:
@@ -204,7 +210,6 @@ class MainScreen(Screen[None]):
                         empty="no sign-in is kept here",
                     )
             yield RichLog(id="log", markup=False, wrap=True, max_lines=LOG_LINES)
-            yield PromptLine(id="prompt")
             yield KeyBar(id="keys")
         yield Static(id="too-small")
 
@@ -327,20 +332,6 @@ class MainScreen(Screen[None]):
         focused = self.app.focused
         return focused is not None and self.query_one("#work") in focused.ancestors_with_self
 
-    def prompt_hints(self) -> list[tuple[str, str]] | None:
-        """The keys of the prompt line while it asks; None while it does not."""
-        if not self.is_mounted:
-            return None
-        prompt = self.query_one(PromptLine)
-        if not prompt.asking:
-            return None
-        if prompt.confirming:
-            return [("y", "yes"), ("n / esc", "no")]
-        hints = [("enter", "ok")]
-        if prompt.completes:
-            hints.append(("tab", "complete"))
-        return [*hints, ("esc", "cancel")]
-
     def enter_hint(self) -> str | None:
         if not self.is_mounted:
             return None
@@ -418,12 +409,19 @@ class MainScreen(Screen[None]):
         if table is None:
             return
         before = table.filtered
-        self.ask(
-            "/",
-            lambda _text: None,
+        self.popup(
+            "Filter",
+            [
+                Ask(
+                    "filter",
+                    "Show the rows that contain:",
+                    value=before,
+                    optional=True,
+                    on_change=table.filter,
+                )
+            ],
             on_cancel=lambda: table.filter(before),
-            value=before,
-            on_change=table.filter,
+            runs=False,
         )
 
     def action_help(self) -> None:
@@ -445,11 +443,6 @@ class MainScreen(Screen[None]):
 
     def action_quit(self) -> None:
         self.app.action_quit_now()
-
-    def on_candidates(self, message: Candidates) -> None:
-        self.say(
-            "  ".join(message.candidates[:12]) + (" …" if len(message.candidates) > 12 else "")
-        )
 
     # --- the overlay: help, a command's output, text shown once -----------------------------------
 
@@ -478,31 +471,103 @@ class MainScreen(Screen[None]):
             self.current.display = True
         self.retitle()
 
-    # --- the prompt line ---------------------------------------------------------------------------
+    # --- messages and popups ------------------------------------------------------------------
 
     def say(self, text: str, style: str = DIM) -> None:
-        self.query_one(PromptLine).say(text, style)
+        """A message on the right of the key bar."""
+        self.query_one(KeyBar).say(text, style)
 
-    def ask(self, question: str, on_answer: Callable[[str], None], **options: Any) -> None:
-        self.query_one(PromptLine).ask(question, on_answer, **options)
+    def popup(
+        self,
+        title: str,
+        steps: Sequence[Step],
+        on_done: Callable[[Values], None] | None = None,
+        *,
+        on_cancel: Callable[[], None] | None = None,
+        expect: int = 0,
+        runs: bool = True,
+    ) -> None:
+        """Ask the person in a popup. `runs`: the answers start a command, so the popup is not
+        opened while another one runs. `expect`: the command asks about that many questions
+        itself (a password, a code); the popup stays open for them until the command ends."""
+        if runs and self.refused_while_busy():
+            return
 
-    def confirm(self, question: str, on_yes: Callable[[], None]) -> None:
-        self.query_one(PromptLine).confirm(question, on_yes)
+        def done(values: Values) -> None:
+            started = self._started
+            self._command_popup = box if expect else None
+            if on_done is not None:
+                on_done(values)
+            if expect and self._started == started:
+                # Nothing began (a refusal, a wrong answer): nothing to wait for.
+                self._command_popup = None
+                box.close()
+
+        box = Popup(title, steps, on_done=done, on_cancel=on_cancel, expect=expect)
+        self.app.push_screen(box)
+        if not steps:
+            done({})
+
+    def ask(
+        self, title: str, question: str, on_answer: Callable[[str], None], **options: Any
+    ) -> None:
+        """One line of text; `options` as `Ask` takes them, and `runs` and `expect`."""
+        runs = options.pop("runs", True)
+        expect = options.pop("expect", 0)
+        on_cancel = options.pop("on_cancel", None)
+        self.popup(
+            title,
+            [Ask("answer", question, **options)],
+            lambda values: on_answer(values["answer"]),
+            on_cancel=on_cancel,
+            runs=runs,
+            expect=expect,
+        )
+
+    def confirm(
+        self,
+        title: str,
+        question: str,
+        on_yes: Callable[[], None],
+        *,
+        consequence: str = "",
+        destructive: bool = False,
+        expect: int = 0,
+    ) -> None:
+        """Yes or no, naming the object (`question`) and what happens (`consequence`)."""
+        self.popup(
+            title,
+            [Confirm(question, consequence, destructive)],
+            lambda _values: on_yes(),
+            expect=expect,
+        )
+
+    def _question_popup(self) -> Popup:
+        """The popup a running command's question goes to: the one whose answers started it,
+        or a new one named after what runs."""
+        box = self._command_popup
+        if box is None or box.closed:
+            what = self.busy or "a question"
+            box = Popup(what[:1].upper() + what[1:], [], working=f"{what}...")
+            self._command_popup = box
+            self.app.push_screen(box)
+        return box
 
     def person_answer(self, prompt: str, secret: bool, reply: Callable[[str | None], None]) -> None:
-        """A command asks the person: on the prompt line, masked for a secret."""
+        """A command asks the person: a step of the popup, masked for a secret. The answer is
+        handed to the command and kept nowhere else."""
         question = presenting.text(prompt.strip())
-        self.ask(question, reply, on_cancel=lambda: reply(None), secret=secret)
+        self._question_popup().ask(Ask("answer", question, secret=secret, optional=True), reply)
 
     def person_show(self, text: str, reply: Callable[[None], None]) -> None:
-        """Text for the person's eyes only, in the work pane until they have kept it."""
-        self._open_overlay("shown once", shown_once(text))
+        """Text for the person's eyes only (a two-factor secret, recovery codes), in the popup
+        until they close it."""
+        shown = presenting.text(text) if "\n" not in text else shown_text(text)
+        self._question_popup().ask(Show(plain(shown, style=BODY)), lambda _answer: reply(None))
 
-        def kept(_answer: str | None = None) -> None:
-            self._close_overlay()
-            reply(None)
-
-        self.ask("Kept it? enter:", kept, on_cancel=kept)
+    def show_once(self, title: str, question: str, text: Text) -> None:
+        """Text shown once, after a command ended (a new CI token)."""
+        self.popup(title, [Show(text, question)], runs=False)
 
     # --- the log strip --------------------------------------------------------------------------
 
@@ -544,7 +609,10 @@ class MainScreen(Screen[None]):
         if self.refused_while_busy():
             return False
         self.busy = busy
+        self._started += 1
         self.say(f"{busy}...", ORANGE)
+        if self._command_popup is not None and not self._command_popup.closed:
+            self._command_popup.working(f"{busy}...")
 
         def thread() -> None:
             try:
@@ -566,6 +634,9 @@ class MainScreen(Screen[None]):
     def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
         self.busy = None
         self.say("")
+        box, self._command_popup = self._command_popup, None
+        if box is not None:
+            box.close()
         if isinstance(outcome, Exception):
             self.say(f"internal error: {presenting.text(outcome)}", RED)
             return
@@ -628,7 +699,12 @@ class MainScreen(Screen[None]):
     # --- the command line ---------------------------------------------------------------------------
 
     def action_command(self) -> None:
-        self.ask(":", self._run_command_line, complete=self.session.catalog.completions)
+        self.ask(
+            "Command",
+            "Run a command (epicstaff-plugin …):",
+            self._run_command_line,
+            complete=self.session.catalog.completions,
+        )
 
     def _run_command_line(self, text: str) -> None:
         try:

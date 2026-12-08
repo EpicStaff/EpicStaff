@@ -2,7 +2,7 @@
 
 Each lists things and acts on the selected one with single keys; it runs commands through the
 main screen (`MainScreen.run`), which runs them in a worker thread, shows progress in the header
-and the log strip, and asks the person on the prompt line. A view's keys are bindings whose
+and the log strip, and asks the person in popups. A view's keys are bindings whose
 `check_action` says where they work, so the key bar lists only the keys that work now.
 
 Every value from the market, a file or a package passes `presenting.text` and reaches a widget
@@ -34,6 +34,7 @@ from epicstaff_plugin.cli.output import UsageError
 from epicstaff_plugin.cli.prompts import complete_path
 from epicstaff_plugin.tui import detect, engine, presenting
 from epicstaff_plugin.tui.engine import BUILD_CHECK, lookup, still_checked
+from epicstaff_plugin.tui.popup import Ask, Choice, Pick, PickMany, Step, choices
 from epicstaff_plugin.tui.session import find_sample, new_plugin
 from epicstaff_plugin.tui.widgets import (
     BODY,
@@ -58,12 +59,16 @@ if TYPE_CHECKING:
 
 
 def paths(text: str) -> list[str]:
-    """Tab completion of a path on the prompt line."""
+    """Tab completion of a path in a popup."""
     found, index = [], 0
     while (match := complete_path(text, index)) is not None and index < 200:
         found.append(match)
         index += 1
     return found
+
+
+def _expanded(path: str) -> Path:
+    return Path(os.path.expanduser(path.strip()))
 
 
 def results(data: Any) -> list[dict[str, Any]]:
@@ -249,6 +254,18 @@ class RevokedRows:
         )
 
 
+SCOPE_LEVELS = {
+    "read": "reads only",
+    "write": "reads and changes",
+    "request": "asks: you approve each decision (Pending)",
+}
+
+
+def scope_help(scope: str) -> str:
+    """A token scope `area:level` in words, for the scopes popup."""
+    return SCOPE_LEVELS.get(scope.partition(":")[2], "")
+
+
 def revoked_key(key: dict[str, Any]) -> bool:
     return key.get("state") == "revoked" or bool(key.get("revoked"))
 
@@ -400,10 +417,12 @@ class FolderView(View):
 
     def action_open(self) -> None:
         self.main.ask(
-            "Open plugin folder:",
+            "Open a plugin folder",
+            "The folder that holds manifest.json:",
             self._open,
             value=str(self.session.current) + os.sep,
             complete=paths,
+            runs=False,
         )
 
     def _open(self, path: str) -> None:
@@ -415,34 +434,34 @@ class FolderView(View):
         self.main.folder_changed()
 
     def action_new(self) -> None:
-        sample = find_sample(self.session.current, Path(__file__).parent)
-        if sample is None:
-            self.main.ask(
-                "Copy the sample plugin from:",
-                lambda path: self._new_at(Path(os.path.expanduser(path.strip()))),
-                complete=paths,
+        found = find_sample(self.session.current, Path(__file__).parent)
+        steps: list[Step] = []
+        if found is None:
+            steps.append(
+                Ask("sample", "Copy the weather sample plugin from the folder:", complete=paths)
             )
-            return
-        self._new_at(sample)
+        steps += [
+            Ask(
+                "folder",
+                "Make the new plugin in the folder:",
+                value=str(Path.cwd() / "my-plugin"),
+                complete=paths,
+            ),
+            Ask(
+                "plugin_id",
+                "Plugin id (lowercase letters, digits and dashes):",
+                value=lambda values: _expanded(values["folder"]).name,
+            ),
+        ]
 
-    def _new_at(self, sample: Path) -> None:
-        if not (sample / detect.MANIFEST).is_file():
-            self.main.say(f"{cell(sample)} holds no manifest.json", RED)
-            return
-        default = Path.cwd() / "my-plugin"
-        self.main.ask(
-            "New plugin folder:",
-            lambda path: self._new_named(sample, Path(os.path.expanduser(path.strip()))),
-            value=str(default),
-            complete=paths,
-        )
+        def create(values: dict[str, Any]) -> None:
+            sample = found or _expanded(values["sample"])
+            if not (sample / detect.MANIFEST).is_file():
+                self.main.say(f"{cell(sample)} holds no manifest.json", RED)
+                return
+            self._create(sample, _expanded(values["folder"]), values["plugin_id"].strip())
 
-    def _new_named(self, sample: Path, target: Path) -> None:
-        self.main.ask(
-            "Plugin id:",
-            lambda plugin_id: self._create(sample, target, plugin_id.strip()),
-            value=target.name,
-        )
+        self.main.popup("New plugin", steps, create, runs=False)
 
     def _create(self, sample: Path, target: Path, plugin_id: str) -> None:
         try:
@@ -476,7 +495,8 @@ class FolderView(View):
         keys = self.session.key_files()
         remembered = self.session.values().get("key") or (keys[0] if keys else None)
         self.main.ask(
-            "Secret key to sign with (.key):",
+            "Pack and verify",
+            "The secret key to sign the package with (.key):",
             lambda path: self._pack(os.path.expanduser(path.strip())),
             value=remembered or self.session.key_prefix() + ".key",
             complete=paths,
@@ -1001,7 +1021,12 @@ class PluginsView(MarketView):
                 ["market", "dev", "builds", "submit", row.key], busy="submitting", done=done
             )
 
-        self.main.confirm(f"Submit {cell(self.plugin)} {version} for review?", submit)
+        self.main.confirm(
+            "Submit for review",
+            f"Submit {cell(self.plugin)} {version} for review?",
+            submit,
+            consequence="An administrator reviews the build; it is published once approved.",
+        )
 
     def action_withdraw(self) -> None:
         row = self.build_row()
@@ -1015,7 +1040,12 @@ class PluginsView(MarketView):
                 done=self._then_reload("withdrawn from review"),
             )
 
-        self.main.confirm(f"Take {cell(self.plugin)} {row.cells[0]} out of review?", withdraw)
+        self.main.confirm(
+            "Withdraw from review",
+            f"Take {cell(self.plugin)} {row.cells[0]} out of review?",
+            withdraw,
+            consequence="The review stops; submit the build again to restart it.",
+        )
 
     def _then_reload(self, what: str) -> Callable[[CommandResult], None]:
         def done(result: CommandResult) -> None:
@@ -1079,34 +1109,38 @@ class PluginsView(MarketView):
     def action_add_media(self) -> None:
         plugin = self.plugin
         assert plugin is not None
-        choices = self.session.catalog.get("market dev listing media add").argument("kind")
-        kinds = list(choices.choices or ()) if choices is not None else []
+        argument = self.session.catalog.get("market dev listing media add").argument("kind")
+        kinds = list(argument.choices or ()) if argument is not None else []
 
-        def with_kind(path: str) -> None:
-            def add(kind: str) -> None:
-                command = [
-                    "market",
-                    "dev",
-                    "listing",
-                    "media",
-                    "add",
-                    plugin,
-                    os.path.expanduser(path.strip()),
-                    "--kind",
-                    kind.strip(),
-                ]
-                self.main.run(
-                    command, busy="uploading the image", done=self._then_reload("image added")
-                )
-
-            self.main.ask(
-                f"Kind ({'/'.join(kinds)}):",
-                add,
-                value="screenshot" if "screenshot" in kinds else "",
-                complete=lambda text: [kind for kind in kinds if kind.startswith(text)],
+        def add(values: dict[str, Any]) -> None:
+            command = [
+                "market",
+                "dev",
+                "listing",
+                "media",
+                "add",
+                plugin,
+                os.path.expanduser(values["file"].strip()),
+                "--kind",
+                values["kind"],
+            ]
+            self.main.run(
+                command, busy="uploading the image", done=self._then_reload("image added")
             )
 
-        self.main.ask("Image file:", with_kind, complete=paths)
+        self.main.popup(
+            "Add an image",
+            [
+                Ask("file", "The image file (PNG, JPEG or WebP):", complete=paths),
+                Pick(
+                    "kind",
+                    "What the image is on the Store page:",
+                    choices(kinds),
+                    default="screenshot",
+                ),
+            ],
+            add,
+        )
 
     def action_delete_media(self) -> None:
         row = self.query_one("#media", Table).current
@@ -1114,36 +1148,44 @@ class PluginsView(MarketView):
         if row is None or plugin is None:
             return
         self.main.confirm(
-            f"Delete image {row.key[:12]}… from the page?",
+            "Delete an image",
+            f"Delete image {row.key[:12]}… from the Store page of {cell(plugin)}?",
             lambda: self.main.run(
                 ["market", "dev", "listing", "media", "delete", plugin, row.key],
                 busy="deleting the image",
                 done=self._then_reload("image deleted"),
             ),
+            consequence="The image is deleted from the market; this cannot be undone.",
+            destructive=True,
         )
 
     def action_submit_listing(self) -> None:
         plugin = self.plugin
         assert plugin is not None
         self.main.confirm(
+            "Submit the Store page",
             f"Submit the Store page draft of {cell(plugin)} for review?",
             lambda: self.main.run(
                 ["market", "dev", "listing", "submit", plugin, *self._revision()],
                 busy="submitting the draft",
                 done=self._then_reload("draft submitted"),
             ),
+            consequence="An administrator reviews the draft; the page changes once approved.",
         )
 
     def action_discard(self) -> None:
         plugin = self.plugin
         assert plugin is not None
         self.main.confirm(
-            "Discard the draft? What is published stays.",
+            "Discard the draft",
+            f"Discard the Store page draft of {cell(plugin)}?",
             lambda: self.main.run(
                 ["market", "dev", "listing", "discard", plugin, *self._revision()],
                 busy="discarding the draft",
                 done=self._then_reload("draft discarded"),
             ),
+            consequence="The draft's changes are lost; what is published stays.",
+            destructive=True,
         )
 
     # --- versions ----------------------------------------------------------------------------
@@ -1155,7 +1197,8 @@ class PluginsView(MarketView):
             return
         number = cell(version.get("version"))
         self.main.ask(
-            f"Deprecate {number}, message for its users:",
+            "Deprecate a version",
+            f"Deprecate {cell(plugin)} {number}. The message its users see:",
             lambda message: self.main.run(
                 [
                     "market",
@@ -1180,12 +1223,14 @@ class PluginsView(MarketView):
             return
         number = cell(version.get("version"))
         self.main.confirm(
-            f"Withdraw the deprecation of {number}?",
+            "Undeprecate a version",
+            f"Withdraw the deprecation of {cell(plugin)} {number}?",
             lambda: self.main.run(
                 ["market", "dev", "versions", "undeprecate", plugin, number, *self._revision()],
                 busy="withdrawing the deprecation",
                 done=self._then_reload(f"{number} no longer deprecated"),
             ),
+            consequence="Its users no longer see the deprecation message.",
         )
 
 
@@ -1382,7 +1427,11 @@ class KeysView(MarketView):
             self.main.run(["keygen", "--out", prefix], busy="making a key", done=done)
 
         self.main.ask(
-            "New key, file prefix:", make, value=self.session.key_prefix(), complete=paths
+            "New signing key",
+            "Where to write it: a path without an extension (.key and .pub are added):",
+            make,
+            value=self.session.key_prefix(),
+            complete=paths,
         )
 
     def action_register(self) -> None:
@@ -1391,38 +1440,47 @@ class KeysView(MarketView):
             return
         argument = self.session.catalog.get("market dev keys register").argument("purpose")
         purposes = list(argument.choices or ()) if argument is not None else []
+        help_of = {
+            "production": "signs the builds you publish",
+            "development": "signs test builds only",
+        }
 
-        def with_purpose(purpose: str) -> None:
-            def register(label: str) -> None:
-                command = [
-                    "market",
-                    "dev",
-                    "keys",
-                    "register",
-                    "--key",
-                    row.data["file"],
-                    "--purpose",
-                    purpose.strip(),
-                    "--label",
-                    label.strip(),
-                ]
+        def register(values: dict[str, Any]) -> None:
+            command = [
+                "market",
+                "dev",
+                "keys",
+                "register",
+                "--key",
+                row.data["file"],
+                "--purpose",
+                values["purpose"],
+                "--label",
+                values["label"].strip(),
+            ]
 
-                def done(result: CommandResult) -> None:
-                    if not result.ok:
-                        self.main.failed(result)
-                        return
-                    self.main.say(f"✓ registered {row.key}", GREEN)
-                    self.reload()
+            def done(result: CommandResult) -> None:
+                if not result.ok:
+                    self.main.failed(result)
+                    return
+                self.main.say(f"✓ registered {row.key}", GREEN)
+                self.reload()
 
-                self.main.run(command, busy="registering the key", done=done)
+            self.main.run(command, busy="registering the key", done=done)
 
-            self.main.ask("Label:", register, value=_machine_name())
-
-        self.main.ask(
-            f"Purpose ({'/'.join(purposes)}):",
-            with_purpose,
-            value="production" if "production" in purposes else "",
-            complete=lambda text: [purpose for purpose in purposes if purpose.startswith(text)],
+        self.main.popup(
+            f"Register key {row.key}",
+            [
+                Pick(
+                    "purpose",
+                    "What the key signs:",
+                    [Choice(purpose, help_of.get(purpose, "")) for purpose in purposes],
+                    default="production",
+                ),
+                Ask("label", "A label to know the key by:", value=_machine_name()),
+            ],
+            register,
+            expect=2,
         )
 
     def action_revoke(self) -> None:
@@ -1441,12 +1499,16 @@ class KeysView(MarketView):
             self.reload()
 
         self.main.confirm(
-            f"Revoke key {row.key}? Builds it signs are refused from now on.",
+            "Revoke a signing key",
+            f"Revoke key {row.key} ({cell(row.data.get('label'))})?",
             lambda: self.main.run(
                 ["market", "dev", "keys", "revoke", identifier],
                 busy="revoking the key",
                 done=revoked,
             ),
+            consequence="The market refuses every build it signs from now on. "
+            "This cannot be undone.",
+            destructive=True,
         )
 
 
@@ -1482,11 +1544,9 @@ class AccountView(MarketView):
     def compose(self) -> ComposeResult:
         yield Tabs(ACCOUNT_TABS, id="account-tabs")
         yield TextPane(id="account-text")
-        yield TextPane(id="token-once", can_focus=False)
         yield Table([], id="account-rows")
 
     def on_mount(self) -> None:
-        self.query_one("#token-once").display = False
         self.revoked = RevokedRows(
             self.query_one("#account-rows", Table), revoked_or_expired_token, "revoked/expired"
         )
@@ -1565,27 +1625,18 @@ class AccountView(MarketView):
     def _two_factor(self) -> bool | None:
         return self._two_factor_enabled
 
-    def _forget_token(self) -> None:
-        """A new token is shown only until the person moves on."""
-        once = self.query_one("#token-once", TextPane)
-        once.show("")
-        once.display = False
-
     def hidden(self) -> None:
-        self._forget_token()
         if self.revoked is not None:
             self.revoked.reset(draw=self._tab() == "Tokens")
 
     def account_changed(self) -> None:
         super().account_changed()
         self._two_factor_enabled = None
-        self._forget_token()
 
     def action_tab(self, by: int) -> None:
         if self.revoked is not None:
             self.revoked.reset(draw=False)
         self.query_one("#account-tabs", Tabs).step(by)
-        self._forget_token()
         self._layout()
         self.refresh_bindings_soon()
         self.reload()
@@ -1706,9 +1757,13 @@ class AccountView(MarketView):
 
         self.main.run(command, busy=busy, done=done)
 
+    def _acting(self, command: list[str], busy: str, what: str) -> Callable[[], None]:
+        return lambda: self._act(command, busy, what)
+
     def action_name(self) -> None:
         self.main.ask(
-            "Display name:",
+            "Display name",
+            "The name the market shows for you:",
             lambda name: self._act(
                 ["market", "account", "name", "set", name.strip()],
                 "renaming",
@@ -1717,110 +1772,143 @@ class AccountView(MarketView):
         )
 
     def action_password(self) -> None:
-        self._act(["market", "account", "password"], "changing the password", "password changed")
+        # The command asks the current password and the new one twice, as steps of the popup.
+        self.main.popup(
+            "Change the password",
+            [],
+            lambda _values: self._act(
+                ["market", "account", "password"], "changing the password", "password changed"
+            ),
+            expect=3,
+        )
 
     def action_two_factor_on(self) -> None:
-        self._act(
-            ["market", "account", "two-factor", "enable"],
-            "turning two-factor on",
-            "two-factor sign-in is on",
+        # The command shows the new secret, asks a code and the password, then shows the
+        # recovery codes: all in the popup.
+        self.main.popup(
+            "Turn two-factor sign-in on",
+            [],
+            lambda _values: self._act(
+                ["market", "account", "two-factor", "enable"],
+                "turning two-factor on",
+                "two-factor sign-in is on",
+            ),
+            expect=4,
         )
 
     def action_two_factor_off(self) -> None:
         self.main.confirm(
-            "Turn two-factor sign-in off?",
-            lambda: self._act(
+            "Turn two-factor sign-in off",
+            "Turn two-factor sign-in off for your account?",
+            self._acting(
                 ["market", "account", "two-factor", "disable"],
                 "turning two-factor off",
                 "two-factor sign-in is off",
             ),
+            consequence="Signing in then needs your password only, and decisions that need a "
+            "code are refused.",
+            destructive=True,
+            expect=2,
         )
 
     def action_end_session(self) -> None:
         row = self._row()
         if row is not None:
             self.main.confirm(
+                "End a session",
                 f"End session {row.cells[0]}?",
-                lambda: self._act(
+                self._acting(
                     ["market", "account", "sessions", "end", row.key],
                     "ending the session",
                     "session ended",
                 ),
+                consequence="The CLI signed in with it must sign in again.",
+                destructive=True,
             )
 
     def action_approve(self) -> None:
         row = self._row()
         if row is not None:
             self.main.confirm(
-                f"Approve: {row.cells[1]}? It runs as you.",
-                lambda: self._act(
+                "Approve a pending action",
+                f"Approve: {row.cells[1]}?",
+                self._acting(
                     ["market", "account", "pending", "approve", row.key], "approving", "approved"
                 ),
+                consequence=f"It runs as you, asked by the token {row.cells[2]}.",
+                expect=2,
             )
 
     def action_reject(self) -> None:
         row = self._row()
         if row is not None:
             self.main.confirm(
+                "Reject a pending action",
                 f"Reject: {row.cells[1]}?",
-                lambda: self._act(
+                self._acting(
                     ["market", "account", "pending", "reject", row.key], "rejecting", "rejected"
                 ),
+                consequence="It does not run; the token that asked is told.",
             )
 
     def action_cancel(self) -> None:
         row = self._row()
         if row is not None:
             self.main.confirm(
+                "Cancel a pending action",
                 f"Cancel: {row.cells[1]}?",
-                lambda: self._act(
+                self._acting(
                     ["market", "account", "pending", "cancel", row.key], "cancelling", "cancelled"
                 ),
+                consequence="It does not run.",
             )
 
     def action_create_token(self) -> None:
         command = self._tokens()
-        admin = command[1] == "admin"
         argument = self.session.catalog.get(
-            "market admin tokens create" if admin else "market dev tokens create"
+            "market admin tokens create" if command[1] == "admin" else "market dev tokens create"
         ).argument("scopes")
         scopes = list(argument.choices or ()) if argument is not None else []
 
-        def with_label(label: str) -> None:
-            def with_scopes(chosen: str) -> None:
-                def with_days(days: str) -> None:
-                    words = [*command, "create", "--label", label.strip()]
-                    for scope in chosen.replace(",", " ").split():
-                        words += ["--scope", scope]
-                    if days.strip():
-                        words += ["--days", days.strip()]
-                    self.main.run(words, busy="creating the token", done=self._token_created)
+        def create(values: dict[str, Any]) -> None:
+            words = [*command, "create", "--label", values["label"].strip()]
+            for scope in values["scopes"]:
+                words += ["--scope", scope]
+            if values["days"].strip():
+                words += ["--days", values["days"].strip()]
+            self.main.run(words, busy="creating the token", done=self._token_created)
 
-                self.main.ask("Days it lasts (empty: the market's default):", with_days)
-
-            self.main.ask(
-                f"Scopes, space-separated ({' '.join(scopes)}):",
-                with_scopes,
-                complete=lambda text: [
-                    scope for scope in scopes if scope.startswith(text.split(" ")[-1])
-                ],
-            )
-
-        self.main.ask("Token label:", with_label)
+        self.main.popup(
+            "New CI token",
+            [
+                Ask("label", "A label to know the token by (where it is used):"),
+                PickMany(
+                    "scopes",
+                    "What the token may do:",
+                    [Choice(scope, scope_help(scope)) for scope in scopes],
+                ),
+                Ask(
+                    "days",
+                    "Days it lasts (empty: the market's default):",
+                    optional=True,
+                ),
+            ],
+            create,
+            expect=2,
+        )
 
     def _token_created(self, result: CommandResult) -> None:
         if not result.ok:
             self.main.failed(result)
             return
         token = lookup(result.data, "token")
-        once = self.query_one("#token-once", TextPane)
-        line = Text("token  ", style=DIM)
-        line.append(cell(token), style=f"bold {GREEN}")
-        line.append("\nshown once: copy it now, it won't be shown again", style=DIM)
-        once.show(line)
-        once.display = True
-        self.main.say("token created: copy it now, it won't be shown again", GREEN)
+        self.main.say("✓ token created", GREEN)
         self.reload()
+        self.main.show_once(
+            "New CI token",
+            "Your CI token; store it as a secret of your CI:",
+            plain(cell(token), style=f"bold {GREEN}"),
+        )
 
     def action_revoke_token(self) -> None:
         row = self._row()
@@ -1837,15 +1925,23 @@ class AccountView(MarketView):
             self.reload()
 
         self.main.confirm(
-            f"Revoke token {row.cells[0]}? Whatever uses it stops working.",
+            "Revoke a CI token",
+            f"Revoke token {row.cells[0]}?",
             lambda: self.main.run(
                 [*self._tokens(), "revoke", row.key], busy="revoking the token", done=revoked
             ),
+            consequence="Whatever uses it stops working at once. This cannot be undone.",
+            destructive=True,
         )
 
     def action_sign_out(self) -> None:
+        account = self.session.account
+        who = f"{cell(account.email)} at {cell(account.market)}" if account else "this account"
         self.main.confirm(
-            "Sign out of this market and forget the sign-in here?", self.main.sign_out
+            "Sign out",
+            f"Sign out {who}?",
+            self.main.sign_out,
+            consequence="The session ends and is forgotten here; other kept accounts stay.",
         )
 
 
@@ -2013,24 +2109,30 @@ class ReviewView(MarketView):
         row = self._selected()
         if row is not None:
             self.main.confirm(
-                f"Approve {row.cells[0]} {row.cells[1]}? It is published.",
+                "Approve a release",
+                f"Approve {row.cells[0]} {row.cells[1]}?",
                 lambda: self.main.run(
                     ["market", "admin", "releases", "approve", row.key],
                     busy="approving",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} approved"),
                 ),
+                consequence="It is published: every EpicStaff that uses this market can "
+                "install it.",
+                expect=2,
             )
 
     def action_reject(self) -> None:
         row = self._selected()
         if row is not None:
             self.main.ask(
-                "Reject reason:",
+                "Reject a release",
+                f"Reject {row.cells[0]} {row.cells[1]}. The reason its developer reads:",
                 lambda reason: self.main.run(
                     ["market", "admin", "releases", "reject", row.key, "--reason", reason],
                     busy="rejecting",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} rejected"),
                 ),
+                expect=2,
             )
 
     def action_download(self) -> None:
@@ -2057,7 +2159,13 @@ class ReviewView(MarketView):
                     ),
                 )
 
-            self.main.ask("Save the package as:", download, value=default, complete=paths)
+            self.main.ask(
+                "Download a release",
+                "Save the package as:",
+                download,
+                value=default,
+                complete=paths,
+            )
 
 
 def _machine_name() -> str:

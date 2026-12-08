@@ -2,7 +2,7 @@
 menu pane and a work pane, lazygit style).
 
 A command runs in a worker thread (`cli.invoke`); its progress events go to the log strip, and a
-question it asks (a password, a code) is asked on the prompt line, masked, and waited for. A
+question it asks (a password, a code) is asked in a popup, masked, and waited for. A
 masked answer goes to the command only: it is cleared at once, never logged or kept.
 """
 
@@ -24,7 +24,6 @@ from textual.screen import Screen
 from textual.widgets import Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
-from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.cli.market_service.confirm import CODE_PROMPT, PASSWORD_PROMPT
 from epicstaff_plugin.cli.market_service.profiles import market_origin
@@ -488,8 +487,8 @@ def _wait(app: Any, closing: threading.Event, ask: Callable[[Callable[[Any], Non
 
 
 class ScreenPerson:
-    """The person a command asks (`market_service.confirm.Person`): on the main screen's prompt
-    line, whichever screen is on top. Closing the application ends every wait with no answer,
+    """The person a command asks (`market_service.confirm.Person`): in a popup of the main
+    screen, whichever screen is on top. Closing the application ends every wait with no answer,
     which stops the command; so does a question before the main screen exists."""
 
     def __init__(self, app: Any):
@@ -498,7 +497,7 @@ class ScreenPerson:
         self._main: Any = None
 
     def attach(self, main: Any) -> None:
-        """The main screen, whose prompt line asks."""
+        """The main screen, whose popups ask."""
         self._main = main
 
     def answer(self, prompt: str, *, secret: bool) -> str | None:
@@ -516,11 +515,3 @@ class ScreenPerson:
 
     def close(self) -> None:
         self._closing.set()
-
-
-def shown_once(text: str) -> Text:
-    """Text for the person's eyes only (a two-factor secret, recovery codes)."""
-    shown = presenting.text(text) if "\n" not in text else shown_text(text)
-    line = Text(shown + "\n\n", style=BODY)
-    line.append("shown only now, and not kept by this tool", style=DIM)
-    return line

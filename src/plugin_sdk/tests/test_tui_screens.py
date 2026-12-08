@@ -35,7 +35,9 @@ from epicstaff_plugin.tui.session import Session  # noqa: E402
 from epicstaff_plugin.cli.market_service.profiles import list_profiles  # noqa: E402
 from epicstaff_plugin.tui.state import StateFile, state_path  # noqa: E402
 from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
-from epicstaff_plugin.tui.widgets import KeyBar, PromptLine, Table  # noqa: E402
+from epicstaff_plugin.tui.popup import Popup  # noqa: E402
+from epicstaff_plugin.tui.widgets import KeyBar, Table  # noqa: E402
+from textual.widgets import Input  # noqa: E402
 from fake_market import (  # noqa: E402
     ACCOUNT,
     ADMIN_TOKEN,
@@ -66,7 +68,7 @@ async def _main(pilot, app):
     """Wait for the main screen, mounted with its menu filled."""
     await _until(
         pilot,
-        lambda: isinstance(app.screen, MainScreen) and app.screen.is_mounted and app.screen.query(Menu) and app.screen.query_one(Menu).option_count,
+        lambda: isinstance(app.screen, MainScreen) and app.screen.is_mounted and app.screen.query(Menu) and _screen(app).query_one(Menu).option_count,
         "the main screen",
     )
     await pilot.pause()
@@ -86,12 +88,30 @@ def _keep_token(monkeypatch, token, capsys, profile=None):
     capsys.readouterr()
 
 
+def _screen(app):
+    """The main screen, under any popup."""
+    return next(screen for screen in reversed(app.screen_stack) if isinstance(screen, MainScreen))
+
+
 def _key_bar(app):
-    return str(app.screen.query_one(KeyBar).render())
+    return _screen(app).query_one(KeyBar).keys
 
 
 def _message(app):
-    return str(app.screen.query_one(PromptLine).query_one("#prompt-label").render())
+    return _screen(app).query_one(KeyBar).message
+
+
+def _popup(app):
+    return app.screen if isinstance(app.screen, Popup) else None
+
+
+def _question(app):
+    popup = _popup(app)
+    return str(popup.query_one("#popup-question").render()) if popup is not None else None
+
+
+def _field(app):
+    return app.screen.query_one(Input).value
 
 
 @pytest.fixture
@@ -118,7 +138,7 @@ def test_a_kept_sign_in_the_market_accepts_goes_from_the_octopus_to_the_main_scr
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
             await pilot.pause()
-            return str(app.screen.query_one("#header-left").render())
+            return str(_screen(app).query_one("#header-left").render())
 
     header = asyncio.run(scenario())
 
@@ -209,7 +229,7 @@ def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
 
 
 async def _idle(pilot, app):
-    await _until(pilot, lambda: app.screen.busy is None, "the command")
+    await _until(pilot, lambda: _screen(app).busy is None, "the command")
     await pilot.pause()
 
 
@@ -225,20 +245,20 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y
             validated = _message(app)
             await pilot.press("p")
             await pilot.pause()
-            key_question = _message(app), app.screen.query_one("#prompt-input").value
+            key_question = _question(app), _field(app)
             await pilot.press("enter")
             await _idle(pilot, app)
             packed = _message(app)
             await pilot.press("u")
-            await _until(pilot, lambda: app.screen.current.NAME == PluginsView.NAME, "the Plugins pane")
-            plugins = app.screen.current
+            await _until(pilot, lambda: _screen(app).current.NAME == PluginsView.NAME, "the Plugins pane")
+            plugins = _screen(app).current
             builds = plugins.query_one("#builds", Table)
             await _until(pilot, lambda: builds.current is not None and builds.current.data["state"] == "ready", "the build ready")
             await _idle(pilot, app)
             selected = builds.current.key
             await pilot.press("s")
             await pilot.pause()
-            question = _message(app)
+            question = _question(app), app.screen.query_one("#popup-box").border_title
             await pilot.press("y")
             await _until(pilot, lambda: any(request.url.path.endswith("/submit") for request in market.requests), "the submit")
             await _idle(pilot, app)
@@ -247,11 +267,11 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y
     validated, key_question, packed, selected, question = asyncio.run(scenario())
 
     assert "is valid" in validated and "packed and verified" in packed
-    assert key_question[0].startswith("Secret key to sign with") and key_question[1].endswith("signing.key")
+    assert key_question[0].startswith("The secret key to sign the package with") and key_question[1].endswith("signing.key")
     paths = [request.url.path for request in market.requests]
     assert "/api/cli/uploads" in paths and f"/api/cli/uploads/{RELEASE_ID}" in paths
     assert selected == RELEASE_ID
-    assert question == "Submit weather 0.1.0 for review? y/n"
+    assert question[0] == "Submit weather 0.1.0 for review?" and "Submit for review" in str(question[1])
     assert paths.count(f"/api/cli/developer/releases/{RELEASE_ID}/submit") == 1
     remembered = StateFile(state_path()).values(str(publishing.resolve()))
     assert remembered["uploaded_release"] == RELEASE_ID
@@ -295,7 +315,7 @@ def test_a_failed_build_status_read_leaves_what_is_remembered_of_the_build(publi
             await _idle(pilot, app)
             await pilot.press("u")
             await _until(pilot, lambda: any(request.url.path == f"/api/cli/uploads/{RELEASE_ID}" for request in market.requests), "the status read")
-            await _until(pilot, lambda: not app.screen.watches, "the watch to end")
+            await _until(pilot, lambda: not _screen(app).watches, "the watch to end")
             await _idle(pilot, app)
             return _message(app)
 
@@ -381,10 +401,10 @@ def test_the_command_line_completes_and_runs_a_command(market, tmp_path, monkeyp
             await pilot.press("colon")
             await _type(pilot, "market who")
             await pilot.press("tab")
-            completed = app.screen.query_one("#prompt-input").value
+            completed = _field(app)
             await pilot.press("enter")
             await _idle(pilot, app)
-            return completed, app.screen.query_one("#overlay").text
+            return completed, _screen(app).query_one("#overlay").text
 
     completed, output = asyncio.run(scenario())
 
@@ -407,7 +427,7 @@ def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(market, tm
             await _main(pilot, app)
             await pilot.press("2")
             await _idle(pilot, app)
-            rows = app.screen.current.query_one("#plugin-list", Table).rows
+            rows = _screen(app).current.query_one("#plugin-list", Table).rows
             strip = rows.render_line(0)
             return "".join(segment.text for segment in strip), [segment.style for segment in strip if segment.style]
 
@@ -434,7 +454,7 @@ def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_le
     app = _app(tmp_path)
 
     def listed():
-        return [row.key for row in app.screen.current.query_one("#account-rows", Table).all_rows]
+        return [row.key for row in _screen(app).current.query_one("#account-rows", Table).all_rows]
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
@@ -458,11 +478,156 @@ def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_le
     assert seen["again"] == ["tok-1"]
 
 
+# --- popups ------------------------------------------------------------------------------------
+
+NEW_TOKEN = "esm_dt_" + "N" * 43
+
+
+def _as_session(market, monkeypatch, capsys):
+    """Signed in as a person (a CLI session), which token and key changes need."""
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", SESSION)
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "cli_session")))
+
+
+async def _tokens_tab(pilot, app):
+    await _main(pilot, app)
+    await pilot.press("4", *["right_square_bracket"] * 4)
+    await _idle(pilot, app)
+
+
+def test_a_ci_token_is_made_from_one_popup_label_ticked_scopes_and_days_then_shown_once(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 0, "results": []}))
+    market.answer("POST", "/developer/tokens", httpx.Response(201, json={**_token("tok-9", "github"), "token": NEW_TOKEN}))
+    app = _app(tmp_path)
+
+    async def scenario():
+        seen = {}
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _tokens_tab(pilot, app)
+            await pilot.press("n")
+            await pilot.pause()
+            seen["title"] = str(app.screen.query_one("#popup-box").border_title)
+            await _type(pilot, "github")
+            await pilot.press("enter")
+            await pilot.pause()
+            seen["scopes question"] = _question(app)
+            seen["step"] = str(app.screen.query_one("#popup-box").border_subtitle)
+            # Nothing ticked: enter does not go on.
+            await pilot.press("enter")
+            await pilot.pause()
+            seen["none ticked"] = _question(app)
+            await pilot.press("space", "j", "j", "space")
+            await pilot.pause()
+            seen["boxes"] = [str(option.prompt) for option in app.screen.query_one("#popup-body > RowList")._options]
+            await pilot.press("enter")
+            await pilot.pause()
+            seen["days question"] = _question(app)
+            await pilot.press("escape")
+            await pilot.pause()
+            seen["back"] = _question(app)
+            await pilot.press("enter", "enter")
+            await _until(pilot, lambda: _popup(app) is not None and _question(app).startswith("Password"), "the password step")
+            seen["masked"] = app.screen.query_one(Input).password
+            await _type(pilot, PASSWORD)
+            await pilot.press("enter")
+            await _until(pilot, lambda: _popup(app) is not None and _question(app).startswith("Code"), "the code step")
+            await _type(pilot, CODE)
+            await pilot.press("enter")
+            await _until(pilot, lambda: _popup(app) is not None and NEW_TOKEN in (_question(app) or ""), "the token shown once")
+            seen["note"] = str(app.screen.query_one("#popup-note").render())
+            await pilot.press("enter")
+            await pilot.pause()
+            seen["closed"] = _popup(app) is None
+            seen["log"] = "\n".join(str(line.text) for line in _screen(app).query_one("#log").lines)
+            return seen
+
+    seen = asyncio.run(scenario())
+
+    assert "New CI token" in seen["title"]
+    assert seen["scopes question"] == "What the token may do:" and seen["step"].strip() == "step 2 of 5"
+    assert seen["none ticked"] == "What the token may do:"
+    assert seen["boxes"][:3] == ["[x] plugins:read  reads only", "[ ] plugins:write  reads and changes", "[x] builds:read  reads only"]
+    assert seen["days question"].startswith("Days it lasts") and seen["back"] == "What the token may do:"
+    assert seen["masked"] and "shown once" in seen["note"] and seen["closed"]
+    created = [json.loads(request.content) for request in market.requests if request.method == "POST"]
+    assert len(created) == 1
+    body = created[0]
+    assert (body["label"], sorted(body["scopes"])) == ("github", ["builds:read", "plugins:read"])
+    assert "expires_in_days" not in body and body["confirm"]["password"] == PASSWORD
+    kept = state_path().read_text() if state_path().exists() else ""
+    for secret in (PASSWORD, CODE, NEW_TOKEN):
+        assert secret not in seen["log"] and secret not in kept
+
+
+def test_a_destructive_confirmation_is_red_n_sends_nothing_and_y_revokes_the_token_out_of_the_list(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    market.answer(
+        "GET",
+        "/developer/tokens",
+        httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci")]}),
+        httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci", state="revoked", revoked={"at": "2026-12-08T00:00:00Z"})]}),
+    )
+    market.answer("POST", "/developer/tokens/tok-1/revoke", httpx.Response(200, json=_token("tok-1", "ci", state="revoked")))
+    app = _app(tmp_path)
+
+    def listed():
+        return [row.key for row in _screen(app).current.query_one("#account-rows", Table).all_rows]
+
+    async def scenario():
+        seen = {}
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _tokens_tab(pilot, app)
+            await pilot.press("x")
+            await pilot.pause()
+            seen["question"] = _question(app)
+            seen["red"] = app.screen.query_one("#popup-box").has_class("destructive")
+            await pilot.press("n")
+            await pilot.pause()
+            await _idle(pilot, app)
+            seen["after n"] = _popup(app) is None and not [request for request in market.requests if request.method == "POST"]
+            await pilot.press("x", "y")
+            await _until(pilot, lambda: any(request.url.path.endswith("/revoke") for request in market.requests), "the revoke")
+            await _until(pilot, lambda: _screen(app).busy is None, "the revoke to end")
+            seen["listed"] = listed()
+            return seen
+
+    seen = asyncio.run(scenario())
+
+    assert seen["question"] == "Revoke token ci?" and seen["red"] and seen["after n"]
+    assert [request.url.path for request in market.requests if request.method == "POST"] == ["/api/cli/developer/tokens/tok-1/revoke"]
+    assert seen["listed"] == []
+
+
+def test_a_path_popup_completes_with_tab_and_opens_the_folder(plugin_source, tmp_path):
+    source, _spa = plugin_source
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1", "o")
+            await pilot.pause()
+            app.screen.query_one(Input).value = str(source)[:-3]
+            await pilot.press("tab")
+            completed = _field(app)
+            await pilot.press("enter")
+            await pilot.pause()
+            return completed, _screen(app).session.folder
+
+    completed, folder = asyncio.run(scenario())
+
+    assert completed.rstrip("/ ") == str(source)
+    assert folder is not None and folder.plugin_id == "weather"
+
+
 # --- several accounts --------------------------------------------------------------------------
 
 
 def _menu(app):
-    menu = app.screen.query_one(Menu)
+    menu = _screen(app).query_one(Menu)
     return [str(menu.get_option_at_index(index).id) for index in range(menu.option_count)]
 
 
@@ -496,9 +661,9 @@ def test_a_second_account_at_a_market_is_kept_beside_the_first_and_s_switches_be
             await pilot.press("tab")
             await _type(pilot, PASSWORD)
             await pilot.press("enter")
-            await _until(pilot, lambda: isinstance(app.screen, MainScreen) and app.screen.session.account.profile == "ops-admin", "the second account")
+            await _until(pilot, lambda: isinstance(app.screen, MainScreen) and _screen(app).session.account.profile == "ops-admin", "the second account")
             await pilot.pause()
-            as_admin = _menu(app), str(app.screen.query_one("#header-left").render())
+            as_admin = _menu(app), str(_screen(app).query_one("#header-left").render())
             await pilot.press("2")
             await _idle(pilot, app)
             await pilot.press("S")
@@ -544,13 +709,13 @@ def test_the_account_is_not_switched_while_a_command_runs_and_its_result_is_show
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
             await pilot.press("2")
-            await _until(pilot, lambda: app.screen.busy is not None, "the load")
+            await _until(pilot, lambda: _screen(app).busy is not None, "the load")
             await pilot.press("S")
             await pilot.pause()
-            refused = _message(app), app.screen.overlay_open
+            refused = _message(app), _screen(app).overlay_open
             released.set()
             await _idle(pilot, app)
-            return refused, app.screen.session.account.profile, [row.key for row in app.screen.current.query_one("#plugin-list", Table).all_rows]
+            return refused, _screen(app).session.account.profile, [row.key for row in _screen(app).current.query_one("#plugin-list", Table).all_rows]
 
     (message, listed), profile, shown = asyncio.run(scenario())
 
@@ -572,7 +737,7 @@ def test_a_pack_running_when_s_is_pressed_still_records_its_package(publishing, 
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
             await pilot.press("1", "p", "enter")
-            await _until(pilot, lambda: app.screen.busy is not None, "the pack")
+            await _until(pilot, lambda: _screen(app).busy is not None, "the pack")
             await pilot.press("S")
             await pilot.pause()
             message = _message(app)
@@ -610,7 +775,7 @@ def test_a_build_in_the_market_check_is_still_followed_after_s(plugin_source, ma
                 await _until(pilot, lambda: isinstance(app.screen, MainScreen), "the main screen")
             asked = len(_bearers(market, f"/uploads/{RELEASE_ID}"))
             await _until(pilot, lambda: len(_bearers(market, f"/uploads/{RELEASE_ID}")) > asked + 2, "the watch to go on")
-            return app.screen.watches, _bearers(market, f"/uploads/{RELEASE_ID}")[-1]
+            return _screen(app).watches, _bearers(market, f"/uploads/{RELEASE_ID}")[-1]
 
     watches, last_bearer = asyncio.run(scenario())
 
@@ -627,10 +792,10 @@ def test_with_a_token_in_the_environment_the_header_shows_whose_it_is_and_s_says
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            header = str(app.screen.query_one("#header-left").render())
+            header = str(_screen(app).query_one("#header-left").render())
             await pilot.press("S")
             await pilot.pause()
-            return header, _menu(app), _message(app), app.screen.overlay_open
+            return header, _menu(app), _message(app), _screen(app).overlay_open
 
     header, menu, message, listed = asyncio.run(scenario())
 

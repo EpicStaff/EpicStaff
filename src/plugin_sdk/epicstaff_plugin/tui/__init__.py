@@ -3,7 +3,7 @@
 Full-screen and keyboard-driven, like htop or lazygit: an octopus while a kept sign-in is
 checked (`octopus`), signing in when there is none, then a menu of things (plugin folders, your
 plugins on the market, signing keys, your account, the review queue) beside a work pane, a
-prompt line for every question, and a key bar (`screens`, `main`, `views`, `widgets`).
+popup for every question, and a key bar (`screens`, `main`, `views`, `popup`, `widgets`).
 
 It runs the same commands as the command line, in this process (`epicstaff_plugin.cli.invoke`),
 and reads their JSON results and progress events; it holds no business logic of its own. `:`

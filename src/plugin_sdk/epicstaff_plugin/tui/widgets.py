@@ -1,5 +1,5 @@
 """The terminal UI's building blocks, all text: a table of rows, a scrolling text pane, tabs, the
-prompt line every question and confirmation is asked on, the key bar, and the octopus.
+key bar with the last message, and the octopus. Questions are asked in popups (`popup`).
 
 The rule for every widget of the UI: a string is never handed to a widget as it is. Textual
 reads a plain `str` as markup in a label, an option, a border title and a table cell, and markup
@@ -9,18 +9,16 @@ shows goes through `plain`, which makes a `rich.text.Text` that is only ever sho
 (or `shown_text`), which drops control and bidirectional characters.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from rich.text import Text
-from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.message import Message
+from textual.containers import Vertical, VerticalScroll
 from textual.reactive import reactive
-from textual.widgets import Input, Label, OptionList, Static
+from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from epicstaff_plugin.tui import octopus
@@ -258,178 +256,6 @@ class Tabs(Static):
         self.update(line)
 
 
-# --- the prompt line ----------------------------------------------------------------------------
-
-
-class PromptInput(Input):
-    BINDINGS = [
-        Binding("tab", "complete", "Complete", show=False, priority=True),
-        Binding("escape", "cancel", "Cancel", show=False),
-    ]
-
-    def action_complete(self) -> None:
-        self.parent.complete()  # type: ignore[union-attr]
-
-    def action_cancel(self) -> None:
-        self.parent.cancel()  # type: ignore[union-attr]
-
-
-Answer = Callable[[str], None]
-
-
-class PromptLine(Horizontal):
-    """One line above the key bar: a question with its answer typed after it, a `y/n`
-    confirmation, or the last message. A masked answer is cleared as soon as it is given."""
-
-    can_focus = False
-    DEFAULT_CSS = f"""
-    PromptLine {{ height: 1; padding: 0 1; background: {BACKGROUND}; }}
-    PromptLine > Label {{ width: auto; color: {ACCENT}; }}
-    PromptLine > PromptInput {{
-        width: 1fr; height: 1; border: none; padding: 0; background: {BACKGROUND};
-        color: {BODY};
-    }}
-    PromptLine > PromptInput:focus {{ border: none; background-tint: {BACKGROUND} 0%; }}
-    PromptLine > PromptInput > .input--cursor {{ background: {BODY}; color: {BACKGROUND}; }}
-    """
-
-    def __init__(self, *, id: str | None = None):
-        super().__init__(id=id)
-        self._on_answer: Answer | None = None
-        self._on_cancel: Callable[[], None] | None = None
-        self._on_yes: Callable[[], None] | None = None
-        self._complete: Callable[[str], list[str]] | None = None
-        self._on_change: Answer | None = None
-        self._returns_to: Any = None
-        self.asking = False
-
-    def compose(self) -> ComposeResult:
-        yield Label(id="prompt-label")
-        yield PromptInput(id="prompt-input", compact=True)
-
-    def on_mount(self) -> None:
-        self.query_one(PromptInput).display = False
-
-    def say(self, text: str, style: str = DIM) -> None:
-        """A message, shown while nothing is asked."""
-        if not self.asking:
-            self.query_one(Label).update(plain(text, style=style))
-
-    def ask(
-        self,
-        question: str,
-        on_answer: Answer,
-        *,
-        on_cancel: Callable[[], None] | None = None,
-        secret: bool = False,
-        value: str = "",
-        complete: Callable[[str], list[str]] | None = None,
-        on_change: Answer | None = None,
-    ) -> None:
-        self._start(on_cancel)
-        self._on_answer, self._complete, self._on_change = on_answer, complete, on_change
-        self.query_one(Label).update(plain(f"{question} ", style=ACCENT))
-        field = self.query_one(PromptInput)
-        field.password = secret
-        field.value = value
-        field.cursor_position = len(value)
-        field.display = True
-        field.focus()
-
-    def confirm(
-        self, question: str, on_yes: Callable[[], None], *, on_no: Callable[[], None] | None = None
-    ) -> None:
-        self._start(on_no)
-        self._on_yes = on_yes
-        line = Text(f"{question} ", style=ACCENT)
-        line.append("y/n", style=f"bold {BODY}")
-        self.query_one(Label).update(line)
-        self.can_focus = True
-        self.focus()
-
-    @property
-    def confirming(self) -> bool:
-        return self.asking and self._on_yes is not None
-
-    @property
-    def completes(self) -> bool:
-        return self._complete is not None
-
-    def complete(self) -> None:
-        field = self.query_one(PromptInput)
-        if self._complete is None:
-            return
-        from epicstaff_plugin.tui.catalog import completed
-
-        candidates = self._complete(field.value)
-        field.value = completed(field.value, candidates)
-        field.cursor_position = len(field.value)
-        if len(candidates) > 1:
-            self.app.screen.post_message(Candidates(candidates))
-
-    def cancel(self) -> None:
-        on_cancel = self._on_cancel
-        self._finish()
-        if on_cancel is not None:
-            on_cancel()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        answer = event.value
-        on_answer = self._on_answer
-        self._finish()
-        if on_answer is not None:
-            on_answer(answer)
-
-    def on_input_changed(self, event: Input.Changed) -> None:
-        event.stop()
-        if self._on_change is not None:
-            self._on_change(event.value)
-
-    def on_key(self, event: events.Key) -> None:
-        if not self.asking or self._on_yes is None or self.query_one(PromptInput).has_focus:
-            return
-        event.stop()
-        event.prevent_default()
-        if event.key == "y":
-            on_yes = self._on_yes
-            self._finish()
-            on_yes()
-        elif event.key in ("n", "escape"):
-            self.cancel()
-
-    def _start(self, on_cancel: Callable[[], None] | None) -> None:
-        if not self.asking:
-            focused = self.app.focused
-            self._returns_to = focused if focused is not None and focused is not self else None
-        self.asking = True
-        self._on_cancel = on_cancel
-        self._on_yes = self._on_answer = self._on_change = None
-        self._complete = None
-
-    def _finish(self) -> None:
-        self.can_focus = False
-        field = self.query_one(PromptInput)
-        field.value = ""
-        field.password = False
-        field.display = False
-        self.query_one(Label).update(plain(""))
-        self.asking = False
-        self._on_answer = self._on_cancel = self._on_yes = self._on_change = None
-        self._complete = None
-        returns_to, self._returns_to = self._returns_to, None
-        if returns_to is not None and returns_to.is_attached:
-            returns_to.focus()
-
-
-class Candidates(Message):
-    """Tab found several completions: the screen shows them."""
-
-    def __init__(self, candidates: Sequence[str]):
-        super().__init__()
-        self.candidates = list(candidates)
-
-
 # --- the key bar ----------------------------------------------------------------------------------
 
 
@@ -448,9 +274,24 @@ KEY_NAMES = {
 
 
 class KeyBar(Static):
-    """The keys that work where the focus is, from the bindings the screen shows."""
+    """The keys that work where the focus is, from the bindings the screen shows, and on the
+    right the last message (what runs, what was done, what failed). A popup shows its own keys
+    over this line while it is open."""
 
     DEFAULT_CSS = f"KeyBar {{ height: 1; padding: 0 1; color: {DIM}; background: {BACKGROUND}; }}"
+
+    def __init__(self, *, id: str | None = None):
+        super().__init__(id=id)
+        self._keys = Text()
+        self._message = Text()
+
+    @property
+    def message(self) -> str:
+        return self._message.plain
+
+    @property
+    def keys(self) -> str:
+        return self._keys.plain
 
     def on_mount(self) -> None:
         self.screen.bindings_updated_signal.subscribe(self, self._changed)
@@ -459,29 +300,32 @@ class KeyBar(Static):
     def on_unmount(self) -> None:
         self.screen.bindings_updated_signal.unsubscribe(self)
 
+    def on_resize(self, _event: Any) -> None:
+        self._draw()
+
     def _changed(self, _screen: Any) -> None:
         self.refresh_keys()
 
+    def say(self, text: str, style: str = DIM) -> None:
+        self._message = plain(text, style=style)
+        self._draw()
+
     def refresh_keys(self) -> None:
         screen = self.screen
-        prompting = getattr(screen, "prompt_hints", lambda: None)()
-        entries: list[tuple[str, str]] = list(prompting or [])
-        if prompting is None:
-            enter = getattr(screen, "enter_hint", lambda: None)()
-            if enter:
-                entries.append(("enter", enter))
-            local, everywhere = [], []
-            for key, active in screen.active_bindings.items():
-                binding = active.binding
-                if not binding.show or not active.enabled:
-                    continue
-                describe = getattr(active.node, "binding_description", None)
-                description = (describe(binding.action) if describe else None) or (
-                    binding.description
-                )
-                shown = (binding.key_display or KEY_NAMES.get(key, key), description)
-                (everywhere if active.node in (screen, self.app) else local).append(shown)
-            entries += local + everywhere
+        entries: list[tuple[str, str]] = []
+        enter = getattr(screen, "enter_hint", lambda: None)()
+        if enter:
+            entries.append(("enter", enter))
+        local, everywhere = [], []
+        for key, active in screen.active_bindings.items():
+            binding = active.binding
+            if not binding.show or not active.enabled:
+                continue
+            describe = getattr(active.node, "binding_description", None)
+            description = (describe(binding.action) if describe else None) or (binding.description)
+            shown = (binding.key_display or KEY_NAMES.get(key, key), description)
+            (everywhere if active.node in (screen, self.app) else local).append(shown)
+        entries += local + everywhere
         line = Text()
         seen: set[str] = set()
         for key, description in entries:
@@ -492,7 +336,24 @@ class KeyBar(Static):
                 line.append("  ")
             line.append(key, style=f"bold {ACCENT}")
             line.append(f" {description}", style=DIM)
-        self.update(line)
+        self._keys = line
+        self._draw()
+
+    def _draw(self) -> None:
+        """The keys, cut short with … when the message needs their room."""
+        width = self.content_size.width
+        message = self._message.copy()
+        if not message.plain or width <= 0:
+            self.update(self._keys)
+            return
+        message.truncate(width, overflow="ellipsis")
+        room = width - message.cell_len - 2
+        keys = self._keys.copy()
+        if room < 8:
+            self.update(message)
+            return
+        keys.truncate(room, overflow="ellipsis", pad=True)
+        self.update(Text.assemble(keys, "  ", message))
 
 
 # --- the octopus ----------------------------------------------------------------------------------
