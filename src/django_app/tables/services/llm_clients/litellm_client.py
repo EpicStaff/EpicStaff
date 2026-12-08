@@ -9,7 +9,11 @@ from collections.abc import AsyncIterator
 import httpx
 import litellm
 from ai_models.models.llm_models import LLM_CONFIG_TIMEOUT_MAX_SECONDS
-from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+from src.shared.litellm_model_names import (
+    litellm_call_model,
+    litellm_generation_kwargs,
+    litellm_routed_provider,
+)
 from src.shared.models import LLMConfigData, TokenUsage
 from src.shared.spend import custom_price_cost
 from utils.logger import logger
@@ -207,7 +211,13 @@ class LiteLLMClient(BaseLLMClient):
         kwargs.update(config.connection_kwargs())
         # Flow Assistant and CDT Explain expect a structured JSON reply; stop sequences
         # set on the config for agents could cut that reply short.
-        kwargs.update(config.to_litellm_kwargs(provider=self._routed_provider, exclude={"stop"}))
+        kwargs.update(
+            litellm_generation_kwargs(
+                config,
+                model=litellm_call_model(self._provider_name, config.model),
+                exclude={"stop"},
+            )
+        )
         # Not litellm's own default: it and REQUEST_TIMEOUT have changed between versions.
         # httpx applies it to each read, so a provider that keeps sending keepalives never
         # hits it; stream_completion's time limit bounds the whole call.

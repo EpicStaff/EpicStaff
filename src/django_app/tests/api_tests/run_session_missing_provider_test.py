@@ -7,6 +7,7 @@ from tables.models import Session
 from tables.models.graph_models import AgentNode, Edge
 from tables.models.graph_models import StartNode
 from ai_models.models import LLMConfig, LLMModel, Provider
+from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *
 
 
@@ -32,7 +33,8 @@ def test_run_session_with_deleted_llm_provider_returns_400_naming_the_config(
     response = auth_client.post(reverse("run-session"), session_data, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "Agent main LLM" in response.data["error"]
+    assert error_codes(response.data) == ["config_provider_missing"]
+    assert "Agent main LLM" in error_text(response.data)
     assert not Session.objects.filter(graph=graph, status="running").exists()
 
 
@@ -55,7 +57,8 @@ def test_run_session_with_a_setting_the_model_does_not_accept_returns_400_naming
     response = auth_client.post(reverse("run-session"), session_data, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert llm_config.custom_name in response.data["error"]
-    assert "temperature" in response.data["error"]
+    assert error_codes(response.data) == ["config_needs_review"]
+    assert llm_config.custom_name in error_text(response.data)
+    assert "temperature" in error_text(response.data)
     assert not Session.objects.filter(graph=graph, status="running").exists()
     redis_client_mock.publish.assert_not_called()

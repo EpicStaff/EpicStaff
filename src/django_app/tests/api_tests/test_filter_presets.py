@@ -11,6 +11,7 @@ from rbac.models import OrganizationUser
 from tables.models.flow_filter_preset_models import FlowFilterPreset
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr, error_codes, error_text
 
 
 PRESET_CONFIGS = {
@@ -158,7 +159,7 @@ def test_author_cannot_reuse_own_preset_name(acme_client, preset_type):
         format="json",
     )
     assert duplicate.status_code == 400
-    assert duplicate.json()["message"].startswith("name:")
+    assert list(details_by_attr(duplicate.json())) == ["name"]
 
     alpha_url = reverse(cfg["detail_url"], kwargs={"pk": alpha["id"]})
     assert acme_client.patch(alpha_url, {"name": "Beta"}, format="json").status_code == 400
@@ -207,7 +208,7 @@ def test_malformed_filter_body_is_refused(acme_client, preset_type, filter_body,
 
     assert response.status_code == 400
     if offending_key:
-        assert offending_key in response.json()["message"]
+        assert offending_key in error_text(response.json())
     assert not cfg["model"].objects.exists()
 
 
@@ -250,3 +251,20 @@ def test_every_known_filter_key_is_stored(acme_client, preset_type, filter_body)
 
     assert created.status_code == 201
     assert cfg["model"].objects.get(pk=created.json()["id"]).filter_body == filter_body
+
+
+@pytest.mark.parametrize(
+    "url", ["/api/tool-filter-presets/", "/api/flow-filter-presets/", "/api/audit-filter-presets/"]
+)
+@pytest.mark.parametrize("method", ["get", "post"])
+@pytest.mark.django_db
+def test_the_system_api_key_is_refused_on_every_filter_preset_endpoint(
+    api_client, env_api_key, acme, url, method
+):
+    raw_key, _key = env_api_key
+    api_client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = getattr(api_client, method)(url, {"name": "Mine", "filter_body": {}}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert error_codes(response.json()) == ["permission_denied"]

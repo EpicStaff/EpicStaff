@@ -1,12 +1,10 @@
-import json
 from typing import Any
 
 from langgraph.types import StreamWriter
-from models.graph_models import GraphMessage, PythonMessageData
 from models.state import State
 from services.graph.events import StopEvent
-from services.graph.exceptions import ReturnCodeError
 from services.graph.nodes.base_node import BaseNode
+from services.graph.nodes.python_node import read_execution_data
 from services.run_python_code_service import RunPythonCodeService, build_state_globals
 from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
@@ -46,18 +44,4 @@ class WebhookTriggerNode(BaseNode):
             storage_credentials=self.storage_credentials,
         )
 
-        python_message_data = PythonMessageData(
-            python_code_execution_data=python_code_execution_data,
-        )
-        graph_message = GraphMessage(
-            session_id=self.session_id,
-            name=self.node_name,
-            execution_order=execution_order,
-            message_data=python_message_data,
-        )
-        writer(graph_message)
-
-        if python_code_execution_data["returncode"] != 0:
-            raise ReturnCodeError(python_code_execution_data["stderr"])
-
-        return json.loads(python_code_execution_data["result_data"])
+        return read_execution_data(self, python_code_execution_data, writer, execution_order)

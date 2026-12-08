@@ -8,8 +8,9 @@ object, not an entity with a lifecycle. ``Jail`` and ``NetworkDecision`` are the
 outputs of the isolation domain services (see ``domain/services/isolation.py``).
 """
 
-from typing import Any, Literal
+from typing import Any
 
+from common.failure_codes import SandboxFailureCode
 from foundation.base import ValueObject
 from pydantic import Field
 
@@ -21,16 +22,9 @@ __all__ = [
     "Jail",
     "Job",
     "NetworkDecision",
-    "NotRunReason",
     "StorageCredentials",
     "StorageMutations",
 ]
-
-
-# Why the worker failed a job without running it, when the reason is one the manager
-# reports as an outcome of its own. A job that was run, or failed for another reason,
-# carries none.
-type NotRunReason = Literal["overloaded"]
 
 
 class StorageCredentials(ValueObject):
@@ -94,14 +88,15 @@ class ExecutionResult(ValueObject):
     stdout: str = ""
     stderr: str = ""
     returncode: int = 0
+    # Set when the worker failed the job itself rather than the code failing; stderr is
+    # then the code's output only.
+    failure: SandboxFailureCode | None = None
     # Echoed from the job; see ``Job.reply_to_crew_channel``.
     reply_to_crew_channel: bool = False
     # The job was really executed, as opposed to failed without running.
     ran: bool = False
     # Echoed from the job so the manager's BENCH checkpoint can name the session.
     session_id: int | None = None
-    # Feeds the manager's BENCH checkpoint only; see ``NotRunReason``.
-    not_run_reason: NotRunReason | None = None
 
 
 class StorageMutations(ValueObject):

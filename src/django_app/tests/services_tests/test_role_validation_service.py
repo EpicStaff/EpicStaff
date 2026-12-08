@@ -54,21 +54,21 @@ def _create(**fields):
         (_create(name="editor"), "name"),
         (lambda validator: validator.validate_update({"name": "Viewer"}), "name"),
         # secrets has no "export" among its applicable actions.
-        (_create(permissions=[{"resource_type": "secrets", "actions": ["export"]}]), "permissions[0].secrets.actions"),
-        (_create(permissions=[{"resource_type": "agents", "actions": ["use"]}]), "permissions[0].agents.actions"),
-        (_create(permissions=[{"resource_type": "flows", "actions": ["read", "run"]}]), "permissions[0].flows.actions"),
-        (_create(permissions=[{"resource_type": "nope", "actions": ["read"]}]), "permissions[0].resource_type"),
+        (_create(permissions=[{"resource_type": "secrets", "actions": ["export"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "agents", "actions": ["use"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "flows", "actions": ["read", "run"]}]), "permissions.0.actions"),
+        (_create(permissions=[{"resource_type": "nope", "actions": ["read"]}]), "permissions.0.resource_type"),
         # Two entries for one resource_type would hit the (role, resource_type) unique
         # constraint at write time: a 400 here instead of a 500 there.
         (
             _create(permissions=[{"resource_type": "secrets", "actions": ["read"]},
                                  {"resource_type": "secrets", "actions": ["use"]}]),
-            "permissions[1].resource_type",
+            "permissions.1.resource_type",
         ),
         # organizations.create is platform-level (superadmin-only), never grantable.
         (
             _create(permissions=[{"resource_type": "organizations", "actions": ["create"]}]),
-            "permissions[0].organizations.actions",
+            "permissions.0.actions",
         ),
     ],
     ids=[
@@ -80,4 +80,4 @@ def test_invalid_role_is_rejected_naming_the_field(validator, call, field):
     with pytest.raises(FormValidationError) as exc:
         call(validator)
 
-    assert field in [error["field"] for error in exc.value.errors], exc.value.errors
+    assert field in exc.value.field_errors, exc.value.field_errors

@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 from tables.models import Edge, KeyValueNode, KeyValueTable, PythonNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission
+from tests.error_envelope import error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
 R = int(Permission.READ)
@@ -231,7 +232,7 @@ def test_creating_a_node_needs_its_mode_permissions(
         assert KeyValueNode.objects.get(graph=graph).mode == mode
     else:
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.data["code"] == "key_value_mode_denied"
+        assert error_codes(response.data) == ["key_value_mode_denied"]
         assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
@@ -273,7 +274,7 @@ def test_changing_mode_without_its_permission_is_denied(client_with_key_value_ta
     response = client_with_key_value_tables(R).post(_save_url(graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.data["code"] == "key_value_mode_denied"
+    assert error_codes(response.data) == ["key_value_mode_denied"]
     node.refresh_from_db()
     assert node.mode == "read"
     assert node.entries == [{"key": "k", "value": "variables.a"}]
@@ -324,7 +325,7 @@ def test_viewer_may_not_edit_entries_of_a_write_node(
     response = client_with_key_value_tables(R).post(_save_url(graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.data["code"] == "key_value_mode_denied"
+    assert response.data["errors"][0]["code"] == "key_value_mode_denied"
     admin_write_node.refresh_from_db()
     assert admin_write_node.entries == [{"key": "k", "value": "variables.a"}]
 

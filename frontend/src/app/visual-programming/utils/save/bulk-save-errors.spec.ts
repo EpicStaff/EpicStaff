@@ -1,3 +1,6 @@
+import { ApiErrorDetail, NodeType } from '@shared/models';
+import { toApiErrors } from '@shared/utils';
+
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
 import {
@@ -8,7 +11,7 @@ import {
 } from '../../core/models/node.model';
 import { buildFlowModelFromGraphDto } from '../load';
 import { LIVE_NODE_ID, liveGraph } from '../testing/live-graph.fixture';
-import { mapBulkSaveErrors } from './bulk-save-errors';
+import { agentTaskSaveErrorKey, mapBulkSaveErrors } from './bulk-save-errors';
 import { buildUuidToBackendIdMap, getNodeDiff } from './diff';
 import { buildBulkSavePayload } from './payload';
 
@@ -83,7 +86,15 @@ const payload = buildBulkSavePayload(
     1
 );
 
-/** Where the payload sent the item `matches` picks, as the backend's `index` would name it. */
+/** The errors of a refused save in the error envelope, one `{code, detail, attr}` per message. */
+function envelopeBody(...errors: [attr: string | null, detail: string][]): ApiErrorDetail[] {
+    return toApiErrors({
+        type: 'client_error',
+        errors: errors.map(([attr, detail]) => ({ code: 'invalid', detail, attr, context: null })),
+    });
+}
+
+/** Where the payload sent the item `matches` picks, as an error's `attr` names its index. */
 function indexIn(listKey: string, matches: (item: Record<string, unknown>) => boolean): number {
     const index = (payload[listKey] as Record<string, unknown>[]).findIndex(matches);
     expect(index).toBeGreaterThanOrEqual(0);
@@ -91,43 +102,24 @@ function indexIn(listKey: string, matches: (item: Record<string, unknown>) => bo
 }
 
 describe('mapBulkSaveErrors', () => {
-    it('places each refused item on its canvas node, and a nested error on its agent task or CDT prompt', () => {
-        const createdTaskIndex = indexIn('task_node_list', (item) => item['temp_id'] === newTask.id);
-        const updatedTaskIndex = indexIn('task_node_list', (item) => item['id'] === LIVE_NODE_ID.task);
-        const tableIndex = indexIn(
-            'classification_decision_table_node_list',
-            (item) => item['id'] === LIVE_NODE_ID.classificationTable
+    let createdTaskIndex: number;
+    let updatedTaskIndex: number;
+    let agentIndex: number;
+
+    beforeAll(() => {
+        createdTaskIndex = indexIn('task_node_list', (item) => item['temp_id'] === newTask.id);
+        updatedTaskIndex = indexIn('task_node_list', (item) => item['id'] === LIVE_NODE_ID.task);
+        agentIndex = indexIn('agent_node_list', (item) => item['id'] === LIVE_NODE_ID.agent);
+    });
+
+    it('places a created item on the node it was built from, and an updated one on the node holding its backend id', () => {
+        const errors = envelopeBody(
+            [`task_node_list.${createdTaskIndex}.output_variable_path`, "Path 'variables._x' is not allowed."],
+            [`task_node_list.${updatedTaskIndex}.instructions`, "Placeholder '{context._x}' is not allowed."]
         );
-        const sentTable = (payload['classification_decision_table_node_list'] as Record<string, unknown>[])[tableIndex];
-        const promptKeys = (sentTable['prompt_configs'] as Record<string, unknown>[]).map((sent) => sent['prompt_key']);
-        const errors = {
-            task_node_list: [
-                { index: createdTaskIndex, errors: { output_variable_path: ["Path 'variables._x' is not allowed."] } },
-                { index: updatedTaskIndex, errors: { instructions: ["Placeholder '{context._x}' is not allowed."] } },
-            ],
-            agent_node_list: [
-                {
-                    index: indexIn('agent_node_list', (item) => item['id'] === LIVE_NODE_ID.agent),
-                    errors: {
-                        tasks: [{ name: ['Too long.'] }, { instructions: ["Placeholder '{topic!r}' is not allowed."] }],
-                    },
-                },
-            ],
-            classification_decision_table_node_list: [
-                {
-                    index: tableIndex,
-                    errors: {
-                        prompt_configs: promptKeys.map((key) =>
-                            key === 'extract' ? { prompt_text: ["Placeholder '{context._x}' is not allowed."] } : {}
-                        ),
-                    },
-                },
-            ],
-        };
 
         const mapped = mapBulkSaveErrors(payload, errors, current.nodes);
 
-        expect(mapped.unplaced).toEqual([]);
         expect(mapped.byNodeId.get(newTask.id)).toEqual([
             { field: 'output_variable_path', sentValue: null, messages: ["Path 'variables._x' is not allowed."] },
         ]);
@@ -138,116 +130,166 @@ describe('mapBulkSaveErrors', () => {
                 messages: ["Placeholder '{context._x}' is not allowed."],
             },
         ]);
+    });
+
+    it('keeps the agent task a nested error is about: a saved task by its id, a new one by its temp id', () => {
+        const [savedRow, newRow] = editedAgent.data.tasks;
+        const errors = envelopeBody(
+            [`agent_node_list.${agentIndex}.non_field_errors`, 'Refused.'],
+            [`agent_node_list.${agentIndex}.tasks.0.name`, 'Too long.'],
+            [`agent_node_list.${agentIndex}.tasks.0.name`, 'Not unique.'],
+            [`agent_node_list.${agentIndex}.tasks.1.non_field_errors`, 'Invalid data.'],
+            [`agent_node_list.${agentIndex}.tasks.1.instructions`, "Placeholder '{topic!r}' is not allowed."],
+            [`agent_node_list.${agentIndex}.inline_surface.storage_items.0.storage_file`, 'Gone.']
+        );
+
+        const mapped = mapBulkSaveErrors(payload, errors, current.nodes);
+
         expect(mapped.byNodeId.get(savedAgent.id)).toEqual([
+            { field: null, messages: ['Refused.'] },
             {
                 field: 'name',
-                child: { list: 'tasks', key: '600', position: 0 },
+                child: { list: 'tasks', key: agentTaskSaveErrorKey(savedRow), position: 0 },
                 sentValue: 'Saved',
-                messages: ['Too long.'],
+                messages: ['Too long.', 'Not unique.'],
+            },
+            {
+                field: null,
+                child: { list: 'tasks', key: agentTaskSaveErrorKey(newRow), position: 1 },
+                messages: ['Invalid data.'],
             },
             {
                 field: 'instructions',
-                child: { list: 'tasks', key: 'new-row', position: 1 },
+                child: { list: 'tasks', key: agentTaskSaveErrorKey(newRow), position: 1 },
                 sentValue: 'Say {topic!r}',
                 messages: ["Placeholder '{topic!r}' is not allowed."],
             },
+            { field: 'inline_surface', sentValue: null, messages: ['Gone.'] },
         ]);
+        expect(mapped.unplaced).toEqual([]);
+    });
+
+    it('keeps the prompt a nested error is about by its prompt key', () => {
+        const tableIndex = indexIn(
+            'classification_decision_table_node_list',
+            (item) => item['id'] === LIVE_NODE_ID.classificationTable
+        );
+        const sentTable = (payload['classification_decision_table_node_list'] as Record<string, unknown>[])[tableIndex];
+        const promptKeys = (sentTable['prompt_configs'] as Record<string, unknown>[]).map((sent) => sent['prompt_key']);
+        const extractPosition = promptKeys.indexOf('extract');
+        const errors = envelopeBody([
+            `classification_decision_table_node_list.${tableIndex}.prompt_configs.${extractPosition}.prompt_text`,
+            "Placeholder '{context._x}' is not allowed.",
+        ]);
+
+        const mapped = mapBulkSaveErrors(payload, errors, current.nodes);
+
         expect(mapped.byNodeId.get(savedTable.id)).toEqual([
             {
                 field: 'prompt_text',
-                child: { list: 'prompt_configs', key: 'extract', position: promptKeys.indexOf('extract') },
+                child: { list: 'prompt_configs', key: 'extract', position: extractPosition },
                 sentValue: 'Pull {context._x}',
                 messages: ["Placeholder '{context._x}' is not allowed."],
             },
         ]);
     });
 
-    it.each([
-        ['a plain message', 'id=6 not found in graph 1', [{ field: null, messages: ['id=6 not found in graph 1'] }]],
-        ['a list of messages', ['Refused.'], [{ field: null, messages: ['Refused.'] }]],
-        ['non-field errors', { non_field_errors: ['Refused.'] }, [{ field: null, messages: ['Refused.'] }]],
+    it.each<[string, [path: string, detail: string][], { field: string | null; messages: string[] }[]]>([
         [
-            'a nested serializer, flattened onto its field',
-            { inline_surface: { storage_items: [{ storage_file: ['Gone.'] }], name: ['Too long.'] } },
+            'an error naming only the item',
+            [['', 'id=6 not found in graph 1']],
+            [{ field: null, messages: ['id=6 not found in graph 1'] }],
+        ],
+        [
+            'errors of a nested serializer, flattened onto its field',
+            [
+                ['.inline_surface.storage_items.0.storage_file', 'Gone.'],
+                ['.inline_surface.name', 'Too long.'],
+            ],
             [{ field: 'inline_surface', messages: ['Gone.', 'Too long.'] }],
         ],
         [
             'task-list messages that name no row',
-            { tasks: ['Ensure this field has no more than 20 elements.'] },
+            [['.tasks', 'Ensure this field has no more than 20 elements.']],
             [{ field: 'tasks', messages: ['Ensure this field has no more than 20 elements.'] }],
         ],
         [
-            'a task row error of no known shape',
-            { tasks: ['Row one is wrong.', {}] },
-            [{ field: 'tasks', messages: ['Row one is wrong.'] }],
+            'the error of a task row that was not sent',
+            [['.tasks.2.name', 'Row three is wrong.']],
+            [{ field: 'tasks', messages: ['Row three is wrong.'] }],
         ],
-    ])('keeps %s on the node as a whole or on its field', (_case, detail, expected) => {
-        const agentIndex = indexIn('agent_node_list', (item) => item['id'] === LIVE_NODE_ID.agent);
-        const errors = { agent_node_list: [{ index: agentIndex, errors: detail }] };
+    ])('keeps %s on the node as a whole or on its field', (_case, itemErrors, expected) => {
+        const errors = envelopeBody(
+            ...itemErrors.map(([path, detail]): [string, string] => [`agent_node_list.${agentIndex}${path}`, detail])
+        );
 
         const mapped = mapBulkSaveErrors(payload, errors, current.nodes).byNodeId.get(savedAgent.id);
 
         expect(mapped?.map(({ field, messages }) => ({ field, messages }))).toEqual(expected);
     });
 
-    it.each([
-        ['a body without errors', undefined, []],
-        ['a plain message', 'Something went wrong', ['Something went wrong']],
-        [
-            'an edge error',
-            { edge_list: ['Edge references node IDs not found in this graph: [9]'] },
-            ['Edge references node IDs not found in this graph: [9]'],
-        ],
-        [
-            'a graph-wide error',
-            { nodes: ['This uuid is already used by another node of this flow.'] },
-            ['This uuid is already used by another node of this flow.'],
-        ],
-        ['an item without an index', { task_node_list: [{ errors: { instructions: ['No index.'] } }] }, ['No index.']],
-        [
-            'an index past the sent list',
-            { task_node_list: [{ index: 99, errors: { instructions: ['Past the list.'] } }] },
-            ['Past the list.'],
-        ],
-        ['an unknown node list', { mystery_node_list: [{ index: 0, errors: 'Unknown list.' }] }, ['Unknown list.']],
-    ])('places no node for %s and hands back its messages', (_case, errors, unplaced) => {
-        const mapped = mapBulkSaveErrors(payload, errors, current.nodes);
+    it.each<[string, string | null]>([
+        ['an error of the graph as a whole', null],
+        ['an edge error', 'edge_list.0.start_node_id'],
+        ['a graph-wide field error', 'nodes'],
+        ['an unknown node list', 'mystery_node_list.0'],
+        ['an item whose place is not a number', 'task_node_list.first.instructions'],
+        ['a list path with no index', 'task_node_list'],
+        ['an index past the sent list', 'task_node_list.99.instructions'],
+    ])('places no node for %s and hands back its message', (_case, attr) => {
+        const mapped = mapBulkSaveErrors(payload, envelopeBody([attr, 'Refused.']), current.nodes);
 
         expect(mapped.byNodeId.size).toBe(0);
-        expect(mapped.unplaced).toEqual(unplaced);
+        expect(mapped.unplaced).toEqual(['Refused.']);
     });
 
-    it('places nothing and hands back nothing for an item whose detail holds no message', () => {
-        const updatedTaskIndex = indexIn('task_node_list', (item) => item['id'] === LIVE_NODE_ID.task);
-        const errors = { task_node_list: [{ index: updatedTaskIndex, errors: {} }] };
+    it('hands back what it could not place next to what it placed, in the order the errors came', () => {
+        const errors = envelopeBody(
+            [`task_node_list.${updatedTaskIndex}.instructions`, "Placeholder '{context._x}' is not allowed."],
+            ['task_node_list.99.instructions', 'Past the list.'],
+            ['edge_list', 'Edge references node IDs not found in this graph: [9]'],
+            [null, 'The flow is locked.']
+        );
 
-        expect(mapBulkSaveErrors(payload, errors, current.nodes)).toEqual({ byNodeId: new Map(), unplaced: [] });
-    });
-
-    it('hands back what it cannot place on a node: past the list, edge and graph-wide errors, a node gone', () => {
-        const createdTaskIndex = indexIn('task_node_list', (item) => item['temp_id'] === newTask.id);
-        const updatedTaskIndex = indexIn('task_node_list', (item) => item['id'] === LIVE_NODE_ID.task);
-        // The edge id equals a task's backend id: it must never be taken for that node.
-        const edgePayload = { ...payload, edge_list: [{ id: LIVE_NODE_ID.task, graph: 1 }] };
-        const errors = {
-            task_node_list: [
-                { index: updatedTaskIndex, errors: { instructions: ["Placeholder '{context._x}' is not allowed."] } },
-                { index: createdTaskIndex, errors: { instructions: ['Gone.'] } },
-                { index: 99, errors: { instructions: ['Past the list.'] } },
-            ],
-            edge_list: [{ index: 0, errors: { start_node_id: ['Invalid.'] } }],
-            nodes: ['This uuid is already used by another node of this flow.'],
-        };
-        const withoutNewTask = current.nodes.filter((node) => node.id !== newTask.id);
-
-        const mapped = mapBulkSaveErrors(edgePayload, errors, withoutNewTask);
+        const mapped = mapBulkSaveErrors(payload, errors, current.nodes);
 
         expect([...mapped.byNodeId.keys()]).toEqual([savedTask.id]);
-        expect([...mapped.unplaced].sort()).toEqual([
-            'Gone.',
-            'Invalid.',
+        expect(mapped.unplaced).toEqual([
             'Past the list.',
-            'This uuid is already used by another node of this flow.',
+            'Edge references node IDs not found in this graph: [9]',
+            'The flow is locked.',
         ]);
+    });
+
+    it('places nothing and hands back nothing for an error whose detail is blank', () => {
+        const errors = envelopeBody([`task_node_list.${updatedTaskIndex}.instructions`, '  ']);
+
+        expect(mapBulkSaveErrors(payload, errors, current.nodes)).toEqual({
+            byNodeId: new Map(),
+            unplaced: [],
+        });
+    });
+
+    it('hands back the errors of an item whose node left the canvas', () => {
+        const errors = envelopeBody([`task_node_list.${createdTaskIndex}.instructions`, 'Gone.']);
+        const withoutNewTask = current.nodes.filter((node) => node.id !== newTask.id);
+
+        const mapped = mapBulkSaveErrors(payload, errors, withoutNewTask);
+
+        expect(mapped.byNodeId.size).toBe(0);
+        expect(mapped.unplaced).toEqual(['Gone.']);
+    });
+
+    it('never takes an edge id for a node backend id', () => {
+        const edgePayload = { ...payload, edge_list: [{ id: LIVE_NODE_ID.task, graph: 1 }] };
+        const errors = envelopeBody(['edge_list.0.start_node_id', 'Invalid.']);
+
+        const mapped = mapBulkSaveErrors(edgePayload, errors, current.nodes);
+
+        expect(mapped.byNodeId.size).toBe(0);
+        expect(mapped.unplaced).toEqual(['Invalid.']);
+        expect(current.nodes.some((node) => node.type === NodeType.TASK && node.backendId === LIVE_NODE_ID.task)).toBe(
+            true
+        );
     });
 });

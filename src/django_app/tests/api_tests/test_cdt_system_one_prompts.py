@@ -8,6 +8,7 @@ from tables.models.graph_models import (
 )
 from ai_models.models import LLMConfig
 
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *
 
 CDT_URL = "/api/classification-decision-table-node/"
@@ -221,7 +222,9 @@ def test_a_payload_repeating_a_prompt_key_is_refused(client_a, graph, acme_llm_c
     )
 
     assert resp.status_code == 400, resp.content
-    assert "prompt_key" in resp.json()["message"]
+    assert any(
+        attr and attr.endswith(".prompt_key") for attr in details_by_attr(resp.json())
+    ), resp.json()
     assert not ClassificationDecisionTablePrompt.objects.filter(
         prompt_key__in=["p1", "p2"]
     ).exists()

@@ -45,5 +45,5 @@ def build_indexer(
         UnsupportedError: If no indexer is registered for `strategy`.
     """
     if strategy not in _STRATEGIES:
-        raise UnsupportedError("index strategy", strategy)
+        raise UnsupportedError(that="index strategy", got=strategy)
     return _STRATEGIES[strategy](uow, cryptographer, content_reader, spend_meter)

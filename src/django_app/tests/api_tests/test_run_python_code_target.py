@@ -21,6 +21,7 @@ from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed_values
+from tests.error_envelope import details_by_attr, error_text
 
 URL = "/api/run-python-code/"
 PLAINTEXT = "sk-target-run-abc123"
@@ -234,7 +235,7 @@ class TestTargetLookupIsOrgScoped:
         response = _run_target(acme_client, target_type, node.id)
 
         assert response.status_code == 400
-        assert response.data["message"] == f'target: Invalid pk "{node.id}" - object does not exist.'
+        assert details_by_attr(response.data) == {"target": [f'Invalid pk "{node.id}" - object does not exist.']}
         assert sandbox_intake.bodies == []
         assert not PythonCodeResult.objects.exists()
 
@@ -245,7 +246,7 @@ class TestTargetLookupIsOrgScoped:
         response = _run_target(acme_client, "python_node", node.id)
 
         assert response.status_code == 400
-        assert "does not exist" in response.data["message"]
+        assert "does not exist" in error_text(response.data)
         assert sandbox_intake.bodies == []
 
     def test_caller_without_flows_update_is_denied(
@@ -351,7 +352,7 @@ class TestTriggerNodeCodeNeedsRun:
 
         assert response.status_code == expected_status, response.data
         if expected_status == 403:
-            assert response.data["code"] == "permission_denied"
+            assert response.data["errors"][0]["code"] == "permission_denied"
             assert not sandbox_intake.bodies
             assert not PythonCodeResult.objects.exists()
         else:
@@ -377,7 +378,7 @@ class TestTriggerNodeCodeNeedsRun:
         response = _run_target(client, "webhook_trigger_node", 999_999)
 
         assert response.status_code == 403, response.data
-        assert response.data["code"] == "permission_denied"
+        assert response.data["errors"][0]["code"] == "permission_denied"
 
     def test_foreign_trigger_code_by_python_code_id_stays_not_found_without_use(
         self, custom_role_client, acme, beta_graph, sandbox_intake
@@ -390,5 +391,5 @@ class TestTriggerNodeCodeNeedsRun:
         response = _run_code_of(client, node, "python_code_id")
 
         assert response.status_code == 400, response.data
-        assert "does not exist" in response.data["message"]
+        assert "does not exist" in error_text(response.data)
         assert not sandbox_intake.bodies

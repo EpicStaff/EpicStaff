@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from collections.abc import Callable
 
 from domain.models.chat_mode import ChatMode
 from domain.models.realtime_usage import RealtimeUsage
@@ -20,16 +21,12 @@ from infrastructure.spend.realtime_spend_meter import (
 )
 from loguru import logger
 from src.shared.models import RealtimeAgentChatData
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
 from src.shared.spend import SpendLimitReached
 from utils.shorten import shorten_dict
 from utils.tokenizer import Tokenizer
 
 from application.agent_chat_end_client import AgentChatEndClient
+from application.client_error import ClientErrorCode
 from application.tool_manager_service import ToolManagerService
 
 
@@ -52,6 +49,7 @@ class ConversationService(IChatModeController):
         summ_client: ISummarizationClient,
         transcription_client_factory: ITranscriptionClientFactory,
         chat_end_client: AgentChatEndClient,
+        render_client_error: Callable[[ClientErrorCode], dict[str, str]],
         spend_meter: RealtimeSpendMeter | None = None,
     ):
         self.client_websocket = client_websocket
@@ -63,6 +61,7 @@ class ConversationService(IChatModeController):
         self.summ_client = summ_client
         self.transcription_client_factory = transcription_client_factory
         self._chat_end_client = chat_end_client
+        self._render_client_error = render_client_error
         # None leaves the call unmetered: no limit check and no recorded spend.
         self._spend_meter = spend_meter
         self._spend_limit_reached = False
@@ -226,24 +225,24 @@ class ConversationService(IChatModeController):
                 except json.JSONDecodeError:
                     logger.error("Invalid JSON format")
                     await self.client_websocket.send_json(
-                        {"type": "error", "message": "Invalid JSON format"}
+                        self._render_client_error(ClientErrorCode.INVALID_JSON)
                     )
 
                 except WebSocketDisconnect:
                     raise
 
                 except Exception as e:
-                    correlation_id = new_error_correlation_id()
                     logger.exception(
-                        f"Error processing message [correlation_id={correlation_id}]: {e}"
+                        "Error processing message connection_key={} org_id={} user_id={}"
+                        " rt_agent_definition_id={}: {}",
+                        self.realtime_agent_chat_data.connection_key,
+                        self.realtime_agent_chat_data.org_id,
+                        self.realtime_agent_chat_data.user_id,
+                        self.realtime_agent_chat_data.rt_agent_definition_id,
+                        e,
                     )
                     await self.client_websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": build_public_error_message(
-                                PublicErrorMessage.MESSAGE_PROCESSING_FAILED, correlation_id
-                            ),
-                        }
+                        self._render_client_error(ClientErrorCode.MESSAGE_PROCESSING_FAILED)
                     )
 
         except WebSocketDisconnect:

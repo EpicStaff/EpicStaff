@@ -199,8 +199,9 @@ def graph_with_secret_declaring_python_node(org):
 @pytest.mark.django_db
 class TestDeclaredNodeSecretsNeverPersist:
     def test_run_session_publishes_the_sealed_secret_and_stores_none_of_it(
-        self, graph_with_secret_declaring_python_node, monkeypatch
+        self, graph_with_secret_declaring_python_node, org, org_storage, monkeypatch
     ):
+        org_storage(org)
         graph, secret = graph_with_secret_declaring_python_node
         published = []
         service = SessionManagerService()

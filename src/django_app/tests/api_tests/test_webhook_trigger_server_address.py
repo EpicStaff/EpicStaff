@@ -34,6 +34,7 @@ from tables.models.webhook_models import (
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import details_by_attr
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 
 PUBLIC_BASE_URL = "https://staff.example.com"
@@ -348,7 +349,7 @@ class TestTelegramAuthWithoutPublicHttps:
             response = auth_client.patch(_trigger_url(trigger), payload, format="json")
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("auth_kind:")
+        assert list(details_by_attr(response.json())) == ["auth_kind"]
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert not WebhookTriggerAuth.all_objects.filter(trigger=trigger).exists()
@@ -372,7 +373,7 @@ class TestTelegramAuthWithoutPublicHttps:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("auth_secret_id:")
+        assert list(details_by_attr(response.json())) == ["auth_secret_id"]
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert WebhookTriggerAuth.objects.get(trigger=trigger).secret_id == current_secret.id

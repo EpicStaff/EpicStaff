@@ -15,6 +15,7 @@ from tests.plugins_tests.upgrade_fixtures import (  # noqa: F401 (fixtures)
     weather,
     weather_manifest,
 )
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -32,8 +33,8 @@ def test_a_version_that_is_not_newer_is_refused(weather, superadmin_client, vers
 
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] == "plugin_version_not_newer"
-    assert (body["installed_version"], body["latest_version"]) == ("0.6.0", "0.6.0")
+    assert error_codes(body) == ["plugin_version_not_newer"]
+    assert body["errors"][0]["context"] == {"installed_version": "0.6.0", "latest_version": "0.6.0"}
     assert PluginPackage.objects.filter(plugin=weather).count() == 1
 
 
@@ -43,8 +44,8 @@ def test_a_version_not_newer_than_an_open_upgrade_s_target_is_refused(weather, n
     response = _upload(superadmin_client, weather_manifest("0.7.0"))
 
     body = response.json()
-    assert (response.status_code, body["code"]) == (409, "plugin_version_not_newer")
-    assert (body["installed_version"], body["latest_version"]) == ("0.6.0", "0.7.0")
+    assert (response.status_code, body["errors"][0]["code"]) == (409, "plugin_version_not_newer")
+    assert body["errors"][0]["context"] == {"installed_version": "0.6.0", "latest_version": "0.7.0"}
 
 
 def test_a_newer_upload_replaces_the_pending_one(weather, newer):
@@ -77,8 +78,8 @@ def test_a_new_version_cannot_drop_the_backend_or_the_database(weather, superadm
 
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] == "plugin_upgrade_unavailable"
-    assert loc in [error["loc"] for error in body["errors"]]
+    assert set(error_codes(body)) == {"plugin_upgrade_unavailable"}
+    assert loc in [error["attr"] for error in attr_details(body)]
 
 
 def test_a_changed_file_of_the_installed_package_is_refused(weather, superadmin_client):
@@ -88,7 +89,7 @@ def test_a_changed_file_of_the_installed_package_is_refused(weather, superadmin_
     response = _upload(superadmin_client, manifest, files)
 
     assert response.status_code == 409
-    assert [error["loc"] for error in response.json()["errors"]] == ["package.database/migrations/001_places.sql"]
+    assert [error["attr"] for error in attr_details(response.json())] == ["package.database/migrations/001_places.sql"]
 
 
 def test_a_changed_file_that_only_the_ledger_has_is_refused(weather, superadmin_client):
@@ -100,7 +101,7 @@ def test_a_changed_file_that_only_the_ledger_has_is_refused(weather, superadmin_
     response = _upload(superadmin_client, manifest, version_files(manifest, {SECOND_MIGRATION: SECOND_MIGRATION_SQL}))
 
     assert response.status_code == 409
-    assert response.json()["errors"][0]["loc"] == "package.database/migrations/002_conditions.sql"
+    assert response.json()["errors"][0]["attr"] == "package.database/migrations/002_conditions.sql"
 
 
 def test_a_migration_file_the_new_version_leaves_out_is_allowed(weather, superadmin_client):
@@ -126,7 +127,7 @@ def test_an_upload_while_the_plugin_is_uninstalled_is_refused(weather, superadmi
 
     response = _upload(superadmin_client, weather_manifest("0.7.0"))
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling")
 
 
 def test_an_upload_during_maintenance_is_allowed(weather, superadmin_client):
@@ -153,6 +154,6 @@ def test_the_approval_checks_the_rules_again_against_the_ledger_as_it_is_then(
         format="json",
     )
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_upgrade_unavailable")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_upgrade_unavailable")
     package.refresh_from_db()
     assert package.review_state == ReviewState.PENDING

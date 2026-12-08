@@ -6,6 +6,7 @@ from django.utils.module_loading import import_string
 
 from ai_models.models import EmbeddingConfig, LLMConfig
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 CONFIG_ENDPOINTS = [
     ("/api/embedding-configs/", EmbeddingConfig),
@@ -73,7 +74,7 @@ def test_malformed_extra_headers_are_rejected(client, endpoint, model, extra_hea
 
     assert response.status_code == 400
     # The global exception handler folds field errors into the "message" string.
-    assert "extra_headers" in response.json()["message"]
+    assert "extra_headers" in error_text(response.json())
     assert not model.objects.filter(custom_name="bad-headers").exists()
 
 

@@ -12,10 +12,12 @@ from __future__ import annotations
 from loguru import logger
 
 from app.emitters.base import Emitter
+from app.emitters.failure_details import loop_failure_detail, run_error_detail
 from app.llm.client import LLMChunk
 from app.logging_utils import format_exception_for_log, redact_payload, redact_value
+from app.loop.result import LoopResult
 from shared.bench_log import BENCH_LEVEL
-from shared.models.agent_service import AgentRequest, LoopResult, ToolResult
+from shared.models.agent_service import AgentRequest, ToolResult
 from shared.redis_streams import RedisStreamClient, StreamEnvelope, agent_result_stream
 from shared.secret_scrubber import compile_scrubber
 
@@ -147,6 +149,7 @@ class RedisStreamBatchEmitter(Emitter):
 
     async def on_final(self, result: LoopResult) -> None:
         """Publish a single ``agent.result`` envelope containing the loop summary."""
+        error = loop_failure_detail(result.failure) if result.failure is not None else None
         envelope = StreamEnvelope(
             type="agent.result",
             correlation_id=self._correlation_id,
@@ -157,7 +160,7 @@ class RedisStreamBatchEmitter(Emitter):
                 "iterations": result.iterations,
                 "stop_reason": result.stop_reason,
                 "token_usage": result.token_usage.model_dump(),
-                "error": result.error,
+                "error": error.model_dump() if error is not None else None,
                 "warnings": self._warnings,
                 "tasks": (
                     [task.model_dump() for task in result.tasks]
@@ -183,12 +186,18 @@ class RedisStreamBatchEmitter(Emitter):
         logger.info("published agent.result correlation_id={}", self._correlation_id)
 
     async def on_error(self, error: Exception) -> None:
-        """Publish a single ``agent.error`` envelope carrying the error message,
-        with the registered secrets masked."""
+        """Publish a single ``agent.error`` envelope carrying a user-safe ``{code, detail}``.
+
+        A failed loop run sends why it failed; any other failure sends the generic
+        "The agent failed." The exception's own text is only logged. The registered
+        secrets are masked in the payload too.
+        """
         envelope = StreamEnvelope(
             type="agent.error",
             correlation_id=self._correlation_id,
-            payload=self._without_secrets({"error": str(error), "warnings": self._warnings}),
+            payload=self._without_secrets(
+                {"error": run_error_detail(error).model_dump(), "warnings": self._warnings}
+            ),
         )
         await self._publish(envelope)
         logger.log(

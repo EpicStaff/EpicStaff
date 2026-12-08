@@ -52,6 +52,8 @@ from utils.instructions_concatenator import generate_instruction
 from utils.transport_secrets import SecretDecryptionError, decrypt_transport_secret
 from utils.twilio_signature import validate_twilio_signature
 
+from api.client_error_events import client_error_event
+
 # Uvicorn worker and reload subprocesses import this module directly and never run
 # run_server.main(), so logging must also be configured here.
 configure_logging()
@@ -396,6 +398,7 @@ async def root(
             django_api_key=config.DJANGO_API_KEY,
         ),
         spend_meter=spend_meter,
+        render_client_error=client_error_event,
     )
 
     websocket.state.user = user_info

@@ -6,10 +6,14 @@ from ai_models.domain.checks import (
     ConnectionFieldsRequiredRule,
     NoDraftParametersRule,
     NumberRangeRequiredRule,
+    UnclassifiedThinkingModelRule,
 )
+from ai_models.domain.specs import DefaultThinkingSpec, ModelKind
 
 from tests.ai_models_tests.factories import (
+    FakeLiteLLMAdapter,
     make_catalog,
+    make_model,
     make_parameter,
     make_provider,
     make_registry,
@@ -83,3 +87,36 @@ def test_rule_reports_one_error_naming_the_culprit(rule, bad_catalog, named):
 )
 def test_rule_exemption_passes(rule, catalog):
     assert rule.check(catalog, catalog, make_registry()) == []
+
+
+def _with_llm_models(catalog, provider, *models):
+    llm_models = {**catalog.models[ModelKind.LLM], provider: {model.name: model for model in models}}
+    return replace(catalog, models={**catalog.models, ModelKind.LLM: llm_models})
+
+
+_THINKING_MODELS = ("claude-new", "us.anthropic.claude-new-fast", "claude-asks")
+_ADAPTIVE = FakeLiteLLMAdapter(adaptive_thinking=frozenset({*_THINKING_MODELS, "other-thinker"}))
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_names", "default_thinking", "unclassified"),
+    [
+        ("openai", _THINKING_MODELS, {"claude-asks": None}, ["claude-new", "us.anthropic.claude-new-fast"]),
+        ("openai", _THINKING_MODELS, {"claude-new": DefaultThinkingSpec("high", "disabled"), "claude-asks": None}, []),
+        # No config can use this provider, so its models are not checked.
+        ("tencent", ("other-thinker",), {}, []),
+    ],
+    ids=["unclassified", "classified", "provider-no-config-can-use"],
+)
+def test_adaptive_thinking_model_no_registry_entry_classifies_is_an_error(
+    provider, model_names, default_thinking, unclassified
+):
+    models = (make_model(name=name, provider=provider) for name in model_names)
+    catalog = _with_llm_models(make_catalog(), provider, *models)
+
+    findings = UnclassifiedThinkingModelRule(_ADAPTIVE).check(
+        catalog, catalog, make_registry(default_thinking=default_thinking)
+    )
+
+    assert all(finding.is_error for finding in findings)
+    assert [finding.message.split(":")[0] for finding in findings] == unclassified

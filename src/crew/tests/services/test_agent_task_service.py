@@ -19,7 +19,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fakeredis import FakeAsyncRedis
 
-from services.agent_task_service import AgentTaskError, AgentTaskService, AgentTaskTimeoutError
+from services.agent_task_service import (
+    AgentResultContractError,
+    AgentTaskError,
+    AgentTaskService,
+    AgentTaskTimeoutError,
+)
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
@@ -43,6 +48,12 @@ pytestmark = pytest.mark.asyncio
 
 LLM = LLMData(provider="openai", config=LLMConfigData(model="gpt-4o"))
 COMPLETED = ("agent.result", {"final_text": "done", "stop_reason": "completed"})
+RATE_LIMIT_ERROR = {
+    "code": "llm_rate_limit",
+    "detail": 'The provider\'s rate limit for model "gpt-4o" was reached.',
+    "attr": None,
+}
+RAW_AGENT_ERROR = "boom at internal-host:8000"
 
 
 class FakeStreamClient:
@@ -166,16 +177,36 @@ def _leftover_run_keys(client, service) -> list[str]:
             ("agent.result", {"stop_reason": "max_consecutive_failures", "final_text": "summary"}),
             {"stop_reason": "max_consecutive_failures", "final_text": "summary"},
         ),
-        (("agent.result", {"stop_reason": "llm_error", "error": "LLM call failed"}), AgentTaskError("LLM call failed")),
-        (("agent.error", {"error": "boom"}), AgentTaskError("boom")),
+        (
+            ("agent.result", {"stop_reason": "llm_error", "error": RATE_LIMIT_ERROR}),
+            AgentTaskError(RATE_LIMIT_ERROR["detail"], code=RATE_LIMIT_ERROR["code"]),
+        ),
+        (("agent.error", {"error": RATE_LIMIT_ERROR}), AgentTaskError(RATE_LIMIT_ERROR["detail"], code=RATE_LIMIT_ERROR["code"])),
+        # A failure without the {code, detail} the contract promises is never shown.
+        (("agent.error", {"error": RAW_AGENT_ERROR}), AgentResultContractError),
+        (("agent.result", {"stop_reason": "llm_error"}), AgentResultContractError),
+        (("agent.result", {"stop_reason": "timeout", "error": None}), AgentResultContractError),
+        (("agent.error", {}), AgentResultContractError),
     ],
-    ids=["completed", "max-consecutive-failures", "failure-stop-reason", "agent-error"],
+    ids=[
+        "completed",
+        "max-consecutive-failures",
+        "failure-stop-reason",
+        "agent-error",
+        "agent-error-plain-string",
+        "failure-stop-reason-without-error",
+        "failure-stop-reason-null-error",
+        "agent-error-without-error",
+    ],
 )
 async def test_run_ends_with_the_agents_answer_and_leaves_no_keys(service, client, reply, expected):
     result, _ = await _run(service, client, replies=[reply])
 
     if isinstance(expected, Exception):
-        assert isinstance(result, type(expected)) and str(result) == str(expected)
+        assert (type(result), str(result), result.code) == (type(expected), str(expected), expected.code)
+    elif expected is AgentResultContractError:
+        assert type(result) is AgentResultContractError
+        assert RAW_AGENT_ERROR not in str(result)
     else:
         assert result == expected
     assert _leftover_run_keys(client, service) == []
@@ -282,6 +313,7 @@ async def test_timeout_raises_after_forwarding_what_arrived_and_leaves_no_keys(c
     )
 
     assert isinstance(result, AgentTaskTimeoutError)
+    assert str(result) == "The agent service didn't answer in time."
     assert collected == ["agent.task_start"]
     assert _leftover_run_keys(client, service) == []
 
@@ -324,6 +356,16 @@ async def test_task_request_carries_the_agent_spec_and_task(service, client):
     assert (spec.max_tool_calls, spec.tool_timeout, spec.max_consecutive_failures, spec.schema_max_retries) == (5, 30, 2, 4)
     assert request.payload == {"task_instructions": "instructions for task_node_1", "output_schema": {"type": "object"}}
     assert request.storage_credentials == credentials
+
+
+@pytest.mark.parametrize("prompt_caching_enabled", [True, False])
+async def test_request_spec_carries_prompt_caching_enabled(service, client, prompt_caching_enabled):
+    node = _task_node(prompt_caching_enabled=prompt_caching_enabled)
+
+    _, agent = await _run(service, client, run=lambda: service.run_task(node, StopEvent()))
+
+    (spec,) = AgentRequest(correlation_id="unused", **agent.request).agents
+    assert spec.prompt_caching_enabled is prompt_caching_enabled
 
 
 @pytest.mark.parametrize(

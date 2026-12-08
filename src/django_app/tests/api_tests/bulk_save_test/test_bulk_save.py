@@ -167,7 +167,7 @@ def test_update_of_unknown_node_id_is_rejected(auth_client, graph):
     response = auth_client.post(_save_url(graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "python_node_list" in response.data["errors"]
+    assert any(str(item["attr"]).startswith("python_node_list.") for item in response.data["errors"])
     assert not PythonNode.objects.filter(graph=graph).exists()
 
 

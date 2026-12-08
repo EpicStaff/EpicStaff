@@ -3,6 +3,7 @@ from rest_framework.test import APIClient
 
 from tables.models.label_models import Label
 from rbac.models import Organization, OrganizationUser, Role
+from tests.error_envelope import details_by_attr
 
 
 # ---- fixtures ----
@@ -36,8 +37,7 @@ def client_a(member_a, org_a):
 
 
 def _assert_parent_error(resp):
-    # The global exception handler flattens field errors into `message` as "<field>: ...".
-    assert resp.data["message"].startswith("parent: "), resp.data
+    assert list(details_by_attr(resp.data)) == ["parent"], resp.data
 
 
 # ---- self-parent ----

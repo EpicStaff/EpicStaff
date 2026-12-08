@@ -40,6 +40,7 @@ from tables.models import (
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 

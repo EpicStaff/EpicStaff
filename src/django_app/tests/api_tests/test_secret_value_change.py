@@ -30,6 +30,7 @@ from tables.services.telegram_trigger_service import (
 )
 from user_audit import recorder
 
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db

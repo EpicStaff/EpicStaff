@@ -9,6 +9,7 @@ import pytest
 from plugins.exceptions import InvalidPluginError
 from plugins.models import Plugin
 
+from tests.error_envelope import details_by_attr, error_codes
 from tests.plugins_tests.conftest import upload_file
 from tests.plugins_tests.package_builder import (
     BACKEND,
@@ -41,7 +42,7 @@ def _upload_locs(installation, superadmin, manifest) -> list[str]:
     data = build_package(manifest=copy.deepcopy(manifest))
     with pytest.raises(InvalidPluginError) as raised:
         installation.upload(upload_file(data), len(data), superadmin)
-    return [error["loc"] for error in raised.value.errors]
+    return [loc for loc, messages in raised.value.detail.items() for _ in messages]
 
 
 @pytest.mark.django_db
@@ -79,8 +80,8 @@ def test_the_upload_api_reports_manifest_problems_in_the_error_envelope(plugins_
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert {error["loc"] for error in body["errors"]} >= {"manifest.id", "manifest.user_permissions"}
+    assert set(error_codes(body)) == {"invalid_plugin"}
+    assert set(details_by_attr(body)) >= {"manifest.id", "manifest.user_permissions"}
     assert not Plugin.objects.exists()
 
 

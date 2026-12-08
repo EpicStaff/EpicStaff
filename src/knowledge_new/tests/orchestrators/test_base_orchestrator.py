@@ -7,6 +7,7 @@ import settings
 from application.commands import RunIndex, RunSearch
 from application.orchestrators.base import AbstractOrchestrator
 from bootstrap.logging_setup import configure_logging
+from domain.errors import ArtifactStorageError, RagNotFoundError
 from domain.models import NaiveSearchConfig
 from loguru import logger
 
@@ -92,3 +93,53 @@ async def test_failure_traceback_keeps_provider_keys_out_of_the_log(service_stde
     assert "build_embedder" in error_log
     assert EMBEDDING_API_KEY not in error_log
     assert LLM_API_KEY not in error_log
+
+
+class RaisingOrchestrator(AbstractOrchestrator):
+    def __init__(self, error: Exception):
+        super().__init__(uow=None)
+        self.error = error
+        self.handled_errors: list[Exception] = []
+
+    async def on_execute(self, command):
+        raise self.error
+
+    async def on_error(self, command, error):
+        self.handled_errors.append(error)
+
+
+@pytest.fixture
+def log_records():
+    records = []
+    sink_id = logger.add(records.append, level="DEBUG", format="{message}")
+    yield records
+    logger.remove(sink_id)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_level", "expect_traceback"),
+    [
+        pytest.param(RagNotFoundError(rag_id=RAG_ID), "WARNING", False, id="client-error"),
+        pytest.param(
+            ArtifactStorageError(failed_count=2, prefix=f"graphrag/rag_{RAG_ID}/"),
+            "ERROR",
+            True,
+            id="server-side-domain-error",
+        ),
+    ],
+)
+async def test_a_failed_run_is_logged_at_the_level_of_who_caused_it(
+    log_records, error, expected_level, expect_traceback
+):
+    orchestrator = RaisingOrchestrator(error)
+
+    with pytest.raises(type(error)):
+        await orchestrator.execute(
+            RunIndex(rag_id=RAG_ID, document_ids=frozenset({1}), embedding_api_key=None)
+        )
+
+    (record,) = [entry.record for entry in log_records]
+    assert record["level"].name == expected_level
+    assert (record["exception"] is not None) is expect_traceback
+    assert str(error) in record["message"]
+    assert orchestrator.handled_errors == [error]

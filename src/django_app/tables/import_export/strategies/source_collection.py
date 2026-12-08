@@ -10,7 +10,6 @@ from django.db.models.functions import Coalesce
 from rbac.authorship.policy import resolve_author
 from rest_framework.exceptions import ValidationError
 from src.shared.enums.knowledge_new import RAGStrategy
-from utils.exception_handler import flatten_error_detail
 from utils.logger import logger
 
 from tables.clients.knowledge import ARTIFACT_TIMEOUT, KnowledgeClient
@@ -26,6 +25,7 @@ from tables.import_export.serializers.source_collection import (
     SourceCollectionExportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.utils import flatten_error_detail
 from tables.models.knowledge_models import (
     BaseRagType,
     DocumentContent,
@@ -190,13 +190,10 @@ def _valid_chunking_settings(
         NaiveRagService.validate_chunking_settings(**values, file_type=config.document.file_type)
     except InvalidChunkParametersException as error:
         raise invalid_archive(
-            f"document {document_id} has an invalid chunking config: {_chunk_error_reasons(error)}"
+            f"document {document_id} has an invalid chunking config: "
+            f"{flatten_error_detail(error.detail)}"
         ) from error
     return values, values["chunk_overlap"] != overlap_in_file
-
-
-def _chunk_error_reasons(error: InvalidChunkParametersException) -> str:
-    return "; ".join(f"{item['field']}: {item['reason']}" for item in error.errors)
 
 
 def _valid_indexed_settings(config_entry: dict) -> dict:
@@ -726,7 +723,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             except InvalidChunkParametersException as error:
                 raise invalid_archive(
                     f"graph RAG {entry['id']} has an invalid index config: "
-                    f"{_chunk_error_reasons(error)}"
+                    f"{flatten_error_detail(error.detail)}"
                 ) from error
             index_config.save()
         graph_rag = GraphRag.objects.create(

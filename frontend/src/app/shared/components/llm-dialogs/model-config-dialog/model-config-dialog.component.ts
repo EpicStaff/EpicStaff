@@ -4,7 +4,7 @@ import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, vi
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
+import { DEFAULT_STEP_SIZE, INPUT_TOKEN_PRICE_HINT, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
 import {
@@ -29,6 +29,7 @@ import {
 } from '@shared/services';
 import {
     deepEqual,
+    extractFieldErrors,
     extractHttpErrorMessage,
     isClientError,
     perMillionToPerToken,
@@ -311,6 +312,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly optionLabels = OPTION_LABELS;
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
+    protected readonly INPUT_TOKEN_PRICE_HINT = INPUT_TOKEN_PRICE_HINT;
     protected readonly CACHE_PRICES_DISABLED_HINT = 'Set the input and output prices first.';
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
@@ -853,15 +855,9 @@ function splitChangeText(text: string): [string, string] {
     return [text.slice(0, separator).trim(), text.slice(separator + 1).trim()];
 }
 
-/** The errors of a refused save that name a field. */
+/** The errors of a refused save that name a field, as `field` (its dotted path) and `reason`. */
 function responseFieldErrors(error: HttpErrorResponse): ConfigFieldError[] {
-    const errors: unknown = (error.error as { errors?: unknown } | null)?.errors;
-    return Array.isArray(errors) ? (errors as unknown[]).filter(isFieldError) : [];
-}
-
-function isFieldError(item: unknown): item is ConfigFieldError {
-    if (typeof item !== 'object' || item === null || !('field' in item) || !('reason' in item)) return false;
-    return typeof item.reason === 'string' && typeof item.field === 'string';
+    return extractFieldErrors(error).flatMap(({ attr, detail }) => (attr ? [{ field: attr, reason: detail }] : []));
 }
 
 /** The error names a setting or a connection field. */

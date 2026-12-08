@@ -155,9 +155,10 @@ class TestSessionAborts:
         assert "VAL_KEY" in reason
         assert not published, "a session with an undeclared secret was published"
 
-    def test_a_fully_declared_graph_still_runs(self, org, graph, secret, monkeypatch):
+    def test_a_fully_declared_graph_still_runs(self, org, graph, secret, org_storage, monkeypatch):
         """The inverse matters as much: proving the gate closes is worthless if it
         also blocks a correctly declared flow."""
+        org_storage(org)
         python_code = PythonCode.objects.create(code=DECLARING_CODE)
         python_code.secrets.set([secret])
         start = StartNode.objects.create(graph=graph, variables={"variables": {}})

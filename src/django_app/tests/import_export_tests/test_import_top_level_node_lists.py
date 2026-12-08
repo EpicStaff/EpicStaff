@@ -21,7 +21,8 @@ from tables.services.transfer_jobs.job_service import TransferJobService
 from tests.helpers import data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
-from utils.exception_handler import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail
+from tests.error_envelope import error_text
 
 def _file_with(**top_level_lists) -> dict:
     return {
@@ -80,7 +81,7 @@ def test_the_flow_import_endpoint_answers_400_for_a_top_level_node_list(client_a
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "PythonNode" in response.data["message"]
+    assert "PythonNode" in error_text(response.data)
     assert _row_counts() == counts_before
 
 

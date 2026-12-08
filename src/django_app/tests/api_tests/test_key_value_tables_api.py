@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 from tables.models import Graph, KeyValueNode, KeyValueTable, KeyValueTableEntry, Session
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import details_by_attr
 
 TABLES_URL = "/api/key-value-tables/"
 ENTRIES_URL = "/api/key-value-table-entries/"
@@ -451,8 +452,7 @@ def test_invalid_write_is_400_and_changes_nothing(admin_client, table_a, table_b
 
     assert response.status_code == 400, response.content
     if field is not None:
-        # The global exception handler flattens field errors into `message` as "<field>: ...".
-        assert response.data["message"].startswith(f"{field}: "), response.data
+        assert list(details_by_attr(response.data)) == [field], response.data
     # Only the seeded rows exist, unchanged and in their own table.
     assert set(KeyValueTableEntry.objects.values_list("table_id", "key", "value")) <= {
         (table_a.id, "taken", 1),

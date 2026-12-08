@@ -26,6 +26,7 @@ from tests.plugins_tests.package_builder import (
     sample_files,
     sample_manifest,
 )
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -139,7 +140,7 @@ def test_an_untrusted_package_needs_the_acknowledgement(superadmin_client):
     approved = _approve(superadmin_client, review["id"], untrusted_acknowledged=True)
 
     assert refused.status_code == refused_false.status_code == 400
-    assert refused.json()["code"] == "untrusted_not_acknowledged"
+    assert refused.json()["errors"][0]["code"] == "untrusted_not_acknowledged"
     assert approved.status_code == 200
     assert approved.json()["state"] == "running"
 
@@ -152,7 +153,7 @@ def test_a_package_can_be_decided_only_once(superadmin_client):
     rejected = superadmin_client.post(f"{PACKAGES_URL}{review['id']}/reject/")
 
     assert again.status_code == rejected.status_code == 409
-    assert again.json()["code"] == rejected.json()["code"] == "package_not_pending"
+    assert again.json()["errors"][0]["code"] == rejected.json()["errors"][0]["code"] == "package_not_pending"
 
 
 def test_rejecting_deletes_the_package_its_file_and_a_never_approved_plugin(
@@ -248,8 +249,8 @@ def test_a_menu_problem_refuses_the_upload_and_stores_nothing(superadmin_client,
     response = _upload(superadmin_client, build_package(files, manifest=manifest))
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_plugin"
-    assert [error["loc"] for error in response.json()["errors"]] == ["package.icons/places.png"]
+    assert error_codes(response.json()) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(response.json())] == ["package.icons/places.png"]
     assert package_store.objects == {}
     assert not PluginPackageNavigationIcon.objects.exists()
 
@@ -299,8 +300,8 @@ def test_an_upload_holding_a_key_or_a_runtime_file_is_refused_and_nothing_is_sto
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert [error["loc"] for error in body["errors"]] == [f"package.{path}"]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == [f"package.{path}"]
     assert SECRET_SHAPED_KEY not in response.content.decode()
     assert package_store.objects == {}
     assert not PluginPackage.objects.exists()
@@ -316,8 +317,8 @@ def test_a_package_with_nothing_to_install_is_invalid(superadmin_client):
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert [error["loc"] for error in body["errors"]] == ["manifest"]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == ["manifest"]
 
 
 def test_a_database_without_a_backend_is_refused(superadmin_client):
@@ -325,8 +326,8 @@ def test_a_database_without_a_backend_is_refused(superadmin_client):
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert "manifest.database" in [error["loc"] for error in body["errors"]]
+    assert body["errors"][0]["code"] == "invalid_plugin"
+    assert "manifest.database" in [error["attr"] for error in attr_details(body)]
     assert not Plugin.objects.exists()
 
 
@@ -336,7 +337,7 @@ def test_a_package_above_the_cap_is_too_large(superadmin_client, settings):
     response = _upload(superadmin_client)
 
     assert response.status_code == 413
-    assert response.json()["code"] == "package_too_large"
+    assert response.json()["errors"][0]["code"] == "package_too_large"
 
 
 def test_a_request_body_above_the_cap_is_refused_before_parsing(superadmin_client, settings, monkeypatch):
@@ -356,7 +357,7 @@ def test_an_unknown_package_is_not_found(superadmin_client):
     response = _approve(superadmin_client, 999999, untrusted_acknowledged=True)
 
     assert response.status_code == 404
-    assert response.json()["code"] == "plugin_package_not_found"
+    assert response.json()["errors"][0]["code"] == "plugin_package_not_found"
 
 
 def test_the_list_is_sorted_by_name_and_summarises_each_plugin(superadmin_client):
@@ -433,7 +434,7 @@ def test_an_org_admin_is_refused(client_as, admin_acme, acme, method, url):
     response = getattr(client, method)(url, format="json")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_ENDPOINTS)
@@ -446,7 +447,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(issue_api_key, superadmin_user
     response = getattr(client, method)(url, format="json")
 
     assert response.status_code == 403
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
 
 
 @pytest.mark.parametrize(

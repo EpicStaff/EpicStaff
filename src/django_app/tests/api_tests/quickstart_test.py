@@ -21,6 +21,7 @@ from tests.ai_models_tests.builtin_models import seed_builtin_models
 from tests.ai_models_tests.factories import make_runtime_catalog
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401
 
+from tests.error_envelope import error_codes
 from tests.fixtures import *
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 

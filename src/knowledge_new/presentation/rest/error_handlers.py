@@ -1,4 +1,6 @@
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
 
 from domain.errors import (
     ContentStorageUnavailableError,
@@ -21,112 +23,120 @@ from domain.errors import (
 from litestar import Request, Response, status_codes
 from loguru import logger
 from src.shared.spend import SpendLimitReached
+from user_messages import user_message
 
 __all__ = ["get_error_handlers"]
 
 INTERNAL_ERROR_DETAIL = "The knowledge service failed to process the request."
 
 
-ErrorHandlerKey = type[Exception] | int
+@dataclass(frozen=True)
+class ClientErrorAnswer:
+    """How a domain error the caller can resolve is answered and logged."""
 
-_error_handlers: dict[ErrorHandlerKey, Callable[[Request, Exception], Response]] = {}
+    status_code: int
+    response_code: str
+    log_level: Literal["INFO", "WARNING"]
+
+
+# A missing resource or a state the caller can change is routine, so INFO. A request
+# this service doesn't support is likely a caller bug, so WARNING.
+_NOT_FOUND = ClientErrorAnswer(status_codes.HTTP_404_NOT_FOUND, "not_found", "INFO")
+
+# The response `code`s are matched by django_app (`graph_not_indexed`,
+# `graph_artifacts_not_ready`) and the agent's knowledge search (`not_found`,
+# `graph_not_indexed`): never rename one. A subclass answers like its parent; its own
+# domain code still picks the text.
+CLIENT_ERROR_ANSWERS: dict[type[KnowledgeError], ClientErrorAnswer] = {
+    RagNotFoundError: _NOT_FOUND,
+    DocumentNotFoundError: _NOT_FOUND,
+    EmbeddingConfigNotFoundError: _NOT_FOUND,
+    EntityNotFoundError: _NOT_FOUND,
+    GraphRagConfigNotFoundError: _NOT_FOUND,
+    NotRunningOperationError: _NOT_FOUND,
+    RelationshipNotFoundError: _NOT_FOUND,
+    # The RAG exists but has no index output yet: a state the caller can resolve by
+    # indexing, not a missing resource.
+    GraphNotIndexedError: ClientErrorAnswer(
+        status_codes.HTTP_409_CONFLICT, "graph_not_indexed", "INFO"
+    ),
+    UnsupportedError: ClientErrorAnswer(
+        status_codes.HTTP_400_BAD_REQUEST, "unsupported", "WARNING"
+    ),
+    InvalidArtifactArchiveError: ClientErrorAnswer(
+        status_codes.HTTP_400_BAD_REQUEST, "invalid_artifact_archive", "WARNING"
+    ),
+    InvalidChunkingConfigError: ClientErrorAnswer(
+        status_codes.HTTP_400_BAD_REQUEST, "invalid_chunking_config", "WARNING"
+    ),
+    GraphArtifactsNotReadyError: ClientErrorAnswer(
+        status_codes.HTTP_409_CONFLICT, "graph_artifacts_not_ready", "INFO"
+    ),
+    RagInProcessingError: ClientErrorAnswer(
+        status_codes.HTTP_409_CONFLICT, "rag_in_processing", "INFO"
+    ),
+    # The row is there, its file is not: no retry helps, so it is a 404 with its own code.
+    DocumentContentMissingError: ClientErrorAnswer(
+        status_codes.HTTP_404_NOT_FOUND, "document_content_missing", "WARNING"
+    ),
+    # Storage that is down clears with time, so the caller is told to retry, not given a 500.
+    ContentStorageUnavailableError: ClientErrorAnswer(
+        status_codes.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable", "WARNING"
+    ),
+}
+
+
+ErrorHandlerKey = type[Exception] | int
 
 
 def get_error_handlers() -> dict[ErrorHandlerKey, Callable[[Request, Exception], Response]]:
-    return _error_handlers
+    return {
+        **dict.fromkeys(CLIENT_ERROR_ANSWERS, handle_client_error),
+        SpendLimitReached: handle_spend_limit_reached,
+        # Registered by status code too, Litestar's fallback for any exception that no
+        # handler claims by type. Without it an unexpected error is answered with
+        # Litestar's own body (a traceback while KNOWLEDGE_DEBUG is on) and, with debug
+        # off, is not logged at all.
+        KnowledgeError: handle_server_error,
+        status_codes.HTTP_500_INTERNAL_SERVER_ERROR: handle_server_error,
+    }
 
 
-def create_response(request: Request, status_code: int, code: str, error: Exception) -> Response:
+def _client_error_answer(error: KnowledgeError) -> ClientErrorAnswer:
+    # Litestar picks the handler by the error's MRO, so one of its classes is listed.
+    return next(
+        CLIENT_ERROR_ANSWERS[error_class]
+        for error_class in type(error).__mro__
+        if error_class in CLIENT_ERROR_ANSWERS
+    )
+
+
+def handle_client_error(request: Request, error: KnowledgeError) -> Response:
+    """Answer a domain error the caller can resolve, without the ids it names.
+
+    The detail is the user text for the error's code. The ids and component names stay
+    in the log: the error's message in the line, its fields bound as `extra`.
+    """
+    answer = _client_error_answer(error)
+    logger.bind(fields=error.fields).log(
+        answer.log_level,
+        "{method} {path} answered {status_code} {response_code} ({error_code}): {error}",
+        method=request.method,
+        path=request.url.path,
+        status_code=answer.status_code,
+        response_code=answer.response_code,
+        error_code=error.code.value,
+        error=str(error),
+    )
     return Response(
         content={
-            "code": code,
-            "detail": str(error),
+            "code": answer.response_code,
+            "detail": user_message(error.code, error.fields),
         },
-        status_code=status_code,
+        status_code=answer.status_code,
     )
 
 
-def registry(*errors: ErrorHandlerKey):
-    def decorator(fn: Callable[[Request, Exception], Response]):
-        for error in errors:
-            handler = _error_handlers.get(error)
-            if handler is None:
-                _error_handlers[error] = fn
-            else:
-                raise ValueError(f"'{error!r}' has had {handler.__name__} handler yet.")
-        return fn
-
-    return decorator
-
-
-@registry(
-    RagNotFoundError,
-    DocumentNotFoundError,
-    EmbeddingConfigNotFoundError,
-    EntityNotFoundError,
-    GraphRagConfigNotFoundError,
-    NotRunningOperationError,
-    RelationshipNotFoundError,
-)
-def handler_not_found(request: Request, error: Exception) -> Response:
-    return create_response(request, status_codes.HTTP_404_NOT_FOUND, "not_found", error)
-
-
-@registry(GraphNotIndexedError)
-def handler_graph_not_indexed(request: Request, error: Exception) -> Response:
-    # The RAG exists but has no index output yet: a state the caller can resolve by
-    # indexing, not a missing resource. django_app recognises the code and tells the
-    # browser so.
-    return create_response(request, status_codes.HTTP_409_CONFLICT, "graph_not_indexed", error)
-
-
-@registry(DocumentContentMissingError)
-def handle_document_content_missing(request, error: Exception) -> Response:
-    # The row is there, its file is not: no retry helps, so it is a 404 with its own code.
-    return create_response(
-        request, status_codes.HTTP_404_NOT_FOUND, "document_content_missing", error
-    )
-
-
-@registry(ContentStorageUnavailableError)
-def handle_content_storage_unavailable(request, error: Exception) -> Response:
-    return create_response(
-        request, status_codes.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable", error
-    )
-
-
-@registry(UnsupportedError)
-def handler_unsupported(request, error: Exception) -> Response:
-    return create_response(request, status_codes.HTTP_400_BAD_REQUEST, "unsupported", error)
-
-
-@registry(InvalidChunkingConfigError)
-def handle_invalid_chunking_config(request, error: Exception) -> Response:
-    return create_response(
-        request, status_codes.HTTP_400_BAD_REQUEST, "invalid_chunking_config", error
-    )
-
-
-@registry(InvalidArtifactArchiveError)
-def handle_invalid_artifact_archive(request, error: Exception) -> Response:
-    return create_response(
-        request, status_codes.HTTP_400_BAD_REQUEST, "invalid_artifact_archive", error
-    )
-
-
-@registry(GraphArtifactsNotReadyError)
-def handle_graph_artifacts_not_ready(request, error: Exception) -> Response:
-    return create_response(
-        request, status_codes.HTTP_409_CONFLICT, "graph_artifacts_not_ready", error
-    )
-
-
-@registry(RagInProcessingError)
-def handle_rag_in_processing(request, error: Exception) -> Response:
-    return create_response(request, status_codes.HTTP_409_CONFLICT, "rag_in_processing", error)
-
-
-@registry(SpendLimitReached)
 def handle_spend_limit_reached(request: Request, error: SpendLimitReached) -> Response:
     # The callers stop their session on this code, so the body is the shared refusal one.
     return Response(
@@ -134,10 +144,6 @@ def handle_spend_limit_reached(request: Request, error: SpendLimitReached) -> Re
     )
 
 
-# Registered by status code, Litestar's fallback for any exception that no handler
-# claims by type. Without it an unexpected error is answered with Litestar's own body
-# (a traceback while KNOWLEDGE_DEBUG is on) and, with debug off, is not logged at all.
-@registry(KnowledgeError, status_codes.HTTP_500_INTERNAL_SERVER_ERROR)
 def handle_server_error(request: Request, error: Exception) -> Response:
     """Answer a server-side failure with a fixed message and log the exception.
 

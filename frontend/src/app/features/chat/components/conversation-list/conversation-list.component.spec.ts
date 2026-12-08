@@ -431,7 +431,14 @@ describe('ConversationListComponent', () => {
         chatApi.claim
             .mockReturnValueOnce(
                 throwError(
-                    () => new HttpErrorResponse({ status: 409, error: { code: 'claimed_by_other', message: 'held' } })
+                    () =>
+                        new HttpErrorResponse({
+                            status: 409,
+                            error: {
+                                type: 'client_error',
+                                errors: [{ code: 'claimed_by_other', detail: 'held', attr: null, context: null }],
+                            },
+                        })
                 )
             )
             .mockReturnValueOnce(

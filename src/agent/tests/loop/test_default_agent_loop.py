@@ -26,7 +26,9 @@ from app.loop.agent_loop import DefaultAgentLoop
 from app.loop.context import AgentContext
 from app.loop.stop_policy import MaxIterAndNoToolCalls
 from app.tools.registry import ToolRegistry, ToolSpec
-from shared.models.agent_service import AgentSpec, LoopResult, ToolResult
+from app.emitters.failure_details import loop_failure_detail
+from app.loop.result import LoopResult
+from shared.models.agent_service import AgentSpec, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.untrusted_content import UNTRUSTED_CONTENT_NOTE
 from tests.cancellation import never_cancelled
@@ -36,6 +38,12 @@ from tests.secret_sealing import agent_cryptographer, header_marker, seal, seal_
 # ---------------------------------------------------------------------------
 # Test doubles
 # ---------------------------------------------------------------------------
+
+
+def shown_failure(result: LoopResult) -> tuple[str, str]:
+    """The (code, detail) crew shows for a failed loop run."""
+    shown = loop_failure_detail(result.failure)
+    return shown.code, shown.detail
 
 
 class FakeLLMClient(LLMClient):
@@ -268,6 +276,59 @@ async def test_tool_choice_reaches_the_llm_only_when_set(tool_choice):
     assert config.get("tool_choice", "absent") == (tool_choice or "absent")
 
 
+_FORCED_ANSWER_TOOL = {"type": "function", "function": {"name": "submit_final_answer"}}
+_MODEL_REFUSING_FORCED_TOOLS = "test-model-refusing-forced-tools"
+
+
+@pytest.mark.parametrize(
+    ("map_entry", "tool_choice", "expected_tool_choice"),
+    [
+        ({"supports_forced_tool_use": False}, _FORCED_ANSWER_TOOL, "auto"),
+        ({"supports_forced_tool_use": False}, "required", "auto"),
+        ({"supports_forced_tool_use": False}, "none", "none"),
+        ({"supports_forced_tool_use": True}, _FORCED_ANSWER_TOOL, _FORCED_ANSWER_TOOL),
+        ({"max_tokens": 1000}, _FORCED_ANSWER_TOOL, _FORCED_ANSWER_TOOL),
+        (None, _FORCED_ANSWER_TOOL, _FORCED_ANSWER_TOOL),
+    ],
+    ids=["refused-named", "refused-required", "refused-none", "supported", "flag-absent", "unmapped"],
+)
+async def test_forced_tool_choice_becomes_auto_only_for_models_that_refuse_it(
+    monkeypatch, map_entry, tool_choice, expected_tool_choice
+):
+    if map_entry is not None:
+        monkeypatch.setitem(litellm.model_cost, _MODEL_REFUSING_FORCED_TOOLS, map_entry)
+    llm = LLMData(provider="anthropic", config=LLMConfigData(model=_MODEL_REFUSING_FORCED_TOOLS))
+
+    config = await _model_config(llm, tool_choice=tool_choice)
+
+    assert config["tool_choice"] == expected_tool_choice
+
+
+async def test_azure_model_is_checked_by_its_model_name_and_called_by_its_deployment(monkeypatch):
+    monkeypatch.setitem(
+        litellm.model_cost, f"azure/{_MODEL_REFUSING_FORCED_TOOLS}", {"supports_forced_tool_use": False}
+    )
+    llm = LLMData(
+        provider="azure",
+        config=LLMConfigData(
+            model=_MODEL_REFUSING_FORCED_TOOLS, connection={"deployment_id": "team-deployment"}
+        ),
+    )
+
+    config = await _model_config(llm, tool_choice=_FORCED_ANSWER_TOOL)
+
+    assert config["model"] == "azure/team-deployment"
+    assert config["tool_choice"] == "auto"
+
+
+async def test_bundled_model_map_sends_auto_tool_choice_to_claude_sonnet_5_5():
+    llm = LLMData(provider="anthropic", config=LLMConfigData(model="claude-sonnet-5-5"))
+
+    config = await _model_config(llm, tool_choice=_FORCED_ANSWER_TOOL)
+
+    assert config["tool_choice"] == "auto"
+
+
 async def test_llm_call_receives_every_set_config_field():
     llm_config = LLMConfigData(
         model="gpt-4o",
@@ -423,7 +484,7 @@ async def test_undecryptable_llm_secret_fails_the_run_without_the_value(
         )
 
     assert result.stop_reason == "llm_error"
-    assert result.error == expected_error
+    assert shown_failure(result)[1] == expected_error
     assert fake_llm.received_configs == []
     logged = "\n".join(messages)
     for value in filter(None, sealed_values):
@@ -440,6 +501,8 @@ async def test_undecryptable_llm_secret_fails_the_run_without_the_value(
         ("anthropic", "openai/gpt-4o", {}),
         # A provider litellm does not know is taken from the model prefix.
         ("my_gateway", "claude-sonnet-4-6", {"temperature": 0.5, "top_p": 0.9}),
+        # A model litellm refuses sampling settings for gets none, on any provider.
+        ("bedrock", "us.anthropic.claude-sonnet-5-5", {}),
     ],
 )
 async def test_sampling_params_follow_the_routed_provider(provider, model, expected_sampling):
@@ -952,14 +1015,15 @@ async def test_llm_raises_returns_llm_error_no_on_error():
     assert result.stop_reason == "llm_error"
     assert result.iterations == 0
     assert result.tool_invocations == 0
-    assert result.error == "LLM down"
+    # Not a litellm error, so nothing says the LLM request failed.
+    assert shown_failure(result) == ("agent_failed", "The agent failed.")
 
     error_events = [payload for name, payload in emitter.events if name == "on_error"]
     assert len(error_events) == 0
 
 
-async def test_llm_error_logs_the_exception_class_without_its_message():
-    """The llm_error log line carries no raw exception text; LoopResult.error still does."""
+async def test_llm_error_reaches_neither_the_log_nor_the_result_as_raw_text():
+    """The llm_error log line names the exception class; the shown failure is the fixed fact."""
     secret_marker = "LLM_CRASH_SECRET_13579"
     raw_error_text = f"provider rejected sk-live-{secret_marker}"
     emitter = RecordingEmitter()
@@ -978,7 +1042,21 @@ async def test_llm_error_logs_the_exception_class_without_its_message():
     assert "RuntimeError" in error_line
     assert "<redacted" in error_line
     assert secret_marker not in "\n".join(messages)
-    assert result.error == raw_error_text
+    assert shown_failure(result)[1] == "The agent failed."
+
+
+async def test_a_timeout_error_without_a_time_limit_is_a_failed_agent():
+    llm = FakeLLMClient([], chat_raises=TimeoutError("read timed out"))
+    loop = DefaultAgentLoop(llm, agent_cryptographer())
+
+    result = await loop.run(
+        make_context(max_execution_time=None),
+        StubToolRegistry({}),
+        RecordingEmitter(),
+        MaxIterAndNoToolCalls(max_iter=5),
+    )
+
+    assert shown_failure(result) == ("agent_failed", "The agent failed.")
 
 
 async def test_timeout_fires_mid_execution():
@@ -1010,8 +1088,8 @@ async def test_timeout_fires_mid_execution():
     result = await loop.run(context, tools, emitter, stop)
 
     assert result.stop_reason == "timeout"
-    assert result.error is not None
-    assert "exceeded" in result.error
+    assert shown_failure(result)[0] == "agent_timeout"
+    assert shown_failure(result)[1] == 'Agent "test-agent" didn\'t finish within 0.05 seconds.'
 
     error_events = [payload for name, payload in emitter.events if name == "on_error"]
     assert len(error_events) == 0
@@ -1345,7 +1423,7 @@ async def test_consecutive_failures_stops_gracefully_with_summary():
 
     assert result.stop_reason == "max_consecutive_failures"
     assert result.final_text == "I tried X; it failed because Y"
-    assert result.error is None
+    assert result.failure is None
 
     user_messages = [m for m in context.messages if m["role"] == "user"]
     assert any("consecutive" in m["content"] for m in user_messages)
@@ -1607,16 +1685,24 @@ async def test_session_never_gets_the_fallback_llm_key_after_the_switch():
 
 
 @pytest.mark.parametrize(
-    "error_type",
+    ("error_type", "expected_code", "expected_error"),
     [
-        litellm.BadRequestError,
-        litellm.ContextWindowExceededError,
-        litellm.ContentPolicyViolationError,
-        litellm.APIError,
+        (litellm.BadRequestError, "llm_failed", 'The LLM request for model "fake-model" failed.'),
+        (
+            litellm.ContextWindowExceededError,
+            "llm_context_window",
+            'The prompt is too long for model "fake-model".',
+        ),
+        (
+            litellm.ContentPolicyViolationError,
+            "llm_content_refused",
+            'The provider of model "fake-model" refused the request because of its content policy.',
+        ),
+        (litellm.APIError, "llm_failed", 'The LLM request for model "fake-model" failed.'),
     ],
-    ids=lambda error_type: error_type.__name__,
+    ids=lambda value: value.__name__ if isinstance(value, type) else None,
 )
-async def test_request_errors_do_not_switch(error_type):
+async def test_request_errors_do_not_switch(error_type, expected_code, expected_error):
     emitter = RecordingEmitter()
     error = _provider_error(error_type)
     llm = FakeLLMClient([error, text_chunks("never reached")])
@@ -1624,7 +1710,7 @@ async def test_request_errors_do_not_switch(error_type):
     result = await _run(llm, _context_with_fallback(), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert result.error == str(error)
+    assert shown_failure(result) == (expected_code, expected_error)
     assert _called_models(llm) == [_PRIMARY_MODEL]
     assert emitter.llm_fallbacks == []
 
@@ -1651,7 +1737,8 @@ async def test_without_fallback_a_trigger_error_fails_the_run_as_before():
     result = await _run(llm, _context_with_fallback(fallback=None), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert result.error == str(error)
+    assert shown_failure(result)[0] == "llm_rate_limit"
+    assert shown_failure(result)[1] == 'The provider\'s rate limit for model "fake-model" was reached.'
     assert _called_models(llm) == [_PRIMARY_MODEL]
     assert emitter.llm_fallbacks == []
 
@@ -1683,7 +1770,7 @@ async def test_trigger_error_on_the_fallback_after_the_switch_fails_the_run_unch
     result = await _run(llm, _context_with_fallback(), emitter, tools={"ping": lambda args: "pong"})
 
     assert result.stop_reason == "llm_error"
-    assert result.error == str(fallback_error)
+    assert shown_failure(result)[1] == 'The provider\'s rate limit for model "claude-sonnet-4-5" was reached.'
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL, _FALLBACK_MODEL]
     assert len(emitter.llm_fallbacks) == 1
 
@@ -1713,33 +1800,21 @@ async def test_final_answer_call_switches_to_fallback():
     assert "tool_choice" not in llm.received_configs[-1]
 
 
-@pytest.mark.parametrize(
-    ("fallback", "expected_error"),
-    [
-        (
-            _FALLBACK_LLM,
-            'Primary LLM "Key A" failed with RateLimitError; '
-            'fallback LLM "Key B" failed with AuthenticationError.',
-        ),
-        (
-            LLMData(provider="anthropic", config=LLMConfigData(model="claude-sonnet-4-5")),
-            'Primary LLM "Key A" failed with RateLimitError; '
-            'fallback LLM "claude-sonnet-4-5" failed with AuthenticationError.',
-        ),
-    ],
-    ids=["named-configs", "unnamed-config-uses-model"],
-)
-async def test_fallback_failure_names_both_configs_and_error_classes(fallback, expected_error):
+async def test_fallback_failure_states_the_fallback_models_own_error():
     emitter = RecordingEmitter()
     llm = FakeLLMClient(
         [_provider_error(litellm.RateLimitError), _provider_error(litellm.AuthenticationError)]
     )
 
-    result = await _run(llm, _context_with_fallback(fallback=fallback), emitter)
+    with capture_logs_at("ERROR") as logs:
+        result = await _run(llm, _context_with_fallback(), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert result.error == expected_error
+    assert shown_failure(result)[0] == "llm_auth"
+    assert shown_failure(result)[1] == 'The provider rejected the API key for model "claude-sonnet-4-5".'
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL]
+    error_line = log_line_starting_with(logs, "loop llm_error")
+    assert "FallbackLLMFailedError" in error_line
 
 
 async def test_cancelled_run_does_not_call_the_fallback():
