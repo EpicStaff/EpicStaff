@@ -14,9 +14,16 @@ try:
 except ImportError:
     _WsClosedOK = None
 
+from domain.models.realtime_usage import RealtimeUsage
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 from infrastructure.providers.factory import RealtimeAgentClientFactory
+from infrastructure.spend.realtime_spend_meter import (
+    SPEND_LIMIT_CLOSE_CODE,
+    SPEND_LIMIT_CLOSE_REASON,
+    RealtimeSpendMeter,
+)
 from src.shared.models import RealtimeAgentChatData
+from src.shared.spend import SpendLimitReached
 
 from application.agent_chat_end_client import AgentChatEndClient
 from application.tool_manager_service import ToolManagerService
@@ -112,6 +119,7 @@ class VoiceCallService:
         *,
         max_call_duration_seconds: float,
         max_recording_audio_bytes: int,
+        spend_meter: RealtimeSpendMeter | None = None,
     ):
         self.twilio_ws = twilio_ws
         self.realtime_agent_chat_data = realtime_agent_chat_data
@@ -124,6 +132,9 @@ class VoiceCallService:
         self._chat_end_client = AgentChatEndClient(django_api_base_url, django_api_key)
         self.initial_message = initial_message
         self.max_call_duration_seconds = max_call_duration_seconds
+        # None leaves the call unmetered: no limit check and no recorded spend.
+        self._spend_meter = spend_meter
+        self._spend_limit_reached = False
 
         self.stream_sid: str | None = None
         self.audio_accumulator = bytearray()
@@ -136,6 +147,11 @@ class VoiceCallService:
         self._outbound_recording = _RecordingBuffer("outbound", max_recording_audio_bytes)
 
     async def execute(self):
+        if not await self._spend_allowed():
+            await self._end_at_spend_limit()
+            await self._save_recordings(duration=0.0)
+            return
+
         self.tool_manager_service.register_tools_from_rt_agent_chat_data(
             realtime_agent_chat_data=self.realtime_agent_chat_data,
             chat_mode_controller=None,
@@ -151,6 +167,7 @@ class VoiceCallService:
             tool_manager_service=self.tool_manager_service,
             on_server_event=self._handle_provider_event,
             is_twilio=True,
+            on_usage=self._record_usage if self._spend_meter else None,
         )
 
         await rt_agent_client.connect()
@@ -223,6 +240,41 @@ class VoiceCallService:
 
             if execute_cancelled:
                 raise asyncio.CancelledError
+
+    async def _spend_allowed(self) -> bool:
+        if self._spend_meter is None:
+            return True
+        try:
+            await self._spend_meter.check(org_id=self.realtime_agent_chat_data.org_id)
+        except SpendLimitReached:
+            return False
+        return True
+
+    async def _record_usage(self, usage: RealtimeUsage) -> None:
+        """Record a response's spend; end the call when it reached the limit.
+
+        Closing the Twilio media socket ends the call and the read loop, whose teardown
+        then closes the provider session.
+        """
+        await self._spend_meter.record(
+            org_id=self.realtime_agent_chat_data.org_id,
+            provider=self.realtime_agent_chat_data.rt_provider,
+            model=self.realtime_agent_chat_data.rt_model_name,
+            usage=usage,
+        )
+        # A response still in flight can report usage after the call was ended.
+        if not self._spend_limit_reached and not await self._spend_allowed():
+            await self._end_at_spend_limit()
+
+    async def _end_at_spend_limit(self) -> None:
+        self._spend_limit_reached = True
+        logger.info(
+            "Organisation {} reached its spend limit; ending voice call {}",
+            self.realtime_agent_chat_data.org_id,
+            self.realtime_agent_chat_data.connection_key,
+        )
+        self._end_reason = "cancelled"
+        await self.twilio_ws.close(code=SPEND_LIMIT_CLOSE_CODE, reason=SPEND_LIMIT_CLOSE_REASON)
 
     async def _handle_twilio_message(self, data: dict, client: IRealtimeAgentClient) -> None:
         event = data.get("event")

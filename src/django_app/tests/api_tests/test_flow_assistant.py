@@ -887,7 +887,7 @@ async def _run_one_tool_call(graph, llm_config, user_a, org_a, default_role, too
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
     conversation = await sync_to_async(_make_conversation_with_messages)(
-        assistant, org_user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
+        assistant, org_user.user, [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
     )
     sent: list[list[dict]] = []
 
@@ -954,7 +954,7 @@ async def _messages_on_last_llm_call(graph, llm_config, user_a, org_a, default_r
     await sync_to_async(graph.save)()
     org_user = await sync_to_async(OrganizationUser.objects.create)(user=user_a, org=org_a, role=default_role)
     assistant = await sync_to_async(FlowAssistant.objects.create)(graph=graph, llm_config=llm_config)
-    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user, history)
+    conversation = await sync_to_async(_make_conversation_with_messages)(assistant, org_user.user, history)
     sent: list[list[dict]] = []
 
     async def fake_stream(messages, tools):
@@ -2239,3 +2239,113 @@ async def test_tool_use_failed_after_a_tool_call_is_retried(
     assert len(calls) == 3
     assert [e.message for e in events if e.type == "structured"] == ["Here is the flow"]
     assert events[-1].type == "done"
+
+
+# ── Spend limits ──────────────────────────────────────────────────────────────
+
+SPEND_YEARLY_LIMIT = "100.00"
+
+
+@pytest.fixture
+def spend_redis():
+    """RedisService's clients, sync and async, over one fake server: the ledger's limits and counters."""
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    server = fakeredis.FakeServer()
+    redis = fakeredis.FakeRedis(server=server)
+    async_redis = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+    with (
+        patch.object(RedisService(), "_redis_client", redis),
+        patch.object(RedisService(), "_async_redis_client", async_redis),
+    ):
+        yield redis
+
+
+@pytest.mark.django_db
+def test_a_message_is_refused_with_429_and_not_stored_at_the_flows_spend_limit(
+    graph, flow_assistant, conversation_a, auth_client_a, spend_redis
+):
+    from datetime import UTC, datetime
+
+    year = datetime.now(UTC).year
+    spend_redis.hset(f"org:{graph.org_id}:spend:limits", mapping={"year": SPEND_YEARLY_LIMIT})
+    spend_redis.set(f"org:{graph.org_id}:spend:year:{year}", "150")
+    stored_before = conversation_a.message_rows.count()
+
+    response = auth_client_a.post(
+        reverse(
+            "flow-assistant-send-message",
+            kwargs={"graph_id": graph.pk, "conversation_id": conversation_a.pk},
+        ),
+        {"message": "What does this flow do?"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    body = response.json()
+    assert {key: body[key] for key in ("code", "period", "limit_usd", "spent_usd", "resets_at")} == {
+        "code": "spend_limit_reached",
+        "period": "year",
+        "limit_usd": SPEND_YEARLY_LIMIT,
+        "spent_usd": "150.000000",
+        "resets_at": f"{year + 1}-01-01T00:00:00Z",
+    }
+    assert body["detail"]
+    assert conversation_a.message_rows.count() == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_a_reply_adds_its_cost_to_the_organisations_spend_as_flow_assistant(
+    graph, gpt4_model, user_a, org_a, default_role, spend_redis
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from asgiref.sync import sync_to_async
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices, Usage
+
+    from src.shared.spend import counter_usd
+
+    # Custom prices: 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01.
+    priced_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="priced-gpt4o",
+        model=gpt4_model,
+        org=org_a,
+        parameters={"temperature": 0.5},
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+    user_message = "What does this flow do?"
+    conversation = await _create_conversation_for_stream(
+        graph, priced_config, user_a, org_a, default_role, user_message
+    )
+    today = datetime.now(UTC).date().isoformat()
+    day_key = f"org:{org_a.id}:spend:day:{today}"
+    by_source_key = f"org:{org_a.id}:spend:day:{today}:by_source"
+    # Earlier spend today, so the reply must add to it rather than overwrite it.
+    spend_redis.set(day_key, "1.5")
+    spend_redis.hset(by_source_key, "flow_assistant", "1.5")
+
+    async def fake_acompletion(**kwargs):
+        async def provider_stream():
+            # OpenAI's shape with include_usage: the usage comes last, after the finish chunk.
+            yield ModelResponseStream(
+                choices=[StreamingChoices(delta=Delta(content="It sends a report."))]
+            )
+            yield ModelResponseStream(choices=[StreamingChoices(delta=Delta(), finish_reason="stop")])
+            yield ModelResponseStream(
+                choices=[],
+                usage=Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500),
+            )
+
+        return provider_stream()
+
+    with patch("litellm.acompletion", side_effect=fake_acompletion):
+        events = [event async for event in FlowAssistantService().stream_reply(conversation, user_message)]
+
+    assert events[-1].type == "done"
+    assert counter_usd(spend_redis.get(day_key)) == Decimal("1.51")
+    assert counter_usd(spend_redis.hget(by_source_key, "flow_assistant")) == Decimal("1.51")

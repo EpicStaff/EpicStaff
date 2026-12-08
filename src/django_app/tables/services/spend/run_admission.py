@@ -1,46 +1,43 @@
-"""A flow that can spend on LLMs starts no run while its organisation's spend limit is reached.
+"""Work that can spend on LLMs does not start while its organisation's spend limit is reached.
 
 Registered as a run-admission check (`tables.services.run_admission`) in `TablesConfig.ready()`,
-so every path that starts a flow run refuses it before anything is written, and triggers log
-the refusal as they log any other. Indexing (an embedding config run) is always refused at
-the limit. Only flows with an agent or task node, in the flow or in any subflow it runs, are
-refused: other nodes that call an LLM are stopped at that call by
-the ledger's own check. Runs that already started are stopped by the ledger, not here.
+so every path that starts such work refuses it before anything is written, and triggers log
+the refusal as they log any other. A model called outside a flow (indexing, the flow
+assistant, a decision-table explanation) and a voice agent's call are always refused at the
+limit. Only flows with an agent or task node, in the flow or in any subflow it runs, are
+refused: other nodes that call an LLM are stopped at that call by the ledger's own check.
+Work that already started is stopped by the ledger, not here.
 """
 
 from datetime import datetime
 
 from django.utils import timezone
 from src.shared.spend import SpendLimitReached, check
+from src.shared.spend.errors import SPEND_LIMIT_REACHED_CODE
 from tables.models.graph_models import AgentNode, SubGraphNode, TaskNode
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunAdmissionRefusedError, RunKind, RunSubject
 
-_PERIOD_ADJECTIVES = {"day": "daily", "week": "weekly", "month": "monthly", "year": "yearly"}
+# Runs that call a model as soon as they start, whatever they hold: a model config called
+# outside a flow and a voice agent's call. No voice channel: the realtime service checks the
+# limit itself when a call connects.
+_ALWAYS_SPENDING_KINDS = frozenset({RunKind.LLM_CONFIG, RunKind.EMBEDDING_CONFIG, RunKind.REALTIME})
 
 
 class SpendLimitRefusedError(RunAdmissionRefusedError):
     """The organisation reached a spend limit; the body names the period, the limit and the reset."""
 
     status_code = 429
-    default_code = "spend_limit_reached"
+    default_code = SPEND_LIMIT_REACHED_CODE
     default_detail = "This organization reached its spend limit."
 
     def __init__(self, reached: SpendLimitReached):
         self.log_key = f"spend_limit_reached:{reached.period}"
-        resets = reached.resets_at.strftime("%Y-%m-%d %H:%M")
-        detail = (
-            f"This organization reached its {_PERIOD_ADJECTIVES[reached.period]} spend limit "
-            f"(${reached.limit_usd:.2f}). It resets on {resets} UTC."
-        )
-        self.extra_response_data = {
-            "period": reached.period,
-            "limit_usd": f"{reached.limit_usd:.2f}",
-            "spent_usd": str(reached.spent_usd),
-            "resets_at": reached.resets_at,
-            "detail": detail,
-        }
-        super().__init__(detail=detail)
+        body = reached.response_body()
+        # The envelope adds `code` from `default_code`, after its own `status_code`.
+        del body["code"]
+        self.extra_response_data = body
+        super().__init__(detail=body["detail"])
 
 
 def flow_needs_spend_check(graph_id: int) -> bool:
@@ -73,15 +70,14 @@ def _check_spend(organization_id: int, now: datetime) -> None:
 
 
 class SpendLimitRunCheck:
-    """Refuses a flow run that can spend while a spend limit of its organisation is reached.
+    """Refuses a run that can spend while a spend limit of its organisation is reached.
 
     The graph walk runs once; the re-check just before the handover reads Redis again only
     for a flow that needed the check.
     """
 
     def check(self, subject: RunSubject) -> bool:
-        # Indexing is the one run of an embedding config outside a flow, and it always spends.
-        needs_check = subject.kind is RunKind.EMBEDDING_CONFIG or (
+        needs_check = subject.kind in _ALWAYS_SPENDING_KINDS or (
             subject.kind is RunKind.FLOW and flow_needs_spend_check(subject.subject_id)
         )
         if needs_check:

@@ -10,7 +10,8 @@ import httpx
 import litellm
 from ai_models.models.llm_models import LLM_CONFIG_TIMEOUT_MAX_SECONDS
 from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
-from src.shared.models import LLMConfigData
+from src.shared.models import LLMConfigData, TokenUsage
+from src.shared.spend import custom_price_cost
 from utils.logger import logger
 
 from .base import (
@@ -98,6 +99,22 @@ def _is_timeout(exc: BaseException) -> bool:
     return False
 
 
+_PRICE_FIELDS = {
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_cost_per_token",
+    "cache_write_cost_per_token",
+}
+
+
+def _cache_write_tokens(usage: litellm.Usage) -> int:
+    # Anthropic's top-level count, else the OpenAI-style detail; both are in prompt_tokens.
+    cache_write = getattr(usage, "cache_creation_input_tokens", None)
+    if cache_write is None and usage.prompt_tokens_details is not None:
+        cache_write = usage.prompt_tokens_details.cache_creation_tokens
+    return int(cache_write or 0)
+
+
 class LiteLLMClient(BaseLLMClient):
     """Unified streaming + tool-calling client for all LiteLLM-supported providers.
 
@@ -175,6 +192,8 @@ class LiteLLMClient(BaseLLMClient):
             "model": self._model,
             "messages": messages,
             "stream": True,
+            # The usage arrives in a last chunk of its own, after the finish reason.
+            "stream_options": {"include_usage": True},
             "drop_params": True,
         }
 
@@ -234,6 +253,40 @@ class LiteLLMClient(BaseLLMClient):
             },
             *messages,
         ]
+
+    def _token_usage(self, usage: litellm.Usage) -> TokenUsage:
+        """Return the call's token counts and USD cost, priced like the agent service prices them.
+
+        The config's own prices when it sets both base prices, else litellm's price list; a
+        model missing from that list costs 0.
+        """
+        details = usage.prompt_tokens_details
+        token_usage = TokenUsage(
+            prompt_tokens=usage.prompt_tokens or 0,
+            completion_tokens=usage.completion_tokens or 0,
+            total_tokens=usage.total_tokens or 0,
+            cached_prompt_tokens=(details.cached_tokens if details else None)
+            or getattr(usage, "cache_read_input_tokens", None)
+            or 0,
+            cache_write_prompt_tokens=_cache_write_tokens(usage),
+        )
+        prices = self._config.model_dump(include=_PRICE_FIELDS)
+        if (
+            prices["input_cost_per_token"] is not None
+            and prices["output_cost_per_token"] is not None
+        ):
+            token_usage.total_cost_usd = custom_price_cost(token_usage.model_dump(), prices)
+            return token_usage
+        try:
+            prompt_cost, completion_cost = litellm.cost_per_token(
+                model=self._model, usage_object=usage
+            )
+        except Exception as error:
+            # litellm raises for a model it has no price for: such a model counts as $0.
+            logger.debug("No litellm price for model {}: {}", self._model, error)
+            return token_usage
+        token_usage.total_cost_usd = prompt_cost + completion_cost
+        return token_usage
 
     async def _provider_chunks(self, kwargs: dict, deadline: float) -> AsyncIterator:
         """Yield litellm's stream chunks, turning a provider failure into a domain error.
@@ -300,8 +353,13 @@ class LiteLLMClient(BaseLLMClient):
         # DeepSeek-R1) populate this; non-reasoning models leave it absent.
         reasoning_observed = False
         last_finish_reason: str | None = None
+        token_usage: TokenUsage | None = None
 
         async for chunk in self._provider_chunks(kwargs, deadline):
+            usage = getattr(chunk, "usage", None)
+            if usage:
+                token_usage = self._token_usage(usage)
+
             finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
             if finish_reason:
                 last_finish_reason = finish_reason
@@ -331,12 +389,6 @@ class LiteLLMClient(BaseLLMClient):
                     if tc.function and tc.function.arguments:
                         acc["args"] += tc.function.arguments
 
-            # Anthropic surfaces "tool_use" and "end_turn"; OpenAI uses "tool_calls"
-            # and "stop".  LiteLLM normalises most of this, but we handle all known
-            # variants defensively to stay robust across litellm version changes.
-            if finish_reason in ("tool_calls", "stop", "tool_use", "end_turn"):
-                break
-
         # Emit accumulated tool calls (if any) once the stream is done.
         for acc in tool_calls_accumulator.values():
             if acc["name"]:
@@ -346,4 +398,8 @@ class LiteLLMClient(BaseLLMClient):
                     args = {"_raw": acc["args"]}
                 yield ToolCallEvent(id=acc["id"], name=acc["name"], args=args)
 
-        yield DoneEvent(reasoning_observed=reasoning_observed, finish_reason=last_finish_reason)
+        yield DoneEvent(
+            reasoning_observed=reasoning_observed,
+            finish_reason=last_finish_reason,
+            usage=token_usage,
+        )

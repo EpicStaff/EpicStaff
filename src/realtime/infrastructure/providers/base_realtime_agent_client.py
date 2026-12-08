@@ -3,6 +3,7 @@ from abc import abstractmethod
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from domain.models.realtime_usage import RealtimeUsage
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 
 
@@ -27,6 +28,8 @@ class BaseRealtimeAgentClient(IRealtimeAgentClient):
         self.org_id = org_id
         self.user_id = user_id
         self.ws = None
+        # Set by the factory; receives the usage of every response the provider reports.
+        self.on_usage: Callable[[RealtimeUsage], Awaitable[None]] | None = None
 
         self._stream_sid: str | None = None
         self._is_twilio: bool = False
@@ -64,6 +67,11 @@ class BaseRealtimeAgentClient(IRealtimeAgentClient):
         """Forward a message to the frontend via the on_server_event callback."""
         if self.on_server_event:
             await self.on_server_event(data)
+
+    async def report_usage(self, usage: RealtimeUsage) -> None:
+        """Hand one response's usage to the on_usage callback."""
+        if self.on_usage:
+            await self.on_usage(usage)
 
     async def close(self) -> None:
         """Close the provider WebSocket."""

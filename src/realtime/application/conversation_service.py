@@ -3,6 +3,7 @@ import json
 import time
 
 from domain.models.chat_mode import ChatMode
+from domain.models.realtime_usage import RealtimeUsage
 from domain.ports.i_chat_mode_controller import IChatModeController
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
 from domain.ports.i_summarization_client import ISummarizationClient
@@ -12,6 +13,11 @@ from domain.services.chat_buffer import ChatSummarizedBuffer, split_into_words
 from domain.services.summarize_buffer import ChatSummarizedBufferClient
 from fastapi import WebSocket, WebSocketDisconnect
 from infrastructure.providers.factory import RealtimeAgentClientFactory
+from infrastructure.spend.realtime_spend_meter import (
+    SPEND_LIMIT_CLOSE_CODE,
+    SPEND_LIMIT_CLOSE_REASON,
+    RealtimeSpendMeter,
+)
 from loguru import logger
 from src.shared.models import RealtimeAgentChatData
 from src.shared.public_error import (
@@ -19,6 +25,7 @@ from src.shared.public_error import (
     build_public_error_message,
     new_error_correlation_id,
 )
+from src.shared.spend import SpendLimitReached
 from utils.shorten import shorten_dict
 from utils.tokenizer import Tokenizer
 
@@ -45,6 +52,7 @@ class ConversationService(IChatModeController):
         summ_client: ISummarizationClient,
         transcription_client_factory: ITranscriptionClientFactory,
         chat_end_client: AgentChatEndClient,
+        spend_meter: RealtimeSpendMeter | None = None,
     ):
         self.client_websocket = client_websocket
         self.realtime_agent_chat_data = realtime_agent_chat_data
@@ -55,6 +63,9 @@ class ConversationService(IChatModeController):
         self.summ_client = summ_client
         self.transcription_client_factory = transcription_client_factory
         self._chat_end_client = chat_end_client
+        # None leaves the call unmetered: no limit check and no recorded spend.
+        self._spend_meter = spend_meter
+        self._spend_limit_reached = False
         self._end_reason = "completed"
         # Each word is a separate trigger: a transcript matches when it contains ANY of
         # them (OR), not the whole wake phrase in order.
@@ -112,6 +123,11 @@ class ConversationService(IChatModeController):
             await self.client_websocket.accept(
                 subprotocol=subprotocols[0] if subprotocols else None
             )
+            # Accepted first, so the browser sees the spend-limit close code rather than
+            # a refused handshake.
+            if not await self._spend_allowed():
+                await self._close_at_spend_limit()
+                return
 
             rt_tools = await self.tool_manager_service.get_realtime_tool_models(
                 connection_key=self.realtime_agent_chat_data.connection_key
@@ -124,6 +140,7 @@ class ConversationService(IChatModeController):
                 tool_manager_service=self.tool_manager_service,
                 on_server_event=self.client_websocket.send_json,
                 is_twilio=False,
+                on_usage=self._record_usage if self._spend_meter else None,
             )
 
             rt_transcription_client = self._maybe_create_transcription_client(self._buffer)
@@ -261,6 +278,47 @@ class ConversationService(IChatModeController):
                     duration=time.monotonic() - start_time,
                     end_reason=self._end_reason,
                 )
+
+    # ------------------------------------------------------------------
+    # Spend
+    # ------------------------------------------------------------------
+
+    async def _spend_allowed(self) -> bool:
+        if self._spend_meter is None:
+            return True
+        try:
+            await self._spend_meter.check(org_id=self.realtime_agent_chat_data.org_id)
+        except SpendLimitReached:
+            return False
+        return True
+
+    async def _record_usage(self, usage: RealtimeUsage) -> None:
+        """Record a response's spend; end the call when it reached the limit.
+
+        Closing the browser socket ends the receive loop, whose teardown then closes the
+        provider session.
+        """
+        await self._spend_meter.record(
+            org_id=self.realtime_agent_chat_data.org_id,
+            provider=self.realtime_agent_chat_data.rt_provider,
+            model=self.realtime_agent_chat_data.rt_model_name,
+            usage=usage,
+        )
+        # A response still in flight can report usage after the socket was closed.
+        if not self._spend_limit_reached and not await self._spend_allowed():
+            await self._close_at_spend_limit()
+
+    async def _close_at_spend_limit(self) -> None:
+        self._spend_limit_reached = True
+        logger.info(
+            "Organisation {} reached its spend limit; closing realtime connection {}",
+            self.realtime_agent_chat_data.org_id,
+            self.realtime_agent_chat_data.connection_key,
+        )
+        self._end_reason = "cancelled"
+        await self.client_websocket.close(
+            code=SPEND_LIMIT_CLOSE_CODE, reason=SPEND_LIMIT_CLOSE_REASON
+        )
 
     # ------------------------------------------------------------------
     # Helpers

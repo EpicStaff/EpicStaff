@@ -14,9 +14,10 @@ dependencies = [
     "foundation[cryptographer]",
     "google-genai==1.19.0",
     "httpx==0.28.1",
+    "litellm==1.108.12",
     "loguru==0.7.3",
     "numpy==1.26.4",
-    "openai==1.58.1",
+    "openai==2.54.0",
     "pydantic[email]==2.13.4",
     "python-dotenv==1.2.2",
     "python-multipart==0.0.32",
@@ -29,6 +30,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "fakeredis==2.32.0",
     "pytest-asyncio==0.23.0",
     "pytest-cov==4.1.0",
     "pytest==7.4.0",
