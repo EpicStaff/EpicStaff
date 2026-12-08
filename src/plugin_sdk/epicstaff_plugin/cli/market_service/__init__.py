@@ -36,15 +36,11 @@ def handles(arguments: argparse.Namespace) -> bool:
     return arguments.market_command in COMMANDS
 
 
-LOCAL_HANDLER = "local_handler"
-"""A command of a market service group that works on this machine alone sets this default: how
-to make its `run_command` handler from its arguments."""
-
-
 def local_handler(arguments: argparse.Namespace) -> Callable[[Output], Any] | None:
     """The handler of a command in the market service groups that needs no market, if it is
-    one (`market dev keys proof`)."""
-    make = getattr(arguments, LOCAL_HANDLER, None)
+    one (`market dev keys proof`). Such a command sets the parser default `local_handler`: how
+    to make its `run_command` handler from its arguments."""
+    make = getattr(arguments, "local_handler", None)
     return make(arguments) if make is not None else None
 
 
