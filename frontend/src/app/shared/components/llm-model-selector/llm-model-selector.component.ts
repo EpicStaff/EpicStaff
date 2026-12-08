@@ -25,9 +25,8 @@ import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import {
     DropdownManagerService,
-    FullLLMConfig,
+    FullEmbeddingConfigService,
     FullLLMConfigService,
-    FullRealtimeConfig,
     FullRealtimeConfigService,
 } from '@shared/services';
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
@@ -36,10 +35,19 @@ import { finalize, Observable } from 'rxjs';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
 import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
-import { LlmModelItemComponent } from './llm-model-item/llm-model-item.component';
+import {
+    getConfigReviewText,
+    LlmModelItemComponent,
+    ModelSelectorConfig,
+} from './llm-model-item/llm-model-item.component';
 
-export type ModelSelectorKind = 'llm' | 'realtime';
-type SelectorConfig = FullLLMConfig | FullRealtimeConfig;
+export type ModelSelectorKind = 'llm' | 'realtime' | 'embedding';
+
+const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
+    llm: 'Create AI model',
+    realtime: 'Create realtime model',
+    embedding: 'Create embedding model',
+};
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
@@ -86,7 +94,10 @@ const PANEL_MIN_WIDTH_PX = 280;
                     [class.open]="isDropdownOpen()"
                     [disabled]="isLoading"
                     [attr.aria-expanded]="isDropdownOpen()"
-                    [matTooltip]="placeholder"
+                    [attr.id]="triggerLabelledBy() ? dropdownId : null"
+                    [attr.aria-labelledby]="triggerLabelledBy()"
+                    matTooltipClass="multiline-tooltip"
+                    [matTooltip]="selectedReviewText() || placeholder"
                     (click)="toggleDropdown($event)"
                 >
                     <ng-container *ngTemplateOutlet="selectedModel" />
@@ -209,9 +220,21 @@ const PANEL_MIN_WIDTH_PX = 280;
                     <span class="model-text">
                         <span class="model-name">{{ selectedConfig()!.modelDetails?.name || 'Unknown Model' }}</span>
                         @if (selectedConfig()!.custom_name) {
-                            <span class="custom-name"> ({{ selectedConfig()!.custom_name }}) </span>
+                            <span class="custom-name">{{ selectedConfig()!.custom_name }}</span>
                         }
                     </span>
+                    @if (selectedReviewText()) {
+                        <!-- The trigger button shows the reasons in its own tooltip; only the read-only view needs one here. -->
+                        <app-svg-icon
+                            class="review-icon"
+                            icon="alert-triangle"
+                            size="16px"
+                            matTooltipClass="multiline-tooltip"
+                            [matTooltip]="selectedReviewText()"
+                            [matTooltipDisabled]="!readonly()"
+                        />
+                        <span class="visually-hidden">{{ selectedReviewText() }}</span>
+                    }
                 </span>
             } @else {
                 @if (!isLoading) {
@@ -327,6 +350,10 @@ const PANEL_MIN_WIDTH_PX = 280;
                 font-size: 0.75rem;
                 color: var(--color-text-secondary);
                 opacity: 0.8;
+            }
+
+            .review-icon {
+                color: var(--color-ks-status-warning);
             }
 
             .placeholder-text {
@@ -466,10 +493,17 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     // It is not hidden from the trigger if it is already the selected value.
     readonly excludedConfigId = input<number | null>(null);
 
+    /**
+     * Id of an external element that names the selector (e.g. a field label). The trigger is then
+     * labelled by that element and by its own text, so the selected model is still announced.
+     */
+    readonly ariaLabelledby = input<string | null>(null);
+
     @Output() modelSelected = new EventEmitter<number>();
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
+    private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
@@ -489,18 +523,21 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         return this.loading || this.configsLoading();
     }
 
-    public readonly configs = computed<SelectorConfig[]>(() =>
-        this.kind() === 'realtime'
-            ? this.fullRealtimeConfigService.fullRealtimeConfigs()
-            : this.fullLLMConfigService.fullLLMConfigs()
-    );
+    public readonly configs = computed<ModelSelectorConfig[]>(() => {
+        switch (this.kind()) {
+            case 'realtime':
+                return this.fullRealtimeConfigService.fullRealtimeConfigs();
+            case 'embedding':
+                return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
+            default:
+                return this.fullLLMConfigService.fullLLMConfigs();
+        }
+    });
 
-    public readonly createButtonLabel = computed<string>(() =>
-        this.kind() === 'realtime' ? 'Create realtime model' : 'Create AI model'
-    );
+    public readonly createButtonLabel = computed<string>(() => CREATE_BUTTON_LABELS[this.kind()]);
 
     public readonly groupedConfigs = computed(() => {
-        const groups = new Map<string, SelectorConfig[]>();
+        const groups = new Map<string, ModelSelectorConfig[]>();
         for (const config of this.filteredConfigs()) {
             const provider = config.providerDetails?.name || 'Other';
             groups.set(provider, [...(groups.get(provider) ?? []), config]);
@@ -508,13 +545,23 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         return [...groups].map(([provider, configs]) => ({ provider, configs }));
     });
 
-    public readonly selectedConfig = computed<SelectorConfig | null>(() => {
+    public readonly selectedConfig = computed<ModelSelectorConfig | null>(() => {
         const id = this.selectedConfigId();
         if (id == null) return null;
         return this.configs().find((c) => c.id === id) ?? null;
     });
 
-    public readonly filteredConfigs = computed<SelectorConfig[]>(() => {
+    protected readonly triggerLabelledBy = computed(() => {
+        const labelId = this.ariaLabelledby();
+        return labelId ? `${labelId} ${this.dropdownId}` : null;
+    });
+
+    protected readonly selectedReviewText = computed(() => {
+        const config = this.selectedConfig();
+        return config ? getConfigReviewText(config) : '';
+    });
+
+    public readonly filteredConfigs = computed<ModelSelectorConfig[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();
         const excludedId = this.excludedConfigId();
         const configs = this.configs().filter((config) => config.id !== excludedId);
@@ -535,7 +582,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
     ];
 
-    private readonly dropdownId: string;
+    protected readonly dropdownId: string;
 
     // ControlValueAccessor implementation
     private onChange: (value: number | null) => void = () => {};
@@ -547,14 +594,10 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     ngOnInit(): void {
-        // Load the pool matching this selector's kind. Both loaders are idempotent
+        // Load the pool matching this selector's kind. The loaders are idempotent
         // (they hydrate root storage signals), so repeated instances are cheap.
-        const load$: Observable<unknown> =
-            this.kind() === 'realtime'
-                ? this.fullRealtimeConfigService.getFullRealtimeConfigs()
-                : this.fullLLMConfigService.getFullLLMConfigs();
         this.configsLoading.set(true);
-        load$
+        this.loadConfigs()
             .pipe(
                 finalize(() => this.configsLoading.set(false)),
                 takeUntilDestroyed(this.destroyRef)
@@ -621,7 +664,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.closeDropdown();
     }
 
-    selectConfig(config: SelectorConfig): void {
+    selectConfig(config: ModelSelectorConfig): void {
         this.selectedConfigId.set(config.id);
         this.onChange(config.id);
         this.onTouched();
@@ -629,7 +672,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.closeDropdown();
     }
 
-    getProviderIcon(config: SelectorConfig): string {
+    getProviderIcon(config: ModelSelectorConfig): string {
         if (!config || !config.providerDetails?.name) {
             return 'provider-default';
         }
@@ -645,7 +688,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
             this.dialog.open(VoiceModelConfigDialogComponent, { autoFocus: false, height: '90vh', width: '600px' });
             return;
         }
-        const data: ModelConfigDialogData = { kind: 'llm' };
+        // The dialog saves through the config storage, so the new config reaches `configs()` on its own.
+        const data: ModelConfigDialogData = { kind: this.kind() === 'embedding' ? 'embedding' : 'llm' };
         this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
     }
 
@@ -664,6 +708,17 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     setDisabledState(isDisabled: boolean): void {
         void isDisabled;
+    }
+
+    private loadConfigs(): Observable<unknown> {
+        switch (this.kind()) {
+            case 'realtime':
+                return this.fullRealtimeConfigService.getFullRealtimeConfigs();
+            case 'embedding':
+                return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
+            default:
+                return this.fullLLMConfigService.getFullLLMConfigs();
+        }
     }
 
     protected readonly ResourceCode = ResourceCode;

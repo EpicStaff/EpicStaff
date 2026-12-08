@@ -71,6 +71,11 @@
     }
 }
 
+// A grid cell of the header: lets the selector inside shrink to the column.
+.fallback-llm-field {
+    min-width: 0;
+}
+
 // Tab row
 .tabs-row {
     display: flex;

@@ -58,6 +58,17 @@
     }
 }
 
+// The fallback LLM selector draws no border of its own when marked: a frame on the mark, which draws the badge and the
+// focus ring itself (`diffDrawsBadge`). Above the selector's box, which paints its own background.
+.fallback-llm-mark.diff-field-mark--shown {
+    border-radius: 4px;
+    @include diff-value-mark.row-frame(var(--color-diff-changed));
+
+    &::before {
+        z-index: 1;
+    }
+}
+
 // A field inside an opened card or the side editor: the border only, no pen badge (the card has it).
 .prompt-field-mark.diff-field-mark--shown {
     position: relative;

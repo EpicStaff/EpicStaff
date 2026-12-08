@@ -33,13 +33,14 @@
                 position="right"
             />
 
-            <app-select
+            <app-llm-model-selector
                 class="select-rag__config-select"
                 data-test="create-collection-embedder-select"
-                tooltip="Embedder"
+                kind="embedding"
+                placeholder="Select embedding model"
                 ariaLabelledby="select-rag-embedder-label"
-                [items]="embeddingConfigs()"
-                [(selectedValue)]="selectedEmbedder"
+                [(ngModel)]="selectedEmbedder"
+                [ngModelOptions]="{ standalone: true }"
             />
         </div>
 

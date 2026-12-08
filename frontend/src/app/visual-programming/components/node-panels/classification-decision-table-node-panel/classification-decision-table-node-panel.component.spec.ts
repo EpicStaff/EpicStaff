@@ -1,3 +1,4 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, output, Provider, signal } from '@angular/core';
@@ -9,7 +10,7 @@ import {
     ExecutionTimeoutFormField,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
-import { FullLLMConfigService } from '@shared/services';
+import { FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -32,6 +33,7 @@ import { UndoRedoService } from '../../../services/undo-redo.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
+import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import {
@@ -741,5 +743,108 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
         const panel = addSystemOneEntry({ checker: { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_1' } });
 
         expect(panel.prompts()['System One'].result_variable).toBe('system_one_2');
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', () => {
+    function llmConfig(id: number, modelName: string): FullLLMConfig {
+        return {
+            id,
+            custom_name: '',
+            api_key_secret_id: 1,
+            modelDetails: { name: modelName },
+            providerDetails: null,
+        } as FullLLMConfig;
+    }
+
+    const LLM_CONFIGS = [llmConfig(4, 'gpt-primary'), llmConfig(5, 'claude-backup')];
+
+    function render({
+        fallbackLlmConfig = null as number | null,
+        isPreview = false,
+        providers = [] as Provider[],
+    } = {}): {
+        fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+        field: HTMLElement;
+    } {
+        configurePanelTestBed({
+            isPreview,
+            providers: [
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal(LLM_CONFIGS), getFullLLMConfigs: () => of(LLM_CONFIGS) },
+                },
+                ...providers,
+            ],
+        });
+        const node = tableNode();
+        const fixture = renderPanel({
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, fallback_llm_config: fallbackLlmConfig } },
+        } as ClassificationDecisionTableNodeModel);
+        const field = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.fallback-llm-mark')!;
+        return { fixture, field };
+    }
+
+    function sentFallback(fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>): unknown {
+        return sentTableItem(fixture.componentInstance.onSaveSilently()!)['fallback_llm_config'];
+    }
+
+    it('saves the fallback LLM picked in the selector, and none after Clear', () => {
+        const { fixture, field } = render({ fallbackLlmConfig: 4 });
+        const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        const openSelector = (): void => {
+            field.querySelector<HTMLButtonElement>('button.selected-model')!.click();
+            fixture.detectChanges();
+        };
+
+        openSelector();
+        Array.from(overlay.querySelectorAll<HTMLButtonElement>('app-llm-model-item button'))
+            .find((option) => option.textContent?.includes('claude-backup'))!
+            .click();
+        fixture.detectChanges();
+        expect(sentFallback(fixture)).toBe(5);
+
+        openSelector();
+        overlay.querySelector<HTMLButtonElement>('.dropdown-footer button')!.click();
+        fixture.detectChanges();
+        expect(sentFallback(fixture)).toBeNull();
+    });
+
+    it('names a saved fallback LLM that is no longer listed by its id, not as none', () => {
+        const { field } = render({ fallbackLlmConfig: 99 });
+
+        const shown = field.querySelector('button.selected-model')!.textContent!;
+        expect(shown).toContain('99');
+        expect(shown).not.toContain('None');
+    });
+
+    it('shows the fallback LLM without a selector to open in a read-only editor', () => {
+        const { field } = render({ fallbackLlmConfig: 4, isPreview: true });
+
+        expect(field.querySelector('button')).toBeNull();
+        expect(field.querySelector('.selected-model.readonly')!.textContent).toContain('gpt-primary');
+    });
+
+    it('marks the fallback LLM on the Changes tab when a restore changes it', () => {
+        const { field } = render({
+            fallbackLlmConfig: 5,
+            isPreview: true,
+            providers: [
+                provideChangesTabDiff({
+                    fields: [
+                        {
+                            path: 'fallback_llm_config',
+                            field: 'fallback_llm_config',
+                            status: 'changed',
+                            current: 4,
+                            version: 5,
+                        },
+                    ],
+                }),
+            ],
+        });
+
+        expect(field.classList).toContain('diff-field-mark--shown');
     });
 });

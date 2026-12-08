@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
 import { NgTemplateOutlet } from '@angular/common';
 import {
@@ -37,6 +38,7 @@ import {
     LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
+    TooltipComponent,
 } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
@@ -151,6 +153,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         ButtonComponent,
         ActionDropdownButtonComponent,
         SelectComponent,
+        TooltipComponent,
         NodeSecretsFieldComponent,
         ColumnResizeDividerComponent,
         JsonEditorComponent,
@@ -482,23 +485,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             hasApiKey: c.api_key_secret_id != null,
         }))
     );
-    /**
-     * The fallback LLM picker: "None" first, then the org's configs. A saved config missing from the list stays
-     * listed by `llmFormat`, so the picker never claims there is no fallback when there is one.
-     */
-    protected readonly fallbackLlmItems = computed<SelectItem[]>(() => {
-        const options = this.llmConfigOptions();
-        const savedId = this.node().data.table?.fallback_llm_config;
-        const missingSaved =
-            savedId != null && !options.some((option) => option.id === savedId)
-                ? [{ name: this.llmFormat(savedId), value: savedId }]
-                : [];
-        return [
-            { name: 'None', value: null },
-            ...missingSaved,
-            ...options.map((option) => ({ name: option.label, value: option.id })),
-        ];
-    });
+    /** Names the fallback LLM selector: the id of its label's text. */
+    protected readonly fallbackLlmLabelId = inject(_IdGenerator).getId('cdt-fallback-llm-label-');
 
     constructor() {
         super();
@@ -1078,6 +1066,15 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
     public getLlmIdAsNumber(llmConfig: number | null): number | null {
         return llmConfig ?? null;
+    }
+
+    /**
+     * The selector shows its placeholder for an id it does not list (a deleted config): name it by `llmFormat`, so
+     * the picker never claims there is no fallback when there is one.
+     */
+    protected fallbackLlmPlaceholder(): string {
+        const id: number | null = this.form.get('fallback_llm_config')?.value ?? null;
+        return id == null ? 'None' : this.llmFormat(id);
     }
 
     public getPromptSchemaText(promptId: string, schema: PromptConfig['output_schema']): string {

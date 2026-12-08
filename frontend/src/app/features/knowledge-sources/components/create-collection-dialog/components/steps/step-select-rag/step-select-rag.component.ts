@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, model, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { HelpTooltipComponent, LlmModelSelectorComponent, SelectComponent, SelectItem } from '@shared/components';
-import { EmbeddingConfig } from '@shared/models';
-import { EmbeddingConfigsService, LLMConfigService } from '@shared/services';
+import { HelpTooltipComponent, LlmModelSelectorComponent, SelectItem } from '@shared/components';
+import { LLMConfigService } from '@shared/services';
 import { map } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../../services/notifications';
@@ -16,13 +15,12 @@ import { RagTypeComponent } from './rag-type/rag-type.component';
     selector: 'app-step-select-rag',
     templateUrl: './step-select-rag.component.html',
     styleUrls: ['./step-select-rag.component.scss'],
-    imports: [RagTypeComponent, SelectComponent, HelpTooltipComponent, LlmModelSelectorComponent, FormsModule],
+    imports: [RagTypeComponent, HelpTooltipComponent, LlmModelSelectorComponent, FormsModule],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StepSelectRagComponent implements OnInit {
     collection = input.required<CreateCollectionDtoResponse>();
 
-    embeddingConfigs = signal<SelectItem[]>([]);
     llmModels = signal<SelectItem[]>([]);
 
     selectedRag = model<RagType | null>(null);
@@ -30,36 +28,11 @@ export class StepSelectRagComponent implements OnInit {
     selectedLLM = model<number | null>(null);
 
     private destroyRef = inject(DestroyRef);
-    private embeddingConfigService = inject(EmbeddingConfigsService);
     private toastService = inject(ToastService);
     private llmConfigService = inject(LLMConfigService);
 
     ngOnInit() {
-        this.getEmbeddingConfigs();
         this.getLLMConfigs();
-    }
-
-    private getEmbeddingConfigs() {
-        this.embeddingConfigService
-            .getEmbeddingConfigs()
-            .pipe(
-                takeUntilDestroyed(this.destroyRef),
-                map((configs) => {
-                    return configs.map((embedConfig: EmbeddingConfig) => ({
-                        name: embedConfig.custom_name,
-                        value: embedConfig.id,
-                    }));
-                })
-            )
-            .subscribe({
-                next: (configs: SelectItem[]) => {
-                    this.embeddingConfigs.set(configs);
-                },
-                error: (error) => {
-                    this.toastService.error('Failed to load embedding model configurations.');
-                    console.error('Error loading embedding configs:', error);
-                },
-            });
     }
 
     private getLLMConfigs() {

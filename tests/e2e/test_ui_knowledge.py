@@ -63,8 +63,9 @@ def test_collection_is_created_uploaded_and_indexed(
     next_button.click()
 
     dialog.get_by_test_id("create-collection-rag-type-naive").click()
-    dialog.get_by_test_id("create-collection-embedder-select").get_by_test_id("select-trigger").click()
-    page.get_by_test_id("select-option").filter(has_text=embedder_name).click()
+    dialog.get_by_test_id("create-collection-embedder-select").locator("button").first.click()
+    page.get_by_test_id("llm-model-selector-search-input").fill(embedder_name)
+    page.get_by_test_id("llm-model-selector-option").filter(has_text=embedder_name).click()
     next_button.click()
 
     # "Select all files" selects only the rows already loaded.
