@@ -509,15 +509,22 @@ class MainScreen(Screen[None]):
             done({})
 
     def ask(
-        self, title: str, question: str, on_answer: Callable[[str], None], **options: Any
+        self,
+        title: str,
+        question: str,
+        on_answer: Callable[[str], None],
+        *,
+        value: str = "",
+        complete: Callable[[str], list[str]] | None = None,
+        on_cancel: Callable[[], None] | None = None,
+        runs: bool = True,
+        expect: int = 0,
     ) -> None:
-        """One line of text; `options` as `Ask` takes them, and `runs` and `expect`."""
-        runs = options.pop("runs", True)
-        expect = options.pop("expect", 0)
-        on_cancel = options.pop("on_cancel", None)
+        """One line of text, in a popup named `title`; `runs` and `expect` as `popup` takes
+        them."""
         self.popup(
             title,
-            [Ask("answer", question, **options)],
+            [Ask("answer", question, value=value, complete=complete)],
             lambda values: on_answer(values["answer"]),
             on_cancel=on_cancel,
             runs=runs,

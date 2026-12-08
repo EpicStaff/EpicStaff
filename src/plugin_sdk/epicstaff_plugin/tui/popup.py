@@ -143,6 +143,8 @@ class Popup(ModalScreen[None]):
     BINDINGS = [
         Binding("escape", "back", "back", show=False, priority=True),
         Binding("tab", "complete", "complete", show=False, priority=True),
+        # Under a modal screen the main screen's ctrl+c does not apply.
+        Binding("ctrl+c", "quit", "quit", show=False, priority=True),
     ]
 
     def __init__(
@@ -200,9 +202,13 @@ class Popup(ModalScreen[None]):
 
     def _show(self, step: Step) -> None:
         box = self.query_one("#popup-box")
-        total = len(self.steps) + max(self.expect, self._asked)
         number = len(self.steps) + self._asked if self._waiting is not None else self.index + 1
-        box.border_subtitle = plain(f" step {number} of {total} " if total > 1 else "")
+        if self.expect or self._asked:
+            # The command decides how many questions it asks (a code or not): no total.
+            subtitle = f" step {number} "
+        else:
+            subtitle = f" step {number} of {len(self.steps)} " if len(self.steps) > 1 else ""
+        box.border_subtitle = plain(subtitle)
         box.set_class(isinstance(step, Confirm) and step.destructive, "destructive")
         self._error("")
         self._note("")
@@ -261,7 +267,7 @@ class Popup(ModalScreen[None]):
         back = "cancel" if self._waiting is not None or self.index == 0 else "back"
         keys: list[tuple[str, str]]
         if step is None:
-            keys = []
+            keys = [("esc", "hide"), ("ctrl+c", "quit")]
         elif isinstance(step, Ask):
             completes = [("tab", "complete")] if step.complete else []
             keys = [("enter", "ok"), *completes, ("esc", back)]
@@ -276,7 +282,7 @@ class Popup(ModalScreen[None]):
                 ("esc", back),
             ]
         elif isinstance(step, Confirm):
-            keys = [("y / enter", "yes"), ("n / esc", "no")]
+            keys = [("y" if step.destructive else "y / enter", "yes"), ("n / esc", "no")]
         else:
             keys = [("enter", "close")]
         line = Text()
@@ -294,7 +300,7 @@ class Popup(ModalScreen[None]):
         self.query_one("#popup-error", Static).update(plain(text, style=RED))
 
     def working(self, text: str) -> None:
-        """While the command the answers started runs: what it does, no field and no keys."""
+        """While the command the answers started runs: what it does, no field; esc hides it."""
         self._working = text
         if not self.is_mounted or self._waiting is not None:
             return  # shown when mounted, or once the question waiting now is answered
@@ -352,7 +358,9 @@ class Popup(ModalScreen[None]):
             event.stop()
             event.prevent_default()
             self._toggle(step, every=event.key == "a")
-        elif isinstance(step, Confirm) and event.key in ("y", "enter", "n"):
+        elif isinstance(step, Confirm) and event.key in ("y", "n", "enter"):
+            if event.key == "enter" and step.destructive:
+                return  # only `y` destroys something
             event.stop()
             event.prevent_default()
             if event.key == "n":
@@ -408,7 +416,10 @@ class Popup(ModalScreen[None]):
             reply(None)
             return
         if self.step is None:
-            return  # the command runs; it ends by itself
+            # The command runs on: hide the popup, so the UI can be used meanwhile. A later
+            # question of the command opens a new popup; the key bar says what runs.
+            self.close()
+            return
         if self.index > 0:
             self.index -= 1
             self._show(self.steps[self.index])
@@ -454,8 +465,16 @@ class Popup(ModalScreen[None]):
         waiting, self._waiting = self._waiting, None
         if waiting is not None:
             waiting[1](None)
-        if self.is_attached:
+        if self.is_current:
             self.dismiss()
+        # Under another screen: it leaves the stack when it is on top again (`on_screen_resume`).
+
+    def on_screen_resume(self) -> None:
+        if self.closed:
+            self.dismiss()
+
+    def action_quit(self) -> None:
+        self.app.action_quit_now()  # type: ignore[attr-defined]
 
 
 def _option(choice: Choice, *, mark: str = "") -> Option:

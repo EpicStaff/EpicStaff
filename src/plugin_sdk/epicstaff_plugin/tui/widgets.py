@@ -283,6 +283,8 @@ class KeyBar(Static):
     def __init__(self, *, id: str | None = None):
         super().__init__(id=id)
         self._keys = Text()
+        self._others = Text()
+        self._kept = Text()
         self._message = Text()
 
     @property
@@ -326,34 +328,48 @@ class KeyBar(Static):
             shown = (binding.key_display or KEY_NAMES.get(key, key), description)
             (everywhere if active.node in (screen, self.app) else local).append(shown)
         entries += local + everywhere
-        line = Text()
-        seen: set[str] = set()
+        unique: dict[str, str] = {}
         for key, description in entries:
-            if description in seen:
-                continue
-            seen.add(description)
-            if line:
-                line.append("  ")
-            line.append(key, style=f"bold {ACCENT}")
-            line.append(f" {description}", style=DIM)
-        self._keys = line
+            unique.setdefault(description, key)
+        shown = [(key, description) for description, key in unique.items()]
+        self._keys = _key_line(shown)
+        self._others = _key_line([entry for entry in shown if entry[1] not in ALWAYS_SHOWN])
+        self._kept = _key_line([entry for entry in shown if entry[1] in ALWAYS_SHOWN])
         self._draw()
 
     def _draw(self) -> None:
-        """The keys, cut short with … when the message needs their room."""
+        """The keys and the message. When they do not fit, the other keys are cut short with …,
+        then the message; help and quit stay."""
         width = self.content_size.width
-        message = self._message.copy()
-        if not message.plain or width <= 0:
+        if not self._message.plain or width <= 0:
             self.update(self._keys)
             return
-        message.truncate(width, overflow="ellipsis")
+        kept = self._kept.cell_len
+        message = self._message.copy()
+        message.truncate(max(width - kept - 2, 0), overflow="ellipsis")
         room = width - message.cell_len - 2
-        keys = self._keys.copy()
-        if room < 8:
-            self.update(message)
-            return
+        if self._keys.cell_len <= room:
+            keys = self._keys.copy()
+        else:
+            others = self._others.copy()
+            others.truncate(max(room - kept - 2, 0), overflow="ellipsis")
+            keys = Text.assemble(others, "  ", self._kept) if others.plain else self._kept.copy()
         keys.truncate(room, overflow="ellipsis", pad=True)
         self.update(Text.assemble(keys, "  ", message))
+
+
+ALWAYS_SHOWN = frozenset({"help", "quit"})
+"""The keys the key bar never drops for a message."""
+
+
+def _key_line(entries: Sequence[tuple[str, str]]) -> Text:
+    line = Text()
+    for key, description in entries:
+        if line:
+            line.append("  ")
+        line.append(key, style=f"bold {ACCENT}")
+        line.append(f" {description}", style=DIM)
+    return line
 
 
 # --- the octopus ----------------------------------------------------------------------------------

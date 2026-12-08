@@ -57,7 +57,10 @@ menu. The bottom line lists the keys that work where you are, and the last messa
 
 Every question opens a popup over the panes. In a popup, `enter` accepts, `esc` goes back a step
 or cancels, and `tab` completes a path. In a list of choices, `space` ticks one. A yes/no question
-takes `y` or `n`. Your password and two-factor codes are typed there masked, and never kept. The full key map is in
+takes `y` (or `enter`) for yes and `n` (or `esc`) for no; one that destroys something, such as a
+revoke, is red and takes only `y`. Your password and two-factor codes are typed there masked, and
+never kept. While a command runs, `esc` hides its popup so you can go on working, and `ctrl+c`
+quits. The full key map is in
 [The terminal UI](../reference/cli.md#keys).
 
 ## Publish a version

@@ -211,16 +211,16 @@ class RevokedRows:
     again when the person leaves the list.
     """
 
-    def __init__(self, table: Table, gone: Callable[[dict[str, Any]], bool], word: str):
+    def __init__(self, table: Table, is_hidden_row: Callable[[dict[str, Any]], bool], label: str):
         self.table = table
-        self.gone = gone
-        self.word = word
+        self.is_hidden_row = is_hidden_row
+        self.label = label
         self.showing = False
         self._rows: list[Row] = []
 
     @property
-    def hidden(self) -> int:
-        return 0 if self.showing else sum(1 for row in self._rows if self.gone(row.data))
+    def hidden_count(self) -> int:
+        return 0 if self.showing else sum(1 for row in self._rows if self.is_hidden_row(row.data))
 
     def set_rows(self, rows: Sequence[Row]) -> None:
         self._rows = list(rows)
@@ -246,11 +246,13 @@ class RevokedRows:
         self._draw()
 
     def description(self) -> str:
-        return f"hide {self.word}" if self.showing else f"{self.hidden} {self.word} hidden"
+        return f"hide {self.label}" if self.showing else f"{self.hidden_count} {self.label} hidden"
 
     def _draw(self) -> None:
         self.table.set_rows(
-            self._rows if self.showing else [row for row in self._rows if not self.gone(row.data)]
+            self._rows
+            if self.showing
+            else [row for row in self._rows if not self.is_hidden_row(row.data)]
         )
 
 
@@ -1301,7 +1303,7 @@ class KeysView(MarketView):
             "new": not self.uploads,
             "show_revoked": not self.uploads
             and self.revoked is not None
-            and (self.revoked.showing or self.revoked.hidden > 0),
+            and (self.revoked.showing or self.revoked.hidden_count > 0),
         }
         return rules.get(action, True)
 
@@ -1614,7 +1616,7 @@ class AccountView(MarketView):
             and not revoked_or_expired_token(data),
             "show_revoked": tab == "Tokens"
             and self.revoked is not None
-            and (self.revoked.showing or self.revoked.hidden > 0),
+            and (self.revoked.showing or self.revoked.hidden_count > 0),
         }
         if action == "tab":
             return self.has_tabs()
@@ -1757,9 +1759,6 @@ class AccountView(MarketView):
 
         self.main.run(command, busy=busy, done=done)
 
-    def _acting(self, command: list[str], busy: str, what: str) -> Callable[[], None]:
-        return lambda: self._act(command, busy, what)
-
     def action_name(self) -> None:
         self.main.ask(
             "Display name",
@@ -1800,7 +1799,7 @@ class AccountView(MarketView):
         self.main.confirm(
             "Turn two-factor sign-in off",
             "Turn two-factor sign-in off for your account?",
-            self._acting(
+            lambda: self._act(
                 ["market", "account", "two-factor", "disable"],
                 "turning two-factor off",
                 "two-factor sign-in is off",
@@ -1817,7 +1816,7 @@ class AccountView(MarketView):
             self.main.confirm(
                 "End a session",
                 f"End session {row.cells[0]}?",
-                self._acting(
+                lambda: self._act(
                     ["market", "account", "sessions", "end", row.key],
                     "ending the session",
                     "session ended",
@@ -1832,7 +1831,7 @@ class AccountView(MarketView):
             self.main.confirm(
                 "Approve a pending action",
                 f"Approve: {row.cells[1]}?",
-                self._acting(
+                lambda: self._act(
                     ["market", "account", "pending", "approve", row.key], "approving", "approved"
                 ),
                 consequence=f"It runs as you, asked by the token {row.cells[2]}.",
@@ -1845,7 +1844,7 @@ class AccountView(MarketView):
             self.main.confirm(
                 "Reject a pending action",
                 f"Reject: {row.cells[1]}?",
-                self._acting(
+                lambda: self._act(
                     ["market", "account", "pending", "reject", row.key], "rejecting", "rejected"
                 ),
                 consequence="It does not run; the token that asked is told.",
@@ -1857,7 +1856,7 @@ class AccountView(MarketView):
             self.main.confirm(
                 "Cancel a pending action",
                 f"Cancel: {row.cells[1]}?",
-                self._acting(
+                lambda: self._act(
                     ["market", "account", "pending", "cancel", row.key], "cancelling", "cancelled"
                 ),
                 consequence="It does not run.",

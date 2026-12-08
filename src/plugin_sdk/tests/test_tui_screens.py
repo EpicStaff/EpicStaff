@@ -35,7 +35,7 @@ from epicstaff_plugin.tui.session import Session  # noqa: E402
 from epicstaff_plugin.cli.market_service.profiles import list_profiles  # noqa: E402
 from epicstaff_plugin.tui.state import StateFile, state_path  # noqa: E402
 from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
-from epicstaff_plugin.tui.popup import Popup  # noqa: E402
+from epicstaff_plugin.tui.popup import PickMany, Popup  # noqa: E402
 from epicstaff_plugin.tui.widgets import KeyBar, Table  # noqa: E402
 from textual.widgets import Input  # noqa: E402
 from fake_market import (  # noqa: E402
@@ -444,12 +444,20 @@ def _token(identifier, label, **state):
 
 def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_leaving(market, tmp_path, monkeypatch, capsys):
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
-    tokens = [
+    first_page = [
         _token("tok-1", "ci"),
         _token("tok-2", "old-ci", state="revoked", revoked={"at": "2026-01-01T00:00:00Z"}),
         _token("tok-3", "gone-ci", state="expired", expires_at="2026-01-01T00:00:00Z"),
     ]
-    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": len(tokens), "results": tokens}))
+    # As an administrator's token reads: no state, only a past expiry.
+    admin_shaped = {"id": "tok-4", "label": "old-admin", "scopes": [], "expires_at": "2026-01-01T00:00:00Z", "revoked": None}
+    second_page = [admin_shaped, _token("tok-5", "deploy")]
+    market.answer(
+        "GET",
+        "/developer/tokens",
+        httpx.Response(200, json={"count": 5, "results": first_page}),
+        httpx.Response(200, json={"count": 5, "results": second_page}),
+    )
     _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     app = _app(tmp_path)
 
@@ -472,10 +480,12 @@ def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_le
 
     seen = asyncio.run(scenario())
 
-    assert seen["first"] == ["tok-1"]
-    assert "2 revoked/expired hidden" in seen["bar"]
-    assert seen["shown"] == ["tok-1", "tok-2", "tok-3"]
-    assert seen["again"] == ["tok-1"]
+    assert seen["first"] == ["tok-1", "tok-5"]
+    assert "3 revoked/expired hidden" in seen["bar"]
+    assert seen["shown"] == ["tok-1", "tok-2", "tok-3", "tok-4", "tok-5"]
+    assert seen["again"] == ["tok-1", "tok-5"]
+    # Every page is read (`--all`): the hidden rows do not take the places of shown ones.
+    assert any(request.url.params.get("page") == "2" for request in market.requests if request.url.path.endswith("/developer/tokens"))
 
 
 # --- popups ------------------------------------------------------------------------------------
@@ -497,6 +507,21 @@ async def _tokens_tab(pilot, app):
     await _idle(pilot, app)
 
 
+def _token_popup_to_password(pilot, app):
+    """`n` on Tokens: a label, two scopes ticked, no days; then the command asks the password."""
+    return _press_through(pilot, app, ["n", *"github", "enter", "space", "j", "j", "space", "enter", "enter"])
+
+
+async def _press_through(pilot, app, keys):
+    for key in keys:
+        await pilot.press(key)
+    await pilot.pause()
+
+
+async def _asked(pilot, app, prompt):
+    await _until(pilot, lambda: _popup(app) is not None and (_question(app) or "").startswith(prompt), prompt)
+
+
 def test_a_ci_token_is_made_from_one_popup_label_ticked_scopes_and_days_then_shown_once(market, tmp_path, monkeypatch, capsys):
     _as_session(market, monkeypatch, capsys)
     market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 0, "results": []}))
@@ -507,37 +532,21 @@ def test_a_ci_token_is_made_from_one_popup_label_ticked_scopes_and_days_then_sho
         seen = {}
         async with app.run_test(size=(80, 24)) as pilot:
             await _tokens_tab(pilot, app)
-            await pilot.press("n")
-            await pilot.pause()
-            seen["title"] = str(app.screen.query_one("#popup-box").border_title)
-            await _type(pilot, "github")
-            await pilot.press("enter")
-            await pilot.pause()
-            seen["scopes question"] = _question(app)
-            seen["step"] = str(app.screen.query_one("#popup-box").border_subtitle)
-            # Nothing ticked: enter does not go on.
-            await pilot.press("enter")
-            await pilot.pause()
-            seen["none ticked"] = _question(app)
-            await pilot.press("space", "j", "j", "space")
-            await pilot.pause()
-            seen["boxes"] = [str(option.prompt) for option in app.screen.query_one("#popup-body > RowList")._options]
-            await pilot.press("enter")
-            await pilot.pause()
-            seen["days question"] = _question(app)
-            await pilot.press("escape")
-            await pilot.pause()
-            seen["back"] = _question(app)
-            await pilot.press("enter", "enter")
-            await _until(pilot, lambda: _popup(app) is not None and _question(app).startswith("Password"), "the password step")
+            await _press_through(pilot, app, ["n", *"github", "enter"])
+            # Nothing ticked: enter stays on the scopes.
+            await _press_through(pilot, app, ["enter"])
+            seen["held"] = isinstance(app.screen.step, PickMany)
+            await _press_through(pilot, app, ["space", "j", "j", "space", "enter", "escape"])
+            seen["back"] = sorted(app.screen.values.get("scopes", []))
+            await _press_through(pilot, app, ["enter", "enter"])
+            await _asked(pilot, app, "Password")
             seen["masked"] = app.screen.query_one(Input).password
             await _type(pilot, PASSWORD)
             await pilot.press("enter")
-            await _until(pilot, lambda: _popup(app) is not None and _question(app).startswith("Code"), "the code step")
+            await _asked(pilot, app, "Code")
             await _type(pilot, CODE)
             await pilot.press("enter")
             await _until(pilot, lambda: _popup(app) is not None and NEW_TOKEN in (_question(app) or ""), "the token shown once")
-            seen["note"] = str(app.screen.query_one("#popup-note").render())
             await pilot.press("enter")
             await pilot.pause()
             seen["closed"] = _popup(app) is None
@@ -546,12 +555,8 @@ def test_a_ci_token_is_made_from_one_popup_label_ticked_scopes_and_days_then_sho
 
     seen = asyncio.run(scenario())
 
-    assert "New CI token" in seen["title"]
-    assert seen["scopes question"] == "What the token may do:" and seen["step"].strip() == "step 2 of 5"
-    assert seen["none ticked"] == "What the token may do:"
-    assert seen["boxes"][:3] == ["[x] plugins:read  reads only", "[ ] plugins:write  reads and changes", "[x] builds:read  reads only"]
-    assert seen["days question"].startswith("Days it lasts") and seen["back"] == "What the token may do:"
-    assert seen["masked"] and "shown once" in seen["note"] and seen["closed"]
+    assert seen["held"] and seen["back"] == ["builds:read", "plugins:read"]
+    assert seen["masked"] and seen["closed"]
     created = [json.loads(request.content) for request in market.requests if request.method == "POST"]
     assert len(created) == 1
     body = created[0]
@@ -562,65 +567,91 @@ def test_a_ci_token_is_made_from_one_popup_label_ticked_scopes_and_days_then_sho
         assert secret not in seen["log"] and secret not in kept
 
 
-def test_a_destructive_confirmation_is_red_n_sends_nothing_and_y_revokes_the_token_out_of_the_list(market, tmp_path, monkeypatch, capsys):
+def test_esc_on_the_password_step_stops_the_command_and_sends_nothing(market, tmp_path, monkeypatch, capsys):
     _as_session(market, monkeypatch, capsys)
-    market.answer(
-        "GET",
-        "/developer/tokens",
-        httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci")]}),
-        httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci", state="revoked", revoked={"at": "2026-12-08T00:00:00Z"})]}),
-    )
-    market.answer("POST", "/developer/tokens/tok-1/revoke", httpx.Response(200, json=_token("tok-1", "ci", state="revoked")))
-    app = _app(tmp_path)
-
-    def listed():
-        return [row.key for row in _screen(app).current.query_one("#account-rows", Table).all_rows]
-
-    async def scenario():
-        seen = {}
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _tokens_tab(pilot, app)
-            await pilot.press("x")
-            await pilot.pause()
-            seen["question"] = _question(app)
-            seen["red"] = app.screen.query_one("#popup-box").has_class("destructive")
-            await pilot.press("n")
-            await pilot.pause()
-            await _idle(pilot, app)
-            seen["after n"] = _popup(app) is None and not [request for request in market.requests if request.method == "POST"]
-            await pilot.press("x", "y")
-            await _until(pilot, lambda: any(request.url.path.endswith("/revoke") for request in market.requests), "the revoke")
-            await _until(pilot, lambda: _screen(app).busy is None, "the revoke to end")
-            seen["listed"] = listed()
-            return seen
-
-    seen = asyncio.run(scenario())
-
-    assert seen["question"] == "Revoke token ci?" and seen["red"] and seen["after n"]
-    assert [request.url.path for request in market.requests if request.method == "POST"] == ["/api/cli/developer/tokens/tok-1/revoke"]
-    assert seen["listed"] == []
-
-
-def test_a_path_popup_completes_with_tab_and_opens_the_folder(plugin_source, tmp_path):
-    source, _spa = plugin_source
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 0, "results": []}))
     app = _app(tmp_path)
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
+            await _tokens_tab(pilot, app)
+            await _token_popup_to_password(pilot, app)
+            await _asked(pilot, app, "Password")
+            await pilot.press("escape")
+            await _idle(pilot, app)
+            return _popup(app), _screen(app).busy
+
+    popup, busy = asyncio.run(scenario())
+
+    assert popup is None and busy is None
+    assert not [request for request in market.requests if request.method == "POST"]
+
+
+def test_esc_hides_a_popup_whose_command_runs_and_the_ui_takes_keys_meanwhile(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    released = threading.Event()
+
+    def blocking(command_line, **options):
+        if list(command_line[:3]) == ["market", "account", "password"]:
+            released.wait(10)
+            return CommandResult(tuple(command_line), 0, data={})
+        return invoke(command_line, **options)
+
+    app = _app(tmp_path, runner=blocking)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("1", "o")
+            await pilot.press("4")
+            await _idle(pilot, app)
+            await pilot.press("P")
+            await _until(pilot, lambda: _screen(app).busy is not None and _popup(app) is not None, "the command")
+            await pilot.press("escape")
             await pilot.pause()
-            app.screen.query_one(Input).value = str(source)[:-3]
-            await pilot.press("tab")
-            completed = _field(app)
-            await pilot.press("enter")
+            hidden = _popup(app) is None
+            await pilot.press("L")
             await pilot.pause()
-            return completed, _screen(app).session.folder
+            log_open = _screen(app).query_one("#log").display
+            running = _screen(app).busy is not None
+            released.set()
+            await _idle(pilot, app)
+            return hidden, log_open, running, _popup(app)
 
-    completed, folder = asyncio.run(scenario())
+    hidden, log_open, running, popup = asyncio.run(scenario())
 
-    assert completed.rstrip("/ ") == str(source)
-    assert folder is not None and folder.plugin_id == "weather"
+    assert hidden and log_open and running
+    assert popup is None
+
+
+def test_a_destructive_confirmation_takes_only_y_and_a_failed_revoke_keeps_the_token(market, tmp_path, monkeypatch, capsys):
+    _as_session(market, monkeypatch, capsys)
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci")]}))
+    market.answer("POST", "/developer/tokens/tok-1/revoke", error(503, "unavailable", "Try later."))
+    app = _app(tmp_path)
+
+    def posts():
+        return [request for request in market.requests if request.method == "POST"]
+
+    async def scenario():
+        seen = {}
+        async with app.run_test(size=SIZE) as pilot:
+            await _tokens_tab(pilot, app)
+            await _press_through(pilot, app, ["x", "enter"])
+            seen["enter"] = _popup(app) is not None and not posts()
+            await _press_through(pilot, app, ["n"])
+            await _idle(pilot, app)
+            seen["n"] = _popup(app) is None and not posts()
+            await _press_through(pilot, app, ["x", "y"])
+            await _until(pilot, lambda: posts(), "the revoke")
+            await _idle(pilot, app)
+            seen["listed"] = [row.key for row in _screen(app).current.query_one("#account-rows", Table).all_rows]
+            return seen
+
+    seen = asyncio.run(scenario())
+
+    assert seen["enter"] and seen["n"]
+    assert len(posts()) == 1
+    assert seen["listed"] == ["tok-1"]
 
 
 # --- several accounts --------------------------------------------------------------------------

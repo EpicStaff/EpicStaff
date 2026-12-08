@@ -139,8 +139,12 @@ as typed.
 - **Marks.** `✓` passed or ready, `◐` in progress, `✗` failed or refused, `○` not done.
 - **Popups.** Every question opens a popup over the dimmed panes: a box with the action's
   name in its border. An action that needs several answers asks them in one popup, one at a
-  time, and the border shows `step 2 of 5`. `esc` goes back a step, and on the first step it
-  cancels. While a popup is open, the key bar lists its keys. A popup can ask for:
+  time, and the border shows the step, such as `step 2 of 3`. When the command it starts asks
+  for your password or a code, those are further steps of the same popup, and the border shows
+  `step 4` without a total: the command decides whether it needs a code. `esc` goes back a step,
+  and on the first step it cancels. While the command runs, `esc` hides the popup and the UI
+  works again; the key bar says what runs, and a later question opens a popup again. `ctrl+c`
+  quits from any popup. While a popup is open, the key bar lists its keys. A popup can ask for:
   - **Text**, such as a label, a reason or a message: `enter` accepts.
   - **A path**, such as a folder, a key file, an image or where to save a download: `tab`
     completes it, and several matches are listed under the field.
@@ -148,7 +152,8 @@ as typed.
   - **Several choices**, as `[x]` boxes with a line of help each (a CI token's scopes): `space`
     ticks the highlighted one, `a` ticks all or none, and `enter` accepts.
   - **Yes or no**, naming what it acts on and what happens: `y` or `enter` for yes, `n` or `esc`
-    for no. One that destroys something (revoke, delete, discard) has a red border and says so.
+    for no. One that destroys something (revoke, delete, discard, end a session) has a red
+    border, says so, and takes only `y` for yes: `enter` does nothing there.
   - **Your password or a two-factor code**, when the command needs it: masked, cleared from the
     field as soon as you press `enter`, and never shown, logged or kept.
   - **Text shown once**, such as a new CI token, a two-factor secret or recovery codes: copy it,
