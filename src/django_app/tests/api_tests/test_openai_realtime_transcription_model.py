@@ -6,6 +6,7 @@ from tables.models.realtime_models import OpenAIRealtimeConfig
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +40,7 @@ def test_only_catalog_transcription_models_or_none_are_accepted(client, name, ex
         stored = OpenAIRealtimeConfig.objects.get(id=response.data["id"])
         assert stored.transcription_model_name == name
     else:
-        assert response.data["message"].startswith("transcription_model_name: ")
+        assert list(details_by_attr(response.data)) == ["transcription_model_name"]
         assert not OpenAIRealtimeConfig.objects.filter(custom_name="voice").exists()
 
 

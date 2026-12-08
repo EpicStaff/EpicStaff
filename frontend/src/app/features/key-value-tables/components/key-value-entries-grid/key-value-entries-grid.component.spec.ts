@@ -192,8 +192,11 @@ function valueEditor(): HTMLTextAreaElement | null {
     return document.querySelector<HTMLTextAreaElement>('app-entry-cell-editor app-json-editor textarea');
 }
 
-function badRequest(message: string): HttpErrorResponse {
-    return new HttpErrorResponse({ status: 400, error: { message } });
+function envelopeBadRequest(attr: string, detail: string): HttpErrorResponse {
+    return new HttpErrorResponse({
+        status: 400,
+        error: { type: 'validation_error', errors: [{ code: 'unique', detail, attr }] },
+    });
 }
 
 describe('KeyValueEntriesGridComponent in-place editing', () => {
@@ -342,7 +345,7 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         onTestFinished(stubLayout());
         const { fixture, element } = renderGrid({
             canUpdate: true,
-            updateEntry: () => throwError(() => badRequest('key: An entry with this key already exists.')),
+            updateEntry: () => throwError(() => envelopeBadRequest('key', 'An entry with this key already exists.')),
         });
         await settle(fixture);
         await openEditor(fixture, cell(element, '11', 'key'));
@@ -445,7 +448,7 @@ describe('KeyValueEntriesGridComponent in-place editing', () => {
         expect(api.getEntries).toHaveBeenCalledTimes(2);
 
         // The value save fails: a follow-up reload brings the rename and unlocks the row.
-        valueSave.error(badRequest('value: Too large.'));
+        valueSave.error(envelopeBadRequest('value', 'Too large.'));
         await settle(fixture);
         expect(api.getEntries).toHaveBeenCalledTimes(3);
 
@@ -515,7 +518,7 @@ describe('KeyValueEntriesGridComponent new entry row', () => {
     function rejectingGrid() {
         return renderGrid({
             canCreate: true,
-            createEntry: () => throwError(() => badRequest('key: An entry with this key already exists.')),
+            createEntry: () => throwError(() => envelopeBadRequest('key', 'An entry with this key already exists.')),
         });
     }
 

@@ -8,13 +8,12 @@ venv is missing it fails the job rather than launching against a bad path.
 
 from pathlib import Path
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 
 from worker.application.context import ExecutionContext
 
 __all__ = ["ResolveVenvStep"]
-
-_VENV_UNAVAILABLE = "Execution environment is not available."
 
 
 class ResolveVenvStep:
@@ -33,7 +32,7 @@ class ResolveVenvStep:
                 venv_path,
                 context.job.execution_id,
             )
-            context.fail(_VENV_UNAVAILABLE)
+            context.fail(SandboxFailureCode.VENV_MISSING)
             return
 
         context.python_executable = python_executable

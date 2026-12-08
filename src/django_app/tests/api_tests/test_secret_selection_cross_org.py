@@ -20,6 +20,7 @@ from tables.models.graph_models import Graph, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_service
+from tests.error_envelope import details_by_attr
 
 
 @pytest.fixture
@@ -109,9 +110,9 @@ def test_create_rejects_another_orgs_secret(client_a, org_a, foreign_secret, bui
     resp = client_a.post(url, {**payload, secret_field: foreign_secret.id}, format="json")
 
     assert resp.status_code == 400, resp.content
-    # The exception handler flattens errors into {"code", "message", "status_code"}.
-    assert secret_field in resp.data["message"]
-    assert f'Invalid pk "{foreign_secret.id}" - object does not exist' in resp.data["message"]
+    assert details_by_attr(resp.data)[secret_field] == [
+        f'Invalid pk "{foreign_secret.id}" - object does not exist.'
+    ]
     assert model.objects.count() == before
 
 
@@ -150,8 +151,8 @@ def test_rejection_is_indistinguishable_from_a_nonexistent_id(
     def _without_digits(detail):
         return "".join(ch for ch in str(detail) if not ch.isdigit())
 
-    assert _without_digits(foreign.data["message"]) == _without_digits(
-        nonexistent.data["message"]
+    assert _without_digits(foreign.data["errors"][0]["detail"]) == _without_digits(
+        nonexistent.data["errors"][0]["detail"]
     )
 
 

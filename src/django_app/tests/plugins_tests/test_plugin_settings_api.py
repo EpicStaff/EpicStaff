@@ -5,6 +5,7 @@ from plugins.models import PluginPlacement, PluginSettingValue
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.package_builder import TOKEN_SETTING, UNITS_SETTING
+from tests.error_envelope import attr_details
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -144,8 +145,8 @@ def test_each_validation_rule(weather, superadmin_client, values, loc):
     response = superadmin_client.patch(SETTINGS_URL, {"values": values}, format="json")
 
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_plugin_settings"
-    assert [error["loc"] for error in response.json()["errors"]] == [loc]
+    assert response.json()["errors"][0]["code"] == "invalid_plugin_settings"
+    assert [error["attr"] for error in attr_details(response.json())] == [loc]
     assert not PluginSettingValue.objects.exists()
 
 

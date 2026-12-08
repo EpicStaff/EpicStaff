@@ -8,6 +8,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.models import DocumentMetadata, SourceCollection
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.knowledge_content import stored_document_content
 
@@ -85,7 +86,7 @@ def test_download_of_a_document_whose_file_is_gone_is_404(
     response = _download(acme_admin_client, acme_document)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "document_content_missing"
+    assert error_codes(response.json()) == ["document_content_missing"]
 
 
 @pytest.mark.django_db

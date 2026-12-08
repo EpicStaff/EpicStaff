@@ -358,7 +358,7 @@ def test_restoring_a_version_needs_every_box_the_flow_has_ticked(
     allowed = _restore(admin_client, version, source)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["missing_grants"] == ["read", "write", "delete"]
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write", "delete"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert _flag_state(source) == before
 
@@ -376,7 +376,7 @@ def test_restoring_over_a_flow_whose_current_grants_the_user_lacks_is_refused(
     response = _restore(no_files_client, version, plain)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.data["missing_grants"] == ["write"]
+    assert response.data["errors"][0]["context"] == {"missing_grants": ["write"]}
     assert PythonNode.objects.get(graph=plain).storage_grant_write is True
 
 
@@ -477,7 +477,7 @@ def test_a_partial_import_of_file_nodes_needs_files_read(
     allowed = attempt(reader)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["missing_grants"] == ["read"]
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
@@ -493,7 +493,7 @@ def test_restoring_a_version_with_file_nodes_needs_files_read(
     allowed = _restore(reader, version, file_nodes_flow)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["missing_grants"] == ["read"]
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert counts_after_refusal == (1, 1)
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert _file_node_counts(file_nodes_flow) == (1, 1)

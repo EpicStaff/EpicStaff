@@ -9,5 +9,6 @@ def test_non_string_phrase_is_refused_without_echoing_the_value(value):
     with pytest.raises(FormValidationError) as caught:
         HardDeleteValidationService().extract_verification_phrase({"verification_phrase": value})
 
-    [error] = caught.value.errors
-    assert (error["field"], error["value"]) == ("verification_phrase", "***")
+    field_errors = caught.value.field_errors
+    assert list(field_errors) == ["verification_phrase"]
+    assert str(value) not in str(field_errors)

@@ -144,9 +144,10 @@ Per-agent configuration with resource references.
 | `S3FileSpec` | `id: int`, `path: str`, `metadata: dict`. |
 | `ToolResult` | `tool_call_id: str`, `content: str`, `is_error: bool = False`. |
 | `TokenUsage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_prompt_tokens` (subset of `prompt_tokens`, informational only), `total_cost_usd` (display-only, best-effort). |
-| `LoopResult` | `final_text: str \| None`, `tool_invocations: int`, `iterations: int`, `stop_reason: str`, `token_usage: TokenUsage`, `error: str \| None`, `tasks: list[TaskRunSummary] \| None` (populated only for `LIST_OF_TASKS`). |
 | `TaskRunSummary` | `name`, `order`, `final_text: str \| None`, `token_usage`, `iterations`, `tool_invocations`, `stop_reason: str \| None`. |
 | `ContextAttachment` | `role: Literal["system", "user"]`, `content: str`, `source: str` — a message injected before the first LLM call. |
+
+`LoopResult` is internal to the agent service (`app/loop/result.py`), not a shared model: `final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`, `tasks`, `structured_output`, and `failure: LoopTimedOut | LoopCallFailed | None`, set exactly when `stop_reason` is `llm_error` or `timeout`. A failure records what happened (the timeout's limit, or the LLM failure's kind and model), not text: the `{code, detail}` crew shows is worded only in `app/emitters/failure_details.py`. `tasks` is populated only for `LIST_OF_TASKS`.
 
 ## 4. Runner Modes
 

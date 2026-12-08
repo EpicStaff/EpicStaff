@@ -6,6 +6,7 @@ import pytest
 from agents.models import Surface
 from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 SURFACES_URL = "/api/surfaces/"
 MAX_TOKENS = 2_000_000
@@ -51,7 +52,8 @@ def post_config(client, naive_collection, graph_collection):
 def _assert_invalid(response, *field_names):
     assert response.status_code == 400, response.data
     for field_name in field_names:
-        assert field_name in response.data["message"]
+        # Named by the error's path, or by its text for a rule across two fields.
+        assert field_name in error_text(response.data)
 
 
 @pytest.mark.django_db

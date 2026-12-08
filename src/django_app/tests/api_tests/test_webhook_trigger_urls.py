@@ -31,6 +31,7 @@ from tables.services.secrets import secret_service
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PUBLIC_BASE_URL = "https://staff.example.com"
@@ -213,7 +214,7 @@ class TestStopLegacyUrl:
         response = webhooks_editor.post(_stop_url(trigger))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.json()["code"] == DENIED_CODE
+        assert error_codes(response.json()) == [DENIED_CODE]
         trigger.refresh_from_db()
         assert trigger.legacy_path_route is True
         assert _published_config_sets(redis_client_mock) == []

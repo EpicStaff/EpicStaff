@@ -321,6 +321,6 @@ def test_dtn_ambiguous_or_unknown_routing_rejected(
     resp = auth_client.post(_save_url(graph.id), payload, format="json")
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert "decision_table_node_list" in resp.data["errors"]
+    assert any(str(item["attr"]).startswith("decision_table_node_list.") for item in resp.data["errors"])
     assert not DecisionTableNode.objects.filter(node_name="dt_bad_routing").exists()
     assert not PythonNode.objects.filter(node_name="pn_unused").exists()

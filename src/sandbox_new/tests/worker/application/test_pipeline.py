@@ -4,8 +4,12 @@ The contract that matters: the pipeline never raises. A failing step becomes a f
 outcome on the context, so the worker returns an error instead of going down.
 """
 
+import pytest
+from loguru import logger
+
 from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
+from common.failure_codes import SandboxFailureCode
 from tests.builders import make_context, make_worker_job
 
 
@@ -22,7 +26,15 @@ async def complete_step(context: ExecutionContext) -> None:
 
 
 async def raising_step(context: ExecutionContext) -> None:
-    raise RuntimeError("step blew up")
+    raise RuntimeError("step blew up at /srv/executions/exec-1")
+
+
+@pytest.fixture
+def logged():
+    lines: list[str] = []
+    sink_id = logger.add(lines.append, level="DEBUG")
+    yield lines
+    logger.remove(sink_id)
 
 
 async def test_steps_run_in_registration_order():
@@ -45,7 +57,7 @@ async def test_a_completed_context_stops_the_remaining_steps():
     assert context.returncode == 0
 
 
-async def test_a_raising_step_becomes_a_failed_outcome():
+async def test_a_raising_step_becomes_a_server_error_and_its_text_goes_to_the_log(logged):
     seen: list[str] = []
     pipeline = Pipeline().register(raising_step).register(record("after", seen))
 
@@ -54,7 +66,9 @@ async def test_a_raising_step_becomes_a_failed_outcome():
     assert seen == []
     assert context.completed is True
     assert context.returncode == 1
-    assert context.stderr == "step blew up"
+    assert context.failure is SandboxFailureCode.SERVER_ERROR
+    assert context.stderr == ""
+    assert "step blew up at /srv/executions/exec-1" in "".join(logged)
 
 
 async def test_a_pipeline_that_produces_no_result_fails_the_run():
@@ -64,36 +78,30 @@ async def test_a_pipeline_that_produces_no_result_fails_the_run():
     assert seen == ["a"]
     assert context.completed is True
     assert context.returncode == 1
-    assert "produced no result" in context.stderr
+    assert context.failure is SandboxFailureCode.SERVER_ERROR
 
 
 async def test_an_empty_pipeline_fails_the_run():
     context = await Pipeline().run(make_context())
 
     assert context.returncode == 1
-    assert "produced no result" in context.stderr
+    assert context.failure is SandboxFailureCode.SERVER_ERROR
 
 
-def test_fail_appends_to_an_existing_stderr():
+def test_fail_records_the_failure_and_leaves_the_childs_stderr_as_it_was():
     context = make_context(stderr="child wrote this")
 
-    context.fail("and then the step blew up")
+    context.fail(SandboxFailureCode.VENV_MISSING)
 
-    assert context.stderr == "child wrote this\nand then the step blew up"
-
-
-def test_fail_on_an_empty_stderr_does_not_add_a_leading_newline():
-    context = make_context()
-
-    context.fail("step blew up")
-
-    assert context.stderr == "step blew up"
+    assert context.failure is SandboxFailureCode.VENV_MISSING
+    assert context.stderr == "child wrote this"
+    assert context.completed is True
 
 
 def test_fail_accepts_a_custom_return_code():
     context = make_context()
 
-    context.fail("timed out", returncode=124)
+    context.fail(SandboxFailureCode.SERVER_ERROR, returncode=124)
 
     assert context.returncode == 124
     assert context.completed is True

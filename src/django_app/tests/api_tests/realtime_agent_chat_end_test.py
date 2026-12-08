@@ -13,6 +13,7 @@ from tables.models.realtime_models import (
     RealtimeAgent,
     RealtimeAgentChat,
 )
+from tests.error_envelope import details_by_attr, error_codes
 from tests.fixtures import *
 
 OMITTED = object()

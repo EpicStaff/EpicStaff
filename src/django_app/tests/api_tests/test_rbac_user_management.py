@@ -7,6 +7,8 @@ from rest_framework.test import APIClient
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 
+from tests.error_envelope import details_by_attr, error_codes
+
 USERS_LIST = "/api/admin/users/"
 
 
@@ -184,7 +186,7 @@ def test_list_rejects_malformed_filters(superadmin, query, code):
     response = client_for(superadmin).get(f"{USERS_LIST}?{query}")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == code
+    assert response.data["errors"][0]["code"] == code
 
 
 @pytest.mark.django_db
@@ -269,16 +271,14 @@ def test_create_user_into_an_org(superadmin, org_acme, role_member, role_org_adm
     ids=["blank-display-name", "non-string-display-name", "bad-email", "weak-password"],
 )
 def test_create_user_rejects_invalid_input(superadmin, django_user_model, body, field):
-    response = client_for(superadmin).post(
-        USERS_LIST, {"email": "new@x.com", "password": "StrongPass123!", **body}, format="json"
-    )
+    submitted = {"email": "new@x.com", "password": "StrongPass123!", **body}
+    response = client_for(superadmin).post(USERS_LIST, submitted, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "invalid"
-    errors = response.data["errors"]
-    assert field in {error["field"] for error in errors}
+    assert set(error_codes(response.data)) == {"invalid"}
+    assert field in details_by_attr(response.data)
     # The password is never echoed back.
-    assert all(error["value"] == "***" for error in errors if error["field"] == "password")
+    assert submitted["password"] not in response.content.decode()
     assert django_user_model.objects.count() == 1
 
 
@@ -290,7 +290,7 @@ def test_create_user_with_a_taken_email_is_rejected(superadmin):
     response = client.post(USERS_LIST, {"email": "dup@x.com", "password": "StrongPass123!"}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "email_already_exists"
+    assert response.data["errors"][0]["code"] == "email_already_exists"
 
 
 # ---- Superadmin flag and activation ----
@@ -345,7 +345,7 @@ def test_the_last_active_superadmin_cannot_be_removed(superadmin, action):
     response = client_for(superadmin).post(user_action_url(superadmin.pk, action))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "last_superadmin"
+    assert response.data["errors"][0]["code"] == "last_superadmin"
     superadmin.refresh_from_db()
     assert (superadmin.is_superadmin, superadmin.is_active) == (True, True)
 

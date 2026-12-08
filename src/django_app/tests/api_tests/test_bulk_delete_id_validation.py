@@ -1,7 +1,8 @@
 """Request validation of the bulk deletes that do not use BulkDeleteActionMixin.
 
 Python-code tools, MCP tools, sessions and source collections keep their own
-response shapes; their id lists are validated by the shared BulkIdListField.
+success shapes; their id lists are validated by the shared BulkIdListField, and a
+refusal is the standard error envelope naming the id field.
 """
 
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from tables.models.knowledge_models import SourceCollection
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.models.session_models import Session
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -43,7 +45,6 @@ def _make_collection(org) -> SourceCollection:
 class BulkDeleteEndpoint:
     url: str
     ids_key: str
-    error_key: str
     make_row: Callable[[object], Model]
 
     def __str__(self) -> str:
@@ -51,14 +52,10 @@ class BulkDeleteEndpoint:
 
 
 ENDPOINTS = [
-    BulkDeleteEndpoint(
-        "/api/python-code-tool/bulk-delete/", "ids", "detail", _make_python_code_tool
-    ),
-    BulkDeleteEndpoint("/api/mcp-tools/bulk-delete/", "ids", "detail", _make_mcp_tool),
-    BulkDeleteEndpoint("/api/sessions/bulk_delete/", "ids", "detail", _make_session),
-    BulkDeleteEndpoint(
-        "/api/source-collections/bulk-delete/", "collection_ids", "error", _make_collection
-    ),
+    BulkDeleteEndpoint("/api/python-code-tool/bulk-delete/", "ids", _make_python_code_tool),
+    BulkDeleteEndpoint("/api/mcp-tools/bulk-delete/", "ids", _make_mcp_tool),
+    BulkDeleteEndpoint("/api/sessions/bulk_delete/", "ids", _make_session),
+    BulkDeleteEndpoint("/api/source-collections/bulk-delete/", "collection_ids", _make_collection),
 ]
 
 endpoints = pytest.mark.parametrize("endpoint", ENDPOINTS, ids=str)
@@ -88,7 +85,9 @@ def test_an_invalid_id_list_is_rejected_and_nothing_is_deleted(
     response = acme_admin_client.post(endpoint.url, {endpoint.ids_key: bad_ids(row)}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert set(response.json()) == {endpoint.error_key}
+    # Every error names the id field (or one of its positions: `ids.1`).
+    named_fields = {(attr or "").split(".")[0] for attr in details_by_attr(response.json())}
+    assert named_fields == {endpoint.ids_key}
     assert _still_there(row)
 
 

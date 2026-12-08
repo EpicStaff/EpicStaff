@@ -456,7 +456,7 @@ class TestCopyApi:
         response = _copy(client_in_acme(member_only))
 
         assert response.status_code == 413, response.content
-        assert response.json()["code"] == "storage_quota_exceeded"
+        assert response.json()["errors"][0]["code"] == "storage_quota_exceeded"
         assert _binned_paths(acme) == {"old.txt"}
         assert _live_paths(acme) == {"a.txt"}
 

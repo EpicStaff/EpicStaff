@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from ai_models.models import LLMModel, LLMModelFavorite, Provider
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -138,7 +139,7 @@ def test_starring_a_model_without_a_stored_row_is_404_and_stores_nothing(
     response = member_client.post(_favorite_url(model_name, provider=provider))
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "not_found"
+    assert error_codes(response.json()) == ["not_found"]
     assert not LLMModelFavorite.objects.exists()
     assert LLMModel.objects.count() == model_rows_before
 

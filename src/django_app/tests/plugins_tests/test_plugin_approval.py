@@ -25,6 +25,7 @@ from tests.plugins_tests.package_builder import (
     menu_manifest,
     sample_manifest,
 )
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = pytest.mark.django_db
 
@@ -95,7 +96,7 @@ def test_a_stored_file_that_is_gone_or_changed_is_a_conflict(superadmin_client, 
     )
 
     assert response.status_code == 409
-    assert response.json()["code"] == "package_file_mismatch"
+    assert response.json()["errors"][0]["code"] == "package_file_mismatch"
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
 
 
@@ -115,8 +116,8 @@ def test_approval_checks_the_menu_icons_of_the_stored_file_again(superadmin_clie
 
     assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_plugin"
-    assert [error["loc"] for error in body["errors"]] == ["package.icons/forecast.svg"]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == ["package.icons/forecast.svg"]
     assert PluginPackage.objects.get().review_state == ReviewState.PENDING
     assert not Plugin.objects.filter(state=PluginState.RUNNING).exists()
 

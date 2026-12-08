@@ -10,7 +10,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
@@ -39,7 +39,7 @@ def _query(serializer_class, request) -> dict:
 def _refusal_example(name: str, message: str) -> OpenApiExample:
     return OpenApiExample(
         name,
-        value={"status_code": 403, "code": "permission_denied", "message": message},
+        value=error_example("permission_denied", message, status_code=403),
         response_only=True,
         status_codes=["403"],
     )

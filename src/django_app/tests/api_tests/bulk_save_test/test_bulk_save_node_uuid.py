@@ -32,6 +32,7 @@ from tables.services.graph_bulk_save_service.node_uuid_validator import (
     TAKEN_UUID_MESSAGE,
 )
 from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
+from tests.error_envelope import details_by_attr
 from tests.fixtures import *  # noqa: F401,F403
 from tests.graph_node_builders import create_node
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -80,13 +81,9 @@ def _save(client, graph: Graph, **lists):
     return client.post(_save_url(graph.id), payload, format="json")
 
 
-def _item_errors(response, list_key: str, index: int = 0) -> dict:
-    item_errors = [item for item in response.data["errors"][list_key] if item["index"] == index]
-    return item_errors[0]["errors"]
-
-
 def _uuid_error(response, list_key: str, index: int = 0) -> list:
-    return _item_errors(response, list_key, index)["uuid"]
+    """The details the error answer gives for the `uuid` of the item at `index` of `list_key`."""
+    return details_by_attr(response.data).get(f"{list_key}.{index}.uuid", [])
 
 
 def _all_active_node_count(graph: Graph) -> int:
@@ -159,7 +156,7 @@ def test_update_with_changed_uuid_returns_400(auth_client, graph, sent):
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "uuid" in _item_errors(response, "graph_note_list")
+    assert _uuid_error(response, "graph_note_list")
     note.refresh_from_db()
     assert note.uuid == stored_uuid
     graph.refresh_from_db()

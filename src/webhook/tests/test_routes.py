@@ -1,6 +1,8 @@
+import httpx
 import pytest
 import redis.exceptions
 from app.core.settings import settings
+from app.main import create_app
 from app.services import trigger_config_listener as trigger_config_listener_module
 from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
@@ -12,6 +14,18 @@ PREVIOUS_TRANSPORT_KEY = "webhook-tests-previous-transport-key"
 # Public ids as Django sends them: uuid4().hex.
 TRIGGER_ID = "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b"
 OTHER_TRIGGER_ID = "9d8e7f6a5b4c4d2e8f0a9b8c7d6e5f4a"
+
+AUTHENTICATION_FAILED = {
+    "type": "client_error",
+    "errors": [
+        {
+            "code": "unauthorized",
+            "detail": "Webhook authentication failed",
+            "attr": None,
+            "context": None,
+        }
+    ],
+}
 
 HEADER_BY_KIND = {
     "webhook": "EPICSTAFF_API_KEY",
@@ -115,6 +129,7 @@ async def test_unauthenticated_webhook_is_rejected_with_401(
     )
 
     assert response.status_code == 401
+    assert response.json() == AUTHENTICATION_FAILED
     assert await received_events() == []
 
 
@@ -143,7 +158,7 @@ async def test_secret_that_cannot_be_decrypted_rejects_like_failed_auth(
         logger.remove(sink_id)
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Webhook authentication failed"}
+    assert response.json() == AUTHENTICATION_FAILED
     assert await received_events() == []
     assert any(config.config_id in line and "could not be decrypted" in line for line in logged)
     assert all(stored_secret not in line for line in logged)
@@ -169,6 +184,17 @@ async def test_unregistered_path_returns_404(client, received_events):
     response = await client.post("/webhooks/never-registered", json={"a": 1})
 
     assert response.status_code == 404
+    assert response.json() == {
+        "type": "client_error",
+        "errors": [
+            {
+                "code": "not_found",
+                "detail": "No webhook registered for path 'never-registered'",
+                "attr": None,
+                "context": None,
+            }
+        ],
+    }
     assert await received_events() == []
 
 
@@ -466,6 +492,83 @@ async def test_returns_503_when_no_received_events_receives_the_event(client, tr
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "30"
+    assert response.json() == {
+        "type": "server_error",
+        "errors": [
+            {
+                "code": "service_unavailable",
+                "detail": "Webhook receiver is temporarily unavailable",
+                "attr": None,
+                "context": None,
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("request_options", "expected_error"),
+    [
+        (
+            {"json": ["not", "an", "object"]},
+            {
+                "code": "bad_request",
+                "detail": "Webhook body must be a JSON object",
+                "attr": None,
+                "context": None,
+            },
+        ),
+        (
+            {"content": b'{"update_id": ', "headers": {"Content-Type": "application/json"}},
+            {"code": "bad_request", "detail": "Invalid JSON body", "attr": None, "context": None},
+        ),
+    ],
+    ids=["body-not-an-object", "unparseable-body"],
+)
+async def test_invalid_body_is_a_400_without_echoing_it(
+    client, trigger_registry, received_events, request_options, expected_error
+):
+    # The body is read only after the path resolves and the caller is authenticated.
+    serve(trigger_registry, _trigger("any-hook", auth=_auth("webhook", "secret")))
+    options = dict(request_options)
+    headers = {**options.pop("headers", {}), HEADER_BY_KIND["webhook"]: "secret"}
+    response = await client.post(f"/webhooks/{TRIGGER_ID}/any-hook", headers=headers, **options)
+
+    assert response.status_code == 400
+    assert response.json() == {"type": "client_error", "errors": [expected_error]}
+    assert "update_id" not in response.text
+    assert await received_events() == []
+
+
+async def test_unknown_route_is_a_404_in_the_error_envelope(client):
+    response = await client.get("/no-such-route")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "type": "client_error",
+        "errors": [{"code": "not_found", "detail": "Not Found", "attr": None, "context": None}],
+    }
+
+
+async def test_an_unhandled_error_is_a_500_that_hides_its_text():
+    app = create_app()
+
+    @app.get("/boom")
+    async def boom():
+        raise RuntimeError("secret internal detail")
+
+    # Starlette re-raises after answering, so the server logs it; the client still gets the answer.
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://webhook") as client:
+        response = await client.get("/boom")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "type": "server_error",
+        "errors": [
+            {"code": "unknown", "detail": "Internal server error.", "attr": None, "context": None}
+        ],
+    }
+    assert "secret internal detail" not in response.text
 
 
 @pytest.mark.parametrize(

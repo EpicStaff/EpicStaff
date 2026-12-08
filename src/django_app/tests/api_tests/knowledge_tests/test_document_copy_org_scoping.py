@@ -1,4 +1,8 @@
-"""Document copy, download and bulk delete never cross an organization boundary."""
+"""Document copy, download and bulk delete never cross an organization boundary.
+
+A copy or download names its documents and target collection in the request body or query,
+so another organization's row is refused as a 400 on that field, worded like a missing one.
+"""
 
 import pytest
 from django.urls import reverse
@@ -43,12 +47,16 @@ def _copy(client, collection, documents):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("target", "document_sources"),
-    [("foreign", ["own"]), ("own", ["foreign"]), ("own", ["source", "foreign"])],
+    ("target", "document_sources", "refused"),
+    [
+        ("foreign", ["own"], ("collection_not_found", "collection_id")),
+        ("own", ["foreign"], ("documents_not_found", "document_ids")),
+        ("own", ["source", "foreign"], ("documents_not_found", "document_ids")),
+    ],
     ids=["into-foreign-collection", "of-foreign-document", "mixing-own-and-foreign"],
 )
-def test_copy_across_orgs_is_404_and_copies_nothing(
-    acme_admin_client, acme, own_collection, foreign_collection, target, document_sources
+def test_copy_across_orgs_is_refused_on_its_field_and_copies_nothing(
+    acme_admin_client, acme, own_collection, foreign_collection, target, document_sources, refused
 ):
     collections = {
         "own": own_collection,
@@ -60,7 +68,8 @@ def test_copy_across_orgs_is_404_and_copies_nothing(
 
     response = _copy(acme_admin_client, collections[target], documents)
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert [(item["code"], item["attr"]) for item in response.json()["errors"]] == [refused]
     assert DocumentMetadata.objects.count() == before
 
 
@@ -82,12 +91,12 @@ def _download(client, documents):
 
 
 @pytest.mark.django_db
-def test_download_mixing_own_and_foreign_documents_is_404(
+def test_download_mixing_own_and_foreign_documents_is_400(
     acme_admin_client, own_collection, foreign_collection
 ):
     response = _download(acme_admin_client, [_document(own_collection), _document(foreign_collection)])
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 @pytest.mark.django_db
@@ -98,11 +107,11 @@ def test_download_answers_a_foreign_document_like_a_missing_one(acme_admin_clien
     foreign_response = _download(acme_admin_client, [foreign_document])
     missing_response = acme_admin_client.get(reverse("document-download"), {"document_ids": str(missing_id)})
 
-    assert foreign_response.status_code == missing_response.status_code == status.HTTP_404_NOT_FOUND
+    assert foreign_response.status_code == missing_response.status_code == status.HTTP_400_BAD_REQUEST
     # Only the id the caller sent differs; nothing tells a foreign document from a missing one.
-    assert foreign_response.json()["message"].replace(
+    assert foreign_response.json()["errors"][0]["detail"].replace(
         str(foreign_document.document_id), "<id>"
-    ) == missing_response.json()["message"].replace(str(missing_id), "<id>")
+    ) == missing_response.json()["errors"][0]["detail"].replace(str(missing_id), "<id>")
 
 
 @pytest.mark.django_db

@@ -13,6 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.identity.passwords.token_repository import PasswordResetTokenRepository
 from rbac.identity.refresh_cookie import refresh_cookie_name
+from tests.error_envelope import details_by_attr, error_codes
 
 ORIGINAL_PASSWORD = "UserStrongPass123!"
 NEW_PASSWORD = "BrandNewPass456!"

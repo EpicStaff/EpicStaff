@@ -8,6 +8,7 @@ Anything else, NaN and Infinity included, is refused with 400 and nothing is sto
 import pytest
 from ai_models.models import LLMConfig, LLMModel, Provider
 
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -22,11 +23,6 @@ def acme_client(client_as, admin_acme, acme):
     api_client = client_as(admin_acme)
     api_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     yield api_client
-
-
-def _error_field(response):
-    # The project exception handler flattens field errors to "<field>: <message>".
-    return response.data["message"].split(":", 1)[0]
 
 
 @pytest.mark.django_db
@@ -60,6 +56,6 @@ def test_timeout_outside_the_bounds_is_refused(acme_client, model, timeout):
     )
 
     assert response.status_code == 400, response.data
-    assert _error_field(response) == "timeout"
+    assert list(details_by_attr(response.json())) == ["timeout"]
     assert not LLMConfig.objects.filter(custom_name="out-of-range").exists()
 

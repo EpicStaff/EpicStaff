@@ -13,6 +13,7 @@ from rbac.models import ApiKey, OrganizationUser
 from rbac.identity.api_keys.generator import ApiKeyGenerator
 from rbac.identity.api_keys.system_key import SystemKeyService
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 PROFILE_URL = "/api/profile/"
 INTROSPECT_URL = "/api/auth/introspect/"
@@ -230,7 +231,7 @@ class TestSelfServiceApiKeys:
 
         assert resp.status_code == expected_status
         if expected_status == 400:
-            assert resp.json()["code"] == "api_key_limit_exceeded"
+            assert resp.json()["errors"][0]["code"] == "api_key_limit_exceeded"
 
     def test_list_own_keys_only(self, auth_client, superadmin_user, default_org, issue_api_key):
         issue_api_key(user=superadmin_user, name="not-mine")
@@ -242,7 +243,7 @@ class TestSelfServiceApiKeys:
         resp = auth_client.post(PROFILE_KEYS_URL, data={"name": "k", "org_id": acme.id}, format="json")
 
         assert resp.status_code == status.HTTP_403_FORBIDDEN
-        assert resp.json()["code"] == "org_membership_required"
+        assert resp.json()["errors"][0]["code"] == "org_membership_required"
         assert not ApiKey.objects.filter(created_by=regular_user).exists()
 
     def test_member_cannot_create_key_in_inactive_org(self, auth_client, regular_user, default_org):
@@ -252,7 +253,7 @@ class TestSelfServiceApiKeys:
         resp = auth_client.post(PROFILE_KEYS_URL, data={"name": "k", "org_id": default_org.id}, format="json")
 
         assert resp.status_code == status.HTTP_403_FORBIDDEN
-        assert resp.json()["code"] == "organization_deactivated"
+        assert resp.json()["errors"][0]["code"] == "organization_deactivated"
         assert not ApiKey.objects.filter(created_by=regular_user).exists()
 
     @pytest.mark.parametrize(("org_is_active", "expected_status"), [(True, 201), (False, 403)], ids=["active", "inactive"])
@@ -282,7 +283,7 @@ class TestSelfServiceApiKeys:
         )
 
         assert sixth_in_same_org.status_code == status.HTTP_400_BAD_REQUEST
-        assert sixth_in_same_org.json()["code"] == "api_key_limit_exceeded"
+        assert sixth_in_same_org.json()["errors"][0]["code"] == "api_key_limit_exceeded"
         assert first_in_other_org.status_code == status.HTTP_201_CREATED
 
     def test_list_shows_org_of_each_key(

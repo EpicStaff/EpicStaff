@@ -3,12 +3,11 @@ import json
 import httpx
 import pytest
 from foundation.transport.http import errors
+from loguru import logger
 
 from utils.exception_handler import custom_exception_handler
 
-# What a 5xx body can hold: the upstream service's own internals.
-UPSTREAM_INTERNALS = 'psycopg.OperationalError: connection to "sandbox_db" (10.0.0.7) failed'
-UPSTREAM_FAILURE_MESSAGE = "An upstream service failed to handle the request."
+UPSTREAM_TEXT = "Traceback: /srv/sandbox/venvs/42 is owned by root"
 
 
 def _status_error(error_type, status_code, body):
@@ -16,106 +15,152 @@ def _status_error(error_type, status_code, body):
     return error_type(body, response=httpx.Response(status_code, text=body))
 
 
+def _envelope(*items):
+    return json.dumps({"type": "client_error", "errors": list(items)})
+
+
+@pytest.fixture
+def logged():
+    lines: list[str] = []
+    sink_id = logger.add(lines.append, level="WARNING", format="{message}")
+    yield lines
+    logger.remove(sink_id)
+
+
+def _only_item(response) -> dict:
+    [item] = response.data["errors"]
+    return item
+
+
+def test_an_upstream_refusal_in_the_envelope_is_passed_through_with_its_status():
+    body = _envelope(
+        {"code": "string_too_short", "detail": "must not be empty", "attr": "name"},
+        {"code": "list_type", "detail": "must be a list", "attr": "libs", "context": {"max": 3}},
+    )
+
+    response = custom_exception_handler(_status_error(errors.ClientValidationError, 422, body), {})
+
+    assert response.status_code == 422
+    assert response.data == {
+        "type": "client_error",
+        "errors": [
+            {"code": "string_too_short", "detail": "must not be empty", "attr": "name", "context": None},
+            {"code": "list_type", "detail": "must be a list", "attr": "libs", "context": {"max": 3}},
+        ],
+    }
+
+
 @pytest.mark.parametrize(
-    "error_type,upstream_status,status_code,code",
+    "error_type,status_code,expected_status,expected_code,expected_detail",
     [
-        (errors.ClientNotFoundError, 404, 404, "not_found"),
-        (errors.ClientValidationError, 422, 400, "invalid"),
-        (errors.ClientRateLimitError, 429, 429, "throttled"),
-        (errors.ClientForbiddenError, 403, 403, "forbidden"),
-        (errors.ClientConflictError, 409, 409, "conflict"),
-        (errors.ClientHTTPStatusError, 499, 499, "client_error"),
+        (errors.ClientNotFoundError, 404, 404, "not_found", "Not found."),
+        (errors.ClientValidationError, 422, 400, "invalid", "Invalid input."),
+        (errors.ClientRateLimitError, 429, 429, "throttled", "Request was throttled."),
     ],
 )
-def test_upstream_client_errors_reach_the_caller_with_the_upstream_body(
-    error_type, upstream_status, status_code, code
+def test_an_upstream_refusal_not_in_the_envelope_keeps_its_class_with_a_fixed_text(
+    error_type, status_code, expected_status, expected_code, expected_detail, logged
 ):
-    exc = _status_error(error_type, upstream_status, "Sandbox said no.")
+    response = custom_exception_handler(_status_error(error_type, status_code, UPSTREAM_TEXT), {})
 
-    response = custom_exception_handler(exc, {})
+    assert response.status_code == expected_status
+    assert _only_item(response) == {
+        "code": expected_code,
+        "detail": expected_detail,
+        "attr": None,
+        "context": None,
+    }
+    assert UPSTREAM_TEXT in "".join(logged)
+
+
+@pytest.mark.parametrize(
+    "error_type,status_code,code",
+    [
+        (errors.ClientUnauthorizedError, 401, "unauthorized"),
+        (errors.ClientForbiddenError, 403, "forbidden"),
+        (errors.ClientMethodNotAllowedError, 405, "method_not_allowed"),
+        (errors.ClientConflictError, 409, "conflict"),
+        (errors.ClientHTTPStatusError, 423, "locked"),
+        (errors.ClientHTTPStatusError, 499, "client_error"),
+    ],
+)
+def test_other_upstream_client_errors_keep_their_status(error_type, status_code, code):
+    response = custom_exception_handler(_status_error(error_type, status_code, UPSTREAM_TEXT), {})
 
     assert response.status_code == status_code
-    assert response.data == {
-        "status_code": status_code,
-        "code": code,
-        "message": "Sandbox said no.",
-    }
+    assert _only_item(response)["code"] == code
+    assert UPSTREAM_TEXT not in json.dumps(response.data)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><body>Bad request</body></html>",
+        json.dumps({"code": "not_found", "detail": "Venv 42 does not exist."}),
+        _envelope(),
+        json.dumps({"type": "client_error", "errors": [{"code": "x"}]}),
+    ],
+    ids=["html", "other-json-shape", "envelope-without-errors", "item-without-detail"],
+)
+def test_an_upstream_body_that_is_not_a_valid_envelope_is_not_passed_through(body):
+    response = custom_exception_handler(_status_error(errors.ClientNotFoundError, 404, body), {})
+
+    assert response.status_code == 404
+    assert _only_item(response)["detail"] == "Not found."
 
 
 @pytest.mark.parametrize(
     "error_type,status_code",
     [
         (errors.ClientServerError, 500),
+        (errors.ClientNotImplementedError, 501),
         (errors.ClientBadGatewayError, 502),
         (errors.ClientUnavailableError, 503),
+        (errors.ClientGatewayTimeoutError, 504),
     ],
 )
-def test_upstream_server_failures_render_as_502_without_the_upstream_body(error_type, status_code):
-    exc = _status_error(error_type, status_code, UPSTREAM_INTERNALS)
+def test_an_upstream_server_failure_is_a_502_without_the_upstream_body(
+    error_type, status_code, logged
+):
+    server_envelope = json.dumps(
+        {"type": "server_error", "errors": [{"code": "unknown", "detail": UPSTREAM_TEXT}]}
+    )
 
-    response = custom_exception_handler(exc, {})
+    response = custom_exception_handler(
+        _status_error(error_type, status_code, server_envelope), {}
+    )
 
     assert response.status_code == 502
     assert response.data == {
-        "status_code": 502,
-        "code": "upstream_service_error",
-        "message": UPSTREAM_FAILURE_MESSAGE,
+        "type": "server_error",
+        "errors": [
+            {
+                "code": "upstream_service_error",
+                "detail": "A service this request depends on failed.",
+                "attr": None,
+                "context": None,
+            }
+        ],
+    }
+    assert UPSTREAM_TEXT in "".join(logged)
+
+
+def test_an_unreachable_dependency_is_a_503():
+    response = custom_exception_handler(
+        errors.ClientConnectionError("Connection refused to sandbox:8000"), {}
+    )
+
+    assert response.status_code == 503
+    assert _only_item(response) == {
+        "code": "upstream_service_unreachable",
+        "detail": "A service this request depends on could not be reached. Try again later.",
+        "attr": None,
+        "context": None,
     }
 
 
-def test_upstream_server_failure_envelope_is_not_unwrapped_into_the_message():
-    body = json.dumps(
-        {"type": "server_error", "errors": [{"code": "unknown", "detail": UPSTREAM_INTERNALS}]}
-    )
-    exc = _status_error(errors.ClientServerError, 500, body)
-
-    response = custom_exception_handler(exc, {})
-
-    assert response.data["message"] == UPSTREAM_FAILURE_MESSAGE
-
-
-@pytest.mark.parametrize(
-    "error_entries,expected_message",
-    [
-        pytest.param(
-            [{"code": "conflict", "detail": "CustomLibrary(id=3) is still used by a venv.", "attr": None}],
-            "CustomLibrary(id=3) is still used by a venv.",
-            id="one error",
-        ),
-        pytest.param(
-            [
-                {"code": "validation_error", "detail": "name: must not be empty", "attr": "name"},
-                {"code": "validation_error", "detail": "libs: must be a list", "attr": "libs"},
-            ],
-            "name: must not be empty; libs: must be a list",
-            id="several errors joined",
-        ),
-    ],
-)
-def test_upstream_error_envelope_is_unwrapped_into_its_message(error_entries, expected_message):
-    body = json.dumps({"type": "client_error", "errors": error_entries})
-    exc = _status_error(errors.ClientConflictError, 409, body)
-
-    response = custom_exception_handler(exc, {})
-
-    assert response.data["message"] == expected_message
-
-
-def test_unreachable_dependency_renders_as_503():
-    exc = errors.ClientConnectionError("The service could not be reached.")
-
-    response = custom_exception_handler(exc, {})
-
-    assert response.status_code == 503
-    assert response.data["code"] == "upstream_service_unreachable"
-
-
-def test_timeout_renders_as_502_without_the_upstream_text():
+def test_a_timeout_without_a_response_is_a_502_with_the_fixed_text():
     response = custom_exception_handler(errors.ClientTimeoutError("Read timed out."), {})
 
     assert response.status_code == 502
-    assert response.data == {
-        "status_code": 502,
-        "code": "upstream_service_error",
-        "message": UPSTREAM_FAILURE_MESSAGE,
-    }
+    assert _only_item(response)["detail"] == "A service this request depends on failed."

@@ -10,6 +10,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.models.graph_models import GraphNote
+from tests.error_envelope import details_by_attr
 from tests.fixtures import *  # noqa: F401,F403
 
 BAD_COLOR = "url(https://attacker.example/pixel.png)"
@@ -83,7 +84,7 @@ def test_bulk_save_rejects_unsafe_colour_and_stores_no_note(auth_client, graph):
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     # Only the bad note (index 1) is reported, on its metadata field.
-    [item_error] = response.data["errors"]["graph_note_list"]
-    assert item_error["index"] == 1
-    assert set(item_error["errors"]) == {"metadata"}
+    assert {
+        ".".join(attr.split(".")[:3]) for attr in details_by_attr(response.data)
+    } == {"graph_note_list.1.metadata"}
     assert not GraphNote.objects.filter(graph=graph).exists()

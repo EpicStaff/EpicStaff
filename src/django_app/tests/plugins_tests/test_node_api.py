@@ -21,6 +21,7 @@ from src.shared.models.plugin_nodes import DesiredState, NodeReport, PlacementRe
 
 from tests.plugins_tests.conftest import mark_running, upload_file
 from tests.plugins_tests.package_builder import GEOCODING_HOST, TOKEN_SETTING, backend_manifest, build_package
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -66,7 +67,7 @@ def test_a_wrong_node_key_is_refused(plugin_node, authorization):
     response = client.get(DESIRED_STATE_URL)
 
     assert response.status_code == 401
-    assert response.json()["code"] == "node_not_authenticated"
+    assert response.json()["errors"][0]["code"] == "node_not_authenticated"
 
 
 def test_a_superadmin_s_login_does_not_open_the_node_api(plugin_node, superadmin_client):
@@ -86,7 +87,7 @@ def test_without_a_signing_key_the_node_is_told_so(backend_plugin, plugin_node, 
     response = node_client.get(DESIRED_STATE_URL)
 
     assert response.status_code == 503
-    assert response.json()["code"] == "signing_key_missing"
+    assert response.json()["errors"][0]["code"] == "signing_key_missing"
 
 
 # ---- desired state ----
@@ -356,7 +357,7 @@ def test_another_node_s_package_is_not_found(backend_plugin, other_node, other_n
     response = other_node_client.get(_package_url(package.pk))
 
     assert response.status_code == 404
-    assert response.json()["code"] == "plugin_package_not_found"
+    assert response.json()["errors"][0]["code"] == "plugin_package_not_found"
 
 
 def test_a_package_that_is_not_placed_is_not_found(running_plugin, plugin_node, node_client):
@@ -491,7 +492,8 @@ def test_a_report_of_another_format_is_refused(plugin_node, node_client):
 
     response = node_client.post(REPORTS_URL, report, format="json")
 
-    assert (response.status_code, response.json()["code"]) == (400, "invalid_node_report")
+    assert response.status_code == 400
+    assert set(error_codes(response.json())) == {"invalid_node_report"}
 
 
 def test_a_report_with_text_postgres_or_json_cannot_hold_is_stored_cleaned(backend_plugin, plugin_node, node_client):

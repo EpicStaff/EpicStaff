@@ -18,6 +18,8 @@ from tables.models.webhook_models import (
 from tables.services.secrets import secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
+from tests.error_envelope import error_text
+
 _secret_name_counter = itertools.count(1)
 
 
@@ -299,7 +301,7 @@ def test_a_path_is_unique_per_organization(auth_client, other_org_client, defaul
     assert first.status_code == 201, first.json()
     assert second.status_code == 400, second.json()
     # Another organization holds the path too; the refusal must not say so.
-    message = second.json()["message"].lower()
+    message = error_text(second.json()).lower()
     assert "organization" not in message and "other" not in message
     assert set(
         WebhookTrigger.objects.filter(path="twice-in-one-org").values_list("org_id", flat=True)

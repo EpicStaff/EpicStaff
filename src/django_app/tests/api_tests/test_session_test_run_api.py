@@ -25,6 +25,7 @@ from tables.services.trigger_spec import TriggerSpec
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr, error_codes
 
 URL = reverse("run-session-test")
 WEBHOOK_PAYLOAD = {"order_id": 42, "items": [{"sku": "A-1"}]}
@@ -250,7 +251,7 @@ class TestTriggerTestRunThatFailsToStart:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "undeclared_secret"
+        assert error_codes(response.data) == ["undeclared_secret"]
         redis_client_mock.publish.assert_not_called()
 
         session = Session.objects.get(graph=acme_graph)
@@ -285,7 +286,7 @@ class TestTriggerTestRunAccess:
         assert response.status_code == expected_status, response.content
         assert Session.objects.exists() is (expected_status == 201)
         if expected_status == 403:
-            assert response.data["code"] == "permission_denied"
+            assert error_codes(response.data) == ["permission_denied"]
             redis_client_mock.publish.assert_not_called()
 
     def test_403_does_not_reveal_whether_the_node_exists_or_the_body_is_valid(
@@ -370,7 +371,8 @@ class TestTriggerTestRunRequestValidation:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "invalid"
+        assert error_codes(response.data) == ["invalid"]
+        assert list(details_by_attr(response.data)) == ["payload"]
         assert not Session.objects.exists()
 
     def test_unpaired_surrogate_is_400_not_a_server_error(
@@ -473,7 +475,7 @@ class TestTelegramTriggerTestRun:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "test_run_payload_invalid"
+        assert set(error_codes(response.data)) == {"test_run_payload_invalid"}
         assert not Session.objects.exists()
         redis_client_mock.publish.assert_not_called()
 

@@ -27,6 +27,7 @@ from tables.services.secrets.secret_use_checks import check_llm_config_write
 from tables.services.secrets.secret_use_service import SecretActor
 
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
+from tests.error_envelope import error_text
 
 pytestmark = [pytest.mark.django_db]
 
@@ -72,7 +73,7 @@ def org_config(acme, gpt_4o):
 
 def _refused(response, *fields):
     assert response.status_code == 400, response.content
-    message = response.json()["message"]
+    message = response.json()["errors"][0]["detail"]
     assert REFUSED in message
     assert all(f"connection.{field}" in message for field in fields)
 
@@ -189,7 +190,7 @@ def _custom_model(acme, name):
 
 def _refused_on(response, field_name):
     assert response.status_code == 400, response.content
-    assert response.json()["message"].startswith(f"{field_name}: {REFUSED}")
+    assert error_text(response.json()).startswith(f"{field_name}: {REFUSED}")
 
 
 def test_switching_a_config_to_a_model_that_routes_to_a_url_is_refused(client, org_config, gpt_4o, acme):
