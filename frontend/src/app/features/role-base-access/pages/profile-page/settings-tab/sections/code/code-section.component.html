@@ -1,6 +1,6 @@
 <app-settings-section
     heading="Code"
-    description="What new Python nodes and new MCP tools start with (each node and tool can still change it), and how code editors show code."
+    description="What new Python nodes start with (each node can still change it), and how code editors show code."
 >
     <ng-container ngProjectAs="[settingsSectionActions]">
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
@@ -100,7 +100,7 @@
             </div>
         </div>
 
-        <!-- The editor's own settings right under it, then the MCP tools' defaults as a group of their own. -->
+        <!-- The editor's own settings right under it. -->
         <div class="code-section__rows">
             <app-settings-row
                 [label]="editorFontSize.label"
@@ -126,33 +126,6 @@
                     />
                 </app-settings-row>
             }
-
-            <section
-                class="mcp-group"
-                [attr.aria-labelledby]="mcpGroupTitleId"
-            >
-                <h3
-                    class="mcp-group__title"
-                    [id]="mcpGroupTitleId"
-                >
-                    MCP tools
-                </h3>
-                <!-- Rows of their own: the first one then draws no divider under the title. -->
-                <div>
-                    @for (timeout of timeouts; track timeout.key) {
-                        <app-settings-row
-                            [label]="timeout.label"
-                            [hint]="timeout.hint"
-                        >
-                            <app-settings-number-input
-                                [preference]="timeout"
-                                [value]="code()[timeout.key]"
-                                (valueChange)="saveTimeout(timeout.key, $event)"
-                            />
-                        </app-settings-row>
-                    }
-                </div>
-            </section>
         </div>
     </div>
 </app-settings-section>

@@ -65,25 +65,15 @@ $content-inset-bottom: 16px;
 // Every control of the page takes the 8px radius: fields, pickers, the segmented choices and buttons. Deep, as each
 // is drawn by a shared component.
 .settings-content ::ng-deep {
-    :is(
-        .selector__btn,
-        .tz-selector__btn,
-        .selected-model,
-        .input__wrapper,
-        .text-input,
-        .segmented,
-        .btn,
-        .edit-btn,
-        .delete-btn
-    ) {
+    :is(.selector__btn, .tz-selector__btn, .input__wrapper, .segmented, .btn, .edit-btn, .delete-btn) {
         border-radius: var(--radius-lg);
     }
 }
 
 // The panel of every picker on the page, keyed on the panel class the page gives them (`settings-select-panel`):
-// `app-select` (`variant="boxed"`) and the timezone picker are framed like the LLM picker's panel beside them, so
-// every dropdown of the page looks the same. The panels render in an overlay outside this component, so the rules
-// are global, keyed on a class only this page sets.
+// `app-select` (`variant="boxed"`) and the timezone picker are framed alike, so every dropdown of the page looks the
+// same. The panels render in an overlay outside this component, so the rules are global, keyed on a class only this
+// page sets.
 ::ng-deep .cdk-overlay-pane.settings-select-panel {
     .selector__dropdown,
     .tz-selector__dropdown {

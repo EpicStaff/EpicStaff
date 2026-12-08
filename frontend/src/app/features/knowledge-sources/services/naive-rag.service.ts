@@ -1,6 +1,5 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { NewChunkSettings } from '@shared/models';
 import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
@@ -36,13 +35,8 @@ export class NaiveRagService {
         return `${this.configService.apiUrl}naive-rag/`;
     }
 
-    /** `chunkSettings` apply only when the collection has no naive RAG yet; switching the embedder keeps its configs. */
-    createRagForCollection(
-        collectionId: number,
-        embedderId: number,
-        chunkSettings: NewChunkSettings = {}
-    ): Observable<CreateNaiveRagForCollectionResponse> {
-        const body = { embedder_id: embedderId, ...chunkSettings };
+    createRagForCollection(collectionId: number, embedderId: number): Observable<CreateNaiveRagForCollectionResponse> {
+        const body = { embedder_id: embedderId };
 
         return this.http.post<CreateNaiveRagForCollectionResponse>(
             `${this.apiUrl}collections/${collectionId}/naive-rag/`,
@@ -78,15 +72,8 @@ export class NaiveRagService {
         );
     }
 
-    /** Creates configs, with `chunkSettings`, for the collection's documents that have none. */
-    initializeDocuments(
-        ragId: number,
-        chunkSettings: NewChunkSettings = {}
-    ): Observable<InitNaiveRagDocumentsResponse> {
-        return this.http.post<InitNaiveRagDocumentsResponse>(
-            `${this.apiUrl}${ragId}/document-configs/initialize/`,
-            chunkSettings
-        );
+    initializeDocuments(ragId: number): Observable<InitNaiveRagDocumentsResponse> {
+        return this.http.post<InitNaiveRagDocumentsResponse>(`${this.apiUrl}${ragId}/document-configs/initialize/`, {});
     }
 
     runChunkingProcess(

@@ -129,7 +129,7 @@ describe('ShortcutsSectionComponent', () => {
 
         const save = http.expectOne({ method: 'PATCH', url: GENERAL_URL });
         expect(save.request.body).toEqual({ chat_send_key: 'ctrl_enter' });
-        save.flush({ display_timezone: null, default_timezone: null, chat_send_key: 'ctrl_enter' });
+        save.flush({ display_timezone: null, chat_send_key: 'ctrl_enter' });
     });
 
     it('picking the send key already in effect saves nothing', async () => {

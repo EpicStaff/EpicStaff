@@ -6,7 +6,7 @@ the field's default.
 
 The sections rbac can define on its own live here. A section built on another app's
 models or rules lives in that app and is registered from its `AppConfig.ready()`, so
-rbac does not import the app (`tables` registers ai, knowledge, voice, code and lists).
+rbac does not import the app (`tables` registers code and lists).
 
 Adding a section:
 
@@ -25,7 +25,6 @@ from collections.abc import Callable, Mapping
 from functools import cache
 from zoneinfo import available_timezones
 
-from agents.models import AgentDefinition
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
@@ -43,10 +42,6 @@ from rbac.scoping.fields import org_visible_queryset
 PREFERENCE_SECTION_ORDER = (
     "general",
     "flow_editor",
-    "ai",
-    "agents",
-    "knowledge",
-    "voice",
     "code",
     "lists",
 )
@@ -202,9 +197,6 @@ class GeneralPreferencesSerializer(PreferenceSectionSerializer):
     display_timezone = TimezoneField(
         help_text="Zone every date is shown in. null follows the browser's zone."
     )
-    default_timezone = TimezoneField(
-        help_text="Zone a new schedule trigger opens with. null follows the browser's zone."
-    )
     chat_send_key = serializers.ChoiceField(
         choices=ChatSendKey.choices,
         default=ChatSendKey.ENTER.value,
@@ -224,27 +216,6 @@ class FlowEditorPreferencesSerializer(PreferenceSectionSerializer):
         default=ON_OPEN_FIT,
         help_text="fit shows the whole flow; restore returns to the last viewport.",
     )
-
-
-def _agent_definition_limit(field_name: str) -> serializers.IntegerField:
-    """An optional int checked by the same validators as the agent field it prefills."""
-    model_field = AgentDefinition._meta.get_field(field_name)
-    return serializers.IntegerField(
-        allow_null=True,
-        default=None,
-        validators=list(model_field.validators),
-        help_text=f"{model_field.help_text} Null uses the app default.",
-    )
-
-
-class AgentsPreferencesSerializer(PreferenceSectionSerializer):
-    """Values a new agent opens with. Null uses the app default."""
-
-    max_iter = _agent_definition_limit("max_iter")
-    max_execution_time = _agent_definition_limit("max_execution_time")
-    max_tool_calls = _agent_definition_limit("max_tool_calls")
-    tool_timeout = _agent_definition_limit("tool_timeout")
-    max_retry_limit = _agent_definition_limit("max_retry_limit")
 
 
 _sections: dict[str, type[PreferenceSectionSerializer]] = {}
@@ -283,4 +254,3 @@ def preference_sections() -> dict[str, type[PreferenceSectionSerializer]]:
 
 register_preference_section("general", GeneralPreferencesSerializer)
 register_preference_section("flow_editor", FlowEditorPreferencesSerializer)
-register_preference_section("agents", AgentsPreferencesSerializer)

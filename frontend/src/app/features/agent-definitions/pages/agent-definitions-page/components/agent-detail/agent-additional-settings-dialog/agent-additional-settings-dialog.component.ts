@@ -3,12 +3,9 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnIni
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
-import { DEFAULT_REALTIME_VOICE, DEFAULT_VOICE_BY_PROVIDER, DEFAULT_VOICE_PROVIDER } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
-import { VoiceProvider } from '@shared/models';
 import { FullLLMConfigService, RealtimeVoice, RealtimeVoicesService } from '@shared/services';
 
-import { NewVoiceDefaultsService } from '../../../../../../../services/new-voice-defaults.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
@@ -16,6 +13,7 @@ import {
     AdvancedTabComponent,
     ExecutionTabComponent,
     GeneralTabComponent,
+    RealtimeProvider,
     Tab,
     TabId,
     VoiceTabComponent,
@@ -27,8 +25,6 @@ export interface AgentAdditionalSettingsData {
     elevenlabs_config: number | null;
     gemini_config: number | null;
     voice: string | null;
-    /** The agent has no voice settings yet: the voice tab opens with the user's voice defaults. */
-    newVoiceSettings: boolean;
     max_iter: number;
     max_rpm: number;
     max_execution_time: number;
@@ -82,7 +78,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
     private readonly voicesService = inject(RealtimeVoicesService);
-    private readonly voiceDefaults = inject(NewVoiceDefaultsService);
     private readonly data = inject<AgentAdditionalSettingsData>(DIALOG_DATA);
 
     readonly dialogRef = inject<DialogRef<AgentAdditionalSettingsResult | undefined>>(DialogRef);
@@ -99,7 +94,7 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         { id: TabId.ADVANCED, label: 'Advanced' },
     ];
 
-    readonly activeProvider = signal<VoiceProvider | null>(this.initialProvider());
+    readonly activeProvider = signal<RealtimeProvider | null>(this.initialProvider());
 
     openaiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -119,7 +114,7 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         openai_config: [this.data.openai_config],
         elevenlabs_config: [this.data.elevenlabs_config],
         gemini_config: [this.data.gemini_config],
-        voice: [this.initialVoice(), [Validators.maxLength(100)]],
+        voice: [this.data.voice ?? 'alloy', [Validators.maxLength(100)]],
         max_iter: [this.data.max_iter, [Validators.required, Validators.min(1), Validators.max(90)]],
         max_rpm: [this.data.max_rpm, [Validators.required, Validators.min(1), Validators.max(240)]],
         max_execution_time: [
@@ -162,12 +157,8 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         this.geminiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
-    onProviderSelect(provider: VoiceProvider): void {
+    onProviderSelect(provider: RealtimeProvider): void {
         this.activeProvider.set(provider);
-        if (this.data.newVoiceSettings) {
-            this.form.patchValue({ voice: this.newVoiceFor(provider) });
-            return;
-        }
         // ElevenLabs uses a free-form voice id — clear so the user re-enters it.
         if (provider === 'elevenlabs') this.form.patchValue({ voice: '' });
     }
@@ -193,23 +184,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         return minutes === Math.round(storedSeconds / 60) ? storedSeconds : minutes * 60;
     }
 
-    /** New voice settings start with the user's provider; existing ones with the provider they have a config of. */
-    private initialProvider(): VoiceProvider {
-        if (this.data.newVoiceSettings) return this.voiceDefaults.provider() ?? DEFAULT_VOICE_PROVIDER;
+    private initialProvider(): RealtimeProvider {
         if (this.data.gemini_config != null) return 'gemini';
         if (this.data.elevenlabs_config != null) return 'elevenlabs';
         return 'openai';
-    }
-
-    /** Existing voice settings keep their own voice. */
-    private initialVoice(): string {
-        if (!this.data.newVoiceSettings) return this.data.voice ?? DEFAULT_REALTIME_VOICE;
-        return this.newVoiceFor(this.initialProvider());
-    }
-
-    /** The voice new voice settings take for `provider`: the user's, else the provider's app default. */
-    private newVoiceFor(provider: VoiceProvider): string {
-        return this.voiceDefaults.voiceFor(provider) ?? DEFAULT_VOICE_BY_PROVIDER[provider];
     }
 
     protected readonly TabId = TabId;

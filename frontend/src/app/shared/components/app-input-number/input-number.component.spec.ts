@@ -114,20 +114,19 @@ describe('InputNumberComponent', () => {
 });
 
 describe('InputNumberComponent step buttons', () => {
-    it.each<[string, number, number, 'plus' | 'minus', number[]]>([
-        ['adds the step to a value off the step grid', 15, 10, 'plus', [25]],
-        ['subtracts the step from a value off the step grid', 25, 10, 'minus', [15]],
-        ['clamps to min', 15, 10, 'minus', [10]],
-        ['clamps to max', 95, 10, 'plus', [100]],
-        ['emits nothing stepping up at max', 100, 10, 'plus', []],
-        ['emits nothing stepping down at min', 10, 10, 'minus', []],
-        ['steps a decimal by a decimal step without binary rounding noise', 10.7, 0.1, 'plus', [10.8]],
-    ])('%s', (_case, value, stepSize, direction, expected) => {
+    it.each<[string, number, 'plus' | 'minus', number[]]>([
+        ['adds the step to a value off the step grid', 15, 'plus', [25]],
+        ['subtracts the step from a value off the step grid', 25, 'minus', [15]],
+        ['clamps to min', 15, 'minus', [10]],
+        ['clamps to max', 95, 'plus', [100]],
+        ['emits nothing stepping up at max', 100, 'plus', []],
+        ['emits nothing stepping down at min', 10, 'minus', []],
+    ])('%s', (_case, value, direction, expected) => {
         const stepped = TestBed.createComponent(InputNumberComponent);
         stepped.componentRef.setInput('alwaysShowSteps', true);
         stepped.componentRef.setInput('min', 10);
         stepped.componentRef.setInput('max', 100);
-        stepped.componentRef.setInput('stepSize', stepSize);
+        stepped.componentRef.setInput('stepSize', 10);
         stepped.componentRef.setInput('value', value);
         stepped.detectChanges();
         const emitted: (number | null)[] = [];

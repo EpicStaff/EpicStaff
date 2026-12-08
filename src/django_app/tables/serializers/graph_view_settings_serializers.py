@@ -7,10 +7,12 @@ from rest_framework.fields import empty
 class FlowViewOverrideSerializer(FlowEditorPreferencesSerializer):
     """The keys a user's personal override for one flow may hold.
 
-    The flow_editor section's keys plus `default_timezone`, which overrides the account's
-    `general.default_timezone` for this flow only. Kept apart from the flow_editor section
-    so the account's section does not gain a timezone. Validate it with `partial=True`:
-    a key left out follows the account preference, so no default may be filled in.
+    The flow_editor section's keys plus `default_timezone`, the zone a new schedule trigger
+    in this flow opens with; the account has no such preference, so without it a new
+    trigger takes the browser's zone. Kept apart from the flow_editor section so the
+    account's section does not gain a timezone. Validate it with `partial=True`: a
+    flow_editor key left out follows the account preference and a left-out
+    `default_timezone` follows the browser, so no default may be filled in.
     """
 
     default_timezone = TimezoneField(
@@ -19,7 +21,7 @@ class FlowViewOverrideSerializer(FlowEditorPreferencesSerializer):
         default=empty,
         help_text=(
             "Zone a new schedule trigger in this flow opens with, as an IANA name. Leave "
-            "the key out to follow the account's general.default_timezone; null is rejected."
+            "the key out to follow the browser's zone; null is rejected."
         ),
     )
 
@@ -45,7 +47,8 @@ class GraphViewSettingsSerializer(serializers.Serializer):
     settings = _FlowViewOverrideField(
         help_text=(
             "The keys this flow overrides for the caller: the flow_editor preference keys "
-            "and default_timezone. The keys left out follow the caller's account preferences."
+            "and default_timezone. A flow_editor key left out follows the caller's account "
+            "preferences; a left-out default_timezone follows the browser's zone."
         )
     )
 

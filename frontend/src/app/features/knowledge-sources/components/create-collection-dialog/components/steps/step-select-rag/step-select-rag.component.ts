@@ -6,7 +6,6 @@ import { EmbeddingConfig } from '@shared/models';
 import { EmbeddingConfigsService, LLMConfigService } from '@shared/services';
 import { map } from 'rxjs/operators';
 
-import { NewKnowledgeDefaultsService } from '../../../../../../../services/new-knowledge-defaults.service';
 import { ToastService } from '../../../../../../../services/notifications';
 import { RAG_TYPES } from '../../../../../constants/constants';
 import { Rag, RagType } from '../../../../../models/base-rag.model';
@@ -23,7 +22,7 @@ import { RagTypeComponent } from './rag-type/rag-type.component';
 export class StepSelectRagComponent implements OnInit {
     collection = input.required<CreateCollectionDtoResponse>();
 
-    embeddingConfigs = signal<SelectItem<number>[]>([]);
+    embeddingConfigs = signal<SelectItem[]>([]);
     llmModels = signal<SelectItem[]>([]);
 
     selectedRag = model<RagType | null>(null);
@@ -34,7 +33,6 @@ export class StepSelectRagComponent implements OnInit {
     private embeddingConfigService = inject(EmbeddingConfigsService);
     private toastService = inject(ToastService);
     private llmConfigService = inject(LLMConfigService);
-    private knowledgeDefaults = inject(NewKnowledgeDefaultsService);
 
     ngOnInit() {
         this.getEmbeddingConfigs();
@@ -47,18 +45,15 @@ export class StepSelectRagComponent implements OnInit {
             .pipe(
                 takeUntilDestroyed(this.destroyRef),
                 map((configs) => {
-                    return configs.map(
-                        (embedConfig: EmbeddingConfig): SelectItem<number> => ({
-                            name: embedConfig.custom_name,
-                            value: embedConfig.id,
-                        })
-                    );
+                    return configs.map((embedConfig: EmbeddingConfig) => ({
+                        name: embedConfig.custom_name,
+                        value: embedConfig.id,
+                    }));
                 })
             )
             .subscribe({
-                next: (configs: SelectItem<number>[]) => {
+                next: (configs: SelectItem[]) => {
                     this.embeddingConfigs.set(configs);
-                    this.preselectMyEmbedder(configs);
                 },
                 error: (error) => {
                     this.toastService.error('Failed to load embedding model configurations.');
@@ -94,13 +89,6 @@ export class StepSelectRagComponent implements OnInit {
         if (rag.disabled) return;
 
         this.selectedRag.set(rag.value);
-    }
-
-    /** Picks the user's embedder for the active org while the org still has it, unless one is picked already. */
-    private preselectMyEmbedder(configs: SelectItem<number>[]): void {
-        if (this.selectedEmbedder() !== null) return;
-        const mine = this.knowledgeDefaults.embedderAmong(configs.map((config) => config.value));
-        if (mine !== null) this.selectedEmbedder.set(mine);
     }
 
     protected readonly RAG_TYPES = RAG_TYPES;

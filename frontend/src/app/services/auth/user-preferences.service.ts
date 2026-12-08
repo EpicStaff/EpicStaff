@@ -54,26 +54,6 @@ export class UserPreferencesService {
                 ...stored.flow_editor,
                 ...pendingSections.flow_editor,
             },
-            ai: {
-                ...DEFAULT_USER_PREFERENCES.ai,
-                ...stored.ai,
-                ...pendingSections.ai,
-            },
-            agents: {
-                ...DEFAULT_USER_PREFERENCES.agents,
-                ...stored.agents,
-                ...pendingSections.agents,
-            },
-            knowledge: {
-                ...DEFAULT_USER_PREFERENCES.knowledge,
-                ...stored.knowledge,
-                ...pendingSections.knowledge,
-            },
-            voice: {
-                ...DEFAULT_USER_PREFERENCES.voice,
-                ...stored.voice,
-                ...pendingSections.voice,
-            },
             code: {
                 ...DEFAULT_USER_PREFERENCES.code,
                 ...stored.code,

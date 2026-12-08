@@ -190,7 +190,6 @@ describe('AuditSessionsBrowserComponent export', () => {
         const user = memberOf(ORGANIZATION_A);
         const general: GeneralPreferences = {
             display_timezone: displayTimezone,
-            default_timezone: null,
             chat_send_key: 'enter',
         };
         TestBed.inject(ProfileService).getCurrentUser().subscribe();

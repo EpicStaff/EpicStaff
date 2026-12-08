@@ -33,9 +33,5 @@ SPECTACULAR_SETTINGS = {
         "SearchMethodEnum": "tables.models.knowledge_models.graphrag_models.AgentGraphRag.SearchMethod",
         "GraphSearchMethodEnum": "tables.serializers.search_config_serializers.GRAPH_SEARCH_METHODS",
         "ToolModeEnum": "agents.models.surface_models.ToolMode",
-        # Two choice sets share the field name "provider"; without both entries spectacular
-        # renames the released ProviderEnum to SystemOneConfigProviderEnum.
-        "ProviderEnum": "tables.models.llm_models.SystemOneConfig.Provider",
-        "RealtimeProviderEnum": "tables.models.realtime_models.RealtimeProvider",
     },
 }

@@ -1,7 +1,5 @@
 import { effect, inject, Injectable, signal, untracked } from '@angular/core';
-import { DEFAULT_USER_PREFERENCES, FlowEditorPreferences, GeneralPreferences } from '@shared/models';
-import { browserTimeZone, normalizeIana } from '@shared/utils';
-import { forkJoin, Observable } from 'rxjs';
+import { DEFAULT_USER_PREFERENCES, FlowEditorPreferences } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { UserPreferencesService } from '../../services/auth/user-preferences.service';
@@ -25,9 +23,9 @@ const LEGACY_FLOW_EDITOR_KEYS: readonly (readonly [string, FlowEditorKey, (value
  *
  * The values move only while the account's flow editor settings are all still the defaults: a stored section and
  * an untouched one look the same from here, so any value the user chose on the account wins over the browser's.
- * The old timezone becomes the default timezone for new schedule triggers, unless it is the browser's own zone (the
- * old code stored that whether or not the user picked it) or the account already has one. The key is removed once
- * the values are saved, or at once when there is nothing to move, so the next user of this browser never gets them.
+ * The old timezone is not moved: the account keeps no timezone for new schedule triggers, so it goes with the key.
+ * The key is removed once the values are saved, or at once when there is nothing to move, so the next user of this
+ * browser never gets them.
  * A failed save keeps the key, and the move is tried again on the next load.
  */
 @Injectable({ providedIn: 'root' })
@@ -35,7 +33,6 @@ export class LegacyFlowSettingsImportService {
     private readonly profileService = inject(ProfileService);
     private readonly preferences = inject(UserPreferencesService);
     private readonly accountFlowEditor = this.preferences.section('flow_editor');
-    private readonly accountGeneral = this.preferences.section('general');
 
     private readonly started = signal(false);
     private readonly handledUserIds = new Set<number>();
@@ -63,32 +60,16 @@ export class LegacyFlowSettingsImportService {
             return;
         }
 
-        const saves: Observable<unknown>[] = [];
         const flowEditor = legacyFlowEditorChange(stored);
-        if (Object.keys(flowEditor).length > 0) {
-            saves.push(this.profileService.updatePreferencesSection('flow_editor', flowEditor));
-        }
-        const general = this.legacyGeneralChange(stored);
-        if (Object.keys(general).length > 0) {
-            saves.push(this.profileService.updatePreferencesSection('general', general));
-        }
-        if (saves.length === 0) {
+        if (Object.keys(flowEditor).length === 0) {
             localStorage.removeItem(LEGACY_FLOW_SETTINGS_KEY);
             return;
         }
-        forkJoin(saves).subscribe({
+        this.profileService.updatePreferencesSection('flow_editor', flowEditor).subscribe({
             next: () => localStorage.removeItem(LEGACY_FLOW_SETTINGS_KEY),
             // Kept for the next load; the editor works with the account's values meanwhile.
             error: () => undefined,
         });
-    }
-
-    private legacyGeneralChange(stored: Readonly<Record<string, unknown>>): Partial<GeneralPreferences> {
-        const zone = stored['timezone'];
-        if (typeof zone !== 'string' || !zone || this.accountGeneral().default_timezone !== null) return {};
-        const normalized = normalizeIana(zone);
-        if (normalized === browserTimeZone() || !isKnownZone(normalized)) return {};
-        return { default_timezone: normalized };
     }
 }
 
@@ -125,13 +106,4 @@ function isDefault(flowEditor: FlowEditorPreferences): boolean {
 
 function isBoolean(value: unknown): boolean {
     return typeof value === 'boolean';
-}
-
-function isKnownZone(zone: string): boolean {
-    try {
-        new Intl.DateTimeFormat('en', { timeZone: zone });
-        return true;
-    } catch {
-        return false;
-    }
 }

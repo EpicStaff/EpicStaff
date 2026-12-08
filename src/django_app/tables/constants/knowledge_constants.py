@@ -1,5 +1,3 @@
-from typing import Literal, get_args
-
 from django.db import models
 from tables.models.knowledge_models import DocumentMetadata
 
@@ -36,6 +34,7 @@ PREVIEW_CONTENT_TYPES = {
 # Default RAG configuration values
 DEFAULT_CHUNK_SIZE = 1000
 DEFAULT_CHUNK_OVERLAP = 150
+DEFAULT_CHUNK_STRATEGY = "token"
 
 # Validation limits
 MIN_CHUNK_SIZE = 20
@@ -51,10 +50,7 @@ MAX_CHUNK_REGEX_LENGTH = 256
 # Chunk preview
 CHUNKING_TIMEOUT = 50.0
 
-# Strategies every file type can be chunked with.
-UniversalChunkStrategy = Literal["token", "character"]
-UNIVERSAL_STRATEGIES = set(get_args(UniversalChunkStrategy))
-DEFAULT_CHUNK_STRATEGY: UniversalChunkStrategy = "token"
+UNIVERSAL_STRATEGIES = {"token", "character"}
 
 
 FILE_TYPE_SPECIFIC_STRATEGIES = {

@@ -1,5 +1,4 @@
 import { AbstractControl, ValidationErrors } from '@angular/forms';
-import { maxChunkOverlap } from '@shared/utils';
 import { Subscription } from 'rxjs';
 
 const CHUNK_SIZE_FIELD = 'chunk_size';
@@ -30,6 +29,6 @@ function validateOverlap(overlap: unknown, size: unknown): ValidationErrors | nu
     // A missing or non-numeric value is reported by the field's own validators.
     if (typeof overlap !== 'number' || typeof size !== 'number') return null;
 
-    const maxOverlap = maxChunkOverlap(size);
+    const maxOverlap = Math.floor(size / 2);
     return overlap <= maxOverlap ? null : { chunkOverlap: `Must be at most half of the chunk size (${maxOverlap}).` };
 }

@@ -1,6 +1,6 @@
 import { Injector, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CodeDefaults } from '@shared/models';
+import { CodePreferences } from '@shared/models';
 
 import { ProfileService } from './auth/profile.service';
 import { CodeEditorPreferenceOptions, followCodeEditorPreferences } from './code-editor-preferences.util';
@@ -26,7 +26,7 @@ class FakeEditor {
 
 describe('followCodeEditorPreferences', () => {
     // The signed-in user, with the code preferences they stored; the rest of their preferences are the defaults.
-    const currentUser = signal<{ id: number; preferences: { code: Partial<CodeDefaults> } }>({
+    const currentUser = signal<{ id: number; preferences: { code: Partial<CodePreferences> } }>({
         id: 1,
         preferences: { code: {} },
     });

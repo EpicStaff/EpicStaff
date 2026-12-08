@@ -39,7 +39,6 @@ const ROWS_PER_PAGE = 'Rows per page';
 
 const NO_GENERAL_PREFERENCES: GeneralPreferences = {
     display_timezone: null,
-    default_timezone: null,
     chat_send_key: 'enter',
 };
 
@@ -315,15 +314,13 @@ describe('GeneralSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: LISTS_URL });
     }
 
-    describe('timezones', () => {
+    describe('display timezone', () => {
         it.each([
             { label: 'Display timezone', option: 'America/New_York', saved: { display_timezone: 'America/New_York' } },
-            { label: 'Default timezone', option: 'America/New_York', saved: { default_timezone: 'America/New_York' } },
             // "Use browser timezone" is stored as no zone of its own.
             { label: 'Display timezone', option: BROWSER_OPTION, saved: { display_timezone: null } },
-            { label: 'Default timezone', option: BROWSER_OPTION, saved: { default_timezone: null } },
         ])('saves "$option" picked as $label', ({ label, option, saved }) => {
-            render({ general: { display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv' } });
+            render({ general: { display_timezone: 'Europe/Kyiv' } });
 
             pickZone(label, option);
 
@@ -449,9 +446,9 @@ describe('GeneralSectionComponent', () => {
     });
 
     describe('"Reset to defaults"', () => {
-        it('clears the timezones and the lists, the presets of the active org only', () => {
+        it('clears the display timezone and the lists, the presets of the active org only', () => {
             render({
-                general: { display_timezone: 'Europe/Kyiv', default_timezone: 'America/New_York' },
+                general: { display_timezone: 'Europe/Kyiv' },
                 lists: {
                     page_size: 50,
                     flow_preset_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 40 },
@@ -465,7 +462,7 @@ describe('GeneralSectionComponent', () => {
             vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
             const generalSave = http.expectOne({ method: 'PATCH', url: GENERAL_URL });
             const listsSave = http.expectOne({ method: 'PATCH', url: LISTS_URL });
-            expect(generalSave.request.body).toEqual({ display_timezone: null, default_timezone: null });
+            expect(generalSave.request.body).toEqual({ display_timezone: null });
             expect(listsSave.request.body).toEqual({
                 page_size: null,
                 flow_preset_id: { [ORGANIZATION_A.id]: null },
@@ -499,7 +496,7 @@ describe('GeneralSectionComponent', () => {
             headerReset().click();
             fixture.detectChanges();
 
-            expect(savedBody(GENERAL_URL)).toEqual({ display_timezone: null, default_timezone: null });
+            expect(savedBody(GENERAL_URL)).toEqual({ display_timezone: null });
             http.expectOne({ method: 'PATCH', url: LISTS_URL }).flush(NO_LIST_PREFERENCES);
         });
 

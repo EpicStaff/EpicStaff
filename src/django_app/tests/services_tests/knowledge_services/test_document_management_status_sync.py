@@ -9,6 +9,7 @@ from tables.models.knowledge_models import (
     SourceCollection,
     DocumentContent,
     DocumentMetadata,
+    BaseRagType,
     NaiveRag,
     NaiveRagDocumentConfig,
     GraphRag,
@@ -52,11 +53,16 @@ def _make_doc(collection, suffix=""):
 
 def _make_naive_rag(collection, embedding_config):
     """
-    Creates a NaiveRag the way the API does: with a NEW config for every document
-    already in the collection.
+    Creates a NaiveRag. Note: the naive_rag_signals post_save will auto-initialize
+    configs for any documents already in the collection at creation time.
     """
-    return NaiveRagService.create_or_update_naive_rag(
-        collection_id=collection.collection_id, embedder_id=embedding_config.pk
+    base = BaseRagType.objects.create(
+        source_collection=collection, rag_type=BaseRagType.RagType.NAIVE
+    )
+    return NaiveRag.objects.create(
+        base_rag_type=base,
+        embedder=embedding_config,
+        rag_status=NaiveRag.NaiveRagStatus.NEW,
     )
 
 
@@ -71,11 +77,11 @@ class TestDeleteDocumentSync:
     ):
         """Deleting the only doc (COMPLETED naive config) → NaiveRag becomes NEW."""
         collection = _make_collection(default_org, "_dn1")
-        # Create doc FIRST, then naive_rag — creating it adds a config per document.
+        # Create doc FIRST, then naive_rag — the signal auto-creates a config.
         doc = _make_doc(collection, "_dn1")
         rag = _make_naive_rag(collection, test_embedding_config)
 
-        # Creating the RAG added a config with NEW status — flip it to COMPLETED.
+        # The signal auto-created a config with NEW status — flip it to COMPLETED.
         config = NaiveRagDocumentConfig.objects.get(naive_rag=rag, document=doc)
         config.status = NS.COMPLETED
         config.save(update_fields=["status"])
@@ -142,7 +148,7 @@ class TestDeleteDocumentSync:
         doc_extra = _make_doc(collection, "_dboth_extra")  # extra for graph_rag
 
         naive_rag = _make_naive_rag(collection, test_embedding_config)
-        # Creating the RAG added configs for both docs — flip only doc's config to COMPLETED.
+        # Signal auto-created configs for both docs — flip only doc's config to COMPLETED.
         naive_config = NaiveRagDocumentConfig.objects.get(
             naive_rag=naive_rag, document=doc
         )

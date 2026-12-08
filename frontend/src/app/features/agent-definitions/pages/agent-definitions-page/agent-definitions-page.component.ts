@@ -410,12 +410,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                     llm_config: payload.llm_config,
                     fallback_llm_config: payload.fallback_llm_config,
                     fcm_llm_config: payload.fcm_llm_config,
-                    // The limits the user set defaults for; a limit left out takes the server's default.
-                    max_iter: payload.max_iter,
-                    max_execution_time: payload.max_execution_time,
-                    max_tool_calls: payload.max_tool_calls,
-                    tool_timeout: payload.tool_timeout,
-                    max_retry_limit: payload.max_retry_limit,
                 },
                 !!payload.openFirstInstructionInEdit
             );

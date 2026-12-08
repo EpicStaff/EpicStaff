@@ -874,27 +874,6 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(shows(fixture, OTHER_AGENT)).toBe(true);
     });
 
-    it('create body carries my agent limits', () => {
-        const agents = {
-            max_iter: 30,
-            max_execution_time: null,
-            max_tool_calls: 40,
-            tool_timeout: null,
-            max_retry_limit: 0,
-        };
-        TestBed.overrideProvider(ProfileService, {
-            useValue: { currentUserSignal: signal({ id: 7, preferences: { agents } }) },
-        });
-        const { fixture } = renderNamedDraft();
-
-        nameInput(fixture).blur();
-
-        const body = expectAgentRequest('POST', AGENTS_URL).request.body as Record<string, unknown>;
-        expect(body).toMatchObject({ name: DRAFT_NAME, max_iter: 30, max_tool_calls: 40, max_retry_limit: 0 });
-        expect(body['max_execution_time']).toBeUndefined();
-        expect(body['tool_timeout']).toBeUndefined();
-    });
-
     /** A named draft created on leaving its name, then "About this Agent" typed over while the create is under way. */
     async function renderTypingWhileCreating(): Promise<ReturnType<typeof renderEdited> & { create: TestRequest }> {
         const rendered = renderNamedDraft();

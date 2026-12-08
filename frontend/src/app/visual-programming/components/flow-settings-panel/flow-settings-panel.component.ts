@@ -36,7 +36,7 @@ export class FlowSettingsPanelComponent {
     protected readonly flowSettings = inject(FlowSettingsService);
     protected readonly dialogRef = inject(DialogRef);
 
-    /** The flow's own zone for new schedule triggers; `null` follows the account's default timezone. */
+    /** The flow's own zone for new schedule triggers; `null` follows the browser's zone. */
     protected readonly scheduleZoneControl = new FormControl<string | null>(this.flowSettings.flowScheduleZone());
 
     constructor() {

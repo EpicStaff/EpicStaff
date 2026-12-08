@@ -90,17 +90,6 @@ function buildTimezoneOptions(): TimezoneOption[] {
 
 const ALL_TIMEZONE_OPTIONS: TimezoneOption[] = buildTimezoneOptions();
 
-// Stands for an empty value: no zone chosen here, so `zone`, kept elsewhere, is used.
-function buildEmptyValueOption(label: string, zone: string): TimezoneOption {
-    return {
-        value: null,
-        label,
-        offsetLabel: getUtcOffsetLabel(zone),
-        displayLabel: label,
-        searchText: label.toLowerCase(),
-    };
-}
-
 let nextSelectorId = 0;
 
 @Component({
@@ -119,12 +108,6 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
      * as picked rather than as the placeholder. Off by default: a field that must hold a zone leaves it out.
      */
     readonly offerBrowserZone = input<boolean>(false);
-    /**
-     * Offers "Use my default (<zone>)" as the first option, for a field that falls back on a default zone kept
-     * elsewhere. Like the browser option it writes `null`, shows a `null` value as picked, and takes that option's
-     * place. Left out (`null`), the list is as `offerBrowserZone` makes it.
-     */
-    readonly offerDefaultZone = input<string | null>(null);
     /** A class for the dropdown's overlay pane, for a page that styles its pickers' panels alike. */
     readonly panelClass = input<string | string[]>('');
 
@@ -136,18 +119,23 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     readonly activeIndex = signal(-1);
     protected readonly listId = `tz-selector-list-${nextSelectorId++}`;
 
-    /** The option that stands for an empty value, if the list offers one. */
-    private readonly emptyValueOption = computed<TimezoneOption | null>(() => {
-        const defaultZone = this.offerDefaultZone();
-        if (defaultZone) return buildEmptyValueOption(`Use my default (${defaultZone})`, defaultZone);
+    /** "Use browser timezone", the option that stands for an empty value, if the list offers it. */
+    private readonly browserZoneOption = computed<TimezoneOption | null>(() => {
         if (!this.offerBrowserZone()) return null;
         const browserZone = browserTimeZone();
-        return buildEmptyValueOption(`Use browser timezone (${browserZone})`, browserZone);
+        const label = `Use browser timezone (${browserZone})`;
+        return {
+            value: null,
+            label,
+            offsetLabel: getUtcOffsetLabel(browserZone),
+            displayLabel: label,
+            searchText: label.toLowerCase(),
+        };
     });
 
     readonly allOptions = computed(() => {
-        const emptyValueOption = this.emptyValueOption();
-        return emptyValueOption ? [emptyValueOption, ...ALL_TIMEZONE_OPTIONS] : ALL_TIMEZONE_OPTIONS;
+        const browserZoneOption = this.browserZoneOption();
+        return browserZoneOption ? [browserZoneOption, ...ALL_TIMEZONE_OPTIONS] : ALL_TIMEZONE_OPTIONS;
     });
 
     filteredOptions = computed(() => {

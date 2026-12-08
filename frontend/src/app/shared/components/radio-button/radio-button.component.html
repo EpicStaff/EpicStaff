@@ -21,7 +21,6 @@
 
         @for (option of options(); track option.value) {
             <button
-                #optionButton
                 type="button"
                 class="segmented__option"
                 [class.segmented__option--active]="value() === option.value"
@@ -50,7 +49,6 @@
     >
         @for (option of options(); track option.value; let count = $count) {
             <button
-                #optionButton
                 type="button"
                 class="item"
                 [style.width]="`calc(100% / ${count})`"

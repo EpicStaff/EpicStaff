@@ -7,7 +7,7 @@ import { ConfigService } from '../../services/config';
 
 /** The settings one user overrides for one flow; the keys left out follow the account. */
 export interface FlowViewOverride extends Partial<FlowEditorPreferences> {
-    /** IANA zone new schedule triggers in this flow open with; left out, the account's default timezone is used. */
+    /** IANA zone new schedule triggers in this flow open with; left out, the browser's zone is used. */
     readonly default_timezone?: string;
 }
 

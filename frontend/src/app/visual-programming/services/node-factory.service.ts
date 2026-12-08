@@ -2,14 +2,14 @@ import { inject, Injectable } from '@angular/core';
 import { CustomPythonCode, NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
-import { NewCodeDefaultsService } from '../../services/new-code-defaults.service';
+import { UserPreferencesService } from '../../services/auth/user-preferences.service';
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
 import { generateNodeDisplayName } from '../core/helpers/generate-node-display-name.util';
 import { generatePortsForNode } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { findNearestFreePosition, getCollisionBounds, snapPointToGrid } from '../core/helpers/node-placement.utils';
 import { getDefaultNodeSize } from '../core/helpers/node-size.util';
-import { parseMainParameters } from '../core/helpers/python-main-signature.util';
+import { NEW_INPUT_ROW_PATH, parseMainParameters } from '../core/helpers/python-main-signature.util';
 import { defaultScheduleStartDateTime, generateScheduleName } from '../core/helpers/schedule-trigger-defaults.util';
 import { newNodeStorageGrants } from '../core/helpers/storage-grants.util';
 import { NodeModel } from '../core/models/node.model';
@@ -22,7 +22,7 @@ import { FlowSettingsService } from './flow-settings.service';
 export class NodeFactoryService {
     private readonly flowService = inject(FlowService);
     private readonly flowSettings = inject(FlowSettingsService);
-    private readonly newCodeDefaults = inject(NewCodeDefaultsService);
+    private readonly codePreferences = inject(UserPreferencesService).section('code');
 
     createNode(type: NodeType, overrides?: Partial<NodeModel>): NodeModel {
         const id = generateUuid();
@@ -64,14 +64,14 @@ export class NodeFactoryService {
     /**
      * A new schedule already proposes its first run, the one its panel would offer, so the canvas shows
      * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive, and runs in the
-     * user's zone for new schedules in this flow: the flow's own, else the account's default, else the browser's.
+     * zone for new schedules in this flow: the flow's own, else the browser's.
      * A new Python node starts with the user's own code template, else the app's.
      */
     private createDefaultData(type: NodeType): NodeModel['data'] {
         const data = DEFAULT_NODE_DATA[type]?.() ?? {};
         if (type === NodeType.PYTHON) {
             const pythonData = data as CustomPythonCode;
-            return { ...pythonData, code: this.newCodeDefaults.pythonTemplate() ?? pythonData.code };
+            return { ...pythonData, code: this.codePreferences().python_template ?? pythonData.code };
         }
         if (type === NodeType.SCHEDULE_TRIGGER) {
             return {
@@ -83,9 +83,6 @@ export class NodeFactoryService {
         return data as NodeModel['data'];
     }
 }
-
-/** The variable path a new Input List row starts with, as the Python panel adds it: the whole `variables` root. */
-const NEW_INPUT_ROW_PATH = 'variables.';
 
 /**
  * A new Python node lists one Input List row per parameter of its starting `main()`, the rows its panel adds when

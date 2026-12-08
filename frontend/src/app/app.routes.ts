@@ -567,34 +567,6 @@ export const routes: Routes = [
                                             ),
                                     },
                                     {
-                                        path: 'llm',
-                                        loadComponent: () =>
-                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/llm/llm-section.component').then(
-                                                (m) => m.LlmSectionComponent
-                                            ),
-                                    },
-                                    {
-                                        path: 'agents',
-                                        loadComponent: () =>
-                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/agents/agents-section.component').then(
-                                                (m) => m.AgentsSectionComponent
-                                            ),
-                                    },
-                                    {
-                                        path: 'knowledge',
-                                        loadComponent: () =>
-                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/knowledge/knowledge-section.component').then(
-                                                (m) => m.KnowledgeSectionComponent
-                                            ),
-                                    },
-                                    {
-                                        path: 'voice',
-                                        loadComponent: () =>
-                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/voice/voice-section.component').then(
-                                                (m) => m.VoiceSectionComponent
-                                            ),
-                                    },
-                                    {
                                         path: 'code',
                                         loadComponent: () =>
                                             import('./features/role-base-access/pages/profile-page/settings-tab/sections/code/code-section.component').then(

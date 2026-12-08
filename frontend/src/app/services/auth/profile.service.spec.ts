@@ -303,7 +303,6 @@ describe('ProfileService preferences saved while the profile loads', () => {
 
         const general: GeneralPreferences = {
             display_timezone: 'Europe/Kyiv',
-            default_timezone: null,
             chat_send_key: 'enter',
         };
         profile.flush({ ...STORED_USER, preferences: { ...STORED_USER.preferences, general } });

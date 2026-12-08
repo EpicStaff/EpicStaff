@@ -44,7 +44,9 @@
         align-items: center;
         justify-content: space-between;
         gap: 16px;
-        padding: 20px 60px 12px header.$page-inset-left;
+        // Set off from the tabs below by a line across the page, as the page header is from it.
+        padding: 20px 60px 20px header.$page-inset-left;
+        border-bottom: 1px solid var(--color-divider-subtle);
 
         .user-identity {
             display: flex;
@@ -112,7 +114,8 @@
     }
 
     // The tab row's line runs from edge to edge of the page, as the Preferences tab's menu and content under it do; the
-    // tabs keep the page's left inset inside it.
+    // tabs keep the page's left inset inside it. They sit 4px under the line above, as the Administration page's tabs
+    // sit under its header line.
     .profile-tabs {
         margin-top: 4px;
         padding-left: header.$page-inset-left;

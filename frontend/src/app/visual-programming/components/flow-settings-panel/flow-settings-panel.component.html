@@ -78,7 +78,7 @@
             <span class="field-hint">Default for new schedule triggers in this flow</span>
             <app-timezone-selector
                 [formControl]="scheduleZoneControl"
-                [offerDefaultZone]="flowSettings.accountScheduleZone()"
+                [offerBrowserZone]="true"
             />
         </div>
     </div>

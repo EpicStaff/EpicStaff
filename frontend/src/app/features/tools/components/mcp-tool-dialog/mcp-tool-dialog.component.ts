@@ -33,7 +33,6 @@ import {
     SelectItem,
     ValidationErrorsComponent,
 } from '@shared/components';
-import { DEFAULT_MCP_INIT_TIMEOUT, DEFAULT_MCP_TIMEOUT } from '@shared/constants';
 import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives';
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
@@ -43,7 +42,6 @@ import { Observable, of, timer } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { NewCodeDefaultsService } from '../../../../services/new-code-defaults.service';
 import { ToastService } from '../../../../services/notifications';
 import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 
@@ -89,7 +87,6 @@ export class McpToolDialogComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly secretsStorageService = inject(SecretsStorageService);
     private readonly permissionsService = inject(PermissionsService);
-    private readonly codeDefaults = inject(NewCodeDefaultsService);
 
     constructor(
         private dialogRef: DialogRef<GetMcpToolRequest>,
@@ -149,7 +146,6 @@ export class McpToolDialogComponent implements OnInit {
     }
 
     private initializeForm(): void {
-        const timeouts = this.initialTimeouts();
         this.form = new FormGroup({
             name: new FormControl(
                 this.selectedTool?.name || '',
@@ -165,26 +161,19 @@ export class McpToolDialogComponent implements OnInit {
                 Validators.required,
                 Validators.maxLength(255),
             ]),
-            timeout: new FormControl(timeouts.timeout, [Validators.required, Validators.min(1), Validators.max(1800)]),
+            timeout: new FormControl(this.selectedTool?.timeout ?? 30, [
+                Validators.required,
+                Validators.min(1),
+                Validators.max(1800),
+            ]),
             auth_secret_id: new FormControl(this.selectedTool?.auth_secret_id ?? null),
-            init_timeout: new FormControl(timeouts.initTimeout, [
+            init_timeout: new FormControl(this.selectedTool?.init_timeout ?? 10, [
                 Validators.required,
                 Validators.min(1),
                 Validators.max(120),
             ]),
         });
         trackPickedSecrets(this.form, ['auth_secret_id'], this.pickedSecretIds, this.destroyRef);
-    }
-
-    /** An existing tool keeps its own timeouts; a new one starts with the user's defaults. */
-    private initialTimeouts(): { timeout: number; initTimeout: number } {
-        if (this.selectedTool) {
-            return {
-                timeout: this.selectedTool.timeout ?? DEFAULT_MCP_TIMEOUT,
-                initTimeout: this.selectedTool.init_timeout ?? DEFAULT_MCP_INIT_TIMEOUT,
-            };
-        }
-        return { timeout: this.codeDefaults.mcpTimeout(), initTimeout: this.codeDefaults.mcpInitTimeout() };
     }
 
     public onCancel(): void {
@@ -208,11 +197,11 @@ export class McpToolDialogComponent implements OnInit {
             name: formValue.name.trim(),
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
-            timeout: formValue.timeout ?? DEFAULT_MCP_TIMEOUT,
+            timeout: formValue.timeout ?? 30,
             auth_secret_id: this.canUseSecrets()
                 ? (formValue.auth_secret_id ?? null)
                 : (this.selectedTool?.auth_secret_id ?? null),
-            init_timeout: formValue.init_timeout ?? DEFAULT_MCP_INIT_TIMEOUT,
+            init_timeout: formValue.init_timeout ?? 10,
         };
 
         if (this.isEditMode && this.selectedTool) {

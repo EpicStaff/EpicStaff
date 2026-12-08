@@ -1,7 +1,6 @@
 export * from './bulk-delete-params.util';
 export * from './bulk-delete-preview.util';
 export * from './chat-send-key.util';
-export * from './chunk-overlap.util';
 export * from './clipboard.util';
 export * from './code-suggestion-key.util';
 export * from './days-until.util';

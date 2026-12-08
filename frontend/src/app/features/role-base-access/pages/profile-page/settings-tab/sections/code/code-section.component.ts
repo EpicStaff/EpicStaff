@@ -19,14 +19,8 @@ import {
     ToggleSwitchComponent,
 } from '@shared/components';
 import {
-    DEFAULT_MCP_INIT_TIMEOUT,
-    DEFAULT_MCP_TIMEOUT,
     DEFAULT_PYTHON_NODE_CODE,
     MAX_EDITOR_FONT_SIZE,
-    MCP_INIT_TIMEOUT_MAX,
-    MCP_INIT_TIMEOUT_MIN,
-    MCP_TIMEOUT_MAX,
-    MCP_TIMEOUT_MIN,
     MIN_EDITOR_FONT_SIZE,
     MONACO_DEFAULT_FONT_SIZE,
     MONACO_DEFAULT_FONT_SIZE_MAC,
@@ -51,7 +45,6 @@ const TEMPLATE_EXPANDED_STORAGE_KEY = 'settings-code-template-expanded';
 
 let nextCodeSectionId = 0;
 
-type McpTimeoutKey = 'mcp_timeout' | 'mcp_init_timeout';
 type EditorToggleKey = 'editor_word_wrap';
 
 interface EditorToggle {
@@ -61,25 +54,6 @@ interface EditorToggle {
 }
 
 const CODE_DEFAULTS = DEFAULT_USER_PREFERENCES.code;
-
-const MCP_TIMEOUTS: readonly NumberPreference<McpTimeoutKey>[] = [
-    {
-        key: 'mcp_timeout',
-        label: 'MCP request timeout (seconds)',
-        hint: 'How long a new MCP tool waits for the answer to a request',
-        appDefault: DEFAULT_MCP_TIMEOUT,
-        min: MCP_TIMEOUT_MIN,
-        max: MCP_TIMEOUT_MAX,
-    },
-    {
-        key: 'mcp_init_timeout',
-        label: 'MCP connection timeout (seconds)',
-        hint: 'How long a new MCP tool waits for its server session to start',
-        appDefault: DEFAULT_MCP_INIT_TIMEOUT,
-        min: MCP_INIT_TIMEOUT_MIN,
-        max: MCP_INIT_TIMEOUT_MAX,
-    },
-];
 
 /** Monaco's default size differs by OS, so an empty field names it instead of showing a number; the hint gives it. */
 const EDITOR_FONT_SIZE: NumberPreference<'editor_font_size'> = {
@@ -101,8 +75,8 @@ const EDITOR_TOGGLES: readonly EditorToggle[] = [
 ];
 
 /**
- * Settings → Code: the code new Python nodes start with, the timeouts of new MCP tools, and how code editors show
- * code. Its preferences are stored in the `code` section; "Reset to defaults" in the header clears them all at once.
+ * Settings → Code: the code new Python nodes start with and how code editors show code. Its preferences are stored in
+ * the `code` section; "Reset to defaults" in the header clears them all at once.
  */
 @Component({
     selector: 'app-code-section',
@@ -149,8 +123,6 @@ export class CodeSectionComponent {
         const code = this.code();
         return (
             code.python_template !== null ||
-            code.mcp_timeout !== null ||
-            code.mcp_init_timeout !== null ||
             code.editor_font_size !== null ||
             code.editor_word_wrap !== CODE_DEFAULTS.editor_word_wrap
         );
@@ -178,10 +150,8 @@ export class CodeSectionComponent {
     protected readonly templateDefaultNoteId = `python-template-default-${nextCodeSectionId}`;
     protected readonly templateLengthError = `Enter at most ${PYTHON_TEMPLATE_MAX_LENGTH} characters`;
     protected readonly templateEditorHeight = TEMPLATE_EDITOR_HEIGHT;
-    protected readonly timeouts = MCP_TIMEOUTS;
     protected readonly editorFontSize = EDITOR_FONT_SIZE;
     protected readonly editorToggles = EDITOR_TOGGLES;
-    protected readonly mcpGroupTitleId = `mcp-group-title-${nextCodeSectionId}`;
 
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
@@ -224,10 +194,6 @@ export class CodeSectionComponent {
         this.templateEditor().focus();
     }
 
-    protected saveTimeout(key: McpTimeoutKey, value: number | null): void {
-        this.preferencesService.patchSection('code', { [key]: value });
-    }
-
     protected saveEditorFontSize(value: number | null): void {
         this.preferencesService.patchSection('code', { editor_font_size: value });
     }
@@ -239,7 +205,7 @@ export class CodeSectionComponent {
     protected confirmReset(): void {
         confirmResetToDefaults(
             this.confirmationDialog,
-            'New Python nodes and new MCP tools start with the app defaults again, and code editors show code as the app sets it.'
+            'New Python nodes start with the app default code again, and code editors show code as the app sets it.'
         )
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.resetToDefaults());
@@ -250,8 +216,6 @@ export class CodeSectionComponent {
         this.templateText.set(DEFAULT_PYTHON_NODE_CODE);
         this.preferencesService.patchSection('code', {
             python_template: null,
-            mcp_timeout: null,
-            mcp_init_timeout: null,
             editor_font_size: null,
             editor_word_wrap: CODE_DEFAULTS.editor_word_wrap,
         });

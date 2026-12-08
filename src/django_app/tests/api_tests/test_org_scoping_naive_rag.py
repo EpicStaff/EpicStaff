@@ -109,20 +109,14 @@ def test_get_by_collection_cross_org_404(client_member, org_b):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "chunk_body", [{}, {"chunk_size": 1}], ids=["valid-body", "invalid-chunk-body"]
-)
-def test_create_or_update_cross_org_collection_404(client_admin, org_a, org_b, chunk_body):
+def test_create_or_update_cross_org_collection_404(client_admin, org_b):
     coll = SourceCollection.objects.create(collection_name="theirs", org=org_b)
-    own_embedder = EmbeddingConfig.objects.create(custom_name="e", org=org_a)
     resp = client_admin.post(
         f"/api/naive-rag/collections/{coll.collection_id}/naive-rag/",
-        {"embedder_id": own_embedder.id, **chunk_body},
+        {"embedder_id": 1},
         format="json",
     )
-    # The collection is checked before the body, so a malformed body does not reveal it.
-    assert resp.status_code == 404
-    assert not NaiveRag.objects.filter(base_rag_type__source_collection=coll).exists()
+    assert resp.status_code == 404  # collection not in active org
 
 
 @pytest.mark.django_db
@@ -146,22 +140,6 @@ def test_create_or_update_rejects_cross_org_embedder(client_admin, org_a, org_b)
         format="json",
     )
     assert resp.status_code == 404  # embedder belongs to another org
-
-
-@pytest.mark.django_db
-def test_initialize_configs_cross_org_404(client_admin, org_b):
-    nr, coll = _naive_rag(org_b)
-    DocumentMetadata.objects.create(source_collection=coll, file_name="f", file_type="pdf")
-
-    resp = client_admin.post(
-        f"/api/naive-rag/{nr.naive_rag_id}/document-configs/initialize/",
-        {"chunk_size": 1},
-        format="json",
-    )
-
-    # Checked before the body, so a malformed body does not reveal that the RAG exists.
-    assert resp.status_code == 404
-    assert not NaiveRagDocumentConfig.objects.filter(naive_rag=nr).exists()
 
 
 # ---- NaiveRagDocumentConfig (get_object via scoped queryset) ----

@@ -10,18 +10,23 @@ import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from './diff'
 import { buildBulkSavePayload } from './payload';
 
 describe('saving a schedule trigger node just dropped on the canvas', () => {
-    afterEach(() => vi.useRealTimers());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
 
     it('sends an inactive one-time schedule starting at its proposed time', () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date(2026, 9, 23, 12, 41, 7));
-        const user = memberOf(ORGANIZATION_A);
-        const preferences = {
-            ...user.preferences,
-            general: { display_timezone: null, default_timezone: 'Europe/Kyiv' },
-        };
+        // A browser in Kyiv, and a flow with no zone of its own: the new schedule runs in the browser's zone.
+        const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+        vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+            this: Intl.DateTimeFormat
+        ) {
+            return { ...resolvedOptions.call(this), timeZone: 'Europe/Kyiv' };
+        });
         TestBed.configureTestingModule({
-            providers: [{ provide: ProfileService, useValue: { currentUserSignal: signal({ ...user, preferences }) } }],
+            providers: [{ provide: ProfileService, useValue: { currentUserSignal: signal(memberOf(ORGANIZATION_A)) } }],
         });
         const node = TestBed.inject(NodeFactoryService).createNode(NodeType.SCHEDULE_TRIGGER);
         const previous: FlowModel = { nodes: [], connections: [] };

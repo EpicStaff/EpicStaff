@@ -23,11 +23,6 @@ import { EnterBlurDirective, HasPermissionDirective, HideInlineSubtitleOnOverflo
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
-import {
-    allowedFallbackLlmConfig,
-    NewAgentDefaultsService,
-} from '../../../../../../services/new-agent-defaults.service';
-import { NewVoiceDefaultsService } from '../../../../../../services/new-voice-defaults.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
@@ -126,8 +121,6 @@ export class AgentDetailComponent implements OnInit {
     private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
-    private readonly newAgentDefaults = inject(NewAgentDefaultsService);
-    private readonly newVoiceDefaults = inject(NewVoiceDefaultsService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -283,23 +276,6 @@ export class AgentDetailComponent implements OnInit {
             });
         });
 
-        // The org's configs can arrive after a draft opened: its LLMs follow the defaults until the user picks one.
-        effect(() => {
-            const defaultPrimary = this.newAgentDefaults.llmConfig();
-            const defaultFallback = this.newAgentDefaults.fallbackLlmConfig();
-            untracked(() => {
-                if (!this.isCreating() || this.saving()) return;
-                const { llm_config: primary, fallback_llm_config: fallback } = this.form.controls;
-                // A fallback the user picked stays one: the default can't become the primary too.
-                const takenAsFallback = fallback.dirty && fallback.value === defaultPrimary;
-                if (!primary.dirty && !takenAsFallback) this.followDefault('llm_config', defaultPrimary);
-                // Measured against the primary the form holds, which may be the user's, as `onPrimaryLlmSelected` does.
-                if (!fallback.dirty) {
-                    this.followDefault('fallback_llm_config', allowedFallbackLlmConfig(primary.value, defaultFallback));
-                }
-            });
-        });
-
         // Reflect readOnly on the reactive form so text fields render disabled.
         effect(() => {
             if (this.readOnly()) {
@@ -313,8 +289,7 @@ export class AgentDetailComponent implements OnInit {
     ngOnInit(): void {
         // The LLM data (configs/models/providers) is loaded by the embedded
         // app-llm-model-selector itself, which also shows its own loading spinner — so no
-        // redundant load here. The defaults a new agent starts with need the org's default models as well.
-        this.newAgentDefaults.load().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        // redundant load here.
         this.form.valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.dirtyChange.emit(this.hasUnsavedEdits()));
@@ -378,16 +353,10 @@ export class AgentDetailComponent implements OnInit {
     /** The backend rejects a fallback with no primary or equal to it, so drop it in the same save. */
     onPrimaryLlmSelected(): void {
         const { llm_config, fallback_llm_config } = this.form.getRawValue();
-        if (allowedFallbackLlmConfig(llm_config, fallback_llm_config) !== fallback_llm_config) {
+        if (fallback_llm_config != null && (llm_config == null || llm_config === fallback_llm_config)) {
             this.form.controls.fallback_llm_config.setValue(null);
         }
         this.persist(false);
-    }
-
-    /** Shows a default the user hasn't changed; it counts as saved, so it alone leaves nothing unsaved. */
-    private followDefault(key: 'llm_config' | 'fallback_llm_config', value: number | null): void {
-        this.savedSnapshot = { ...this.savedSnapshot, [key]: value };
-        this.form.controls[key].setValue(value);
     }
 
     private keepSavedNameIfEmptied(): void {
@@ -432,19 +401,11 @@ export class AgentDetailComponent implements OnInit {
             tool_timeout: a?.tool_timeout,
             max_consecutive_failures: a?.max_consecutive_failures,
             schema_max_retries: a?.schema_max_retries,
-            // A new agent starts with the limits the user set defaults for.
-            ...(a ? {} : this.newAgentDefaults.limits()),
         });
     }
 
-    /** A new agent's form: empty, but for the LLMs the user's or the org's defaults pick. */
     private emptyValue(): AgentFormValue {
-        return {
-            name: '',
-            description: '',
-            llm_config: untracked(this.newAgentDefaults.llmConfig),
-            fallback_llm_config: untracked(this.newAgentDefaults.fallbackLlmConfig),
-        };
+        return { name: '', description: '', llm_config: null, fallback_llm_config: null };
     }
 
     /**
@@ -517,25 +478,18 @@ export class AgentDetailComponent implements OnInit {
             .getByAgentId(a.id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (realtime) => this.openSettingsDialog(a, realtime, realtime === null),
-                // A failed load is not "no voice settings": the agent may have some, so nothing is prefilled.
-                error: () => this.openSettingsDialog(a, null, false),
+                next: (realtime) => this.openSettingsDialog(a, realtime),
+                error: () => this.openSettingsDialog(a, null),
             });
     }
 
-    /** `newVoiceSettings`: the agent is known to have no voice settings, so the dialog starts with the user's. */
-    private openSettingsDialog(
-        a: AgentDefinition,
-        realtime: RealtimeAgentDefinition | null,
-        newVoiceSettings: boolean
-    ): void {
+    private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
         const data: AgentAdditionalSettingsData = {
             fcm_llm_config: a.fcm_llm_config,
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
             gemini_config: realtime?.gemini_config ?? null,
             voice: realtime?.voice ?? null,
-            newVoiceSettings,
             max_iter: a.max_iter,
             max_rpm: a.max_rpm,
             max_execution_time: a.max_execution_time,
@@ -560,7 +514,6 @@ export class AgentDetailComponent implements OnInit {
                         gemini_config: result.gemini_config,
                         voice: result.voice,
                     },
-                    newVoiceSettings,
                     () => this.emitAgentSave(a, result)
                 );
             });
@@ -593,7 +546,6 @@ export class AgentDetailComponent implements OnInit {
         a: AgentDefinition,
         existing: RealtimeAgentDefinition | null,
         next: RealtimeProviderConfig,
-        newVoiceSettings: boolean,
         onDone: () => void
     ): void {
         const unchanged =
@@ -611,20 +563,13 @@ export class AgentDetailComponent implements OnInit {
         if (existing != null || noneSelected) {
             this.patchRealtimeConfig(a.id, next, onDone);
         } else {
-            this.createRealtimeConfig(a.id, next, newVoiceSettings, onDone);
+            this.createRealtimeConfig(a.id, next, onDone);
         }
     }
 
-    /** New voice settings also take the user's language and stop word, which the dialog does not show. */
-    private createRealtimeConfig(
-        agentId: number,
-        next: RealtimeProviderConfig,
-        newVoiceSettings: boolean,
-        onDone: () => void
-    ): void {
-        const speechSettings = newVoiceSettings ? this.newVoiceDefaults.speechSettings() : {};
+    private createRealtimeConfig(agentId: number, next: RealtimeProviderConfig, onDone: () => void): void {
         this.realtimeApi
-            .create({ agent_definition: agentId, ...speechSettings, ...next })
+            .create({ agent_definition: agentId, ...next })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
@@ -672,7 +617,6 @@ export class AgentDetailComponent implements OnInit {
             llm_config: v.llm_config,
             fallback_llm_config: v.fallback_llm_config,
             fcm_llm_config: null,
-            ...this.newAgentDefaults.limits(),
         });
     }
 

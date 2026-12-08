@@ -4,8 +4,8 @@ from tables.serializers.graph_view_settings_serializers import GraphViewSettings
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 _PERSONAL_NOTE = (
-    "The caller's own flow-editor settings and default timezone for this flow, over their "
-    "account preferences. "
+    "The caller's own flow-editor settings for this flow, over their account preferences, "
+    "and the default timezone for new schedule triggers in it. "
     "Other users never see them, and they are not copied or exported with the flow. Needs "
     "only READ on flows, for every method: they change how the caller sees the flow, never "
     "the flow."
@@ -36,9 +36,9 @@ GRAPH_VIEW_SETTINGS_PUT = {
     "summary": "Replace my view settings for a flow",
     "description": (
         f"{_PERSONAL_NOTE} Replaces the whole value. `settings` takes the keys of the "
-        "flow_editor preference section and `default_timezone`, an IANA zone name that "
-        "overrides the account's `general.default_timezone` for new schedule triggers in "
-        "this flow (leave it out to follow the account; null is rejected). An unknown key "
+        "flow_editor preference section and `default_timezone`, the IANA zone name new "
+        "schedule triggers in this flow open with (leave it out to follow the browser's "
+        "zone; null is rejected). An unknown key "
         "or an invalid value is rejected."
     ),
     "request": GraphViewSettingsSerializer,
@@ -58,7 +58,10 @@ GRAPH_VIEW_SETTINGS_PUT = {
 
 GRAPH_VIEW_SETTINGS_DELETE = {
     "summary": "Drop my view settings for a flow",
-    "description": f"{_PERSONAL_NOTE} The flow then follows the caller's account preferences.",
+    "description": (
+        f"{_PERSONAL_NOTE} The flow then follows the caller's account preferences, and new "
+        "schedule triggers in it the browser's zone."
+    ),
     "responses": {
         204: OpenApiResponse(description="Dropped, or there were none."),
         401: UNAUTHORIZED_401_RESPONSE,

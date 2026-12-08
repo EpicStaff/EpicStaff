@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CustomPythonCode, GetMeResponse, NodeType, UserPreferences } from '@shared/models';
+import { CustomPythonCode, GetMeResponse, NodeType } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
@@ -14,10 +14,16 @@ import { FlowService } from './flow.service';
 import { FlowViewOverrideService } from './flow-view-override.service';
 import { NodeFactoryService } from './node-factory.service';
 
-/** Signs in a member of org A with its preferences changed by `preferences`; replaces the profile before anything reads it. */
-function signInWith(preferences: (current: UserPreferences) => UserPreferences): void {
+/**
+ * Signs in a member whose own code for new Python nodes is `pythonTemplate` (`null`: none); replaces the testing module
+ * before anything reads the profile.
+ */
+function signIn(pythonTemplate: string | null = null): void {
     const user = memberOf(ORGANIZATION_A);
-    const signedIn: GetMeResponse = { ...user, preferences: preferences(user.preferences) };
+    const signedIn: GetMeResponse = {
+        ...user,
+        preferences: { ...user.preferences, code: { ...user.preferences.code, python_template: pythonTemplate } },
+    };
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
         providers: [
@@ -27,16 +33,6 @@ function signInWith(preferences: (current: UserPreferences) => UserPreferences):
             { provide: ProfileService, useValue: { currentUserSignal: signal(signedIn) } },
         ],
     });
-}
-
-/** Signs in a user whose default timezone for new schedules is `zone`. */
-function signInWithDefaultTimezone(zone: string): void {
-    signInWith((preferences) => ({ ...preferences, general: { ...preferences.general, default_timezone: zone } }));
-}
-
-/** Signs in a user whose own code for new Python nodes is `template`; `null` leaves it to the app's. */
-function signInWithPythonTemplate(template: string | null): void {
-    signInWith((preferences) => ({ ...preferences, code: { ...preferences.code, python_template: template } }));
 }
 
 /** Opens flow 5 with the signed-in user's own zone for its new schedule triggers. */
@@ -105,15 +101,15 @@ describe('NodeFactoryService', () => {
         expect(factory.createNode(NodeType.TASK).nodeNumber).toBe(5);
     });
 
-    it("runs in the flow's own zone, ahead of the account's default", () => {
-        signInWithDefaultTimezone('Asia/Tokyo');
+    it("runs in the flow's own zone", () => {
+        signIn();
         openFlowWithScheduleZone('America/New_York');
 
         expect(createScheduleTrigger().data.timezone).toBe('America/New_York');
     });
 
     it("keeps the zone of a trigger it copies, whatever the flow's zone", () => {
-        signInWithDefaultTimezone('Asia/Tokyo');
+        signIn();
         openFlowWithScheduleZone('America/New_York');
         const copied: ScheduleTriggerNodeData = {
             ...(DEFAULT_NODE_DATA[NodeType.SCHEDULE_TRIGGER]!() as ScheduleTriggerNodeData),
@@ -155,7 +151,7 @@ describe('NodeFactoryService python code', () => {
     }
 
     it('starts a new python node with my template and an Input List row for each of its parameters', () => {
-        signInWithPythonTemplate('def main(payload, retries: int = 3, **kwargs):\n    return payload\n');
+        signIn('def main(payload, retries: int = 3, **kwargs):\n    return payload\n');
 
         const created = createPythonNode();
 
@@ -164,8 +160,8 @@ describe('NodeFactoryService python code', () => {
         expect(created.input_map).toEqual({ payload: 'variables.', retries: 'variables.' });
     });
 
-    it('starts a new python node with the app template when I have none', () => {
-        signInWithPythonTemplate(null);
+    it('starts a new python node with the app code and no inputs when I have no template', () => {
+        signIn(null);
 
         const created = createPythonNode();
 
@@ -174,7 +170,7 @@ describe('NodeFactoryService python code', () => {
     });
 
     it('keeps the code and inputs of a node created from given data, whatever my template', () => {
-        signInWithPythonTemplate('def main(payload):\n    return payload\n');
+        signIn('def main(payload):\n    return payload\n');
         const given: CustomPythonCode = {
             name: 'Parse order',
             code: 'def main(order):\n    return order\n',

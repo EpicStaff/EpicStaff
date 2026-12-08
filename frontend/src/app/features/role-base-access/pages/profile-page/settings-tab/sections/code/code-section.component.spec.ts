@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService } from '@shared/components';
-import { CodeDefaults, GetMeResponse } from '@shared/models';
+import { CodePreferences, GetMeResponse } from '@shared/models';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { of } from 'rxjs';
 
@@ -26,14 +26,10 @@ import { CodeSectionComponent } from './code-section.component';
 const CODE_URL = '/api/profile/preferences/code/';
 const APP_DEFAULT_TEMPLATE = 'def main():\n    return\n';
 const TEMPLATE = 'Python node template';
-const REQUEST_TIMEOUT = 'MCP request timeout (seconds)';
-const CONNECTION_TIMEOUT = 'MCP connection timeout (seconds)';
 const FONT_SIZE = 'Font size';
 
-const NO_CODE_DEFAULTS: CodeDefaults = {
+const NO_CODE_PREFERENCES: CodePreferences = {
     python_template: null,
-    mcp_timeout: null,
-    mcp_init_timeout: null,
     editor_font_size: null,
     editor_word_wrap: true,
 };
@@ -81,12 +77,12 @@ describe('CodeSectionComponent', () => {
         localStorage.clear();
     });
 
-    function render(code: Partial<CodeDefaults> = {}): void {
+    function render(code: Partial<CodePreferences> = {}): void {
         const user: GetMeResponse = memberOf(ORGANIZATION_A);
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         http.expectOne({ method: 'GET', url: PROFILE_URL }).flush({
             ...user,
-            preferences: { ...user.preferences, code: { ...NO_CODE_DEFAULTS, ...code } },
+            preferences: { ...user.preferences, code: { ...NO_CODE_PREFERENCES, ...code } },
         });
         fixture = TestBed.createComponent(CodeSectionComponent);
         fixture.detectChanges();
@@ -96,13 +92,10 @@ describe('CodeSectionComponent', () => {
         return fixture.nativeElement as HTMLElement;
     }
 
-    function templateEditor(): CodeEditorComponent {
-        return fixture.debugElement.query(By.directive(CodeEditorComponent)).componentInstance as CodeEditorComponent;
-    }
-
     /** The code the template editor shows. */
     function shownTemplate(): string {
-        return templateEditor().pythonCode;
+        return (fixture.debugElement.query(By.directive(CodeEditorComponent)).componentInstance as CodeEditorComponent)
+            .pythonCode;
     }
 
     /** What the editor reports as the user types (Monaco itself does not run here). */
@@ -111,12 +104,10 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    function numberInput(label: string): HTMLInputElement {
-        return element().querySelector<HTMLInputElement>(`app-settings-number-input input[aria-label="${label}"]`)!;
-    }
-
-    function typeNumber(label: string, text: string): void {
-        const input = numberInput(label);
+    function typeFontSize(text: string): void {
+        const input = element().querySelector<HTMLInputElement>(
+            `app-settings-number-input input[aria-label="${FONT_SIZE}"]`
+        )!;
         input.value = text;
         input.dispatchEvent(new Event('input'));
         fixture.detectChanges();
@@ -142,7 +133,7 @@ describe('CodeSectionComponent', () => {
     function savedBody(): unknown {
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
         const save = http.expectOne({ method: 'PATCH', url: CODE_URL });
-        save.flush({ ...NO_CODE_DEFAULTS, ...(save.request.body as Partial<CodeDefaults>) });
+        save.flush({ ...NO_CODE_PREFERENCES, ...(save.request.body as Partial<CodePreferences>) });
         fixture.detectChanges();
         return save.request.body;
     }
@@ -152,132 +143,118 @@ describe('CodeSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: CODE_URL });
     }
 
-    it.each([
-        {
-            case: 'a template of my own',
-            stored: null,
-            text: 'def main():\n    return 1\n',
-            saved: 'def main():\n    return 1\n',
-        },
-        { case: 'the app default template', stored: 'def main(): pass', text: APP_DEFAULT_TEMPLATE, saved: null },
-        { case: 'a blank template', stored: 'def main(): pass', text: '  \n', saved: null },
-        { case: 'a template of 20000 characters', stored: null, text: 'a'.repeat(20000), saved: 'a'.repeat(20000) },
-    ])('editing in $case saves it as mine or as none', ({ stored, text, saved }) => {
-        render({ python_template: stored });
+    describe('Python node template', () => {
+        it.each([
+            {
+                case: 'a template of my own',
+                stored: null,
+                text: 'def main():\n    return 1\n',
+                saved: 'def main():\n    return 1\n',
+            },
+            { case: 'the app default template', stored: 'def main(): pass', text: APP_DEFAULT_TEMPLATE, saved: null },
+            { case: 'a blank template', stored: 'def main(): pass', text: '  \n', saved: null },
+            {
+                case: 'a template of 20000 characters',
+                stored: null,
+                text: 'a'.repeat(20000),
+                saved: 'a'.repeat(20000),
+            },
+        ])('editing in $case saves it as mine or as none', ({ stored, text, saved }) => {
+            render({ python_template: stored });
 
-        editTemplate(text);
+            editTemplate(text);
 
-        expect(savedBody()).toEqual({ python_template: saved });
-    });
-
-    it('does not save a template of 20001 characters', () => {
-        render();
-
-        editTemplate('a'.repeat(20001));
-
-        expectNoSave();
-    });
-
-    it('shows the stored template again when the server rejects the edit', () => {
-        render({ python_template: 'def main(): pass' });
-
-        editTemplate('def main(): return 2');
-        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-        http.expectOne({ method: 'PATCH', url: CODE_URL }).flush(
-            { python_template: ['Enter at most 20000 characters.'] },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        fixture.detectChanges();
-
-        expect(shownTemplate()).toBe('def main(): pass');
-    });
-
-    it('the template reset saves no template of mine', () => {
-        render({ python_template: 'def main(): pass' });
-
-        resetButton(TEMPLATE).click();
-        fixture.detectChanges();
-
-        expect(savedBody()).toEqual({ python_template: null });
-    });
-
-    it.each([
-        { label: REQUEST_TIMEOUT, text: '1', saved: { mcp_timeout: 1 } },
-        { label: REQUEST_TIMEOUT, text: '1800', saved: { mcp_timeout: 1800 } },
-        { label: CONNECTION_TIMEOUT, text: '1', saved: { mcp_init_timeout: 1 } },
-        { label: CONNECTION_TIMEOUT, text: '120', saved: { mcp_init_timeout: 120 } },
-        { label: FONT_SIZE, text: '12', saved: { editor_font_size: 12 } },
-        { label: FONT_SIZE, text: '18', saved: { editor_font_size: 18 } },
-    ])('$label $text is saved', ({ label, text, saved }) => {
-        render();
-
-        typeNumber(label, text);
-
-        expect(savedBody()).toEqual(saved);
-    });
-
-    it.each([
-        { label: REQUEST_TIMEOUT, text: '0' },
-        { label: REQUEST_TIMEOUT, text: '1801' },
-        { label: CONNECTION_TIMEOUT, text: '0' },
-        { label: CONNECTION_TIMEOUT, text: '121' },
-        { label: FONT_SIZE, text: '11' },
-        { label: FONT_SIZE, text: '19' },
-    ])('$label $text is not saved', ({ label, text }) => {
-        render();
-
-        typeNumber(label, text);
-
-        expectNoSave();
-    });
-
-    it('the font size reset saves no size of mine', () => {
-        render({ editor_font_size: 16 });
-
-        resetButton(FONT_SIZE).click();
-        fixture.detectChanges();
-
-        expect(savedBody()).toEqual({ editor_font_size: null });
-    });
-
-    it('switching Word wrap off saves it', () => {
-        render();
-
-        wordWrapToggle().click();
-        fixture.detectChanges();
-
-        expect(savedBody()).toEqual({ editor_word_wrap: false });
-    });
-
-    it('"Reset to defaults" clears every setting in one save', () => {
-        render({
-            python_template: 'def main(): pass',
-            mcp_timeout: 120,
-            mcp_init_timeout: 25,
-            editor_font_size: 16,
-            editor_word_wrap: false,
+            expect(savedBody()).toEqual({ python_template: saved });
         });
 
-        headerReset().click();
-        fixture.detectChanges();
+        it('does not save a template of 20001 characters', () => {
+            render();
 
-        expect(savedBody()).toEqual({
-            python_template: null,
-            mcp_timeout: null,
-            mcp_init_timeout: null,
-            editor_font_size: null,
-            editor_word_wrap: true,
+            editTemplate('a'.repeat(20001));
+
+            expectNoSave();
+        });
+
+        it('shows the stored template again when the server rejects the edit', () => {
+            render({ python_template: 'def main(): pass' });
+
+            editTemplate('def main(): return 2');
+            vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+            http.expectOne({ method: 'PATCH', url: CODE_URL }).flush(
+                { python_template: ['Enter at most 20000 characters.'] },
+                { status: 400, statusText: 'Bad Request' }
+            );
+            fixture.detectChanges();
+
+            expect(shownTemplate()).toBe('def main(): pass');
+        });
+
+        it('the template reset saves no template of mine', () => {
+            render({ python_template: 'def main(): pass' });
+
+            resetButton(TEMPLATE).click();
+            fixture.detectChanges();
+
+            expect(savedBody()).toEqual({ python_template: null });
         });
     });
 
-    it('"Reset to defaults" changes nothing when the user cancels', () => {
-        render({ python_template: 'def main(): pass' });
-        confirmsReset = false;
+    describe('editor', () => {
+        it.each(['12', '18'])('font size %s is saved', (text) => {
+            render();
 
-        headerReset().click();
-        fixture.detectChanges();
+            typeFontSize(text);
 
-        expectNoSave();
-        expect(shownTemplate()).toBe('def main(): pass');
+            expect(savedBody()).toEqual({ editor_font_size: Number(text) });
+        });
+
+        it.each(['11', '19'])('font size %s is not saved', (text) => {
+            render();
+
+            typeFontSize(text);
+
+            expectNoSave();
+        });
+
+        it('the font size reset saves no size of mine', () => {
+            render({ editor_font_size: 16 });
+
+            resetButton(FONT_SIZE).click();
+            fixture.detectChanges();
+
+            expect(savedBody()).toEqual({ editor_font_size: null });
+        });
+
+        it('switching Word wrap off saves it', () => {
+            render();
+
+            wordWrapToggle().click();
+            fixture.detectChanges();
+
+            expect(savedBody()).toEqual({ editor_word_wrap: false });
+        });
+    });
+
+    describe('"Reset to defaults"', () => {
+        it('clears every setting in one save', () => {
+            render({ python_template: 'def main(): pass', editor_font_size: 16, editor_word_wrap: false });
+
+            headerReset().click();
+            fixture.detectChanges();
+
+            expect(savedBody()).toEqual({ python_template: null, editor_font_size: null, editor_word_wrap: true });
+            expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
+        });
+
+        it('changes nothing when the user cancels', () => {
+            render({ python_template: 'def main(): pass', editor_font_size: 16 });
+            confirmsReset = false;
+
+            headerReset().click();
+            fixture.detectChanges();
+
+            expectNoSave();
+            expect(shownTemplate()).toBe('def main(): pass');
+        });
     });
 });

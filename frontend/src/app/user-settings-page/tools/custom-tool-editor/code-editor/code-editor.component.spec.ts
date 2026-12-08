@@ -1,7 +1,7 @@
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
-import { CodeDefaults } from '@shared/models';
+import { CodePreferences } from '@shared/models';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 
@@ -14,7 +14,7 @@ import { CodeEditorComponent } from './code-editor.component';
 describe('CodeEditorComponent', () => {
     let fixture: ComponentFixture<CodeEditorComponent>;
     // The signed-in user, with the code preferences they stored; the rest of their preferences are the defaults.
-    const currentUser = signal<{ id: number; preferences: { code: Partial<CodeDefaults> } }>({
+    const currentUser = signal<{ id: number; preferences: { code: Partial<CodePreferences> } }>({
         id: 1,
         preferences: { code: {} },
     });

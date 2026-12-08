@@ -47,10 +47,10 @@
         min-width: 0;
     }
 
-    // A picker here always shows a value: with nothing stored, the option that stands for it ("None", "Auto", the org
-    // default). The shared pickers draw that as a placeholder, in grey; here it is a value like any other, so it takes
-    // the text colour. Deep, as each picker draws its own trigger.
-    ::ng-deep :is(.selector__btn--placeholder, .selected-model.placeholder, .placeholder-text) {
+    // A picker here always shows a value: with nothing stored, the option that stands for it ("None"). The shared
+    // picker draws that as a placeholder, in grey; here it is a value like any other, so it takes the text colour.
+    // Deep, as the picker draws its own trigger.
+    ::ng-deep .selector__btn--placeholder {
         color: var(--color-text-primary);
     }
 }

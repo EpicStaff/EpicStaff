@@ -88,6 +88,23 @@ def test_posting_an_embedder_creates_then_switches_the_collections_rag(
     assert NaiveRag.objects.filter(base_rag_type__source_collection=source_collection).count() == 1
 
 
+def test_creating_the_rag_gives_every_document_a_default_config(
+    auth_client, source_collection, multiple_documents, test_embedding_config
+):
+    url = reverse("naive-rag-collection", args=[source_collection.collection_id])
+
+    response = auth_client.post(url, {"embedder_id": test_embedding_config.pk}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    configs = NaiveRagDocumentConfig.objects.filter(
+        naive_rag__base_rag_type__source_collection=source_collection
+    )
+    assert {
+        (config.document_id, config.chunk_strategy, config.chunk_size, config.chunk_overlap)
+        for config in configs
+    } == {(document.document_id, "token", 1000, 150) for document in multiple_documents}
+
+
 @pytest.mark.parametrize("missing", ["collection", "embedder"])
 def test_creating_a_rag_for_something_missing_is_404(auth_client, source_collection, test_embedding_config, missing):
     collection_id = MISSING if missing == "collection" else source_collection.collection_id
@@ -99,116 +116,6 @@ def test_creating_a_rag_for_something_missing_is_404(auth_client, source_collect
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert not NaiveRag.objects.exists()
-
-
-def _chunk_settings(config_filter):
-    return sorted(
-        NaiveRagDocumentConfig.objects.filter(**config_filter).values_list(
-            "document_id", "chunk_strategy", "chunk_size", "chunk_overlap"
-        )
-    )
-
-
-@pytest.mark.parametrize(
-    ("chunk_body", "expected_settings"),
-    [
-        ({}, ("token", 1000, 150)),
-        ({"chunk_strategy": "character", "chunk_size": 500, "chunk_overlap": 50}, ("character", 500, 50)),
-        ({"chunk_size": 1200}, ("token", 1200, 150)),
-        ({"chunk_size": 20, "chunk_overlap": 0}, ("token", 20, 0)),
-        ({"chunk_size": 8000, "chunk_overlap": 1000}, ("token", 8000, 1000)),
-        ({"chunk_overlap": 500}, ("token", 1000, 500)),
-        ({"chunk_size": 300}, ("token", 300, 150)),
-    ],
-    ids=[
-        "app-defaults",
-        "all-passed",
-        "size-only",
-        "lowest-limits",
-        "highest-limits",
-        "overlap-exactly-half-the-default-size",
-        "size-exactly-twice-the-default-overlap",
-    ],
-)
-def test_creating_a_rag_gives_every_document_a_config_with_the_passed_chunk_settings(
-    auth_client, source_collection, multiple_documents, test_embedding_config, chunk_body, expected_settings
-):
-    response = auth_client.post(
-        reverse("naive-rag-collection", args=[source_collection.collection_id]),
-        {"embedder_id": test_embedding_config.pk, **chunk_body},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert _chunk_settings({"naive_rag__base_rag_type__source_collection": source_collection}) == sorted(
-        (document.document_id, *expected_settings) for document in multiple_documents
-    )
-
-
-# Each limit row keeps the other field clear of the half-size check, so only the limit can refuse it.
-@pytest.mark.parametrize(
-    "chunk_body",
-    [
-        {"chunk_size": 19, "chunk_overlap": 0},
-        {"chunk_size": 8001},
-        {"chunk_overlap": -1},
-        {"chunk_size": 4000, "chunk_overlap": 1001},
-        {"chunk_overlap": 501},
-        {"chunk_size": 299},
-        {"chunk_size": 101, "chunk_overlap": 51},
-        {"chunk_strategy": "markdown"},
-    ],
-    ids=[
-        "size-below-minimum",
-        "size-above-maximum",
-        "overlap-below-minimum",
-        "overlap-above-maximum",
-        "overlap-just-over-half-the-default-size",
-        "size-just-under-twice-the-default-overlap",
-        "odd-size-rounds-the-half-down",
-        "strategy-not-for-every-file-type",
-    ],
-)
-def test_creating_a_rag_with_invalid_chunk_settings_is_400_and_creates_nothing(
-    auth_client, source_collection, multiple_documents, test_embedding_config, chunk_body
-):
-    response = auth_client.post(
-        reverse("naive-rag-collection", args=[source_collection.collection_id]),
-        {"embedder_id": test_embedding_config.pk, **chunk_body},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert not NaiveRag.objects.exists()
-    assert not NaiveRagDocumentConfig.objects.exists()
-
-
-def test_switching_the_embedder_ignores_the_chunk_settings(
-    auth_client, source_collection, multiple_documents, test_embedding_config, default_org
-):
-    url = reverse("naive-rag-collection", args=[source_collection.collection_id])
-    auth_client.post(url, {"embedder_id": test_embedding_config.pk}, format="json")
-    configs_before = _chunk_settings({"naive_rag__base_rag_type__source_collection": source_collection})
-    DocumentMetadata.objects.create(
-        source_collection=source_collection,
-        document_content=DocumentContent.objects.create(content=b"Added later"),
-        file_name="added_later.pdf",
-        file_type="pdf",
-        file_size=1024,
-    )
-    other_embedder = EmbeddingConfig.objects.create(
-        custom_name="Switched Embedder", model=test_embedding_config.model, org=default_org
-    )
-
-    response = auth_client.post(
-        url,
-        {"embedder_id": other_embedder.pk, "chunk_strategy": "character", "chunk_size": 500, "chunk_overlap": 50},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert NaiveRag.objects.get(base_rag_type__source_collection=source_collection).embedder == other_embedder
-    assert _chunk_settings({"naive_rag__base_rag_type__source_collection": source_collection}) == configs_before
 
 
 def test_the_rag_is_read_by_collection_and_by_id(auth_client, source_collection, empty_collection, naive_rag):
@@ -253,31 +160,6 @@ def test_initialize_creates_default_configs_only_for_documents_without_one(
     assert {(c.chunk_strategy, c.chunk_size, c.chunk_overlap) for c in list(configs.values())[1:]} == {("token", 1000, 150)}
     listed = auth_client.get(reverse("document-config-list", args=[naive_rag.naive_rag_id])).json()
     assert listed["total_configs"] == len(listed["configs"]) == 3
-
-
-# The chunk settings rules are the create endpoint's (one serializer); these pin that initialize applies them.
-def test_initialize_gives_new_configs_the_passed_chunk_settings(auth_client, naive_rag, multiple_documents):
-    response = auth_client.post(
-        reverse("naive-rag-initialize-configs", args=[naive_rag.naive_rag_id]),
-        {"chunk_strategy": "character", "chunk_size": 500, "chunk_overlap": 50},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED
-    assert _chunk_settings({"naive_rag": naive_rag}) == sorted(
-        (document.document_id, "character", 500, 50) for document in multiple_documents
-    )
-
-
-def test_initialize_with_invalid_chunk_settings_is_400_and_creates_nothing(auth_client, naive_rag, multiple_documents):
-    response = auth_client.post(
-        reverse("naive-rag-initialize-configs", args=[naive_rag.naive_rag_id]),
-        {"chunk_size": 100, "chunk_overlap": 51},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert not NaiveRagDocumentConfig.objects.exists()
 
 
 def test_a_get_never_creates_configs(auth_client, naive_rag, multiple_documents):

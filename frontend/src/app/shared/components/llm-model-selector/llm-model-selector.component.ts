@@ -17,7 +17,6 @@ import {
     OnInit,
     Output,
     signal,
-    viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
@@ -34,7 +33,6 @@ import {
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
 import { finalize, Observable } from 'rxjs';
 
-import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
 import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
@@ -58,7 +56,6 @@ const PANEL_MIN_WIDTH_PX = 280;
         HasPermissionDirective,
         MatTooltip,
         NgTemplateOutlet,
-        TooltipOnOverflowDirective,
     ],
     providers: [
         {
@@ -89,8 +86,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                     [class.open]="isDropdownOpen()"
                     [disabled]="isLoading"
                     [attr.aria-expanded]="isDropdownOpen()"
-                    appTooltipOnOverflow=".model-text, .placeholder-text"
-                    [matTooltip]="triggerLabel()"
+                    [matTooltip]="placeholder"
                     (click)="toggleDropdown($event)"
                 >
                     <ng-container *ngTemplateOutlet="selectedModel" />
@@ -472,8 +468,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     @Output() modelSelected = new EventEmitter<number>();
 
-    private readonly trigger = viewChild('trigger', { read: ElementRef<HTMLButtonElement> });
-
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
     private readonly destroyRef = inject(DestroyRef);
@@ -633,19 +627,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onTouched();
         this.modelSelected.emit(config.id);
         this.closeDropdown();
-    }
-
-    /** Focuses the trigger; a read-only selector has none to focus. */
-    focus(): void {
-        this.trigger()?.nativeElement.focus();
-    }
-
-    /** The trigger's text in full, for its tooltip while the trigger cuts it. */
-    protected triggerLabel(): string {
-        const config = this.selectedConfig();
-        if (!config) return this.placeholder;
-        const modelName = config.modelDetails?.name || 'Unknown Model';
-        return config.custom_name ? `${modelName} (${config.custom_name})` : modelName;
     }
 
     getProviderIcon(config: SelectorConfig): string {

@@ -3,13 +3,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, GetMcpToolRequest, GetMeResponse, ResourceCode } from '@shared/models';
+import { ActionCode, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { ProfileService } from '../../../../services/auth/profile.service';
-import { memberOf, ORGANIZATION_A } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { McpToolDialogComponent } from './mcp-tool-dialog.component';
@@ -24,18 +22,6 @@ const existingTool = {
     init_timeout: 10,
 } as GetMcpToolRequest;
 
-/** A signed-in user who set the timeouts of new MCP tools in their settings. */
-function userWithMyTimeouts(): GetMeResponse {
-    const user = memberOf(ORGANIZATION_A);
-    return {
-        ...user,
-        preferences: {
-            ...user.preferences,
-            code: { ...user.preferences.code, mcp_timeout: 120, mcp_init_timeout: 25 },
-        },
-    };
-}
-
 function create(canUseSecrets: boolean, selectedTool?: GetMcpToolRequest) {
     TestBed.configureTestingModule({
         providers: [
@@ -45,7 +31,6 @@ function create(canUseSecrets: boolean, selectedTool?: GetMcpToolRequest) {
             { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } },
             { provide: DIALOG_DATA, useValue: { selectedTool } },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
-            { provide: ProfileService, useValue: { currentUserSignal: signal(userWithMyTimeouts()) } },
             {
                 provide: SecretsStorageService,
                 useValue: {
@@ -95,28 +80,5 @@ describe('McpToolDialogComponent auth secret on save', () => {
 
         const request = httpMock.expectOne((req) => req.url.startsWith('/api/mcp-tools/') && req.method === method);
         expect(request.request.body.auth_secret_id).toBe(expectedSecretId);
-    });
-});
-
-describe('McpToolDialogComponent timeouts on save', () => {
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
-
-    it.each([
-        ['a new tool sends the timeouts from my settings', undefined, 'POST', { timeout: 120, init_timeout: 25 }],
-        [
-            'an existing tool keeps its own timeouts',
-            { ...existingTool, timeout: 45, init_timeout: 5 },
-            'PUT',
-            { timeout: 45, init_timeout: 5 },
-        ],
-    ])('%s', (_name, selectedTool, method, expectedTimeouts) => {
-        const { component, httpMock } = create(true, selectedTool);
-        component.form.patchValue({ name: 'Search', transport: 'https://mcp.example.com/sse', tool_name: 'search' });
-
-        component.onSave();
-
-        const request = httpMock.expectOne((req) => req.url.startsWith('/api/mcp-tools/') && req.method === method);
-        expect(request.request.body).toEqual(expect.objectContaining(expectedTimeouts));
     });
 });

@@ -32,6 +32,7 @@ import {
     diffNames,
     haveSameNames,
     namedKeys,
+    NEW_INPUT_ROW_PATH,
     parseMainParameters,
     planInputListChanges,
     rewriteMainParameters,
@@ -424,7 +425,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
             }
             for (const key of testKeys) {
                 if (!(key in inputMapValue)) {
-                    inputMapValue[key] = 'variables.';
+                    inputMapValue[key] = NEW_INPUT_ROW_PATH;
                 }
             }
         }

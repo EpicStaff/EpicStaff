@@ -117,14 +117,3 @@
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);
 }
-
-// The MCP tools' defaults, apart from the editor and its settings above them; closer than the page's groups, as they
-// share one section.
-.mcp-group {
-    margin-top: 24px;
-}
-
-.mcp-group__title {
-    @include layout.group-title;
-    margin: 0 0 layout.$group-title-gap;
-}

@@ -1,8 +1,7 @@
-import { computed, inject, Injectable, Signal, signal, WritableSignal } from '@angular/core';
+import { computed, Injectable, Signal, signal, WritableSignal } from '@angular/core';
 import { Observable, of } from 'rxjs';
 import { map, switchMap, tap } from 'rxjs/operators';
 
-import { NewKnowledgeDefaultsService } from '../../../../../../services/new-knowledge-defaults.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { IndexingEstimate } from '../../../../models/base-rag.model';
 import { CreateNaiveRag } from '../../../../models/naive-rag.model';
@@ -41,8 +40,6 @@ export class NaiveRagStrategy implements RagCreationStrategy {
             );
     });
 
-    private readonly knowledgeDefaults = inject(NewKnowledgeDefaultsService);
-
     constructor(
         private naiveRagService: NaiveRagService,
         private ragIndexingService: RagIndexingService,
@@ -53,13 +50,10 @@ export class NaiveRagStrategy implements RagCreationStrategy {
     ) {}
 
     create(collectionId: number, embedderId: number): Observable<boolean> {
-        // A new RAG's document configs start with the user's chunk settings.
-        return this.naiveRagService
-            .createRagForCollection(collectionId, embedderId, this.knowledgeDefaults.chunkSettings())
-            .pipe(
-                tap((res) => this.naiveRagSignal.set(res.naive_rag)),
-                map(() => true)
-            );
+        return this.naiveRagService.createRagForCollection(collectionId, embedderId).pipe(
+            tap((res) => this.naiveRagSignal.set(res.naive_rag)),
+            map(() => true)
+        );
     }
 
     getRagId(): number | null {

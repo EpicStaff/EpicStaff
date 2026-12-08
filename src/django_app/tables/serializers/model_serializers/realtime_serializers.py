@@ -4,6 +4,7 @@ from agents.models.agent_models import AgentDefinition
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from django.conf import settings
+from django.core.validators import RegexValidator
 from rbac.authorship import (
     OMIT_AUTHORSHIP_CONTEXT_KEY,
     AuthorStampingSerializerMixin,
@@ -39,7 +40,6 @@ from tables.services.twilio_service import (
     TwilioService,
 )
 from tables.services.webhook_reachability import twilio_voice_url_error
-from tables.validators.language_code_validator import validate_iso_639_1_language
 
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
@@ -54,7 +54,12 @@ class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
         allow_blank=True,
-        validators=[validate_iso_639_1_language],
+        validators=[
+            RegexValidator(
+                r"^[a-z]{2}$",
+                message="Language must be a lowercase ISO-639-1 code, e.g. 'en'.",
+            )
+        ],
     )
     openai_config = OrgScopedPrimaryKeyRelatedField(
         queryset=OpenAIRealtimeConfig.objects.all(), required=False, allow_null=True
