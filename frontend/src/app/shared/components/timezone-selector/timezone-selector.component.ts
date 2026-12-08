@@ -119,12 +119,6 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
      * as picked rather than as the placeholder. Off by default: a field that must hold a zone leaves it out.
      */
     readonly offerBrowserZone = input<boolean>(false);
-    /**
-     * Offers "Use my default (<zone>)" as the first option, for a field that falls back on a default zone kept
-     * elsewhere. Like the browser option it writes `null`, shows a `null` value as picked, and takes that option's
-     * place. Left out (`null`), the list is as `offerBrowserZone` makes it.
-     */
-    readonly offerDefaultZone = input<string | null>(null);
 
     open = signal(false);
     isDisabled = signal(false);
@@ -136,8 +130,6 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
 
     /** The option that stands for an empty value, if the list offers one. */
     private readonly emptyValueOption = computed<TimezoneOption | null>(() => {
-        const defaultZone = this.offerDefaultZone();
-        if (defaultZone) return buildEmptyValueOption(`Use my default (${defaultZone})`, defaultZone);
         if (!this.offerBrowserZone()) return null;
         const browserZone = browserTimeZone();
         return buildEmptyValueOption(`Use browser timezone (${browserZone})`, browserZone);

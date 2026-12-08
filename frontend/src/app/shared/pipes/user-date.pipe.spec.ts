@@ -60,7 +60,7 @@ describe('UserDatePipe', () => {
     }
 
     it('formats in the display zone not the browser zone', () => {
-        signIn({ display_timezone: 'America/New_York', default_timezone: null });
+        signIn({ display_timezone: 'America/New_York' });
 
         expect(render('2026-07-01T12:00:00Z', 'HH:mm').shown()).toBe('08:00');
     });
@@ -69,13 +69,13 @@ describe('UserDatePipe', () => {
         vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
             timeZone: 'Asia/Tokyo',
         } as Intl.ResolvedDateTimeFormatOptions);
-        signIn({ display_timezone: null, default_timezone: null });
+        signIn({ display_timezone: null });
 
         expect(render('2026-07-01T12:00:00Z', 'HH:mm').shown()).toBe('21:00');
     });
 
     it('shows the new zone at once when the display timezone changes', () => {
-        signIn({ display_timezone: 'America/New_York', default_timezone: null });
+        signIn({ display_timezone: 'America/New_York' });
         const { fixture, shown } = render('2026-07-01T12:00:00Z', 'MMM d, HH:mm');
         expect(shown()).toBe('Jul 1, 08:00');
 
@@ -84,8 +84,6 @@ describe('UserDatePipe', () => {
 
         expect(shown()).toBe('Jul 1, 21:00');
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-        httpMock
-            .expectOne({ method: 'PATCH', url: GENERAL_URL })
-            .flush({ display_timezone: 'Asia/Tokyo', default_timezone: null });
+        httpMock.expectOne({ method: 'PATCH', url: GENERAL_URL }).flush({ display_timezone: 'Asia/Tokyo' });
     });
 });

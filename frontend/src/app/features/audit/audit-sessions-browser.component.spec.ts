@@ -187,7 +187,7 @@ describe('AuditSessionsBrowserComponent export', () => {
 
     function signInWithDisplayTimezone(displayTimezone: string | null): void {
         const user = memberOf(ORGANIZATION_A);
-        const general: GeneralPreferences = { display_timezone: displayTimezone, default_timezone: null };
+        const general: GeneralPreferences = { display_timezone: displayTimezone };
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         TestBed.inject(HttpTestingController)
             .expectOne('/api/profile/')

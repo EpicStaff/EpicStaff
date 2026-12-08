@@ -14,13 +14,9 @@ import { FlowService } from './flow.service';
 import { FlowViewOverrideService } from './flow-view-override.service';
 import { NodeFactoryService } from './node-factory.service';
 
-/** Signs in a user whose default timezone for new schedules is `zone`; replaces the profile before anything reads it. */
-function signInWithDefaultTimezone(zone: string): void {
-    const user = memberOf(ORGANIZATION_A);
-    const signedIn: GetMeResponse = {
-        ...user,
-        preferences: { ...user.preferences, general: { ...user.preferences.general, default_timezone: zone } },
-    };
+/** Signs in a member; replaces the testing module before anything reads the profile. */
+function signIn(): void {
+    const signedIn: GetMeResponse = memberOf(ORGANIZATION_A);
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
         providers: [
@@ -98,15 +94,15 @@ describe('NodeFactoryService', () => {
         expect(factory.createNode(NodeType.TASK).nodeNumber).toBe(5);
     });
 
-    it("runs in the flow's own zone, ahead of the account's default", () => {
-        signInWithDefaultTimezone('Asia/Tokyo');
+    it("runs in the flow's own zone", () => {
+        signIn();
         openFlowWithScheduleZone('America/New_York');
 
         expect(createScheduleTrigger().data.timezone).toBe('America/New_York');
     });
 
     it("keeps the zone of a trigger it copies, whatever the flow's zone", () => {
-        signInWithDefaultTimezone('Asia/Tokyo');
+        signIn();
         openFlowWithScheduleZone('America/New_York');
         const copied: ScheduleTriggerNodeData = {
             ...(DEFAULT_NODE_DATA[NodeType.SCHEDULE_TRIGGER]!() as ScheduleTriggerNodeData),

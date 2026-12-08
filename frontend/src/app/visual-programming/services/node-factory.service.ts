@@ -60,7 +60,7 @@ export class NodeFactoryService {
     /**
      * A new schedule already proposes its first run, the one its panel would offer, so the canvas shows
      * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive, and runs in the
-     * user's zone for new schedules in this flow: the flow's own, else the account's default, else the browser's.
+     * zone for new schedules in this flow: the flow's own, else the browser's.
      */
     private createDefaultData(type: NodeType): NodeModel['data'] {
         const data = DEFAULT_NODE_DATA[type]?.() ?? {};

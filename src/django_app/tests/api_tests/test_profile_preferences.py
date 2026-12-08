@@ -69,7 +69,7 @@ def test_profile_returns_default_preferences(member_client):
 
     assert response.status_code == status.HTTP_200_OK
     preferences = response.json()["preferences"]
-    assert preferences["general"] == {"display_timezone": None, "default_timezone": None}
+    assert preferences["general"] == {"display_timezone": None}
     assert preferences["flow_editor"] == FLOW_EDITOR_DEFAULTS
 
 
@@ -121,6 +121,19 @@ def test_patch_rejects_unknown_key_and_bad_value(member_client, member_only, bod
 
 
 @pytest.mark.django_db
+def test_patch_rejects_a_default_timezone_in_the_general_section(member_client, member_only):
+    # A client built against an older API still sends the key; it must not be stored.
+    response = member_client.patch(
+        section_url("general"), {"default_timezone": "Asia/Tokyo"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "default_timezone" in response.json()["message"]
+    member_only.refresh_from_db()
+    assert member_only.preferences == {}
+
+
+@pytest.mark.django_db
 def test_patch_rejects_a_body_that_is_not_an_object(member_client, member_only):
     response = member_client.patch(section_url("flow_editor"), "42", content_type="application/json")
 
@@ -146,7 +159,7 @@ def test_patch_normalises_kiev(member_client, member_only):
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"display_timezone": "Europe/Kyiv", "default_timezone": None}
+    assert response.json() == {"display_timezone": "Europe/Kyiv"}
     member_only.refresh_from_db()
     assert member_only.preferences == {"general": {"display_timezone": "Europe/Kyiv"}}
 
@@ -154,7 +167,7 @@ def test_patch_normalises_kiev(member_client, member_only):
 @pytest.mark.django_db
 @pytest.mark.parametrize("zone", ["Mars/Base", "europe/kyiv"], ids=["unknown", "wrong-case"])
 def test_patch_rejects_an_unknown_timezone(member_client, member_only, zone):
-    response = member_client.patch(section_url("general"), {"default_timezone": zone}, format="json")
+    response = member_client.patch(section_url("general"), {"display_timezone": zone}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     member_only.refresh_from_db()
@@ -163,13 +176,32 @@ def test_patch_rejects_an_unknown_timezone(member_client, member_only, zone):
 
 @pytest.mark.django_db
 def test_patch_null_timezone_follows_the_browser_again(member_client, member_only):
-    member_only.preferences = {"general": {"display_timezone": "UTC", "default_timezone": "UTC"}}
+    member_only.preferences = {"general": {"display_timezone": "UTC"}}
     member_only.save(update_fields=["preferences"])
 
     response = member_client.patch(section_url("general"), {"display_timezone": None}, format="json")
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"display_timezone": None, "default_timezone": "UTC"}
+    assert response.json() == {"display_timezone": None}
+
+
+@pytest.mark.django_db
+def test_a_removed_preference_still_stored_is_not_returned_and_does_not_block_a_save(
+    member_client, member_only
+):
+    member_only.preferences = {
+        "general": {"display_timezone": "UTC", "default_timezone": "Asia/Tokyo"}
+    }
+    member_only.save(update_fields=["preferences"])
+
+    read = member_client.get(PROFILE_URL)
+    response = member_client.patch(
+        section_url("general"), {"display_timezone": "Europe/Kyiv"}, format="json"
+    )
+
+    assert read.json()["preferences"]["general"] == {"display_timezone": "UTC"}
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {"display_timezone": "Europe/Kyiv"}
 
 
 @pytest.mark.django_db

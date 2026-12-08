@@ -1,6 +1,6 @@
 <app-settings-section
     heading="General"
-    description="The timezones for the dates you see and the schedules you create."
+    description="The timezone for the dates you see."
 >
     <app-settings-row
         label="Display timezone"
@@ -8,16 +8,6 @@
     >
         <app-timezone-selector
             [formControl]="form.controls.display_timezone"
-            [offerBrowserZone]="true"
-        />
-    </app-settings-row>
-
-    <app-settings-row
-        label="Default timezone"
-        hint="Used when you create schedule triggers"
-    >
-        <app-timezone-selector
-            [formControl]="form.controls.default_timezone"
             [offerBrowserZone]="true"
         />
     </app-settings-row>

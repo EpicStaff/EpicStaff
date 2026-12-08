@@ -301,7 +301,7 @@ describe('ProfileService preferences saved while the profile loads', () => {
         const profile = httpMock.expectOne({ method: 'GET', url: PROFILE_URL });
         storedSave(save);
 
-        const general: GeneralPreferences = { display_timezone: 'Europe/Kyiv', default_timezone: null };
+        const general: GeneralPreferences = { display_timezone: 'Europe/Kyiv' };
         profile.flush({ ...STORED_USER, preferences: { ...STORED_USER.preferences, general } });
 
         expect(service.currentUserSignal()?.preferences.general).toEqual(general);

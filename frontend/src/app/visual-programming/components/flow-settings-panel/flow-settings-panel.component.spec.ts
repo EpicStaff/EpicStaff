@@ -3,7 +3,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { GetMeResponse } from '@shared/models';
 
 import { ProfileService } from '../../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A, PROFILE_URL } from '../../../services/auth/testing/current-user-fixtures';
@@ -14,8 +13,16 @@ import { FlowViewOverride } from '../../services/flow-view-settings-api.service'
 import { FlowSettingsPanelComponent } from './flow-settings-panel.component';
 
 const VIEW_SETTINGS_URL = '/api/graphs/5/my-view-settings/';
-const ACCOUNT_ZONE = 'Europe/Kyiv';
-const USE_MY_DEFAULT = 'Use my default (Europe/Kyiv)';
+/** The browser's zone: none of the zones the flow holds. */
+const BROWSER_ZONE = 'America/Sao_Paulo';
+
+/** Makes the browser report `zone`; only the reported zone changes, the rest of the options stay real. */
+function stubBrowserZone(zone: string): void {
+    const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...resolvedOptions.call(this), timeZone: zone };
+    });
+}
 
 describe('FlowSettingsPanelComponent', () => {
     let fixture: ComponentFixture<FlowSettingsPanelComponent>;
@@ -23,6 +30,7 @@ describe('FlowSettingsPanelComponent', () => {
 
     beforeEach(() => {
         localStorage.clear();
+        stubBrowserZone(BROWSER_ZONE);
         // jsdom has no ResizeObserver; the reset button watches its own width for a cut-short label.
         vi.stubGlobal(
             'ResizeObserver',
@@ -48,21 +56,14 @@ describe('FlowSettingsPanelComponent', () => {
         http.match((request) => request.url.startsWith('assets/'));
         http.verify();
         vi.unstubAllGlobals();
+        vi.restoreAllMocks();
         document.querySelectorAll('.cdk-overlay-container').forEach((element) => element.remove());
     });
 
-    /** Opens the panel on flow 5, holding `stored`, for a user whose account default timezone is Europe/Kyiv. */
+    /** Opens the panel on flow 5, holding `stored`, for a signed-in user. */
     function render(stored: FlowViewOverride = {}): void {
-        const user = memberOf(ORGANIZATION_A);
-        const signedIn: GetMeResponse = {
-            ...user,
-            preferences: {
-                ...user.preferences,
-                general: { ...user.preferences.general, default_timezone: ACCOUNT_ZONE },
-            },
-        };
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
-        http.expectOne({ method: 'GET', url: PROFILE_URL }).flush(signedIn);
+        http.expectOne({ method: 'GET', url: PROFILE_URL }).flush(memberOf(ORGANIZATION_A));
         TestBed.inject(FlowViewOverrideService).load(5);
         http.expectOne({ method: 'GET', url: VIEW_SETTINGS_URL }).flush({ settings: stored });
         fixture = TestBed.createComponent(FlowSettingsPanelComponent);
@@ -119,7 +120,7 @@ describe('FlowSettingsPanelComponent', () => {
 
         http.expectOne({ method: 'DELETE', url: VIEW_SETTINGS_URL }).flush(null, { status: 204, statusText: '' });
         expect(toggle('Highlight unused nodes').checked).toBe(false);
-        expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
+        expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe('America/Sao_Paulo');
     });
 
     describe('timezone for new schedule triggers', () => {
@@ -134,24 +135,15 @@ describe('FlowSettingsPanelComponent', () => {
             expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe('Asia/Tokyo');
         });
 
-        it(`"Use my default" removes the flow's zone and keeps its other settings`, () => {
+        it("the browser option removes the flow's zone and keeps its other settings", () => {
             render({ arrow_colors: false, default_timezone: 'Asia/Tokyo' });
 
-            pickZone(USE_MY_DEFAULT);
+            pickZone('Use browser timezone (America/Sao_Paulo)');
 
             const save = http.expectOne({ method: 'PUT', url: VIEW_SETTINGS_URL });
             expect(save.request.body).toEqual({ settings: { arrow_colors: false } });
             save.flush({ settings: { arrow_colors: false } });
-            expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
-        });
-
-        it("picking the account's own zone leaves the flow without one", () => {
-            render({ default_timezone: 'Asia/Tokyo' });
-
-            pickZone(ACCOUNT_ZONE);
-
-            http.expectOne({ method: 'DELETE', url: VIEW_SETTINGS_URL }).flush(null, { status: 204, statusText: '' });
-            expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
+            expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe('America/Sao_Paulo');
         });
     });
 });

@@ -3,8 +3,6 @@
 export interface GeneralPreferences {
     /** IANA zone dates are shown in; `null` follows the browser. */
     readonly display_timezone: string | null;
-    /** IANA zone new schedule triggers open with; `null` follows the browser. */
-    readonly default_timezone: string | null;
 }
 
 export type FlowEdgeStyle = 'orthogonal' | 'adaptive-curve';
@@ -34,7 +32,6 @@ export type PreferenceSection = keyof UserPreferences;
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     general: {
         display_timezone: null,
-        default_timezone: null,
     },
     flow_editor: {
         arrow_colors: true,

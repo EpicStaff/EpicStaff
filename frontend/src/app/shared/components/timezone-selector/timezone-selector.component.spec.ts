@@ -3,10 +3,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TimezoneSelectorComponent } from './timezone-selector.component';
 
 describe('TimezoneSelectorComponent search', () => {
-    function mount(value: string | null, offerBrowserZone?: boolean, offerDefaultZone?: string) {
+    function mount(value: string | null, offerBrowserZone?: boolean) {
         const fixture = TestBed.createComponent(TimezoneSelectorComponent);
         if (offerBrowserZone !== undefined) fixture.componentRef.setInput('offerBrowserZone', offerBrowserZone);
-        if (offerDefaultZone !== undefined) fixture.componentRef.setInput('offerDefaultZone', offerDefaultZone);
         fixture.detectChanges();
         fixture.componentInstance.writeValue(value);
         fixture.detectChanges();
@@ -64,18 +63,15 @@ describe('TimezoneSelectorComponent search', () => {
         expect(picked).toEqual(expected);
     });
 
-    // An empty value means "no zone of its own": the browser's, or the user's default zone.
-    it.each([
-        ['the browser timezone', true, undefined, 'Asia/Tokyo'],
-        ['the default timezone, in place of the browser one', true, 'Europe/Kyiv', 'Europe/Kyiv'],
-    ])('offers %s first, naming the zone, and picking it writes an empty value', (_case, browser, fallback, zone) => {
+    // An empty value means "no zone of its own": the field follows the browser's zone.
+    it('offers the browser timezone first, naming the zone, and picking it writes an empty value', () => {
         vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
             timeZone: 'Asia/Tokyo',
         } as Intl.ResolvedDateTimeFormatOptions);
-        const { fixture, picked } = mount('America/New_York', browser, fallback);
+        const { fixture, picked } = mount('America/New_York', true);
         open(fixture);
 
-        expect(pickFirstOption(fixture)).toContain(zone);
+        expect(pickFirstOption(fixture)).toContain('Asia/Tokyo');
         expect(picked).toEqual([null]);
     });
 });

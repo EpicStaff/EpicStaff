@@ -2,16 +2,13 @@ import { Component, effect, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { TimezoneSelectorComponent } from '@shared/components';
-import { GeneralPreferences } from '@shared/models';
 import { normalizeIana } from '@shared/utils';
 
 import { UserPreferencesService } from '../../../../../../../services/auth/user-preferences.service';
 import { SettingsRowComponent } from '../../settings-section/settings-row.component';
 import { SettingsSectionComponent } from '../../settings-section/settings-section.component';
 
-type TimezonePreference = keyof GeneralPreferences;
-
-/** Settings → General: the zone dates are shown in and the zone new schedule triggers start with. */
+/** Settings → General: the zone dates are shown in. */
 @Component({
     selector: 'app-general-section',
     templateUrl: './general-section.component.html',
@@ -25,37 +22,27 @@ export class GeneralSectionComponent {
     private readonly general = this.preferencesService.section('general');
 
     /**
-     * Shows the stored zones; `null`, a zone not chosen, shows as "Use browser timezone", so the user can tell it
-     * follows the browser. Also brings a control back after a failed save.
+     * Shows the stored zone; `null`, a zone not chosen, shows as "Use browser timezone", so the user can tell it
+     * follows the browser. Also brings the control back after a failed save.
      */
-    private readonly showStoredZones = effect(() => {
-        const general = this.general();
-        this.form.setValue(
-            {
-                display_timezone: storedZone(general.display_timezone),
-                default_timezone: storedZone(general.default_timezone),
-            },
-            { emitEvent: false }
-        );
+    private readonly showStoredZone = effect(() => {
+        this.form.setValue({ display_timezone: storedZone(this.general().display_timezone) }, { emitEvent: false });
     });
 
     protected readonly form = new FormGroup({
         display_timezone: new FormControl<string | null>(null),
-        default_timezone: new FormControl<string | null>(null),
     });
 
     constructor() {
-        for (const preference of ['display_timezone', 'default_timezone'] as const) {
-            this.form.controls[preference].valueChanges
-                .pipe(takeUntilDestroyed())
-                .subscribe((zone) => this.save(preference, zone));
-        }
+        this.form.controls.display_timezone.valueChanges
+            .pipe(takeUntilDestroyed())
+            .subscribe((zone) => this.save(zone));
     }
 
     /** `zone` is `null` when "Use browser timezone" is picked: the preference is cleared. */
-    private save(preference: TimezonePreference, zone: string | null): void {
-        if (zone === storedZone(this.general()[preference])) return;
-        this.preferencesService.patchSection('general', { [preference]: zone });
+    private save(zone: string | null): void {
+        if (zone === storedZone(this.general().display_timezone)) return;
+        this.preferencesService.patchSection('general', { display_timezone: zone });
     }
 }
 

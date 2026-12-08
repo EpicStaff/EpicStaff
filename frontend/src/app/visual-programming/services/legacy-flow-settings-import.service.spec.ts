@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { FlowEditorPreferences, GeneralPreferences, GetMeResponse } from '@shared/models';
+import { FlowEditorPreferences, GetMeResponse } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A, PROFILE_URL } from '../../services/auth/testing/current-user-fixtures';
@@ -9,21 +9,12 @@ import { ConfigService } from '../../services/config';
 import { LEGACY_FLOW_SETTINGS_KEY, LegacyFlowSettingsImportService } from './legacy-flow-settings-import.service';
 
 const FLOW_EDITOR_URL = '/api/profile/preferences/flow_editor/';
-const GENERAL_URL = '/api/profile/preferences/general/';
-const BROWSER_ZONE = 'Europe/Kiev';
 
 describe('LegacyFlowSettingsImportService', () => {
     let http: HttpTestingController;
 
     beforeEach(() => {
         localStorage.clear();
-        // Faked on the prototype only: `new Intl.DateTimeFormat(…, { timeZone })` still checks zones for real.
-        const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
-        vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
-            this: Intl.DateTimeFormat
-        ) {
-            return { ...resolvedOptions.call(this), timeZone: BROWSER_ZONE };
-        });
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -34,29 +25,20 @@ describe('LegacyFlowSettingsImportService', () => {
         http = TestBed.inject(HttpTestingController);
     });
 
-    afterEach(() => {
-        http.verify();
-        vi.restoreAllMocks();
-    });
+    afterEach(() => http.verify());
 
     function storeLegacy(value: unknown): void {
         localStorage.setItem(LEGACY_FLOW_SETTINGS_KEY, typeof value === 'string' ? value : JSON.stringify(value));
     }
 
-    function signIn(
-        {
-            flowEditor = {},
-            general = {},
-        }: { flowEditor?: Partial<FlowEditorPreferences>; general?: Partial<GeneralPreferences> } = {},
-        id = 7
-    ): void {
+    function signIn(flowEditor: Partial<FlowEditorPreferences> = {}, id = 7): void {
         const user: GetMeResponse = memberOf(ORGANIZATION_A);
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         http.expectOne({ method: 'GET', url: PROFILE_URL }).flush({
             ...user,
             id,
             preferences: {
-                general: { ...user.preferences.general, ...general },
+                general: user.preferences.general,
                 flow_editor: { ...user.preferences.flow_editor, ...flowEditor },
             },
         });
@@ -68,6 +50,7 @@ describe('LegacyFlowSettingsImportService', () => {
         TestBed.tick();
     }
 
+    // The legacy timezone goes with the key: http.verify() fails on any save besides the flow_editor one.
     it('imports the legacy flow-settings key once and removes it', () => {
         storeLegacy({
             arrowColors: false,
@@ -75,7 +58,7 @@ describe('LegacyFlowSettingsImportService', () => {
             edgeStyle: 'adaptive-curve',
             alwaysShowNodeNumbers: true,
             highlightUnusedNodes: false,
-            timezone: BROWSER_ZONE,
+            timezone: 'America/New_York',
         });
         startImport();
         signIn();
@@ -95,33 +78,10 @@ describe('LegacyFlowSettingsImportService', () => {
         signIn();
     });
 
-    it.each(['Europe/Kiev', 'Europe/Kyiv'])(
-        'does not import a timezone equal to the browser zone (stored as %s)',
-        (storedZone) => {
-            storeLegacy({ timezone: storedZone });
-            startImport();
-            signIn();
-
-            expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
-        }
-    );
-
-    it('imports a different legacy timezone as default_timezone', () => {
-        storeLegacy({ edgeStyle: 'orthogonal', timezone: 'America/New_York' });
-        startImport();
-        signIn();
-
-        const save = http.expectOne({ method: 'PATCH', url: GENERAL_URL });
-        expect(save.request.body).toEqual({ default_timezone: 'America/New_York' });
-        save.flush({ display_timezone: null, default_timezone: 'America/New_York' });
-
-        expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
-    });
-
-    it('keeps a default timezone the account already has', () => {
+    it('saves nothing from a legacy timezone alone, and removes the key', () => {
         storeLegacy({ timezone: 'America/New_York' });
         startImport();
-        signIn({ general: { default_timezone: 'Asia/Tokyo' } });
+        signIn();
 
         expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
     });
@@ -129,7 +89,7 @@ describe('LegacyFlowSettingsImportService', () => {
     it('keeps account values when the account already has flow_editor values', () => {
         storeLegacy({ edgeStyle: 'adaptive-curve', timezone: 'America/New_York' });
         startImport();
-        signIn({ flowEditor: { show_minimap: false } });
+        signIn({ show_minimap: false });
 
         expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
     });
@@ -149,7 +109,6 @@ describe('LegacyFlowSettingsImportService', () => {
 
     it.each([
         ['a value of the wrong type', { arrowColors: 'false', edgeStyle: 'bezier', timezone: 42 }],
-        ['an unknown timezone', { timezone: 'Mars/Olympus_Mons' }],
         ['not JSON', '{oops'],
         ['not an object', '[true]'],
     ])('moves nothing from %s, and removes the key', (_case, stored) => {

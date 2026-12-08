@@ -1,8 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { FlowEditorPreferences, GeneralPreferences, GetMeResponse } from '@shared/models';
-import { browserTimeZone } from '@shared/utils';
+import { FlowEditorPreferences, GetMeResponse } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A, PROFILE_URL } from '../../services/auth/testing/current-user-fixtures';
@@ -15,6 +14,16 @@ const GRAPH_ID = 5;
 const OTHER_GRAPH_ID = 6;
 const VIEW_SETTINGS_URL = `/api/graphs/${GRAPH_ID}/my-view-settings/`;
 const OTHER_VIEW_SETTINGS_URL = `/api/graphs/${OTHER_GRAPH_ID}/my-view-settings/`;
+/** The browser's zone in the schedule-zone tests: none of the zones the account or the flow hold. */
+const BROWSER_ZONE = 'America/Sao_Paulo';
+
+/** Makes the browser report `zone`; only the reported zone changes, the rest of the options stay real. */
+function stubBrowserZone(zone: string): void {
+    const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...resolvedOptions.call(this), timeZone: zone };
+    });
+}
 
 describe('FlowSettingsService', () => {
     let settings: FlowSettingsService;
@@ -36,9 +45,13 @@ describe('FlowSettingsService', () => {
         signIn({ edge_style: 'orthogonal', arrow_colors: true, show_minimap: true });
     });
 
-    afterEach(() => http.verify());
+    afterEach(() => {
+        http.verify();
+        vi.restoreAllMocks();
+    });
 
-    function signIn(flowEditor: Partial<FlowEditorPreferences>, general: Partial<GeneralPreferences> = {}): void {
+    /** `general` is merged into the general section the server sends, as it sends it. */
+    function signIn(flowEditor: Partial<FlowEditorPreferences>, general: Readonly<Record<string, unknown>> = {}): void {
         const user: GetMeResponse = memberOf(ORGANIZATION_A);
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         http.expectOne({ method: 'GET', url: PROFILE_URL }).flush({
@@ -128,34 +141,38 @@ describe('FlowSettingsService', () => {
     });
 
     describe('the zone new schedule triggers open with', () => {
-        it.each([
-            ['the flow has its own zone', 'America/New_York', 'Asia/Tokyo', 'America/New_York'],
-            ["the flow follows the account's default", undefined, 'Asia/Tokyo', 'Asia/Tokyo'],
-            ['neither sets one, the browser zone', undefined, null, browserTimeZone()],
-        ] as const)('is the right one when %s', (_case, flowZone, accountZone, expected) => {
-            signIn({}, { default_timezone: accountZone });
-            openFlow(flowZone ? { default_timezone: flowZone } : {});
+        beforeEach(() => stubBrowserZone(BROWSER_ZONE));
 
-            expect(settings.newScheduleZone()).toBe(expected);
+        it("is the flow's own zone when the flow has one", () => {
+            openFlow({ default_timezone: 'America/New_York' });
+
+            expect(settings.newScheduleZone()).toBe('America/New_York');
+        });
+
+        it("is the browser's zone when the flow has none, whatever timezone the account holds", () => {
+            // Neither the display timezone nor a leftover account default timezone may reach a new schedule.
+            signIn({}, { display_timezone: 'Asia/Tokyo', default_timezone: 'Asia/Tokyo' });
+            openFlow({});
+
+            expect(settings.newScheduleZone()).toBe('America/Sao_Paulo');
         });
 
         it('stops using the flow zone once the flow is left, so it never reaches another flow', () => {
-            signIn({}, { default_timezone: 'Asia/Tokyo' });
             openFlow({ default_timezone: 'America/New_York' });
 
             overrides.clear();
 
-            expect(settings.newScheduleZone()).toBe('Asia/Tokyo');
+            expect(settings.newScheduleZone()).toBe('America/Sao_Paulo');
             expect(settings.flowScheduleZone()).toBeNull();
         });
 
-        it('keeps a zone picked for the flow while the account follows the browser, even if it is the same zone', () => {
+        it("keeps a zone picked for the flow even when it is the browser's own, so the flow keeps it in any browser", () => {
             openFlow({});
 
-            settings.setForCurrentFlow({ default_timezone: browserTimeZone() });
+            settings.setForCurrentFlow({ default_timezone: 'America/Sao_Paulo' });
 
             const save = http.expectOne({ method: 'PUT', url: VIEW_SETTINGS_URL });
-            expect(save.request.body).toEqual({ settings: { default_timezone: browserTimeZone() } });
+            expect(save.request.body).toEqual({ settings: { default_timezone: 'America/Sao_Paulo' } });
         });
     });
 });

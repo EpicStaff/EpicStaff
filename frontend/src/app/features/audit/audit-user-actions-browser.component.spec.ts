@@ -134,7 +134,7 @@ function browserZoneIs(timeZone: string): void {
 
 function signInWithDisplayTimezone(displayTimezone: string): void {
     const user = memberOf(ORGANIZATION_A);
-    const general: GeneralPreferences = { display_timezone: displayTimezone, default_timezone: null };
+    const general: GeneralPreferences = { display_timezone: displayTimezone };
     TestBed.inject(ProfileService).getCurrentUser().subscribe();
     TestBed.inject(HttpTestingController)
         .expectOne({ method: 'GET', url: PROFILE_URL })

@@ -84,23 +84,21 @@ describe('GeneralSectionComponent', () => {
 
     it.each([
         { label: 'Display timezone', option: 'America/New_York', saved: { display_timezone: 'America/New_York' } },
-        { label: 'Default timezone', option: 'America/New_York', saved: { default_timezone: 'America/New_York' } },
         // "Use browser timezone" is stored as no zone of its own.
         { label: 'Display timezone', option: BROWSER_OPTION, saved: { display_timezone: null } },
-        { label: 'Default timezone', option: BROWSER_OPTION, saved: { default_timezone: null } },
     ])('saves "$option" picked as $label', ({ label, option, saved }) => {
-        render({ display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv' });
+        render({ display_timezone: 'Europe/Kyiv' });
 
         pick(label, option);
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
 
         const request = httpMock.expectOne({ method: 'PATCH', url: GENERAL_URL });
         expect(request.request.body).toEqual(saved);
-        request.flush({ display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv', ...saved });
+        request.flush(saved);
     });
 
     it('saves nothing when the stored zone is picked again', () => {
-        render({ display_timezone: 'Europe/Kyiv', default_timezone: null });
+        render({ display_timezone: 'Europe/Kyiv' });
 
         pick('Display timezone', 'Europe/Kyiv');
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);

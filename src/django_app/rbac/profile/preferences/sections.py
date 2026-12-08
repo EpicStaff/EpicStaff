@@ -135,9 +135,6 @@ class GeneralPreferencesSerializer(PreferenceSectionSerializer):
     display_timezone = TimezoneField(
         help_text="Zone every date is shown in. null follows the browser's zone."
     )
-    default_timezone = TimezoneField(
-        help_text="Zone a new schedule trigger opens with. null follows the browser's zone."
-    )
 
 
 class FlowEditorPreferencesSerializer(PreferenceSectionSerializer):
