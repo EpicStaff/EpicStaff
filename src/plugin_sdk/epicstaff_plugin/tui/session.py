@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from epicstaff_plugin.cli.invoke import CommandResult, invoke
+from epicstaff_plugin.cli.invoke import invoke
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import UsageError
 from epicstaff_plugin.tui import detect
@@ -82,9 +82,6 @@ class Session:
         if BUILT_PACKAGE in values and self.folder is not None:
             # The name packed now is taken: the next pack proposes a free one.
             self.known["package"] = str(detect.package_path(self.folder))
-
-    def run(self, command_line: list[str]) -> CommandResult:
-        return self.runner(command_line)
 
     @property
     def _folder_key(self) -> str | None:
