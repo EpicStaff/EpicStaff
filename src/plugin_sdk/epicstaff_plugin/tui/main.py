@@ -25,6 +25,7 @@ from textual.widgets.option_list import Option
 
 from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service.client import retry_after_seconds
 from epicstaff_plugin.cli.market_service.profiles import (
     TOKEN_ENVIRONMENT_VARIABLE,
     CredentialsError,
@@ -82,12 +83,7 @@ def retry_wait(result: CommandResult) -> int | None:
     error = result.error or {}
     if result.ok or error.get("code") != TOO_MANY_REQUESTS:
         return None
-    wait = error.get("retry_after")
-    if isinstance(wait, str) and wait.isdigit():
-        return int(wait)
-    if isinstance(wait, int | float) and not isinstance(wait, bool) and wait >= 0:
-        return int(wait)
-    return None
+    return retry_after_seconds(error.get("retry_after"))
 
 
 LOG_LINES = 500
@@ -206,11 +202,11 @@ class MainScreen(Screen[None]):
         """The popup whose answers started the running command: the command's own questions
         are added to it, and it closes when the command ends."""
         self._started = 0
+        """How many commands began: a popup sees whether its answers started one."""
         self._kept: dict[tuple[str, ...], tuple[float, CommandResult]] = {}
         """What the market answered to a read (`load`), with when, for this account."""
         self._loading: set[tuple[str, ...]] = set()
         """The reads asked now or waiting to be retried: asking one again is dropped."""
-        """How many commands began: a popup sees whether its answers started one."""
 
     @property
     def closing(self) -> threading.Event:
@@ -429,7 +425,7 @@ class MainScreen(Screen[None]):
         """ctrl+r: read again from the market what the view shows."""
         self.forget_reads()
         if self.current is not None:
-            self.current.mark_loaded()
+            self.current.loaded = True
             self.current.reload()
 
     def _filter_target(self):
@@ -726,11 +722,13 @@ class MainScreen(Screen[None]):
         A market that refuses for too many requests is asked once more after the wait it names.
         False when another command runs, and nothing is read."""
         key = tuple(command)
+        self._prune()
         kept = self._kept.get(key)
-        if kept is not None and time.monotonic() - kept[0] < KEPT_SECONDS:
+        if kept is not None:
             done(kept[1])
             return True
         if key in self._loading:
+            self.say(f"already {busy}; wait", ORANGE)
             return True
         return self._read(key, busy=busy, done=done, retried=False)
 
@@ -755,6 +753,7 @@ class MainScreen(Screen[None]):
                 self.set_timer(wait, lambda: self._retry(key, busy, done, generation))
                 return
             if result.ok:
+                self._prune()
                 self._kept[key] = (time.monotonic(), result)
             done(result)
 
@@ -770,19 +769,29 @@ class MainScreen(Screen[None]):
         done: Callable[[CommandResult], None],
         generation: int,
     ) -> None:
-        self._loading.discard(key)
         if generation != self.account_generation:
+            # Another account since: its own read of the same list may be waiting under the
+            # same key, and is not touched.
             return
+        self._loading.discard(key)
         if not self._read(key, busy=busy, done=done, retried=True):
             self.say("not read again: another command is running; ctrl+r reads it", ORANGE)
+
+    def _prune(self) -> None:
+        """Drop the reads older than `KEPT_SECONDS`: what is kept stays small."""
+        now = time.monotonic()
+        for key in [key for key, (at, _result) in self._kept.items() if now - at >= KEPT_SECONDS]:
+            del self._kept[key]
 
     def forget_reads(self) -> None:
         """What was read is read again when next shown (a change, ctrl+r, another account)."""
         self._kept.clear()
 
     def _keep_check(self) -> None:
-        """The start's `market whoami` of this account is the Account view's first read."""
+        """The start's `market whoami` of this account is the Account view's first read; it is
+        taken once, so a later account change never takes it as fresh."""
         checked, account = self.session.checked, self.session.account
+        self.session.checked = None
         if (
             checked is not None
             and account is not None
@@ -982,7 +991,6 @@ class MainScreen(Screen[None]):
         self.account_generation += 1
         self.forget_reads()
         self._loading.clear()
-        self._keep_check()
         self._header()
         for view in self.views.values():
             view.account_changed()
@@ -1019,7 +1027,7 @@ class MainScreen(Screen[None]):
         watched."""
         plugins = self.views[PluginsView.NAME]
         assert isinstance(plugins, PluginsView)
-        plugins.mark_loaded()
+        plugins.loads_itself()
         names = self._menu_items()
         self.query_one(Menu).highlighted = names.index(PluginsView.NAME)
         self._show(PluginsView.NAME)

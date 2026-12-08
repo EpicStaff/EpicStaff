@@ -74,9 +74,10 @@ class Session:
         self.runner = runner
         self.account: Account | None = None
         self.problem: str | None = None
-        self.checked: tuple[Account, CommandResult] | None = None
-        """The last `market whoami` of a kept sign-in (`check`), and whose it was."""
         """Why the kept sign-ins cannot be read, when they cannot."""
+        self.checked: tuple[Account, CommandResult] | None = None
+        """The start's `market whoami` of a kept sign-in (`check`), and whose it was, until the
+        main screen takes it."""
         self.folder = detect.plugin_folder(current)
         if self.folder is not None:
             state.remember_folder(str(self.folder.path))

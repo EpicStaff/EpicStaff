@@ -20,6 +20,7 @@ the server's file name, is never unpacked, and is never run.
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -45,6 +46,16 @@ _TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
 _BEARER_TEXT = re.compile(r"esm_(?:cs|dt|at|rt)_[A-Za-z0-9_-]+")
 _HTTP_LOGGERS = ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2")
 _RETRY_AFTER_SECONDS = re.compile(r"^[0-9]{1,9}$")
+
+
+def retry_after_seconds(value: Any) -> int | None:
+    """A `Retry-After` (or a `retry_after` of a command's error) as whole seconds: a number of
+    seconds, as text or a number; None for a date, nothing, or anything else."""
+    if isinstance(value, str):
+        return int(value) if _RETRY_AFTER_SECONDS.match(value) else None
+    if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0:
+        return math.ceil(value)
+    return None
 
 
 class MarketError(CommandError):
@@ -78,9 +89,7 @@ class MarketError(CommandError):
     @property
     def retry_after_seconds(self) -> int | None:
         """`Retry-After` when it is a number of seconds; None for a date or nothing."""
-        if self.retry_after and _RETRY_AFTER_SECONDS.match(self.retry_after):
-            return int(self.retry_after)
-        return None
+        return retry_after_seconds(self.retry_after)
 
 
 @dataclass(frozen=True)

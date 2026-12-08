@@ -245,9 +245,10 @@ the work pane, and `esc` closes it.
   stops every watch at once.
 - **Read once, then kept.** What the market lists (plugins, builds, versions, keys, tokens,
   sessions, the review queue) is read when a view or tab first shows it, and kept for 60
-  seconds: switching views and tabs within them reads nothing again. `ctrl+r`, a change you
-  make (create, revoke, submit, approve, and the refusals that say the list changed), and
-  another account read at once. A list is never asked for twice at the same time. When the
+  seconds: switching views and tabs within them reads nothing again. After `ctrl+r`, a change
+  you make (create, revoke, submit, approve, and the refusals that say the list changed), a
+  build that finishes its market check, or another account, every view reads again when it is
+  next shown. A list is never asked for twice at the same time. When the
   market refuses with `too_many_requests`, the key bar says how long it asks to wait, and the
   list is read once more after that wait, not again. A change you make is never repeated by
   itself: you try it again after the wait.

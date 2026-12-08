@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from epicstaff_plugin.cli.events import Listener
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service.client import retry_after_seconds
 from epicstaff_plugin.cli.market_service.confirm import Person
 from epicstaff_plugin.cli.market_service.uploads import PASSING_STATES, REFUSED_STATES
 from epicstaff_plugin.cli.output import EXIT_TRY_LATER
@@ -86,10 +87,8 @@ def watch(
             if seen is not None:
                 seen(result)
             continue
-        retry_after = (latest.error or {}).get("retry_after")
-        if (isinstance(retry_after, int | float) and retry_after > delay) or (
-            isinstance(retry_after, str) and retry_after.isdigit() and int(retry_after) > delay
-        ):
+        retry_after = retry_after_seconds((latest.error or {}).get("retry_after"))
+        if retry_after is not None and retry_after > delay:
             delay = float(retry_after)
         if listener is not None:
             message = latest.message or "the market cannot answer now"

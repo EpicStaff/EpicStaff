@@ -949,6 +949,134 @@ def test_another_account_never_sees_the_lists_read_for_the_one_before(market, tm
     assert first == ["FIRST"] and then == ["OTHER"]
 
 
+def test_a_wait_begun_for_one_account_neither_reads_for_nor_unblocks_the_next(market, tmp_path, monkeypatch, capsys):
+    other = "esm_dt_" + "E" * 43
+    market.secrets.add(other)
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    _keep_token(monkeypatch, other, capsys, profile="other")
+    asked = {"first": [], "other": []}
+
+    def keys(request):
+        whose = "other" if request.headers["authorization"].endswith(other) else "first"
+        asked[whose].append(time.monotonic())
+        if whose == "first":
+            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "2"})
+        if len(asked["other"]) == 1:
+            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "4"})
+        return httpx.Response(200, json={"count": 1, "results": [{"id": "key-2", "key_id": "OTHER", "label": "k", "purpose": "production", "state": "active"}]})
+
+    market.answer("GET", "/developer/keys", keys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("3")
+            await _until(pilot, lambda: asked["first"] and "wait 2s" in _message(app), "the first account's wait")
+            await pilot.press("S")
+            await pilot.pause()
+            accounts = _screen(app).query_one("#accounts", Table).all_rows
+            index = next(position for position, row in enumerate(accounts) if "other" in row.cells)
+            await _press_through(pilot, app, ["home", *["down"] * index, "enter"])
+            await _until(pilot, lambda: asked["other"] and "wait 4s" in _message(app), "the other account's wait")
+            # The first account's timer has fired; the other account's read still waits.
+            await _until(pilot, lambda: time.monotonic() > asked["first"][0] + 2.5, "the first wait to end", timeout=5)
+            await pilot.press("ctrl+r")
+            await _until(pilot, lambda: time.monotonic() > asked["other"][0] + 4.5, "the other account's retry time", timeout=8)
+            await _idle(pilot, app)
+            await pilot.pause(0.3)
+            return [row.key for row in _screen(app).views["Keys"].query_one(Table).all_rows]
+
+    listed = asyncio.run(scenario())
+
+    assert len(asked["first"]) == 1 and len(asked["other"]) == 2
+    assert listed == ["OTHER"]
+
+
+def _draft(name, revision):
+    return {"name": name, "state": "draft", "revision": revision, "build": None, "can": {"submit": True, "rename": True, "delete": True}}
+
+
+def _ready_build(version, number, release):
+    return {"release_id": release, "plugin_id": "weather", "version": version, "number": number, "state": "ready", "uploaded_at": "2099-01-01T00:00:00Z"}
+
+
+def test_a_build_that_finishes_its_check_is_offered_by_b_at_once(plugin_source, market, tmp_path, monkeypatch, capsys):
+    source, _spa = plugin_source
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    StateFile(state_path()).remember(str(source.resolve()), {"uploaded_release": RELEASE_ID, "uploaded_release_state": "checking"})
+    finished = threading.Event()
+    allowed = threading.Event()
+
+    def status(request):
+        if allowed.is_set():
+            finished.set()
+            return httpx.Response(200, json=_build("ready"))
+        return httpx.Response(200, json=_build("checking"))
+
+    market.answer("GET", f"/uploads/{RELEASE_ID}", status)
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather"}]}))
+    market.answer("GET", "/developer/plugins/weather/builds", lambda request: httpx.Response(200, json={"results": [_build("ready" if finished.is_set() else "checking")]}))
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": [_draft("0.1.0", 1)]}))
+    app = _app(source)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_versions(pilot, app)
+            await pilot.press("b")
+            await _idle(pilot, app)
+            before = _message(app)
+            allowed.set()
+            await _until(pilot, lambda: "is ready" in _message(app), "the check to end")
+            await pilot.press("b")
+            await _idle(pilot, app)
+            popup = _popup(app)
+            return before, [choice.value for choice in popup.steps[0].choices] if popup else None
+
+    before, offered = asyncio.run(scenario())
+
+    assert "no ready build" in before
+    assert offered is not None and "0.1.0 (1)" in offered
+
+
+def test_b_sets_the_build_of_the_version_selected_when_it_was_pressed(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather"}]}))
+    reads = []
+
+    def builds(request):
+        reads.append(request)
+        if len(reads) == 2:  # `b`'s read, refused once
+            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"results": [_ready_build("2.1.0", 3, "rel-21"), _ready_build("2.0.0", 2, "rel-20")]})
+
+    market.answer("GET", "/developer/plugins/weather/builds", builds)
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": [_draft("2.1.0", 5), _draft("2.0.0", 9)]}))
+    market.answer("PUT", "/developer/plugins/weather/versions/2.1.0", httpx.Response(200, json=_draft("2.1.0", 6)))
+    market.answer("PUT", "/developer/plugins/weather/versions/2.0.0", httpx.Response(200, json=_draft("2.0.0", 10)))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_versions(pilot, app)
+            await pilot.press("b")
+            await _until(pilot, lambda: "wait 1s" in _message(app), "the wait")
+            await pilot.press("down")  # 2.0.0 selected while b's read waits
+            await _until(pilot, lambda: _popup(app) is not None, "the build popup", timeout=5)
+            await pilot.press("enter")
+            await _until(pilot, lambda: any(request.method == "PUT" for request in market.requests), "the change")
+            await _idle(pilot, app)
+
+    asyncio.run(scenario())
+
+    put = next(request for request in market.requests if request.method == "PUT")
+    assert put.url.path == "/api/cli/developer/plugins/weather/versions/2.1.0"
+    assert json.loads(put.content) == {"revision": 5, "release_id": "rel-21"}
+
+
 # --- several accounts --------------------------------------------------------------------------
 
 

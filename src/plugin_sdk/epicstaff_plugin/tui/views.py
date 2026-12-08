@@ -14,7 +14,6 @@ import os
 import shlex
 import subprocess
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -191,7 +190,9 @@ class View(Vertical):
         super().__init__()
         self.main = main
         self.loaded = False
-        self.loaded_at = 0.0
+        """Read once for this account: while a command runs, showing it again keeps what it
+        shows instead of saying it is not loaded."""
+        self._loads_itself = False
 
     @property
     def session(self):
@@ -220,15 +221,22 @@ class View(Vertical):
         return False
 
     def shown(self) -> None:
-        """The view is now the work pane's: load it the first time, or again once what it shows
-        is older than `KEPT_SECONDS`. Otherwise it shows what it read."""
-        if not self.loaded or time.monotonic() - self.loaded_at >= KEPT_SECONDS:
-            self.mark_loaded()
-            self.reload()
-
-    def mark_loaded(self) -> None:
+        """The view is now the work pane's: read what it shows, through the main screen's kept
+        reads (`MainScreen.load`), so the market is asked only for what is older than
+        `KEPT_SECONDS` or was changed since."""
+        if self._loads_itself:
+            self._loads_itself = False
+            return
+        if self.loaded and self.main.busy is not None:
+            return  # a command runs: what the view shows stays until it is shown again
         self.loaded = True
-        self.loaded_at = time.monotonic()
+        self.reload()
+
+    def loads_itself(self) -> None:
+        """The caller reads what the view shows right after showing it (an upload opens its
+        build): the next `shown` reads nothing."""
+        self.loaded = True
+        self._loads_itself = True
 
     def reload(self) -> None:
         """Ask again for what the view shows."""
@@ -1143,6 +1151,8 @@ class PluginsView(MarketView):
         if rows:
             table.set_rows(rows)
         if not still_checked(state):
+            # The market check ended: the build lists read while it ran are out of date.
+            self.main.forget_reads()
             colour = GREEN if state == "ready" else RED
             self.main.say(f"build {cell(release)} is {state}", colour)
         self.refresh_bindings_soon()
@@ -1293,12 +1303,13 @@ class PluginsView(MarketView):
 
     # --- versions ----------------------------------------------------------------------------
 
-    def _version_command(self, action: str, *words: str) -> list[str]:
-        """`market dev versions <action> <plugin> <version> <words>` for the selected version,
-        with the revision the person saw: a version changed since is refused, not overwritten."""
-        version = self._version()
-        assert version is not None and self.plugin is not None
-        command = ["market", "dev", "versions", action, self.plugin, version["name"], *words]
+    def _version_command(
+        self, plugin: str, version: dict[str, Any], action: str, *words: str
+    ) -> list[str]:
+        """`market dev versions <action> <plugin> <version> <words>` for the version selected
+        when the person pressed the key (not the one selected when they answer), with the
+        revision they saw: a version changed since is refused, not overwritten."""
+        command = ["market", "dev", "versions", action, plugin, version["name"], *words]
         revision = version.get("revision")
         if isinstance(revision, int) and not isinstance(revision, bool):
             command += ["--revision", str(revision)]
@@ -1398,7 +1409,8 @@ class PluginsView(MarketView):
 
     def action_choose_build(self) -> None:
         version = self._version()
-        if version is None:
+        plugin = self.plugin
+        if version is None or plugin is None:
             return
         name = version["name"]
         current = lookup(version, "build.release_id")
@@ -1413,7 +1425,7 @@ class PluginsView(MarketView):
                 build = ready.get(values["build"])
                 words = ["--build", cell(build.get("release_id"))] if build else ["--no-build"]
                 self.main.run(
-                    self._version_command("set", *words),
+                    self._version_command(plugin, version, "set", *words),
                     busy="choosing the build",
                     done=self._then_versions(f"{name}: build chosen", name),
                 )
@@ -1439,7 +1451,8 @@ class PluginsView(MarketView):
 
     def action_edit_whats_new(self) -> None:
         version = self._version()
-        if version is None or self.main.refused_while_busy():
+        plugin = self.plugin
+        if version is None or plugin is None or self.main.refused_while_busy():
             return
         name = version["name"]
         before = version.get("whats_new") if isinstance(version.get("whats_new"), str) else ""
@@ -1466,20 +1479,21 @@ class PluginsView(MarketView):
             Path(file_name).unlink(missing_ok=True)
             saved(result)
 
-        command = self._version_command("set", "--whats-new-file", file_name)
+        command = self._version_command(plugin, version, "set", "--whats-new-file", file_name)
         if not self.main.run(command, busy="saving What's new", done=done):
             Path(file_name).unlink(missing_ok=True)
 
     def action_rename_version(self) -> None:
         version = self._version()
-        if version is None:
+        plugin = self.plugin
+        if version is None or plugin is None:
             return
         name = version["name"]
 
         def rename(new_name: str) -> None:
             new_name = new_name.strip()
             self.main.run(
-                self._version_command("rename", new_name),
+                self._version_command(plugin, version, "rename", new_name),
                 busy="renaming",
                 done=self._then_versions(f"{name} renamed {cell(new_name)}", new_name),
             )
@@ -1490,7 +1504,8 @@ class PluginsView(MarketView):
 
     def action_submit_version(self) -> None:
         version = self._version()
-        if version is None:
+        plugin = self.plugin
+        if version is None or plugin is None:
             return
         name = version["name"]
         number = lookup(version, "build.number")
@@ -1499,7 +1514,7 @@ class PluginsView(MarketView):
             "Submit for review",
             f"Submit {cell(self.plugin)} {name}{with_build} for review?",
             lambda: self.main.run(
-                self._version_command("submit"),
+                self._version_command(plugin, version, "submit"),
                 busy="submitting",
                 done=self._then_versions(f"{cell(self.plugin)} {name} submitted for review", name),
             ),
@@ -1508,14 +1523,15 @@ class PluginsView(MarketView):
 
     def action_withdraw_version(self) -> None:
         version = self._version()
-        if version is None:
+        plugin = self.plugin
+        if version is None or plugin is None:
             return
         name = version["name"]
         self.main.confirm(
             "Withdraw from review",
             f"Take {cell(self.plugin)} {name} out of review?",
             lambda: self.main.run(
-                self._version_command("withdraw"),
+                self._version_command(plugin, version, "withdraw"),
                 busy="withdrawing",
                 done=self._then_versions(f"{name} withdrawn from review", name),
             ),
@@ -1524,14 +1540,15 @@ class PluginsView(MarketView):
 
     def action_delete_version(self) -> None:
         version = self._version()
-        if version is None:
+        plugin = self.plugin
+        if version is None or plugin is None:
             return
         name = version["name"]
         self.main.confirm(
             "Delete a version",
             f"Delete the draft version {cell(self.plugin)} {name}?",
             lambda: self.main.run(
-                self._version_command("delete"),
+                self._version_command(plugin, version, "delete"),
                 busy="deleting the version",
                 done=self._then_versions(f"{name} deleted"),
             ),
