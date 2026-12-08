@@ -313,12 +313,16 @@ SIGNING_KEY = Flow(
 # --- publish a version ----------------------------------------------------------------------------
 
 _RELEASE = {"release_id": Known("release")}
+"""The build chosen in My plugins: known for this run only, never kept for a folder."""
+_UPLOADED = {"release_id": Known("uploaded_release")}
+"""The build Publish uploaded from this folder, kept so its market check can be resumed."""
 
 PUBLISH = Flow(
     key="publish",
     title="Publish a version",
     summary="validate, pack, upload, follow the market check, submit for review",
     resume="check",
+    resume_while="uploaded_release_state",
     steps=(
         Step(
             "folder",
@@ -378,27 +382,29 @@ PUBLISH = Flow(
             "market dev upload",
             {"package": Asked(Known("package_built"), only_when_missing=True)},
             explain="Sends the signed package to the market, where it becomes a build.",
-            remember={"release": "release_id"},
+            remember={"uploaded_release": "release_id", "uploaded_release_state": "state"},
         ),
         Step(
             "check",
             "Market check",
             "market dev builds status",
-            _RELEASE,
+            _UPLOADED,
             explain="The market verifies the package and runs its checks. This follows it until "
             "it is ready, failed or rejected; leave and come back to it any time.",
+            remember={"uploaded_release_state": "state"},
             watch=Watch(field="state", waiting=PASSING_STATES, refused=REFUSED_STATES),
             views=("findings", "permissions", "log"),
         ),
-        Step("findings", "Findings", "market dev builds findings", _RELEASE, inner=True),
-        Step("permissions", "Permissions", "market dev builds permissions", _RELEASE, inner=True),
-        Step("log", "Market check log", "market dev builds log", _RELEASE, inner=True),
+        Step("findings", "Findings", "market dev builds findings", _UPLOADED, inner=True),
+        Step("permissions", "Permissions", "market dev builds permissions", _UPLOADED, inner=True),
+        Step("log", "Market check log", "market dev builds log", _UPLOADED, inner=True),
         Step(
             "submit",
             "Submit for review",
             "market dev builds submit",
-            _RELEASE,
+            _UPLOADED,
             confirm="Submit this build for review? A person at the market reviews it.",
+            sets={"uploaded_release_state": "submitted"},
         ),
     ),
 )
@@ -423,7 +429,6 @@ MY_PLUGINS = Flow(
     key="my-plugins",
     title="My plugins",
     summary="your plugins and their builds: status, findings, withdraw, deprecate",
-    resume="status",
     steps=(
         _choose_plugin(),
         Step("plugin", "The plugin's versions and builds", "market dev plugins show", _PLUGIN),

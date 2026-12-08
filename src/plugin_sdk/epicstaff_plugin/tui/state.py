@@ -1,10 +1,11 @@
 """What the terminal UI remembers per plugin folder, so the next visit starts where this one left.
 
 Per folder (its absolute path; `""` for none): the market and profile it signs in with, the
-secret key's path, the built app's folder, the SDK wheel, the package packed last, and the build
-or pending action being watched, which is how a long wait is resumed. Nothing else is written: never a password, a code,
-a token or a key's content, only the names in `REMEMBERED`, and never a value that looks like a
-market credential.
+secret key's path, the built app's folder, the SDK wheel, the package packed last, the build
+uploaded from it with the state it was last seen in (how its market check is resumed), and the
+pending action being followed. Nothing else is written: never a password, a code, a token or a
+key's content, only the names in `REMEMBERED`, and never a value that looks like a market
+credential. A build chosen in My plugins is not kept: it is not this folder's upload.
 
 The file is `terminal-ui.json` beside the market credentials (`$XDG_CONFIG_HOME/epicstaff-plugin/`,
 `%APPDATA%\\epicstaff-plugin\\` on Windows), never in the plugin folder, where it could be packed
@@ -37,7 +38,8 @@ REMEMBERED = frozenset(
         "spa_dir",
         "local_wheel",
         "package_built",
-        "release",
+        "uploaded_release",
+        "uploaded_release_state",
         "pending_action",
         "plugin",
     }

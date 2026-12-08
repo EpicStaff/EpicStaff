@@ -100,6 +100,8 @@ class Step:
     explain: str = ""
     remember: Mapping[str, str] = field(default_factory=dict)
     """Context name -> dotted field of the result (a field of the values, for no command)."""
+    sets: Mapping[str, Any] = field(default_factory=dict)
+    """Context name -> a fixed value, remembered when the step succeeds (a build submitted)."""
     choose: Choose | None = None
     then: str | None = None
     watch: Watch | None = None
@@ -121,8 +123,11 @@ class Flow:
     summary: str
     steps: tuple[Step, ...]
     resume: str | None = None
-    """A step the flow opens at when it can run with what is remembered: a long wait left
-    earlier (the market check of an uploaded build)."""
+    """A watched step the flow opens at while a wait left earlier is still going on (the market
+    check of an uploaded build)."""
+    resume_while: str | None = None
+    """The context name holding the state the resumed step's result was last seen in: the flow
+    resumes only while it is one of the step's waiting states."""
 
     def step(self, key: str) -> Step:
         for step in self.steps:
@@ -268,6 +273,7 @@ class FlowRun:
         self.results[step.key] = result
         if result.ok:
             self._remember(step.remember, result.data)
+            self._remember({name: name for name in step.sets}, step.sets)
             if step.then is not None:
                 self.run(self.flow.step(step.then), person=person, listener=listener)
         return result
@@ -332,10 +338,13 @@ class FlowRun:
         return BLOCKED if self.missing(step) and not self._asks(step) else READY
 
     def first_step(self) -> Step:
-        """Where the flow opens: its resume step when it can run now, else the next one."""
+        """Where the flow opens: its resume step while the wait it left is still going on,
+        else the next one."""
         if self.flow.resume is not None:
             resume = self.flow.step(self.flow.resume)
-            if self.state(resume) == READY and not self.missing(resume):
+            last_seen = self.known.get(self.flow.resume_while) if self.flow.resume_while else None
+            waiting = resume.watch is not None and last_seen in resume.watch.waiting
+            if waiting and self.state(resume) == READY and not self.missing(resume):
                 return resume
         return self.next_step() or self.steps()[0]
 

@@ -86,13 +86,15 @@ shows the command line it runs, and shows the result as a table where you choose
   `epicstaff_plugin-*.whl` in `dist/` of the folder, its parent or the current directory, for
   `--local-wheel`. It asks only for what it did not find.
 - **Remembered.** Per plugin folder, the UI keeps the market, profile, signing key path, built
-  app folder, SDK wheel, last package and the build or pending action you were following. They
+  app folder, SDK wheel, last package, the build you uploaded with the state it was last seen in,
+  and the pending action you were following. A build you choose in My plugins is not kept. They
   are kept in `terminal-ui.json` beside the [kept credentials](#credentials-and-profiles), mode
   `0600`. It never keeps a password, code, token or key: a value that looks like a secret is
   refused.
 - **Long waits.** The Market check and a pending action are followed by polling until they are
-  decided. You can stop following and come back later: Publish and My plugins reopen at the
-  build you left.
+  decided. You can stop following and come back later: while the build you uploaded is still
+  being checked, Publish reopens at its Market check. Once it is ready, failed, rejected or
+  submitted, Publish starts afresh.
 - **Passwords and codes** are typed into masked dialogs. They go straight to the command and are
   never shown, logged or kept. A command that needs a person asks you there, so it does not end
   with exit `6`.

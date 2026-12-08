@@ -5,7 +5,8 @@ market and the real local commands.
   what was typed, and nothing typed or issued is shown in the log or kept in the UI's state file.
 - Publishing a version runs validate, Pack (with the package verified inside the same step), the
   upload of exactly that package, the market check until the build is ready, and the submit of
-  that build; reopened later, the flow resumes at the market check of the remembered build.
+  that build. Reopened while the build is still being checked, the flow resumes at its market
+  check; once it is submitted, the flow starts afresh.
 """
 
 import asyncio
@@ -169,11 +170,12 @@ def test_publishing_packs_verifies_uploads_follows_the_market_check_and_submits(
             packed = await _run_step(pilot, screen, "pack")
             inner = [str(widget.render()) for widget in screen.query_one("#inner-result").query("Static")]
             uploaded = await _run_step(pilot, screen, "upload")
+            reopened_while_checked = _reopened(source)
             checked = await _run_step(pilot, screen, "check")
             submitted = await _run_step(pilot, screen, "submit")
-            return opened_at, validated, packed, inner, uploaded, checked, submitted
+            return opened_at, validated, packed, inner, uploaded, reopened_while_checked, checked, submitted
 
-    opened_at, validated, packed, inner, uploaded, checked, submitted = asyncio.run(scenario())
+    opened_at, validated, packed, inner, uploaded, reopened_while_checked, checked, submitted = asyncio.run(scenario())
 
     assert opened_at == "validate"
     assert validated.ok and packed.ok and packed.data["signed"] is True
@@ -187,5 +189,10 @@ def test_publishing_packs_verifies_uploads_follows_the_market_check_and_submits(
     assert submitted.ok
     assert market.requests[-1].url.path == f"/api/cli/developer/releases/{RELEASE_ID}/submit"
 
-    reopened = Session(source, StateFile(state_path())).flow_run(PUBLISH)
-    assert reopened.first_step().key == "check"
+    assert reopened_while_checked == "check"
+    assert _reopened(source) == "validate"
+
+
+def _reopened(source):
+    """The step Publish opens at in a new session for the same folder."""
+    return Session(source, StateFile(state_path())).flow_run(PUBLISH).first_step().key

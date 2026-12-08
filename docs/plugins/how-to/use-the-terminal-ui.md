@@ -34,12 +34,13 @@ with nothing after it. Started elsewhere, the UI asks for the folder when a task
    - **Submit for review** when the build is ready.
 
 The Market check can take a while. Press **Stop watching**, or quit: the next time you open
-Publish in this folder, it starts again at the build you uploaded.
+Publish in this folder, while that build is still being checked, it starts again at its Market
+check.
 
 ## What it remembers
 
 For each plugin folder, the UI remembers the market and profile, the key's path, the app's
-build folder, the SDK wheel, the last package and the build you were following. They are kept in
+build folder, the SDK wheel, the last package and the build you uploaded. They are kept in
 `terminal-ui.json` beside your kept sign-ins. Passwords, codes, tokens and keys are never kept
 there.
 
