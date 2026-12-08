@@ -91,7 +91,8 @@ class StateFile:
     # --- histories ----------------------------------------------------------------------------------
 
     def markets(self) -> list[dict[str, str]]:
-        """The markets signed in to before, newest first: `url`, and `email` when known."""
+        """The markets and accounts signed in to before, newest first: `url`, and `email` when
+        known."""
         found = []
         for entry in self._load().get(MARKETS) or []:
             if isinstance(entry, dict) and _keepable(entry.get("url")):
@@ -102,12 +103,17 @@ class StateFile:
         return found
 
     def remember_market(self, url: str, email: str | None) -> None:
-        """Put the market first in the history, with the e-mail used there."""
+        """Put the market and the e-mail signed in with there first in the history: one entry
+        per market and e-mail, so several accounts at one market are all remembered."""
         if not _keepable(url):
             return
         document = self._load()
         entry = {"url": url, **({"email": email} if email and _keepable(email) else {})}
-        others = [item for item in self.markets() if item["url"] != url]
+        others = [
+            item
+            for item in self.markets()
+            if (item["url"], item.get("email")) != (entry["url"], entry.get("email"))
+        ]
         document[MARKETS] = [entry, *others][:HISTORY_LIMIT]
         self._save(document)
 

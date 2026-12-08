@@ -11,6 +11,7 @@ import queue
 import threading
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from rich.text import Text
 from textual import events, on
@@ -129,11 +130,19 @@ class StartScreen(Screen[Account | None]):
         Binding("ctrl+c", "app.quit", "quit", show=False, priority=True),
     ]
 
-    def __init__(self, session: Session, *, signing_in: bool = False):
+    def __init__(
+        self,
+        session: Session,
+        *,
+        signing_in: bool = False,
+        prefill: dict[str, str] | None = None,
+    ):
         super().__init__()
         self.session = session
         self.signing_in = signing_in
         """Opened from the main screen to sign in again: no splash, dismissed when done."""
+        self._prefill = prefill
+        """The market and e-mail to sign in again with (a kept sign-in that expired)."""
         self._decision: str | None = None
         self._skipped = False
         self._minimum_passed = False
@@ -256,7 +265,7 @@ class StartScreen(Screen[Account | None]):
         self.query_one("#splash-note").display = False
         form = self.query_one("#sign-in")
         form.display = True
-        last = self._markets[0] if self._markets else {}
+        last = self._prefill or (self._markets[0] if self._markets else {})
         self.query_one("#market", Input).value = last.get("url", "")
         self.query_one("#email", Input).value = last.get("email", "")
         self._hint()
@@ -322,9 +331,9 @@ class StartScreen(Screen[Account | None]):
         found = [entry for entry in self._markets if typed.lower() in entry["url"].lower()]
         options = []
         for entry in found:
-            line = Text(presenting.text(entry["url"]), style=BODY)
+            line = Text(presenting.text(urlsplit(entry["url"]).netloc or entry["url"]), style=BODY)
             if entry.get("email"):
-                line.append(f"  {presenting.text(entry['email'])}", style=DIM)
+                line.append(f" · {presenting.text(entry['email'])}", style=DIM)
             options.append(Option(line))
         self.query_one("#history", OptionList).set_options(options)
         self._shown_markets = found
@@ -395,8 +404,10 @@ class StartScreen(Screen[Account | None]):
         person = self._person
 
         def work() -> None:
+            profile = self.session.profile_for(origin, email)
             result = self.session.runner(
-                ["market", "login", "--market", origin, "--email", email], person=person
+                ["market", "login", "--market", origin, "--email", email, "--profile", profile],
+                person=person,
             )
             person.close()
             with contextlib.suppress(RuntimeError):

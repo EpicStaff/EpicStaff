@@ -67,12 +67,14 @@ describes, with or without the extra.
 
 ### Start and sign-in
 
-The UI starts on the EpicStaff octopus. With a kept sign-in that the market still accepts, it
-goes to the main screen after about a second. Otherwise the octopus moves up and the sign-in
+The UI starts on the EpicStaff octopus. With a kept sign-in that the market still accepts (the
+one this folder used last, else the one used last anywhere, else the default), it goes to the
+main screen after about a second. Otherwise the octopus moves up and the sign-in
 fields appear beneath it:
 
-- **Market** is filled with the last market you used. Press `↓`, or start typing, for the markets
-  you used before. Choosing one also fills **Email**. An address without a scheme is `http://`
+- **Market** is filled with the last market you used. Press `↓`, or start typing, for the
+  accounts you signed in with before, one row each (`localhost:8090 · dev@example.com`).
+  Choosing one fills **Market** and **Email**. An address without a scheme is `http://`
   for `localhost`, `127.0.0.1` and `[::1]`, and `https://` for any other host.
 - **Password** is masked. When the account has two-factor sign-in, the same line becomes
   **Code** for the code from your authenticator app.
@@ -80,6 +82,27 @@ fields appear beneath it:
   say so, and `S` signs in later.
 
 Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blinks.
+
+### Accounts
+
+Each account you sign in with is kept as its own [profile](#credentials-and-profiles), so
+several accounts at one market (an administrator and a developer, say) are all kept. The
+profile is named after the e-mail's local part: `dev@…` is `dev`, `Admin.Ops@…` is
+`admin-ops`. When another account at that market already holds the name, `-2`, `-3`… is added.
+An account signing in again keeps its profile, whatever its name, so an earlier `default` stays
+`default`.
+
+`S` lists every sign-in kept on this machine: market, e-mail, role, profile and when it
+expires. `enter` on one switches to it at once, with no password. The UI remembers it for this
+folder, reloads every pane as that account, and drops whatever the previous account was still
+loading or watching. The Review menu item follows the new account's role. An expired sign-in
+opens the sign-in fields filled with its market and e-mail. The last row, "sign in to another
+account…", opens them empty. `O` signs out of the current account only: other profiles stay
+kept.
+
+Every market command the UI runs uses the current account. On the command line (`:`), a
+`--profile` you type is used instead, at the current market, and a `--market` you type is used
+as typed.
 
 ### Layout
 
@@ -96,8 +119,9 @@ Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blink
 <key bar: only the keys that work here>
 ```
 
-- **Header.** One line with the market, your e-mail and role, and the plugin folder you work on:
-  `epicstaff-plugin │ <market> · <email> (<role>) │ <plugin id> <version> <folder>`. On the
+- **Header.** One line with the market, your e-mail, role and profile, and the plugin folder you
+  work on: `epicstaff-plugin │ <market> · <email> (<role>) · <profile> │ <plugin id> <version>
+  <folder>`. On the
   right, a spinner with the command that is running, or the number of builds being watched.
 - **Panes.** The menu on the left and the work pane on the right. The focused pane's border is
   the accent colour. The work pane's title is its path, for example
@@ -124,7 +148,8 @@ Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blink
 | | `?` | Show this key map in the work pane |
 | | `:` | Command line: run any command; `tab` completes its words |
 | | `L` | Show or hide the log of the last commands |
-| | `S` | Sign in, or switch to another market |
+| | `S` | Your kept sign-ins: switch account or market, or sign in to another ([Accounts](#accounts)) |
+| | `[` `]` | On the menu: turn the tabs of the item it is on (Plugins with a plugin open, Account, a release in Review) |
 | | `q`, `ctrl+c` | Quit |
 | Folder | `enter` | Work on the selected folder |
 | | `o` | Open another folder by its path |
@@ -153,7 +178,7 @@ Every Store page change (draft, submit, discard, deprecate, undeprecate) names t
 | Account › Pending | `a` / `r` / `c` | Approve / reject / cancel the selected pending action |
 | Account › Tokens | `n` | Create a CI token. It is shown once, read-only, and not kept |
 | | `x` | Revoke the selected token |
-| Account | `O` | Sign out |
+| Account | `O` | Sign out of the current account; other kept accounts stay |
 | Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
 | | `a` | Approve (asks `y`/`n`) |
 | | `r` | Reject with a reason |

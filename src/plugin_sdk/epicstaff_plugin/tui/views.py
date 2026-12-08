@@ -15,7 +15,7 @@ import shlex
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -77,6 +77,20 @@ def cell(value: Any) -> str:
 
 def when(value: Any) -> str:
     return moment_text(value, datetime.now().astimezone())
+
+
+def expired(value: Any) -> bool:
+    """Whether a kept sign-in's `expires_at` has passed; False when it has none or it cannot
+    be read."""
+    if not isinstance(value, str):
+        return False
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        return False
+    return moment <= datetime.now(UTC)
 
 
 def state_mark(state: Any) -> str:
@@ -148,6 +162,11 @@ class View(Vertical):
     def enter_hint(self) -> str | None:
         """What enter does in this view now, for the key bar."""
         return None
+
+    def has_tabs(self) -> bool:
+        """Whether `[` and `]` turn tabs here now (`action_tab`), from the work pane or the
+        menu."""
+        return False
 
     def shown(self) -> None:
         """The view is now the work pane's: load it the first time."""
@@ -565,6 +584,9 @@ class PluginsView(MarketView):
     def _tab(self) -> str:
         return self.query_one("#plugin-tabs", Tabs).current
 
+    def has_tabs(self) -> bool:
+        return self.level in (PLUGIN, BUILD)
+
     def _show_level(self) -> None:
         self.query_one("#plugin-list").display = self.level == LIST
         self.query_one("#plugin").display = self.level == PLUGIN
@@ -586,7 +608,7 @@ class PluginsView(MarketView):
         on_versions = self.level == PLUGIN and tab == "Versions"
         state = self.build_row().data.get("state") if on_build and self.build_row() else None
         rules = {
-            "tab": self.level in (PLUGIN, BUILD),
+            "tab": self.has_tabs(),
             "submit_build": on_build and state == "ready",
             "withdraw": on_build and state in ("in_review", "submitted"),
             "edit_draft": on_listing,
@@ -846,14 +868,21 @@ class PluginsView(MarketView):
         self._watching.add(release)
         first = CommandResult((), 0, data={"state": state or "checking"})
         session = self.session
+        main = self.main
+        generation = main.generation
+
+        def ended() -> bool:
+            # A watch belongs to the account it began under: switching account ends it.
+            return main.closing.is_set() or main.generation != generation
+
+        # Asked as the account the watch began under, even if another is chosen meanwhile.
+        words = session.with_market(["market", "dev", "builds", "status", release])
 
         def ask() -> CommandResult:
-            return session.run(
-                ["market", "dev", "builds", "status", release], listener=self.main.listener
-            )
+            return session.runner(words, listener=self.main.listener)
 
         def seen(result: CommandResult) -> None:
-            self.main.from_thread(self._seen, release, result)
+            self.main.from_thread(self._seen, release, result, generation)
 
         def work() -> None:
             engine.watch(
@@ -861,7 +890,7 @@ class PluginsView(MarketView):
                 first,
                 BUILD_CHECK,
                 listener=self.main.listener,
-                stopped=self.main.closing.is_set,
+                stopped=ended,
                 seen=seen,
             )
 
@@ -870,7 +899,9 @@ class PluginsView(MarketView):
 
         self.main.watch(f"build {release}", work, finished)
 
-    def _seen(self, release: str, result: CommandResult) -> None:
+    def _seen(self, release: str, result: CommandResult, generation: int) -> None:
+        if generation != self.main.generation:
+            return
         if not result.ok:
             # The build's state is unknown, not changed: what is remembered of it stays.
             self.main.failed(result, prefix=f"build {cell(release)}: ")
@@ -1378,6 +1409,9 @@ class AccountView(MarketView):
     def _tab(self) -> str:
         return self.query_one("#account-tabs", Tabs).current
 
+    def has_tabs(self) -> bool:
+        return True
+
     def _layout(self) -> None:
         listed = self._tab() in ("Sessions", "Pending", "Tokens")
         self.query_one("#account-text").display = not listed
@@ -1422,7 +1456,7 @@ class AccountView(MarketView):
             "revoke_token": tab == "Tokens" and row is not None and not data.get("revoked"),
         }
         if action == "tab":
-            return True
+            return self.has_tabs()
         if not self.signed_in():
             return False
         return rules.get(action, True)
@@ -1744,11 +1778,14 @@ class ReviewView(MarketView):
     def _selected(self) -> Row | None:
         return self.release or self.query_one("#queue", Table).current
 
+    def has_tabs(self) -> bool:
+        return self.release is not None
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if not self.is_mounted:
             return True
         rules = {
-            "tab": self.release is not None,
+            "tab": self.has_tabs(),
             "back": self.release is not None,
             "approve": self._selected() is not None,
             "reject": self._selected() is not None,

@@ -14,6 +14,7 @@ market and the real local commands.
 """
 
 import asyncio
+import threading
 import contextlib
 import json
 import shutil
@@ -31,11 +32,13 @@ from epicstaff_plugin.tui import engine as engine_module  # noqa: E402
 from epicstaff_plugin.tui.app import PluginApp  # noqa: E402
 from epicstaff_plugin.tui.main import MainScreen, Menu  # noqa: E402
 from epicstaff_plugin.tui.session import Session  # noqa: E402
+from epicstaff_plugin.cli.market_service.profiles import list_profiles  # noqa: E402
 from epicstaff_plugin.tui.state import StateFile, state_path  # noqa: E402
 from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
 from epicstaff_plugin.tui.widgets import KeyBar, PromptLine, Table  # noqa: E402
 from fake_market import (  # noqa: E402
     ACCOUNT,
+    ADMIN_TOKEN,
     CODE,
     DEVELOPER_TOKEN,
     ORIGIN,
@@ -73,12 +76,13 @@ async def _type(pilot, text):
     await pilot.press(*("space" if character == " " else character for character in text))
 
 
-def _keep_token(monkeypatch, token, capsys):
+def _keep_token(monkeypatch, token, capsys, profile=None):
     """A kept sign-in for the fake market, as `market login --token-stdin` keeps one."""
     import io
 
     monkeypatch.setattr("sys.stdin", io.StringIO(token + "\n"))
-    assert main(["market", "login", "--market", ORIGIN, "--token-stdin"]) == 0
+    named = ["--profile", profile] if profile else []
+    assert main(["market", "login", "--market", ORIGIN, "--token-stdin", *named]) == 0
     capsys.readouterr()
 
 
@@ -412,3 +416,123 @@ def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(market, tm
     assert text.count(MARKUP) == 2
     assert not [style for style in styles if "@click" in (style.meta or {})]
 
+
+
+# --- several accounts --------------------------------------------------------------------------
+
+
+def _menu(app):
+    menu = app.screen.query_one(Menu)
+    return [str(menu.get_option_at_index(index).id) for index in range(menu.option_count)]
+
+
+def _bearers(market, path):
+    return [request.headers["authorization"].removeprefix("Bearer ") for request in market.requests if request.url.path == f"/api/cli{path}"]
+
+
+def test_a_second_account_at_a_market_is_kept_beside_the_first_and_s_switches_between_them(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    ops = {"id": "acc-2", "email": "Ops.Admin@example.com"}
+    market.answer(
+        "POST",
+        "/session",
+        httpx.Response(201, json={"token": SESSION, "session": {"label": "laptop", "expires_at": "2099-01-01T00:00:00Z"}, "account": ops, "role": "admin"}),
+    )
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": []}))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("S")
+            await pilot.pause()
+            await pilot.press("end", "enter")
+            await _until(pilot, lambda: app.screen.query("#sign-in") and app.screen.query_one("#sign-in").display, "the sign-in")
+            # Market and e-mail are filled from the history: the person changes the e-mail.
+            prefilled = app.screen.query_one("#market").value
+            await pilot.press("shift+tab", "end", "ctrl+u")
+            await _type(pilot, ops["email"])
+            await pilot.press("tab")
+            await _type(pilot, PASSWORD)
+            await pilot.press("enter")
+            await _until(pilot, lambda: isinstance(app.screen, MainScreen) and app.screen.session.account.profile == "ops-admin", "the second account")
+            await pilot.pause()
+            as_admin = _menu(app), str(app.screen.query_one("#header-left").render())
+            await pilot.press("2")
+            await _idle(pilot, app)
+            await pilot.press("S")
+            await pilot.pause()
+            await pilot.press("home", "enter")
+            await _idle(pilot, app)
+            return prefilled, as_admin, _menu(app)
+
+    prefilled, (admin_menu, admin_header), developer_menu = asyncio.run(scenario())
+
+    assert prefilled == ORIGIN
+    kept = {profile["name"]: profile["account"]["email"] for profile in list_profiles()["markets"][0]["profiles"]}
+    assert kept == {"default": ACCOUNT["email"], "ops-admin": ops["email"]}
+    assert "Review" in admin_menu and "Review" not in developer_menu
+    assert "ops-admin" in admin_header
+    assert _bearers(market, "/developer/plugins") == [SESSION, DEVELOPER_TOKEN]
+    history = StateFile(state_path()).markets()
+    assert {"url": ORIGIN, "email": ops["email"]} in history and {"url": ORIGIN, "email": ACCOUNT["email"]} in history
+
+
+def test_a_load_begun_as_one_account_that_ends_after_switching_is_dropped(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("admin", "admin_token")))
+    _keep_token(monkeypatch, ADMIN_TOKEN, capsys, profile="admin")
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    released = threading.Event()
+
+    def plugins(request):
+        if request.headers["authorization"] == f"Bearer {DEVELOPER_TOKEN}":
+            released.wait(10)
+            return httpx.Response(200, json={"results": [{"id": "from-developer"}]})
+        return httpx.Response(200, json={"results": [{"id": "from-admin"}]})
+
+    market.answer("GET", "/developer/plugins", plugins)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("2")
+            await _until(pilot, lambda: app.screen.busy is not None, "the developer's load")
+            await pilot.press("S")
+            await pilot.pause()
+            await pilot.press("home", "enter")
+            await pilot.pause()
+            switched_to = app.screen.session.account.profile
+            released.set()
+            await _until(pilot, lambda: len(_bearers(market, "/developer/plugins")) == 2, "the admin's load")
+            await _idle(pilot, app)
+            return switched_to, [row.key for row in app.screen.current.query_one("#plugin-list", Table).all_rows]
+
+    switched_to, shown = asyncio.run(scenario())
+
+    assert switched_to == "admin"
+    assert shown == ["from-admin"]
+
+
+def test_the_menu_turns_the_tabs_of_its_item(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("4", "h")
+            await pilot.pause()
+            keys = _key_bar(app)
+            await pilot.press("right_square_bracket")
+            await pilot.pause()
+            return app.screen.query_one(Menu).has_focus, keys, app.screen.current.query_one("#account-tabs").current
+
+    menu_focused, keys, tab = asyncio.run(scenario())
+
+    assert menu_focused and "[ ] tabs" in keys
+    assert tab == "Two-factor"

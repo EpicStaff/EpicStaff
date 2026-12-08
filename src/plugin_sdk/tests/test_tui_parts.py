@@ -1,11 +1,50 @@
-"""The terminal UI's parts that need no screen: a new plugin made from the weather sample, and
-the file it remembers things in."""
+"""The terminal UI's parts that need no screen: the profile a sign-in is kept under, a new plugin
+made from the weather sample, and the file it remembers things in."""
 
 import json
 
 import pytest
 
-from epicstaff_plugin.tui.session import new_plugin
+from epicstaff_plugin.tui.session import Account, Session, new_plugin, profile_name_for
+from epicstaff_plugin.tui.state import StateFile
+
+
+def _kept(*accounts):
+    return [{"profile": profile, "email": email} for profile, email in accounts]
+
+
+@pytest.mark.parametrize(
+    ("email", "kept", "profile"),
+    [
+        ("dev@example.com", [], "dev"),
+        ("Admin.Ops@example.com", [], "admin-ops"),
+        ("dev@example.com", _kept(("dev", "dev@other.example")), "dev-2"),
+        ("dev@example.com", _kept(("dev", "a@x.example"), ("dev-2", "b@x.example")), "dev-3"),
+        ("DEV@example.com", _kept(("default", "dev@example.com"), ("dev", "a@x.example")), "default"),
+        ("...@example.com", [], "account"),
+        ("a" * 40 + "@example.com", _kept(("a" * 32, "x@x.example")), "a" * 30 + "-2"),
+    ],
+    ids=["local-part", "slugged", "taken", "taken-twice", "same-account-keeps-its-name", "nothing-left", "long"],
+)
+def test_a_sign_in_is_kept_under_the_account_s_own_profile_name(email, kept, profile):
+    assert profile_name_for(email, kept) == profile
+
+
+@pytest.mark.parametrize(
+    ("typed", "run"),
+    [
+        (["market", "whoami"], ["market", "whoami", "--market", "https://m.example", "--profile", "ops"]),
+        (["market", "whoami", "--profile", "dev"], ["market", "whoami", "--profile", "dev", "--market", "https://m.example"]),
+        (["market", "whoami", "--market", "https://other.example"], ["market", "whoami", "--market", "https://other.example"]),
+        (["validate", "."], ["validate", "."]),
+    ],
+    ids=["signed-in-account", "profile-named", "market-named", "not-a-market-command"],
+)
+def test_a_command_runs_as_the_signed_in_account_unless_it_names_its_own(tmp_path, typed, run):
+    session = Session(tmp_path, StateFile(tmp_path / "state.json"))
+    session.account = Account("https://m.example", "ops", "ops@m.example", "admin")
+
+    assert session.with_market(typed) == run
 
 
 def test_a_new_plugin_is_the_sample_with_its_own_id_and_a_first_version(plugin_source, tmp_path):

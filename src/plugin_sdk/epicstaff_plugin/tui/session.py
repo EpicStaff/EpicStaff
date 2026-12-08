@@ -7,6 +7,7 @@ that names none, so every pane talks to the market the header shows.
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -16,6 +17,11 @@ from typing import Any
 from epicstaff_plugin.cli.events import Listener
 from epicstaff_plugin.cli.invoke import CommandResult, invoke
 from epicstaff_plugin.cli.market_service.confirm import Person
+from epicstaff_plugin.cli.market_service.profiles import (
+    PROFILE_NAME_PATTERN,
+    CredentialsError,
+    list_profiles,
+)
 from epicstaff_plugin.cli.output import EXIT_SIGN_IN
 from epicstaff_plugin.tui import detect
 from epicstaff_plugin.tui.catalog import Catalog
@@ -23,6 +29,10 @@ from epicstaff_plugin.tui.engine import Runner, lookup
 from epicstaff_plugin.tui.state import StateFile
 
 ADMIN = "admin"
+PROFILE_NAME_LENGTH = 32
+"""As `PROFILE_NAME_PATTERN` allows."""
+FALLBACK_PROFILE = "account"
+"""The profile name for an e-mail whose local part has no letter or digit."""
 SAMPLE = Path("plugin-samples") / "weather"
 NOT_COPIED = frozenset({"node_modules", "dist", ".venv", "__pycache__", ".pytest_cache"})
 
@@ -64,38 +74,57 @@ class Session:
 
     # --- signing in --------------------------------------------------------------------------
 
+    def kept_accounts(self) -> list[dict[str, Any]]:
+        """Every sign-in kept on this machine, one row each. Read from the credentials file as
+        `market profiles` reads it, not by running it: commands run one at a time, and this is
+        asked while one may run."""
+        return kept_profiles(_kept_document())
+
     def kept_account(self) -> Account | None:
-        """The kept sign-in to work with, without asking the market: the one remembered last,
-        else the default market's default profile."""
-        result = self.runner(["market", "profiles"])
-        if not result.ok:
-            return None
-        rows = kept_profiles(result.data)
-        remembered = self.state.values(None)
-        market, profile = remembered.get("market"), remembered.get("profile")
-        default_market = lookup(result.data, "default_market")
-        for wanted in (
-            lambda row: row["market"] == market and row["profile"] == profile,
-            lambda row: row["market"] == market and row["default"],
-            lambda row: row["market"] == default_market and row["default"],
-        ):
-            found = next((row for row in rows if wanted(row)), None)
+        """The kept sign-in to work with, without asking the market: the one this folder used
+        last, else the one used last anywhere, else the default market's default profile."""
+        document = _kept_document()
+        rows = kept_profiles(document)
+        default_market = lookup(document, "default_market")
+        wanted = []
+        for remembered in (self.values(), self.state.values(None)):
+            market, profile = remembered.get("market"), remembered.get("profile")
+            if market and profile:
+                wanted.append(
+                    lambda row, m=market, p=profile: (row["market"], row["profile"]) == (m, p)
+                )
+        for remembered in (self.values(), self.state.values(None)):
+            market = remembered.get("market")
+            if market:
+                wanted.append(lambda row, m=market: row["market"] == m and row["default"])
+        wanted.append(lambda row: row["market"] == default_market and row["default"])
+        for matches in wanted:
+            found = next((row for row in rows if matches(row)), None)
             if found is not None:
-                return Account(found["market"], found["profile"], found["email"], found["role"])
+                return account_of(found)
         return None
+
+    def profile_for(self, market: str, email: str) -> str:
+        """The profile a sign-in to `market` as `email` is kept under (`profile_name_for`)."""
+        rows = [row for row in self.kept_accounts() if row["market"] == market]
+        return profile_name_for(email, rows)
 
     def check(self, account: Account) -> CommandResult:
         """Ask the market who the kept sign-in is (`market whoami`)."""
         return self.runner(["market", "whoami", *_market_options(account)])
 
     def signed_in(self, account: Account) -> None:
+        """Work as `account` from now on, here and, next time, in this folder."""
         self.account = account
-        self.state.remember(None, {"market": account.market, "profile": account.profile})
+        chosen = {"market": account.market, "profile": account.profile}
+        self.state.remember(None, chosen)
+        self.remember(chosen)
         self.state.remember_market(account.market, account.email)
 
     def signed_out(self) -> None:
         self.account = None
         self.state.remember(None, {"profile": None})
+        self.remember({"profile": None})
 
     @staticmethod
     def needs_sign_in(result: CommandResult) -> bool:
@@ -119,8 +148,11 @@ class Session:
         command = self.catalog.command_of(words)
         if self.account is None or command is None or not command.takes_market:
             return words
-        if "--market" in words or any(word.startswith("--market=") for word in words):
+        if _names(words, "--market"):
             return words
+        if _names(words, "--profile"):
+            # The person named a profile: theirs, at the signed-in market.
+            return [*words, "--market", self.account.market]
         return [*words, *_market_options(self.account)]
 
     # --- plugin folders ----------------------------------------------------------------------
@@ -182,10 +214,43 @@ def kept_profiles(data: Any) -> list[dict[str, Any]]:
                     "profile": profile.get("name"),
                     "email": account.get("email"),
                     "role": account.get("role"),
+                    "kind": profile.get("kind"),
+                    "expires_at": profile.get("expires_at"),
                     "default": profile.get("default") is True,
                 }
             )
     return rows
+
+
+def account_of(row: Mapping[str, Any]) -> Account:
+    """The account a `kept_profiles` row keeps."""
+    return Account(row["market"], row["profile"], row["email"], row["role"])
+
+
+def profile_name_for(email: str, kept: Sequence[Mapping[str, Any]]) -> str:
+    """The profile a sign-in as `email` is kept under, among the profiles `kept` at its market.
+
+    The account's own profile when it has one, whatever its name (a `default` kept before
+    stays `default`), so signing in again replaces only that account's sign-in. Otherwise the
+    e-mail's local part as a profile name (`Admin.Ops@…` is `admin-ops`), with `-2`, `-3`… when
+    another account holds that name.
+    """
+    wanted = email.strip().lower()
+    for row in kept:
+        if isinstance(row.get("email"), str) and row["email"].strip().lower() == wanted:
+            return row["profile"]
+    local = wanted.split("@", 1)[0]
+    base = re.sub(r"[^a-z0-9_-]+", "-", local).strip("-_")[:PROFILE_NAME_LENGTH].strip("-_")
+    if not base:
+        base = FALLBACK_PROFILE
+    taken = {row.get("profile") for row in kept}
+    name, number = base, 2
+    while name in taken:
+        suffix = f"-{number}"
+        name = base[: PROFILE_NAME_LENGTH - len(suffix)].rstrip("-_") + suffix
+        number += 1
+    assert PROFILE_NAME_PATTERN.match(name), name
+    return name
 
 
 def find_sample(*starts: Path) -> Path | None:
@@ -217,6 +282,17 @@ def new_plugin(sample: Path, target: Path, plugin_id: str) -> detect.PluginFolde
     if folder is None:
         raise ValueError(f"{target} has no readable manifest")
     return folder
+
+
+def _kept_document() -> dict[str, Any]:
+    try:
+        return list_profiles()
+    except CredentialsError:
+        return {}
+
+
+def _names(words: Sequence[str], option: str) -> bool:
+    return any(word == option or word.startswith(option + "=") for word in words)
 
 
 def _market_options(account: Account) -> list[str]:

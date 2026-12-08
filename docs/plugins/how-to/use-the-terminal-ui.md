@@ -24,23 +24,35 @@ folder, or `n` to make a new plugin from the weather sample.
 If you are still signed in to a market, the UI goes from the octopus straight to the main
 screen. Otherwise the sign-in fields appear:
 
-1. **Market** holds the last market you used. Press `↓` for the others you used before. Choosing
-   one also fills in your e-mail. For a market on your own machine, `localhost:8090` is enough:
+1. **Market** holds the last market you used. Press `↓` for the accounts you signed in with
+   before, shown as `market · e-mail`. Choosing one fills in the market and the e-mail. For a market on your own machine, `localhost:8090` is enough:
    it is spoken to over `http://`. Any other address uses `https://`.
 2. **Email**, then **Password**. Press `enter`.
 3. With two-factor sign-in, the Password line becomes **Code**. Type the code from your
    authenticator app and press `enter`.
 
 The password and code are masked, and they are never logged or kept. `esc` continues without
-signing in. Press `S` later to sign in or switch to another market.
+signing in. Press `S` later to sign in.
+
+## Work with several accounts
+
+Each account you sign in with is kept separately, so an administrator account and a developer
+account at the same market can both stay signed in. The header shows which one you work as:
+market, e-mail, role and profile.
+
+Press `S` for the list of every account kept on this machine and press `enter` on one to switch
+to it, with no password. Every pane reloads as that account, and Review appears only for an
+administrator. An expired one asks for its password again. "sign in to another account…" at the
+bottom adds one. `O` in **Account** signs out of the current account only.
 
 ## Find your way around
 
 The menu on the left lists Folder, Plugins, Keys, Account and, for an administrator, Review.
 Press its number to jump there. `tab` moves between the menu and the work pane, `enter` opens
-the selected row, and `esc` goes back. The bottom line lists the keys that work where you are.
-`?` shows them all, and `:` runs any command by name, with `tab` completing it. The full key map
-is in [The terminal UI](../reference/cli.md#keys).
+the selected row, and `esc` goes back. `[` and `]` switch tabs, from the work pane or from the
+menu. The bottom line lists the keys that work where you are. `?` shows them all, and `:` runs
+any command by name, with `tab` completing it. The full key map is in
+[The terminal UI](../reference/cli.md#keys).
 
 ## Publish a version
 

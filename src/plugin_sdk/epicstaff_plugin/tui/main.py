@@ -25,7 +25,7 @@ from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.engine import still_checked
 from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, shown_once, too_small
-from epicstaff_plugin.tui.session import Session
+from epicstaff_plugin.tui.session import Account, Session, account_of
 from epicstaff_plugin.tui.views import (
     AccountView,
     EditorError,
@@ -35,7 +35,9 @@ from epicstaff_plugin.tui.views import (
     ReviewView,
     View,
     edit_in_editor,
+    expired,
     result_lines,
+    when,
 )
 from epicstaff_plugin.tui.widgets import (
     ACCENT,
@@ -43,13 +45,17 @@ from epicstaff_plugin.tui.widgets import (
     BODY,
     BORDER,
     DIM,
+    NONE,
+    OK,
     ORANGE,
     RED,
     SPINNER,
     Candidates,
     KeyBar,
     PromptLine,
+    Row,
     RowList,
+    Table,
     TextPane,
     plain,
 )
@@ -58,6 +64,8 @@ Outcome = TypeVar("Outcome")
 VIEWS: tuple[type[View], ...] = (FolderView, PluginsView, KeysView, AccountView, ReviewView)
 DROPPED_WORDS = frozenset({"--json", "--no-input"})
 SPIN_SECONDS = 0.12
+NEW_ACCOUNT = "+new"
+"""The accounts row that signs in to an account not kept yet."""
 
 LOG_LINES = 500
 """How many lines the log strip keeps."""
@@ -69,12 +77,13 @@ KEY_MAP = (
     ("↑ ↓, j / k", "move"),
     ("enter", "open, drill in"),
     ("esc", "back, up a level, cancel a prompt"),
+    ("[ ]", "switch tabs, from the work pane or the menu"),
     ("/", "filter the focused list"),
     ("^r", "refresh (r too in Folder and Plugins)"),
     ("?", "this help"),
     (":", "run any command, Tab completes its words"),
     ("L", "show or hide the log of the last commands"),
-    ("S", "sign in, or switch market"),
+    ("S", "your kept sign-ins: switch account or market, or sign in to another"),
     ("q, ^c", "quit"),
     ("Folder", ""),
     ("enter", "work on the selected folder"),
@@ -94,7 +103,7 @@ KEY_MAP = (
     ("Sessions", "x end"),
     ("Pending", "a approve, r reject, c cancel"),
     ("Tokens", "n new CI token (shown once), x revoke"),
-    ("O", "sign out"),
+    ("O", "sign out of this account (its profile only)"),
     ("Review (administrators)", ""),
     ("enter", "details: [ ] Findings │ Permissions │ Diff │ Files │ Log"),
     ("a / r / d", "approve / reject with a reason / download"),
@@ -123,6 +132,7 @@ class MainScreen(Screen[None]):
     Menu > .option-list--option-highlighted {{ background: {BORDER}; color: {BODY}; text-style: none; }}
     Menu:focus > .option-list--option-highlighted {{ background: {ACCENT}; color: #ffffff; text-style: none; }}
     #overlay {{ display: none; }}
+    #accounts {{ display: none; }}
     #log {{ height: 8; border-top: solid {BORDER}; background: {BACKGROUND}; color: {DIM}; display: none; padding: 0 1; }}
     """
     )
@@ -142,7 +152,9 @@ class MainScreen(Screen[None]):
         Binding("question_mark", "help", "help", key_display="?"),
         Binding("colon", "command", "command", key_display=":"),
         Binding("L", "log", "log", show=False),
-        Binding("S", "sign_in", "sign in", show=False),
+        Binding("S", "accounts", "accounts", show=False),
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
         Binding("q", "quit", "quit"),
         Binding("ctrl+c", "quit", "quit", show=False, priority=True),
     ]
@@ -156,6 +168,9 @@ class MainScreen(Screen[None]):
         self.views: dict[str, View] = {}
         self.current: View | None = None
         self.overlay_open = False
+        self.generation = 0
+        """Moves on when the account changes: what a command started for the account before
+        brings back is dropped, and the watches it began end."""
         self._person_reply: Callable[[Any], None] | None = None
 
     @property
@@ -179,6 +194,11 @@ class MainScreen(Screen[None]):
                         self.views[view_class.NAME] = view
                         yield view
                     yield TextPane(id="overlay")
+                    yield Table(
+                        ["MARKET", "EMAIL", "ROLE", "PROFILE", "EXPIRES"],
+                        id="accounts",
+                        empty="no sign-in is kept here",
+                    )
             yield RichLog(id="log", markup=False, wrap=True, max_lines=LOG_LINES)
             yield PromptLine(id="prompt")
             yield KeyBar(id="keys")
@@ -230,6 +250,10 @@ class MainScreen(Screen[None]):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if isinstance(event.option_list, Menu):
             self.action_focus_work()
+        elif event.option_list is self.query_one("#accounts", Table).rows:
+            row = self.query_one("#accounts", Table).current
+            if row is not None:
+                self._account_chosen(row)
 
     def _show(self, name: str) -> None:
         view = self.views[name]
@@ -269,6 +293,8 @@ class MainScreen(Screen[None]):
                 line.append(f" · {presenting.text(account.email)}", style=BODY)
             if account.role:
                 line.append(f" ({presenting.text(account.role)})", style=DIM)
+            if account.profile:
+                line.append(f" · {presenting.text(account.profile)}", style=DIM)
         line.append(" │ ", style=BORDER)
         folder = self.session.folder
         if folder is None:
@@ -315,6 +341,8 @@ class MainScreen(Screen[None]):
         if self.query_one(Menu).has_focus:
             return "open"
         focused = self.app.focused
+        if self.overlay_open and self.query_one("#accounts").display:
+            return "choose"
         if self.current is None or not self.work_has_focus() or self.overlay_open:
             return None
         if isinstance(focused, OptionList) and focused.highlighted is None:
@@ -326,7 +354,20 @@ class MainScreen(Screen[None]):
             return int(parameters[0]) < len(self._menu_items())  # type: ignore[call-overload]
         if action == "filter":
             return self._filter_target() is not None
+        if action == "tab":
+            # On the menu, [ and ] turn the tabs of the item it is on; in the work pane the
+            # view's own binding does, so both places share one action.
+            return (
+                self.query_one(Menu).has_focus
+                and self.current is not None
+                and self.current.has_tabs()
+            )
         return True
+
+    def action_tab(self, by: int) -> None:
+        if self.current is not None and self.current.has_tabs():
+            self.current.action_tab(by)  # type: ignore[attr-defined]
+            self.retitle()
 
     def action_menu(self, index: int) -> None:
         menu = self.query_one(Menu)
@@ -345,7 +386,8 @@ class MainScreen(Screen[None]):
 
     def action_focus_work(self) -> None:
         if self.overlay_open:
-            self.query_one("#overlay").focus()
+            accounts = self.query_one("#accounts", Table)
+            (accounts.rows if accounts.display else self.query_one("#overlay")).focus()
         elif self.current is not None:
             self.current.focus_target().focus()
 
@@ -424,6 +466,7 @@ class MainScreen(Screen[None]):
         overlay = self.query_one("#overlay", TextPane)
         overlay.show("")
         overlay.display = False
+        self.query_one("#accounts").display = False
         self.overlay_open = False
         if self.current is not None:
             self.current.display = True
@@ -497,12 +540,14 @@ class MainScreen(Screen[None]):
         self.busy = busy
         self.say(f"{busy}...", ORANGE)
 
+        generation = self.generation
+
         def thread() -> None:
             try:
                 outcome: Any = work(self.app.person, self.listener)
             except Exception as error:  # a fault of the UI itself; a command's are results
                 outcome = error
-            self.from_thread(self._work_done, outcome, done)
+            self.from_thread(self._work_done, outcome, done, generation)
 
         self.run_worker(thread, thread=True, group="work", exit_on_error=False)
         return True
@@ -514,9 +559,15 @@ class MainScreen(Screen[None]):
         self.say(f"wait: {self.busy}", ORANGE)
         return True
 
-    def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
+    def _work_done(self, outcome: Any, done: Callable[[Any], None], generation: int) -> None:
         self.busy = None
         self.say("")
+        if generation != self.generation:
+            # Started for the account before: its answer is not this account's. The load the
+            # switch could not start while this ran starts now.
+            if self.current is not None:
+                self.current.reload()
+            return
         if isinstance(outcome, Exception):
             self.say(f"internal error: {presenting.text(outcome)}", RED)
             return
@@ -613,16 +664,76 @@ class MainScreen(Screen[None]):
 
     # --- account and folder --------------------------------------------------------------------------
 
-    def action_sign_in(self) -> None:
+    def action_accounts(self) -> None:
+        """Every sign-in kept here, to switch to; the last row signs in to another account."""
+        current = self.session.account
+        rows = []
+        for kept in self.session.kept_accounts():
+            gone = expired(kept.get("expires_at"))
+            chosen = current is not None and (current.market, current.profile) == (
+                kept["market"],
+                kept["profile"],
+            )
+            rows.append(
+                Row(
+                    f"{kept['market']} {kept['profile']}",
+                    (
+                        presenting.text(kept["market"]),
+                        presenting.text(kept["email"]),
+                        presenting.text(kept["role"]),
+                        presenting.text(kept["profile"]),
+                        "expired" if gone else when(kept.get("expires_at")) or "-",
+                    ),
+                    mark=OK if chosen else NONE,
+                    data={**kept, "expired": gone},
+                )
+            )
+        rows.append(Row(NEW_ACCOUNT, ("sign in to another account…", "", "", "", ""), data={}))
+        accounts = self.query_one("#accounts", Table)
+        chosen_key = f"{current.market} {current.profile}" if current is not None else None
+        accounts.set_rows(rows, select=chosen_key)
+        self._overlay_title = "Accounts"
+        self.overlay_open = True
+        if self.current is not None:
+            self.current.hidden()
+        for view in self.views.values():
+            view.display = False
+        self.query_one("#overlay").display = False
+        accounts.display = True
+        accounts.rows.focus()
+        self.retitle()
+        self.refresh_bindings()
+
+    def _account_chosen(self, row: Row) -> None:
+        if row.key == NEW_ACCOUNT:
+            self.sign_in()
+        elif row.data.get("expired"):
+            self.sign_in(prefill={"url": row.data["market"], "email": row.data.get("email") or ""})
+        else:
+            self.switch_account(account_of(row.data))
+
+    def switch_account(self, account: Account) -> None:
+        """Work as another kept sign-in: no password, it is kept here already."""
+        self._close_overlay()
+        self.session.signed_in(account)
+        self.account_changed()
+        self.say(
+            f"working as {presenting.text(account.email)} at {presenting.text(account.market)}"
+            f" (profile {presenting.text(account.profile)})"
+        )
+        self.action_focus_work()
+
+    def sign_in(self, *, prefill: dict[str, str] | None = None) -> None:
         if self.refused_while_busy():
             return
+        self._close_overlay()
 
         def signed_in(account: Any) -> None:
             if account is not None:
                 self.say(f"signed in to {presenting.text(account.market)}", DIM)
             self.account_changed()
 
-        self.app.push_screen(StartScreen(self.session, signing_in=True), signed_in)
+        self.app.push_screen(StartScreen(self.session, signing_in=True, prefill=prefill), signed_in)
 
     def sign_out(self) -> None:
         def done(result: CommandResult) -> None:
@@ -636,12 +747,14 @@ class MainScreen(Screen[None]):
         self.run(["market", "logout"], busy="signing out", done=done)
 
     def account_changed(self) -> None:
+        self.generation += 1
         self._header()
         for view in self.views.values():
             view.account_changed()
         self._fill_menu()
         if self.current is not None:
             self.current.shown()
+        self._resume_watch()
         self.refresh_bindings()
 
     def folder_changed(self) -> None:
