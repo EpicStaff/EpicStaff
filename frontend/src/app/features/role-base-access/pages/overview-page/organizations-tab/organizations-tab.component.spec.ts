@@ -2,14 +2,24 @@
 // HttpErrorResponse, which only type-checks when the module declaring it is compiled with the spec.
 import '../../../../../core/interceptors/validation-errors.interceptor';
 
+import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { GetMeResponse, GetOrganizationResponse, Organization } from '@shared/models';
+import {
+    ActionCode,
+    GetMeResponse,
+    GetOrganizationResponse,
+    MyOrgPermissionsResponse,
+    Organization,
+    OrgCapability,
+    ResourceCode,
+} from '@shared/models';
 import { APP_STORAGE } from '@shared/services';
+import { of } from 'rxjs';
 
 import { activeOrgInterceptor } from '../../../../../core/interceptors/active-org.interceptor';
 import { forbiddenInterceptor } from '../../../../../core/interceptors/forbidden.interceptor';
@@ -17,13 +27,17 @@ import { ActiveOrgService } from '../../../../../services/auth/active-org.servic
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../../services/auth/profile.service';
 import {
+    ACTIVE_PERMISSIONS_URL,
     answerUserLoad,
     API_URL,
     memberOf,
+    ORG_PERMISSIONS_URL,
     ORGANIZATION_A,
     ORGANIZATION_B,
+    PROFILE_URL,
 } from '../../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../../services/config';
+import { AllowedModelsViewDialogComponent } from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { provideRoleBaseAccessStorages } from '../../../role-base-access.providers';
 import { OrganizationsTabComponent } from './organizations-tab.component';
 
@@ -263,5 +277,67 @@ describe('OrganizationsTabComponent membership changes', () => {
 
         expect(organizationsInMenu()).toEqual(['A', 'B']);
         expect(TestBed.inject(ActiveOrgService).activeOrgId()).toBe(ORGANIZATION_A.id);
+    });
+
+    describe('viewing the allowed models of an organization the user cannot edit', () => {
+        /** Signs in again as a member of A and B (not a superadmin) who may edit A only. */
+        function signInAsEditorOfA(): void {
+            const profileService = TestBed.inject(ProfileService);
+            profileService.clearCurrentUser();
+            profileService.bootstrapUser().subscribe();
+            const user = memberOf(ORGANIZATION_A, ORGANIZATION_B);
+            const membership = (organization: Organization, actions: ActionCode[]): OrgCapability => ({
+                org: organization,
+                role: { id: 3, name: 'Member' },
+                permissions: { [ResourceCode.Organizations]: actions } as OrgCapability['permissions'],
+            });
+            const orgPermissions: MyOrgPermissionsResponse = {
+                is_superadmin: false,
+                orgs: [
+                    membership(ORGANIZATION_A, [ActionCode.Read, ActionCode.Update]),
+                    membership(ORGANIZATION_B, [ActionCode.Read]),
+                ],
+            };
+            http.expectOne({ method: 'GET', url: PROFILE_URL }).flush(user);
+            http.expectOne({ method: 'GET', url: ORG_PERMISSIONS_URL }).flush(orgPermissions);
+            http.expectOne({ method: 'GET', url: ACTIVE_PERMISSIONS_URL }).flush({
+                org_id: ORGANIZATION_A.id,
+                is_superadmin: false,
+                role: { id: 3, name: 'Member' },
+                permissions: orgPermissions.orgs![0].permissions,
+            });
+        }
+
+        function rowAction(organizationName: string, label: string): HTMLButtonElement | null {
+            return rowOf(organizationName)!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        }
+
+        it('shows "View allowed models" only on rows the user cannot edit', async () => {
+            signInAsEditorOfA();
+            await render([listed(ORGANIZATION_A, true), listed(ORGANIZATION_B, true)]);
+
+            expect(rowAction('A', 'Edit organization')).not.toBeNull();
+            expect(rowAction('A', 'View allowed models')).toBeNull();
+            expect(rowAction('B', 'Edit organization')).toBeNull();
+            expect(rowAction('B', 'View allowed models')).not.toBeNull();
+        });
+
+        it("opens the allowed-models dialog with the organization's id and name", async () => {
+            signInAsEditorOfA();
+            await render([listed(ORGANIZATION_A, true), listed(ORGANIZATION_B, true)]);
+            const open = vi
+                .spyOn(TestBed.inject(Dialog), 'open')
+                .mockReturnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
+
+            clickRowAction('B', 'View allowed models');
+
+            expect(open).toHaveBeenCalledWith(
+                AllowedModelsViewDialogComponent,
+                expect.objectContaining({
+                    width: '560px',
+                    data: { organizationId: ORGANIZATION_B.id, organizationName: 'B' },
+                })
+            );
+        });
     });
 });
