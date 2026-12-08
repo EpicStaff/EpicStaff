@@ -211,6 +211,17 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.verify();
     }
 
+    function cancelButton(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('.header app-button[type="outline-primary"] button')!;
+    }
+
+    function pressCustomModelsSwitch(): void {
+        element
+            .querySelector<HTMLInputElement>('app-allowed-models-section app-toggle-switch input[type="checkbox"]')!
+            .click();
+        settle();
+    }
+
     function flushOrganizationUpdate(): void {
         http.expectOne({ method: 'PATCH', url: ORGANIZATION_URL }).flush(ORGANIZATION);
         settle();
@@ -305,12 +316,69 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.verify();
     });
 
-    it('saves the organization without a retention request when the retention is unchanged', () => {
+    it('saves the organization without a retention or model policy request when neither changed', () => {
         clickSave();
         flushOrganizationUpdate();
 
         http.expectNone({ method: 'PATCH', url: RETENTION_URL });
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('saves a pressed custom-models switch after the retention and before the members', () => {
+        chooseRetention('Sessions', '1 year');
+        removeMember();
+        pressCustomModelsSwitch();
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectNone({ method: 'PATCH', url: MODEL_POLICY_URL });
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush({
+            ...RETENTION,
+            sessions_days: 365,
+            sessions_effective_days: 365,
+        });
+        settle();
+        http.expectNone((request) => request.url.startsWith(MEMBERSHIPS_URL));
+        const policyRequest = http.expectOne({ method: 'PATCH', url: MODEL_POLICY_URL });
+        expect(policyRequest.request.body).toEqual({ custom_models_allowed: false });
+        policyRequest.flush({ ...MODEL_POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
+        settle();
+        http.expectOne({ method: 'DELETE', url: `${MEMBERSHIPS_URL}${MEMBERSHIP_ID}/` }).flush(null);
+        settle();
+
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('sends no model policy change when the dialog is cancelled after pressing the switch', () => {
+        pressCustomModelsSwitch();
+
+        cancelButton().click();
+        settle();
+
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith();
+    });
+
+    it('stops before the members and keeps the dialog open when the model policy save fails', () => {
+        removeMember();
+        pressCustomModelsSwitch();
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: MODEL_POLICY_URL }).flush(
+            { message: 'Server error' },
+            { status: 500, statusText: 'Internal Server Error' }
+        );
+        settle();
+
+        expectNoMembersRequest();
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(toast.success).not.toHaveBeenCalled();
+        expect(saveIsBlocked()).toBe(false);
     });
 });

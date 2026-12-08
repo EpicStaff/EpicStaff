@@ -1,13 +1,12 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, input, OnInit, signal, viewChild } from '@angular/core';
+import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ButtonComponent, LoadingSpinnerComponent, ToggleSwitchComponent } from '@shared/components';
-import { filter, finalize, Observable } from 'rxjs';
+import { filter, finalize, Observable, of, tap } from 'rxjs';
 
-import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import {
@@ -47,7 +46,8 @@ const KINDS: ModelPolicyKind[] = ['llm', 'embedding'];
 
 /**
  * The organization's allowed models in Edit Organization: how many models are granted and enabled per kind, and the
- * custom-models switch. Only a superadmin edits the granted models and the switch; the editor opens per tier.
+ * custom-models switch. Only a superadmin edits the granted models and the switch; the editor opens per tier and saves
+ * on its own, while the switch waits for the dialog's Save (`commit`).
  */
 @Component({
     selector: 'app-allowed-models-section',
@@ -60,12 +60,13 @@ export class AllowedModelsSectionComponent implements OnInit {
     /** Shown in the editor's title. */
     readonly organizationName = input.required<string>();
 
-    private readonly customModelsSwitch = viewChild(ToggleSwitchComponent);
-
     protected readonly policy = signal<OrganizationModelPolicy | null>(null);
     protected readonly isLoading = signal(false);
-    /** From a switch press until the save is answered: further presses are ignored. */
-    protected readonly isSavingCustomModels = signal(false);
+    /** The switch's unsaved value; kept apart from `policy` so a reload after an editor save does not undo it. */
+    private readonly pendingCustomModelsAllowed = signal<boolean | null>(null);
+    protected readonly customModelsAllowed = computed(
+        () => this.pendingCustomModelsAllowed() ?? this.policy()?.custom_models_allowed ?? false
+    );
     protected readonly tierRows = computed<TierRow[]>(() => {
         const policy = this.policy();
         if (!policy) return [];
@@ -95,11 +96,18 @@ export class AllowedModelsSectionComponent implements OnInit {
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dialog = inject(Dialog);
-    /** Counts the switch's saves: a policy read requested before the latest one must not undo the switch. */
-    private customModelsSaves = 0;
 
     ngOnInit(): void {
         this.reload();
+    }
+
+    /** Saves the custom-models switch on the dialog's Save; emits `null` without a request when it is unchanged. */
+    commit(organizationId: number): Observable<OrganizationModelPolicy | null> {
+        const allowed = this.pendingCustomModelsAllowed();
+        if (allowed === null || allowed === this.policy()?.custom_models_allowed) return of(null);
+        return this.organizationsApi
+            .updateModelPolicy(organizationId, { custom_models_allowed: allowed })
+            .pipe(tap((policy) => this.policy.set(policy)));
     }
 
     protected openEditor(tier: ModelPolicyTier): void {
@@ -112,36 +120,11 @@ export class AllowedModelsSectionComponent implements OnInit {
     }
 
     protected onCustomModelsToggled(allowed: boolean): void {
-        if (this.isSavingCustomModels()) {
-            // the switch flips itself on a press; it keeps showing the value being saved
-            this.customModelsSwitch()?.writeValue(!allowed);
-            return;
-        }
-        this.isSavingCustomModels.set(true);
-        this.customModelsSaves += 1;
-        this.organizationsApi
-            .updateModelPolicy(this.organizationId(), { custom_models_allowed: allowed })
-            .pipe(
-                takeUntilDestroyed(this.destroyRef),
-                finalize(() => this.isSavingCustomModels.set(false))
-            )
-            .subscribe({
-                next: (policy) => {
-                    this.policy.set(policy);
-                    this.toast.success(allowed ? 'Custom models are allowed.' : 'Custom models are not allowed.');
-                },
-                error: (err: unknown) => {
-                    this.customModelsSwitch()?.writeValue(!allowed);
-                    if (!wasHandledByForbiddenInterceptor(err)) {
-                        this.toast.error(rbacErrorMessage(err, 'Failed to change custom models.'));
-                    }
-                },
-            });
+        this.pendingCustomModelsAllowed.set(allowed);
     }
 
     /** Reads the policy again, e.g. after the editor saved it. */
     private reload(): void {
-        const savesAtRequest = this.customModelsSaves;
         this.isLoading.set(true);
         this.organizationsApi
             .getModelPolicy(this.organizationId())
@@ -150,14 +133,7 @@ export class AllowedModelsSectionComponent implements OnInit {
                 finalize(() => this.isLoading.set(false))
             )
             .subscribe({
-                next: (policy) => {
-                    const shown = this.policy();
-                    // the switch was saved after this read was sent: its answer is older than the switch shown
-                    const isStale = savesAtRequest !== this.customModelsSaves && shown !== null;
-                    this.policy.set(
-                        isStale ? { ...policy, custom_models_allowed: shown.custom_models_allowed } : policy
-                    );
-                },
+                next: (policy) => this.policy.set(policy),
                 error: (err: HttpErrorResponse) =>
                     this.toast.error(rbacErrorMessage(err, 'Failed to load allowed models.')),
             });

@@ -116,6 +116,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
     protected readonly organizationName = this.dialogData?.name ?? '';
 
     private membersEditor = viewChild(OrgMembersEditorComponent);
+    // edit mode only, like retention
+    private allowedModelsSection = viewChild(AllowedModelsSectionComponent);
 
     orgNameControl = new FormControl(this.dialogData?.name ?? '', [
         notWhitespaceValidator(),
@@ -266,6 +268,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
         orgAction$
             .pipe(
                 switchMap((org) => this.saveRetention(org.id, retentionUpdate).pipe(map(() => org))),
+                // before the members, like retention: a failure stops the chain while a retry is still safe
+                switchMap((org) => (this.allowedModelsSection()?.commit(org.id) ?? of(null)).pipe(map(() => org))),
                 switchMap((org) => this.membersEditor()?.commit(org.id) ?? of(0)),
                 switchMap((failures) => this.profileService.getCurrentUser().pipe(map(() => failures))),
                 takeUntilDestroyed(this.destroyRef),

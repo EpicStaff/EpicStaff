@@ -45,9 +45,8 @@
             >
                 <app-toggle-switch
                     ariaLabel="Custom models allowed"
-                    [checked]="policy.custom_models_allowed"
+                    [checked]="customModelsAllowed()"
                     [disabled]="!isSuperadmin"
-                    [ariaDisabled]="isSavingCustomModels()"
                     (checkedChange)="onCustomModelsToggled($event)"
                 />
             </span>

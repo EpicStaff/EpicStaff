@@ -171,25 +171,23 @@ describe('AllowedModelsSectionComponent', () => {
         expect(rowText('Enabled models')).toBe('LLM 2 of 2 Embedding 0 of 40');
     });
 
-    it('keeps the switch as saved when an older read of the policy answers after the save', () => {
+    it('keeps a pressed switch unsaved, also when the policy is read again after an editor save', () => {
         render(true);
+
+        customModelsSwitch().click();
+        settle();
         editButton('Edit enabled models')!.click();
         editorClosed.next(true);
         editorClosed.complete();
         settle();
-        const staleRead = http.expectOne({ method: 'GET', url: POLICY_URL });
-
-        customModelsSwitch().click();
-        settle();
-        http.expectOne({ method: 'PATCH', url: POLICY_URL }).flush({
+        http.expectOne({ method: 'GET', url: POLICY_URL }).flush({
             ...POLICY,
-            custom_models_allowed: false,
-            pruned: { llm: 0, embedding: 0 },
+            enabled_llm_models: POLICY.granted_llm_models,
         });
         settle();
-        staleRead.flush({ ...POLICY, enabled_llm_models: POLICY.granted_llm_models });
-        settle();
 
+        http.expectNone({ method: 'PATCH', url: POLICY_URL });
+        expect(toast.success).not.toHaveBeenCalled();
         expect(customModelsSwitch().checked).toBe(false);
         expect(rowText('Enabled models')).toBe('LLM 2 of 2 Embedding 0 of 40');
     });
@@ -208,50 +206,64 @@ describe('AllowedModelsSectionComponent', () => {
         }
     );
 
-    it('saves the switch at once and says so', () => {
-        render(true);
+    describe("commit, on the dialog's Save", () => {
+        function commit(): { emitted: unknown[]; error: unknown } {
+            const result: { emitted: unknown[]; error: unknown } = { emitted: [], error: null };
+            fixture.componentInstance.commit(7).subscribe({
+                next: (policy) => result.emitted.push(policy),
+                error: (err: unknown) => (result.error = err),
+            });
+            return result;
+        }
 
-        customModelsSwitch().click();
-        settle();
+        it.each([
+            { case: 'the switch was not pressed', presses: 0 },
+            { case: 'the switch was pressed and back', presses: 2 },
+        ])('sends nothing when $case', ({ presses }) => {
+            render(true);
+            for (let press = 0; press < presses; press++) {
+                customModelsSwitch().click();
+                settle();
+            }
 
-        const request = http.expectOne({ method: 'PATCH', url: POLICY_URL });
-        expect(request.request.body).toEqual({ custom_models_allowed: false });
-        request.flush({ ...POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
-        settle();
+            const { emitted } = commit();
 
-        expect(customModelsSwitch().checked).toBe(false);
-        expect(toast.success).toHaveBeenCalledWith('Custom models are not allowed.');
-    });
+            http.expectNone({ method: 'PATCH', url: POLICY_URL });
+            expect(emitted).toEqual([null]);
+        });
 
-    it('ignores presses on the switch while its save is in flight', () => {
-        render(true);
+        it('saves the pressed switch once', () => {
+            render(true);
+            customModelsSwitch().click();
+            settle();
+            const saved = { ...POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } };
 
-        customModelsSwitch().click();
-        settle();
-        customModelsSwitch().click();
-        settle();
+            const { emitted } = commit();
+            const request = http.expectOne({ method: 'PATCH', url: POLICY_URL });
+            expect(request.request.body).toEqual({ custom_models_allowed: false });
+            request.flush(saved);
 
-        expect(customModelsSwitch().checked).toBe(false);
-        const request = http.expectOne({ method: 'PATCH', url: POLICY_URL });
-        expect(request.request.body).toEqual({ custom_models_allowed: false });
-        request.flush({ ...POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
-    });
+            expect(emitted).toEqual([saved]);
+            expect(commit().emitted).toEqual([null]);
+            http.expectNone({ method: 'PATCH', url: POLICY_URL });
+        });
 
-    it('turns the switch back and says why when the save fails', () => {
-        render(true);
+        it('passes a failed save on and keeps the switch as pressed', () => {
+            render(true);
+            customModelsSwitch().click();
+            settle();
 
-        customModelsSwitch().click();
-        settle();
-        expect(customModelsSwitch().checked).toBe(false);
+            const result = commit();
+            http.expectOne({ method: 'PATCH', url: POLICY_URL }).flush(
+                { message: 'Server error' },
+                { status: 500, statusText: 'Internal Server Error' }
+            );
+            settle();
 
-        http.expectOne({ method: 'PATCH', url: POLICY_URL }).flush(
-            { message: 'Server error' },
-            { status: 500, statusText: 'Internal Server Error' }
-        );
-        settle();
-
-        expect(customModelsSwitch().checked).toBe(true);
-        expect(toast.error).toHaveBeenCalledWith('Server error');
+            expect(result.emitted).toEqual([]);
+            expect(result.error).toMatchObject({ status: 500 });
+            expect(customModelsSwitch().checked).toBe(false);
+        });
     });
 
     it('says the policy could not be loaded when the request fails', () => {
