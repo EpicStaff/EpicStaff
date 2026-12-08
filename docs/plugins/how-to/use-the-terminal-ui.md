@@ -1,10 +1,11 @@
 # Publish from the terminal UI
 
-The terminal UI takes you through the market tasks one step at a time: signing in, a signing
-key, publishing a version, your plugins and Store page, your account and, for an administrator,
-the review queue. It runs the same commands as the [command-line tool](../reference/cli.md)
-and shows each one before it runs. Use it when you work by hand. Scripts, CI and agents use the
-commands directly ([Drive a market from an agent or CI](drive-a-market-from-an-agent.md)).
+The terminal UI is a full-screen, keyboard-driven console for the market. In one place you can
+publish a version, follow its market check, edit your Store page, manage signing keys and your
+account, and, as an administrator, work the review queue. It runs the same commands as the
+[command-line tool](../reference/cli.md), in-process. `L` shows the log of what it ran. Use it
+when you work by hand. Scripts, CI and agents use the commands directly
+([Drive a market from an agent or CI](drive-a-market-from-an-agent.md)).
 
 ## Install it
 
@@ -15,32 +16,69 @@ uv tool install './src/plugin_sdk[tui]'
 ```
 
 Then go to your plugin's folder, the one holding `manifest.json`, and run `epicstaff-plugin`
-with nothing after it. Started elsewhere, the UI asks for the folder when a task needs one.
+with nothing after it. Started elsewhere, the UI opens on Folder: press `o` to open a plugin
+folder, or `n` to make a new plugin from the weather sample.
+
+## Sign in
+
+If you are still signed in to a market, the UI goes from the octopus straight to the main
+screen. Otherwise the sign-in fields appear:
+
+1. **Market** holds the last market you used. Press `↓` for the others you used before. Choosing
+   one also fills in your e-mail. For a market on your own machine, `localhost:8090` is enough:
+   it is spoken to over `http://`. Any other address uses `https://`.
+2. **Email**, then **Password**. Press `enter`.
+3. With two-factor sign-in, the Password line becomes **Code**. Type the code from your
+   authenticator app and press `enter`.
+
+The password and code are masked, and they are never logged or kept. `esc` continues without
+signing in. Press `S` later to sign in or switch to another market.
+
+## Find your way around
+
+The menu on the left lists Folder, Plugins, Keys, Account and, for an administrator, Review.
+Press its number to jump there. `tab` moves between the menu and the work pane, `enter` opens
+the selected row, and `esc` goes back. The bottom line lists the keys that work where you are.
+`?` shows them all, and `:` runs any command by name, with `tab` completing it. The full key map
+is in [The terminal UI](../reference/cli.md#keys).
 
 ## Publish a version
 
-1. **Sign in.** Choose a kept profile, or sign in to a market with your email. Your password and
-   two-factor code are typed into masked dialogs and never kept.
-2. **Set up a signing key**, once per machine. Pick your secret key file or create one, then
-   register it as a production key. The market confirms it with your password and a code.
-3. **Publish a version.**
-   - **Validate** checks the source and the built app in `spa/dist`.
-   - **Pack** packs and signs the plugin, then verifies the package as EpicStaff would install
-     it. For a backend, it downloads the wheels the lock pins. Before your lock pins the SDK, it
-     also adds the newest SDK wheel found in `dist/`.
-   - **Upload** sends the package. The upload becomes a build.
-   - **Market check** follows the build until it is ready, failed or rejected. Read its
-     findings, permissions and log from the same step.
-   - **Submit for review** when the build is ready.
+1. **Set up a signing key**, once per machine. In **Keys** (`3`), press `n` to create one, then
+   `r` to register it with the market as a production key. The market confirms it with your
+   password and a code.
+2. In **Folder** (`1`), press `v` to validate the source and the built app in `spa/dist`.
+3. Press `p` to pack. The UI signs the plugin, then verifies the package as EpicStaff would
+   install it. For a backend, it downloads the wheels the lock pins. Before your lock pins the
+   SDK, it also adds the newest SDK wheel found in `dist/`. If verification fails, the pack has
+   failed, and there is nothing to upload.
+4. Press `u` to upload. The UI opens the new build in **Plugins** and watches it through the
+   market check. The header shows `watching 1 build(s)`, and the row's mark turns from `◐` to `✓`
+   when the build is ready, or to `✗` when it is not.
+5. With the ready build selected, press `s`, then `y`, to submit it for review.
 
-The Market check can take a while. Press **Stop watching**, or quit: the next time you open
-Publish in this folder, while that build is still being checked, it starts again at its Market
-check.
+`enter` on a build shows its findings, permissions, log, diff and files; switch between them with
+`[` and `]`. You can leave while the market check runs, or quit. The next time you open the UI in
+this folder, a build that is still being checked is watched again.
+
+## Edit your Store page
+
+In **Plugins**, open your plugin and press `]` for **Listing**. Press `e` to edit the draft in
+your `$EDITOR`, `m` to add an image and `x` to delete the selected one, then `s` to submit the
+draft for review. `d` discards it. **Versions** (`]` again) deprecates a version with a message
+(`D`) or undeprecates it (`U`).
+
+## Your account
+
+**Account** (`4`) has the tabs Profile, Two-factor, Sessions, Pending and Tokens. The keys for
+each tab are shown at the bottom. A new CI token (`n` on Tokens) is shown once, read-only. Copy
+it then, because the UI does not keep it. `O` signs out.
 
 ## What it remembers
 
-For each plugin folder, the UI remembers the market and profile, the key's path, the app's
-build folder, the SDK wheel, the last package and the build you uploaded. They are kept in
+For each plugin folder, the UI remembers the market and profile, the key's path, the last
+package and the build you uploaded. It also keeps the markets you signed in to (address and
+e-mail), the folders you opened and the key files you used. All of it is kept in
 `terminal-ui.json` beside your kept sign-ins. Passwords, codes, tokens and keys are never kept
 there.
 
@@ -49,4 +87,5 @@ there.
 The UI opens only for a person at a terminal. With `--json`, `--no-input`,
 `EPICSTAFF_PLUGIN_OUTPUT=json` or `CI` set, or with any stream redirected, the bare command
 prints its usage instead. Without the extra, it also says to install `epicstaff-plugin[tui]`
-([The terminal UI](../reference/cli.md#the-terminal-ui)).
+([The terminal UI](../reference/cli.md#the-terminal-ui)). The UI also needs a terminal of at
+least 80 × 24 cells.

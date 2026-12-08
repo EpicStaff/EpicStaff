@@ -65,42 +65,121 @@ agent never waits on a screen. Without the extra, the bare command prints its us
 on installing `epicstaff-plugin[tui]`. Every command with arguments behaves exactly as this page
 describes, with or without the extra.
 
-The home screen shows where you stand: the market and profile you are signed in with, the
-plugin folder you started in, your signing key and whether the market has it. It marks the next
-task to do. Each task is a list of steps. A step runs the command of the same name in-process,
-shows the command line it runs, and shows the result as a table where you choose a row:
+### Start and sign-in
 
-| Task | Steps |
-|---|---|
-| Sign in | Your profiles, [`market login`](#epicstaff-plugin-market-login), `whoami`, switching profile, signing out |
-| Set up a signing key | Picking a key or [`keygen`](#epicstaff-plugin-keygen), `market dev keys register`, `market dev keys list`; `market dev keys proof` as a fallback |
-| Publish a version | [`validate`](#epicstaff-plugin-validate), Pack ([`pack`](#epicstaff-plugin-pack) then [`verify`](#epicstaff-plugin-verify)), `market dev upload`, Market check (`market dev builds status`, with its findings, permissions and log), `market dev builds submit` |
-| My plugins | Your plugins and builds, their status, findings, permissions, diff and log; withdraw, submit, deprecate and undeprecate |
-| Store listing | The page, its draft, images, discard, submit, listed |
-| Account and access | Two-factor sign-in, CLI sessions, pending actions (approve, reject, cancel), API tokens, display name, password |
-| Admin review queue | `market admin releases list`, then a release's findings, permissions, diff, files and log, then approve or reject with a reason |
-| All commands | Every command but `dev` and `describe`, grouped and searchable, each with a form built from its arguments |
+The UI starts on the EpicStaff octopus. With a kept sign-in that the market still accepts, it
+goes to the main screen after about a second. Otherwise the octopus moves up and the sign-in
+fields appear beneath it:
 
-- **Found by itself.** In a plugin folder, Publish finds the built app in `spa/dist` (when the
+- **Market** is filled with the last market you used. Press `↓`, or start typing, for the markets
+  you used before. Choosing one also fills **Email**. An address without a scheme is `http://`
+  for `localhost`, `127.0.0.1` and `[::1]`, and `https://` for any other host.
+- **Password** is masked. When the account has two-factor sign-in, the same line becomes
+  **Code** for the code from your authenticator app.
+- A refusal shows as one red line. `esc` continues without signing in. The market views then
+  say so, and `S` signs in later.
+
+Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blinks.
+
+### Layout
+
+```text
+epicstaff-plugin │ <market> · <email> (<role>) │ <plugin id> <version>  <folder>   ◐ <activity>
+╭ Menu ──────╮╭ [2] Plugins › weather › Builds ─────────────────────────────────────╮
+│ 1 Folder   ││ Builds │ Listing │ Versions                                        │
+│ 2 Plugins  ││ VERSION  STATE     UPLOADED     RELEASE ID                          │
+│ 3 Keys     ││ ◐ 0.2.0  checking  today 11:00  rel-…                               │
+│ 4 Account  ││ ✓ 0.1.0  ready     today 10:12  rel-…                               │
+│ 5 Review   ││                                                                     │
+╰────────────╯╰─────────────────────────────────────────────────────────────────────╯
+<prompt line: messages, questions, y/n>
+<key bar: only the keys that work here>
+```
+
+- **Header.** The market, your e-mail and role, and the plugin folder you work on. On the right,
+  a spinner with the command that is running, or the number of builds being watched.
+- **Panes.** The menu on the left and the work pane on the right. The focused pane's border is
+  the accent colour. The work pane's title is its path, for example
+  `[2] Plugins › weather › Builds`. The selected row is a full-width accent bar.
+- **Marks.** `✓` passed or ready, `◐` in progress, `✗` failed or refused, `○` not done.
+- **Prompt line.** Messages, errors and questions appear on one line above the key bar. A
+  question takes the answer there: `enter` accepts, `esc` cancels. A password or code is masked,
+  cleared after use, and never shown, logged or kept. A yes/no question takes `y` or `n`.
+- **Key bar.** Only the keys that do something on the focused row are listed.
+- **Size.** The UI needs at least 80 × 24 cells. In a smaller terminal it shows a single line
+  asking for a larger one.
+
+### Keys
+
+| Where | Key | What it does |
+|---|---|---|
+| Everywhere | `1`–`5` | Jump to a menu item |
+| | `tab`, `shift+tab`, `h`, `l` | Move between the menu and the work pane |
+| | `↑` `↓`, `j` `k` | Move in a list |
+| | `enter` | Open the selected row, or drill into it |
+| | `esc` | Go back up a level, cancel a prompt, close help or command output |
+| | `/` | Filter the focused list |
+| | `ctrl+r` | Refresh (`r` too, in Folder and Plugins) |
+| | `?` | Show this key map in the work pane |
+| | `:` | Command line: run any command; `tab` completes its words |
+| | `L` | Show or hide the log of the last commands |
+| | `S` | Sign in, or switch to another market |
+| | `q`, `ctrl+c` | Quit |
+| Folder | `enter` | Work on the selected folder |
+| | `o` | Open another folder by its path |
+| | `n` | Make a new plugin: a copy of the weather sample with your plugin id, version 0.1.0 |
+| | `v` | [`validate`](#epicstaff-plugin-validate) the folder |
+| | `p` | [`pack`](#epicstaff-plugin-pack), then [`verify`](#epicstaff-plugin-verify) the package. A package that fails verification counts as a failed pack and is not kept |
+| | `u` | Upload the last package, then open its build in Plugins and watch it |
+| Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Log, Diff, Files |
+| | `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
+| Plugins › Builds | `s` | Submit the selected ready build for review (asks `y`/`n`) |
+| | `w` | Withdraw the selected build |
+| Plugins › Listing | `e` | Edit the Store page draft in `$EDITOR` |
+| | `m` / `x` | Add an image / delete the selected image |
+| | `s` / `d` | Submit the draft / discard it |
+| Plugins › Versions | `D` / `U` | Deprecate the selected version with a message / undeprecate it |
+| Keys | `n` | Create a signing key ([`keygen`](#epicstaff-plugin-keygen)) |
+| | `r` | Register the selected key with the market |
+| | `x` | Revoke the selected key on the market |
+| | `enter` | The uploads signed with the selected key |
+| Account | `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
+| Account › Profile | `e` / `P` | Change the display name / the password |
+| Account › Two-factor | `e` / `d` | Turn two-factor sign-in on / off |
+| Account › Sessions | `x` | End the selected session |
+| Account › Pending | `a` / `r` / `c` | Approve / reject / cancel the selected pending action |
+| Account › Tokens | `n` | Create a CI token. It is shown once, read-only, and not kept |
+| | `x` | Revoke the selected token |
+| Account | `O` | Sign out |
+| Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
+| | `a` | Approve (asks `y`/`n`) |
+| | `r` | Reject with a reason |
+| | `d` | Download the package to a path you give |
+
+The command line (`:`) runs every command except `dev`. It refuses the options that wait or read
+standard input (`--wait`, `--wait-timeout`, `--follow`, `--token-stdin`). Its output appears in
+the work pane, and `esc` closes it.
+
+### What it finds and remembers
+
+- **Found by itself.** In a plugin folder, Pack finds the built app in `spa/dist` (when the
   manifest has an app) and, for a backend whose lock does not pin the SDK yet, the newest
   `epicstaff_plugin-*.whl` in `dist/` of the folder, its parent or the current directory, for
   `--local-wheel`. It asks only for what it did not find.
-- **Remembered.** Per plugin folder, the UI keeps the market, profile, signing key path, built
-  app folder, SDK wheel, last package, the build you uploaded with the state it was last seen in,
-  and the pending action you were following. A build you choose in My plugins is not kept. They
-  are kept in `terminal-ui.json` beside the [kept credentials](#credentials-and-profiles), mode
-  `0600`. It never keeps a password, code, token or key: a value that looks like a secret is
-  refused.
-- **Long waits.** The Market check and a pending action are followed by polling until they are
-  decided. You can stop following and come back later: while the build you uploaded is still
-  being checked, Publish reopens at its Market check. Once it is ready, failed, rejected or
-  submitted, Publish starts afresh.
-- **Passwords and codes** are typed into masked dialogs. They go straight to the command and are
-  never shown, logged or kept. A command that needs a person asks you there, so it does not end
-  with exit `6`.
-
-Keys: arrows and Enter to move and choose, Escape to go back, `c` for All commands, `q` on the
-home screen to quit.
+- **Remembered.** For each plugin folder, the UI keeps the market, the profile, the signing key
+  path, the last package, whether the folder was validated, and the build you uploaded with the
+  state it was last seen in. Across folders it keeps the markets you signed in to (address and
+  e-mail), the folders you opened and the key files you used. All of it is kept in
+  `terminal-ui.json` beside the [kept credentials](#credentials-and-profiles), mode `0600`. It
+  never keeps a password, code, token or key: a value that looks like a secret is refused.
+- **Watching a build.** After an upload, and whenever a build of yours is still in the market
+  check, the UI asks the market again after 5 seconds, doubling up to 30 seconds. When the market
+  says to try later (exit `7`), the UI keeps the last state and waits as long as the market asks.
+  When you reopen the UI and the build you uploaded from this folder is still being checked, it
+  is watched again. Once that build is ready, failed, rejected or submitted, it is not. Quitting
+  stops every watch at once.
+- **A person, not exit `6`.** A command that needs a person asks you on the prompt line, so it
+  does not end with exit `6`.
 
 ## Exit codes and output
 
