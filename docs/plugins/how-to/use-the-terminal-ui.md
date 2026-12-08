@@ -88,7 +88,9 @@ changed the page since you opened it, the market refuses the change: press `r` a
 
 **Account** (`4`) has the tabs Profile, Two-factor, Sessions, Pending and Tokens. The keys for
 each tab are shown at the bottom. A new CI token (`n` on Tokens) is shown once, read-only. Copy
-it then, because the UI does not keep it. `O` signs out.
+it then, because the UI does not keep it. Revoked and expired tokens are hidden; `R` shows them
+(the key bar says how many are hidden), and **Keys** hides revoked keys the same way. Sessions
+lists only the sessions that have not ended. `O` signs out.
 
 ## What it remembers
 

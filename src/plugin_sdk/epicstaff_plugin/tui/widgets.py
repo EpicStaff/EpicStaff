@@ -475,7 +475,11 @@ class KeyBar(Static):
                 binding = active.binding
                 if not binding.show or not active.enabled:
                     continue
-                shown = (binding.key_display or KEY_NAMES.get(key, key), binding.description)
+                describe = getattr(active.node, "binding_description", None)
+                description = (describe(binding.action) if describe else None) or (
+                    binding.description
+                )
+                shown = (binding.key_display or KEY_NAMES.get(key, key), description)
                 (everywhere if active.node in (screen, self.app) else local).append(shown)
             entries += local + everywhere
         line = Text()

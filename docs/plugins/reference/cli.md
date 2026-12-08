@@ -176,11 +176,10 @@ as typed.
 | | `m` / `x` | Add an image / delete the selected image |
 | | `s` / `d` | Submit the draft / discard it |
 | Plugins › Versions | `D` / `U` | Deprecate the selected version with a message / undeprecate it |
-
-Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
 | Keys | `n` | Create a signing key ([`keygen`](#epicstaff-plugin-keygen)) |
 | | `r` | Register the selected key with the market |
-| | `x` | Revoke the selected key on the market |
+| | `x` | Revoke the selected key on the market. It leaves the list at once |
+| | `R` | Show the revoked keys too, or hide them again. They are hidden by default, and hidden again when you leave Keys; the key bar says how many are hidden |
 | | `enter` | The uploads signed with the selected key |
 | Account | `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
 | Account › Profile | `e` / `P` | Change the display name / the password |
@@ -188,12 +187,15 @@ Every Store page change (draft, submit, discard, deprecate, undeprecate) names t
 | Account › Sessions | `x` | End the selected session |
 | Account › Pending | `a` / `r` / `c` | Approve / reject / cancel the selected pending action |
 | Account › Tokens | `n` | Create a CI token. It is shown once, read-only, and not kept |
-| | `x` | Revoke the selected token |
+| | `x` | Revoke the selected token. It leaves the list at once |
+| | `R` | Show the revoked and expired tokens too, or hide them again. They are hidden by default, and hidden again when you leave the tab; the key bar says how many are hidden |
 | Account | `O` | Sign out of the current account; other kept accounts stay |
 | Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
 | | `a` | Approve (asks `y`/`n`) |
 | | `r` | Reject with a reason |
 | | `d` | Download the package to a path you give |
+
+Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
 
 The command line (`:`) runs every command except `dev`. It refuses the options that wait or read
 standard input (`--wait`, `--wait-timeout`, `--follow`, `--token-stdin`). Its output appears in

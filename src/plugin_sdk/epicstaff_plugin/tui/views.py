@@ -29,6 +29,7 @@ from textual.widgets import OptionList
 from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.market_service.columns import moment_text
+from epicstaff_plugin.cli.market_service.profiles import expired
 from epicstaff_plugin.cli.output import UsageError
 from epicstaff_plugin.cli.prompts import complete_path
 from epicstaff_plugin.tui import detect, engine, presenting
@@ -178,6 +179,10 @@ class View(Vertical):
         """A load the main screen refused because another command runs."""
         pane.show("not loaded: another command is running; ctrl+r loads it", style=DIM)
 
+    def binding_description(self, action: str) -> str | None:
+        """A key bar description that changes with the view (a count); None: the binding's."""
+        return None
+
     def refresh_bindings_soon(self) -> None:
         self.main.retitle()
         self.screen.refresh_bindings()
@@ -192,6 +197,69 @@ class MarketView(View):
     def not_signed_in(self, table: Table) -> None:
         table.set_rows([])
         table.set_empty("not signed in — press S to sign in")
+
+
+class RevokedRows:
+    """A list's revoked (or expired) rows stay out of sight until the person asks for them.
+
+    The view keeps every row here; the table gets the ones in sight. Showing them is turned off
+    again when the person leaves the list.
+    """
+
+    def __init__(self, table: Table, gone: Callable[[dict[str, Any]], bool], word: str):
+        self.table = table
+        self.gone = gone
+        self.word = word
+        self.showing = False
+        self._rows: list[Row] = []
+
+    @property
+    def hidden(self) -> int:
+        return 0 if self.showing else sum(1 for row in self._rows if self.gone(row.data))
+
+    def set_rows(self, rows: Sequence[Row]) -> None:
+        self._rows = list(rows)
+        self._draw()
+
+    def toggle(self) -> None:
+        self.showing = not self.showing
+        self._draw()
+
+    def reset(self, *, draw: bool = True) -> None:
+        """Back to hiding them: the person left the list. `draw=False`: the table now shows
+        another list, and these rows are forgotten."""
+        if not draw:
+            self._rows = []
+        if self.showing:
+            self.showing = False
+            if draw:
+                self._draw()
+
+    def drop(self, key: str) -> None:
+        """A row revoked here leaves the list at once, before the list is read again."""
+        self._rows = [row for row in self._rows if row.key != key]
+        self._draw()
+
+    def description(self) -> str:
+        return f"hide {self.word}" if self.showing else f"{self.hidden} {self.word} hidden"
+
+    def _draw(self) -> None:
+        self.table.set_rows(
+            self._rows if self.showing else [row for row in self._rows if not self.gone(row.data)]
+        )
+
+
+def revoked_key(key: dict[str, Any]) -> bool:
+    return key.get("state") == "revoked" or bool(key.get("revoked"))
+
+
+def revoked_or_expired_token(token: dict[str, Any]) -> bool:
+    """A developer token says its `state`; an administrator's only `revoked` and `expires_at`."""
+    return (
+        bool(token.get("revoked"))
+        or token.get("state") in ("revoked", "expired")
+        or expired(token.get("expires_at"))
+    )
 
 
 # --- Folder ---------------------------------------------------------------------------------------
@@ -1130,12 +1198,14 @@ class KeysView(MarketView):
         Binding("n", "new", "new key"),
         Binding("r", "register", "register"),
         Binding("x", "revoke", "revoke"),
+        Binding("R", "show_revoked", "show revoked"),
         Binding("escape", "back", "back"),
     ]
 
     def __init__(self, main: "MainScreen"):
         super().__init__(main)
         self.uploads = False
+        self.revoked: RevokedRows | None = None
 
     def compose(self) -> ComposeResult:
         yield Table(["LABEL", "PURPOSE", "STATE", "KEY ID", "FILE"], empty="no keys: n makes one")
@@ -1143,9 +1213,24 @@ class KeysView(MarketView):
 
     def on_mount(self) -> None:
         self.query_one("#key-uploads").display = False
+        self.revoked = RevokedRows(self.query_one(Table), revoked_key, "revoked")
 
     def enter_hint(self) -> str | None:
         return "uploads" if not self.uploads else None
+
+    def binding_description(self, action: str) -> str | None:
+        if action == "show_revoked" and self.revoked is not None:
+            return self.revoked.description()
+        return None
+
+    def hidden(self) -> None:
+        if self.revoked is not None:
+            self.revoked.reset()
+
+    def action_show_revoked(self) -> None:
+        if self.revoked is not None:
+            self.revoked.toggle()
+            self.refresh_bindings_soon()
 
     def focus_target(self) -> Widget:
         return self.query_one("#key-uploads") if self.uploads else self.query_one(Table).rows
@@ -1169,6 +1254,9 @@ class KeysView(MarketView):
             and data.get("state") != "revoked",
             "back": self.uploads,
             "new": not self.uploads,
+            "show_revoked": not self.uploads
+            and self.revoked is not None
+            and (self.revoked.showing or self.revoked.hidden > 0),
         }
         return rules.get(action, True)
 
@@ -1227,7 +1315,8 @@ class KeysView(MarketView):
                         data={"file": path, "key_id": key_id},
                     )
                 )
-        self.query_one(Table).set_rows(rows)
+        assert self.revoked is not None
+        self.revoked.set_rows(rows)
         self.refresh_bindings_soon()
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -1345,6 +1434,8 @@ class KeysView(MarketView):
         def revoked(result: CommandResult) -> None:
             if result.ok:
                 self.main.say(f"✓ revoked {row.key}", GREEN)
+                if self.revoked is not None and not self.revoked.showing:
+                    self.revoked.drop(row.key)
             else:
                 self.main.failed(result)
             self.reload()
@@ -1379,12 +1470,14 @@ class AccountView(MarketView):
         Binding("c", "cancel", "cancel"),
         Binding("n", "create_token", "new CI token"),
         Binding("x", "revoke_token", "revoke"),
+        Binding("R", "show_revoked", "show revoked"),
         Binding("O", "sign_out", "sign out"),
     ]
 
     def __init__(self, main: "MainScreen"):
         super().__init__(main)
         self._two_factor_enabled: bool | None = None
+        self.revoked: RevokedRows | None = None
 
     def compose(self) -> ComposeResult:
         yield Tabs(ACCOUNT_TABS, id="account-tabs")
@@ -1394,7 +1487,20 @@ class AccountView(MarketView):
 
     def on_mount(self) -> None:
         self.query_one("#token-once").display = False
+        self.revoked = RevokedRows(
+            self.query_one("#account-rows", Table), revoked_or_expired_token, "revoked/expired"
+        )
         self._layout()
+
+    def binding_description(self, action: str) -> str | None:
+        if action == "show_revoked" and self.revoked is not None:
+            return self.revoked.description()
+        return None
+
+    def action_show_revoked(self) -> None:
+        if self.revoked is not None:
+            self.revoked.toggle()
+            self.refresh_bindings_soon()
 
     def _tab(self) -> str:
         return self.query_one("#account-tabs", Tabs).current
@@ -1443,7 +1549,12 @@ class AccountView(MarketView):
             "reject": tab == "Pending" and data.get("status") == "pending",
             "cancel": tab == "Pending" and data.get("status") == "pending",
             "create_token": tab == "Tokens",
-            "revoke_token": tab == "Tokens" and row is not None and not data.get("revoked"),
+            "revoke_token": tab == "Tokens"
+            and row is not None
+            and not revoked_or_expired_token(data),
+            "show_revoked": tab == "Tokens"
+            and self.revoked is not None
+            and (self.revoked.showing or self.revoked.hidden > 0),
         }
         if action == "tab":
             return self.has_tabs()
@@ -1462,6 +1573,8 @@ class AccountView(MarketView):
 
     def hidden(self) -> None:
         self._forget_token()
+        if self.revoked is not None:
+            self.revoked.reset(draw=self._tab() == "Tokens")
 
     def account_changed(self) -> None:
         super().account_changed()
@@ -1469,6 +1582,8 @@ class AccountView(MarketView):
         self._forget_token()
 
     def action_tab(self, by: int) -> None:
+        if self.revoked is not None:
+            self.revoked.reset(draw=False)
         self.query_one("#account-tabs", Tabs).step(by)
         self._forget_token()
         self._layout()
@@ -1533,8 +1648,10 @@ class AccountView(MarketView):
                 ),
             )
         else:
+            command = self._tokens()
             self._rows(
-                [*self._tokens(), "list"],
+                # --all: the hidden revoked and expired tokens must not take a page's places.
+                [*command, "list", *(["--all"] if command[1] == "dev" else [])],
                 ["LABEL", "SCOPES", "EXPIRES", "LAST USED", "ID"],
                 lambda row: (
                     cell(row.get("label")),
@@ -1568,9 +1685,11 @@ class AccountView(MarketView):
                 self.main.failed(result)
                 return
             table.set_empty("(none)")
-            table.set_rows(
-                [Row(cell(row.get("id")), cells(row), data=row) for row in results(result.data)]
-            )
+            rows = [Row(cell(row.get("id")), cells(row), data=row) for row in results(result.data)]
+            if tab == "Tokens" and self.revoked is not None:
+                self.revoked.set_rows(rows)
+            else:
+                table.set_rows(rows)
             self.refresh_bindings_soon()
 
         if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
@@ -1705,13 +1824,24 @@ class AccountView(MarketView):
 
     def action_revoke_token(self) -> None:
         row = self._row()
-        if row is not None:
-            self.main.confirm(
-                f"Revoke token {row.cells[0]}? Whatever uses it stops working.",
-                lambda: self._act(
-                    [*self._tokens(), "revoke", row.key], "revoking the token", "token revoked"
-                ),
-            )
+        if row is None:
+            return
+
+        def revoked(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+            else:
+                self.main.say("✓ token revoked", GREEN)
+                if self.revoked is not None and not self.revoked.showing:
+                    self.revoked.drop(row.key)
+            self.reload()
+
+        self.main.confirm(
+            f"Revoke token {row.cells[0]}? Whatever uses it stops working.",
+            lambda: self.main.run(
+                [*self._tokens(), "revoke", row.key], busy="revoking the token", done=revoked
+            ),
+        )
 
     def action_sign_out(self) -> None:
         self.main.confirm(

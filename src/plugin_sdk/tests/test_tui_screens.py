@@ -418,6 +418,46 @@ def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(market, tm
 
 
 
+def _token(identifier, label, **state):
+    return {"id": identifier, "label": label, "scopes": ["plugins:read"], "expires_at": "2099-01-01T00:00:00Z", "state": "active", "revoked": None, **state}
+
+
+def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_leaving(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    tokens = [
+        _token("tok-1", "ci"),
+        _token("tok-2", "old-ci", state="revoked", revoked={"at": "2026-01-01T00:00:00Z"}),
+        _token("tok-3", "gone-ci", state="expired", expires_at="2026-01-01T00:00:00Z"),
+    ]
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": len(tokens), "results": tokens}))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    def listed():
+        return [row.key for row in app.screen.current.query_one("#account-rows", Table).all_rows]
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("4", *["right_square_bracket"] * 4)
+            await _idle(pilot, app)
+            seen = {"first": listed(), "bar": _key_bar(app)}
+            await pilot.press("R")
+            await pilot.pause()
+            seen["shown"] = listed()
+            await pilot.press("1", "4")
+            await _idle(pilot, app)
+            seen["again"] = listed()
+            return seen
+
+    seen = asyncio.run(scenario())
+
+    assert seen["first"] == ["tok-1"]
+    assert "2 revoked/expired hidden" in seen["bar"]
+    assert seen["shown"] == ["tok-1", "tok-2", "tok-3"]
+    assert seen["again"] == ["tok-1"]
+
+
 # --- several accounts --------------------------------------------------------------------------
 
 
