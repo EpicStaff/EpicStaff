@@ -85,7 +85,9 @@ class OrganizationRetentionValidationService(BaseRBACValidator):
             daily_at = self._daily_at(value)
             if value is not None and daily_at is None:
                 errors.append(
-                    FieldError("dashboard_refresh_daily_at", "Must be a UTC time as HH:MM, or null.")
+                    FieldError(
+                        "dashboard_refresh_daily_at", "Must be a UTC time as HH:MM, or null."
+                    )
                 )
             schedule["dashboard_refresh_daily_at"] = daily_at
         minutes = schedule.get("dashboard_refresh_minutes", current.dashboard_refresh_minutes)
