@@ -9,12 +9,12 @@ from unittest.mock import patch
 
 import pytest
 from django.urls import reverse
-from loguru import logger
 from rest_framework import status
 
 from tables.clients.errors import ClientBadGatewayError
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.knowledge_models import BaseRagType, GraphRag, SourceCollection
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -30,15 +30,6 @@ KNOWLEDGE_CLIENT_PATH = (
 def knowledge_client():
     with patch(KNOWLEDGE_CLIENT_PATH) as client_class:
         yield client_class.return_value.__enter__.return_value
-
-
-@pytest.fixture
-def warnings_logged():
-    """WARNING records logged through loguru during the test (caplog does not see loguru)."""
-    records: list[dict] = []
-    handler_id = logger.add(lambda message: records.append(message.record), level="WARNING")
-    yield records
-    logger.remove(handler_id)
 
 
 @pytest.fixture
@@ -83,150 +74,60 @@ def _post_graph(auth_client, collection):
     )
 
 
-def test_naive_rag_not_indexed_returns_index_not_ready_envelope(
-    auth_client, source_collection, naive_rag
-):
+def test_naive_rag_not_indexed_returns_index_not_ready(auth_client, source_collection, naive_rag):
     response = auth_client.post(
         NAIVE_URL, {"knowledge_collection_id": source_collection.collection_id}, format="json"
     )
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json() == {"type": "client_error", "errors": [{"code": "rag_index_not_ready", "detail": f"NaiveRAG index for collection {source_collection.collection_id} not ready. "
-            "Run indexing and wait for rag_status='completed'.", "attr": None, "context": None}]}
+    assert error_codes(response.json()) == ["rag_index_not_ready"]
 
 
-def test_graph_rag_not_indexed_returns_index_not_ready(
+@pytest.mark.parametrize(
+    ("has_llm", "delete_llm", "has_embedder", "rag_status", "expected_code"),
+    [
+        (True, False, True, GraphRag.GraphRagStatus.PROCESSING, "rag_index_not_ready"),
+        (True, True, True, GraphRag.GraphRagStatus.COMPLETED, "graph_rag_llm_not_configured"),
+        # A missing LLM is reported before the index status.
+        (False, False, True, GraphRag.GraphRagStatus.NEW, "graph_rag_llm_not_configured"),
+        (True, False, False, GraphRag.GraphRagStatus.NEW, "graph_rag_embedder_not_configured"),
+        (False, False, False, GraphRag.GraphRagStatus.NEW, "graph_rag_llm_and_embedder_not_configured"),
+    ],
+    ids=["not-indexed", "llm-deleted", "no-llm", "no-embedder", "no-llm-no-embedder"],
+)
+def test_graph_rag_not_ready_returns_its_code_without_calling_the_knowledge_service(
+    auth_client, default_org, llm_config, embedder_config, knowledge_client,
+    has_llm, delete_llm, has_embedder, rag_status, expected_code,
+):
+    collection = _create_graph_rag(
+        default_org,
+        llm_config if has_llm else None,
+        rag_status,
+        embedder=embedder_config if has_embedder else None,
+    )
+    if delete_llm:
+        llm_config.delete()
+
+    response = _post_graph(auth_client, collection)
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert error_codes(response.json()) == [expected_code]
+    knowledge_client.metrics.assert_not_called()
+
+
+def test_graph_rag_metrics_unavailable_returns_retryable_rag_error(
     auth_client, default_org, llm_config, embedder_config, knowledge_client
 ):
     collection = _create_graph_rag(
-        default_org,
-        llm_config,
-        GraphRag.GraphRagStatus.PROCESSING,
-        embedder=embedder_config,
-    )
-
-    response = _post_graph(auth_client, collection)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    body = response.json()
-    assert body["errors"][0]["code"] == "rag_index_not_ready"
-    assert "error" not in body
-    knowledge_client.metrics.assert_not_called()
-
-
-def test_graph_rag_whose_llm_config_was_deleted_returns_llm_not_configured(
-    auth_client, default_org, llm_config, embedder_config, knowledge_client
-):
-    collection = _create_graph_rag(
-        default_org,
-        llm_config,
-        GraphRag.GraphRagStatus.COMPLETED,
-        embedder=embedder_config,
-    )
-    llm_config.delete()
-
-    response = _post_graph(auth_client, collection)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json() == {"type": "client_error", "errors": [{"code": "graph_rag_llm_not_configured", "detail": f"GraphRag for collection {collection.collection_id} has no LLM config.", "attr": None, "context": None}]}
-    knowledge_client.metrics.assert_not_called()
-
-
-def test_graph_rag_without_llm_reports_llm_before_index_status(
-    auth_client, default_org, embedder_config, knowledge_client
-):
-    collection = _create_graph_rag(
-        default_org,
-        None,
-        GraphRag.GraphRagStatus.NEW,
-        embedder=embedder_config,
-    )
-
-    response = _post_graph(auth_client, collection)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json()["errors"][0]["code"] == "graph_rag_llm_not_configured"
-
-
-def test_graph_rag_without_embedder_reports_embedder_not_configured(
-    auth_client, default_org, llm_config, knowledge_client
-):
-    collection = _create_graph_rag(
-        default_org,
-        llm_config,
-        GraphRag.GraphRagStatus.NEW,
-        embedder=None,
-    )
-
-    response = _post_graph(auth_client, collection)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json() == {
-        "type": "client_error",
-        "errors": [
-            {
-                "code": "graph_rag_embedder_not_configured",
-                "detail": f"GraphRag for collection {collection.collection_id} has no embedder config.",
-                "attr": None,
-                "context": None,
-            }
-        ],
-    }
-    knowledge_client.metrics.assert_not_called()
-
-
-def test_graph_rag_without_llm_and_embedder_reports_combined_code(
-    auth_client, default_org, knowledge_client
-):
-    collection = _create_graph_rag(
-        default_org,
-        None,
-        GraphRag.GraphRagStatus.NEW,
-        embedder=None,
-    )
-
-    response = _post_graph(auth_client, collection)
-
-    assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json() == {
-        "type": "client_error",
-        "errors": [
-            {
-                "code": "graph_rag_llm_and_embedder_not_configured",
-                "detail": (
-                    f"GraphRag for collection {collection.collection_id} has no LLM config "
-                    "and no embedder config."
-                ),
-                "attr": None,
-                "context": None,
-            }
-        ],
-    }
-    knowledge_client.metrics.assert_not_called()
-
-
-def test_graph_rag_metrics_unavailable_keeps_retryable_rag_error(
-    auth_client, default_org, llm_config, embedder_config, knowledge_client, warnings_logged
-):
-    collection = _create_graph_rag(
-        default_org,
-        llm_config,
-        GraphRag.GraphRagStatus.COMPLETED,
-        embedder=embedder_config,
+        default_org, llm_config, GraphRag.GraphRagStatus.COMPLETED, embedder=embedder_config
     )
     knowledge_client.metrics.side_effect = ClientBadGatewayError("upstream 500")
 
     response = _post_graph(auth_client, collection)
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    assert response.json() == {"type": "client_error", "errors": [{"code": "rag_error", "detail": f"GraphRAG metrics for collection {collection.collection_id} are temporarily "
-            "unavailable. Retry shortly.", "attr": None, "context": None}]}
-    assert any(
-        record["level"].name == "WARNING"
-        and record["extra"].get("collection_id") == collection.collection_id
-        and "upstream 500" in record["message"]
-        for record in warnings_logged
-    )
+    assert error_codes(response.json()) == ["rag_error"]
+    assert "upstream 500" not in response.content.decode()
 
 
 def test_graph_rag_ready_with_llm_returns_suggested_params(

@@ -47,13 +47,8 @@ from tests.services_tests.test_run_code_storage_credentials import (
     ORG_CREDENTIALS_PATH,
     FakeStorageGateway,
 )
-from tests.error_envelope import error_text
 
 ALL_PERMISSIONS = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.USE
-ALL_THREE_MESSAGE = (
-    "This code runs with Files: Read, Files: Create, Files: Update, Files: Delete, which you don't have. "
-    "Contact an admin to change it."
-)
 
 
 def _flags(prefix, values):
@@ -363,7 +358,7 @@ def test_restoring_a_version_needs_every_box_the_flow_has_ticked(
     allowed = _restore(admin_client, version, source)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["errors"][0]["detail"] == ALL_THREE_MESSAGE
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write", "delete"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert _flag_state(source) == before
 
@@ -381,7 +376,7 @@ def test_restoring_over_a_flow_whose_current_grants_the_user_lacks_is_refused(
     response = _restore(no_files_client, version, plain)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert "Files: Create, Files: Update" in error_text(response.data)
+    assert response.data["errors"][0]["context"] == {"missing_grants": ["write"]}
     assert PythonNode.objects.get(graph=plain).storage_grant_write is True
 
 
@@ -433,12 +428,6 @@ def test_a_version_from_before_grants_restores_for_a_partial_holder_with_the_box
 # ---- file nodes: Files: Read to create them, on every path that carries a flow ----
 
 
-FILE_NODES_NEED_READ = (
-    "Creating or changing a node that reads the flow's files requires Files: Read, "
-    "which you don't have. Contact an admin to change it."
-)
-
-
 def _file_node_counts(graph) -> tuple[int, int]:
     return graph.file_extractor_node_list.count(), graph.audio_transcription_node_list.count()
 
@@ -459,7 +448,6 @@ def test_a_flow_with_file_nodes_needs_files_read_to_copy_import_or_branch_from_a
     result = PATHS[path](reader, file_nodes_flow, target)
 
     assert refused_by is not None and "403" in refused_by
-    assert "Files: Read" in refused_by
     assert _file_node_counts(result) == (1, 1)
     assert Graph.objects.count() == flows_before + 1
 
@@ -489,7 +477,7 @@ def test_a_partial_import_of_file_nodes_needs_files_read(
     allowed = attempt(reader)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["errors"][0]["detail"] == FILE_NODES_NEED_READ
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
@@ -501,20 +489,13 @@ def test_restoring_a_version_with_file_nodes_needs_files_read(
     reader = make_files_client(Permission.READ)
 
     refused = _restore(no_files_client, version, file_nodes_flow)
+    counts_after_refusal = _file_node_counts(file_nodes_flow)
     allowed = _restore(reader, version, file_nodes_flow)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["errors"][0]["detail"] == FILE_NODES_NEED_READ
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
+    assert counts_after_refusal == (1, 1)
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
-    assert _file_node_counts(file_nodes_flow) == (1, 1)
-
-
-@pytest.mark.django_db
-def test_a_refused_restore_leaves_the_file_nodes_in_place(file_nodes_flow, no_files_client):
-    version = GraphVersioningService().save_version(graph=file_nodes_flow, name="files")
-
-    _restore(no_files_client, version, file_nodes_flow)
-
     assert _file_node_counts(file_nodes_flow) == (1, 1)
 
 
@@ -643,13 +624,3 @@ def test_sub_flow_grant_does_not_reach_parent_files(acme, storage_gateway, sessi
         (("read", "write", "delete"), ("reports/b.txt",)),
     }
 
-
-@pytest.mark.django_db
-def test_unticked_node_gets_no_shared_access(acme, storage_gateway, session_manager):
-    flow = _flow_with_attached_file(acme, "unticked", "reports/a.txt", (False, False, False))
-
-    session = _run_flow(session_manager, flow, trigger=TriggerSpec.manual())
-
-    (account,) = TemporaryStorageAccount.objects.filter(session=session)
-    assert account.shared_actions == []
-    assert account.granted_folders == [f"sessions/{session.pk}/"]

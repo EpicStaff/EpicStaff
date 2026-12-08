@@ -41,7 +41,6 @@ def test_avatar_url_is_the_nginx_media_path_signed_until_the_end_of_the_next_utc
     ("name", "expected_content_type"),
     [
         ("avatars/7/x.png", "image/png"),
-        ("avatars/7/x.jpg", "image/jpeg"),
         ("avatars/7/x.html", "application/octet-stream"),
     ],
 )

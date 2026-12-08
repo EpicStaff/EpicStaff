@@ -34,9 +34,7 @@ SOURCE_COLLECTION_GET = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -68,9 +66,7 @@ SOURCE_COLLECTION_PATCH = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -92,9 +88,7 @@ SOURCE_COLLECTION_PUT = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -130,9 +124,7 @@ SOURCE_COLLECTION_DELETE = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -235,9 +227,7 @@ SOURCE_COLLECTION_COPY_POST = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -287,9 +277,7 @@ SOURCE_COLLECTION_AVAILABLE_RAGS_GET = {
             examples=[
                 OpenApiExample(
                     name="Not Found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )

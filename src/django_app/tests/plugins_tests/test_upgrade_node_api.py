@@ -213,13 +213,6 @@ def test_a_plugin_without_a_database_ready_needs_no_backup(weather, newer, upgra
     assert _advance(node_client, upgrade, "migrations", backup_body(upgrade)).status_code == 400
 
 
-def test_a_body_that_is_not_a_request_is_refused_where_it_is_wrong(upgrade, node_client):
-    response = node_client.post(advance_url(upgrade.pk), {"to": "done"}, format="json")
-
-    assert (response.status_code, response.json()["errors"][0]["code"]) == (400, "invalid_upgrade_advance")
-    assert response.json()["errors"][0]["attr"].startswith("advance.to")
-
-
 # ---- the desired state, stage by stage ----
 
 

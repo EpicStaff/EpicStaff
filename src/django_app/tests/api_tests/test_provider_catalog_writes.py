@@ -7,7 +7,6 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from rbac.access.gates import DenyApiKeyAuth
 from ai_models.models import Provider
 from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -42,8 +41,6 @@ def _names_written_by_this_test():
     )
 
 
-WRITE_METHODS = ["post", "put", "patch", "delete"]
-
 
 @pytest.fixture
 def provider(db):
@@ -67,58 +64,55 @@ def superadmin_user_key_client(issue_api_key, superadmin, acme):
 
 
 @pytest.fixture
-def key_client(request):
+def writer_client(request):
     return request.getfixturevalue(request.param)
 
 
-KEY_CLIENTS = ["system_key_client", "superadmin_user_key_client"]
+WRITE_METHODS = ["post", "patch", "delete"]
 
 
 @pytest.mark.django_db
-class TestApiKeysCannotWriteTheCatalog:
-    @pytest.mark.parametrize("key_client", KEY_CLIENTS, indirect=True)
-    @pytest.mark.parametrize("method", WRITE_METHODS)
-    def test_write_is_refused_and_catalog_unchanged(self, key_client, method, provider):
-        catalog_before = _catalog()
+@pytest.mark.parametrize(
+    "writer_client",
+    ["system_key_client", "superadmin_user_key_client", "auth_client"],
+    indirect=True,
+)
+@pytest.mark.parametrize("method", WRITE_METHODS)
+def test_write_by_anyone_but_a_superadmin_session_is_refused_and_catalog_unchanged(
+    writer_client, method, provider
+):
+    catalog_before = _catalog()
 
-        response = _write(key_client, method, provider)
+    response = _write(writer_client, method, provider)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert error_text(response.json()) == DenyApiKeyAuth.message
-        assert _catalog() == catalog_before
-
-    @pytest.mark.parametrize("key_client", KEY_CLIENTS, indirect=True)
-    def test_read_stays_open(self, key_client, provider):
-        response = key_client.get(PROVIDERS_URL)
-
-        assert response.status_code == status.HTTP_200_OK
-        assert "catalog-provider" in {row["name"] for row in response.json()["results"]}
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert _catalog() == catalog_before
 
 
 @pytest.mark.django_db
-class TestSessionWrites:
-    @pytest.mark.parametrize(
-        "method, expected_status, expected_names",
-        [
-            ("post", status.HTTP_201_CREATED, {"catalog-provider", "created-provider"}),
-            ("put", status.HTTP_200_OK, {"renamed-provider"}),
-            ("patch", status.HTTP_200_OK, {"renamed-provider"}),
-            ("delete", status.HTTP_204_NO_CONTENT, set()),
-        ],
-    )
-    def test_superadmin_session_writes(
-        self, superadmin_client, provider, method, expected_status, expected_names
-    ):
-        response = _write(superadmin_client, method, provider)
+@pytest.mark.parametrize(
+    "writer_client", ["system_key_client", "superadmin_user_key_client"], indirect=True
+)
+def test_api_key_read_stays_open(writer_client, provider):
+    response = writer_client.get(PROVIDERS_URL)
 
-        assert response.status_code == expected_status
-        assert _names_written_by_this_test() == expected_names
+    assert response.status_code == status.HTTP_200_OK
+    assert "catalog-provider" in {row["name"] for row in response.json()["results"]}
 
-    @pytest.mark.parametrize("method", WRITE_METHODS)
-    def test_regular_user_session_write_is_refused(self, auth_client, provider, method):
-        catalog_before = _catalog()
 
-        response = _write(auth_client, method, provider)
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "method, expected_status, expected_names",
+    [
+        ("post", status.HTTP_201_CREATED, {"catalog-provider", "created-provider"}),
+        ("patch", status.HTTP_200_OK, {"renamed-provider"}),
+        ("delete", status.HTTP_204_NO_CONTENT, set()),
+    ],
+)
+def test_superadmin_session_writes(
+    superadmin_client, provider, method, expected_status, expected_names
+):
+    response = _write(superadmin_client, method, provider)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert _catalog() == catalog_before
+    assert response.status_code == expected_status
+    assert _names_written_by_this_test() == expected_names

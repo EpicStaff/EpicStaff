@@ -14,17 +14,6 @@ from rbac.serializers.auth import LoginSerializer
 
 INTROSPECT_URL = "/api/auth/introspect/"
 PROFILE_URL = "/api/profile/"
-SYSTEM_KEY_REQUIRED = {
-    "type": "client_error",
-    "errors": [
-        {
-            "code": "permission_denied",
-            "detail": "System API key required",
-            "attr": None,
-            "context": None,
-        }
-    ],
-}
 
 
 @pytest.fixture
@@ -105,7 +94,7 @@ def test_introspect_rejects_a_user_api_key_without_revealing_the_display_name(
     response = _introspect_with_api_key(user_raw_key, _access_token_for(operator))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json() == SYSTEM_KEY_REQUIRED
+    assert "display_name" not in response.json()
 
 
 @pytest.mark.django_db
@@ -117,4 +106,4 @@ def test_introspect_rejects_a_jwt_caller_without_revealing_the_display_name(oper
     response = client.post(INTROSPECT_URL, data={"token": access}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json() == SYSTEM_KEY_REQUIRED
+    assert "display_name" not in response.json()

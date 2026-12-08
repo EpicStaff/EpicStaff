@@ -20,6 +20,8 @@ import { finalize } from 'rxjs/operators';
 
 import { FlowsStorageService } from '../../services/flows-storage.service';
 
+const DUPLICATE_NAME_MESSAGE = 'A flow with this name already exists. Please choose a different name.';
+
 interface FlowRenameData {
     flowName: string;
     title?: string;
@@ -48,10 +50,22 @@ interface FlowRenameData {
                         matTooltip="Flow Name"
                         class="form-control"
                         [(ngModel)]="newName"
+                        (ngModelChange)="clearNameError()"
+                        [attr.aria-invalid]="nameError ? true : null"
+                        [attr.aria-describedby]="nameError ? 'flowNameError' : null"
                         required
                         placeholder="Enter flow name"
                         autocomplete="off"
                     />
+                    @if (nameError) {
+                        <div
+                            id="flowNameError"
+                            class="field-error"
+                            data-test="flow-rename-name-error"
+                        >
+                            {{ nameError }}
+                        </div>
+                    }
                 </div>
                 @if (data.flow) {
                     <div class="form-group">
@@ -96,6 +110,8 @@ interface FlowRenameData {
     `,
     styles: [
         `
+            @use '../../../../../styles/validation-message';
+
             .dialog-container {
                 background: var(--color-sidenav-background);
                 border-radius: 12px;
@@ -151,6 +167,11 @@ interface FlowRenameData {
                 gap: 0.75rem;
             }
 
+            .field-error {
+                @include validation-message.item;
+                margin-top: 0.5rem;
+            }
+
             .error-message-block {
                 padding: 0.5rem 0.75rem;
                 color: var(--color-error);
@@ -169,6 +190,7 @@ export class FlowRenameDialogComponent implements OnInit, OnDestroy {
     public newName = this.data.flowName;
     public description = '';
     public selectedLabelIds: number[] = [];
+    public nameError = '';
     public errorMessage = '';
     public isSubmitting = false;
 
@@ -219,12 +241,13 @@ export class FlowRenameDialogComponent implements OnInit, OnDestroy {
                 .flows()
                 .some((f) => f.name.toLowerCase() === trimmedName.toLowerCase() && f.id !== this.data.flow!.id);
             if (isDuplicate) {
-                this.errorMessage = 'A flow with this name already exists. Please choose a different name.';
+                this.nameError = DUPLICATE_NAME_MESSAGE;
                 this.cdr.markForCheck();
                 return;
             }
 
             this.isSubmitting = true;
+            this.nameError = '';
             this.errorMessage = '';
             this.cdr.markForCheck();
 
@@ -243,7 +266,7 @@ export class FlowRenameDialogComponent implements OnInit, OnDestroy {
                 .subscribe({
                     next: (updatedFlow) => this.dialogRef.close(updatedFlow),
                     error: (err: HttpErrorResponse) => {
-                        this.errorMessage = this.parseUpdateError(err);
+                        this.showUpdateError(err);
                         this.cdr.markForCheck();
                     },
                 });
@@ -252,15 +275,21 @@ export class FlowRenameDialogComponent implements OnInit, OnDestroy {
         }
     }
 
+    public clearNameError(): void {
+        this.nameError = '';
+    }
+
     public cancel(): void {
         this.dialogRef.close();
     }
 
-    private parseUpdateError(err: HttpErrorResponse): string {
+    /** A refusal of the name goes under the name field; any other failure under the form. */
+    private showUpdateError(err: HttpErrorResponse): void {
         const nameError = extractFieldErrorMessages(err, 'name')[0];
-        if (nameError?.toLowerCase().includes('already exists')) {
-            return 'A flow with this name already exists. Please choose a different name.';
+        if (nameError) {
+            this.nameError = nameError.toLowerCase().includes('already exists') ? DUPLICATE_NAME_MESSAGE : nameError;
+            return;
         }
-        return 'Failed to update flow. Please try again.';
+        this.errorMessage = 'Failed to update flow. Please try again.';
     }
 }

@@ -69,9 +69,7 @@ NAIVE_RAG_DOCUMENT_CONFIGS_GET = {
             examples=[
                 OpenApiExample(
                     name="NaiveRag not found",
-                    value=error_example(
-                        "not_found", "No NaiveRag matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -114,7 +112,7 @@ NAIVE_RAG_DOCUMENT_CONFIGS_CHUNK_GET = {
                     name="DocumentConfig not found",
                     value=error_example(
                         "not_found",
-                        "No NaiveRagDocumentConfig matches the given query.",
+                        "Not found.",
                         status_code=404,
                     ),
                     response_only=True,
@@ -469,9 +467,7 @@ NAIVE_RAG_DOCUMENT_CONFIGS_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     name="Not found",
-                    value=error_example(
-                        "not_found", "No NaiveRag matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -551,9 +547,7 @@ NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST = {
             examples=[
                 OpenApiExample(
                     name="NaiveRag not found",
-                    value=error_example(
-                        "not_found", "No NaiveRag matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -633,9 +627,7 @@ NAIVE_RAG_GET = {
             examples=[
                 OpenApiExample(
                     name="NaiveRag not found",
-                    value=error_example(
-                        "not_found", "No NaiveRag matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -673,9 +665,7 @@ NAIVE_RAG_DELETE = {
             examples=[
                 OpenApiExample(
                     name="NaiveRag not found",
-                    value=error_example(
-                        "not_found", "No NaiveRag matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -749,7 +739,7 @@ NAIVE_RAG_DOCUMENT_CONFIGS_PROCESS_CHUNKING_POST = {
                     name="DocumentConfig not found",
                     value=error_example(
                         "not_found",
-                        "No NaiveRagDocumentConfig matches the given query.",
+                        "Not found.",
                         status_code=404,
                     ),
                     response_only=True,
@@ -850,9 +840,7 @@ NAIVE_RAG_COLLECTIONS_POST = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )

@@ -29,7 +29,7 @@ from tests.plugins_tests.upgrade_fixtures import (  # noqa: F401 (fixtures)
     weather,
     weather_manifest,
 )
-from tests.error_envelope import attr_details
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -123,10 +123,9 @@ def test_a_setting_the_new_version_needs_must_be_given(weather, newer, superadmi
 
     response = _approve(superadmin_client, package, reviewed_against_package_id=_baseline(weather))
 
-    assert (response.status_code, response.json()["errors"][0]["code"]) == (400, "invalid_plugin_settings")
-    assert attr_details(response.json()) == [
-        {"attr": "settings.region", "detail": "is required by the new version and has no value"}
-    ]
+    assert response.status_code == 400
+    assert error_codes(response.json()) == ["invalid_plugin_settings"]
+    assert [error["attr"] for error in attr_details(response.json())] == ["settings.region"]
     assert _nothing_started(weather, package)
 
 
@@ -154,7 +153,8 @@ def test_a_setting_unknown_to_the_new_version_is_refused_at_its_location(weather
         superadmin_client, newer(), reviewed_against_package_id=_baseline(weather), settings={"colour": "blue"}
     )
 
-    assert attr_details(response.json()) == [{"attr": "settings.colour", "detail": "is not a setting of this plugin"}]
+    assert response.status_code == 400
+    assert [error["attr"] for error in attr_details(response.json())] == ["settings.colour"]
 
 
 def test_a_frontend_only_upgrade_completes_at_once(
@@ -261,7 +261,7 @@ def test_an_uninstalled_plugin_is_refused_before_the_upgrade_rules(weather, newe
     assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling")
 
 
-def test_starting_records_the_activity_and_the_log(weather, newer, upgrade_of, log_messages):
+def test_starting_records_the_activity(weather, newer, upgrade_of):
     upgrade_of(newer())
 
     event = PluginActivityEvent.objects.get(action=ActivityAction.PLUGIN_UPGRADE_STARTED)
@@ -272,4 +272,3 @@ def test_starting_records_the_activity_and_the_log(weather, newer, upgrade_of, l
         "untrusted_acknowledged": True,
         "replaced_version": None,
     }
-    assert any(message.startswith("plugins.upgrade.started ") and "to=0.7.0" in message for message in log_messages)

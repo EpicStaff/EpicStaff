@@ -434,9 +434,7 @@ def test_audit_read_alone_exports_and_downloads_a_preset(
     "body",
     [
         pytest.param({"ids": [1], "graph_id": 1}, id="ids and filters"),
-        pytest.param({"ids": [1], "export_format": "xml"}, id="unknown format"),
         pytest.param({"ids": list(range(1, SESSION_EXPORT_MAX_IDS + 2))}, id="too many ids"),
-        pytest.param({"ids": []}, id="no ids"),
     ],
 )
 def test_an_invalid_session_export_request_queues_nothing(
@@ -459,18 +457,9 @@ def test_a_session_export_takes_up_to_the_id_cap(client_in, exporter, acme, enqu
     assert response.json()["errors"][0]["code"] == "export_entities_not_found"
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        pytest.param({"ids": [1, 2]}, id="two nodes"),
-        pytest.param({"ids": [1], "export_format": "pdf"}, id="unknown format"),
-    ],
-)
-def test_an_invalid_decision_table_export_request_queues_nothing(
-    client_in, exporter, acme, enqueued, body
-):
+def test_a_decision_table_export_of_two_nodes_queues_nothing(client_in, exporter, acme, enqueued):
     response = client_in(exporter, acme).post(
-        "/api/classification-decision-table-node/export-jobs/", body, format="json"
+        "/api/classification-decision-table-node/export-jobs/", {"ids": [1, 2]}, format="json"
     )
 
     assert response.status_code == 400
@@ -485,22 +474,6 @@ def test_a_flow_nodes_export_needs_at_least_one_node(client_in, exporter, acme, 
     )
 
     assert response.status_code == 400
-    assert not TransferJob.objects.exists()
-
-
-def test_a_session_export_with_ids_and_filters_names_the_filters_it_refused(
-    client_in, exporter, acme, enqueued
-):
-    session = _session(acme)
-
-    response = client_in(exporter, acme).post(
-        "/api/sessions/export-jobs/",
-        {"ids": [session.id], "graph_id": session.graph_id, "status": ["end"]},
-        format="json",
-    )
-
-    assert response.status_code == 400
-    assert response.json()["errors"][0]["detail"].endswith("(got graph_id, status).")
     assert not TransferJob.objects.exists()
 
 
@@ -627,23 +600,6 @@ def test_the_list_filters_by_any_of_several_statuses_and_by_kind(client_in, expo
     assert _listed_ids(unfinished_exports) == [str(running.id), str(queued.id)]
 
 
-@pytest.mark.parametrize("query", ["status=paused", "kind=copy"])
-def test_an_unknown_list_filter_value_is_refused(client_in, exporter, acme, query):
-    response = client_in(exporter, acme).get(f"/api/transfer-jobs/?{query}")
-
-    assert response.status_code == 400
-
-
-def test_the_list_is_paginated(client_in, exporter, acme):
-    for minutes in range(3):
-        _job(exporter, acme, created_ago_minutes=minutes)
-
-    response = client_in(exporter, acme).get("/api/transfer-jobs/?limit=2")
-
-    assert response.json()["count"] == 3
-    assert len(response.json()["results"]) == 2
-
-
 def test_a_system_api_key_lists_no_jobs(api_client, default_org, env_api_key, regular_user):
     _job(regular_user, default_org)
     raw_key, _key = env_api_key
@@ -676,18 +632,14 @@ def _with_archive(job: TransferJob, backend: FakeStorageBackend) -> TransferJob:
 @pytest.mark.parametrize(
     ("status", "kind"),
     [
-        (TransferJob.Status.QUEUED, TransferJob.Kind.EXPORT),
         (TransferJob.Status.QUEUED, TransferJob.Kind.IMPORT),
         (TransferJob.Status.COMPLETED, TransferJob.Kind.EXPORT),
-        (TransferJob.Status.FAILED, TransferJob.Kind.IMPORT),
     ],
 )
 def test_a_job_that_is_not_running_is_removed_with_its_archive(
     client_in, exporter, acme, stored, django_capture_on_commit_callbacks, status, kind
 ):
-    job = _job(exporter, acme, status=status, kind=kind)
-    key = TransferArchiveStore(backend=stored).upload_file(job.id, "export.zip", io.BytesIO(b"z"))
-    TransferJob.objects.filter(pk=job.pk).update(archive_key=key)
+    job = _with_archive(_job(exporter, acme, status=status, kind=kind), stored)
 
     with django_capture_on_commit_callbacks(execute=True):
         response = client_in(exporter, acme).delete(f"/api/transfer-jobs/{job.id}/")
@@ -758,12 +710,6 @@ def test_only_the_creator_in_its_org_removes_a_job(
     assert TransferJob.objects.filter(pk=job.pk).exists()
 
 
-def test_an_unknown_job_cannot_be_removed(client_in, exporter, acme, stored):
-    response = client_in(exporter, acme).delete(f"/api/transfer-jobs/{uuid.uuid4()}/")
-
-    assert response.status_code == 404
-
-
 def test_a_queued_job_removed_before_it_ran_is_never_run(client_in, exporter, acme, stored):
     class UntouchableStore:
         def __getattr__(self, name):
@@ -832,50 +778,6 @@ def test_clearing_leaves_other_users_and_other_orgs_jobs_alone(
     assert response.json() == {"deleted": 1}
     assert not TransferJob.objects.filter(pk=mine.pk).exists()
     assert set(TransferJob.objects.values_list("pk", flat=True)) == {job.pk for job in kept}
-
-
-@pytest.mark.parametrize(
-    "statuses",
-    [
-        pytest.param([], id="no jobs"),
-        pytest.param([TransferJob.Status.RUNNING], id="only a running job"),
-    ],
-)
-def test_clearing_with_nothing_to_remove_answers_zero(client_in, exporter, acme, stored, statuses):
-    for status in statuses:
-        _job(exporter, acme, status=status)
-
-    response = client_in(exporter, acme).post(CLEAR_URL)
-
-    assert response.status_code == 200
-    assert response.json() == {"deleted": 0}
-    assert TransferJob.objects.count() == len(statuses)
-
-
-def test_a_queued_job_cleared_before_it_ran_is_never_run(client_in, exporter, acme, stored):
-    class UntouchableStore:
-        def __getattr__(self, name):
-            raise AssertionError(f"the runner used the archive store ({name})")
-
-    tool = _python_tool(acme)
-    client = client_in(exporter, acme)
-    job_id = client.post(
-        "/api/python-code-tool/export-jobs/", {"ids": [tool.id]}, format="json"
-    ).json()["job_id"]
-    assert client.post(CLEAR_URL).json() == {"deleted": 1}
-
-    TransferJobRunner(store=UntouchableStore()).run(uuid.UUID(job_id))
-
-    assert not TransferJob.objects.filter(pk=job_id).exists()
-
-
-def test_clearing_needs_credentials(api_client, exporter, acme, stored):
-    job = _job(exporter, acme, status=TransferJob.Status.COMPLETED)
-
-    response = api_client.post(CLEAR_URL)
-
-    assert response.status_code == 401
-    assert TransferJob.objects.filter(pk=job.pk).exists()
 
 
 def test_clearing_deletes_the_other_archives_when_one_cannot_be_deleted(

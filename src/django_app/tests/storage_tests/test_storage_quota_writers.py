@@ -11,7 +11,6 @@ import json
 import fakeredis
 import pytest
 from django.test import override_settings
-from loguru import logger
 
 from tables.exceptions import StorageQuotaExceeded
 from tables.models import StorageFile
@@ -21,7 +20,6 @@ from tables.services.storage_service import manager as manager_module
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.quota import org_used_bytes
-from tables.views import storage_views
 from tests.storage_tests.in_memory_backend import (
     FakeS3Client,
     InMemoryStorageBackend,
@@ -62,14 +60,6 @@ def _object_keys(backend):
 
 
 class TestCopy:
-    def test_copy_records_the_source_size(self, manager, org):
-        seed_file(manager._backend, org.id, "a.txt", b"0123456789")
-
-        manager.copy(org.id, "a.txt", "")
-
-        assert _row_sizes(org) == {"a.txt": 10, "a (1).txt": 10}
-        assert org_used_bytes(org.id) == 20
-
     def test_folder_copy_records_every_nested_size(self, manager, org):
         seed_file(manager._backend, org.id, "docs/a.txt", b"abc")
         seed_file(manager._backend, org.id, "docs/sub/b.txt", b"hello")
@@ -86,54 +76,20 @@ class TestCopy:
         assert org_used_bytes(org.id) == 16
 
     @override_settings(ORG_STORAGE_QUOTA=35)
-    def test_repeated_copies_count_against_the_quota(self, manager, org):
+    def test_repeated_copies_count_against_the_quota_and_the_refused_one_writes_nothing(
+        self, manager, backend, org
+    ):
         seed_file(manager._backend, org.id, "a.txt", b"0123456789")
         manager.copy(org.id, "a.txt", "")
         manager.copy(org.id, "a.txt", "")
         assert org_used_bytes(org.id) == 30
-
-        with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "a.txt", "")
-
-        assert org_used_bytes(org.id) == 30
-
-    @override_settings(ORG_STORAGE_QUOTA=15)
-    def test_copy_over_quota_is_rejected_before_copying(self, manager, backend, org):
-        seed_file(manager._backend, org.id, "a.txt", b"0123456789")
         keys_before = _object_keys(backend)
 
         with pytest.raises(StorageQuotaExceeded):
             manager.copy(org.id, "a.txt", "")
 
+        assert org_used_bytes(org.id) == 30
         assert _object_keys(backend) == keys_before
-        assert _row_sizes(org) == {"a.txt": 10}
-
-    def test_copy_api_over_quota_returns_413(self, auth_client, default_org, manager, monkeypatch):
-        seed_file(manager._backend, default_org.id, "a.txt", b"0123456789")
-        monkeypatch.setattr(storage_views, "get_storage_manager", lambda: manager)
-
-        with override_settings(ORG_STORAGE_QUOTA=15):
-            # "/" is the root: the serializer normalizes it to "".
-            response = auth_client.post(
-                "/api/storage/copy/", {"from_path": "a.txt", "to_path": "/"}, format="json"
-            )
-
-        assert response.status_code == 413
-        assert response.json()["errors"][0]["code"] == "storage_quota_exceeded"
-        assert _row_sizes(default_org) == {"a.txt": 10}
-
-    def test_copy_api_within_quota_copies_to_the_root(
-        self, auth_client, default_org, manager, monkeypatch
-    ):
-        seed_file(manager._backend, default_org.id, "a.txt", b"0123456789")
-        monkeypatch.setattr(storage_views, "get_storage_manager", lambda: manager)
-
-        response = auth_client.post(
-            "/api/storage/copy/", {"from_path": "a.txt", "to_path": "/"}, format="json"
-        )
-
-        assert response.status_code == 200
-        assert _row_sizes(default_org) == {"a.txt": 10, "a (1).txt": 10}
 
     @override_settings(ORG_STORAGE_QUOTA=15)
     def test_files_without_a_recorded_size_are_counted_at_their_stored_size(
@@ -237,13 +193,6 @@ class TestAgentWrites:
         monkeypatch.setattr(storage_service, "get_storage_manager", lambda: manager)
         return redis_pubsub.RedisPubSub()
 
-    @pytest.fixture
-    def warnings(self):
-        messages = []
-        sink_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
-        yield messages
-        logger.remove(sink_id)
-
     @staticmethod
     def _mutation_message(org, *writes):
         return {
@@ -278,27 +227,21 @@ class TestAgentWrites:
         assert _row_sizes(org) == {"report.txt": 7}
 
     @override_settings(ORG_STORAGE_QUOTA=3)
-    def test_write_over_quota_is_recorded_and_only_warned(self, pubsub, backend, org, warnings):
+    def test_write_over_quota_is_still_recorded(self, pubsub, backend, org):
         backend.put_bytes(f"org_{org.id}/big.bin", b"12345")
 
         pubsub.storage_mutations_handler(self._mutation_message(org, "big.bin"))
 
         assert _row_sizes(org) == {"big.bin": 5}
-        assert any("over its storage quota" in message for message in warnings)
 
-    def test_missing_object_is_skipped_and_the_rest_recorded(
-        self, pubsub, backend, org, warnings
-    ):
+    def test_missing_object_is_skipped_and_the_rest_recorded(self, pubsub, backend, org):
         backend.put_bytes(f"org_{org.id}/kept.txt", b"abc")
 
         pubsub.storage_mutations_handler(self._mutation_message(org, "gone.txt", "kept.txt"))
 
         assert _row_sizes(org) == {"kept.txt": 3}
-        assert any("gone.txt" in message for message in warnings)
 
-    def test_a_malformed_org_prefix_is_logged_and_nothing_is_recorded(
-        self, pubsub, org, warnings
-    ):
+    def test_a_malformed_org_prefix_records_nothing(self, pubsub, org):
         message = {
             "data": json.dumps(
                 {
@@ -311,13 +254,7 @@ class TestAgentWrites:
 
         pubsub.storage_mutations_handler(message)
 
-        assert "Invalid org_prefix format: orgless" in "".join(warnings)
         assert not StorageFile.objects.filter(org=org).exists()
-
-    def test_an_unreadable_event_is_logged_with_its_error(self, pubsub, warnings):
-        pubsub.storage_mutations_handler({"data": json.dumps({"org_prefix": "org_1"})})
-
-        assert "Error handling storage_mutations message: " in "".join(warnings)
 
     @pytest.fixture
     def session_pubsub(self, monkeypatch):

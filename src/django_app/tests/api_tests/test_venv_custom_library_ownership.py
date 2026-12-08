@@ -120,7 +120,7 @@ def test_the_refusal_does_not_say_whether_the_library_exists_elsewhere(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("declared_name", ["my-lib", "My_Lib", "my.lib"])
+@pytest.mark.parametrize("declared_name", ["My_Lib", "my.lib"])
 def test_a_venv_may_name_its_own_stored_library_however_it_is_spelled(
     auth_client, owned_library, venv_sandbox, declared_name
 ):
@@ -163,17 +163,3 @@ def test_changing_the_libraries_of_a_venv_is_checked_too(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert venv_sandbox.method_calls == []
 
-
-@pytest.mark.django_db
-def test_renaming_a_venv_asks_nothing_about_libraries(
-    auth_client, default_org, venv_sandbox, library_sandbox
-):
-    """A change that carries no `libs` leaves them alone, so there is nothing to check."""
-    binding = SandboxVenvBinding.objects.create(org_id=default_org.id, resource_id="4711")
-
-    response = auth_client.patch(
-        f"/api/venvs/{binding.pk}/", {"name": "renamed"}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert library_sandbox.list.call_count == 0

@@ -36,13 +36,19 @@ class GraphEntryPointException(CustomAPIExeption):
 class SubflowEntryPointException(GraphEntryPointException):
     """Raised on run when a flow a Subflow node uses has no node connected to its Start.
 
-    Names that flow, since the flow the user ran may well be fine.
+    Names that flow and the Subflow node that uses it, since the flow the user ran
+    may well be fine.
     """
 
     default_code = "subflow_entry_point_missing"
 
-    def __init__(self, *, flow_name: str):
-        super().__init__(detail=_in_flow("No node connected to start node", flow_name))
+    def __init__(self, *, flow_name: str, subflow_node_label: str):
+        super().__init__(
+            detail=(
+                f'No node connected to start node in flow "{flow_name}" '
+                f'(used by Subflow node "{subflow_node_label}").'
+            )
+        )
 
 
 class GraphNotFoundError(CustomAPIExeption):
@@ -223,12 +229,9 @@ class GraphSaveVersionConflictError(CustomAPIExeption):
     default_code = "graph_version_conflict"
 
     def __init__(self, current_version: int | None):
+        super().__init__(detail=self.default_detail, code=self.default_code)
         self.current_version = current_version
-        detail = {
-            "current_version": current_version,
-            "message": self.default_detail,
-        }
-        super().__init__(detail=detail, code=self.default_code)
+        self.context = {"current_version": current_version}
 
 
 class SubGraphValidationError(CustomAPIExeption):

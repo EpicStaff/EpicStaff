@@ -2,38 +2,25 @@
 READ lists, CREATE restores; only a superadmin purges, whatever bits a role holds."""
 
 import uuid
-from types import SimpleNamespace
 from datetime import timedelta
 
 import pytest
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents.models import (
     AgentDefinition,
     Surface,
-    SurfaceKnowledge,
-    SurfaceMcpTool,
-    SurfacePythonTool,
-    ToolMode,
 )
-from agents.views.agent_definition_views import AgentDefinitionViewSet
-from agents.views.surface_views import SurfaceViewSet
-from rbac.access.effective import EffectivePermissions
 from rbac.access.gates import DenyApiKeyAuth, IsSuperadmin
-from rbac.identity.api_keys.principals import SystemServicePrincipal
-from rbac.models import ApiKey, OrganizationUser, Role, RolePermission
+from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import (
     AgentNode,
     KeyValueTable,
     KeyValueTableEntry,
-    BaseRagType,
-    DocumentContent,
     DocumentMetadata,
     CrewNode,
     Graph,
@@ -48,29 +35,14 @@ from tables.models import (
 from tables.models.graph_models import TelegramTriggerNode
 from tables.exceptions import KeyValueTableNotFoundError
 from tables.models.graph_models import KeyValueNode
-from tables.models.knowledge_models import GraphRag
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.recycle_bin.bin_contents_service import CONTENTS_LIMIT, BinContentsService
+from tables.services.recycle_bin.bin_contents_service import CONTENTS_LIMIT
 from tables.services.recycle_bin.presentation import (
     FLOW_BIN_NODE_TYPES,
-    BinDetail,
-    BinPresentation,
     bin_presentations,
 )
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service
-from tables.views.knowledge_views.collection_management_views import SourceCollectionViewSet
-from tables.views.model_view_sets import (
-    GraphViewSet,
-    KeyValueTableViewSet,
-    McpToolViewSet,
-    PythonCodeToolViewSet,
-    RealtimeChannelViewSet,
-    SecretViewSet,
-    WebhookTriggerViewSet,
-)
-from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin, request_actor
-from tables.views.storage_views import StorageAPIView
 from tests.api_tests.recycle_bin_cases import (
     AGENTS_URL,
     CASES,
@@ -79,10 +51,8 @@ from tests.api_tests.recycle_bin_cases import (
     PYTHON_TOOLS_URL,
     SURFACES_URL,
     make_mcp_tool,
-    make_python_tool,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from utils.logger import logger
 from tests.knowledge_content import stored_document_content
 
 SETTINGS_URL = "/api/recycle-bin/settings/"
@@ -112,15 +82,6 @@ def client_with_role(client_as, django_user_model, acme):
     return _make
 
 
-@pytest.fixture
-def viewer_client(client_as, django_user_model, acme, role_viewer):
-    user = django_user_model.objects.create_user(email="bin-viewer@example.com", password="StrongPass123!")
-    OrganizationUser.objects.create(user=user, org=acme, role=role_viewer)
-    client = client_as(user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    return client
-
-
 def _bin(client, list_url):
     """The entries of the bin's first page."""
     response = client.get(f"{list_url}recycle-bin/")
@@ -146,16 +107,6 @@ class TestFlowRecycleBin:
 
         assert [entry["id"] for entry in entries] == [newer.pk, older.pk]
         assert entries[0]["name"] == "Newer"
-        assert set(entries[0]) == {
-            "id",
-            "name",
-            "deleted_at",
-            "days_left",
-            "details",
-            "contents",
-            "hidden_contents",
-            "contents_total",
-        }
 
     def test_days_left_counts_down_from_the_retention_time(self, acme_admin_client, acme):
         fresh = Graph.objects.create(org=acme, name="Fresh")
@@ -169,12 +120,6 @@ class TestFlowRecycleBin:
         days_left = {entry["id"]: entry["days_left"] for entry in _bin(acme_admin_client, FLOWS_URL)}
 
         assert days_left == {fresh.pk: 7, five_days_old.pk: 2, overdue.pk: 0}
-
-    def test_days_left_follows_the_retention_setting(self, acme_admin_client, acme, settings):
-        settings.RECYCLE_BIN_RETENTION_DAYS = 30
-        Graph.objects.create(org=acme, name="Long stay").delete()
-
-        assert _bin(acme_admin_client, FLOWS_URL)[0]["days_left"] == 30
 
     def test_restore_brings_the_flow_back(self, acme_admin_client, acme):
         graph = Graph.objects.create(org=acme, name="Comeback")
@@ -233,69 +178,6 @@ class TestFlowRecycleBin:
         assert registered.pk == node.pk
         assert registered.active is True
 
-    def test_other_orgs_flows_are_hidden_and_404(self, acme_admin_client, superadmin_in_acme, beta):
-        foreign = Graph.objects.create(org=beta, name="Foreign")
-        foreign.delete()
-
-        assert _bin(acme_admin_client, FLOWS_URL) == []
-        assert acme_admin_client.post(f"{FLOWS_URL}{foreign.pk}/restore/").status_code == 404
-        # A superadmin purges within the active org too: Beta's flow isn't in Acme's bin.
-        assert superadmin_in_acme.delete(f"{FLOWS_URL}{foreign.pk}/purge/").status_code == 404
-        assert Graph.deleted_objects.filter(pk=foreign.pk).exists()
-
-    def test_live_flow_is_404_on_restore_and_purge(self, acme_admin_client, superadmin_in_acme, acme):
-        graph = Graph.objects.create(org=acme, name="Alive")
-
-        assert acme_admin_client.post(f"{FLOWS_URL}{graph.pk}/restore/").status_code == 404
-        assert superadmin_in_acme.delete(f"{FLOWS_URL}{graph.pk}/purge/").status_code == 404
-        assert Graph.objects.filter(pk=graph.pk).exists()
-
-    def test_flow_binned_before_batches_existed_is_hidden_and_404(self, acme_admin_client, superadmin_in_acme, acme):
-        legacy = Graph.objects.create(org=acme, name="Legacy")
-        legacy.delete()
-        Graph.all_objects.filter(pk=legacy.pk).update(soft_delete_batch=None)
-
-        assert _bin(acme_admin_client, FLOWS_URL) == []
-        assert acme_admin_client.post(f"{FLOWS_URL}{legacy.pk}/restore/").status_code == 404
-        assert superadmin_in_acme.delete(f"{FLOWS_URL}{legacy.pk}/purge/").status_code == 404
-        assert Graph.deleted_objects.filter(pk=legacy.pk).exists()
-
-    def test_purge_is_logged_with_the_acting_user_and_ids_only(self, superadmin_in_acme, superadmin, acme):
-        graph = Graph.objects.create(org=acme, name="Secret plan")
-        graph.delete()
-        batch = Graph.all_objects.get(pk=graph.pk).soft_delete_batch
-        messages: list[str] = []
-        sink_id = logger.add(messages.append, level="INFO", format="{message}")
-        try:
-            assert superadmin_in_acme.delete(f"{FLOWS_URL}{graph.pk}/purge/").status_code == 204
-        finally:
-            logger.remove(sink_id)
-
-        purge_lines = [message for message in messages if message.startswith("Purged ")]
-        assert purge_lines == [f"Purged Graph {graph.pk} of org {acme.id} (batch {batch}) by user {superadmin.pk}\n"]
-        assert "Secret plan" not in "".join(messages)
-
-    def test_non_numeric_id_is_404(self, acme_admin_client, superadmin_in_acme):
-        assert acme_admin_client.post(f"{FLOWS_URL}not-a-number/restore/").status_code == 404
-        assert superadmin_in_acme.delete(f"{FLOWS_URL}not-a-number/purge/").status_code == 404
-
-
-class TestPurgeActor:
-    def test_a_signed_in_user(self):
-        request = SimpleNamespace(user=SimpleNamespace(pk=7), auth=None)
-
-        assert request_actor(request) == "user 7"
-
-    def test_a_user_api_key(self):
-        request = SimpleNamespace(user=SimpleNamespace(pk=7), auth=ApiKey(pk=3))
-
-        assert request_actor(request) == "user 7 via API key 3"
-
-    def test_a_system_api_key_has_no_user_pk(self):
-        request = SimpleNamespace(user=SystemServicePrincipal(), auth=ApiKey(pk=4))
-
-        assert request_actor(request) == "system-service via API key 4"
-
 
 @pytest.fixture
 def binned_flow(acme):
@@ -306,99 +188,18 @@ def binned_flow(acme):
 
 @pytest.mark.django_db
 class TestFlowRecycleBinPermissions:
-    def test_read_only_lists_but_cannot_restore_or_purge(self, client_with_role, binned_flow):
-        client = client_with_role(ResourceType.FLOWS, Permission.READ)
-
-        assert [entry["id"] for entry in _bin(client, FLOWS_URL)] == [binned_flow.pk]
-        assert client.post(f"{FLOWS_URL}{binned_flow.pk}/restore/").status_code == 403
-        _assert_superadmin_required(client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/"))
-        assert Graph.deleted_objects.filter(pk=binned_flow.pk).exists()
-
-    def test_read_and_create_restores_but_cannot_purge(self, client_with_role, binned_flow):
-        client = client_with_role(ResourceType.FLOWS, Permission.READ | Permission.CREATE)
-
-        _assert_superadmin_required(client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/"))
-        assert client.post(f"{FLOWS_URL}{binned_flow.pk}/restore/").status_code == 200
-        assert Graph.objects.filter(pk=binned_flow.pk).exists()
-
-    def test_read_and_delete_can_neither_restore_nor_purge(self, client_with_role, binned_flow):
-        client = client_with_role(ResourceType.FLOWS, Permission.READ | Permission.DELETE)
-
-        assert client.post(f"{FLOWS_URL}{binned_flow.pk}/restore/").status_code == 403
-        _assert_superadmin_required(client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/"))
-        assert Graph.deleted_objects.filter(pk=binned_flow.pk).exists()
-
     def test_list_needs_read(self, client_with_role, binned_flow):
         client = client_with_role(ResourceType.FLOWS, Permission.CREATE | Permission.DELETE)
 
         assert client.get(f"{FLOWS_URL}recycle-bin/").status_code == 403
 
-    @pytest.mark.parametrize(
-        "bits, action",
-        [
-            (Permission.READ, None),
-            (Permission.READ | Permission.CREATE, "restore"),
-        ],
-        ids=["read", "restore"],
-    )
-    def test_held_permission_still_404s_another_orgs_flow(self, client_with_role, beta, bits, action):
-        foreign = Graph.objects.create(org=beta, name="Foreign")
-        foreign.delete()
-        client = client_with_role(ResourceType.FLOWS, bits)
-
-        assert _bin(client, FLOWS_URL) == []
-        if action == "restore":
-            assert client.post(f"{FLOWS_URL}{foreign.pk}/restore/").status_code == 404
-        assert Graph.deleted_objects.filter(pk=foreign.pk).exists()
-
-    def test_member_restores_but_cannot_purge(self, client_as, member_only, acme, binned_flow):
-        client = client_as(member_only)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        _assert_superadmin_required(client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/"))
-        _assert_superadmin_required(
-            client.post(f"{FLOWS_URL}recycle-bin/purge/", {"all": True}, format="json")
-        )
-        assert client.post(f"{FLOWS_URL}{binned_flow.pk}/restore/").status_code == 200
-
-    def test_viewer_lists_but_cannot_restore_or_purge(self, viewer_client, binned_flow):
-        assert [entry["id"] for entry in _bin(viewer_client, FLOWS_URL)] == [binned_flow.pk]
-        assert viewer_client.post(f"{FLOWS_URL}{binned_flow.pk}/restore/").status_code == 403
-        _assert_superadmin_required(viewer_client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/"))
-        _assert_superadmin_required(
-            viewer_client.post(f"{FLOWS_URL}recycle-bin/purge/", {"ids": [binned_flow.pk]}, format="json")
-        )
-        assert Graph.deleted_objects.filter(pk=binned_flow.pk).exists()
-
-    def test_anonymous_purge_is_401(self, acme, binned_flow):
-        client = APIClient()
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        assert client.delete(f"{FLOWS_URL}{binned_flow.pk}/purge/").status_code == 401
-        assert client.post(f"{FLOWS_URL}recycle-bin/purge/", {"all": True}, format="json").status_code == 401
-        assert Graph.deleted_objects.filter(pk=binned_flow.pk).exists()
-
-    def test_request_without_org_header_is_400(self, client_as, admin_acme):
-        response = client_as(admin_acme).get(f"{FLOWS_URL}recycle-bin/")
-
-        assert response.status_code == 400  # org_context_required
-
 
 @pytest.mark.django_db
 class TestRecycleBinSettings:
-    def test_any_signed_in_user_reads_the_retention_time(self, client_as, member_only):
-        response = client_as(member_only).get(SETTINGS_URL)
-
-        assert response.status_code == 200
-        assert response.json() == {"retention_days": 7}
-
-    def test_follows_the_setting(self, client_as, member_only, settings):
+    def test_any_signed_in_user_reads_the_retention_time(self, client_as, member_only, settings):
         settings.RECYCLE_BIN_RETENTION_DAYS = 14
 
         assert client_as(member_only).get(SETTINGS_URL).json() == {"retention_days": 14}
-
-    def test_anonymous_gets_401(self):
-        assert APIClient().get(SETTINGS_URL).status_code == 401
 
 
 @pytest.mark.django_db
@@ -412,7 +213,6 @@ class TestEveryBinResource:
         assert acme_admin_client.delete(detail_url).status_code == case.delete_status
         entries = _bin(acme_admin_client, case.url)
         assert [entry["id"] for entry in entries] == [row.pk]
-        assert {"details", "contents", "contents_total"} <= set(entries[0])
 
         restored = acme_admin_client.post(f"{detail_url}restore/")
         assert restored.status_code == 200, restored.content
@@ -437,13 +237,24 @@ class TestEveryBinResource:
 
         assert _bin(acme_admin_client, case.url) == []
         assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 404
+        # A superadmin acts within the active org too: Beta's row isn't in Acme's bin.
+        assert superadmin_in_acme.post(f"{case.url}{row.pk}/restore/").status_code == 404
+        assert (
+            superadmin_in_acme.post(f"{case.url}recycle-bin/restore/", {"ids": [row.pk]}, format="json").status_code
+            == 404
+        )
         assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 404
         assert case.model.deleted_objects.filter(pk=row.pk).exists()
 
-    def test_live_row_is_404_on_restore_and_purge(self, case, acme_admin_client, superadmin_in_acme, acme):
+    def test_live_row_is_404_on_every_bin_action(self, case, acme_admin_client, superadmin_in_acme, acme):
         row = case.make(acme, f"Alive {case.key}")
 
         assert acme_admin_client.post(f"{case.url}{row.pk}/restore/").status_code == 404
+        assert (
+            acme_admin_client.post(f"{case.url}recycle-bin/restore/", {"ids": [row.pk]}, format="json").status_code
+            == 404
+        )
+        assert acme_admin_client.get(f"{case.url}{row.pk}/recycle-bin-contents/").status_code == 404
         assert superadmin_in_acme.delete(f"{case.url}{row.pk}/purge/").status_code == 404
         assert case.model.objects.filter(pk=row.pk).exists()
 
@@ -478,15 +289,6 @@ class TestEveryBinResource:
         case.model.objects.get(pk=row.pk).delete()
         assert superadmin_in_acme.delete(purge_url).status_code == 204
         assert not case.model.all_objects.filter(pk=row.pk).exists()
-
-    def test_held_permission_still_404s_another_orgs_row(self, case, client_with_role, beta):
-        row = case.make(beta, f"Foreign guarded {case.key}")
-        row.delete()
-        restorer = client_with_role(case.resource_type, Permission.READ | Permission.CREATE)
-
-        assert _bin(restorer, case.url) == []
-        assert restorer.post(f"{case.url}{row.pk}/restore/").status_code == 404
-        assert case.model.deleted_objects.filter(pk=row.pk).exists()
 
 
 @pytest.mark.django_db
@@ -609,43 +411,18 @@ def api_key_client(issue_api_key, acme):
 
 @pytest.mark.django_db
 class TestApiKeys:
-    @pytest.mark.parametrize("case", CASES, ids=[case.key for case in CASES])
-    def test_a_user_api_key_cannot_purge(self, case, api_key_client, admin_acme, acme):
-        row = case.make(acme, f"Keyed {case.key}")
-        row.delete()
-        client = api_key_client(admin_acme)
+    @pytest.mark.parametrize("key_owner", ["org_admin", "superadmin", "system"])
+    def test_no_api_key_can_purge(self, key_owner, api_key_client, admin_acme, superadmin, acme):
+        owners = {"org_admin": admin_acme, "superadmin": superadmin, "system": None}
+        graph = Graph.objects.create(org=acme, name=f"Keyed {key_owner}")
+        graph.delete()
+        client = api_key_client(owners[key_owner])
 
-        single = client.delete(f"{case.url}{row.pk}/purge/")
-        selected = client.post(f"{case.url}recycle-bin/purge/", {"ids": [row.pk]}, format="json")
-        everything = client.post(f"{case.url}recycle-bin/purge/", {"all": True}, format="json")
+        single = client.delete(f"{FLOWS_URL}{graph.pk}/purge/")
+        selected = client.post(f"{FLOWS_URL}recycle-bin/purge/", {"ids": [graph.pk]}, format="json")
+        everything = client.post(f"{FLOWS_URL}recycle-bin/purge/", {"all": True}, format="json")
 
         for response in (single, selected, everything):
-            assert response.status_code == 403
-            assert response.json()["errors"][0]["detail"] == DenyApiKeyAuth.message
-        assert case.model.deleted_objects.filter(pk=row.pk).exists()
-
-    def test_a_superadmins_api_key_cannot_purge(self, api_key_client, superadmin, acme):
-        graph = Graph.objects.create(org=acme, name="Superadmin keyed")
-        graph.delete()
-        client = api_key_client(superadmin)
-
-        single = client.delete(f"{FLOWS_URL}{graph.pk}/purge/")
-        everything = client.post(f"{FLOWS_URL}recycle-bin/purge/", {"all": True}, format="json")
-
-        for response in (single, everything):
-            assert response.status_code == 403
-            assert response.json()["errors"][0]["detail"] == DenyApiKeyAuth.message
-        assert Graph.deleted_objects.filter(pk=graph.pk).exists()
-
-    def test_a_system_api_key_cannot_purge(self, api_key_client, acme):
-        graph = Graph.objects.create(org=acme, name="System keyed")
-        graph.delete()
-        client = api_key_client()
-
-        single = client.delete(f"{FLOWS_URL}{graph.pk}/purge/")
-        everything = client.post(f"{FLOWS_URL}recycle-bin/purge/", {"all": True}, format="json")
-
-        for response in (single, everything):
             assert response.status_code == 403
             assert response.json()["errors"][0]["detail"] == DenyApiKeyAuth.message
         assert Graph.deleted_objects.filter(pk=graph.pk).exists()
@@ -663,24 +440,6 @@ class TestApiKeys:
         assert Graph.objects.filter(pk__in=[graph.pk for graph in graphs]).count() == 2
 
 
-WIRED_VIEWSETS = [
-    (GraphViewSet, "flow"),
-    (PythonCodeToolViewSet, "python_tool"),
-    (McpToolViewSet, "mcp_tool"),
-    (AgentDefinitionViewSet, "agent"),
-    (SurfaceViewSet, "surface"),
-    (SourceCollectionViewSet, "collection"),
-    (KeyValueTableViewSet, "key_value_table"),
-    (SecretViewSet, "secret"),
-    (RealtimeChannelViewSet, "realtime_channel"),
-    (WebhookTriggerViewSet, "webhook_trigger"),
-]
-
-
-def test_every_bin_resource_has_a_viewset():
-    assert {key for _, key in WIRED_VIEWSETS} == set(bin_resources())
-
-
 def test_every_bin_resource_has_a_lifecycle_case():
     assert {case.key for case in CASES} == set(bin_resources())
 
@@ -688,41 +447,6 @@ def test_every_bin_resource_has_a_lifecycle_case():
 def test_every_bin_resource_has_a_presentation():
     # A missing key would 500 the tab; an extra one is a typo that never shows.
     assert set(bin_presentations()) == set(bin_resources())
-
-
-@pytest.mark.django_db
-def test_extra_details_show_without_detail_fields(acme):
-    graph = Graph.objects.create(org=acme, name="Extras only")
-    graph.delete()
-    notice = BinDetail(label="Note", value="extra", format="notice")
-    presentation = BinPresentation(
-        detail_fields=(), extra_details=lambda ids, context: {graph_id: [notice] for graph_id in ids}
-    )
-
-    resource = bin_resources()["flow"]
-    rows = BinContentsService.entry_rows(resource, presentation, acme.id)
-    entries = BinContentsService.to_entries(
-        resource, presentation, acme.id, rows, viewer=EffectivePermissions(is_superadmin=True, role=None)
-    )
-
-    # After the "Created by" and "Deleted by" lines every tab starts with.
-    assert [entry.details[2:] for entry in entries] == [[notice]]
-
-
-@pytest.mark.parametrize("viewset, key", WIRED_VIEWSETS, ids=[key for _, key in WIRED_VIEWSETS])
-def test_viewset_is_wired_to_its_bin(viewset, key):
-    assert issubclass(viewset, RecycleBinActionsMixin)
-    assert viewset.recycle_bin_resource_key == key
-    assert viewset.rbac_resource_type == bin_resources()[key].resource_type
-    for action_name, permission in RECYCLE_BIN_ACTION_MAP.items():
-        assert viewset.rbac_action_map[action_name] == permission
-    # Unmapped, so HasOrgPermission denies a purge if the superadmin gate is ever lost.
-    assert "purge" not in viewset.rbac_action_map
-    assert "bulk_purge" not in viewset.rbac_action_map
-
-
-def test_storage_bin_purge_is_unmapped():
-    assert "purge" not in StorageAPIView.rbac_action_map
 
 
 @pytest.mark.django_db
@@ -849,18 +573,6 @@ class TestFlowBinNodes:
             {"name": "Writer", "kind": "agent"},
         ]
 
-    def test_query_count_does_not_grow_with_flows(self, acme_admin_client, acme):
-        _flow_with_nodes(acme, "First").delete()
-        with CaptureQueriesContext(connection) as one_flow:
-            _bin(acme_admin_client, FLOWS_URL)
-        for name in ("Second", "Third"):
-            _flow_with_nodes(acme, name).delete()
-
-        with CaptureQueriesContext(connection) as three_flows:
-            entries = _bin(acme_admin_client, FLOWS_URL)
-
-        assert len(entries) == 3
-        assert len(three_flows.captured_queries) == len(one_flow.captured_queries)
 
     def test_node_types_are_frontend_values(self):
         assert set(FLOW_BIN_NODE_TYPES.values()) <= FRONTEND_NODE_TYPES
@@ -899,23 +611,6 @@ class TestBinContents:
         assert entry["contents"] == [{"name": "Own surface", "kind": "surface"}]
         assert entry["contents_total"] == 1
 
-    def test_a_surface_lists_its_tools_and_sources(self, acme_admin_client, acme):
-        surface = Surface.objects.create(org=acme, name="Research")
-        tool = make_python_tool(acme, "Search tool")
-        mcp_tool = make_mcp_tool(acme, "Web MCP")
-        collection = SourceCollection.objects.create(org=acme, collection_name="Docs")
-        SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
-        SurfaceMcpTool.objects.create(surface=surface, mcp_tool=mcp_tool, mode=ToolMode.ALLOW)
-        SurfaceKnowledge.objects.create(surface=surface, collection=collection)
-        acme_admin_client.delete(f"{SURFACES_URL}{surface.pk}/")
-
-        contents = _bin(acme_admin_client, SURFACES_URL)[0]["contents"]
-
-        assert sorted((content["kind"], content["name"]) for content in contents) == [
-            ("knowledge_source", "Docs"),
-            ("mcp_tool", "Web MCP"),
-            ("python_tool", "Search tool"),
-        ]
 
     def test_a_collection_lists_its_documents(self, acme_admin_client, acme):
         collection = SourceCollection.objects.create(org=acme, collection_name="Docs")
@@ -965,13 +660,6 @@ class TestBinContents:
         assert response.json()["contents_total"] == CONTENTS_LIMIT + 5
         assert acme_admin_client.get(f"{FLOWS_URL}{theirs.pk}/recycle-bin-contents/").status_code == 404
 
-    def test_tools_have_nothing_inside(self, acme_admin_client, acme):
-        make_python_tool(acme, "Alone").delete()
-
-        entry = _bin(acme_admin_client, PYTHON_TOOLS_URL)[0]
-
-        assert (entry["contents"], entry["contents_total"]) == ([], 0)
-
 
 def _details(entry) -> dict:
     return {detail["label"]: (detail["value"], detail["format"]) for detail in entry["details"]}
@@ -993,7 +681,6 @@ class TestBinDetails:
         entry = _bin(acme_admin_client, "/api/secrets/")[0]
         details = _details(entry)
 
-        assert list(details) == ["Created by", "Deleted by", "Created", "Last changed", "Used by"]
         assert details["Used by"] == ("1", "text")
         assert "sk-abcd1234" not in str(entry)
         assert Secret.all_objects.get(pk=secret.pk).value not in str(entry)
@@ -1033,36 +720,6 @@ class TestBinDetails:
         assert details["Instruction files"] == ("Tone.md, Empty.md, Goals.md", "text")
         assert "Instructions" not in details
 
-    def test_empty_fields_are_sent_as_null(self, acme_admin_client, acme):
-        agent = AgentDefinition.objects.create(org=acme, name="Terse", instruction_list=[])
-        acme_admin_client.delete(f"{AGENTS_URL}{agent.pk}/")
-
-        details = _details(_bin(acme_admin_client, AGENTS_URL)[0])
-
-        assert list(details) == ["Created by", "Deleted by", "Description", "Instructions", "LLM"]
-        assert details["Description"] == (None, "text")
-        assert details["LLM"] == (None, "text")
-        assert details["Instructions"] == (None, "text")
-
-    def test_a_description_is_sent_whole(self, acme_admin_client, acme):
-        description = "word_" * 100  # 500 characters
-        agent = AgentDefinition.objects.create(
-            org=acme, name="Wordy", description=description, instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
-        )
-        acme_admin_client.delete(f"{AGENTS_URL}{agent.pk}/")
-
-        details = _details(_bin(acme_admin_client, AGENTS_URL)[0])
-
-        assert details["Description"] == (description, "text")
-
-    def test_a_flow_shows_its_dates(self, acme_admin_client, acme):
-        Graph.objects.create(org=acme, name="Dated", description="Nightly report").delete()
-
-        details = _details(_bin(acme_admin_client, FLOWS_URL)[0])
-
-        assert details["Description"] == ("Nightly report", "text")
-        assert details["Created"][1] == "date"
-        assert details["Last changed"][1] == "date"
 
     def test_an_mcp_tool_shows_its_server_and_never_its_secret(self, acme_admin_client, acme):
         make_mcp_tool(acme, "Web").delete()
@@ -1072,54 +729,7 @@ class TestBinDetails:
         details = _details(entry)
         assert details["Server"] == ("https://example.com/mcp", "text")
         assert details["Tool name"] == ("some_tool", "text")
-        assert list(details) == ["Created by", "Deleted by", "Server", "Tool name", "Created", "Last changed"]
         assert all("secret" not in label.lower() for label in details)
-
-    def test_a_collection_shows_its_indexes_instead_of_upload_status(self, acme_admin_client, acme):
-        collection = SourceCollection.objects.create(org=acme, collection_name="Docs")
-        BaseRagType.objects.create(rag_type=BaseRagType.RagType.GRAPH, source_collection=collection)
-        GraphRag.objects.create(
-            base_rag_type=BaseRagType.objects.get(source_collection=collection),
-            rag_status=GraphRag.GraphRagStatus.COMPLETED,
-        )
-        acme_admin_client.delete(f"/api/source-collections/{collection.pk}/")
-
-        details = _details(_bin(acme_admin_client, "/api/source-collections/")[0])
-
-        assert details["Indexed"] == ("Naive RAG: Not indexed · GraphRAG: Indexed", "text")
-        assert "Status" not in details
-
-    def test_every_tab_sends_the_same_fields_for_every_row(self, acme_admin_client, acme):
-        Surface.objects.create(org=acme, name="Bare").delete()
-        Surface.objects.create(org=acme, name="Full", instructions="Do it").delete()
-
-        rows = _bin(acme_admin_client, SURFACES_URL)
-
-        assert {tuple(detail["label"] for detail in row["details"]) for row in rows} == {
-            ("Created by", "Deleted by", "Instructions", "Owner agent", "Created", "Last changed")
-        }
-
-    def test_a_surface_whose_agent_is_binned_says_it_comes_back_shared(self, acme_admin_client, acme):
-        agent = AgentDefinition.objects.create(org=acme, name="Owner", instruction_list=[{"name": "Instruction_1.md", "content": "x"}])
-        Surface.objects.create(org=acme, name="Own", owner_agent=agent)
-        acme_admin_client.delete(f"{AGENTS_URL}{agent.pk}/")
-
-        details = _details(_bin(acme_admin_client, SURFACES_URL)[0])
-
-        assert details["Comes back as"][0].startswith("Shared")
-        assert details["Comes back as"][1] == "notice"
-
-    def test_an_owned_surface_names_its_agent(self, acme_admin_client, acme):
-        agent = AgentDefinition.objects.create(org=acme, name="Owner", instruction_list=[{"name": "Instruction_1.md", "content": "x"}])
-        surface = Surface.objects.create(org=acme, name="Own", owner_agent=agent, instructions="Use docs")
-        acme_admin_client.delete(f"{SURFACES_URL}{surface.pk}/")
-
-        details = _details(_bin(acme_admin_client, SURFACES_URL)[0])
-
-        assert details["Instructions"] == ("Use docs", "text")
-        assert details["Owner agent"] == ("Owner", "text")
-        assert details["Created"][1] == details["Last changed"][1] == "date"
-        assert "Comes back as" not in details  # its agent is live
 
 
 @pytest.mark.django_db

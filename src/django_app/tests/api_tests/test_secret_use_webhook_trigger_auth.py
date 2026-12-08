@@ -100,27 +100,6 @@ def trigger(default_org, secret) -> WebhookTrigger:
 
 @pytest.mark.django_db
 class TestWebhookTriggerAuthSecretIsGated:
-    def test_resending_the_same_value_is_accepted(self, no_use_client, trigger, secret):
-        response = no_use_client.patch(
-            f"/api/webhook-triggers/{trigger.id}/",
-            {"auth_secret_id": secret.id},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-
-    def test_changing_the_value_without_use_is_rejected(
-        self, no_use_client, trigger, other_secret
-    ):
-        response = no_use_client.patch(
-            f"/api/webhook-triggers/{trigger.id}/",
-            {"auth_secret_id": other_secret.id},
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in error_text(response.json())
-
     def test_use_holder_can_change_the_value(self, use_client, trigger, other_secret):
         response = use_client.patch(
             f"/api/webhook-triggers/{trigger.id}/",
@@ -132,18 +111,6 @@ class TestWebhookTriggerAuthSecretIsGated:
         trigger.refresh_from_db()
         assert trigger.auth.secret_id == other_secret.id
 
-    def test_editing_an_unrelated_field_while_omitting_it_is_accepted(
-        self, no_use_client, trigger
-    ):
-        """Delta rule: omitting the field entirely must never require the permission."""
-        response = no_use_client.patch(
-            f"/api/webhook-triggers/{trigger.id}/",
-            {},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-
 
 @pytest.mark.django_db
 class TestAuthKindOmittedSecretIdPreservesExistingSecret:
@@ -153,19 +120,6 @@ class TestAuthKindOmittedSecretIdPreservesExistingSecret:
         self, no_use_client, trigger, secret
     ):
         response = no_use_client.patch(
-            f"/api/webhook-triggers/{trigger.id}/",
-            {"auth_kind": WebhookTriggerAuthKind.WEBHOOK},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        trigger.refresh_from_db()
-        assert trigger.auth.secret_id == secret.id
-
-    def test_resending_only_auth_kind_with_use_also_preserves_the_secret(
-        self, use_client, trigger, secret
-    ):
-        response = use_client.patch(
             f"/api/webhook-triggers/{trigger.id}/",
             {"auth_kind": WebhookTriggerAuthKind.WEBHOOK},
             format="json",

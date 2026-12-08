@@ -90,7 +90,7 @@ def llm_config_items(secret):
 
 @pytest.mark.django_db
 class TestABundleSecretReportsEveryConfigItBacks:
-    def test_an_openai_bundle_reports_all_five_configs(
+    def test_an_openai_bundle_reports_and_counts_all_five_configs(
         self, client_a, org, openai_seeded, quickstart_url
     ):
         run_quickstart(client_a, quickstart_url)
@@ -107,14 +107,7 @@ class TestABundleSecretReportsEveryConfigItBacks:
             "openai_realtime_transcription_config",
             "system_one_config",
         ]
-
-    def test_the_count_matches_the_configs_the_secret_backs(
-        self, client_a, org, openai_seeded, quickstart_url
-    ):
-        """The list chip, not just the dialog: it reached 1 by the same folding."""
-        run_quickstart(client_a, quickstart_url)
-        secret = Secret.objects.filter(org=org).get()
-
+        # The list chip reached 1 by the same folding.
         assert (
             secret_usage_service.count_for(
                 secret=secret, effective=_all_readable()

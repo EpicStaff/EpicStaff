@@ -47,11 +47,10 @@ def test_subflow_with_nothing_connected_to_start_is_named(
     with pytest.raises(SubflowEntryPointException) as exc_info:
         _build_session_data(service, parent, parent_start)
 
-    assert str(exc_info.value.detail) == (
-        'No node connected to start node in flow "Child".'
-    )
     assert exc_info.value.status_code == 400
     assert exc_info.value.get_codes() == "subflow_entry_point_missing"
+    assert '"Child"' in str(exc_info.value.detail)
+    assert '"Parse #3"' in str(exc_info.value.detail)
 
 
 @pytest.mark.django_db
@@ -76,13 +75,12 @@ def test_nested_subflow_names_the_flow_with_nothing_connected(
     with pytest.raises(SubflowEntryPointException) as exc_info:
         _build_session_data(service, flow_a, start_a)
 
-    assert str(exc_info.value.detail) == (
-        'No node connected to start node in flow "Flow C".'
-    )
+    assert '"Flow C"' in str(exc_info.value.detail)
+    assert '"Run C #2"' in str(exc_info.value.detail)
 
 
 @pytest.mark.django_db
-def test_flow_run_with_nothing_connected_to_its_own_start_keeps_the_generic_message(
+def test_flow_run_with_nothing_connected_to_its_own_start_is_not_a_subflow_error(
     default_org, service
 ):
     flow = Graph.objects.create(name="Flow A", org=default_org)
@@ -92,4 +90,4 @@ def test_flow_run_with_nothing_connected_to_its_own_start_keeps_the_generic_mess
         _build_session_data(service, flow, start)
 
     assert type(exc_info.value) is GraphEntryPointException
-    assert str(exc_info.value.detail) == "No node connected to start node"
+    assert exc_info.value.status_code == 400

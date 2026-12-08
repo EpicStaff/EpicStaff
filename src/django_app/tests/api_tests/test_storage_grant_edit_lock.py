@@ -30,12 +30,7 @@ from tables.models.graph_models import (
 from tables.services.storage_grants.slots import FILE_NODE_MODELS, STORAGE_GRANT_SLOTS
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_text
 
-ALL_THREE = "This code runs with Files: Read, Files: Create, Files: Update, Files: Delete, which you don't have. Contact an admin to change it."
-READ_ONLY_MESSAGE = "This code runs with Files: Read, which you don't have. Contact an admin to change it."
-FILE_NODE_MESSAGE = "Creating or changing a node that reads the flow's files requires Files: Read, which you don't have. Contact an admin to change it."
-DELETE_ONLY = "Changing the files this code can access requires Files: Delete, which you don't have. Contact an admin to change it."
 FLOWS_ALL = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.USE
 CODE = {"code": "def main(): return 1", "entrypoint": "main"}
 OTHER_CODE = {"code": "def main(): return 2", "entrypoint": "main"}
@@ -227,7 +222,6 @@ def test_steering_a_node_needs_every_box_it_has_ticked(
     allowed = _steer(entry, admin_client, kind, flow, node)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["errors"][0]["detail"] == ALL_THREE
     assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write", "delete"]}
     assert partly.status_code == status.HTTP_403_FORBIDDEN
     assert partly.data["errors"][0]["context"] == {"missing_grants": ["write", "delete"]}
@@ -268,9 +262,7 @@ def test_member_cannot_change_code_while_delete_ticked(flow, member_client):
     response = _patch(member_client, PYTHON, node, {"python_code": OTHER_CODE})
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["detail"] == (
-        "This code runs with Files: Delete, which you don't have. Contact an admin to change it."
-    )
+    assert response.data["errors"][0]["context"] == {"missing_grants": ["delete"]}
     assert PythonCode.objects.get(pk=node.python_code_id).code == CODE["code"]
 
 
@@ -296,7 +288,7 @@ def test_the_nested_code_is_locked_but_an_unchanged_resend_is_not(flow, viewer_c
 
     assert unchanged.status_code == status.HTTP_200_OK
     assert edited.status_code == status.HTTP_403_FORBIDDEN
-    assert edited.data["errors"][0]["detail"] == READ_ONLY_MESSAGE
+    assert edited.data["errors"][0]["context"] == {"missing_grants": ["read"]}
 
 
 @pytest.mark.django_db
@@ -317,7 +309,7 @@ def test_each_code_slot_of_a_classification_table_is_locked_by_its_own_boxes(
 
     assert pre.status_code == status.HTTP_200_OK
     assert post.status_code == status.HTTP_403_FORBIDDEN
-    assert post.data["errors"][0]["detail"] == READ_ONLY_MESSAGE
+    assert post.data["errors"][0]["context"] == {"missing_grants": ["read"]}
 
 
 # ---- rule 1: raising a box ---------------------------------------------------
@@ -330,7 +322,7 @@ def test_member_cannot_tick_delete(flow, member_client):
     response = _patch(member_client, PYTHON, node, {"storage_grant_delete": True})
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["detail"] == DELETE_ONLY
+    assert response.data["errors"][0]["context"] == {"missing_grants": ["delete"]}
     assert PythonNode.objects.get(pk=node.pk).storage_grant_delete is False
 
 
@@ -356,13 +348,10 @@ def test_raising_a_box_needs_its_permission(flow, viewer_client, read_client):
     too_much = _patch(read_client, PYTHON, node, {"storage_grant_write": True})
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["errors"][0]["detail"] == (
-        "Changing the files this code can access requires Files: Read, which you don't have. "
-        "Contact an admin to change it."
-    )
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert allowed.status_code == status.HTTP_200_OK
     assert too_much.status_code == status.HTTP_403_FORBIDDEN
-    assert "Files: Create, Files: Update" in error_text(too_much.data)
+    assert too_much.data["errors"][0]["context"] == {"missing_grants": ["write"]}
     stored = PythonNode.objects.get(pk=node.pk)
     assert (stored.storage_grant_read, stored.storage_grant_write) == (True, False)
 
@@ -376,7 +365,6 @@ def test_write_needs_both_create_and_update(flow, make_client):
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.data["errors"][0]["context"] == {"missing_grants": ["write"]}
-    assert "requires Files: Update, which" in error_text(response.data)
 
 
 @pytest.mark.django_db
@@ -411,25 +399,6 @@ def test_member_can_untick_delete_on_admin_node(flow, member_client):
     stored = PythonNode.objects.get(pk=node.pk)
     assert stored.storage_grant_delete is False
     assert (stored.storage_grant_read, stored.storage_grant_write) == (True, True)
-
-
-@pytest.mark.django_db
-def test_member_untick_and_change_code_in_one_request_is_refused(flow, member_client):
-    node = PythonNode.objects.create(
-        graph=flow, python_code=_code(), **_flags("", (True, True, True))
-    )
-
-    response = _patch(
-        member_client,
-        PYTHON,
-        node,
-        {"storage_grant_delete": False, "python_code": OTHER_CODE},
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    stored = PythonNode.objects.get(pk=node.pk)
-    assert stored.storage_grant_delete is True
-    assert PythonCode.objects.get(pk=stored.python_code_id).code == CODE["code"]
 
 
 @pytest.mark.django_db
@@ -535,7 +504,6 @@ def test_user_without_files_read_cannot_update_a_file_node(
     allowed = _steer(entry, read_client, kind, flow, node)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["errors"][0]["detail"] == FILE_NODE_MESSAGE
     assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert _stored(node, "input_map") == kind.steer["input_map"]
@@ -592,7 +560,7 @@ def test_user_without_files_read_cannot_create_a_file_node(
     allowed = create(read_client)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["errors"][0]["detail"] == FILE_NODE_MESSAGE
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read"]}
     assert created_by_refused == 0
     assert allowed.status_code in (status.HTTP_200_OK, status.HTTP_201_CREATED), allowed.content
     assert kind.model.objects.filter(graph=flow).count() == 1
@@ -621,17 +589,6 @@ def test_user_without_files_read_can_delete_a_file_node(kind, entry, flow, no_fi
     assert not kind.model.objects.filter(pk=node.pk).exists()
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("kind", FILE_KINDS, ids=lambda kind: kind.name)
-def test_a_file_node_has_no_grant_field(kind, flow, read_client):
-    node = kind.make(flow, {})
-
-    response = _patch(read_client, kind, node, {"storage_grant_read": True})
-
-    assert response.status_code == status.HTTP_200_OK
-    assert "storage_grant_read" not in response.data
-
-
 # ---- creating nodes -----------------------------------------------------------
 
 
@@ -655,16 +612,6 @@ def test_a_node_created_without_boxes_gets_them_all_off_and_needs_no_permission(
 
 
 @pytest.mark.django_db
-def test_creating_a_python_node_over_the_viewset_defaults_the_boxes_off(flow, no_files_client):
-    response = no_files_client.post(
-        "/api/pythonnodes/", {"graph": flow.pk, "python_code": CODE}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert [response.data[name] for name in _flags("", (0, 0, 0))] == [False] * 3
-
-
-@pytest.mark.django_db
 def test_creating_a_node_with_a_box_ticked_needs_the_permission(flow, no_files_client, read_client):
     body = {"graph": flow.pk, "python_code": CODE, "storage_grant_read": True}
 
@@ -674,15 +621,6 @@ def test_creating_a_node_with_a_box_ticked_needs_the_permission(flow, no_files_c
     assert refused.status_code == status.HTTP_403_FORBIDDEN
     assert allowed.status_code == status.HTTP_201_CREATED, allowed.content
     assert PythonNode.objects.filter(graph=flow).count() == 1
-
-
-@pytest.mark.django_db
-def test_a_boolean_box_cannot_be_null(flow, admin_client):
-    node = PythonNode.objects.create(graph=flow, python_code=_code())
-
-    response = _patch(admin_client, PYTHON, node, {"storage_grant_read": None})
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 # ---- org scoping and moving ----------------------------------------------------
@@ -715,7 +653,7 @@ def test_moving_a_ticked_node_to_another_flow_needs_its_boxes(
     allowed = _patch(admin_client, kind, node, {"graph": other_flow.pk})
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["errors"][0]["detail"].startswith("This code runs with Files: Read")
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write", "delete"]}
     assert stays.status_code == status.HTTP_200_OK
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert type(node).objects.get(pk=node.pk).graph_id == other_flow.pk

@@ -9,7 +9,8 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
-from tables.models import Edge, Graph, PythonCode, PythonNode, Session, StartNode
+from tables.models import Graph, Session
+from tests.helpers import start_to_end_graph
 from tests.fixtures import redis_client_mock  # noqa: F401
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -31,18 +32,6 @@ def acme_key_client(request, issue_api_key, acme):
     return client
 
 
-def _runnable_graph(org):
-    graph = Graph.objects.create(name=f"{org.name} flow", org=org)
-    start = StartNode.objects.create(graph=graph, variables={})
-    node = PythonNode.objects.create(
-        graph=graph,
-        node_name="first",
-        python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n"),
-    )
-    Edge.objects.create(graph=graph, start_node_id=start.pk, end_node_id=node.pk)
-    return graph
-
-
 def _session(org):
     graph = Graph.objects.create(name=f"{org.name} session flow", org=org)
     return Session.objects.create(graph=graph, status=Session.SessionStatus.RUN)
@@ -50,7 +39,7 @@ def _session(org):
 
 @pytest.mark.django_db
 def test_key_cannot_run_a_flow_of_another_org(acme_key_client, beta, redis_client_mock):
-    graph = _runnable_graph(beta)
+    graph = start_to_end_graph("beta flow", beta)
 
     response = acme_key_client.post(reverse("run-session"), {"graph_id": graph.pk}, format="json")
     missing = acme_key_client.post(reverse("run-session"), {"graph_id": MISSING_ID}, format="json")
@@ -62,7 +51,7 @@ def test_key_cannot_run_a_flow_of_another_org(acme_key_client, beta, redis_clien
 
 @pytest.mark.django_db
 def test_key_runs_a_flow_of_its_own_org(acme_key_client, acme, redis_client_mock):
-    graph = _runnable_graph(acme)
+    graph = start_to_end_graph("acme flow", acme)
 
     response = acme_key_client.post(reverse("run-session"), {"graph_id": graph.pk}, format="json")
 

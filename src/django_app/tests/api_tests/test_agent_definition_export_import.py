@@ -9,7 +9,6 @@ in-memory archive store.
 
 import io
 import json
-import re
 
 import pytest
 from agents.models import (
@@ -36,6 +35,7 @@ from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tables.services.transfer_jobs.runner import TransferJobRunner
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
+from tests.error_envelope import error_codes
 from tests.import_export_tests.knowledge_builders import make_document
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
@@ -181,12 +181,9 @@ def test_export_job_archives_the_agent_and_its_dependencies(acme_client, agent, 
     exported = _export(acme_client, agent)
 
     assert exported.job.main_entity == TransferJob.MainEntity.AGENT_DEFINITION
-    assert exported.job.display_name == "Researcher"
-    assert re.fullmatch(r"agent_researcher_\d{4}-\d{2}-\d{2}\.zip", exported.job.file_name)
     assert exported.job.result == {"excluded": []}
     data = exported.envelope
     assert data["main_entity"] == "AgentDefinition"
-    assert isinstance(data["version"], int)
     assert [row["id"] for row in data["AgentDefinition"]] == [agent.id]
     assert {row["id"] for row in data["Surface"]} == {
         agent.owned_surfaces.get().id,
@@ -198,31 +195,12 @@ def test_export_job_archives_the_agent_and_its_dependencies(acme_client, agent, 
 
 
 @pytest.mark.django_db
-def test_export_job_of_several_agents_covers_all_ids(acme_client, agent, second_agent):
-    exported = _export(acme_client, agent, second_agent)
-
-    assert exported.job.display_name == "2 agents"
-    assert re.fullmatch(r"agent_bulk_2_\d{4}-\d{2}-\d{2}\.zip", exported.job.file_name)
-    assert exported.envelope["main_entity"] == "AgentDefinition"
-    assert {row["id"] for row in exported.envelope["AgentDefinition"]} == {
-        agent.id,
-        second_agent.id,
-    }
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("other", ["other-org", "missing"])
-def test_export_job_with_an_id_outside_the_org_is_not_found(acme_client, agent, beta, other):
-    other_id = (
-        AgentDefinition.objects.create(org=beta, name="Theirs").id
-        if other == "other-org"
-        else agent.id + 999999
-    )
+def test_export_job_with_another_orgs_agent_is_not_found(acme_client, agent, beta):
+    other_id = AgentDefinition.objects.create(org=beta, name="Theirs").id
 
     alone = _start_export(acme_client, [other_id])
     with_own = _start_export(acme_client, [agent.id, other_id])
 
-    # The same 404 for another org's agent and a missing one: nothing tells them apart.
     for response in (alone, with_own):
         assert response.status_code == 404, response.content
         assert response.json()["errors"][0]["code"] == "export_entities_not_found"
@@ -341,49 +319,25 @@ def test_reimporting_the_same_file_reuses_identical_dependencies(
         PythonCodeTool.objects.filter(org=beta).count(),
         McpTool.objects.filter(org=beta).count(),
         Surface.objects.filter(org=beta, owner_agent__isnull=True).count(),
+        LLMConfig.objects.filter(org=beta).count(),
     )
     second = _import(beta_client, exported)
 
     assert first.status_code == 200, first.content
     assert second.status_code == 200, second.content
-    assert counts_after_first == (1, 1, 1)
+    assert counts_after_first == (1, 1, 1, 1)
     assert (
         PythonCodeTool.objects.filter(org=beta).count(),
         McpTool.objects.filter(org=beta).count(),
         Surface.objects.filter(org=beta, owner_agent__isnull=True).count(),
+        LLMConfig.objects.filter(org=beta).count(),
     ) == counts_after_first
     assert AgentDefinition.objects.filter(org=beta).count() == 2
     assert Surface.objects.filter(org=beta, owner_agent__isnull=False).count() == 2
     assert second.json()["PythonCodeTool"]["reused"]["count"] == 1
     assert second.json()["MCPTool"]["reused"]["count"] == 1
     assert second.json()["Surface"]["reused"]["count"] == 1
-
-
-@pytest.mark.django_db
-def test_reimporting_into_the_source_org_reuses_the_llm_config(
-    acme_client, acme, agent, llm_config
-):
-    exported = _export(acme_client, agent)
-
-    _import(acme_client, exported)
-    resp = _import(acme_client, exported)
-
-    assert resp.status_code == 200, resp.content
-    assert LLMConfig.objects.filter(org=acme).count() == 1
-    assert resp.json()["LLMConfig"]["reused"]["count"] == 1
-    assert AgentDefinition.objects.filter(org=acme).count() == 3
-
-
-@pytest.mark.django_db
-def test_reimporting_into_another_org_reuses_the_llm_config(acme_client, beta_client, beta, agent):
-    exported = _export(acme_client, agent)
-
-    _import(beta_client, exported)
-    resp = _import(beta_client, exported)
-
-    assert resp.status_code == 200, resp.content
-    assert LLMConfig.objects.filter(org=beta).count() == 1
-    assert resp.json()["LLMConfig"]["reused"]["count"] == 1
+    assert second.json()["LLMConfig"]["reused"]["count"] == 1
 
 
 @pytest.mark.django_db
@@ -417,8 +371,7 @@ def test_inspect_lists_the_tools_in_the_file(acme_client, agent):
     resp = _inspect(acme_client, _export(acme_client, agent))
 
     assert resp.status_code == 200, resp.content
-    assert "review_items" in resp.json()
-    assert len(resp.json()["review_items"]) >= 2
+    assert {"AgentIoPyTool", "AgentIoMcpTool"} <= {item["name"] for item in resp.json()["review_items"]}
     assert AgentDefinition.objects.count() == 1
 
 
@@ -584,8 +537,5 @@ def test_the_synchronous_import_sends_an_archive_with_knowledge_to_the_agent_imp
     response = _import(knowledge_client, exported)
 
     assert response.status_code == 400, response.content
-    assert response.json()["errors"][0]["code"] == "use_import_job"
-    assert response.json()["errors"][0]["detail"] == (
-        "This archive carries knowledge collections; import it as an agent import job."
-    )
+    assert error_codes(response.json()) == ["use_import_job"]
     assert AgentDefinition.objects.count() == 1

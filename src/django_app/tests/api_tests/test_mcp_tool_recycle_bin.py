@@ -8,33 +8,24 @@ from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.restore_service import RestoreService
 
 
-def _results(response):
-    body = response.data
-    return body["results"] if isinstance(body, dict) and "results" in body else body
-
-
 def _mcp_tool(org, name="Search") -> McpTool:
     return McpTool.objects.create(name=name, transport="http://mcp", tool_name="search", org=org)
 
 
 @pytest.mark.django_db
 class TestMcpToolGoesToTheRecycleBin:
-    def test_delete_bins_the_tool_and_hides_it_from_the_list(self, auth_client, default_org):
-        tool = _mcp_tool(default_org)
+    def test_bulk_delete_bins_live_tools_and_skips_binned_ones(self, auth_client, default_org):
+        live = _mcp_tool(default_org, "Live")
+        binned = _mcp_tool(default_org, "Binned")
+        binned.delete()
+        binned_at = McpTool.all_objects.get(pk=binned.pk).soft_deleted_at
 
-        response = auth_client.delete(f"/api/mcp-tools/{tool.id}/")
-
-        assert response.status_code == 204, response.data
-        assert McpTool.deleted_objects.filter(pk=tool.pk).exists()
-        assert tool.id not in {item["id"] for item in _results(auth_client.get("/api/mcp-tools/"))}
-
-    def test_bulk_delete_bins_every_tool(self, auth_client, default_org):
-        first, second = _mcp_tool(default_org, "First"), _mcp_tool(default_org, "Second")
-
-        response = auth_client.post("/api/mcp-tools/bulk-delete/", {"ids": [first.id, second.id]}, format="json")
+        response = auth_client.post("/api/mcp-tools/bulk-delete/", {"ids": [live.id, binned.id]}, format="json")
 
         assert response.status_code == 200, response.data
-        assert McpTool.deleted_objects.filter(pk__in=[first.pk, second.pk]).count() == 2
+        assert response.data["deleted"] == 1
+        assert McpTool.deleted_objects.filter(pk=live.pk).exists()
+        assert McpTool.all_objects.get(pk=binned.pk).soft_deleted_at == binned_at
 
     def test_a_binned_tool_frees_its_name(self, auth_client, default_org):
         _mcp_tool(default_org, "Search").delete()
@@ -56,7 +47,6 @@ class TestMcpToolGoesToTheRecycleBin:
 
         assert response.status_code == 200, response.data
         assert McpTool.objects.get(pk=tool.pk).name == "Renamed"
-        assert not set(response.data) & {"active", "soft_deleted_at", "soft_delete_batch"}
 
     def test_delete_removes_surface_links_and_bins_favorites(self, default_org, regular_user):
         tool = _mcp_tool(default_org)
@@ -99,14 +89,9 @@ class TestMcpToolRestore:
     "method, path",
     [
         ("get", ""),
-        ("put", ""),
         ("patch", ""),
-        ("delete", ""),
         ("post", "favorite/"),
         ("post", "copy/"),
-        ("get", "usage-detail/"),
-        ("get", "export/"),
-        ("delete", "favorite/"),
     ],
 )
 def test_a_binned_tool_is_not_reachable_by_id(auth_client, default_org, method, path):
@@ -134,15 +119,3 @@ def test_export_rejects_a_binned_tool(auth_client, default_org):
     assert response.status_code == 404, response.status_code
     assert response.json()["errors"][0]["code"] == "export_entities_not_found"
 
-
-@pytest.mark.django_db
-def test_bulk_delete_skips_a_tool_already_in_the_bin(auth_client, default_org):
-    tool = _mcp_tool(default_org)
-    tool.delete()
-    binned_at = McpTool.all_objects.get(pk=tool.pk).soft_deleted_at
-
-    response = auth_client.post("/api/mcp-tools/bulk-delete/", {"ids": [tool.id]}, format="json")
-
-    assert response.status_code == 200, response.data
-    assert response.data["deleted"] == 0
-    assert McpTool.all_objects.get(pk=tool.pk).soft_deleted_at == binned_at

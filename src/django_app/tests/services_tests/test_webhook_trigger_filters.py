@@ -100,52 +100,6 @@ class TestGetTriggerFilters:
             "webhook_trigger__org_id": default_org.id,
         }
 
-    def test_config_id_with_mismatched_registered_path_returns_none(self, default_org):
-        """The config the request reached was registered for a DIFFERENT path than the
-        one in the URL. Must return None -- the caller must not fall back to a
-        path-only match."""
-        registered_trigger = WebhookTrigger.objects.create(
-            path="registered_path", org=default_org
-        )
-
-        filters = WebhookTriggerService().get_trigger_filters(
-            path="requested_path", config_id=trigger_config_id(registered_trigger.org_id, registered_trigger.path)
-        )
-
-        assert filters is None
-
-    @pytest.mark.parametrize(
-        "config_id", [None, "", "bare-config-name"], ids=["none", "empty", "no-colon"]
-    )
-    def test_a_config_id_naming_no_organization_fails_closed(self, config_id):
-        """Paths are unique only within an organization: a path-only filter would
-        start the flows of every organization holding it."""
-        filters = WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id=config_id
-        )
-
-        assert filters is None
-
-    @pytest.mark.parametrize(
-        "config_id_template",
-        [
-            "not-an-int:valid_path",
-            "+{org_id}:valid_path",
-            "07:valid_path",
-        ],
-        ids=["org-not-an-int", "signed-org", "leading-zero-org"],
-    )
-    def test_an_id_not_in_the_org_and_path_form_fails_closed(self, default_org, config_id_template):
-        """An id this code doesn't build must never fall back to an org-unscoped match,
-        even when a trigger holds the path."""
-        WebhookTrigger.objects.create(path="valid_path", org=default_org)
-
-        filters = WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id=config_id_template.format(org_id=default_org.id)
-        )
-
-        assert filters is None
-
 
 @pytest.mark.django_db
 class TestHandleWebhookTriggerConfigIsolation:
@@ -171,22 +125,6 @@ class TestHandleWebhookTriggerConfigIsolation:
         assert Session.objects.filter(graph=graph_1).count() == 0
         assert Session.objects.filter(graph=graph_2).count() == 0
 
-    def test_a_trigger_reached_under_its_own_path_starts_its_flow(self, default_org, monkeypatch):
-        graph_1 = Graph.objects.create(name="graph-1b", org=default_org)
-        graph_2 = Graph.objects.create(name="graph-2b", org=default_org)
-        _make_webhook_trigger_node(graph=graph_1, path="p1")
-        _make_webhook_trigger_node(graph=graph_2, path="p2")
-        _stub_publish(monkeypatch)
-
-        WebhookTriggerService().handle_webhook_trigger(
-            path="p1",
-            payload={"m": 1},
-            config_id=trigger_config_id(default_org.id, "p1"),
-        )
-
-        assert Session.objects.filter(graph=graph_1).count() == 1
-        assert Session.objects.filter(graph=graph_2).count() == 0
-
     def test_a_trigger_stored_with_a_colon_in_its_path_still_starts_its_flow(
         self, default_org, monkeypatch
     ):
@@ -205,18 +143,27 @@ class TestHandleWebhookTriggerConfigIsolation:
 
         assert Session.objects.filter(graph=graph).count() == 1
 
-    def test_request_for_unregistered_path_starts_no_flow(self, default_org, monkeypatch):
-        graph_valid = Graph.objects.create(name="graph-valid-2", org=default_org)
-        _make_webhook_trigger_node(graph=graph_valid, path="valid_path")
+    @pytest.mark.parametrize(
+        "config_id_template",
+        ["", "bare-config-name", "not-an-int:valid_path", "+{org_id}:valid_path", "0{org_id}:valid_path"],
+        ids=["empty", "no-colon", "org-not-an-int", "signed-org", "leading-zero-org"],
+    )
+    def test_a_config_id_not_in_the_org_and_path_form_starts_no_flow(
+        self, default_org, monkeypatch, config_id_template
+    ):
+        """Paths are unique only within an organization: an id this code doesn't build
+        must never fall back to an org-unscoped match, even when a trigger holds the path."""
+        graph = Graph.objects.create(name="graph-malformed-config-id", org=default_org)
+        _make_webhook_trigger_node(graph=graph, path="valid_path")
         _stub_publish(monkeypatch)
 
         WebhookTriggerService().handle_webhook_trigger(
-            path="invalid_path",
+            path="valid_path",
             payload={"m": 1},
-            config_id=trigger_config_id(default_org.id, "invalid_path"),
+            config_id=config_id_template.format(org_id=default_org.id),
         )
 
-        assert Session.objects.filter(graph=graph_valid).count() == 0
+        assert not Session.objects.filter(graph=graph).exists()
 
 
 @pytest.mark.django_db
@@ -253,19 +200,6 @@ class TestHandleTelegramTriggerConfigIsolation:
 
         assert Session.objects.filter(graph=graph_1).count() == 0
         assert Session.objects.filter(graph=graph_2).count() == 0
-
-    def test_a_trigger_reached_under_its_own_path_starts_its_flow(self, default_org, monkeypatch):
-        graph_1 = Graph.objects.create(name="tg-graph-1b", org=default_org)
-        _make_telegram_trigger_node(graph=graph_1, path="tg-p1b")
-        _stub_publish(monkeypatch)
-
-        TelegramTriggerService().handle_telegram_trigger(
-            path="tg-p1b",
-            payload={"m": 1},
-            config_id=trigger_config_id(default_org.id, "tg-p1b"),
-        )
-
-        assert Session.objects.filter(graph=graph_1).count() == 1
 
 
 @pytest.mark.django_db

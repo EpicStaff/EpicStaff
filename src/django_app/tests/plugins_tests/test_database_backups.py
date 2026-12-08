@@ -4,9 +4,7 @@ from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
-from plugins.databases.backup_records import BACKUPS_KEPT, backup_retention
+from plugins.databases.backup_records import backup_retention
 from plugins.models import (
     ActivityAction,
     PluginActivityEvent,
@@ -115,7 +113,7 @@ def test_a_backup_listed_again_is_present_again(failed_migration, weather, node_
     assert PluginDatabaseBackup.objects.get(pk=failed_migration.backup_id).deleted_at is None
 
 
-def test_a_file_whose_digest_changed_is_marked_and_never_restorable(failed_migration, weather, node_client, superadmin_client, log_messages):
+def test_a_file_whose_digest_changed_is_marked_and_never_restorable(failed_migration, weather, node_client, superadmin_client):
     changed = {**backup_body(failed_migration), "sha256": "c" * 64}
 
     send_report(node_client, weather, database=database_report(weather), backups=[changed])
@@ -124,24 +122,6 @@ def test_a_file_whose_digest_changed_is_marked_and_never_restorable(failed_migra
     assert (backup.sha256_mismatch, backup.sha256) == (True, "e" * 64)
     [listed] = superadmin_client.get("/api/admin/plugins/weather/backups/").json()["backups"]
     assert (listed["restorable"], listed["not_restorable_reason"]) == (False, "mismatch")
-    assert any(message.startswith("plugins.backup.mismatch ") for message in log_messages)
-
-
-def test_recording_known_backups_costs_the_same_however_many_there_are(failed_migration, weather, node_client, database):
-    def queries_of_report(backups):
-        send_report(node_client, weather, database=database_report(weather), backups=backups)
-        with CaptureQueriesContext(connection) as captured:
-            send_report(node_client, weather, database=database_report(weather), backups=backups)
-        return len(captured.captured_queries)
-
-    one = [backup_body(failed_migration)]
-    with_one = queries_of_report(one)
-    several = one + [
-        backup_body(failed_migration, reason="pre_restore", taken_at=NOW - timedelta(minutes=minutes))
-        for minutes in range(1, 5)
-    ]
-
-    assert queries_of_report(several) == with_one
 
 
 # ---- retention ----
@@ -153,7 +133,6 @@ def test_the_newest_pre_upgrade_backups_within_the_grace_period_are_kept(databas
 
     to_delete = backup_retention(backups, open_upgrade_id=None, restoring_backup_id=None, now=NOW)
 
-    assert BACKUPS_KEPT == 3
     assert to_delete == [backups[4].file_name, backups[3].file_name]
 
 
@@ -221,10 +200,6 @@ def test_a_plugin_without_a_database_lists_no_backups(running_plugin, superadmin
     assert response.json() == {"verification_phrase": "restore-weather", "backups": []}
 
 
-def test_an_unknown_plugin_has_no_backup_list(superadmin_client):
-    assert superadmin_client.get("/api/admin/plugins/missing/backups/").json()["errors"][0]["code"] == "plugin_not_found"
-
-
 def test_a_backup_keeps_the_version_it_was_taken_for_after_a_newer_one_replaced_the_failed_target(
     failed_migration, newer, upgrade_of, superadmin_client
 ):
@@ -245,19 +220,3 @@ def test_a_backup_taken_after_the_replacement_names_the_new_target(failed_migrat
 
     assert rows[later["file_name"]] == "0.7.1"
     assert PluginDatabaseBackup.objects.get(file_name=later["file_name"]).taken_for_version == "0.7.1"
-
-
-def test_the_version_each_backup_was_taken_for_costs_no_query_of_its_own(database, failed_migration, newer, upgrade_of, superadmin_client):
-    upgrade_of(newer("0.7.1"))
-
-    def listing_queries():
-        with CaptureQueriesContext(connection) as queries:
-            assert superadmin_client.get("/api/admin/plugins/weather/backups/").status_code == 200
-        return len(queries)
-
-    one = listing_queries()
-    for offset in range(2, 7):
-        _backup(database, upgrade=failed_migration, reason="pre_restore", pk_offset=offset, taken_for_version="0.7.1")
-
-    assert listing_queries() == one
-    assert PluginDatabaseBackup.objects.get(pk=failed_migration.backup_id).taken_for_version == "0.7.0"

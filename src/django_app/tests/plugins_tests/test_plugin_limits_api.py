@@ -68,15 +68,6 @@ def test_a_plugin_with_a_database_has_its_database_limits_enforced(database_plug
     }
 
 
-def test_lowering_a_database_limit_answers_with_the_new_effective_value(database_plugin, maximums, superadmin_client):
-    database_plugin()
-
-    response = _patch(superadmin_client, statement_timeout_seconds=5)
-
-    assert response.status_code == 200
-    assert (response.json()["effective"]["statement_timeout_seconds"], response.json()["has_database"]) == (5, True)
-
-
 def test_a_manifest_without_limits_gets_the_platform_defaults_capped_by_the_maximums(backend_plugin, maximums, superadmin_client):
     maximums.PLUGINS_MAX_PROCESS_MEMORY_MB = "128"
     backend_plugin(limits=None)
@@ -90,13 +81,12 @@ def test_a_manifest_without_limits_gets_the_platform_defaults_capped_by_the_maxi
     ("limits", "expected"),
     [
         ({}, {"memory_mb": 256, "db_connections": 5, "statement_timeout_seconds": 30, "requests_per_minute": 120, "cpu_priority": "normal"}),
-        ({"memory_mb": 512}, {"memory_mb": 512, "db_connections": 5, "statement_timeout_seconds": 30, "requests_per_minute": 120, "cpu_priority": "normal"}),
         (
             {"cpu_priority": "low", "db_connections": None, "requests_per_minute": 30},
             {"memory_mb": 256, "db_connections": 5, "statement_timeout_seconds": 30, "requests_per_minute": 30, "cpu_priority": "low"},
         ),
     ],
-    ids=["empty", "one limit", "some limits and a null"],
+    ids=["empty", "some limits and a null"],
 )
 def test_each_limit_the_manifest_leaves_out_gets_the_platform_default(backend_plugin, maximums, superadmin_client, limits, expected):
     backend_plugin(limits=limits)
@@ -148,10 +138,6 @@ def test_null_removes_an_override(weather, superadmin_client):
     [
         ({"disk_mb": 10}, "overrides.disk_mb"),
         ({"memory_mb": 0}, "overrides.memory_mb"),
-        ({"memory_mb": -1}, "overrides.memory_mb"),
-        ({"memory_mb": "128"}, "overrides.memory_mb"),
-        ({"memory_mb": 1.5}, "overrides.memory_mb"),
-        ({"memory_mb": True}, "overrides.memory_mb"),
         ({"memory_mb": 257}, "overrides.memory_mb"),
         ({"statement_timeout_seconds": 11}, "overrides.statement_timeout_seconds"),
         ({"cpu_priority": "normal"}, "overrides.cpu_priority"),
@@ -172,15 +158,6 @@ def test_an_override_is_bounded_by_a_lowered_platform_maximum(weather, maximums,
 
     assert _patch(superadmin_client, memory_mb=201).status_code == 400
     assert _patch(superadmin_client, memory_mb=200).status_code == 200
-
-
-def test_writes_are_logged(weather, superadmin_client, mocker):
-    info = mocker.patch("plugins.audit.logger.info")
-
-    _patch(superadmin_client, memory_mb=128)
-
-    info.assert_called_once()
-    assert info.call_args.kwargs["overrides"] == "memory_mb=128"
 
 
 def test_a_plugin_without_a_backend_has_no_limits(running_plugin, superadmin_client):

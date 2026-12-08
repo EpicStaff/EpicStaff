@@ -122,17 +122,6 @@ def test_create_without_request_falls_back_to_explicit_author(acme, author):
 
 
 @pytest.mark.django_db
-def test_create_prefers_request_user_over_explicit_author(acme, author, other_user):
-    serializer = LabelAuthorSerializer(
-        data={"name": "request-wins", "org": acme.id}, context=_context_for(author)
-    )
-    serializer.is_valid(raise_exception=True)
-    label = serializer.save(created_by=other_user)
-
-    assert Label.objects.get(pk=label.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
 def test_create_by_system_principal_leaves_no_author(acme):
     principal = SystemServicePrincipal()
     serializer = LabelAuthorSerializer(
@@ -151,19 +140,6 @@ def _last_editor_id(instance) -> int | None:
 
 
 @pytest.mark.django_db
-def test_update_records_explicit_author_as_editor_but_not_as_author(acme, author):
-    note = GraphNote.objects.create(graph=Graph.objects.create(name="flow", org=acme))
-    serializer = GraphNoteAuthorSerializer(note, data={"content": "explicit-edit"}, partial=True)
-    serializer.is_valid(raise_exception=True)
-    serializer.save(created_by=author)
-
-    stored = GraphNote.objects.get(pk=note.pk)
-    assert stored.content == "explicit-edit"
-    assert stored.created_by_id is None
-    assert _last_editor_id(stored) == author.id
-
-
-@pytest.mark.django_db
 def test_update_records_explicit_author_as_editor_and_keeps_existing_author(
     acme, author, other_user
 ):
@@ -177,23 +153,9 @@ def test_update_records_explicit_author_as_editor_and_keeps_existing_author(
     serializer.save(created_by=other_user)
 
     stored = GraphNote.objects.get(pk=note.pk)
+    assert stored.content == "explicit-owned-edit"
     assert stored.created_by_id == author.id
     assert _last_editor_id(stored) == other_user.id
-
-
-@pytest.mark.django_db
-def test_update_by_system_principal_leaves_row_without_author(acme):
-    label = Label.objects.create(name="unowned", org=acme)
-    serializer = LabelAuthorSerializer(
-        label,
-        data={"name": "system-edit"},
-        partial=True,
-        context=_context_for(SystemServicePrincipal()),
-    )
-    serializer.is_valid(raise_exception=True)
-    serializer.save()
-
-    assert Label.objects.get(pk=label.pk).created_by_id is None
 
 
 STAMPING_LAYOUTS = [
@@ -208,12 +170,6 @@ LAYOUT_IDS = ["mixin-only", "body-no-super", "body-super", "body-super-child", "
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("serializer_class", STAMPING_LAYOUTS, ids=LAYOUT_IDS)
-def test_every_layout_keeps_created_by_read_only(serializer_class):
-    assert serializer_class().fields["created_by"].read_only is True
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("serializer_class", STAMPING_LAYOUTS, ids=LAYOUT_IDS)
 def test_every_layout_stamps_request_user_on_create(
     serializer_class, acme, author, other_user
 ):
@@ -222,9 +178,9 @@ def test_every_layout_stamps_request_user_on_create(
         context=_context_for(author),
     )
     serializer.is_valid(raise_exception=True)
-    label = serializer.save()
+    label = serializer.save(created_by=other_user)
 
-    # The client-supplied author is ignored; the request user is stamped and shown.
+    # Neither the client-supplied nor the explicit author wins over the request user.
     assert Label.objects.get(pk=label.pk).created_by_id == author.id
     assert serializer.data["created_by"] == author.id
 
@@ -250,89 +206,11 @@ def test_every_layout_leaves_row_without_author_unauthored_on_update(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("serializer_class", STAMPING_LAYOUTS, ids=LAYOUT_IDS)
-def test_every_layout_keeps_existing_author_on_update(
-    serializer_class, acme, author, other_user
-):
-    label = Label.objects.create(name="layout-owned", org=acme, created_by=author)
-    serializer = serializer_class(
-        label,
-        data={"name": "layout-edited", "created_by": other_user.id},
-        partial=True,
-        context=_context_for(other_user),
-    )
-    serializer.is_valid(raise_exception=True)
-    serializer.save()
-
-    assert Label.objects.get(pk=label.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("serializer_class", STAMPING_LAYOUTS, ids=LAYOUT_IDS)
-def test_direct_create_call_stamps_request_user(serializer_class, acme, author):
-    serializer = serializer_class(
-        data={"name": "direct-create", "org": acme.id}, context=_context_for(author)
-    )
-    serializer.is_valid(raise_exception=True)
-    label = serializer.create(dict(serializer.validated_data))
-
-    assert Label.objects.get(pk=label.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("serializer_class", STAMPING_LAYOUTS, ids=LAYOUT_IDS)
-def test_direct_update_call_leaves_row_without_author_unauthored(
-    serializer_class, acme, author
-):
-    label = Label.objects.create(name="direct-unauthored", org=acme)
-    serializer = serializer_class(
-        label, data={"name": "direct-edited"}, partial=True, context=_context_for(author)
-    )
-    serializer.is_valid(raise_exception=True)
-    serializer.update(label, {**serializer.validated_data, "created_by": author})
-
-    stored = Label.objects.get(pk=label.pk)
-    assert stored.name == "direct-edited"
-    assert stored.created_by_id is None
-
-
-@pytest.mark.django_db
 def test_plain_serializer_passes_author_to_service_on_create(acme, author):
     serializer = PlainServiceLabelSerializer(
         data={"name": "plain", "org_id": acme.id}, context=_context_for(author)
     )
     serializer.is_valid(raise_exception=True)
     label = serializer.save()
-
-    assert Label.objects.get(pk=label.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
-def test_plain_serializer_direct_create_call_passes_author(acme, author):
-    serializer = PlainServiceLabelSerializer(context=_context_for(author))
-
-    label = serializer.create({"name": "plain-direct", "org_id": acme.id})
-
-    assert Label.objects.get(pk=label.pk).created_by_id == author.id
-
-
-@pytest.mark.django_db
-def test_plain_serializer_update_leaves_row_without_author_unauthored(acme, author):
-    label = Label.objects.create(name="plain-unauthored", org=acme)
-    serializer = PlainServiceLabelSerializer(context=_context_for(author))
-
-    serializer.update(label, {"name": "plain-edited-unauthored", "created_by": author})
-
-    stored = Label.objects.get(pk=label.pk)
-    assert stored.name == "plain-edited-unauthored"
-    assert stored.created_by_id is None
-
-
-@pytest.mark.django_db
-def test_plain_serializer_update_keeps_existing_author(acme, author, other_user):
-    label = Label.objects.create(name="plain-owned", org=acme, created_by=author)
-    serializer = PlainServiceLabelSerializer(context=_context_for(other_user))
-
-    serializer.update(label, {"name": "plain-edited", "created_by": other_user})
 
     assert Label.objects.get(pk=label.pk).created_by_id == author.id

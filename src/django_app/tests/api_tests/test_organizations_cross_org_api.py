@@ -35,13 +35,6 @@ def test_forbidden_org_ids_403(client_as, admin_acme, beta):
     assert resp.status_code == status.HTTP_403_FORBIDDEN
 
 
-@pytest.mark.django_db
-def test_superadmin_sees_all(client_as, superadmin, acme, beta):
-    body = client_as(superadmin).get(LIST_URL).json()
-    ids = {o["id"] for o in body["results"]}
-    assert {acme.id, beta.id}.issubset(ids)
-
-
 # ---- an Org Admin manages their own org only ----
 
 

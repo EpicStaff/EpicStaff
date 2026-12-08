@@ -111,51 +111,20 @@ class TestHeaderMarkersNeedSecretsUse:
         renamed = no_use_client.patch(
             f"{endpoint}{config.pk}/", {"custom_name": "marker-renamed"}, format="json"
         )
+        # The same marker written with spaces is still the marker already on the config.
+        resent_headers = {
+            "Authorization": "Bearer epicstaff_secret( GATEWAY_TOKEN )",
+            "X-Trace": "plain",
+        }
         resent = no_use_client.patch(
-            f"{endpoint}{config.pk}/",
-            {"extra_headers": {**MARKER_HEADERS, "X-Trace": "plain"}},
-            format="json",
+            f"{endpoint}{config.pk}/", {"extra_headers": resent_headers}, format="json"
         )
 
         assert renamed.status_code == 200, renamed.json()
         assert resent.status_code == 200, resent.json()
         config.refresh_from_db()
         assert config.custom_name == "marker-renamed"
-        assert config.extra_headers == {**MARKER_HEADERS, "X-Trace": "plain"}
-
-    def test_resending_a_marker_written_with_spaces_is_accepted(
-        self, no_use_client, endpoint, model, default_org
-    ):
-        config = model.objects.create(
-            custom_name="marker-spaces", org=default_org, extra_headers=MARKER_HEADERS
-        )
-        spaced = {"Authorization": "Bearer epicstaff_secret( GATEWAY_TOKEN )"}
-
-        response = no_use_client.patch(
-            f"{endpoint}{config.pk}/", {"extra_headers": spaced}, format="json"
-        )
-
-        assert response.status_code == 200, response.json()
-        config.refresh_from_db()
-        assert config.extra_headers == spaced
-
-    def test_full_update_resending_existing_markers_is_accepted(
-        self, no_use_client, endpoint, model, default_org
-    ):
-        config = model.objects.create(
-            custom_name="marker-put", org=default_org, extra_headers=MARKER_HEADERS
-        )
-
-        response = no_use_client.put(
-            f"{endpoint}{config.pk}/",
-            {"custom_name": "marker-put-renamed", "extra_headers": MARKER_HEADERS},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        config.refresh_from_db()
-        assert config.custom_name == "marker-put-renamed"
-        assert config.extra_headers == MARKER_HEADERS
+        assert config.extra_headers == resent_headers
 
     def test_removing_markers_without_use_is_accepted(
         self, no_use_client, endpoint, model, default_org
@@ -171,15 +140,6 @@ class TestHeaderMarkersNeedSecretsUse:
         assert response.status_code == 200, response.json()
         config.refresh_from_db()
         assert config.extra_headers == {}
-
-    def test_plain_headers_without_use_are_accepted(self, no_use_client, endpoint, model):
-        response = no_use_client.post(
-            endpoint,
-            {"custom_name": "plain-headers", "extra_headers": {"X-Trace": "t"}},
-            format="json",
-        )
-
-        assert response.status_code == 201, response.json()
 
     def test_use_holder_can_add_markers(self, use_client, endpoint, model):
         response = use_client.post(

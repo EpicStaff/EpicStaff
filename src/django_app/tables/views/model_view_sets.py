@@ -30,6 +30,7 @@ from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
     HasOrgPermission,
+    IsPerson,
     IsSystemApiKeyAuthenticated,
 )
 from rbac.access.resolver import PermissionResolver
@@ -2820,8 +2821,8 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
     rbac/access/builtin_roles.json: Org Admin only has READ+EXPORT).
     """
 
-    # Presets belong to a person, so a plugin service account never reaches them.
-    permission_classes = [IsAuthenticated, DenyPluginCredential, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_action_map = {
         "list": Permission.READ,
         "retrieve": Permission.READ,
@@ -2908,7 +2909,8 @@ class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     so every action maps to READ.
     """
 
-    permission_classes = [IsAuthenticated, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     rbac_action_map = {
         "list": Permission.READ,
@@ -2932,7 +2934,8 @@ class FlowFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
     so every action maps to READ.
     """
 
-    permission_classes = [IsAuthenticated, HasOrgPermission]
+    # Presets belong to a person: a plugin service account or the system key never reaches them.
+    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
         "list": Permission.READ,

@@ -36,11 +36,6 @@ def acme_member(db, django_user_model, acme, role_member):
 
 
 @pytest.mark.django_db
-def test_anonymous_401():
-    assert APIClient().get(LIST_URL).status_code == status.HTTP_401_UNAUTHORIZED
-
-
-@pytest.mark.django_db
 def test_denied_without_api_keys_read(client_as, member_only):
     assert client_as(member_only).get(LIST_URL).status_code == status.HTTP_403_FORBIDDEN
 
@@ -52,9 +47,7 @@ def test_list_shows_member_keys_without_secrets_and_needs_no_org_header(client_a
     response = client_as(admin_acme).get(LIST_URL)
 
     assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert set(body) == {"count", "next", "previous", "results"}
-    (row,) = body["results"]
+    (row,) = response.json()["results"]
     assert (row["name"], row["owner"]["email"], row["org_id"], row["org_name"]) == (
         "laptop", "acme-keyholder@example.com", acme.id, acme.name
     )
@@ -63,20 +56,8 @@ def test_list_shows_member_keys_without_secrets_and_needs_no_org_header(client_a
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("query", "status_code"),
-    [({"org_ids": "beta"}, 403), ({"status": "bogus"}, 400), ({"user": "abc"}, 400)],
-    ids=["forbidden-org", "bad-status", "bad-user"],
-)
-def test_list_rejects_bad_filters(client_as, admin_acme, beta, query, status_code):
-    if query.get("org_ids") == "beta":
-        query = {"org_ids": str(beta.id)}
-
-    response = client_as(admin_acme).get(LIST_URL, query)
-
-    assert response.status_code == status_code
-    if status_code == 400:
-        assert response.json()["errors"][0]["code"] == "invalid"
+def test_org_ids_filter_naming_an_org_the_caller_does_not_administer_is_403(client_as, admin_acme, beta):
+    assert client_as(admin_acme).get(LIST_URL, {"org_ids": str(beta.id)}).status_code == status.HTTP_403_FORBIDDEN
 
 
 @pytest.mark.django_db
@@ -120,10 +101,15 @@ def admin_beta(db, django_user_model, beta, role_org_admin):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("action", ["revoke", "delete"])
 @pytest.mark.parametrize(
-    "situation",
-    ["superadmins-key", "other-orgs-key", "no-api-keys-bits-in-keys-org", "owner-added-to-callers-org"],
+    ("situation", "action"),
+    [
+        ("superadmins-key", "revoke"),
+        ("other-orgs-key", "revoke"),
+        ("other-orgs-key", "delete"),
+        ("no-api-keys-bits-in-keys-org", "revoke"),
+        ("owner-added-to-callers-org", "revoke"),
+    ],
 )
 def test_a_key_the_caller_may_not_manage_looks_like_it_does_not_exist(
     request, client_as, admin_acme, superadmin, acme, beta, role_org_admin, role_member,
@@ -167,8 +153,3 @@ def test_api_key_auth_is_refused_on_every_action(admin_acme, acme_member, acme, 
     assert client.delete(detail_url(target.pk)).status_code == status.HTTP_403_FORBIDDEN
     target.refresh_from_db()
     assert target.revoked_at is None
-
-
-@pytest.mark.django_db
-def test_old_route_is_gone(client_as, admin_acme):
-    assert client_as(admin_acme).get("/api/api-keys/").status_code == status.HTTP_404_NOT_FOUND

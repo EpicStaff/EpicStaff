@@ -32,29 +32,14 @@ def test_approving_a_package_with_a_database_creates_its_record(database_plugin,
     assert plugin.state == PluginState.PROVISIONING
 
 
-def test_a_dash_in_the_identifier_becomes_an_underscore_in_every_name(database_plugin):
-    database_plugin(id="my-plugin")
-
-    record = PluginDatabase.objects.get()
-    assert (record.database_name, record.owner_role, record.app_role, record.job_role) == (
-        "plugin_my_plugin",
-        "my_plugin_owner",
-        "my_plugin_app",
-        "my_plugin_job",
-    )
-
-
-def test_the_names_are_the_ones_the_node_derives(database_plugin):
-    plugin = database_plugin()
+def test_a_dash_in_the_identifier_becomes_an_underscore_in_every_name_the_node_derives_too(database_plugin):
+    plugin = database_plugin(id="my-plugin")
 
     record = PluginDatabase.objects.get()
     names = database_names_for(plugin.identifier)
-    assert (record.database_name, record.owner_role, record.app_role, record.job_role) == (
-        names.database,
-        names.owner_role,
-        names.app_role,
-        names.job_role,
-    )
+    stored = (record.database_name, record.owner_role, record.app_role, record.job_role)
+    assert stored == ("plugin_my_plugin", "my_plugin_owner", "my_plugin_app", "my_plugin_job")
+    assert stored == (names.database, names.owner_role, names.app_role, names.job_role)
 
 
 def test_the_app_password_is_stored_only_encrypted(database_plugin):

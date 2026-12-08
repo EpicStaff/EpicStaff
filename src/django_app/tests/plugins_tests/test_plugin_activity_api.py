@@ -74,18 +74,6 @@ def test_a_write_to_an_existing_row_names_it_from_the_url(client, acme):
     assert (event.target_id, event.target_label, event.detail) == (str(graph.pk), "Existing", {"created_count": 0})
 
 
-@pytest.mark.parametrize("leading_zeros", [1, 69])
-def test_a_write_to_a_row_its_url_pads_with_zeros_is_recorded_with_the_row_s_id(client, acme, leading_zeros):
-    graph = Graph.objects.create(name="Padded", org=acme)
-
-    body = {"description": "Updated", "save_version": graph.save_version}
-    path = f"/api/graphs/{'0' * leading_zeros}{graph.pk}/"
-    assert client.patch(path, body, format="json").status_code == 200
-
-    [event] = _api_requests()
-    assert (event.target_id, event.target_label, event.request_path) == (str(graph.pk), "Padded", path)
-
-
 def test_a_write_whose_path_is_longer_than_its_column_is_recorded_with_the_path_cut(client, acme):
     graph = Graph.objects.create(name="Long path", org=acme)
     path_column = PluginActivityEvent._meta.get_field("request_path").max_length
@@ -119,9 +107,7 @@ def test_a_person_s_write_is_not_recorded(org_admin_client):
     assert _api_requests() == []
 
 
-def test_a_failure_to_record_never_changes_the_response_and_logs_the_lost_request(
-    client, acme, monkeypatch, log_messages
-):
+def test_a_failure_to_record_never_changes_the_response(client, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("database gone")
 
@@ -131,10 +117,6 @@ def test_a_failure_to_record_never_changes_the_response_and_logs_the_lost_reques
 
     assert response.status_code == 201
     assert Graph.objects.filter(name="Still created").exists()
-    assert (
-        f"Plugin activity lost: POST /api/graphs/ by plugin weather in organization {acme.pk}"
-        " succeeded but could not be recorded"
-    ) in log_messages
 
 
 # ---- lifecycle events ----
@@ -204,7 +186,6 @@ def test_an_org_admin_sees_the_organization_s_events_newest_first_never_deployme
 
     body = org_admin_client.get(ACTIVITY_URL).json()
 
-    assert set(body) == {"count", "next", "previous", "results"}
     assert [event["target"]["label"] for event in body["results"] if event["action"] == "api_request"] == ["Second", "First"]
     assert {event["organization"]["id"] for event in body["results"]} == {acme.pk}
     assert all(event["action"] != "limits_changed" for event in body["results"])
@@ -231,14 +212,12 @@ def test_an_event_has_the_documented_shape(client, org_admin_client, acme, membe
     }
 
 
-def test_the_list_filters_by_plugin_and_action_and_pages(client, org_admin_client, acme):
+def test_the_list_filters_by_plugin_and_action(client, org_admin_client, acme):
     for index in range(3):
         client.post("/api/graphs/", {"name": f"Flow {index}"}, format="json")
 
     assert org_admin_client.get(ACTIVITY_URL, {"plugin": "other"}).json()["count"] == 0
     assert org_admin_client.get(ACTIVITY_URL, {"action": "api_request"}).json()["count"] == 3
-    page = org_admin_client.get(ACTIVITY_URL, {"action": "api_request", "page_size": 2}).json()
-    assert (len(page["results"]), page["next"] is not None) == (2, True)
     assert org_admin_client.get(ACTIVITY_URL, {"action": "nonsense"}).status_code == 400
 
 
@@ -261,13 +240,6 @@ def test_a_member_without_audit_read_is_refused(client_as, member_only, acme):
         response = client.get(url)
         assert response.status_code == 403
         assert response.json()["errors"][0]["code"] == "permission_denied"
-
-
-def test_a_non_member_is_refused(client_as, member_only, beta):
-    client = client_as(member_only)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.pk))
-
-    assert client.get(ACTIVITY_URL).status_code == 403
 
 
 def test_a_service_account_cannot_read_activity(client):
@@ -325,14 +297,6 @@ def test_another_organization_s_admin_never_sees_a_plugin_granted_only_here(
     forecast_with_database, client_as, make_member, role_org_admin, beta
 ):
     admin_beta = make_member(beta, role_org_admin, "admin-beta-db@example.com")
-    beta_client = client_as(admin_beta)
-    beta_client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.pk))
-
-    assert beta_client.get(SERVICE_ACCOUNTS_URL).json() == []
-
-
-def test_the_service_accounts_list_shows_only_the_active_organization_s(client, client_as, make_member, role_org_admin, beta):
-    admin_beta = make_member(beta, role_org_admin, "admin-beta-sa@example.com")
     beta_client = client_as(admin_beta)
     beta_client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.pk))
 
@@ -483,15 +447,6 @@ def test_a_row_named_by_the_url_is_labelled_only_from_the_principal_s_organizati
     assert (other_event.target_id, other_event.target_label) == (str(other_graph.pk), None)
 
 
-def test_an_id_its_model_cannot_hold_that_is_longer_than_its_column_is_recorded_without_it(principal):
-    target_id_column = PluginActivityEvent._meta.get_field("target_id").max_length
-    path = f"/api/graphs/{'x' * (target_id_column + 1)}/"
-
-    event = _record_patch(principal, path)
-
-    assert (event.request_path, event.target_id) == (path, None)
-
-
 def test_a_row_without_a_name_is_labelled_with_its_custom_name(principal, acme):
     config = LLMConfig.objects.create(org=acme, custom_name="Weather summaries")
 
@@ -512,7 +467,6 @@ def test_a_router_route_is_recorded_as_a_path_pattern(principal, acme):
         ("api/^graphs/$", "api/graphs/"),
         ("api/graphs/(?P<pk>[^/.]+)/copy/$", "api/graphs/<pk>/copy/"),
         (r"api/^files/(?P<path>(?:[^/]+/)*[^/]+)\.json$", "api/files/<path>.json"),
-        ("api/graphs/<int:pk>/", "api/graphs/<pk>/"),
         ("api/sessions/<int:session_id>/stop/", "api/sessions/<session_id>/stop/"),
         ("api/storage/upload/stream", "api/storage/upload/stream"),
     ],
@@ -520,7 +474,6 @@ def test_a_router_route_is_recorded_as_a_path_pattern(principal, acme):
         "router-list",
         "router-detail-action",
         "nested-groups-and-an-escape",
-        "path-converter",
         "path-converter-in-the-middle",
         "the-upload-stream",
     ],

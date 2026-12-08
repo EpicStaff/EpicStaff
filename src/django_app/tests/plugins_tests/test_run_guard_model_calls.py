@@ -56,8 +56,11 @@ def beta_grant(grant, grant_to, beta):
 
 def _assert_refused(status_code, body, acme):
     assert status_code == 409, body
-    assert body["code"] == "plugin_suspended"
-    assert (body["plugin"], body["organization"]) == ({"identifier": "weather", "name": "Weather"}, {"id": acme.pk})
+    assert error_codes(body) == ["plugin_suspended"]
+    assert body["errors"][0]["context"] == {
+        "plugin": {"identifier": "weather", "name": "Weather"},
+        "organization": {"id": acme.pk},
+    }
 
 
 def _llm_config(organization, name: str, **fields) -> LLMConfig:

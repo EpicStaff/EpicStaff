@@ -88,76 +88,37 @@ def _results(resp):
     return body["results"] if isinstance(body, dict) and "results" in body else body
 
 
-# ---- creation + tree isolation ----
+# ---- scope isolation between tool labels and flow labels ----
 
 
 @pytest.mark.django_db
-def test_create_tool_label_lands_in_active_org_with_tool_scope(client_a, org_a):
-    resp = client_a.post("/api/tool-labels/", {"name": "Billing"}, format="json")
-    assert resp.status_code == 201
-    label = Label.objects.get(id=resp.data["id"])
-    assert label.org_id == org_a.id
-    assert label.scope == Label.Scope.TOOL
-
-
-@pytest.mark.django_db
-def test_tool_label_not_visible_via_flow_labels_endpoint(client_a, org_a):
-    resp = client_a.post("/api/tool-labels/", {"name": "Billing"}, format="json")
-    assert resp.status_code == 201
-    tool_label_id = resp.data["id"]
-
-    flow_resp = client_a.get("/api/labels/")
-    assert flow_resp.status_code == 200
-    ids = {row["id"] for row in _results(flow_resp)}
-    assert tool_label_id not in ids
-
-
-@pytest.mark.django_db
-def test_flow_label_not_visible_via_tool_labels_endpoint(client_a, org_a):
-    resp = client_a.post("/api/labels/", {"name": "Onboarding"}, format="json")
-    assert resp.status_code == 201
-    flow_label_id = resp.data["id"]
-
-    tool_resp = client_a.get("/api/tool-labels/")
-    assert tool_resp.status_code == 200
-    ids = {row["id"] for row in _results(tool_resp)}
-    assert flow_label_id not in ids
-
-
-@pytest.mark.django_db
-def test_same_name_allowed_across_flow_and_tool_scopes(client_a, org_a):
-    flow_resp = client_a.post("/api/labels/", {"name": "Shared"}, format="json")
-    assert flow_resp.status_code == 201
+def test_tool_and_flow_labels_live_in_separate_trees(client_a, org_a):
     tool_resp = client_a.post("/api/tool-labels/", {"name": "Shared"}, format="json")
-    assert tool_resp.status_code == 201
+    # The same name in the other scope is not a duplicate.
+    flow_resp = client_a.post("/api/labels/", {"name": "Shared"}, format="json")
+
+    assert (tool_resp.status_code, flow_resp.status_code) == (201, 201)
+    assert Label.objects.get(id=tool_resp.data["id"]).scope == Label.Scope.TOOL
+    tool_label_ids = {row["id"] for row in _results(client_a.get("/api/tool-labels/"))}
+    flow_label_ids = {row["id"] for row in _results(client_a.get("/api/labels/"))}
+    assert tool_resp.data["id"] in tool_label_ids and flow_resp.data["id"] not in tool_label_ids
+    assert flow_resp.data["id"] in flow_label_ids and tool_resp.data["id"] not in flow_label_ids
 
 
 @pytest.mark.django_db
-def test_tool_label_cannot_be_parented_under_flow_label(client_a, org_a):
-    flow_parent = Label.objects.create(name="FlowParent", org=org_a, scope=Label.Scope.FLOW)
-    resp = client_a.post(
-        "/api/tool-labels/",
-        {"name": "Child", "parent": flow_parent.id},
-        format="json",
-    )
-    assert resp.status_code == 400
-    # The RBAC exception handler wraps serializer errors into
-    # {status_code, code, message}; the field name still appears in message.
-    assert "parent" in error_text(resp.data)
+@pytest.mark.parametrize(
+    ("url", "parent_scope"),
+    [("/api/tool-labels/", Label.Scope.FLOW), ("/api/labels/", Label.Scope.TOOL)],
+    ids=["tool-under-flow", "flow-under-tool"],
+)
+def test_a_label_cannot_be_parented_under_the_other_scope(client_a, org_a, url, parent_scope):
+    parent = Label.objects.create(name="Parent", org=org_a, scope=parent_scope)
 
+    resp = client_a.post(url, {"name": "Child", "parent": parent.id}, format="json")
 
-@pytest.mark.django_db
-def test_flow_label_cannot_be_parented_under_tool_label(client_a, org_a):
-    tool_parent = Label.objects.create(name="ToolParent", org=org_a, scope=Label.Scope.TOOL)
-    resp = client_a.post(
-        "/api/labels/",
-        {"name": "Child", "parent": tool_parent.id},
-        format="json",
-    )
     assert resp.status_code == 400
-    # The RBAC exception handler wraps serializer errors into
-    # {status_code, code, message}; the field name still appears in message.
     assert "parent" in error_text(resp.data)
+    assert not Label.objects.filter(org=org_a, name="Child").exists()
 
 
 # ---- org scoping ----
@@ -176,47 +137,10 @@ def test_cross_org_tool_label_not_selectable(client_a, org_a, org_b):
         format="json",
     )
     assert resp.status_code == 400
+    assert not tool.labels.exists()
 
 
 # ---- assignment ----
-
-
-@pytest.mark.django_db
-def test_assign_multiple_tool_labels_to_python_code_tool(
-    client_a, org_a, python_code_tool_a
-):
-    l1 = Label.objects.create(name="L1", org=org_a, scope=Label.Scope.TOOL)
-    l2 = Label.objects.create(name="L2", org=org_a, scope=Label.Scope.TOOL)
-
-    resp = client_a.patch(
-        f"/api/python-code-tool/{python_code_tool_a.id}/",
-        {"labels": [l1.id, l2.id]},
-        format="json",
-    )
-    assert resp.status_code == 200
-    python_code_tool_a.refresh_from_db()
-    assert set(python_code_tool_a.labels.values_list("id", flat=True)) == {l1.id, l2.id}
-    assert set(resp.data["labels"]) == {l1.id, l2.id}
-
-
-@pytest.mark.django_db
-def test_assign_multiple_tool_labels_to_mcp_tool(client_a, org_a, mcp_tool_a):
-    l1 = Label.objects.create(name="M1", org=org_a, scope=Label.Scope.TOOL)
-    l2 = Label.objects.create(name="M2", org=org_a, scope=Label.Scope.TOOL)
-
-    resp = client_a.put(
-        f"/api/mcp-tools/{mcp_tool_a.id}/",
-        {
-            "name": mcp_tool_a.name,
-            "transport": mcp_tool_a.transport,
-            "tool_name": mcp_tool_a.tool_name,
-            "labels": [l1.id, l2.id],
-        },
-        format="json",
-    )
-    assert resp.status_code == 200, resp.data
-    mcp_tool_a.refresh_from_db()
-    assert set(mcp_tool_a.labels.values_list("id", flat=True)) == {l1.id, l2.id}
 
 
 @pytest.mark.django_db
@@ -299,32 +223,19 @@ def test_labels_only_patch_on_built_in_tool_succeeds(
 
 
 @pytest.mark.django_db
-def test_non_label_patch_on_built_in_tool_still_rejected(
-    client_a, org_a, built_in_python_code_tool
+@pytest.mark.parametrize("with_labels", [False, True], ids=["name-only", "labels-plus-name"])
+def test_a_built_in_tool_rejects_any_non_label_change(
+    client_a, org_a, built_in_python_code_tool, with_labels
 ):
-    resp = client_a.patch(
-        f"/api/python-code-tool/{built_in_python_code_tool.id}/",
-        {"name": "RenamedBuiltIn"},
-        format="json",
-    )
-    assert resp.status_code == 400
-    built_in_python_code_tool.refresh_from_db()
-    assert built_in_python_code_tool.name == "BuiltInTool"
-
-
-@pytest.mark.django_db
-def test_labels_plus_other_field_patch_on_built_in_tool_rejected(
-    client_a, org_a, built_in_python_code_tool
-):
-    # Mixing a labels change with any other field change on a built-in tool
-    # must still be rejected as a whole — labels don't grant a bypass.
-    l1 = Label.objects.create(name="BI2", org=org_a, scope=Label.Scope.TOOL)
+    # Labels don't grant a bypass: mixing them with another field is rejected as a whole.
+    body = {"name": "RenamedBuiltIn"}
+    if with_labels:
+        body["labels"] = [Label.objects.create(name="BI2", org=org_a, scope=Label.Scope.TOOL).id]
 
     resp = client_a.patch(
-        f"/api/python-code-tool/{built_in_python_code_tool.id}/",
-        {"labels": [l1.id], "name": "RenamedBuiltIn"},
-        format="json",
+        f"/api/python-code-tool/{built_in_python_code_tool.id}/", body, format="json"
     )
+
     assert resp.status_code == 400
     built_in_python_code_tool.refresh_from_db()
     assert built_in_python_code_tool.name == "BuiltInTool"

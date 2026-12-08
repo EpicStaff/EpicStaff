@@ -475,9 +475,7 @@ SESSION_RETRIEVE_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value=error_example(
-                        "not_found", "No Session matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -498,9 +496,7 @@ SESSION_DESTROY_DELETE = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value=error_example(
-                        "not_found", "No Session matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -686,9 +682,7 @@ SESSION_WARNINGS_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value=error_example(
-                        "not_found", "No Session matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -800,9 +794,7 @@ SESSION_OUTPUT_FILES_GET = {
             examples=[
                 OpenApiExample(
                     "Not found",
-                    value=error_example(
-                        "not_found", "No Session matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),

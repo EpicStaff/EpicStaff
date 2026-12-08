@@ -294,13 +294,21 @@ class SessionManagerService(metaclass=SingletonMeta):
         session_credential_service.revoke_for_session(session.pk)
 
     def _mark_session_error(self, session: Session, reason: str) -> None:
+        """Write the ERROR status to the row and to `session`, so the caller sees it too.
+
+        `update()`, not `save()`: a full-row save would write back this instance's other
+        columns, which are stale once crew has written to the row.
+        """
         now = timezone.now()
-        Session.objects.filter(pk=session.pk).update(
-            status=Session.SessionStatus.ERROR,
-            status_data={"reason": reason},
-            status_updated_at=now,
-            finished_at=now,
-        )
+        fields = {
+            "status": Session.SessionStatus.ERROR,
+            "status_data": {"reason": reason},
+            "status_updated_at": now,
+            "finished_at": now,
+        }
+        Session.objects.filter(pk=session.pk).update(**fields)
+        for name, value in fields.items():
+            setattr(session, name, value)
 
     def run_session(
         self,
@@ -897,8 +905,13 @@ class SessionManagerService(metaclass=SingletonMeta):
             edge_data_list.append(edge_data)
 
         if entrypoint is None:
-            if flow_name is not None:
-                raise SubflowEntryPointException(flow_name=flow_name)
+            if subflow_node is not None:
+                raise SubflowEntryPointException(
+                    flow_name=graph.name,
+                    subflow_node_label=node_label(
+                        node_name=subflow_node.node_name, node_number=subflow_node.node_number
+                    ),
+                )
             raise GraphEntryPointException()
 
         decision_table_node_data_list = [

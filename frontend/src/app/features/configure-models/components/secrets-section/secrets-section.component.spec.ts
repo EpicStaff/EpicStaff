@@ -128,7 +128,7 @@ describe('SecretsSectionComponent bulk delete', () => {
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}2/` }).flush(
             {
                 type: 'client_error',
-                errors: [{ code: 'unknown', detail: 'No Secret matches the given query.', attr: null, context: null }],
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
             },
             { status: 404, statusText: 'Not Found' }
         );

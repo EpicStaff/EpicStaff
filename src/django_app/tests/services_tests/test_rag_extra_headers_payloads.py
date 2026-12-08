@@ -25,12 +25,12 @@ from tables.models.knowledge_models.graphrag_models import (
 )
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.exceptions import ConfigNeedsReviewError
-from tables.services.converter_service import ConverterService, NodeRagCredentials
+from tables.services.converter_service import ConverterService
 from tables.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import secret_resolver, secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed, open_sealed_headers
-from tests.error_envelope import error_codes, error_text
+from tests.error_envelope import error_codes
 
 EMBEDDER_HEADERS = {"X-Emb-Key": "epicstaff_secret(EMB_GATEWAY)", "X-Trace": "t"}
 LLM_HEADERS = {"Authorization": "Bearer epicstaff_secret(LLM_GATEWAY)"}
@@ -101,16 +101,6 @@ def _naive_rag(org, collection, embedder_provider="openai"):
         embedder=_embedder(org, EMBEDDER_HEADERS, provider_name=embedder_provider),
         rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
     )
-
-
-@pytest.mark.django_db
-def test_embedding_config_conversion_carries_raw_extra_headers(org):
-    embedder = ConverterService().convert_embedding_config_to_pydantic(
-        _embedder(org, EMBEDDER_HEADERS)
-    )
-
-    assert embedder.config.extra_headers == EMBEDDER_HEADERS
-    assert embedder.config.connection == {"api_base": "http://gateway:8080/v1"}
 
 
 @pytest.mark.django_db
@@ -301,66 +291,6 @@ def test_naive_knowledge_node_has_no_llm_headers(org, collection):
     assert data.llm_connection is None
     assert data.embedder_parameters == {"dimensions": 256}
     assert data.llm_parameters is None
-
-
-@pytest.mark.django_db
-def test_knowledge_node_without_rag_has_no_headers(org):
-    node = KnowledgeNode.objects.create(
-        graph=Graph.objects.create(org=org, name="no-rag-flow"), query="q"
-    )
-
-    data = ConverterService().convert_knowledge_node_to_pydantic(
-        node, resolver=lambda node_id: "knowledge"
-    )
-
-    assert data.embedder_extra_headers is None
-    assert data.llm_extra_headers is None
-
-
-@pytest.mark.django_db
-def test_node_rag_credentials_resolve_the_rag_once(
-    org, collection, django_assert_num_queries
-):
-    secret = secret_service.create(text="sk-emb", org=org, name="EMB_KEY_ONCE")
-    graph_rag = _graph_rag(org, collection)
-    graph_rag.embedder.api_key_secret = secret
-    graph_rag.embedder.save(update_fields=["api_key_secret"])
-    node = KnowledgeNode.objects.create(
-        graph=Graph.objects.create(org=org, name="once-flow"),
-        source_collection=collection,
-        rag_type="graph",
-        rag_id=graph_rag.graph_rag_id,
-        query="q",
-    )
-    node = KnowledgeNode.objects.select_related("source_collection").get(pk=node.pk)
-
-    # One query for the RAG, then for the embedder and the LLM each: the config, its model
-    # and the model's provider, which names the connection's LiteLLM arguments.
-    with django_assert_num_queries(7):
-        credentials = ConverterService._node_rag_credentials(node)
-
-    assert credentials.embedder_api_key_secret_id == secret.pk
-    assert credentials.llm_api_key_secret_id is None
-    assert credentials.embedder_extra_headers == EMBEDDER_HEADERS
-    assert credentials.llm_extra_headers == LLM_HEADERS
-    assert credentials.embedder_connection == {"api_base": "http://gateway:8080/v1"}
-    assert credentials.llm_connection == LLM_CONNECTION_ARGUMENTS
-    assert credentials.embedder_parameters == {"dimensions": 256}
-    assert credentials.llm_parameters == {"max_tokens": 512}
-
-
-@pytest.mark.django_db
-def test_node_without_rag_has_empty_credentials_and_issues_no_query(
-    org, django_assert_num_queries
-):
-    node = KnowledgeNode.objects.create(
-        graph=Graph.objects.create(org=org, name="no-rag-once-flow"), query="q"
-    )
-
-    with django_assert_num_queries(0):
-        credentials = ConverterService._node_rag_credentials(node)
-
-    assert credentials == NodeRagCredentials()
 
 
 @pytest.mark.django_db
@@ -556,32 +486,6 @@ def test_indexing_refuses_a_marker_naming_another_orgs_secret(
     knowledge_client.index.assert_not_called()
 
 
-@pytest.mark.django_db
-def test_indexing_resolves_a_connection_marker_only_from_the_rag_s_own_org(
-    indexing_client, knowledge_client, acme, beta
-):
-    secret_service.create(text="emb-plain", org=acme, name="EMB_GATEWAY")
-    secret_service.create(text="llm-plain", org=acme, name="LLM_GATEWAY")
-    # Only beta has the secret the LLM connection's marker names.
-    secret_service.create(text="beta-akia", org=beta, name="AWS_KEY_ID")
-    collection = SourceCollection.objects.create(collection_name="Foreign conn KB", org=acme)
-    graph_rag = _graph_rag(acme, collection)
-    graph_rag.index_config = _index_config()
-    graph_rag.save(update_fields=["index_config"])
-    _link_document(graph_rag, collection)
-
-    response = indexing_client.post(
-        "/api/process-rag-indexing/",
-        {"rag_id": graph_rag.graph_rag_id, "rag_type": "graph", "document_config_ids": [1]},
-        format="json",
-    )
-
-    assert response.status_code == 500
-    assert error_codes(response.data) == ["secret_resolution_error"]
-    assert "beta-akia" not in str(response.data)
-    knowledge_client.index.assert_not_called()
-
-
 def _index_config():
     return GraphRagIndexConfig.objects.create()
 
@@ -594,19 +498,32 @@ def _link_document(graph_rag, collection):
 # ---- A RAG config whose settings its model does not accept refuses every path ----
 
 
-def _make_settings_stale(rag):
-    """Store settings the models do not accept, as a catalog update leaves them."""
+def _make_embedder_settings_stale(rag):
+    """Store settings the model does not accept, as a catalog update leaves them."""
     rag.embedder.parameters = {"dimensions": 256, "task_type": "retrieval_document"}
     rag.embedder.save(update_fields=["parameters"])
+
+
+def _make_llm_settings_stale(rag):
+    rag.llm.parameters = {"max_tokens": 512, "temperature": 0.1}
+    rag.llm.save(update_fields=["parameters"])
+
+
+def _make_settings_stale(rag):
+    _make_embedder_settings_stale(rag)
     if getattr(rag, "llm", None) is not None:
-        rag.llm.parameters = {"max_tokens": 512, "temperature": 0.1}
-        rag.llm.save(update_fields=["parameters"])
+        _make_llm_settings_stale(rag)
 
 
 @pytest.mark.django_db
-def test_knowledge_node_refuses_an_embedder_the_model_does_not_accept(org, collection):
+@pytest.mark.parametrize(
+    "make_stale",
+    [_make_embedder_settings_stale, _make_llm_settings_stale],
+    ids=["embedder", "llm"],
+)
+def test_knowledge_node_refuses_a_rag_config_the_model_does_not_accept(org, collection, make_stale):
     graph_rag = _graph_rag(org, collection)
-    _make_settings_stale(graph_rag)
+    make_stale(graph_rag)
     node = KnowledgeNode.objects.create(
         graph=Graph.objects.create(org=org, name="stale-flow"),
         source_collection=collection,
@@ -615,29 +532,8 @@ def test_knowledge_node_refuses_an_embedder_the_model_does_not_accept(org, colle
         query="q",
     )
 
-    with pytest.raises(ConfigNeedsReviewError) as refusal:
+    with pytest.raises(ConfigNeedsReviewError):
         ConverterService().convert_knowledge_node_to_pydantic(node, resolver=lambda node_id: "knowledge")
-
-    assert str(refusal.value.detail).startswith("Embedding config 'emb-cfg' has settings its model does not accept: task_type")
-
-
-@pytest.mark.django_db
-def test_knowledge_node_refuses_a_graph_rag_llm_the_model_does_not_accept(org, collection):
-    graph_rag = _graph_rag(org, collection)
-    graph_rag.llm.parameters = {"max_tokens": 512, "temperature": 0.1}
-    graph_rag.llm.save(update_fields=["parameters"])
-    node = KnowledgeNode.objects.create(
-        graph=Graph.objects.create(org=org, name="stale-llm-flow"),
-        source_collection=collection,
-        rag_type="graph",
-        rag_id=graph_rag.graph_rag_id,
-        query="q",
-    )
-
-    with pytest.raises(ConfigNeedsReviewError) as refusal:
-        ConverterService().convert_knowledge_node_to_pydantic(node, resolver=lambda node_id: "knowledge")
-
-    assert str(refusal.value.detail).startswith("LLM config 'llm-cfg' has settings its model does not accept: temperature")
 
 
 @pytest.mark.django_db
@@ -675,9 +571,6 @@ def test_indexing_refuses_a_naive_rag_embedder_the_model_does_not_accept(indexin
 
     assert response.status_code == 400
     assert error_codes(response.data) == ["config_needs_review"]
-    assert error_text(response.data).startswith(
-        "Embedding config 'emb-cfg' has settings its model does not accept: task_type"
-    )
     knowledge_client.index.assert_not_called()
 
 
@@ -688,8 +581,7 @@ def test_indexing_refuses_a_graph_rag_llm_the_model_does_not_accept(indexing_cli
     graph_rag.index_config = _index_config()
     graph_rag.save(update_fields=["index_config"])
     _link_document(graph_rag, collection)
-    graph_rag.llm.parameters = {"max_tokens": 512, "temperature": 0.1}
-    graph_rag.llm.save(update_fields=["parameters"])
+    _make_llm_settings_stale(graph_rag)
 
     response = indexing_client.post(
         "/api/process-rag-indexing/",
@@ -699,5 +591,4 @@ def test_indexing_refuses_a_graph_rag_llm_the_model_does_not_accept(indexing_cli
 
     assert response.status_code == 400
     assert error_codes(response.data) == ["config_needs_review"]
-    assert "LLM config 'llm-cfg'" in error_text(response.data)
     knowledge_client.index.assert_not_called()

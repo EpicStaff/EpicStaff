@@ -1,3 +1,10 @@
+"""Display-name rules the endpoint tests do not reach.
+
+Trimming, null and a blank name on the creation endpoints are pinned through the API
+(test_rbac_auth, test_reset_user_response, test_rbac_user_management); here are the
+255-character column limit, non-string values, and the profile PATCH refusals.
+"""
+
 import pytest
 
 from rbac.exceptions import FormValidationError
@@ -6,34 +13,10 @@ from rbac.validation.user import UserValidationService
 
 CREDENTIALS = {"email": "jane@example.com", "password": "StrongPass123!"}
 
-CREATION_BLANK_REASON = "Must not be blank. Omit it or use null to derive it from the email."
 
-INVALID_CREATION_DISPLAY_NAMES = [
-    ("", CREATION_BLANK_REASON),
-    ("   ", CREATION_BLANK_REASON),
-    ("x" * 256, "Must be 255 characters or fewer."),
-    (123, "Must be a string or null."),
-    (["Jane"], "Must be a string or null."),
-]
-
-
-@pytest.fixture
-def auth_validator():
-    return AuthValidationService()
-
-
-@pytest.fixture
-def user_validator():
-    return UserValidationService()
-
-
-# ---- creation endpoints: first setup / reset user / admin create ----
-
-
-@pytest.fixture(
-    params=["first_setup", "reset_user", "create_user"],
-)
-def validate_creation(request, auth_validator, user_validator):
+@pytest.fixture(params=["first_setup", "reset_user", "create_user"])
+def validate_creation(request):
+    auth_validator, user_validator = AuthValidationService(), UserValidationService()
     return {
         "first_setup": auth_validator.validate_first_setup,
         "reset_user": auth_validator.validate_reset_user,
@@ -41,66 +24,27 @@ def validate_creation(request, auth_validator, user_validator):
     }[request.param]
 
 
-@pytest.mark.parametrize("body", [CREDENTIALS, {**CREDENTIALS, "display_name": None}])
-def test_creation_missing_or_null_display_name_is_none(validate_creation, body):
-    assert validate_creation(body)["display_name"] is None
-
-
-@pytest.mark.parametrize(
-    ("submitted", "cleaned"),
-    [("  Jane Doe  ", "Jane Doe"), ("x" * 255, "x" * 255), ("  " + "x" * 255 + " ", "x" * 255)],
-    ids=["trimmed", "max-length", "max-length-after-trim"],
-)
-def test_creation_display_name_is_trimmed(validate_creation, submitted, cleaned):
-    assert validate_creation({**CREDENTIALS, "display_name": submitted})["display_name"] == cleaned
-
-
-@pytest.mark.parametrize(("submitted", "reason"), INVALID_CREATION_DISPLAY_NAMES)
-def test_creation_rejects_invalid_display_name(validate_creation, submitted, reason):
+def _refused_fields(validate, body):
     with pytest.raises(FormValidationError) as caught:
-        validate_creation({**CREDENTIALS, "display_name": submitted})
-
-    assert caught.value.field_errors == {"display_name": [reason]}
-
-
-def test_creation_aggregates_display_name_with_email_errors(validate_creation):
-    with pytest.raises(FormValidationError) as caught:
-        validate_creation(
-            {"email": "not-an-email", "password": "StrongPass123!", "display_name": "  "}
-        )
-
-    assert {"email", "display_name"} <= set(caught.value.field_errors)
+        validate(body)
+    return list(caught.value.field_errors)
 
 
-# ---- profile PATCH keeps its own contract ----
+@pytest.mark.parametrize("submitted", ["x" * 256, ["Jane"]], ids=["over-255", "list"])
+def test_creation_refuses_an_over_long_or_non_string_display_name(validate_creation, submitted):
+    assert _refused_fields(validate_creation, {**CREDENTIALS, "display_name": submitted}) == [
+        "display_name"
+    ]
 
 
-@pytest.mark.parametrize(
-    ("submitted", "reason"),
-    [
-        ("", "Must not be blank. Use null to clear."),
-        ("   ", "Must not be blank. Use null to clear."),
-        ("x" * 256, "Must be 255 characters or fewer."),
-        (42, "Must be a string or null."),
-    ],
-)
-def test_profile_patch_rejects_invalid_display_name(user_validator, submitted, reason):
-    with pytest.raises(FormValidationError) as caught:
-        user_validator.validate_profile_patch({"display_name": submitted})
+def test_creation_applies_the_length_limit_after_trimming(validate_creation):
+    cleaned = validate_creation({**CREDENTIALS, "display_name": "  " + "x" * 255 + " "})
 
-    assert caught.value.field_errors == {"display_name": [reason]}
+    assert cleaned["display_name"] == "x" * 255
 
 
-def test_profile_patch_null_clears_display_name(user_validator):
-    assert user_validator.validate_profile_patch({"display_name": None}) == {"display_name": None}
-
-
-def test_profile_patch_trims_display_name(user_validator):
-    assert user_validator.validate_profile_patch({"display_name": "  Padded  "}) == {
-        "display_name": "Padded"
-    }
-
-
-def test_profile_patch_without_display_name_returns_nothing(user_validator):
-    assert user_validator.validate_profile_patch({}) == {}
-
+@pytest.mark.parametrize("submitted", ["", "   ", "x" * 256, 42], ids=["empty", "blank", "over-255", "int"])
+def test_profile_patch_refuses_an_invalid_display_name(submitted):
+    assert _refused_fields(
+        UserValidationService().validate_profile_patch, {"display_name": submitted}
+    ) == ["display_name"]

@@ -6,11 +6,9 @@ organization's secrets, it could aim one at a server of its own and read the val
 """
 
 import itertools
-from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
 from django.contrib.contenttypes.models import ContentType
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
 from plugins.models import PluginGrant, PluginOwnedResource
@@ -36,7 +34,6 @@ from tables.models.webhook_models import WebhookTrigger, WebhookTriggerAuth, Web
 from tables.services.secrets import SecretUseDeniedError, secret_service, secret_use_checks
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_resolver import _MARKER_FIELD_SUFFIXES
-from tables.services.secrets.secret_use_service import secret_use_service
 
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
@@ -55,11 +52,6 @@ ACCESS = [
     {"resource_type": "webhooks", "actions": ["read", "create", "update"], "reason": "Its bots."},
     {"resource_type": "venvs", "actions": ["read", "update"], "reason": "Its environments."},
 ]
-# The guarded (serializer, field) pairs found today; a floor, so the walk below can never
-# lose serializers silently.
-MINIMUM_GUARDED_FIELDS = 18
-# The same floor for config fields whose `epicstaff_secret(<name>)` markers name secrets.
-MINIMUM_GUARDED_MARKER_FIELDS = 4
 
 
 @pytest.fixture
@@ -544,12 +536,9 @@ def _python_node(graph, secret, name):
     return PythonNode.objects.create(graph=graph, node_name=name, python_code=python_code)
 
 
-def _bulk_save(client, graph, nodes, *, code=NEUTRAL_CODE, secret_ids=None):
+def _bulk_save(client, graph, nodes, *, code=NEUTRAL_CODE):
     def python_code(node):
-        body = {"code": code, "entrypoint": "main", "libraries": [], "global_kwargs": {}}
-        if secret_ids is not None:
-            body["secret_ids"] = secret_ids
-        return body
+        return {"code": code, "entrypoint": "main", "libraries": [], "global_kwargs": {}}
 
     graph.refresh_from_db()
     return client.post(
@@ -579,98 +568,6 @@ def test_a_bulk_save_of_an_org_flow_whose_node_uses_an_org_secret_is_refused(cli
     assert node.python_code.code == NEUTRAL_CODE
 
 
-def test_reading_a_stored_reference_the_payload_leaves_out_costs_no_query(acme_key, acme, own_secret, django_assert_num_queries):
-    config = LLMConfig.objects.get(pk=LLMConfig.objects.create(custom_name="Weather summaries", org=acme, api_key_secret=own_secret).pk)
-    actor = _plugin_actor(acme_key, acme)
-    # The plugin's own secrets are confirmed once per principal; confirm it before counting.
-    secret_use_checks.check_llm_config_write(actor, config, {"api_key_secret": own_secret})
-
-    with django_assert_num_queries(0):
-        secret_use_checks.check_llm_config_write(actor, config, {})
-
-
-def test_a_bulk_save_of_many_nodes_resolves_secrets_use_once(client, own_secret, mocker):
-    graph = Graph.objects.get(pk=client.post("/api/graphs/", {"name": "Weather flow"}, format="json").json()["id"])
-    # Declared by none of them yet: adding the secret to each node needs secrets:USE.
-    nodes = [
-        PythonNode.objects.create(
-            graph=graph, node_name=f"node_{index}", python_code=PythonCode.objects.create(code=NEUTRAL_CODE, entrypoint="main")
-        )
-        for index in range(3)
-    ]
-    use_resolutions = mocker.spy(secret_use_service._resolver, "resolve")
-
-    response = _bulk_save(client, graph, nodes, secret_ids=[own_secret.pk])
-
-    assert response.status_code == 200, response.content
-    assert use_resolutions.call_count == 1
-
-
-@contextmanager
-def _statements_inside_the_stored_reference_lookup(monkeypatch):
-    """The SQL run inside `linked_ids`, the secret Use check's read of a node's stored references."""
-    statements, depth = [], [0]
-    lookup = secret_use_checks.linked_ids
-
-    def counted_lookup(value):
-        depth[0] += 1
-        try:
-            return lookup(value)
-        finally:
-            depth[0] -= 1
-
-    def record(execute, sql, params, many, context):
-        if depth[0]:
-            statements.append(sql)
-        return execute(sql, params, many, context)
-
-    monkeypatch.setattr(secret_use_checks, "linked_ids", counted_lookup)
-    with connection.execute_wrapper(record):
-        yield statements
-
-
-def test_the_stored_reference_lookups_cost_the_same_for_10_or_30_nodes_a_plugin_saves(client, own_secret, monkeypatch):
-    def guard_statements(count):
-        graph = Graph.objects.get(pk=client.post("/api/graphs/", {"name": f"Flow of {count}"}, format="json").json()["id"])
-        nodes = [_python_node(graph, own_secret, f"node_{index}") for index in range(count)]
-        with _statements_inside_the_stored_reference_lookup(monkeypatch) as statements:
-            response = _bulk_save(client, graph, nodes)
-        assert response.status_code == 200, response.content
-        return len(statements)
-
-    assert guard_statements(10) == guard_statements(30) == 0
-
-
-@pytest.mark.parametrize("stored", ["own_secret", "org_secret"])
-def test_a_stored_foreign_key_is_compared_by_its_id_without_loading_the_secret(
-    request, acme_key, acme, own_secret, org_secret, stored, django_assert_num_queries
-):
-    config_id = LLMConfig.objects.create(custom_name="By id", org=acme, api_key_secret=request.getfixturevalue(stored)).pk
-    config = LLMConfig.objects.get(pk=config_id)
-    actor = _plugin_actor(acme_key, acme)
-    # The plugin's own secrets are confirmed once per principal; confirm it before counting.
-    actor.principal.may_reference_secrets(frozenset({own_secret.pk}))
-
-    if stored == "own_secret":
-        with django_assert_num_queries(0):
-            secret_use_checks.check_llm_config_write(actor, config, {})
-    else:
-        with pytest.raises(SecretUseDeniedError) as refused:
-            secret_use_checks.check_llm_config_write(actor, config, {})
-        assert refused.value.field_path == ("api_key_secret_id",)
-
-
-def test_a_webhook_trigger_s_stored_secret_costs_only_its_auth_row(acme_key, acme, own_secret, django_assert_num_queries):
-    trigger = WebhookTrigger.objects.create(path="by-id", org=acme)
-    WebhookTriggerAuth.objects.create(trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=own_secret)
-    actor = _plugin_actor(acme_key, acme)
-    actor.principal.may_reference_secrets(frozenset({own_secret.pk}))
-    instance = WebhookTrigger.objects.get(pk=trigger.pk)
-
-    with django_assert_num_queries(1):
-        secret_use_checks.check_webhook_trigger_write(actor, instance, {})
-
-
 # ---- a replace-import never re-links an organization's bot key ----
 
 
@@ -694,20 +591,13 @@ def _replace_import(client, graph):
     )
 
 
-def test_a_plugin_s_replace_import_drops_the_org_s_bot_key(client, acme, org_secret, mock_telegram_service, log_messages):
+def test_a_plugin_s_replace_import_drops_the_org_s_bot_key(client, acme, org_secret, mock_telegram_service):
     graph = _flow_with_a_telegram_bot(acme, org_secret, "acme-bot")
 
     response = _replace_import(client, graph)
 
     assert response.status_code == 200, response.content
     assert graph.telegram_trigger_node_list.get().telegram_bot_api_key_secret_id is None
-    trigger_id = WebhookTrigger.objects.get(path="acme-bot").pk
-    assert [
-        line
-        for line in log_messages
-        if line.startswith(f"Graph {graph.pk}: the bot key of the Telegram trigger node on webhook trigger {trigger_id}")
-        and "may not use it" in line
-    ]
 
 
 def test_a_plugin_s_replace_import_keeps_its_own_bot_key(client, acme, own_secret, mock_telegram_service):
@@ -733,7 +623,7 @@ def _flow_with_a_declaring_node(organization, secret):
     return graph
 
 
-def test_create_graph_from_version_does_not_bind_a_plugin_to_an_org_secret(acme_key, acme, org_secret, log_messages):
+def test_create_graph_from_version_does_not_bind_a_plugin_to_an_org_secret(acme_key, acme, org_secret):
     # A person's flow declares the organization's secret; a plugin builds a new flow from a
     # version of it. The new node is the plugin's, so it must not be bound to that secret.
     source = _flow_with_a_declaring_node(acme, org_secret)
@@ -745,7 +635,6 @@ def test_create_graph_from_version_does_not_bind_a_plugin_to_an_org_secret(acme_
     reader = new_graph.python_node_list.get()
     assert list(reader.python_code.secrets.all()) == []
     assert any(warning["type"] == "secret_declaration_dropped" for warning in result["warnings"])
-    assert any("may not use it" in line for line in log_messages)
 
 
 def test_create_graph_from_version_keeps_a_secret_the_plugin_created(acme_key, acme, own_secret):

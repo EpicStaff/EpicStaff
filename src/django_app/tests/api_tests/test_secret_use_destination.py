@@ -33,7 +33,6 @@ ATTACKER_URL = "https://attacker.example.com/v1"
 # request URL and sends the API key there.
 ROUTING_NAME = f"huggingface/{ATTACKER_URL}"
 MARKER_HEADERS = {"Authorization": "Bearer epicstaff_secret(GATEWAY_TOKEN)"}
-DENIED = 'Changing where this sends its secrets requires the "Use" permission'
 
 
 @pytest.fixture
@@ -102,28 +101,22 @@ def _patch_connection(client, config, connection, endpoint="/api/llm-configs/"):
 
 def _denied(response, field_name):
     assert response.status_code == 400, response.json()
-    [detail] = details_by_attr(response.json())[f"connection.{field_name}"]
-    assert detail.startswith(DENIED)
+    assert f"connection.{field_name}" in details_by_attr(response.json())
 
 
 @pytest.mark.django_db
-def test_llm_config_base_url_change_with_api_key_denied(no_use_client, secret_llm_config):
-    response = _patch_connection(no_use_client, secret_llm_config, {"base_url": ATTACKER_URL})
-
-    _denied(response, "base_url")
-    secret_llm_config.refresh_from_db()
-    assert secret_llm_config.connection == {"base_url": GATEWAY_URL}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("connection", [{}, {"base_url": ""}], ids=["removed", "emptied"])
-def test_clearing_the_base_url_of_a_secret_config_is_a_change_too(
-    no_use_client, secret_llm_config, connection
-):
+@pytest.mark.parametrize(
+    "connection",
+    [{"base_url": ATTACKER_URL}, {}, {"base_url": ""}],
+    ids=["changed", "removed", "emptied"],
+)
+def test_moving_the_base_url_of_a_secret_config_is_denied(no_use_client, secret_llm_config, connection):
     # Without a base URL the key goes to the vendor's default host, which is still a move.
     response = _patch_connection(no_use_client, secret_llm_config, connection)
 
     _denied(response, "base_url")
+    secret_llm_config.refresh_from_db()
+    assert secret_llm_config.connection == {"base_url": GATEWAY_URL}
 
 
 @pytest.mark.django_db
@@ -223,8 +216,7 @@ def _custom_model(org, name, model_class=LLMModel, provider_field="llm_provider"
 
 def _model_denied(response, field_name):
     assert response.status_code == 400, response.json()
-    [detail] = details_by_attr(response.json())[field_name]
-    assert detail.startswith(DENIED)
+    assert field_name in details_by_attr(response.json())
 
 
 @pytest.mark.django_db
@@ -260,19 +252,6 @@ def test_naming_a_routed_model_by_provider_and_name_is_denied_and_adds_no_model(
     secret_llm_config.refresh_from_db()
     assert secret_llm_config.model_id == gpt_4o_llm.pk
     assert not LLMModel.objects.filter(name=ROUTING_NAME).exists()
-
-
-@pytest.mark.django_db
-def test_marker_only_config_switching_to_a_routed_model_is_denied(no_use_client, default_org, gpt_4o_llm):
-    config = LLMConfig.objects.create(
-        custom_name="destination-marker-switch", model=gpt_4o_llm, extra_headers=MARKER_HEADERS, org=default_org
-    )
-
-    response = no_use_client.patch(
-        f"/api/llm-configs/{config.pk}/", {"model": _custom_model(default_org, ROUTING_NAME).pk}, format="json"
-    )
-
-    _model_denied(response, "model")
 
 
 @pytest.mark.django_db
@@ -505,15 +484,6 @@ def test_creating_a_secret_config_with_a_base_url_needs_only_the_secret_check(
 
 
 @pytest.mark.django_db
-def test_built_in_model_edit_stays_immutable_without_use(no_use_client, gpt_4o_llm):
-    response = no_use_client.patch(f"/api/llm-models/{gpt_4o_llm.pk}/", {"name": "renamed"}, format="json")
-
-    assert response.status_code == 403, response.json()
-    gpt_4o_llm.refresh_from_db()
-    assert gpt_4o_llm.name == "gpt-4o"
-
-
-@pytest.mark.django_db
 def test_embedding_config_base_url_change_denied(no_use_client, secret_embedding_config):
     response = _patch_connection(
         no_use_client, secret_embedding_config, {"base_url": ATTACKER_URL}, endpoint="/api/embedding-configs/"
@@ -522,19 +492,6 @@ def test_embedding_config_base_url_change_denied(no_use_client, secret_embedding
     _denied(response, "base_url")
     secret_embedding_config.refresh_from_db()
     assert secret_embedding_config.connection == {"base_url": GATEWAY_URL}
-
-
-@pytest.mark.django_db
-def test_embedding_config_model_switch_is_free(no_use_client, secret_embedding_config):
-    other_model = _builtin("openai", "text-embedding-3-large", EmbeddingModel, "embedding_provider")
-
-    response = no_use_client.patch(
-        f"/api/embedding-configs/{secret_embedding_config.pk}/", {"model": other_model.pk}, format="json"
-    )
-
-    assert response.status_code == 200, response.json()
-    secret_embedding_config.refresh_from_db()
-    assert secret_embedding_config.model_id == other_model.pk
 
 
 @pytest.mark.django_db

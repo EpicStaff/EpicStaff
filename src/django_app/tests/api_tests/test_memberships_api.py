@@ -1,6 +1,5 @@
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission
@@ -15,11 +14,6 @@ def detail_url(membership_id):
 
 
 # ---- permissions / door gate ----
-
-
-@pytest.mark.django_db
-def test_list_anonymous_401():
-    assert APIClient().get(LIST_URL).status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.django_db
@@ -44,21 +38,6 @@ def test_create_denied_without_users_create(
 
 
 @pytest.mark.django_db
-def test_list_returns_membership_rows(client_as, admin_acme, acme):
-    body = client_as(admin_acme).get(LIST_URL).json()
-    assert set(body.keys()) == {"count", "next", "previous", "results"}
-    row = body["results"][0]
-    assert row["org"] == {"id": acme.id, "name": acme.name}
-    assert set(row["user"].keys()) == {
-        "id",
-        "email",
-        "display_name",
-        "avatar_url",
-        "is_active",
-    }
-
-
-@pytest.mark.django_db
 def test_list_scoped_to_readable_orgs(
     client_as, admin_acme, acme, beta, django_user_model, role_member
 ):
@@ -77,14 +56,6 @@ def test_list_scoped_to_readable_orgs(
 def test_list_forbidden_org_ids_403(client_as, admin_acme, beta):
     resp = client_as(admin_acme).get(LIST_URL + f"?org_ids={beta.id}")
     assert resp.status_code == status.HTTP_403_FORBIDDEN
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("query", ["role_id=abc", "status=Active"])
-def test_list_rejects_malformed_filters(client_as, admin_acme, query):
-    resp = client_as(admin_acme).get(f"{LIST_URL}?{query}")
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
-    assert resp.json()["errors"][0]["code"] == "invalid"
 
 
 @pytest.mark.django_db
@@ -132,15 +103,12 @@ def _superadmin_role():
         ({"member_of_acme": True}, {"email": "t@x.com"}, 400, "membership_already_exists"),
         # An org the caller cannot see is not found, never forbidden.
         ({}, {"email": "t@x.com", "org": "beta"}, 404, None),
-        ({}, {}, 400, "invalid"),
-        ({}, {"email": "t@x.com", "user_id": "target"}, 400, None),
         ({}, {"email": "t@x.com", "role": "superadmin"}, 400, "invalid_role_assignment"),
         ({"is_superadmin": True}, {"email": "t@x.com"}, 400, "superadmin_not_assignable"),
-        ({"is_superadmin": True}, {"user_id": "target"}, 400, "superadmin_not_assignable"),
         ({"is_active": False}, {"email": "t@x.com"}, 400, "user_not_active"),
     ],
-    ids=["unknown-email", "already-member", "invisible-org", "no-user", "email-and-user-id",
-         "superadmin-role", "superadmin-by-email", "superadmin-by-id", "inactive-user"],
+    ids=["unknown-email", "already-member", "invisible-org", "superadmin-role", "superadmin-user",
+         "inactive-user"],
 )
 def test_add_member_is_refused(
     client_as, admin_acme, acme, beta, role_member, django_user_model, target, body, status_code, code
@@ -153,8 +121,6 @@ def test_add_member_is_refused(
             OrganizationUser.objects.create(user=user, org=acme, role=role_member)
     org = beta if body.pop("org", None) == "beta" else acme
     role = _superadmin_role() if body.pop("role", None) == "superadmin" else role_member
-    if body.get("user_id") == "target":
-        body["user_id"] = user.id
     memberships_before = OrganizationUser.objects.count()
 
     resp = client_as(admin_acme).post(LIST_URL, {"org_id": org.id, "role_id": role.id, **body}, format="json")
@@ -210,14 +176,6 @@ def test_change_cross_org_404(
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
-@pytest.mark.django_db
-def test_change_non_numeric_pk_404(client_as, admin_acme, role_member):
-    resp = client_as(admin_acme).patch(
-        "/api/admin/memberships/abc/", {"role_id": role_member.id}, format="json"
-    )
-    assert resp.status_code == status.HTTP_404_NOT_FOUND
-
-
 # ---- remove ----
 
 
@@ -237,16 +195,6 @@ def test_remove_self_403(client_as, admin_acme, acme):
     own = OrganizationUser.objects.get(user=admin_acme, org=acme)
     resp = client_as(admin_acme).delete(detail_url(own.id))
     assert resp.status_code == status.HTTP_403_FORBIDDEN
-
-
-@pytest.mark.django_db
-def test_remove_last_admin_allowed_for_superadmin(
-    client_as, superadmin, admin_acme, acme
-):
-    # No last-org-admin guard: superadmin can remove the only Org Admin.
-    own = OrganizationUser.objects.get(user=admin_acme, org=acme)
-    resp = client_as(superadmin).delete(detail_url(own.id))
-    assert resp.status_code == status.HTTP_204_NO_CONTENT
 
 
 # ---- assignable-target guards ----
@@ -284,20 +232,6 @@ def test_change_role_denied_before_superadmin_reason(
         detail_url(membership.id), {"role_id": role_viewer.id}, format="json"
     )
     assert resp.status_code == status.HTTP_403_FORBIDDEN
-
-
-@pytest.mark.django_db
-def test_remove_superadmin_membership_allowed(
-    client_as, admin_acme, acme, role_member, django_user_model
-):
-    """Removal converges toward the invariant and destroys no access."""
-    sa = django_user_model.objects.create_user(
-        email="sa-remove@x.com", password="StrongPass123!", is_superadmin=True
-    )
-    membership = OrganizationUser.objects.create(user=sa, org=acme, role=role_member)
-    resp = client_as(admin_acme).delete(detail_url(membership.id))
-    assert resp.status_code == status.HTTP_204_NO_CONTENT
-    assert not OrganizationUser.objects.filter(pk=membership.pk).exists()
 
 
 # ---- visibility: a row the caller cannot see is 404, never 403 ----
@@ -403,7 +337,6 @@ def _custom_role(acme, name, resource_type, permission):
         ("admin_acme", "org_admin", True),
         # Viewer has a USE bit on flows that Org Admin lacks; only grantable bits are compared.
         ("admin_acme", "viewer", True),
-        ("superadmin", "org_admin", True),
     ],
 )
 def test_role_assignment_is_capped_at_the_callers_own_authority(

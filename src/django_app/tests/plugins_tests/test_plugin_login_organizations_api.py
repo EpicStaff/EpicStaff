@@ -5,7 +5,6 @@ from plugins.identity.plugin_login_tokens import issue_plugin_login_token
 from plugins.models import Plugin, PluginState
 from rbac.models import Organization, OrganizationUser
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import RefreshToken
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("login_platform")]
 
@@ -45,12 +44,6 @@ def test_the_list_is_the_caller_s_own_sorted_by_name_never_another_s(
     assert organizations == [{"id": acme.pk, "name": acme.name}, {"id": alpha.pk, "name": alpha.name}]
 
 
-def test_a_member_of_another_organization_sees_only_their_own(client_as, make_member, role_member, beta, weather_in_acme_and_beta):
-    beta_member = make_member(beta, role_member, "beta-member-chooser@example.com")
-
-    assert client_as(beta_member).get(URL).json()["organizations"] == [{"id": beta.pk, "name": beta.name}]
-
-
 def test_the_organization_header_plays_no_part(client_as, member_only, acme, beta, weather_in_acme_and_beta):
     client = client_as(member_only)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.pk))
@@ -81,27 +74,12 @@ def test_a_member_s_api_key_sees_what_the_member_sees(issue_api_key, member_only
     assert client.get(URL).json()["organizations"] == [{"id": acme.pk, "name": acme.name}]
 
 
-def test_a_jwt_caller_is_accepted(member_only, acme, weather_in_acme_and_beta):
-    client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(member_only).access_token}")
-
-    assert client.get(URL).json()["organizations"] == [{"id": acme.pk, "name": acme.name}]
-
-
-def test_anonymous_callers_and_plugin_login_tokens_are_not_authenticated(member_only, acme, weather_in_acme_and_beta):
+def test_a_plugin_login_token_is_not_authenticated(member_only, acme, weather_in_acme_and_beta):
     token = issue_plugin_login_token(user=member_only, org_id=acme.pk, grant_id=1, identifier="weather").token
     with_token = APIClient()
     with_token.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
-    assert APIClient().get(URL).status_code == 401
     assert with_token.get(URL).status_code == 401
-
-
-def test_an_unknown_plugin_is_not_found(client_as, member_only, weather_in_acme_and_beta):
-    response = client_as(member_only).get("/api/plugins/missing/login-organizations/")
-
-    assert response.status_code == 404
-    assert response.json()["errors"][0]["code"] == "plugin_not_found"
 
 
 def test_a_plugin_that_is_not_running_is_not_found(client_as, member_only, weather_in_acme_and_beta):

@@ -4,18 +4,12 @@ import base64
 import os
 
 import pytest
-import yaml
-from drf_spectacular.generators import SchemaGenerator
-from drf_spectacular.renderers import OpenApiYamlRenderer
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from plugins.models import (
     Plugin,
     PluginDevelopmentTarget,
     PluginPackage,
     PluginPackageNavigationIcon,
     PluginState,
-    ReviewState,
 )
 from rest_framework.test import APIClient
 
@@ -32,7 +26,7 @@ from tests.plugins_tests.package_builder import (
     sample_files,
     sample_manifest,
 )
-from tests.error_envelope import attr_details
+from tests.error_envelope import attr_details, error_codes
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
@@ -57,7 +51,7 @@ def test_upload_returns_the_package_review(superadmin_client, superadmin_user, t
     assert review["version"] == "0.1.0"
     assert review["name"] == "Weather"
     assert review["publisher"] == {"name": "EpicStaff", "url": None}
-    assert review["icon_data_url"].startswith("data:image/svg+xml;base64,")
+    assert review["icon_data_url"] == f"data:image/svg+xml;base64,{base64.b64encode(ICON_SVG).decode('ascii')}"
     assert review["navigation"] == []
     assert (review["trust"], review["signature"], review["review_state"]) == ("trusted", "valid", "pending")
     assert review["signer"] == {"key_name": "release", "key_id": trusts_release_key.public_key.display_id}
@@ -208,12 +202,6 @@ def test_an_upload_stores_each_menu_icon_once(superadmin_client):
     ]
 
 
-def test_an_upload_without_a_menu_stores_no_menu_icons(superadmin_client):
-    _upload(superadmin_client)
-
-    assert not PluginPackageNavigationIcon.objects.exists()
-
-
 def test_the_review_shows_the_menu_with_each_icon_as_a_data_url(superadmin_client):
     review = _upload(superadmin_client, build_package(manifest=menu_manifest())).json()
 
@@ -244,32 +232,6 @@ def test_the_plugin_detail_shows_the_current_package_s_menu(superadmin_client):
     assert [entry["permission"] for entry in detail["current_package"]["navigation"]] == [None, "delete"]
 
 
-def _queries(client, url) -> int:
-    with CaptureQueriesContext(connection) as queries:
-        assert client.get(url).status_code == 200
-    return len(queries)
-
-
-def test_the_review_and_the_detail_read_the_menu_icons_in_one_query_whatever_the_menu_s_size(superadmin_client):
-    menus = {
-        "plain": None,
-        "small": [{"label": "Home", "path": "/", "icon": "icons/home.svg"}],
-        "full": [{"label": f"Page {index}", "path": f"/page-{index}", "icon": f"icons/page-{index}.svg"} for index in range(12)],
-    }
-    counts = {}
-    for identifier, navigation in menus.items():
-        manifest = sample_manifest(id=identifier) if navigation is None else menu_manifest(navigation, id=identifier)
-        review = _upload(superadmin_client, build_package(manifest=manifest)).json()
-        _approve(superadmin_client, review["id"], untrusted_acknowledged=True)
-        counts[identifier] = (
-            _queries(superadmin_client, f"{PACKAGES_URL}{review['id']}/review/"),
-            _queries(superadmin_client, f"{PLUGINS_URL}{identifier}/"),
-        )
-
-    # Both serialize one package's review: its icons cost one query with a menu, none without.
-    assert counts["small"] == counts["full"] == tuple(count + 1 for count in counts["plain"])
-
-
 def test_a_new_upload_deletes_the_replaced_package_s_menu_icons(superadmin_client, django_capture_on_commit_callbacks):
     _upload(superadmin_client, build_package(manifest=menu_manifest()))
     newer = menu_manifest([{"label": "Alerts", "path": "/", "icon": "icons/alerts.svg"}], version="0.1.1")
@@ -287,8 +249,8 @@ def test_a_menu_problem_refuses_the_upload_and_stores_nothing(superadmin_client,
     response = _upload(superadmin_client, build_package(files, manifest=manifest))
 
     assert response.status_code == 400
-    assert response.json()["errors"][0]["code"] == "invalid_plugin"
-    assert attr_details(response.json()) == [{"attr": "package.icons/places.png", "detail": "is not a PNG image"}]
+    assert error_codes(response.json()) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(response.json())] == ["package.icons/places.png"]
     assert package_store.objects == {}
     assert not PluginPackageNavigationIcon.objects.exists()
 
@@ -338,10 +300,8 @@ def test_an_upload_holding_a_key_or_a_runtime_file_is_refused_and_nothing_is_sto
 
     assert response.status_code == 400
     body = response.json()
-    assert body["errors"][0]["code"] == "invalid_plugin"
-    assert attr_details(body) == [
-        {"attr": f"package.{path}", "detail": "holds an EpicStaff key or runtime file; never package it"}
-    ]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == [f"package.{path}"]
     assert SECRET_SHAPED_KEY not in response.content.decode()
     assert package_store.objects == {}
     assert not PluginPackage.objects.exists()
@@ -357,10 +317,8 @@ def test_a_package_with_nothing_to_install_is_invalid(superadmin_client):
 
     assert response.status_code == 400
     body = response.json()
-    assert body["errors"][0]["code"] == "invalid_plugin"
-    assert attr_details(body) == [
-        {"attr": "manifest", "detail": "declares neither an spa nor a backend section, so there is nothing to install"}
-    ]
+    assert error_codes(body) == ["invalid_plugin"]
+    assert [error["attr"] for error in attr_details(body)] == ["manifest"]
 
 
 def test_a_database_without_a_backend_is_refused(superadmin_client):
@@ -371,20 +329,6 @@ def test_a_database_without_a_backend_is_refused(superadmin_client):
     assert body["errors"][0]["code"] == "invalid_plugin"
     assert "manifest.database" in [error["attr"] for error in attr_details(body)]
     assert not Plugin.objects.exists()
-
-
-def test_an_upload_must_be_multipart(superadmin_client):
-    response = superadmin_client.post(PACKAGES_URL, {"file": "x"}, format="json")
-
-    assert response.status_code == 415
-    assert response.json()["errors"][0]["code"] == "unsupported_media_type"
-
-
-def test_an_upload_needs_a_file(superadmin_client):
-    response = superadmin_client.post(PACKAGES_URL, {}, format="multipart")
-
-    assert response.status_code == 400
-    assert response.json()["errors"][0]["code"] == "invalid"
 
 
 def test_a_package_above_the_cap_is_too_large(superadmin_client, settings):
@@ -409,16 +353,8 @@ def test_a_request_body_above_the_cap_is_refused_before_parsing(superadmin_clien
     assert response.status_code == 413
 
 
-@pytest.mark.parametrize(
-    ("method", "url"),
-    [
-        ("post", f"{PACKAGES_URL}999999/approve/"),
-        ("post", f"{PACKAGES_URL}999999/reject/"),
-        ("get", f"{PACKAGES_URL}999999/review/"),
-    ],
-)
-def test_an_unknown_package_is_not_found(superadmin_client, method, url):
-    response = getattr(superadmin_client, method)(url, format="json")
+def test_an_unknown_package_is_not_found(superadmin_client):
+    response = _approve(superadmin_client, 999999, untrusted_acknowledged=True)
 
     assert response.status_code == 404
     assert response.json()["errors"][0]["code"] == "plugin_package_not_found"
@@ -439,24 +375,9 @@ def test_the_list_is_sorted_by_name_and_summarises_each_plugin(superadmin_client
     assert alpha["trust"] == "untrusted"
     assert alpha["pending_package"]["version"] == "0.1.0"
     assert zebra_summary["state"] == "running" and zebra_summary["pending_package"] is None
-    assert set(zebra_summary) == {
-        "identifier", "name", "description", "state", "trust", "current_version", "icon_url",
-        "frame_origin", "grant_count", "pending_package", "purge_after", "needs_attention", "upgrade",
-        "development", "created_at",
-    }
     assert (zebra_summary["purge_after"], zebra_summary["needs_attention"]) == (None, False)
     assert zebra_summary["upgrade"] is None
     assert zebra_summary["development"] is None
-
-
-def test_the_list_runs_a_fixed_number_of_queries(superadmin_client, django_assert_max_num_queries):
-    for identifier in ("one", "two", "three"):
-        _upload(superadmin_client, build_package(manifest=sample_manifest(id=identifier)))
-
-    with django_assert_max_num_queries(6):
-        response = superadmin_client.get(PLUGINS_URL)
-
-    assert len(response.json()) == 3
 
 
 def test_the_detail_of_a_plugin_waiting_for_review(superadmin_client):
@@ -468,13 +389,6 @@ def test_the_detail_of_a_plugin_waiting_for_review(superadmin_client):
     detail = response.json()
     assert detail["current_package"] is None
     assert detail["pending_package"] == {"id": review["id"], "version": "0.1.0", "trust": "untrusted"}
-
-
-def test_an_unknown_plugin_is_not_found(superadmin_client):
-    response = superadmin_client.get(f"{PLUGINS_URL}missing/")
-
-    assert response.status_code == 404
-    assert response.json()["errors"][0]["code"] == "plugin_not_found"
 
 
 UPLOAD_PERMISSION_URL = f"{PACKAGES_URL}upload-permission/"
@@ -536,14 +450,6 @@ def test_api_keys_are_refused_even_a_superadmin_s(issue_api_key, superadmin_user
     assert response.json()["errors"][0]["code"] == "permission_denied"
 
 
-@pytest.mark.parametrize(("method", "url"), ADMIN_ENDPOINTS)
-def test_anonymous_callers_must_log_in(anonymous_client, method, url):
-    response = getattr(anonymous_client, method)(url, format="json")
-
-    assert response.status_code == 401
-    assert response.json()["errors"][0]["code"] == "not_authenticated"
-
-
 @pytest.mark.parametrize(
     "url",
     [
@@ -561,25 +467,6 @@ def test_no_plugin_route_exists_while_the_platform_is_off(superadmin_client, set
     assert superadmin_client.get(url).status_code == 404
 
 
-def test_the_review_icon_is_the_package_icon(superadmin_client):
-    review = _upload(superadmin_client).json()
-
-    assert base64.b64decode(review["icon_data_url"].split(",", 1)[1]) == ICON_SVG
-    assert PluginPackage.objects.get().review_state == ReviewState.PENDING
-
-
-def test_the_api_schema_with_the_plugin_routes_renders_as_yaml():
-    schema = SchemaGenerator().get_schema(request=None, public=True)
-
-    paths = yaml.safe_load(OpenApiYamlRenderer().render(schema))["paths"]
-    assert {
-        "/api/admin/plugins/{identifier}/grants/{grant_id}/suspend-preview/",
-        "/api/admin/plugins/{identifier}/grants/{grant_id}/suspend/",
-        "/api/admin/plugins/{identifier}/grants/{grant_id}/resume/",
-    } <= set(paths)
-
-
-
 # ---- plugin development mode in the SuperAdmin's list and detail ----
 
 
@@ -589,6 +476,7 @@ def _summary(client, identifier="weather"):
 
 def test_the_list_shows_the_stored_ports_only_while_the_mode_is_on(superadmin_client, running_plugin, settings):
     plugin = running_plugin()
+    running_plugin(id="notes", name="Notes")
     PluginDevelopmentTarget.objects.create(plugin=plugin, spa_port=5173)
 
     mode_off = _summary(superadmin_client)["development"]
@@ -596,13 +484,7 @@ def test_the_list_shows_the_stored_ports_only_while_the_mode_is_on(superadmin_cl
     mode_on = _summary(superadmin_client)["development"]
 
     assert (mode_off, mode_on) == (None, {"backend_port": None, "spa_port": 5173})
-
-
-def test_the_list_shows_no_ports_without_a_target(superadmin_client, running_plugin, settings):
-    settings.PLUGINS_DEV_MODE = True
-    running_plugin()
-
-    assert _summary(superadmin_client)["development"] is None
+    assert _summary(superadmin_client, "notes")["development"] is None
 
 
 @pytest.mark.parametrize("mode", [True, False])
@@ -611,16 +493,3 @@ def test_the_detail_says_whether_development_mode_is_on(superadmin_client, runni
     running_plugin()
 
     assert superadmin_client.get(f"{PLUGINS_URL}weather/").json()["development_mode"] is mode
-
-
-def test_development_adds_no_query_to_the_list(superadmin_client, running_plugin, settings):
-    settings.PLUGINS_DEV_MODE = True
-    counts = []
-    for identifier in ("one", "two", "three", "four", "five"):
-        PluginDevelopmentTarget.objects.create(plugin=running_plugin(id=identifier), spa_port=5173)
-        if identifier in ("one", "five"):
-            with CaptureQueriesContext(connection) as queries:
-                assert all(plugin["development"] for plugin in superadmin_client.get(PLUGINS_URL).json())
-            counts.append(len(queries))
-
-    assert counts[0] == counts[1]

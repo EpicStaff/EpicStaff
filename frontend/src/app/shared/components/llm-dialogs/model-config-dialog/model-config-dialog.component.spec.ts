@@ -148,6 +148,7 @@ const STORED_CONFIG: GetLlmConfigRequest = {
     output_cost_per_token: null,
     tags: [],
     created_at: null,
+    needs_prompt_cache_markers: false,
     created_by: null,
     last_edited_by: null,
     last_edited_at: null,

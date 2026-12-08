@@ -34,16 +34,16 @@ def test_converter_sends_id_and_separate_session(parent_and_child_graphs, separa
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("separate_session", [True, False])
-def test_copying_a_flow_keeps_separate_session(parent_and_child_graphs, default_org, separate_session):
+def test_copying_a_flow_keeps_separate_session(parent_and_child_graphs, default_org):
+    # True is not the field's default, so only a real copy of the value passes.
     parent, child = parent_and_child_graphs
     SubGraphNode.objects.create(
-        graph=parent, subgraph=child, node_name="sub", separate_session=separate_session
+        graph=parent, subgraph=child, node_name="sub", separate_session=True
     )
 
     copied_graph = GraphCopyService().copy(parent, org_id=default_org.id)
 
-    assert copied_graph.subgraph_node_list.get().separate_session is separate_session
+    assert copied_graph.subgraph_node_list.get().separate_session is True
 
 
 @pytest.mark.django_db

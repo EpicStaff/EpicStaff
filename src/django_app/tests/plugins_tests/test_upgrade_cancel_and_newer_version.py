@@ -100,31 +100,6 @@ def test_a_cancel_in_maintenance_brings_the_current_version_back_and_settles_the
     grant.refresh_from_db()
     assert (grant.state, grant.installed_version) == (GrantState.ACTIVE, "0.6.0")
     assert not (spa_root / "weather" / MAINTENANCE_FLAG).exists()
-    assert upgrade.pk
-
-
-def test_a_failed_migration_that_changed_nothing_can_be_cancelled(
-    weather, newer, upgrade_of, node_client, superadmin_client, django_capture_on_commit_callbacks
-):
-    upgrade = _to(node_client, upgrade_of(newer()), "migrating", django_capture_on_commit_callbacks)
-    _fail(upgrade)
-
-    assert _cancel(superadmin_client).status_code == 200
-
-
-def test_a_migration_of_the_new_version_in_the_ledger_prevents_the_cancel(
-    weather, newer, upgrade_of, node_client, superadmin_client, django_capture_on_commit_callbacks
-):
-    upgrade = _to(node_client, upgrade_of(newer()), "migrating", django_capture_on_commit_callbacks)
-    _fail(upgrade)
-    _ledger(weather, ("002_conditions.sql", SECOND_MIGRATION_SQL))
-
-    response = _cancel(superadmin_client)
-
-    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "upgrade_not_cancellable")
-    detail = superadmin_client.get(PLUGIN_URL).json()
-    assert detail["open_upgrade"]["database_changed"] is True
-    assert "cancel_upgrade" not in detail["allowed_actions"]
 
 
 def test_after_a_restore_the_upgrade_can_be_cancelled_again(
@@ -133,7 +108,9 @@ def test_after_a_restore_the_upgrade_can_be_cancelled_again(
     upgrade = _to(node_client, upgrade_of(newer()), "migrating", django_capture_on_commit_callbacks)
     _fail(upgrade)
     _ledger(weather, ("002_conditions.sql", SECOND_MIGRATION_SQL))
-    assert _cancel(superadmin_client).status_code == 409
+    response = _cancel(superadmin_client)
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "upgrade_not_cancellable")
+    assert "cancel_upgrade" not in superadmin_client.get(PLUGIN_URL).json()["allowed_actions"]
 
     _ledger(weather)
 

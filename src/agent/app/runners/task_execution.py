@@ -43,7 +43,8 @@ def _schema_valid_final_text(final_text: str | None, output_schema: dict) -> obj
     except json.JSONDecodeError:
         return None
 
-    return candidate if validate_output(candidate, output_schema).ok else None
+    outcome = validate_output(candidate, output_schema)
+    return outcome.parsed if outcome.ok else None
 
 
 async def run_task_through_loop(

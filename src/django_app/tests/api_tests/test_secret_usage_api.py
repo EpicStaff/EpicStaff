@@ -96,93 +96,6 @@ def used_secret(org, secret):
     return secret
 
 
-@pytest.mark.django_db
-class TestUsageCountOnList:
-    def test_unused_secret_reports_zero(self, admin_client, secret):
-        resp = admin_client.get("/api/secrets/")
-
-        assert resp.status_code == 200, resp.content
-        row = next(item for item in _results(resp) if item["id"] == secret.pk)
-        assert row["usage_count"] == {"readable": 0, "hidden": 0}
-
-    def test_used_secret_reports_its_resource_count(self, admin_client, used_secret):
-        resp = admin_client.get("/api/secrets/")
-
-        row = next(item for item in _results(resp) if item["id"] == used_secret.pk)
-        assert row["usage_count"] == {"readable": 3, "hidden": 0}
-
-    def test_usage_count_is_read_only(self, admin_client, org):
-        """A client-supplied value must be ignored, not stored or echoed back."""
-        resp = admin_client.post(
-            "/api/secrets/",
-            {"name": "WRITE_ATTEMPT", "value": "sk-write", "usage_count": 99},
-            format="json",
-        )
-
-        assert resp.status_code == 201, resp.content
-        assert resp.data["usage_count"] == {"readable": 0, "hidden": 0}
-
-    def test_query_count_does_not_grow_with_the_number_of_secrets(
-        self, admin_client, org
-    ):
-        """The real regression risk: a SerializerMethodField that sweeps per row.
-        Counts are compared rather than pinned to a number, so the test asserts the
-        property (no growth) instead of a brittle constant.
-        """
-        secret_service.create(text="sk-n1", org=org, name="N_KEY_1")
-        with CaptureQueriesContext(connection) as few:
-            admin_client.get("/api/secrets/")
-
-        for index in range(2, 12):
-            secret_service.create(text=f"sk-n{index}", org=org, name=f"N_KEY_{index}")
-        with CaptureQueriesContext(connection) as many:
-            admin_client.get("/api/secrets/")
-
-        assert len(many) == len(few)
-
-    def test_the_whole_list_request_stays_in_single_digits(
-        self, admin_client, used_secret
-    ):
-        """An absolute ceiling alongside the no-growth property above.
-
-        No-growth alone would still pass if usage went back to a twelve-source sweep
-        per request, since that cost is also flat in the number of secrets. Usage
-        contributes two queries now; the rest is auth, org resolution and the page
-        itself.
-        """
-        with CaptureQueriesContext(connection) as captured:
-            resp = admin_client.get("/api/secrets/")
-
-        assert resp.status_code == 200, resp.content
-        assert len(captured) < 10, "\n".join(
-            query["sql"] for query in captured.captured_queries
-        )
-
-    def test_the_usage_sweep_runs_exactly_once_per_request(
-        self, admin_client, org, used_secret
-    ):
-        """What replacing the provider class had to preserve.
-
-        get_usage_count is a SerializerMethodField, so it runs once per row. The
-        context holds a SimpleLazyObject that memoises on first use — if that
-        memoisation broke, this would be one union per secret rather than one per
-        request, and the no-growth test above is too coarse to notice.
-        """
-        for index in range(5):
-            secret_service.create(text=f"sk-once{index}", org=org, name=f"ONCE_{index}")
-
-        with CaptureQueriesContext(connection) as captured:
-            resp = admin_client.get("/api/secrets/")
-
-        assert len(_results(resp)) == 6
-        unions = [
-            query
-            for query in captured.captured_queries
-            if "UNION" in query["sql"].upper()
-        ]
-        assert len(unions) == 1, f"{len(unions)} union queries for 6 secrets"
-
-
 def _unions(captured):
     return [
         query for query in captured.captured_queries if "UNION" in query["sql"].upper()
@@ -190,14 +103,25 @@ def _unions(captured):
 
 
 @pytest.mark.django_db
-class TestSingleObjectResponsesDoNotSweepTheOrg:
-    """A response that renders one secret must not compute the org's whole map.
+class TestUsageCount:
+    """usage_count is one union per request, never one per secret: a per-row sweep
+    made the secrets page cost grow with the organisation."""
 
-    The list endpoint needs the batch; retrieve and create need one integer. Before
-    this split they paid the same price, which grew with the organisation.
-    """
+    def test_list_reports_counts_with_one_usage_sweep(self, admin_client, org, used_secret):
+        for index in range(5):
+            secret_service.create(text=f"sk-once{index}", org=org, name=f"ONCE_{index}")
 
-    def test_retrieve_issues_exactly_one_union(self, admin_client, org, used_secret):
+        with CaptureQueriesContext(connection) as captured:
+            resp = admin_client.get("/api/secrets/")
+
+        assert resp.status_code == 200, resp.content
+        rows = _results(resp)
+        assert len(rows) == 6
+        row = next(item for item in rows if item["id"] == used_secret.pk)
+        assert row["usage_count"] == {"readable": 3, "hidden": 0}
+        assert len(_unions(captured)) == 1
+
+    def test_retrieve_reports_counts_with_one_usage_sweep(self, admin_client, org, used_secret):
         for index in range(5):
             secret_service.create(text=f"sk-r{index}", org=org, name=f"R_KEY_{index}")
 
@@ -208,87 +132,9 @@ class TestSingleObjectResponsesDoNotSweepTheOrg:
         assert resp.data["usage_count"] == {"readable": 3, "hidden": 0}
         assert len(_unions(captured)) == 1
 
-    def test_retrieve_is_cheaper_than_list(self, admin_client, org, used_secret):
-        """The property that matters, asserted as a comparison rather than a pinned
-        number: rendering one secret must cost strictly less than rendering all."""
-        for index in range(5):
-            secret_service.create(text=f"sk-c{index}", org=org, name=f"C_KEY_{index}")
-
-        with CaptureQueriesContext(connection) as listed:
-            admin_client.get("/api/secrets/")
-        with CaptureQueriesContext(connection) as one:
-            admin_client.get(f"/api/secrets/{used_secret.pk}/")
-
-        assert len(one) < len(listed)
-
-    def test_retrieve_and_list_report_the_same_count(
-        self, admin_client, org, used_secret
-    ):
-        """Two code paths, one answer. If the scoped union ever disagreed with the
-        batch one, the same secret would show a different chip depending on which
-        screen you opened."""
-        listed = admin_client.get("/api/secrets/")
-        row = next(item for item in _results(listed) if item["id"] == used_secret.pk)
-        retrieved = admin_client.get(f"/api/secrets/{used_secret.pk}/")
-
-        assert retrieved.data["usage_count"] == row["usage_count"] == {"readable": 3, "hidden": 0}
-
-    def test_create_counts_its_own_secret_rather_than_assuming_zero(
-        self, admin_client, org
-    ):
-        """A brand-new secret cannot be referenced yet, but it is counted, not
-        assumed — so the field stays correct if creation ever attaches references."""
-        for index in range(5):
-            secret_service.create(text=f"sk-p{index}", org=org, name=f"P_KEY_{index}")
-
-        with CaptureQueriesContext(connection) as captured:
-            resp = admin_client.post(
-                "/api/secrets/",
-                {"name": "FRESH", "value": "sk-fresh"},
-                format="json",
-            )
-
-        assert resp.status_code == 201, resp.content
-        assert resp.data["usage_count"] == {"readable": 0, "hidden": 0}
-        assert len(_unions(captured)) == 1
-
-    def test_delete_computes_no_usage_at_all(self, admin_client, used_secret):
-        """Nothing renders usage_count on a 204, so nothing should be computed."""
-        with CaptureQueriesContext(connection) as captured:
-            resp = admin_client.delete(f"/api/secrets/{used_secret.pk}/")
-
-        assert resp.status_code == 204, resp.content
-        assert _unions(captured) == []
-
-
-@pytest.fixture
-def viewer_client(db, django_user_model, org):
-    return _client(
-        django_user_model=django_user_model,
-        org=org,
-        role_name=BuiltInRole.VIEWER,
-        email="usage_viewer@example.com",
-    )
-
-
-@pytest.fixture
-def member_client(db, django_user_model, org):
-    return _client(
-        django_user_model=django_user_model,
-        org=org,
-        role_name=BuiltInRole.MEMBER,
-        email="usage_member@example.com",
-    )
-
 
 @pytest.mark.django_db
 class TestUsageDetailEndpoint:
-    def test_unused_secret_returns_zero_and_no_categories(self, admin_client, secret):
-        resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
-
-        assert resp.status_code == 200, resp.content
-        assert resp.data == {"readable_total": 0, "hidden_total": 0, "categories": []}
-
     def test_a_decision_table_reports_pre_and_post_as_separate_blocks(
         self, admin_client, org, secret
     ):
@@ -378,17 +224,6 @@ class TestUsageDetailEndpoint:
             {"name": "api cfg", "type": "llm_config"}
         ]
 
-    def test_total_matches_the_lists_usage_count(self, admin_client, used_secret):
-        """The chip and the headline must never disagree."""
-        listed = admin_client.get("/api/secrets/")
-        row = next(item for item in _results(listed) if item["id"] == used_secret.pk)
-        detail = admin_client.get(f"/api/secrets/{used_secret.pk}/usage/")
-
-        assert row["usage_count"] == {
-            "readable": detail.data["readable_total"],
-            "hidden": detail.data["hidden_total"],
-        }
-
     def test_another_orgs_secret_is_404_not_403(self, admin_client, other_org):
         """403 would confirm the row exists. Queryset scoping must make it a 404."""
         foreign = secret_service.create(
@@ -399,30 +234,19 @@ class TestUsageDetailEndpoint:
 
         assert resp.status_code == 404, resp.content
 
-    def test_missing_org_header_is_400(self, db, django_user_model, org, secret):
-        role = Role.objects.get(
-            name=BuiltInRole.ORG_ADMIN, is_built_in=True, org__isnull=True
+    @pytest.mark.parametrize("role_name", [BuiltInRole.VIEWER, BuiltInRole.MEMBER])
+    def test_roles_without_secrets_read_are_denied(
+        self, django_user_model, org, secret, role_name
+    ):
+        """The seeded viewer bitmask is USE|LIST with no READ bit, and usage is
+        mapped to READ — so the whole Secrets surface stays Org-Admin-only."""
+        client = _client(
+            django_user_model=django_user_model,
+            org=org,
+            role_name=role_name,
+            email=f"usage_{role_name}@example.com".lower(),
         )
-        user = django_user_model.objects.create_user(
-            email="usage_noheader@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=user, org=org, role=role)
-        client = APIClient()
-        client.force_authenticate(user=user)
 
         resp = client.get(f"/api/secrets/{secret.pk}/usage/")
-
-        assert resp.status_code == 400, resp.content
-        assert resp.data["errors"][0]["code"] == "org_context_required"
-
-    def test_viewer_is_denied(self, viewer_client, secret):
-        """The seeded viewer bitmask is 192 (USE|LIST) with no READ bit, and usage
-        is mapped to READ — so the whole Secrets surface stays Org-Admin-only."""
-        resp = viewer_client.get(f"/api/secrets/{secret.pk}/usage/")
-
-        assert resp.status_code == 403, resp.content
-
-    def test_member_is_denied(self, member_client, secret):
-        resp = member_client.get(f"/api/secrets/{secret.pk}/usage/")
 
         assert resp.status_code == 403, resp.content

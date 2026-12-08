@@ -6,7 +6,7 @@ from tables.models.realtime_models import OpenAIRealtimeConfig
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_text
+from tests.error_envelope import details_by_attr
 
 pytestmark = pytest.mark.django_db
 
@@ -27,20 +27,21 @@ def _create(client, transcription_model_name):
     )
 
 
-@pytest.mark.parametrize("name", ["gpt-4o-transcribe", "whisper-1", None])
-def test_catalog_transcription_model_or_none_is_accepted(client, name):
+@pytest.mark.parametrize(
+    ("name", "expected_status"),
+    [("gpt-4o-transcribe", 201), (None, 201), ("gpt-4o", 400), ("whisper-imaginary", 400)],
+    ids=["catalog-transcription-model", "none", "non-transcription-model", "unknown-name"],
+)
+def test_only_catalog_transcription_models_or_none_are_accepted(client, name, expected_status):
     response = _create(client, name)
 
-    assert response.status_code == 201, response.data
-    assert OpenAIRealtimeConfig.objects.get(id=response.data["id"]).transcription_model_name == name
-
-
-@pytest.mark.parametrize("name", ["gpt-4o", "whisper-imaginary"])
-def test_a_name_the_catalog_does_not_list_gets_400(client, name):
-    response = _create(client, name)
-
-    assert response.status_code == 400
-    assert error_text(response.data).startswith("transcription_model_name: ")
+    assert response.status_code == expected_status, response.data
+    if expected_status == 201:
+        stored = OpenAIRealtimeConfig.objects.get(id=response.data["id"])
+        assert stored.transcription_model_name == name
+    else:
+        assert list(details_by_attr(response.data)) == ["transcription_model_name"]
+        assert not OpenAIRealtimeConfig.objects.filter(custom_name="voice").exists()
 
 
 def test_a_stored_name_left_unchanged_still_saves(client, acme):
@@ -55,3 +56,5 @@ def test_a_stored_name_left_unchanged_still_saves(client, acme):
     )
 
     assert response.status_code == 200, response.data
+    config.refresh_from_db()
+    assert (config.custom_name, config.transcription_model_name) == ("new", "whisper-legacy")

@@ -16,6 +16,7 @@ import django_app.urls  # noqa: F401 -- imports every view module, registering e
 from tables.utils.mixins import SSEMixin
 from tables.views.flow_assistant_views import FlowAssistantStreamView
 from tables.views.sse_views import RunSessionSSEView
+from tests.error_envelope import error_codes
 
 
 def _all_subclasses(cls):
@@ -77,49 +78,21 @@ class _StreamRefusingEveryone(SSEMixin):
 
 
 @pytest.mark.parametrize(
-    ("refusal", "expected_status", "expected_body"),
+    ("refusal", "expected_status", "expected_code"),
     [
-        (
-            NotFound("Conversation not found."),
-            404,
-            {
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "not_found",
-                        "detail": "Conversation not found.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
-        ),
-        (
-            PermissionDenied(),
-            403,
-            {
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "permission_denied",
-                        "detail": "You do not have permission to perform this action.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
-        ),
+        (NotFound("Conversation not found."), 404, "not_found"),
+        (PermissionDenied(), 403, "permission_denied"),
     ],
     ids=["not_found", "permission_denied"],
 )
-def test_a_refused_stream_answers_with_the_api_error_body(refusal, expected_status, expected_body):
+def test_a_refused_stream_answers_with_the_api_error_body(refusal, expected_status, expected_code):
     view = _StreamRefusingEveryone()
     view.refusal = refusal
 
     response = async_to_sync(view.authorize)(request=None)
 
     assert response.status_code == expected_status
-    assert json.loads(response.content) == expected_body
+    assert error_codes(json.loads(response.content)) == [expected_code]
 
 
 def test_a_missing_ticket_is_refused_before_authorize_runs():
@@ -128,14 +101,4 @@ def test_a_missing_ticket_is_refused_before_authorize_runs():
     response = async_to_sync(view)(RequestFactory().get("/stream/"))
 
     assert response.status_code == 401
-    assert json.loads(response.content) == {
-        "type": "client_error",
-        "errors": [
-            {
-                "code": "invalid_sse_ticket",
-                "detail": "Invalid or expired SSE ticket.",
-                "attr": None,
-                "context": None,
-            }
-        ],
-    }
+    assert error_codes(json.loads(response.content)) == ["invalid_sse_ticket"]

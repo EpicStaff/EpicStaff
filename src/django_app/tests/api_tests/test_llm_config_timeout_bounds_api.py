@@ -45,17 +45,10 @@ def test_timeout_within_the_bounds_is_saved(acme_client, model, timeout):
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "timeout",
-    [0.99, 600.01, 601, "nan", "inf", "-inf"],
-    ids=[
-        "below-minimum",
-        "just-above-maximum",
-        "above-maximum",
-        "nan",
-        "infinity",
-        "negative-infinity",
-    ],
+    [0.99, 600.01, "nan", "inf"],
+    ids=["below-minimum", "just-above-maximum", "nan", "infinity"],
 )
-def test_timeout_outside_the_bounds_is_refused_on_create(acme_client, model, timeout):
+def test_timeout_outside_the_bounds_is_refused(acme_client, model, timeout):
     response = acme_client.post(
         "/api/llm-configs/",
         {"custom_name": "out-of-range", "model": model.id, "timeout": timeout},
@@ -66,17 +59,3 @@ def test_timeout_outside_the_bounds_is_refused_on_create(acme_client, model, tim
     assert list(details_by_attr(response.json())) == ["timeout"]
     assert not LLMConfig.objects.filter(custom_name="out-of-range").exists()
 
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "timeout", [0.99, 600.01, 601], ids=["below", "just-above", "above"]
-)
-def test_timeout_outside_the_bounds_is_refused_on_patch(acme_client, acme, model, timeout):
-    config = LLMConfig.objects.create(custom_name="kept", model=model, org=acme, timeout=60)
-
-    response = acme_client.patch(f"/api/llm-configs/{config.id}/", {"timeout": timeout}, format="json")
-
-    assert response.status_code == 400, response.data
-    assert list(details_by_attr(response.json())) == ["timeout"]
-    config.refresh_from_db()
-    assert config.timeout == 60

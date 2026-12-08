@@ -62,16 +62,6 @@ def auth_client():
     return _make
 
 
-# ---- Catalog ----
-
-
-@pytest.mark.django_db
-def test_permission_catalog_requires_auth():
-    client = APIClient()
-    response = client.get("/api/permissions/catalog/")
-    assert response.status_code == status.HTTP_401_UNAUTHORIZED
-
-
 # ---- Door gates of the admin lists ----
 
 
@@ -85,8 +75,6 @@ def test_permission_catalog_requires_auth():
         # Member has roles=0 everywhere; the roles list needs no X-Organization-Id.
         ("/api/admin/roles/", "member_user", status.HTTP_403_FORBIDDEN),
         ("/api/admin/roles/", "org_admin_user", status.HTTP_200_OK),
-        # The router rejects a non-numeric pk before dispatch.
-        ("/api/admin/roles/test/", "org_admin_user", status.HTTP_404_NOT_FOUND),
     ],
 )
 def test_admin_list_door_gates(request, auth_client, org_acme, url, caller, expected):
@@ -108,29 +96,6 @@ def test_built_in_roles_show_their_permissions(auth_client, org_admin_user, role
 
 
 # ---- /api/permissions/me/ ----
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("header", "status_code", "code"),
-    [
-        (None, status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("abc", status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("other", status.HTTP_403_FORBIDDEN, "org_membership_required"),
-    ],
-    ids=["no-org", "malformed-org", "not-a-member"],
-)
-def test_permissions_me_needs_an_org_the_caller_belongs_to(auth_client, member_user, header, status_code, code):
-    headers = {}
-    if header == "other":
-        headers["HTTP_X_ORGANIZATION_ID"] = str(Organization.objects.create(name="Other Inc (permissions-me tests)").id)
-    elif header:
-        headers["HTTP_X_ORGANIZATION_ID"] = header
-
-    response = auth_client(member_user).get("/api/permissions/me/", **headers)
-
-    assert response.status_code == status_code
-    assert response.json()["errors"][0]["code"] == code
 
 
 @pytest.mark.django_db

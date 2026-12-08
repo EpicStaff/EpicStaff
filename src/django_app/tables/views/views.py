@@ -769,9 +769,16 @@ class InitRealtimeAPIView(APIView):
                 code="realtime_agent_not_configured",
             ) from error
         except DjangoValidationError as error:
-            # The realtime part has no usable provider config: the caller's to fix.
+            # The realtime part has no usable provider config: the caller's to fix. The
+            # service's text names internal models and ids, so it goes to the log only.
+            logger.warning(
+                "Realtime agent {} has no usable provider config: {}",
+                agent_definition_id,
+                error.messages,
+            )
             raise ValidationError(
-                {"agent_definition_id": error.messages}, code="realtime_agent_not_configured"
+                {"agent_definition_id": ["This agent has no voice provider set up."]},
+                code="realtime_agent_not_configured",
             ) from error
         return Response(data={"connection_key": connection_key}, status=status.HTTP_201_CREATED)
 

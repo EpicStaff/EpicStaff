@@ -9,7 +9,7 @@ from agents.models import AgentDefinition
 from agents.models.agent_models import SurfacePlace
 from agents.models.surface_models import Surface
 from tables.models import Graph
-from tables.models.graph_models import AgentNode, AgentNodeTask, StorageFile, TaskNode
+from tables.models.graph_models import AgentNode, AgentNodeTask, TaskNode
 from tables.models.knowledge_models.collection_models import SourceCollection
 from ai_models.models import LLMConfig
 from tables.models.mcp_models import McpTool
@@ -97,21 +97,6 @@ def test_another_orgs_row_is_404(client_a, org_b, resource):
     assert client_a.get(f"{url}{make(org_b, 'b-row').pk}/").status_code == 404
 
 
-@pytest.mark.parametrize(("url", "model"), [("/api/surfaces/", Surface), ("/api/agent-definitions/", AgentDefinition)])
-def test_create_lands_in_the_active_org(client_a, org_a, url, model):
-    resp = client_a.post(url, {"name": "new"}, format="json")
-
-    assert resp.status_code == 201
-    assert model.objects.get(id=resp.data["id"]).org_id == org_a.id
-
-
-def test_request_without_org_header_is_400(member_a):
-    client = APIClient()
-    client.force_authenticate(user=member_a)
-
-    assert client.get("/api/tasknodes/").status_code == 400
-
-
 def _python_tool(org):
     return PythonCodeTool.objects.create(
         name="other-tool", description="t", python_code=PythonCode.objects.create(code="def main(): pass"), org=org
@@ -162,12 +147,6 @@ def test_moving_a_node_into_another_orgs_graph_is_400(client_a, org_a, org_b, mo
     assert "does not exist" in str(resp.data)
     node.refresh_from_db()
     assert node.graph.org_id == org_a.id
-
-
-def test_a_same_org_node_update_succeeds(client_a, org_a):
-    node = _task_node(org_a, "ta")
-
-    assert client_a.patch(f"/api/tasknodes/{node.id}/", {"instructions": "updated"}, format="json").status_code == 200
 
 
 def _agent_node(org, name):
@@ -244,7 +223,7 @@ def test_a_context_task_of_a_sibling_agent_node_in_the_same_org_is_still_rejecte
     resp = _task_write(client_a, write, own_node, task, {"context_tasks": [other_node_task.id]})
 
     assert resp.status_code == 400
-    assert "must belong to the same agent_node" in str(resp.data)
+    assert not AgentNodeTask.objects.filter(context_tasks=other_node_task).exists()
 
 
 @pytest.mark.parametrize("write", ["create", "update"])

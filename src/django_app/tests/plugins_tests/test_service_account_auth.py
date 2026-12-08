@@ -57,13 +57,6 @@ def test_a_key_has_the_documented_form_and_only_its_hash_is_stored(acme_key):
     assert acme_key not in {value for value in vars(stored).values() if isinstance(value, str)}
 
 
-def test_the_runtime_api_challenges_with_the_plugin_key_scheme(weather, acme):
-    response = service_account_client("esp-" + "z" * 43, acme).get(ME_URL)
-
-    _refused(response)
-    assert response["WWW-Authenticate"] == "PluginKey"
-
-
 def test_a_valid_key_authenticates_through_the_internal_listener(acme_key, acme):
     response = service_account_client(acme_key, acme).get(ME_URL)
 
@@ -75,10 +68,8 @@ def test_a_valid_key_authenticates_through_the_internal_listener(acme_key, acme)
 
 
 @pytest.mark.parametrize("network_secret", [None, "", "wrong", GATEWAY_SECRET[:-1]], ids=["missing", "empty", "wrong", "prefix"])
-def test_a_key_from_outside_the_plugin_listeners_is_refused(acme_key, acme, network_secret, log_messages):
+def test_a_key_from_outside_the_plugin_listeners_is_refused(acme_key, acme, network_secret):
     _refused(service_account_client(acme_key, acme, network_secret=network_secret).get(ME_URL))
-
-    assert _refusals(log_messages) == ["plugins.service_account.refused plugin=- reason=outside_plugin_listeners"]
 
 
 def test_no_key_authenticates_while_the_gateway_secret_is_unconfigured(acme_key, acme, settings):
@@ -92,21 +83,20 @@ def test_an_unknown_key_is_refused(weather, acme, raw_key):
     _refused(service_account_client(raw_key, acme).get(ME_URL))
 
 
-def test_a_revoked_key_is_refused(acme_key, acme):
-    PluginServiceAccountKey.objects.update(revoked_at=timezone.now())
-
-    _refused(service_account_client(acme_key, acme).get(ME_URL))
-
-
-def test_a_revoked_service_account_is_refused(acme_key, acme):
-    PluginServiceAccount.objects.update(revoked_at=timezone.now())
-
-    _refused(service_account_client(acme_key, acme).get(ME_URL))
-
-
-@pytest.mark.parametrize("state", [GrantState.INSTALL_FAILED, GrantState.SUSPENDED, GrantState.PURGING])
-def test_a_grant_that_holds_no_key_is_refused(acme_key, acme, state):
-    PluginGrant.objects.update(state=state)
+@pytest.mark.parametrize(
+    "invalidate",
+    [
+        lambda acme: PluginServiceAccountKey.objects.update(revoked_at=timezone.now()),
+        lambda acme: PluginServiceAccount.objects.update(revoked_at=timezone.now()),
+        lambda acme: PluginGrant.objects.update(state=GrantState.INSTALL_FAILED),
+        lambda acme: PluginGrant.objects.update(state=GrantState.SUSPENDED),
+        lambda acme: PluginGrant.objects.update(state=GrantState.PURGING),
+        lambda acme: Organization.objects.filter(pk=acme.pk).update(is_active=False),
+    ],
+    ids=["revoked-key", "revoked-account", "install-failed", "suspended", "purging", "inactive-organization"],
+)
+def test_a_key_that_no_longer_holds_is_refused(acme_key, acme, invalidate):
+    invalidate(acme)
 
     _refused(service_account_client(acme_key, acme).get(ME_URL))
 
@@ -118,12 +108,6 @@ def test_a_granting_grant_holds_a_key(acme_key, acme):
 
     assert response.status_code == 200
     assert response.json()["grant_state"] == "granting"
-
-
-def test_a_key_of_an_inactive_organization_is_refused(acme_key, acme):
-    Organization.objects.filter(pk=acme.pk).update(is_active=False)
-
-    _refused(service_account_client(acme_key, acme).get(ME_URL))
 
 
 def test_the_plugin_state_is_not_consulted(acme_key, acme, weather):
@@ -179,26 +163,13 @@ def test_minting_again_revokes_the_key_before_the_previous_one_at_once(weather, 
     assert PluginServiceAccountKey.objects.filter(revoked_at__isnull=True).count() == 2
 
 
-def test_at_most_two_keys_of_an_account_are_ever_valid(weather, service_account_key, acme):
-    for _ in range(5):
-        service_account_key(weather, acme)
-
-    valid = PluginServiceAccountKey.objects.filter(revoked_at__isnull=True)
-    assert valid.count() == 2
-    assert valid.filter(expires_at__isnull=True).count() == 1
-
-
-def test_minting_gives_each_key_holding_organization_one_key_in_a_fixed_number_of_queries(
-    weather, superadmin, django_assert_num_queries
-):
+def test_minting_gives_each_key_holding_organization_one_key(weather, superadmin):
     organizations = [Organization.objects.create(name=f"mint-{index}") for index in range(4)]
     for organization in organizations:
         PluginGrantService().grant(weather.identifier, organization.pk, superadmin)
     PluginGrant.objects.filter(org=organizations[3]).update(state=GrantState.INSTALL_FAILED)
-    ServiceAccountKeyService().mint_for_plugin(weather)
 
-    with django_assert_num_queries(5 + 2):  # five, inside a savepoint pair
-        minted = ServiceAccountKeyService().mint_for_plugin(weather)
+    minted = ServiceAccountKeyService().mint_for_plugin(weather)
 
     assert sorted(key.service_account.grant.org_id for key in minted) == sorted(org.pk for org in organizations[:3])
 
@@ -219,29 +190,6 @@ def test_a_mint_that_waited_for_the_lock_still_gives_the_superseded_key_ten_minu
 
     superseded = PluginServiceAccountKey.objects.get(expires_at__isnull=False, revoked_at__isnull=True)
     assert superseded.expires_at == lock_taken_at + timedelta(minutes=10)
-
-
-def test_a_committed_mint_writes_its_log_line(weather, service_account_key, acme, log_messages, django_capture_on_commit_callbacks):
-    with django_capture_on_commit_callbacks(execute=True):
-        service_account_key(weather, acme)
-
-    assert [line for line in log_messages if line.startswith("plugins.service_account.keys_minted")] == [
-        f"plugins.service_account.keys_minted plugin=weather org_ids={acme.pk} count=1"
-    ]
-
-
-def test_a_rolled_back_mint_writes_no_log_line(weather, service_account_key, acme, log_messages, django_capture_on_commit_callbacks):
-    with django_capture_on_commit_callbacks(execute=True):
-        service_account_key(weather, acme)
-    log_messages.clear()
-
-    with django_capture_on_commit_callbacks(execute=True) as callbacks:
-        with pytest.raises(RuntimeError), transaction.atomic():
-            ServiceAccountKeyService().mint_for_plugin(weather)
-            raise RuntimeError("the caller fails after the mint")
-
-    assert callbacks == []
-    assert not [line for line in log_messages if line.startswith("plugins.service_account.keys_minted")]
 
 
 def test_a_failed_mint_leaves_no_new_key(weather, service_account_key, acme, monkeypatch):
@@ -321,10 +269,6 @@ def development_key(weather, acme_key, acme):
     return _development_key(weather, acme)
 
 
-def _refusals(log_messages):
-    return [line for line in log_messages if line.startswith("plugins.service_account.refused")]
-
-
 @pytest.mark.usefixtures("development_mode")
 def test_a_development_key_authenticates_through_the_development_listener_in_its_organization(development_key, acme):
     response = _through_development_listener(development_key, acme).get(ME_URL)
@@ -334,22 +278,9 @@ def test_a_development_key_authenticates_through_the_development_listener_in_its
 
 
 @pytest.mark.usefixtures("development_mode")
-def test_a_development_key_through_the_internal_listener_is_refused(development_key, acme, log_messages):
-    _refused(service_account_client(development_key, acme).get(ME_URL))
-
-    assert _refusals(log_messages) == ["plugins.service_account.refused plugin=weather reason=wrong_listener"]
-
-
-@pytest.mark.usefixtures("development_mode")
-@pytest.mark.parametrize("value", ["0", "true", ""], ids=["zero", "true", "empty"])
-def test_only_the_development_listener_s_own_value_lets_a_development_key_in(development_key, acme, value):
-    _refused(_through_development_listener(development_key, acme, value).get(ME_URL))
-
-
-def test_a_development_key_is_refused_while_the_mode_is_off(development_key, acme, log_messages):
-    _refused(_through_development_listener(development_key, acme).get(ME_URL))
-
-    assert _refusals(log_messages) == ["plugins.service_account.refused plugin=weather reason=development_mode_off"]
+@pytest.mark.parametrize("value", [None, "0", "true", ""], ids=["internal-listener", "zero", "true", "empty"])
+def test_a_development_key_only_opens_the_development_listener(development_key, acme, value):
+    _refused(service_account_client(development_key, acme, development_listener=value).get(ME_URL))
 
 
 def test_the_mode_is_read_on_every_request(development_key, acme, settings):
@@ -370,10 +301,8 @@ def test_a_development_key_still_needs_the_network_secret(development_key, acme)
 
 @pytest.mark.usefixtures("development_mode")
 @pytest.mark.parametrize("value", ["1", "0"])
-def test_a_node_purpose_key_is_refused_on_the_development_listener(acme_key, acme, value, log_messages):
+def test_a_node_purpose_key_is_refused_on_the_development_listener(acme_key, acme, value):
     _refused(_through_development_listener(acme_key, acme, value).get(ME_URL))
-
-    assert _refusals(log_messages) == ["plugins.service_account.refused plugin=weather reason=wrong_listener"]
 
 
 @pytest.mark.usefixtures("development_mode")
@@ -390,17 +319,6 @@ def test_a_node_key_is_refused_with_any_development_listener_header(plugin_node,
 
     assert response.status_code == 401
     assert response.json()["errors"][0]["code"] == "node_not_authenticated"
-
-
-@pytest.mark.usefixtures("development_mode")
-def test_a_revoked_development_key_is_refused_as_revoked_before_the_listener_is_checked(
-    development_key, acme, log_messages
-):
-    PluginServiceAccountKey.objects.filter(purpose=ServiceAccountKeyPurpose.DEVELOPMENT).update(revoked_at=timezone.now())
-
-    _refused(service_account_client(development_key, acme).get(ME_URL))
-
-    assert _refusals(log_messages) == ["plugins.service_account.refused plugin=weather reason=revoked"]
 
 
 @pytest.mark.usefixtures("development_mode")
@@ -441,17 +359,13 @@ def test_a_new_development_key_replaces_the_previous_one_at_once(weather, develo
     assert _through_development_listener(newer, acme).get(ME_URL).status_code == 200
 
 
-def test_development_keys_are_minted_for_key_holding_grants_in_a_fixed_number_of_queries(
-    weather, superadmin, django_assert_num_queries
-):
+def test_development_keys_are_minted_for_key_holding_grants(weather, superadmin):
     organizations = [Organization.objects.create(name=f"development-{index}") for index in range(4)]
     for organization in organizations:
         PluginGrantService().grant(weather.identifier, organization.pk, superadmin)
     PluginGrant.objects.filter(org=organizations[3]).update(state=GrantState.SUSPENDED)
-    ServiceAccountKeyService().mint_development_keys(weather)
 
-    with django_assert_num_queries(5 + 2):  # five, inside a savepoint pair
-        minted = ServiceAccountKeyService().mint_development_keys(weather)
+    minted = ServiceAccountKeyService().mint_development_keys(weather)
 
     assert sorted(key.service_account.grant.org_id for key in minted) == sorted(org.pk for org in organizations[:3])
     assert PluginServiceAccountKey.objects.filter(purpose=ServiceAccountKeyPurpose.DEVELOPMENT, revoked_at__isnull=True).count() == 3

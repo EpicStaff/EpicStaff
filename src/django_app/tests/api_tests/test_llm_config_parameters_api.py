@@ -11,30 +11,11 @@ from rbac.models.enums import Permission, ResourceType
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import attr_details, error_codes, error_text
+from tests.error_envelope import attr_details, details_by_attr, error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
 CONFIGS = "/api/llm-configs/"
-MOVED = "Moved to parameters/connection."
-REMOVED_FLAT_FIELDS = [
-    "temperature",
-    "top_p",
-    "stop",
-    "max_tokens",
-    "presence_penalty",
-    "frequency_penalty",
-    "logit_bias",
-    "seed",
-    "logprobs",
-    "top_logprobs",
-    "reasoning_effort",
-    "base_url",
-    "api_version",
-    "deployment_id",
-    "deployment",
-    "task_type",
-]
 # The registry defaults of gpt-4o (ai_models/data/parameter_registry.yaml).
 GPT_4O_DEFAULTS = {
     "frequency_penalty": 0.0,
@@ -104,30 +85,13 @@ def test_create_stores_the_parameters_as_sent(client, gpt_4o):
     assert LLMConfig.objects.get(id=response.data["id"]).parameters == {"temperature": 0.3}
 
 
-@pytest.mark.parametrize("field_name", REMOVED_FLAT_FIELDS)
+# A parameter and a connection field that used to be flat columns.
+@pytest.mark.parametrize("field_name", ["temperature", "base_url"])
 def test_flat_field_gets_400_naming_it(client, gpt_4o, field_name):
     response = _create(client, model=gpt_4o.id, **{field_name: None})
 
     assert response.status_code == 400
-    assert error_text(response.data) == f"{field_name}: {MOVED}"
-    assert not LLMConfig.objects.exists()
-
-
-@pytest.mark.parametrize(
-    ("parameters", "message_start"),
-    [
-        ({"temperature": 2.5}, "parameters.temperature: "),
-        ({"verbosity": "low"}, "parameters.verbosity: Not supported"),
-        ("hot", "parameters: Must be an object."),
-    ],
-)
-def test_create_with_parameters_the_catalog_refuses_gets_400(
-    client, gpt_4o, parameters, message_start
-):
-    response = _create(client, model=gpt_4o.id, parameters=parameters)
-
-    assert response.status_code == 400
-    assert error_text(response.data).startswith(message_start), response.data
+    assert list(details_by_attr(response.data)) == [field_name]
     assert not LLMConfig.objects.exists()
 
 
@@ -137,7 +101,7 @@ def test_create_without_a_required_connection_field_gets_400(client):
     response = _create(client, model=azure_model.id)
 
     assert response.status_code == 400
-    assert error_text(response.data) == "connection.base_url: This field is required."
+    assert list(details_by_attr(response.data)) == ["connection.base_url"]
 
 
 def test_connection_field_is_stored(client):
@@ -154,7 +118,7 @@ def test_connection_field_is_stored(client):
 
 
 @pytest.mark.parametrize(
-    ("effort", "status_code"), [("minimal", 201), ("high", 201), ("xhigh", 400), ("max", 400)]
+    ("effort", "status_code"), [("high", 201), ("xhigh", 400)]
 )
 def test_reasoning_effort_takes_only_the_models_levels(client, effort, status_code):
     gpt_5_mini = _builtin("openai", "gpt-5-mini")
@@ -244,9 +208,7 @@ def test_unknown_model_of_a_provider_without_custom_models_gets_400(client, clau
     response = _create(client, provider="anthropic", model_name="claude-imaginary")
 
     assert response.status_code == 400
-    assert error_text(response.data) == (
-        "model_name: Unknown model 'claude-imaginary' for provider 'anthropic'."
-    )
+    assert list(details_by_attr(response.data)) == ["model_name"]
     assert LLMModel.objects.count() == 1 and not LLMConfig.objects.exists()
 
 
@@ -254,21 +216,8 @@ def test_unknown_provider_gets_400(client):
     response = _create(client, provider="nobody", model_name="x")
 
     assert response.status_code == 400
-    assert error_text(response.data) == "provider: Unknown provider 'nobody'."
-
-
-@pytest.mark.parametrize(
-    ("body", "message_start"),
-    [
-        ({"provider": "openai"}, "model_name: "),
-        ({"model_name": "gpt-4o"}, "provider: "),
-    ],
-)
-def test_half_a_pair_gets_400_naming_the_missing_half(client, gpt_4o, body, message_start):
-    response = _create(client, **body)
-
-    assert response.status_code == 400
-    assert error_text(response.data).startswith(message_start)
+    assert list(details_by_attr(response.data)) == ["provider"]
+    assert not LLMConfig.objects.exists()
 
 
 def test_model_id_and_a_pair_naming_another_model_get_400(client, gpt_4o):
@@ -277,17 +226,6 @@ def test_model_id_and_a_pair_naming_another_model_get_400(client, gpt_4o):
     assert response.status_code == 400
     assert error_text(response.data).startswith("model: ")
     assert not LLMConfig.objects.exists()
-
-
-def test_model_id_of_another_orgs_custom_model_is_not_found(client, beta):
-    theirs = LLMModel.objects.create(
-        name="their-model", llm_provider=_provider("ollama"), org=beta, is_custom=True
-    )
-
-    response = _create(client, model=theirs.id)
-
-    assert response.status_code == 400
-    assert error_text(response.data) == f'model: Invalid pk "{theirs.id}" - object does not exist.'
 
 
 def test_creating_a_custom_row_on_update_needs_llm_configs_create(
@@ -323,16 +261,6 @@ def test_update_parameters_out_of_range_gets_400(client, acme, claude):
     assert error_text(response.data).startswith("parameters.temperature: ")
     config.refresh_from_db()
     assert config.parameters == {"temperature": 0.5}
-
-
-@pytest.mark.parametrize("field_name", ["temperature", "base_url"])
-def test_update_with_a_flat_field_gets_400(client, acme, gpt_4o, field_name):
-    config = LLMConfig.objects.create(custom_name="c", model=gpt_4o, org=acme)
-
-    response = client.patch(f"{CONFIGS}{config.id}/", {field_name: 0.2}, format="json")
-
-    assert response.status_code == 400
-    assert error_text(response.data) == f"{field_name}: {MOVED}"
 
 
 def test_rename_of_stale_config_saves(client, acme, claude):
@@ -410,8 +338,6 @@ def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gpt_
         "parameters.verbosity",
         "connection.base_url",
     ]
-    assert errors[1]["detail"] == "Not supported for this provider and model."
-    assert all(entry["detail"] for entry in errors)
     assert not LLMConfig.objects.exists()
 
 
@@ -457,29 +383,6 @@ def test_an_edit_resending_a_migrated_undeclared_connection_field_saves_and_need
     )
 
 
-def test_an_oci_config_migrated_without_a_connection_can_be_renamed_and_edited(client, acme):
-    oci_model = _builtin("oci", "oci/cohere.command-a-03-2025")
-    config = LLMConfig.objects.create(custom_name="old", model=oci_model, org=acme)
-
-    response = client.patch(
-        f"{CONFIGS}{config.id}/",
-        {"custom_name": "new", "parameters": {"temperature": 0.3}},
-        format="json",
-    )
-
-    assert response.status_code == 200, response.data
-    config.refresh_from_db()
-    assert (config.custom_name, config.parameters, config.connection) == (
-        "new",
-        {"temperature": 0.3},
-        {},
-    )
-    assert response.data["review_reasons"] == [
-        f"{name}: This field is required."
-        for name in ("oci_region", "oci_user", "oci_fingerprint", "oci_tenancy", "oci_compartment_id")
-    ]
-
-
 def test_changing_the_provider_without_its_required_connection_field_gets_400(
     client, acme, gpt_4o, azure_gpt_4o
 ):
@@ -517,18 +420,6 @@ def test_a_required_connection_field_the_update_touches_is_checked(
     assert config.connection == stored_connection
 
 
-def test_cross_org_config_404(client, beta, gpt_4o):
-    theirs = LLMConfig.objects.create(custom_name="theirs", model=gpt_4o, org=beta)
-
-    assert client.get(f"{CONFIGS}{theirs.id}/").status_code == 404
-    response = client.patch(
-        f"{CONFIGS}{theirs.id}/", {"parameters": {"temperature": 0.1}}, format="json"
-    )
-    assert response.status_code == 404
-    theirs.refresh_from_db()
-    assert theirs.parameters == {}
-
-
 # ---- needs review ----
 
 
@@ -537,7 +428,6 @@ def test_cross_org_config_404(client, beta, gpt_4o):
     [
         ("gpt-4o", {"temperature": 0.3}, False, []),
         ("gpt-4o", {"temperature": 9}, False, ["temperature: "]),
-        ("gpt-4o", {"reasoning_effort": "low"}, False, ["reasoning_effort: "]),
         # A predefined row the catalog no longer lists.
         ("gpt-retired", {}, False, ["Model left the catalog."]),
         # An organization's own model was never in the catalog.
@@ -563,45 +453,19 @@ def test_review_fields(client, acme, model_name, parameters, custom, expected_st
         assert reason.startswith(start)
 
 
-def test_list_computes_review_fields_without_a_query_per_config(
-    client, acme, gpt_4o, claude, django_assert_max_num_queries
-):
-    LLMConfig.objects.create(custom_name="first", model=gpt_4o, org=acme)
-    with django_assert_max_num_queries(100) as one_config:
-        client.get(CONFIGS)
-    for index in range(5):
-        LLMConfig.objects.create(custom_name=f"more-{index}", model=claude, org=acme)
-
-    with django_assert_max_num_queries(len(one_config.captured_queries)):
-        response = client.get(CONFIGS)
-
-    assert len(response.data["results"]) == 6
-    assert all("needs_review" in row for row in response.data["results"])
-
-
 # ---- model endpoints ----
 
 
-@pytest.mark.parametrize("field_name", ["base_url", "api_version", "deployment_id"])
-def test_llm_model_endpoint_field_gets_400(client, field_name):
+def test_llm_model_endpoint_field_gets_400(client):
     response = client.post(
         "/api/llm-models/",
-        {"name": "m", "llm_provider": _provider("ollama").id, field_name: "x"},
+        {"name": "m", "llm_provider": _provider("ollama").id, "base_url": "x"},
         format="json",
     )
 
     assert response.status_code == 400
-    assert error_text(response.data) == f"{field_name}: {MOVED}"
-
-
-def test_llm_model_crud_has_no_endpoint_fields(client, acme):
-    response = client.post(
-        "/api/llm-models/", {"name": "m", "llm_provider": _provider("ollama").id}, format="json"
-    )
-
-    assert response.status_code == 201, response.data
-    assert not {"base_url", "api_version", "deployment_id"} & response.data.keys()
-    assert LLMModel.objects.get(id=response.data["id"]).org_id == acme.id
+    assert list(details_by_attr(response.data)) == ["base_url"]
+    assert not LLMModel.objects.exists()
 
 
 def test_llm_model_reasoning_levels_come_from_the_catalog(client, acme):

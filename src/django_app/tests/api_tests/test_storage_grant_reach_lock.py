@@ -15,14 +15,9 @@ from tables.models import Graph, PythonCode
 from tables.models.graph_models import ClassificationDecisionTableNode, PythonNode
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_text
 
 ALL = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
 RW_GRANT = {"storage_grant_read": True, "storage_grant_write": True, "storage_grant_delete": False}
-READ_AND_WRITE = (
-    "This code runs with Files: Read, Files: Create, Files: Update, which you don't have. "
-    "Contact an admin to change it."
-)
 
 
 @pytest.fixture
@@ -72,7 +67,7 @@ def test_changing_a_venv_that_ticked_code_runs_in_needs_those_boxes(
     allowed = admin_client.patch(f"/api/venvs/{venv.pk}/", {"libs": ["requests"]}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["errors"][0]["detail"] == READ_AND_WRITE
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert upstream.call_count == 1
 
@@ -113,7 +108,7 @@ def test_flipping_where_a_library_comes_from_is_a_change_the_boxes_guard(
         allowed = admin_client.patch(f"/api/venvs/{venv.pk}/", {"libs": flipped}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert error_text(refused.data) == READ_AND_WRITE
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert upstream.call_count == 1
 

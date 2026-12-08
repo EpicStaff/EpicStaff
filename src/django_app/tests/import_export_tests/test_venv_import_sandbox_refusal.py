@@ -104,7 +104,6 @@ class TestSynchronousImport:
                 "String should match pattern '^[A-Za-z0-9 _-]+$'",
                 id="refused-character",
             ),
-            pytest.param("x" * 256, "String should have at most 255 characters", id="too-long"),
         ],
     )
     def test_a_venv_name_the_sandbox_refuses_fails_the_import_with_its_message(

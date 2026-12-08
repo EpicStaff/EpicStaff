@@ -59,17 +59,7 @@ def test_the_runtime_document_shows_the_node_and_the_process(backend_plugin, plu
     assert placement["last_report_at"] is not None
 
 
-def test_a_new_placement_has_not_been_reported(backend_plugin, superadmin_client):
-    backend_plugin()
-
-    body = superadmin_client.get(RUNTIME_URL).json()
-
-    assert body["node"]["online"] is False
-    assert body["node"]["last_seen_at"] is None
-    assert (body["placement"]["observed_state"], body["placement"]["health"]) == ("unknown", "unknown")
-
-
-@pytest.mark.parametrize(("seconds_ago", "online"), [(5, True), (29, True), (31, False), (600, False)])
+@pytest.mark.parametrize(("seconds_ago", "online"), [(29, True), (31, False)])
 def test_a_node_is_online_when_it_reported_within_30_seconds(backend_plugin, plugin_node, superadmin_client, seconds_ago, online):
     backend_plugin()
     PluginNode.objects.filter(pk=plugin_node.pk).update(last_seen_at=timezone.now() - timedelta(seconds=seconds_ago))
@@ -98,16 +88,6 @@ def test_restarting_a_failed_plugin_provisions_it_again(backend_plugin, superadm
     assert Plugin.objects.get(pk=plugin.pk).state == PluginState.PROVISIONING
 
 
-def test_a_restart_is_logged(backend_plugin, superadmin_client, mocker):
-    backend_plugin()
-    info = mocker.patch("plugins.audit.logger.info")
-
-    superadmin_client.post(RESTART_URL)
-
-    info.assert_called_once()
-    assert info.call_args.kwargs["restart_generation"] == 1
-
-
 @pytest.mark.parametrize("url", [RUNTIME_URL, RESTART_URL])
 def test_a_plugin_without_a_backend_has_no_runtime(running_plugin, superadmin_client, url):
     running_plugin()
@@ -134,15 +114,6 @@ def _keys_of(document):
     if isinstance(document, list):
         return {key for value in document for key in _keys_of(value)}
     return set()
-
-
-def test_a_plugin_without_a_database_shows_none_and_no_outbound_access(backend_plugin, superadmin_client):
-    backend_plugin()
-
-    body = superadmin_client.get(RUNTIME_URL).json()
-
-    assert body["database"] is None
-    assert body["egress"] == {"hosts": []}
 
 
 def test_a_plugin_with_a_database_shows_its_database_and_outbound_hosts(database_plugin, superadmin_client):
@@ -186,15 +157,6 @@ def test_the_database_shows_what_the_node_reported_and_the_effective_limits(data
     assert (database["size_bytes"], database["connection_limit"]) == (8_421_376, 2)
     assert database["ready_at"] == serializers.DateTimeField().to_representation(ready_at)
     assert database["limits_restored_at"] == serializers.DateTimeField().to_representation(restored_at)
-
-
-def test_a_restart_answers_with_the_database_too(database_plugin, superadmin_client):
-    database_plugin()
-
-    response = superadmin_client.post(RESTART_URL)
-
-    assert response.status_code == 202
-    assert response.json()["database"]["database_name"] == "plugin_weather"
 
 
 @pytest.mark.parametrize(

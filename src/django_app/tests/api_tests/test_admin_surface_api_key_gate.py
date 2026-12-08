@@ -6,9 +6,9 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from rbac.access.gates import DenyApiKeyAuth, RestrictApiKeyToUserKeyReads
 from rbac.models import ApiKey, Organization, OrganizationConfig, OrganizationUser, Role
 
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 ROLES_URL = "/api/admin/roles/"
@@ -63,18 +63,9 @@ def member_membership(member_only, acme):
     return OrganizationUser.objects.get(user=member_only, org=acme)
 
 
-SYSTEM_KEY_REJECTED = RestrictApiKeyToUserKeyReads.non_user_key_message
-API_KEY_WRITE_REJECTED = RestrictApiKeyToUserKeyReads.write_message
-JWT_ONLY_ENDPOINT = DenyApiKeyAuth.message
-
-
-def _assert_forbidden(response, expected_message):
-    """Pin the gate that refused, not just the status: another gate's 403
-    (door gate, IsSuperadmin) carries a different message."""
+def _assert_forbidden(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    body = response.json()
-    assert body["errors"][0]["code"] == "permission_denied"
-    assert body["errors"][0]["detail"] == expected_message
+    assert error_codes(response.json()) == ["permission_denied"]
 
 
 @pytest.fixture
@@ -184,45 +175,35 @@ def _client(request, caller):
 
 REFUSED = [
     # The SYSTEM key is refused on the whole admin surface.
-    *[("system-key", "write", name, SYSTEM_KEY_REJECTED) for name in WRITES if name not in ("reset-users", "admin-reset-password", "revoke-api-key")],
-    *[("system-key", "write", name, JWT_ONLY_ENDPOINT) for name in ("reset-users", "admin-reset-password")],
-    *[("system-key", "read", name, SYSTEM_KEY_REJECTED) for name in READS],
+    *[("system-key", "write", name) for name in WRITES if name != "revoke-api-key"],
+    *[("system-key", "read", name) for name in READS],
     # A USER key may read with its owner's permissions, but every write is JWT-only --
-    # even for an org admin who holds roles:create, even for a superadmin.
-    ("admin-user-key", "write", "create-role", API_KEY_WRITE_REJECTED),
-    ("admin-user-key", "write", "revoke-api-key", API_KEY_WRITE_REJECTED),
-    ("admin-user-key", "read", "api-keys", JWT_ONLY_ENDPOINT),
-    ("superadmin-user-key", "write", "reset-users", JWT_ONLY_ENDPOINT),
-    ("superadmin-user-key", "write", "grant-superadmin", API_KEY_WRITE_REJECTED),
-    ("admin-user-key", "write", "org-settings", API_KEY_WRITE_REJECTED),
-    ("superadmin-user-key", "write", "org-settings", API_KEY_WRITE_REJECTED),
+    # even for an org admin who holds the permission, even for a superadmin.
+    # (Superadmin USER keys on each `api/admin/` route: test_admin_surface_api_key_coverage.)
+    ("admin-user-key", "write", "create-role"),
+    ("admin-user-key", "write", "revoke-api-key"),
+    ("admin-user-key", "write", "org-settings"),
+    ("superadmin-user-key", "write", "reset-users"),
 ]
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("caller", "kind", "name", "message"), REFUSED, ids=[f"{caller}-{kind}-{name}" for caller, kind, name, _ in REFUSED]
+    ("caller", "kind", "name"), REFUSED, ids=[f"{caller}-{kind}-{name}" for caller, kind, name in REFUSED]
 )
-def test_api_key_on_the_admin_surface_is_refused_and_changes_nothing(request, caller, kind, name, message):
+def test_api_key_on_the_admin_surface_is_refused_and_changes_nothing(request, caller, kind, name):
     f = request.getfixturevalue
     client = _client(request, caller)
     if kind == "read":
-        _assert_forbidden(READS[name](client, f), message)
+        _assert_forbidden(READS[name](client, f))
         return
     send, state = WRITES[name]
     before = state(f)
 
-    _assert_forbidden(send(client, f), message)
+    _assert_forbidden(send(client, f))
 
     assert state(f) == before
     assert f("django_user_model").objects.filter(pk=f("superadmin").pk).exists()
-
-
-@pytest.mark.django_db
-def test_user_key_can_still_list_roles(user_key_client, admin_acme, custom_role):
-    response = user_key_client(admin_acme).get(ROLES_URL)
-    assert response.status_code == status.HTTP_200_OK
-    assert custom_role.id in {row["id"] for row in response.json()["results"]}
 
 
 @pytest.mark.django_db

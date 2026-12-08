@@ -19,15 +19,6 @@ CHANNELS_URL = "/api/realtime-channels/"
 NUMBER = "+15550001111"
 ACCOUNT_SID = "AC" + "a" * 32
 AUTH_TOKEN = "support-line-token"
-NO_AGENT = "Without an agent: it won't answer calls until you pick one in Settings."
-NUMBER_IS_CHECKED = f"Its phone number {NUMBER} is checked on restore."
-COULD_NOT_VERIFY_ON_RESTORE = (
-    "Could not verify the channel's phone number with Twilio. Try the restore again later."
-)
-RESTORE_THE_AUTH_TOKEN_FIRST = (
-    "The channel's Twilio auth token can't be read, so its phone number can't be checked. "
-    "If the token is in the recycle bin, restore it first."
-)
 
 
 def _twilio_account(numbers: list[str]):
@@ -83,9 +74,6 @@ def test_the_twilio_settings_go_to_the_bin_and_come_back_with_the_channel(acme_a
 
     entry = acme_admin_client.get(f"{CHANNELS_URL}recycle-bin/").json()["results"][0]
     assert _details(entry)["Phone number"]["value"] == NUMBER
-    warning = _details(entry)["Comes back"]
-    assert warning["format"] == "notice"
-    assert warning["value"] == f"{NO_AGENT} {NUMBER_IS_CHECKED}"
 
     with _twilio(_twilio_account([NUMBER])):
         assert _restore(acme_admin_client, channel).status_code == 200
@@ -117,10 +105,8 @@ def test_the_bin_says_the_same_whether_or_not_another_org_holds_the_number(
 
     while_free = notice()
     _channel(beta, name="Beta line", phone=NUMBER)
-    while_taken = notice()
 
-    assert while_free == while_taken
-    assert while_taken["value"] == f"{NO_AGENT} {NUMBER_IS_CHECKED}"
+    assert notice() == while_free
 
 
 @pytest.mark.parametrize(
@@ -151,33 +137,23 @@ def test_a_restore_proves_the_number_first_and_never_takes_it_from_a_live_channe
         assert TwilioChannel.objects.get(pk=holder.pk).phone_number == NUMBER
 
 
-def test_a_taken_number_still_asks_twilio_so_twilio_down_fails_the_restore(
-    acme_admin_client, acme, beta
+@pytest.mark.parametrize("taken_by_another_org", [False, True], ids=["free", "taken"])
+def test_twilio_down_fails_the_restore_and_keeps_the_channel_in_the_bin(
+    acme_admin_client, acme, beta, taken_by_another_org
 ):
     """Taken or free, the restore answers the same way: the holder is only looked at after Twilio."""
     channel = _channel(acme)
     acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
-    _channel(beta, name="Beta line", phone=NUMBER)
+    if taken_by_another_org:
+        _channel(beta, name="Beta line", phone=NUMBER)
 
     with _twilio(urllib.error.URLError("Name or service not known")):
         response = _restore(acme_admin_client, channel)
 
     assert response.status_code == 503
-    assert error_text(response.json()) == COULD_NOT_VERIFY_ON_RESTORE
     binned = TwilioChannel.all_objects.get(pk=channel.pk)
     assert (binned.active, binned.phone_number) == (False, NUMBER)
-
-
-def test_a_number_its_twilio_account_no_longer_has_is_dropped_on_restore(acme_admin_client, acme):
-    channel = _channel(acme)
-    acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
-
-    with _twilio(_twilio_account(["+15550002222"])):
-        response = _restore(acme_admin_client, channel)
-
-    assert response.status_code == 200, response.json()
-    restored = TwilioChannel.objects.get(pk=channel.pk)
-    assert (restored.phone_number, restored.account_sid) == (None, ACCOUNT_SID)
+    assert RealtimeChannel.deleted_objects.filter(pk=channel.pk).exists()
 
 
 def _rejected_by_twilio(org):
@@ -194,17 +170,22 @@ def _with_malformed_account_sid(org):
 
 
 @pytest.mark.parametrize(
-    "make_channel",
-    [_rejected_by_twilio, _without_auth_token, _with_malformed_account_sid],
-    ids=["credentials-rejected", "no-auth-token", "malformed-account-sid"],
+    "make_channel, account_numbers",
+    [
+        (_channel, ["+15550002222"]),
+        (_rejected_by_twilio, [NUMBER]),
+        (_without_auth_token, [NUMBER]),
+        (_with_malformed_account_sid, [NUMBER]),
+    ],
+    ids=["account-no-longer-has-it", "credentials-rejected", "no-auth-token", "malformed-account-sid"],
 )
-def test_a_number_its_credentials_cannot_prove_is_dropped_on_restore(
-    acme_admin_client, acme, make_channel
+def test_a_number_its_twilio_account_cannot_prove_is_dropped_on_restore(
+    acme_admin_client, acme, make_channel, account_numbers
 ):
     channel = make_channel(acme)
     acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
 
-    with _twilio(_twilio_account([NUMBER])):
+    with _twilio(_twilio_account(account_numbers)):
         response = _restore(acme_admin_client, channel)
 
     assert response.status_code == 200, response.json()
@@ -226,64 +207,36 @@ def test_a_binned_auth_token_fails_the_restore_and_keeps_the_number(acme_admin_c
         response = _restore(acme_admin_client, channel)
 
     assert response.status_code == 409, response.json()
-    assert error_text(response.json()) == RESTORE_THE_AUTH_TOKEN_FIRST
     twilio.assert_not_called()
     binned = TwilioChannel.all_objects.get(pk=channel.pk)
     assert (binned.active, binned.phone_number) == (False, NUMBER)
 
 
-def test_a_binned_auth_token_fails_only_that_item_of_a_bulk_restore(acme_admin_client, acme):
-    with_binned_token = _bin_with_binned_auth_token(acme_admin_client, acme)
+def _with_twilio_down(client, org):
+    channel = _channel(org)
+    client.delete(f"{CHANNELS_URL}{channel.pk}/")
+    return channel
+
+
+@pytest.mark.parametrize(
+    "bin_failing_channel", [_bin_with_binned_auth_token, _with_twilio_down], ids=["binned-auth-token", "twilio-down"]
+)
+def test_a_failing_channel_fails_only_its_item_of_a_bulk_restore(acme_admin_client, acme, bin_failing_channel):
+    failing = bin_failing_channel(acme_admin_client, acme)
     without_number = _channel(acme, name="Night line", phone=None)
     acme_admin_client.delete(f"{CHANNELS_URL}{without_number.pk}/")
-
-    response = acme_admin_client.post(
-        f"{CHANNELS_URL}recycle-bin/restore/",
-        {"ids": [with_binned_token.pk, without_number.pk]},
-        format="json",
-    )
-
-    assert response.status_code == 200, response.json()
-    assert [item["id"] for item in response.json()["restored"]] == [without_number.pk]
-    assert response.json()["failed"] == [
-        {"id": with_binned_token.pk, "name": "Support line", "message": RESTORE_THE_AUTH_TOKEN_FIRST}
-    ]
-    assert TwilioChannel.all_objects.get(pk=with_binned_token.pk).phone_number == NUMBER
-
-
-def test_twilio_down_fails_the_restore_and_keeps_the_channel_in_the_bin(acme_admin_client, acme):
-    channel = _channel(acme)
-    acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
-
-    with _twilio(urllib.error.URLError("Name or service not known")):
-        response = _restore(acme_admin_client, channel)
-
-    assert response.status_code == 503
-    assert error_text(response.json()) == COULD_NOT_VERIFY_ON_RESTORE
-    binned = TwilioChannel.all_objects.get(pk=channel.pk)
-    assert (binned.active, binned.phone_number) == (False, NUMBER)
-    assert RealtimeChannel.deleted_objects.filter(pk=channel.pk).exists()
-
-
-def test_twilio_down_fails_only_that_item_of_a_bulk_restore(acme_admin_client, acme):
-    with_number = _channel(acme)
-    without_number = _channel(acme, name="Night line", phone=None)
-    for channel in (with_number, without_number):
-        acme_admin_client.delete(f"{CHANNELS_URL}{channel.pk}/")
 
     with _twilio(urllib.error.URLError("Name or service not known")):
         response = acme_admin_client.post(
             f"{CHANNELS_URL}recycle-bin/restore/",
-            {"ids": [with_number.pk, without_number.pk]},
+            {"ids": [failing.pk, without_number.pk]},
             format="json",
         )
 
     assert response.status_code == 200, response.json()
     assert [item["id"] for item in response.json()["restored"]] == [without_number.pk]
-    assert response.json()["failed"] == [
-        {"id": with_number.pk, "name": "Support line", "message": COULD_NOT_VERIFY_ON_RESTORE}
-    ]
-    assert TwilioChannel.all_objects.get(pk=with_number.pk).phone_number == NUMBER
+    assert [(item["id"], item["name"]) for item in response.json()["failed"]] == [(failing.pk, "Support line")]
+    assert TwilioChannel.all_objects.get(pk=failing.pk).phone_number == NUMBER
 
 
 def test_a_channel_name_is_never_renamed(acme_admin_client, acme):

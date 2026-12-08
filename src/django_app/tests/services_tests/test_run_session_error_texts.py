@@ -145,7 +145,7 @@ def _subflow_without_flow(org) -> Graph:
     [
         pytest.param(
             _subflow_start_not_connected,
-            'No node connected to start node in flow "Child".',
+            'No node connected to start node in flow "Child" (used by Subflow node "Run child #1").',
             id="subflow-start-not-connected",
         ),
         pytest.param(

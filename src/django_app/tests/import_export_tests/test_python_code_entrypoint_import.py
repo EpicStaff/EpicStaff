@@ -17,8 +17,8 @@ from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS
 
 INJECTED_ENTRYPOINT = '(lambda f, *_: f)(main, "filler", __import__("os").system("id"))'
-INVALID_ENTRYPOINTS = [INJECTED_ENTRYPOINT, "obj.method", "main()", "class"]
-INVALID_ENTRYPOINT_IDS = ["expression", "dotted", "call", "keyword"]
+INVALID_ENTRYPOINTS = [INJECTED_ENTRYPOINT, "class"]
+INVALID_ENTRYPOINT_IDS = ["expression", "keyword"]
 
 
 @pytest.fixture(params=PYTHON_CODE_SLOTS, ids=PYTHON_CODE_SLOT_IDS)

@@ -110,6 +110,7 @@ def test_update_without_use_changes_the_value(client_as, custom_role_user, acme,
         pytest.param("beta", ALL_SECRET_RIGHTS, NEW_VALUE, 404, id="another-org"),
         pytest.param("acme", Permission.READ | Permission.USE, NEW_VALUE, 403, id="without-update"),
         pytest.param("acme", ALL_SECRET_RIGHTS, "x" * 8193, 400, id="over-8192-bytes"),
+        pytest.param("acme", ALL_SECRET_RIGHTS, "   ", 400, id="blank"),
     ],
 )
 def test_refused_changes_keep_the_old_value(
@@ -121,14 +122,6 @@ def test_refused_changes_keep_the_old_value(
     response = _client_in(client_as, caller, org).put(_value_url(secret), {"value": value}, format="json")
 
     assert response.status_code == expected_status, response.content
-    assert _plaintext(secret) == OLD_VALUE
-
-
-def test_a_blank_value_is_refused_under_the_value_field(admin_client, secret):
-    response = admin_client.put(_value_url(secret), {"value": "   "}, format="json")
-
-    assert response.status_code == 400, response.content
-    assert list(details_by_attr(response.json())) == ["value"]
     assert _plaintext(secret) == OLD_VALUE
 
 

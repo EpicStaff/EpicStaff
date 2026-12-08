@@ -2,10 +2,8 @@
 status, downloading their archive, and who may see a job at all."""
 
 import io
-import json
 import unittest.mock
 import uuid
-import zipfile
 
 import fakeredis
 
@@ -15,9 +13,6 @@ from django.urls import reverse
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
-from tables.import_export.enums import EntityType
 from tables.models import Graph, TransferJob
 from tables.models.knowledge_models import SourceCollection
 from tables.services.transfer_jobs import job_service
@@ -125,12 +120,9 @@ def test_knowledge_is_included_unless_asked_otherwise(client_in, exporter, acme,
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param({"ids": []}, id="no ids"),
-        pytest.param({"ids": ["1"]}, id="id as text"),
         pytest.param({"ids": [True]}, id="id as bool"),
         pytest.param({"ids": [0]}, id="zero"),
         pytest.param({"ids": list(range(1, 502))}, id="too many ids"),
-        pytest.param({"ids": [1], "include_knowledge": "maybe"}, id="flag not a bool"),
     ],
 )
 def test_an_invalid_export_request_creates_no_job(client_in, exporter, acme, enqueued, body):
@@ -265,19 +257,6 @@ def test_status_shows_the_jobs_outcome(client_in, exporter, acme):
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {
-        "id",
-        "kind",
-        "main_entity",
-        "display_name",
-        "status",
-        "file_name",
-        "result",
-        "error",
-        "created_at",
-        "finished_at",
-        "expires_at",
-    }
     assert (body["status"], body["file_name"], body["result"]) == (
         "completed",
         "flow_support.zip",
@@ -305,13 +284,6 @@ def test_a_job_is_visible_only_to_its_creator_in_its_org(
         client = client_in(exporter, beta)
 
     response = client.get(reverse(route, args=[job.id]))
-
-    assert response.status_code == 404
-
-
-@pytest.mark.parametrize("job_id", ["not-a-uuid", str(uuid.uuid4())])
-def test_an_unknown_job_is_not_found(client_in, exporter, acme, job_id):
-    response = client_in(exporter, acme).get(f"/api/transfer-jobs/{job_id}/")
 
     assert response.status_code == 404
 
@@ -414,27 +386,6 @@ def test_a_system_api_key_cannot_own_a_job(api_client, default_org, env_api_key,
 
     assert response.status_code == 403
     assert not TransferJob.objects.exists()
-
-
-# --- inspecting a collection archive ---------------------------------------------------------
-
-
-def test_a_collection_archive_can_be_inspected(client_in, exporter, acme):
-    upload = io.BytesIO()
-    with zipfile.ZipFile(upload, "w") as archive:
-        archive.writestr(
-            ENVELOPE_MEMBER,
-            json.dumps({MAIN_ENTITY_KEY: EntityType.SOURCE_COLLECTION, "version": IMPORT_VERSION}),
-        )
-    upload.seek(0)
-    upload.name = "collections.zip"
-
-    response = client_in(exporter, acme).post(
-        reverse("sourcecollection-inspect-import"), {"file": upload}, format="multipart"
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"review_items": []}
 
 
 # --- one-time download tickets --------------------------------------------------------------

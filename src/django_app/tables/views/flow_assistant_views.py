@@ -67,7 +67,7 @@ def _get_graph_in_org_or_404(graph_id: int, org_id: int):
     try:
         return Graph.objects.get(pk=graph_id, org_id=org_id)
     except Graph.DoesNotExist as e:
-        raise Http404(f"Graph {graph_id} not found.") from e
+        raise Http404 from e
 
 
 def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
@@ -88,12 +88,12 @@ def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
             )
         )
     except FlowAssistantConversation.DoesNotExist as e:
-        raise Http404(f"Conversation {conversation_id} not found.") from e
+        raise Http404 from e
 
     if conv.user_id != user.pk:
         raise PermissionDenied("You do not have permission to access this conversation.")
     if conv.deleted_at is not None:
-        raise Http404(f"Conversation {conversation_id} not found.")
+        raise Http404
 
     return conv
 

@@ -6,12 +6,11 @@ from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_text
+from tests.error_envelope import details_by_attr, error_text
 
 pytestmark = pytest.mark.django_db
 
 CONFIGS = "/api/embedding-configs/"
-MOVED = "Moved to parameters/connection."
 
 
 def _provider(name):
@@ -55,14 +54,7 @@ def test_flat_field_gets_400_naming_it(client, gemini_embedding, field_name):
     response = _create(client, model=gemini_embedding.id, **{field_name: "x"})
 
     assert response.status_code == 400
-    assert error_text(response.data) == f"{field_name}: {MOVED}"
-
-
-def test_unknown_parameter_gets_400(client, gemini_embedding):
-    response = _create(client, model=gemini_embedding.id, parameters={"temperature": 0.2})
-
-    assert response.status_code == 400
-    assert error_text(response.data).startswith("parameters.temperature: Not supported")
+    assert list(details_by_attr(response.data)) == [field_name]
 
 
 def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gemini_embedding):
@@ -74,7 +66,6 @@ def test_invalid_settings_get_400_listing_each_field_by_dotted_path(client, gemi
     )
 
     assert response.status_code == 400
-    assert error_text(response.data).startswith("parameters.task_type: ")
     assert [entry["attr"] for entry in response.data["errors"]] == [
         "parameters.task_type",
         "parameters.temperature",
@@ -148,7 +139,7 @@ def test_update_with_a_flat_field_gets_400(client, acme, gemini_embedding):
     response = client.patch(f"{CONFIGS}{config.id}/", {"task_type": "x"}, format="json")
 
     assert response.status_code == 400
-    assert error_text(response.data) == f"task_type: {MOVED}"
+    assert list(details_by_attr(response.data)) == ["task_type"]
 
 
 def test_cross_org_config_404(client, beta, gemini_embedding):
@@ -177,4 +168,4 @@ def test_embedding_model_endpoint_field_gets_400(client, field_name):
     )
 
     assert response.status_code == 400
-    assert error_text(response.data) == f"{field_name}: {MOVED}"
+    assert list(details_by_attr(response.data)) == [field_name]

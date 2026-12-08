@@ -299,8 +299,11 @@ def custom_exception_handler(exc, context):
     # check below always misses for these two (e.g. `get_object_or_404()`
     # on a queryset the caller isn't allowed to see), and a correct 404/403
     # response falls through to the generic 500 branch.
+    # A 404 drops `Http404`'s own text: `get_object_or_404()` names the model
+    # ("No Graph matches the given query."), which is internal and means nothing
+    # to the user, so every 404 answers DRF's default "Not found.".
     if isinstance(exc, Http404):
-        exc = NotFound(*exc.args)
+        exc = NotFound()
     elif isinstance(exc, PermissionDenied):
         exc = DRFPermissionDenied(*exc.args)
     elif isinstance(

@@ -45,9 +45,7 @@ DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -119,9 +117,7 @@ DOCUMENTS_RETRIEVE_GET = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value=error_example(
-                        "not_found", "No DocumentMetadata matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -157,9 +153,7 @@ DOCUMENTS_DESTROY_DELETE = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value=error_example(
-                        "not_found", "No DocumentMetadata matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -225,9 +219,7 @@ DOCUMENTS_UPLOAD_POST = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -278,9 +270,7 @@ DOCUMENTS_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value=error_example(
-                        "not_found", "No DocumentMetadata matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -360,9 +350,7 @@ DOCUMENTS_PREVIEW_GET = {
             examples=[
                 OpenApiExample(
                     name="Document not found",
-                    value=error_example(
-                        "not_found", "No DocumentMetadata matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )
@@ -500,11 +488,11 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
             description=(
-                "`{status_code, code, message}`; only `nothing_to_import` adds `skipped`. "
-                "Every 400 this endpoint returns, by `code`:\n"
+                "`{type, errors}`; only `nothing_to_import` fills `errors[0].context.skipped`. "
+                "Every 400 this endpoint returns, by `errors[].code`:\n"
                 "- `nothing_to_import`: every selected file was skipped, or a selected "
-                "folder holds no files; `skipped` lists the skipped files with the same "
-                "items as a 201.\n"
+                "folder holds no files; `context.skipped` lists the skipped files with the "
+                "same items as a 201.\n"
                 "- `storage_import_limit_exceeded`: too many files or bytes selected.\n"
                 "- `upload_rejected`: the downloaded files failed upload validation.\n"
                 "- `invalid`: the body failed validation: `storage_file_ids` missing, "
@@ -632,9 +620,7 @@ COLLECTION_DOCUMENTS_LIST_GET = {
             examples=[
                 OpenApiExample(
                     name="Collection not found",
-                    value=error_example(
-                        "not_found", "No SourceCollection matches the given query.", status_code=404
-                    ),
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )

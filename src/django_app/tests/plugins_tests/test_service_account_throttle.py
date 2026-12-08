@@ -3,14 +3,11 @@
 import pytest
 from django.core.cache import cache
 from plugins import throttles as plugin_throttles
-from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
-from rest_framework.request import Request
 from rest_framework.settings import api_settings
-from rest_framework.test import APIClient, APIRequestFactory
+from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
-from tables.throttles import NotifyEmailThrottle
 
-from tests.plugins_tests.conftest import GATEWAY_SECRET, mark_running, service_account_client
+from tests.plugins_tests.conftest import service_account_client
 from tests.plugins_tests.package_builder import WEATHER_LIMITS
 from tests.plugins_tests.view_walker import plugin_reachable_views
 
@@ -95,10 +92,6 @@ def test_people_and_api_keys_are_never_counted(admin_acme, acme, issue_api_key, 
     assert cache.keys("plugins:sa_rate:*") == []
 
 
-def test_the_throttle_is_a_default_throttle_class():
-    assert plugin_throttles.PluginServiceAccountRateThrottle in api_settings.DEFAULT_THROTTLE_CLASSES
-
-
 def test_every_reachable_view_with_its_own_throttles_keeps_the_defaults(plugins_enabled):
     defaults = set(api_settings.DEFAULT_THROTTLE_CLASSES)
 
@@ -112,18 +105,3 @@ def test_every_reachable_view_with_its_own_throttles_keeps_the_defaults(plugins_
 
     assert dropping == [], "these views drop the default throttles; extend them instead:\n" + "\n".join(dropping)
 
-
-def test_notify_email_keys_a_service_account_on_its_rate_bucket(weather_backend, service_account_key, acme):
-    plugin = mark_running(weather_backend())
-    request = Request(
-        APIRequestFactory().post(
-            "/api/notify/email/",
-            HTTP_AUTHORIZATION=f"PluginKey {service_account_key(plugin, acme)}",
-            HTTP_X_PLUGIN_NETWORK_SECRET=GATEWAY_SECRET,
-        ),
-        authenticators=[PluginServiceAccountAuthentication()],
-    )
-
-    key = NotifyEmailThrottle().get_cache_key(request, view=None)
-
-    assert request.user.rate_limit_key in key

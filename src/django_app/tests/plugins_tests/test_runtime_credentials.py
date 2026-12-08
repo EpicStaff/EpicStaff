@@ -137,20 +137,6 @@ def test_the_credentials_and_the_desired_state_agree_on_the_revisions(weather, n
     assert credentials["settings_revision"] == desired["settings_revision"]
 
 
-def test_another_node_s_placement_is_not_found(weather, other_node_client):
-    response = other_node_client.post(_credentials_url(weather.placement.pk))
-
-    assert response.status_code == 404
-    assert response.json()["errors"][0]["code"] == "placement_not_found"
-
-
-def test_an_unknown_placement_is_not_found(plugin_node, node_client):
-    response = node_client.post(_credentials_url(999999))
-
-    assert response.status_code == 404
-    assert response.json()["errors"][0]["code"] == "placement_not_found"
-
-
 SECRET_VALUE = "s3cret-forecast-token"
 
 
@@ -167,18 +153,6 @@ def test_a_credentials_validation_error_never_shows_a_secret():
 
     assert SECRET_VALUE not in str(raised.value)
     assert SECRET_VALUE not in repr(raised.value)
-
-
-def test_a_runtime_file_the_service_cannot_build_never_shows_a_secret(weather, plugin_node, monkeypatch):
-    monkeypatch.setattr(
-        "plugins.nodes.runtime_credentials_service.runtime_settings",
-        lambda manifest, stored: ({}, {"forecast_api_token": [SECRET_VALUE]}),
-    )
-
-    with pytest.raises(ValidationError) as raised:
-        RuntimeCredentialsService().credentials_for(plugin_node, weather.placement.pk)
-
-    assert SECRET_VALUE not in str(raised.value)
 
 
 # ---- service accounts ----
@@ -216,40 +190,35 @@ def keys_in_use(weather, plugin_node, granted, acme, beta):
     return keys
 
 
-def test_a_document_that_does_not_validate_mints_nothing_and_revokes_nothing(
-    weather, plugin_node, keys_in_use, monkeypatch, log_messages, django_capture_on_commit_callbacks
-):
-    monkeypatch.setattr(
-        "plugins.nodes.runtime_credentials_service.runtime_settings",
-        lambda manifest, stored: ({}, {"forecast_api_token": [SECRET_VALUE]}),
-    )
+def _settings_with_an_invalid_secret(manifest, stored):
+    return {}, {"forecast_api_token": [SECRET_VALUE]}
 
-    with django_capture_on_commit_callbacks(execute=True), pytest.raises(ValidationError) as raised:
+
+def _undecryptable_settings(manifest, stored):
+    raise RuntimeError("cannot decrypt")
+
+
+@pytest.mark.parametrize(
+    ("runtime_settings", "raised_error"),
+    [(_settings_with_an_invalid_secret, ValidationError), (_undecryptable_settings, RuntimeError)],
+    ids=["document does not validate", "secret settings cannot be decrypted"],
+)
+def test_a_document_that_cannot_be_built_mints_nothing_and_revokes_nothing(
+    weather, plugin_node, keys_in_use, monkeypatch, django_capture_on_commit_callbacks, runtime_settings, raised_error
+):
+    monkeypatch.setattr("plugins.nodes.runtime_credentials_service.runtime_settings", runtime_settings)
+
+    with django_capture_on_commit_callbacks(execute=True), pytest.raises(raised_error) as raised:
         RuntimeCredentialsService().credentials_for(plugin_node, weather.placement.pk)
 
     assert SECRET_VALUE not in str(raised.value)
     assert _keys() == keys_in_use
-    assert not [line for line in log_messages if line.startswith("plugins.service_account.keys_minted")]
-
-
-def test_secret_settings_that_cannot_be_decrypted_mint_nothing(weather, plugin_node, keys_in_use, monkeypatch, log_messages):
-    def undecryptable(manifest, stored):
-        raise RuntimeError("cannot decrypt")
-
-    monkeypatch.setattr("plugins.nodes.runtime_credentials_service.runtime_settings", undecryptable)
-
-    with pytest.raises(RuntimeError):
-        RuntimeCredentialsService().credentials_for(plugin_node, weather.placement.pk)
-
-    assert _keys() == keys_in_use
-    assert not [line for line in log_messages if line.startswith("plugins.service_account.keys_minted")]
 
 
 def test_a_failed_call_leaves_the_keys_working(weather, plugin_node, node_client, keys_in_use, acme, monkeypatch):
     current = _credentials(node_client, weather).json()["runtime_file"]["service_accounts"][str(acme.pk)]["key"]
     monkeypatch.setattr(
-        "plugins.nodes.runtime_credentials_service.runtime_settings",
-        lambda manifest, stored: ({}, {"forecast_api_token": [SECRET_VALUE]}),
+        "plugins.nodes.runtime_credentials_service.runtime_settings", _settings_with_an_invalid_secret
     )
 
     for _ in range(2):

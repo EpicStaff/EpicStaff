@@ -99,63 +99,35 @@ DELETE_ROUTES = [
 ]
 
 
+# The refusals are pinned for every viewset by the sweeps below; these pin that
+# flows:UPDATE is enough to write through each kind of write path.
 @pytest.mark.django_db
 @pytest.mark.parametrize("route, model, make_payload", CREATE_ROUTES)
-@pytest.mark.parametrize(
-    "flows_permissions, expected_status",
-    [
-        pytest.param(READ_CREATE, status.HTTP_403_FORBIDDEN, id="create-without-update"),
-        pytest.param(READ_UPDATE, status.HTTP_201_CREATED, id="update"),
-    ],
-)
-def test_adding_flow_content_needs_flows_update(
-    custom_role_client,
-    acme,
-    acme_graph,
-    route,
-    model,
-    make_payload,
-    flows_permissions,
-    expected_status,
+def test_flows_update_adds_flow_content(
+    custom_role_client, acme, acme_graph, route, model, make_payload
 ):
     payload = make_payload(acme_graph)
     count_before = model.objects.filter(graph=acme_graph).count()
-    client = custom_role_client(acme, {ResourceType.FLOWS: flows_permissions}, "flow-content")
+    client = custom_role_client(acme, {ResourceType.FLOWS: READ_UPDATE}, "flow-content")
 
     response = client.post(reverse(route), payload, format="json")
 
-    assert response.status_code == expected_status, response.content
-    created = 1 if expected_status == status.HTTP_201_CREATED else 0
-    assert model.objects.filter(graph=acme_graph).count() == count_before + created
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert model.objects.filter(graph=acme_graph).count() == count_before + 1
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("route, model, make_row", DELETE_ROUTES)
-@pytest.mark.parametrize(
-    "flows_permissions, expected_status",
-    [
-        pytest.param(READ_DELETE, status.HTTP_403_FORBIDDEN, id="delete-without-update"),
-        pytest.param(READ_UPDATE, status.HTTP_204_NO_CONTENT, id="update"),
-    ],
-)
-def test_removing_flow_content_needs_flows_update(
-    custom_role_client,
-    acme,
-    acme_graph,
-    route,
-    model,
-    make_row,
-    flows_permissions,
-    expected_status,
+def test_flows_update_removes_flow_content(
+    custom_role_client, acme, acme_graph, route, model, make_row
 ):
     row = make_row(acme_graph)
-    client = custom_role_client(acme, {ResourceType.FLOWS: flows_permissions}, "flow-content")
+    client = custom_role_client(acme, {ResourceType.FLOWS: READ_UPDATE}, "flow-content")
 
     response = client.delete(reverse(route, args=[row.id]))
 
-    assert response.status_code == expected_status, response.content
-    still_there = expected_status == status.HTTP_403_FORBIDDEN
-    assert model.objects.filter(pk=row.id).exists() == still_there
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+    assert not model.objects.filter(pk=row.id).exists()
 
 
 # The gate runs before validation and the object lookup, so an empty body and a

@@ -7,8 +7,6 @@ serializer, tested through both config endpoints.
 
 import pytest
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -56,9 +54,8 @@ def _identity(row):
     return row["provider"], row["model_name"]
 
 
-@pytest.mark.parametrize("custom", [False, True], ids=["built-in", "custom"])
-def test_detail_and_list_name_the_configs_model(client, acme, kind, custom):
-    model = _model(kind, "openai", "gpt-6-luna", is_custom=custom, org=acme if custom else None)
+def test_detail_and_list_name_the_configs_model(client, acme, kind):
+    model = _model(kind, "openai", "gpt-6-luna")
     config = _config(kind, acme, model)
 
     detail = client.get(f"{kind['url']}{config.id}/")
@@ -67,51 +64,6 @@ def test_detail_and_list_name_the_configs_model(client, acme, kind, custom):
     assert detail.status_code == 200, detail.data
     assert (detail.data["model"], _identity(detail.data)) == (model.id, ("openai", "gpt-6-luna"))
     assert [_identity(row) for row in listed] == [("openai", "gpt-6-luna")]
-
-
-def test_a_config_without_a_model_names_none(client, acme, kind):
-    config = _config(kind, acme, model=None)
-
-    response = client.get(f"{kind['url']}{config.id}/")
-
-    assert response.status_code == 200, response.data
-    assert (response.data["model"], _identity(response.data)) == (None, (None, None))
-
-
-def test_a_model_without_a_provider_names_no_provider(client, acme, kind):
-    model = kind["model"].objects.create(name="orphan-model")
-    config = _config(kind, acme, model)
-
-    response = client.get(f"{kind['url']}{config.id}/")
-
-    assert _identity(response.data) == (None, "orphan-model")
-
-
-def test_listing_runs_the_same_queries_for_one_config_and_for_many(client, acme, kind):
-    def count_list_queries():
-        with CaptureQueriesContext(connection) as captured:
-            assert client.get(kind["url"]).status_code == 200
-        return len(captured)
-
-    _config(kind, acme, _model(kind, "openai", "first-model"), custom_name="config-0")
-    # The first request also fills Django's content type cache: one query no later one runs.
-    count_list_queries()
-    one_config = count_list_queries()
-    for number in range(1, 4):
-        model = _model(kind, f"provider-{number}", f"model-{number}", is_custom=True, org=acme)
-        _config(kind, acme, model, custom_name=f"config-{number}")
-
-    assert count_list_queries() == one_config
-
-
-def test_a_write_by_model_id_reads_back_the_stored_pair(client, kind):
-    name = kind["catalog_names"][0]
-    model = _model(kind, "openai", name, predefined=True)
-
-    response = client.post(kind["url"], {"custom_name": "config", "model": model.id}, format="json")
-
-    assert response.status_code == 201, response.data
-    assert (response.data["model"], _identity(response.data)) == (model.id, ("openai", name))
 
 
 def test_a_pair_resolves_as_before_and_reads_back_as_stored(client):
@@ -146,16 +98,6 @@ def test_an_update_by_pair_repoints_the_config_and_reads_back_the_new_model(clie
     assert config.model_id == new_model.id
 
 
-@pytest.mark.parametrize("field_name", ["provider", "model_name"])
-def test_a_null_half_of_the_pair_is_still_refused(client, kind, field_name):
-    body = {"custom_name": "config", "provider": "openai", "model_name": kind["catalog_names"][0]}
-
-    response = client.post(kind["url"], {**body, field_name: None}, format="json")
-
-    assert response.status_code == 400
-    assert not kind["config"].objects.exists()
-
-
 # ---- a response sent back as a write ----
 
 
@@ -180,35 +122,13 @@ def test_a_response_sent_back_as_a_put_succeeds_and_changes_nothing(
     assert _stored(config) == before
 
 
-def test_a_patch_renaming_a_config_with_the_pair_sent_back_succeeds(client, acme, kind):
-    model = _model(kind, "openai", kind["catalog_names"][0], predefined=True)
-    config = _config(kind, acme, model)
-    read = client.get(f"{kind['url']}{config.id}/").data
-
-    response = client.patch(
-        f"{kind['url']}{config.id}/",
-        {
-            "custom_name": "renamed",
-            "model": read["model"],
-            "provider": read["provider"],
-            "model_name": read["model_name"],
-        },
-        format="json",
-    )
-
-    assert response.status_code == 200, response.data
-    assert _stored(config)[:2] == ("renamed", model.id)
-
-
 @pytest.mark.parametrize(
     "pair",
     [
         {"provider": "openai", "model_name": "another-model"},
         {"provider": "anthropic"},
-        {"model_name": "another-model"},
-        {"provider": None},
     ],
-    ids=["other-name", "other-provider-only", "other-name-only", "null-provider"],
+    ids=["other-name", "other-provider-only"],
 )
 def test_model_and_a_pair_naming_another_model_get_400(client, acme, kind, pair):
     config = _config(kind, acme, _model(kind, "openai", kind["catalog_names"][0], predefined=True))

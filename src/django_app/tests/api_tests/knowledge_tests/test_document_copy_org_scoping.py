@@ -8,7 +8,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import DocumentContent, DocumentMetadata, SourceCollection
+from tables.models import DocumentMetadata, SourceCollection
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.knowledge_content import stored_document_content
 
@@ -46,48 +46,31 @@ def _copy(client, collection, documents):
 
 
 @pytest.mark.django_db
-def test_copy_into_another_orgs_collection_is_400_on_collection_id(
-    acme_admin_client, own_collection, foreign_collection
+@pytest.mark.parametrize(
+    ("target", "document_sources", "refused"),
+    [
+        ("foreign", ["own"], ("collection_not_found", "collection_id")),
+        ("own", ["foreign"], ("documents_not_found", "document_ids")),
+        ("own", ["source", "foreign"], ("documents_not_found", "document_ids")),
+    ],
+    ids=["into-foreign-collection", "of-foreign-document", "mixing-own-and-foreign"],
+)
+def test_copy_across_orgs_is_refused_on_its_field_and_copies_nothing(
+    acme_admin_client, acme, own_collection, foreign_collection, target, document_sources, refused
 ):
-    response = _copy(acme_admin_client, foreign_collection, [_document(own_collection)])
+    collections = {
+        "own": own_collection,
+        "foreign": foreign_collection,
+        "source": SourceCollection.objects.create(collection_name="Source", org=acme),
+    }
+    documents = [_document(collections[source]) for source in document_sources]
+    before = DocumentMetadata.objects.count()
+
+    response = _copy(acme_admin_client, collections[target], documents)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"] == [
-        {
-            "code": "collection_not_found",
-            "detail": f"Source collection with id {foreign_collection.collection_id} not found",
-            "attr": "collection_id",
-            "context": None,
-        }
-    ]
-    assert not foreign_collection.documents.exists()
-
-
-@pytest.mark.django_db
-def test_copy_of_another_orgs_documents_is_400_on_document_ids(
-    acme_admin_client, own_collection, foreign_collection
-):
-    response = _copy(acme_admin_client, own_collection, [_document(foreign_collection)])
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [(item["code"], item["attr"]) for item in response.json()["errors"]] == [
-        ("documents_not_found", "document_ids")
-    ]
-    assert not own_collection.documents.exists()
-
-
-@pytest.mark.django_db
-def test_copy_mixing_own_and_foreign_documents_is_400_and_copies_nothing(
-    acme_admin_client, acme, own_collection, foreign_collection
-):
-    source = SourceCollection.objects.create(collection_name="Source", org=acme)
-
-    response = _copy(
-        acme_admin_client, own_collection, [_document(source), _document(foreign_collection)]
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert not own_collection.documents.exists()
+    assert [(item["code"], item["attr"]) for item in response.json()["errors"]] == [refused]
+    assert DocumentMetadata.objects.count() == before
 
 
 @pytest.mark.django_db
@@ -105,18 +88,6 @@ def _download(client, documents):
         reverse("document-download"),
         {"document_ids": ",".join(str(document.document_id) for document in documents)},
     )
-
-
-@pytest.mark.django_db
-def test_download_of_another_orgs_document_is_400_on_document_ids(
-    acme_admin_client, foreign_collection
-):
-    response = _download(acme_admin_client, [_document(foreign_collection)])
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [(item["code"], item["attr"]) for item in response.json()["errors"]] == [
-        ("documents_not_found", "document_ids")
-    ]
 
 
 @pytest.mark.django_db
@@ -154,27 +125,14 @@ def test_download_of_own_documents_succeeds(acme_admin_client, own_collection, d
 
 
 @pytest.mark.django_db
-def test_bulk_delete_of_only_foreign_documents_deletes_nothing_and_answers_empty(
-    acme_admin_client, foreign_collection
-):
-    foreign_document = _document(foreign_collection)
+@pytest.mark.parametrize("foreign", [True, False], ids=["foreign-document", "missing-document"])
+def test_bulk_delete_answers_a_foreign_document_like_a_missing_one(acme_admin_client, foreign_collection, foreign):
+    document_id = _document(foreign_collection).document_id if foreign else 987654321
 
     response = acme_admin_client.post(
-        reverse("document-bulk-delete"),
-        {"document_ids": [foreign_document.document_id]},
-        format="json",
+        reverse("document-bulk-delete"), {"document_ids": [document_id]}, format="json"
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["deleted_documents"] == []
-    assert DocumentMetadata.objects.filter(pk=foreign_document.pk).exists()
-
-
-@pytest.mark.django_db
-def test_bulk_delete_of_only_missing_documents_answers_like_foreign_ones(acme_admin_client):
-    response = acme_admin_client.post(
-        reverse("document-bulk-delete"), {"document_ids": [987654321]}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data["deleted_documents"] == []
+    assert DocumentMetadata.objects.filter(pk=document_id).exists() is foreign

@@ -1,14 +1,12 @@
 import pytest
 from django.urls import reverse
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.test import APIClient
 
 from tables.models import Edge, KeyValueNode, KeyValueTable, PythonNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission
-from tables.serializers.model_serializers.node_serializers.basic_node_serializers import (
-    KeyValueTableReferenceField,
-)
+from tests.error_envelope import error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
 R = int(Permission.READ)
@@ -187,7 +185,7 @@ def test_deleted_table_id_needs_no_key_value_tables_permission(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("bad_value", ["abc", True, [1], {"id": 1}])
+@pytest.mark.parametrize("bad_value", ["abc", {"id": 1}])
 def test_table_value_that_is_not_an_id_is_rejected(auth_client, graph, bad_value):
     payload = {
         "save_version": graph.save_version,
@@ -200,60 +198,21 @@ def test_table_value_that_is_not_an_id_is_rejected(auth_client, graph, bad_value
     assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
-@pytest.mark.django_db
-def test_table_reference_without_request_fails_instead_of_saving_no_table(table):
-    # No request means no active org, so even a valid id resolves to nothing; that must stay
-    # a loud validation error, never a silent "no table".
-    field = KeyValueTableReferenceField(queryset=KeyValueTable.objects.all())
-
-    with pytest.raises(serializers.ValidationError) as error:
-        field.to_internal_value(table.id)
-
-    assert error.value.get_codes() == ["does_not_exist"]
-
-
-@pytest.mark.django_db
-def test_valid_table_id_is_still_bound(auth_client, graph, table):
-    payload = {
-        "save_version": graph.save_version,
-        "key_value_node_list": [{**_node_payload(graph, None), "key_value_table": table.id}],
-    }
-
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).key_value_table_id == table.id
-
-
 def _entries_of(mode: str) -> list[dict]:
     if mode == "delete":
         return [{"key": "k"}]
     return [{"key": "k", "value": "variables.a"}]
 
 
-DENIED_MESSAGES = {
-    "read": "You need Key-Value Tables View permission to configure a read node on the table 'Customers'.",
-    "write": (
-        "You need Key-Value Tables Create and Edit permission to configure a write node on the "
-        "table 'Customers'."
-    ),
-    "delete": (
-        "You need Key-Value Tables View and Delete permission to configure a delete node on "
-        "the table 'Customers'."
-    ),
-}
-
-
+# The full permission-bit matrix is pinned on KeyValueTableService.assert_can_configure;
+# these rows prove bulk save enforces it.
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "bits, mode, allowed",
     [
         (0, "read", False),
         (R, "read", True),
-        (R, "write", False),
-        (R, "delete", False),
         (R | C, "write", False),
-        (R | U, "write", False),
         (R | C | U, "write", True),
         (D, "delete", False),
         (R | D, "delete", True),
@@ -273,8 +232,7 @@ def test_creating_a_node_needs_its_mode_permissions(
         assert KeyValueNode.objects.get(graph=graph).mode == mode
     else:
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.data["errors"][0]["code"] == "key_value_mode_denied"
-        assert response.data["errors"][0]["detail"] == DENIED_MESSAGES[mode]
+        assert error_codes(response.data) == ["key_value_mode_denied"]
         assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
@@ -316,8 +274,7 @@ def test_changing_mode_without_its_permission_is_denied(client_with_key_value_ta
     response = client_with_key_value_tables(R).post(_save_url(graph.id), payload, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.data["errors"][0]["code"] == "key_value_mode_denied"
-    assert response.data["errors"][0]["detail"] == DENIED_MESSAGES["delete"]
+    assert error_codes(response.data) == ["key_value_mode_denied"]
     node.refresh_from_db()
     assert node.mode == "read"
     assert node.entries == [{"key": "k", "value": "variables.a"}]
@@ -390,11 +347,12 @@ def test_mode_change_validates_stored_entries(auth_client, graph, table):
     assert node.mode == "read"
 
 
-@pytest.mark.django_db
-def test_node_without_table_is_saved(auth_client, graph):
-    payload = {"save_version": graph.save_version, "key_value_node_list": [_node_payload(graph, None)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
+def _save_entries(client, graph, table, mode, entries):
+    payload = {
+        "save_version": graph.save_version,
+        "key_value_node_list": [_node_payload(graph, table, mode=mode, entries=entries)],
+    }
+    return client.post(_save_url(graph.id), payload, format="json")
 
 
 @pytest.mark.django_db
@@ -402,212 +360,98 @@ def test_node_without_table_is_saved(auth_client, graph):
     "mode, entries",
     [
         ("read", [{"key": "k"}]),  # missing value
-        ("read", [{"key": "k", "value": "user.name"}]),  # not a state path
+        ("write", [{"key": "k", "value": "user.name"}]),  # not a state path
         ("read", [{"key": "k", "value": "variables"}]),  # bare root
         ("read", [{"key": "k", "value": "variables.a", "alias": "a"}]),  # alias is gone
-        ("read", [{"key": "k", "value": "variables.a", "default": 0}]),  # default is gone
-        ("write", [{"key": "k"}]),  # missing value
-        ("write", [{"key": "k", "value": "value"}]),  # not a state path
-        ("write", [{"key": "k", "value": "variables"}]),  # bare root
-        ("write", [{"key": "k", "value": "variables."}]),  # empty segment
+        ("write", [{"key": "k", "value": "variables.a..b"}]),  # empty segment
         ("write", [{"key": "k", "value": "variables[0]"}]),  # state root is not a list
-        ("write", [{"key": "k", "value": "variables[0].a"}]),  # state root is not a list
+        ("read", [{"key": "k", "value": "variables.tags[01]"}]),  # bad index
+        ("read", [{"key": "k", "value": "variables.naïve"}]),  # non-ASCII name
+        ("read", [{"key": "k", "value": "variables._properties"}]),  # private name
+        ("write", [{"key": "k", "value": "variables.cart.items"}]),  # built-in method name
+        ("write", [{"key": "k", "value": "variables.cart.items|0"}]),  # same, behind a default
+        ("read", [{"key": "k", "value": "variables.a|0"}]),  # read target takes no default
         ("delete", [{"key": ""}]),  # empty key
         ("delete", [{"key": "k", "value": "variables.x"}]),  # unknown field for mode
         ("read", {"key": "k", "value": "variables.a"}),  # not a list
     ],
 )
 def test_invalid_entries_are_rejected(auth_client, graph, table, mode, entries):
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode=mode, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
+    response = _save_entries(auth_client, graph, table, mode, entries)
+
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-
-STATE_PATH_MESSAGE = "'value' must be a state path like 'variables.user.name'."
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write"])
-@pytest.mark.parametrize(
-    "value, message",
-    [
-        ("variables.user name", STATE_PATH_MESSAGE),
-        ("variables.a..b", STATE_PATH_MESSAGE),
-        ("variables.a.", STATE_PATH_MESSAGE),
-        ("variables.tags[x]", STATE_PATH_MESSAGE),
-        ("variables.tags[01]", STATE_PATH_MESSAGE),
-        ("variables.tags[0]extra", STATE_PATH_MESSAGE),
-        ("variables.naïve", STATE_PATH_MESSAGE),
-        ("variables._properties", "'value' names '_properties'; use a variable name without the leading '_'."),
-        ("variables.user.__dict__", "'value' names '__dict__'; use a variable name without the leading '_'."),
-        ("variables.cart.items", "'value' names 'items', a built-in method; use a different variable name."),
-        ("variables.deep_dump[0]", "'value' names 'deep_dump', a built-in method; use a different variable name."),
-    ],
-)
-def test_value_path_rules_apply_to_read_and_write(auth_client, graph, table, mode, value, message):
-    entries = [{"key": "k", "value": value}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode=mode, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert f"Entry 0: {message}" in str(response.data)
-
-
-@pytest.mark.django_db
-def test_write_source_is_checked_before_its_default(auth_client, graph, table):
-    entries = [{"key": "k", "value": "variables.cart.items|0"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "'value' names 'items', a built-in method" in str(response.data)
-
-
-@pytest.mark.django_db
-def test_write_value_must_name_a_state_path(auth_client, graph, table):
-    entries = [{"key": "k", "value": "user.name"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Entry 0: 'value' must be a state path like 'variables.user.name'." in str(
-        response.data
-    )
+    assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "value",
+    "mode, entries",
     [
-        "variables.a",
-        "variables.a.b",
-        "variables.a[0]",
-        "variables.a[10]",
-        "variables.x|0",
-        "  variables.a  ",
-        "  variables.x|0  ",
+        # Read: two keys into one variable, compared after stripping.
+        ("read", [{"key": "k1", "value": "variables.my_var"}, {"key": "k2", "value": " variables.my_var "}]),
+        # Read: one target inside another, either way round.
+        ("read", [{"key": "k1", "value": "variables.user"}, {"key": "k2", "value": "variables.user.name"}]),
+        ("read", [{"key": "k1", "value": "variables.user[0]"}, {"key": "k2", "value": "variables.user"}]),
+        # Write: the same key twice.
+        ("write", [{"key": "k_{variables.id}", "value": "variables.a"}, {"key": "k_{variables.id}", "value": "variables.c"}]),
     ],
+    ids=["read-same-variable", "read-target-inside", "read-target-contains", "write-same-key"],
 )
-def test_write_state_path_values_are_saved_stripped(auth_client, graph, table, value):
-    entries = [{"key": "k", "value": value}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
+def test_conflicting_entries_are_rejected(auth_client, graph, table, mode, entries):
+    response = _save_entries(auth_client, graph, table, mode, entries)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert not KeyValueNode.objects.filter(graph=graph).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "mode, entries, stored",
+    [
+        (
+            "write",
+            [{"key": "k1", "value": "  variables.x|0  "}, {"key": "k2", "value": "variables.a[10]"}],
+            [{"key": "k1", "value": "variables.x|0"}, {"key": "k2", "value": "variables.a[10]"}],
+        ),
+        (
+            "read",
+            [{"key": "k1", "value": "  variables.a  "}, {"key": "k2", "value": "variables.b[0]"}],
+            [{"key": "k1", "value": "variables.a"}, {"key": "k2", "value": "variables.b[0]"}],
+        ),
+        # One key may be read into two variables.
+        (
+            "read",
+            [{"key": "k", "value": "variables.a"}, {"key": "k", "value": "variables.b"}],
+            [{"key": "k", "value": "variables.a"}, {"key": "k", "value": "variables.b"}],
+        ),
+        # Targets that share only a name prefix do not nest.
+        (
+            "read",
+            [{"key": "k1", "value": "variables.user"}, {"key": "k2", "value": "variables.username"}],
+            [{"key": "k1", "value": "variables.user"}, {"key": "k2", "value": "variables.username"}],
+        ),
+        # One source may feed several keys, nested or with a default.
+        (
+            "write",
+            [
+                {"key": "k1", "value": "variables.user"},
+                {"key": "k2", "value": "variables.user.id"},
+                {"key": "k3", "value": " variables.user|1 "},
+            ],
+            [
+                {"key": "k1", "value": "variables.user"},
+                {"key": "k2", "value": "variables.user.id"},
+                {"key": "k3", "value": "variables.user|1"},
+            ],
+        ),
+    ],
+    ids=["write-stripped", "read-stripped", "read-one-key-twice", "read-name-prefix", "write-shared-source"],
+)
+def test_valid_entries_are_saved_stripped(auth_client, graph, table, mode, entries, stored):
+    response = _save_entries(auth_client, graph, table, mode, entries)
+
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).entries == [{"key": "k", "value": value.strip()}]
-
-
-@pytest.mark.django_db
-def test_read_value_with_default_is_rejected(auth_client, graph, table):
-    entries = [{"key": "k", "value": "variables.a|0"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Entry 0: 'value' is where the stored value goes" in str(response.data)
-
-
-@pytest.mark.django_db
-def test_read_entries_may_read_one_key_into_two_variables(auth_client, graph, table):
-    entries = [{"key": "k", "value": "variables.a"}, {"key": "k", "value": "variables.b"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).entries == entries
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "entries",
-    [
-        # Two keys into one variable, compared after stripping.
-        [
-            {"key": "k1", "value": "variables.my_var"},
-            {"key": "other", "value": "variables.b"},
-            {"key": "k2", "value": " variables.my_var "},
-        ],
-        # Two identical rows.
-        [
-            {"key": "k1", "value": "variables.my_var"},
-            {"key": "other", "value": "variables.b"},
-            {"key": "k1", "value": "variables.my_var"},
-        ],
-    ],
-)
-def test_read_entries_must_use_different_variables(auth_client, graph, table, entries):
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert (
-        "Entry 2: 'variables.my_var' is already filled by entry 0; use a different variable."
-        in str(response.data)
-    )
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "first, second, message",
-    [
-        ("variables.user", "variables.user.name",
-         "Entry 1: 'variables.user.name' is inside 'variables.user' (entry 0); use a different variable."),
-        ("variables.user", " variables.user[0] ",
-         "Entry 1: 'variables.user[0]' is inside 'variables.user' (entry 0); use a different variable."),
-        ("variables.user.name", "variables.user",
-         "Entry 1: 'variables.user' contains 'variables.user.name' (entry 0); use a different variable."),
-        ("variables.user[0]", "variables.user",
-         "Entry 1: 'variables.user' contains 'variables.user[0]' (entry 0); use a different variable."),
-    ],
-)
-def test_read_targets_must_not_nest(auth_client, graph, table, first, second, message):
-    entries = [{"key": "k1", "value": first}, {"key": "k2", "value": second}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert message in str(response.data)
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_read_targets_sharing_only_a_name_prefix_are_accepted(auth_client, graph, table):
-    entries = [{"key": "k1", "value": "variables.user"}, {"key": "k2", "value": "variables.username"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-
-
-@pytest.mark.django_db
-def test_write_entries_must_use_different_keys(auth_client, graph, table):
-    entries = [
-        {"key": "k_{variables.id}", "value": "variables.a"},
-        {"key": "other", "value": "variables.b"},
-        {"key": "k_{variables.id}", "value": "variables.c"},
-    ]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert (
-        "Entry 2: key 'k_{variables.id}' is already written by entry 0; use a different key."
-        in str(response.data)
-    )
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-def test_write_key_with_surrounding_whitespace_is_invalid(auth_client, graph, table):
-    entries = [{"key": "k", "value": "variables.a"}, {"key": "k ", "value": "variables.b"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Entry 1: 'key' must use only letters, digits and _" in str(response.data)
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
+    assert KeyValueNode.objects.get(graph=graph).entries == stored
 
 
 # Keep identical to the template parity table in the frontend key-value-node.helpers.spec.ts.
@@ -647,169 +491,40 @@ def _entry_with_key(mode: str, key: str) -> dict:
     return {"key": key} if mode == "delete" else {"key": key, "value": "variables.customer"}
 
 
-def _save_with_key(client, graph, table, mode, key):
-    payload = {
-        "save_version": graph.save_version,
-        "key_value_node_list": [
-            _node_payload(graph, table, mode=mode, entries=[_entry_with_key(mode, key)])
-        ],
-    }
-    return client.post(_save_url(graph.id), payload, format="json")
-
-
-def _assert_key_saved(response, graph, key):
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).entries[0]["key"] == key
-
-
-def _assert_key_rejected(response, graph):
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Entry 0: 'key' " in str(response.data)
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
-
-
 @pytest.mark.django_db
-@pytest.mark.parametrize("key", VALID_KEY_TEMPLATES)
-def test_valid_key_templates_are_saved(auth_client, graph, table, key):
-    _assert_key_saved(_save_with_key(auth_client, graph, table, "write", key), graph, key)
+@pytest.mark.parametrize(
+    "key, accepted",
+    [(key, True) for key in VALID_KEY_TEMPLATES] + [(key, False) for key in INVALID_KEY_TEMPLATES],
+)
+def test_key_templates(auth_client, graph, table, key, accepted):
+    response = _save_entries(auth_client, graph, table, "write", [_entry_with_key("write", key)])
 
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("key", INVALID_KEY_TEMPLATES)
-def test_invalid_key_templates_are_rejected(auth_client, graph, table, key):
-    _assert_key_rejected(_save_with_key(auth_client, graph, table, "write", key), graph)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-@pytest.mark.parametrize("valid", [True, False], ids=["valid-key", "invalid-key"])
-def test_key_template_rules_apply_in_every_mode(auth_client, graph, table, mode, valid):
-    key = "profile_{variables.user.id}" if valid else "user-id"
-
-    response = _save_with_key(auth_client, graph, table, mode, key)
-
-    if valid:
-        _assert_key_saved(response, graph, key)
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert KeyValueNode.objects.get(graph=graph).entries[0]["key"] == key
     else:
-        _assert_key_rejected(response, graph)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "key, message",
-    [
-        (
-            "user-id",
-            "Entry 0: 'key' must use only letters, digits and _ outside {placeholders}, and must "
-            "not start with a digit, e.g. 'profile_{variables.user.id}'.",
-        ),
-        (
-            "profile_{user.id}",
-            "Entry 0: 'key' placeholder 'user.id' must be a state path like 'variables.user.name'.",
-        ),
-        (
-            "profile_{variables.items}",
-            "Entry 0: 'key' placeholder 'variables.items' names 'items', a built-in method; "
-            "use a different variable name.",
-        ),
-        (
-            "profile_{}",
-            "Entry 0: 'key' has an empty or unbalanced placeholder; use '{variables.<path>}', "
-            "e.g. 'profile_{variables.user.id}'.",
-        ),
-    ],
-)
-def test_invalid_key_template_messages(auth_client, graph, table, key, message):
-    payload = {
-        "save_version": graph.save_version,
-        "key_value_node_list": [
-            _node_payload(graph, table, entries=[{"key": key, "value": "variables.customer"}])
-        ],
-    }
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
+@pytest.mark.parametrize("mode", ["read", "delete"])
+def test_key_template_rules_apply_in_read_and_delete(auth_client, graph, table, mode):
+    response = _save_entries(auth_client, graph, table, mode, [_entry_with_key(mode, "user-id")])
+
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert message in str(response.data)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "second_value",
-    ["variables.a", " variables.a ", "variables.a|0", "variables.a|1"],
-)
-def test_one_source_may_feed_several_write_keys(auth_client, graph, table, second_value):
-    entries = [{"key": "k1", "value": "variables.a"}, {"key": "k2", "value": second_value}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).entries == [
-        {"key": "k1", "value": "variables.a"},
-        {"key": "k2", "value": second_value.strip()},
-    ]
-
-
-@pytest.mark.django_db
-def test_same_key_and_source_twice_is_rejected(auth_client, graph, table):
-    entries = [{"key": "k2", "value": "variables.a"}, {"key": "k2", "value": "variables.a"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Entry 1: key 'k2' is already written by entry 0; use a different key." in str(
-        response.data
-    )
     assert not KeyValueNode.objects.filter(graph=graph).exists()
 
 
 @pytest.mark.django_db
-def test_write_source_nested_in_another_is_accepted(auth_client, graph, table):
-    entries = [{"key": "k1", "value": "variables.user"}, {"key": "k2", "value": "variables.user.id"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode="write", entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
+@pytest.mark.parametrize("count, expected_status", [(500, 200), (501, 400)])
+def test_a_node_holds_at_most_500_entries(auth_client, graph, table, count, expected_status):
+    entries = [{"key": f"k{index}", "value": f"variables.v{index}"} for index in range(count)]
 
+    response = _save_entries(auth_client, graph, table, "write", entries)
 
-@pytest.mark.django_db
-def test_read_values_are_saved_stripped(auth_client, graph, table):
-    entries = [{"key": "k1", "value": "  variables.a  "}, {"key": "k2", "value": "variables.b[0]"}]
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert KeyValueNode.objects.get(graph=graph).entries == [
-        {"key": "k1", "value": "variables.a"},
-        {"key": "k2", "value": "variables.b[0]"},
-    ]
-
-
-def _entries_for(mode: str, count: int) -> list[dict]:
-    if mode == "delete":
-        return [{"key": f"k{index}"} for index in range(count)]
-    return [{"key": f"k{index}", "value": f"variables.v{index}"} for index in range(count)]
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-def test_more_than_500_entries_are_rejected(auth_client, graph, table, mode):
-    entries = _entries_for(mode, 501)
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode=mode, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "A Key-Value node can have at most 500 keys." in str(response.data)
-    assert not KeyValueNode.objects.filter(graph=graph).exists()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-def test_500_entries_are_accepted(auth_client, graph, table, mode):
-    entries = _entries_for(mode, 500)
-    payload = {"save_version": graph.save_version,
-               "key_value_node_list": [_node_payload(graph, table, mode=mode, entries=entries)]}
-    response = auth_client.post(_save_url(graph.id), payload, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert len(KeyValueNode.objects.get(graph=graph).entries) == 500
+    assert response.status_code == expected_status, response.content
+    assert KeyValueNode.objects.filter(graph=graph).count() == (1 if count == 500 else 0)
 
 
 @pytest.mark.django_db

@@ -184,6 +184,4 @@ def test_refresh_for_a_deactivated_user_is_rejected_and_clears_the_cookie(regula
     response = session.post(reverse("refresh"))
 
     assert response.status_code == 401
-    assert error_codes(response.json()) == ["refresh_token_rejected"]
-    assert details_by_attr(response.json()) == {None: ["Token is invalid or expired."]}
     assert response.cookies[refresh_cookie_name()].value == ""

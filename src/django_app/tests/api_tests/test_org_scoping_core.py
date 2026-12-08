@@ -5,6 +5,7 @@ from tables.models import Graph
 from tables.models.graph_models import StartNode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import details_by_attr, error_codes
 
 
 # ---- fixtures ----
@@ -73,6 +74,11 @@ def test_graph_detail_cross_org_returns_404(client_a, org_b):
     other = Graph.objects.create(name="B flow", org=org_b)
     resp = client_a.get(f"/api/graphs/{other.id}/")
     assert resp.status_code == 404
+    # The lookup miss says only "Not found.": the model name it looked in is internal.
+    body = resp.json()
+    assert error_codes(body) == ["not_found"]
+    assert details_by_attr(body) == {None: ["Not found."]}
+    assert "Graph" not in resp.content.decode()
 
 
 @pytest.mark.django_db

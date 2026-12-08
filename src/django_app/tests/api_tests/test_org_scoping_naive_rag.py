@@ -166,8 +166,7 @@ def test_document_config_retrieve_cross_org_404(client_member, org_b):
 
 @pytest.mark.django_db
 def test_chunk_list_only_active_org(client_member, org_a, org_b):
-    _chunk(org_a, name="mine")
+    mine, _, _, _ = _chunk(org_a, name="mine")
     _chunk(org_b, name="theirs")
-    # fresh test DB: only these two chunks exist; the member sees only org A's.
     results = _results(client_member.get("/api/naive-rag-document-chunks/"))
-    assert len(results) == 1
+    assert [row["chunk_id"] for row in results] == [mine.chunk_id]

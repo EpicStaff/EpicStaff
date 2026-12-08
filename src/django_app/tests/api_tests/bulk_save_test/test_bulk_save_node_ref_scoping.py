@@ -11,7 +11,8 @@ The graph in the URL is the only graph a bulk save writes to: a per-item
 ``graph`` pointing elsewhere is overridden.
 
 Same-graph happy paths for edges and decision table groups live in
-test_bulk_save.py and test_bulk_save_decision_table.py.
+test_bulk_save.py, test_bulk_save_decision_table.py and
+test_bulk_save_classification_decision_table.py.
 """
 
 import pytest
@@ -150,17 +151,14 @@ def test_group_next_node_outside_graph_rejected(request, auth_client, graph, tab
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("target_fixture", _FOREIGN_TARGETS)
 @pytest.mark.parametrize("field", ["default_next_node_id", "next_error_node_id"])
 @pytest.mark.parametrize("table", list(_ROUTING_TABLES))
-def test_node_routing_outside_graph_rejected(
-    request, auth_client, graph, table, field, target_fixture
-):
+def test_node_routing_outside_graph_rejected(auth_client, graph, other_org_node, table, field):
     # default/error refs stay in the node payload, so the node serializer's own
     # same-graph check rejects them (reported under the node list key) before
     # the batch check runs.
     list_key, node_model, _, _ = _ROUTING_TABLES[table]
-    target = request.getfixturevalue(target_fixture)
+    target = other_org_node
 
     response = _post_save(
         auth_client,
@@ -176,100 +174,26 @@ def test_node_routing_outside_graph_rejected(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("table", list(_ROUTING_TABLES))
-def test_group_next_node_outside_graph_reported_on_the_referencing_item(
-    auth_client, graph, other_org_node, table
+@pytest.mark.parametrize(
+    ("target_fixture", "endpoint"),
+    [
+        ("other_org_node", "end"),
+        ("same_org_other_graph_node", "start"),
+        ("soft_deleted_node", "end"),
+    ],
+)
+def test_edge_node_outside_graph_rejected(
+    request, auth_client, graph, python_node, target_fixture, endpoint
 ):
-    list_key, _, _, group_extra = _ROUTING_TABLES[table]
-    local_target = StartNode.objects.create(graph=graph, variables={})
-
-    def table_item(node_name: str, next_node_id: int) -> dict:
-        group = {"group_name": "group", "order": 0, "next_node_id": next_node_id, **group_extra}
-        return {"graph": graph.id, "node_name": node_name, "condition_groups": [group]}
-
-    response = _post_save(
-        auth_client,
-        graph,
-        **{
-            list_key: [
-                table_item("local_route", local_target.id),
-                table_item("foreign_route", other_org_node.id),
-            ]
-        },
+    target = request.getfixturevalue(target_fixture)
+    start_id, end_id = (
+        (python_node.id, target.id) if endpoint == "end" else (target.id, python_node.id)
     )
+
+    response = _post_save(auth_client, graph, **_edge_payload(graph, start_id, end_id))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert details_by_attr(response.data) == {
-        f"{list_key}.1": [f"{_ROUTING_REF_ERROR}: [{other_org_node.id}]"]
-    }
-    _assert_save_version_unchanged(graph)
-
-
-@pytest.mark.django_db
-def test_cdt_group_next_node_in_same_graph_saved(auth_client, graph):
-    target = StartNode.objects.create(graph=graph, variables={})
-
-    response = _post_save(
-        auth_client,
-        graph,
-        classification_decision_table_node_list=[
-            {
-                "graph": graph.id,
-                "node_name": "cdt_local_route",
-                "condition_groups": [
-                    {"group_name": "group", "order": 0, "next_node_id": target.id}
-                ],
-            }
-        ],
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    group = ClassificationConditionGroup.objects.get(
-        classification_decision_table_node__graph=graph
-    )
-    assert group.next_node_id == target.id
-
-
-@pytest.mark.django_db
-def test_edge_end_node_in_other_org_graph_rejected(auth_client, graph, start_node, other_org_node):
-    response = _post_save(
-        auth_client, graph, **_edge_payload(graph, start_node.id, other_org_node.id)
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert details_by_attr(response.data) == {
-        "edge_list": [f"{_EDGE_REF_ERROR}: [{other_org_node.id}]"]
-    }
-    assert not Edge.objects.filter(graph=graph).exists()
-    _assert_save_version_unchanged(graph)
-
-
-@pytest.mark.django_db
-def test_edge_start_node_in_same_org_other_graph_rejected(
-    auth_client, graph, python_node, same_org_other_graph_node
-):
-    response = _post_save(
-        auth_client, graph, **_edge_payload(graph, same_org_other_graph_node.id, python_node.id)
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert details_by_attr(response.data) == {
-        "edge_list": [f"{_EDGE_REF_ERROR}: [{same_org_other_graph_node.id}]"]
-    }
-    assert not Edge.objects.filter(graph=graph).exists()
-    _assert_save_version_unchanged(graph)
-
-
-@pytest.mark.django_db
-def test_edge_end_node_soft_deleted_rejected(auth_client, graph, python_node, soft_deleted_node):
-    response = _post_save(
-        auth_client, graph, **_edge_payload(graph, python_node.id, soft_deleted_node.id)
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert details_by_attr(response.data) == {
-        "edge_list": [f"{_EDGE_REF_ERROR}: [{soft_deleted_node.id}]"]
-    }
+    assert details_by_attr(response.data)["edge_list"] == [f"{_EDGE_REF_ERROR}: [{target.id}]"]
     assert not Edge.objects.filter(graph=graph).exists()
     _assert_save_version_unchanged(graph)
 

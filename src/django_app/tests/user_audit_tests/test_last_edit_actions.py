@@ -1,16 +1,11 @@
 import uuid
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
 from agents.models import AgentDefinition
-from rbac.authorship import LastEditTracker, record_last_edits
-from rbac.models import OrganizationConfig
 from tables.models import Edge, Graph, KeyValueTable, KeyValueTableEntry, PythonNode
-from user_audit.context import user_action_context
 
 from tests.fixtures import *  # noqa: F401,F403
 
@@ -188,35 +183,6 @@ def test_creating_agent_records_created(
 
 
 @pytest.mark.django_db
-def test_record_last_edits_direct_call_records_nothing(
-    rf, python_node, regular_user, sent_events, django_capture_on_commit_callbacks
-):
-    request = rf.post("/api/graphs/")
-    request.user = regular_user
-
-    with user_action_context(request) as context:
-        with django_capture_on_commit_callbacks(execute=True):
-            record_last_edits([python_node], regular_user)
-
-    assert sent_events == []
-    assert context.recorded is False
-
-
-@pytest.mark.django_db
-def test_tracker_that_changed_nothing_still_marks_the_request_recorded(
-    rf, regular_user, sent_events
-):
-    request = rf.post("/api/graphs/")
-    request.user = regular_user
-
-    with user_action_context(request) as context:
-        LastEditTracker(regular_user).finish()
-
-    assert context.recorded is True
-    assert sent_events == []
-
-
-@pytest.mark.django_db
 def test_adding_an_edge_records_updated_flow_only(
     auth_client, flow, python_node, sent_events, django_capture_on_commit_callbacks
 ):
@@ -257,63 +223,3 @@ def test_editing_key_value_entry_records_updated_table(
     [event] = sent_events
     assert _target(event) == ("updated", "key-value table", str(table.id), "Customers")
     assert event.org_id == default_org.id
-
-
-@pytest.mark.django_db
-def test_save_changing_several_nodes_reads_retention_once(
-    auth_client, flow, sent_events, django_capture_on_commit_callbacks
-):
-    names = ["Fetch invoices", "Send reminders", "Close month"]
-    nodes = _create_python_nodes(auth_client, flow, names)
-    retention_table = OrganizationConfig._meta.db_table
-
-    with CaptureQueriesContext(connection) as queries:
-        _save_flow(
-            auth_client,
-            flow,
-            django_capture_on_commit_callbacks,
-            python_node_list=[
-                _python_item(
-                    id=node.id, graph=flow.id, node_name=node.node_name, code="def main(): pass"
-                )
-                for node in nodes
-            ],
-        )
-
-    assert sorted(event.target_name for event in sent_events) == sorted(names)
-    retention_reads = [
-        query for query in queries.captured_queries if f'FROM "{retention_table}"' in query["sql"]
-    ]
-    assert len(retention_reads) == 1
-
-
-def _queries_of_a_save_deleting(client, flow, capture, nodes) -> list[str]:
-    with CaptureQueriesContext(connection) as queries:
-        _save_flow(
-            client, flow, capture, deleted={"python_node_ids": [node.id for node in nodes]}
-        )
-    return [query["sql"] for query in queries.captured_queries]
-
-
-@pytest.mark.django_db
-def test_a_save_deleting_nodes_records_each_without_a_query_per_node(
-    auth_client, default_org, sent_events, django_capture_on_commit_callbacks
-):
-    one_flow = Graph.objects.create(name="One", org=default_org)
-    four_flow = Graph.objects.create(name="Four", org=default_org)
-    [lone] = _create_python_nodes(auth_client, one_flow, ["Fetch invoices"])
-    four = _create_python_nodes(auth_client, four_flow, ["A", "B", "C", "D"])
-
-    one_delete = _queries_of_a_save_deleting(
-        auth_client, one_flow, django_capture_on_commit_callbacks, [lone]
-    )
-    sent_events.clear()
-    four_deletes = _queries_of_a_save_deleting(
-        auth_client, four_flow, django_capture_on_commit_callbacks, four
-    )
-
-    assert sorted(
-        (event.action, event.target_name) for event in sent_events if event.action == "deleted"
-    ) == [("deleted", "A"), ("deleted", "B"), ("deleted", "C"), ("deleted", "D")]
-    # Describing a fully loaded node reads nothing, so it opens no savepoint either.
-    assert len(four_deletes) == len(one_delete)

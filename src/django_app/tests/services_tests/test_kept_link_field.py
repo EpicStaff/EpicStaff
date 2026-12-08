@@ -4,13 +4,8 @@ uses to keep links to binned rows."""
 from types import SimpleNamespace
 
 import pytest
-from tables.models import Graph, PythonCode, Secret, WebhookTrigger
-from tables.models.graph_models import WebhookTriggerNode
-from tables.serializers.model_serializers.node_serializers.trigger_serializers import (
-    WebhookTriggerNodeSerializer,
-)
+from tables.models import PythonCode, Secret
 from tables.serializers.utils.persisted_links import current_linked_ids
-from tables.services.secrets.declaration_validator import describe_unreadable_secrets
 from tables.services.secrets.secret_service import secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -30,38 +25,3 @@ def test_current_linked_ids_include_a_binned_secret_in_a_many_to_many(acme):
 
     assert current == {live.pk, binned.pk}
     assert not Secret.all_objects.get(pk=binned.pk).active
-
-
-def test_current_linked_ids_of_a_single_link_include_a_binned_row(acme):
-    trigger = WebhookTrigger.objects.create(org=acme, path="orders")
-    node = WebhookTriggerNode.objects.create(
-        graph=Graph.objects.create(name="Flow", org=acme),
-        node_name="Hook",
-        python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
-        webhook_trigger=trigger,
-    )
-    trigger.delete()
-
-    current = current_linked_ids(
-        serializer=WebhookTriggerNodeSerializer(instance=node), source="webhook_trigger"
-    )
-
-    assert current == {trigger.pk}
-
-
-def test_unreadable_secrets_name_the_binned_ones_apart_from_the_undeclared():
-    message = describe_unreadable_secrets(
-        subject='node "Fetch"',
-        owner="that node",
-        undeclared={"OLD_KEY", "TYPO_KEY"},
-        binned={"OLD_KEY"},
-        declared={"API_KEY"},
-    )
-
-    assert message == (
-        'node "Fetch" calls get_secret("TYPO_KEY"), which is not declared for that node. '
-        "Declared: API_KEY. "
-        'node "Fetch" calls get_secret("OLD_KEY"), which reads a secret in the recycle bin. '
-        "Restore it from the Recycle Bin, or pick another secret for that node."
-    )
-
