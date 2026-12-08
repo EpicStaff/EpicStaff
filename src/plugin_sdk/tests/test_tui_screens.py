@@ -479,19 +479,23 @@ def test_a_second_account_at_a_market_is_kept_beside_the_first_and_s_switches_be
     assert {"url": ORIGIN, "email": ops["email"]} in history and {"url": ORIGIN, "email": ACCOUNT["email"]} in history
 
 
-def test_a_load_begun_as_one_account_that_ends_after_switching_is_dropped(market, tmp_path, monkeypatch, capsys):
+def _keep_two_accounts(market, monkeypatch, capsys):
+    """A developer kept as `default` and an administrator as `admin`, at the fake market; the
+    UI starts as the developer."""
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
     _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("admin", "admin_token")))
     _keep_token(monkeypatch, ADMIN_TOKEN, capsys, profile="admin")
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+
+
+def test_the_account_is_not_switched_while_a_command_runs_and_its_result_is_shown(market, tmp_path, monkeypatch, capsys):
+    _keep_two_accounts(market, monkeypatch, capsys)
     released = threading.Event()
 
     def plugins(request):
-        if request.headers["authorization"] == f"Bearer {DEVELOPER_TOKEN}":
-            released.wait(10)
-            return httpx.Response(200, json={"results": [{"id": "from-developer"}]})
-        return httpx.Response(200, json={"results": [{"id": "from-admin"}]})
+        released.wait(10)
+        return httpx.Response(200, json={"results": [{"id": "weather"}]})
 
     market.answer("GET", "/developer/plugins", plugins)
     app = _app(tmp_path)
@@ -500,39 +504,96 @@ def test_a_load_begun_as_one_account_that_ends_after_switching_is_dropped(market
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
             await pilot.press("2")
-            await _until(pilot, lambda: app.screen.busy is not None, "the developer's load")
+            await _until(pilot, lambda: app.screen.busy is not None, "the load")
             await pilot.press("S")
             await pilot.pause()
-            await pilot.press("home", "enter")
-            await pilot.pause()
-            switched_to = app.screen.session.account.profile
+            refused = _message(app), app.screen.overlay_open
             released.set()
-            await _until(pilot, lambda: len(_bearers(market, "/developer/plugins")) == 2, "the admin's load")
             await _idle(pilot, app)
-            return switched_to, [row.key for row in app.screen.current.query_one("#plugin-list", Table).all_rows]
+            return refused, app.screen.session.account.profile, [row.key for row in app.screen.current.query_one("#plugin-list", Table).all_rows]
 
-    switched_to, shown = asyncio.run(scenario())
+    (message, listed), profile, shown = asyncio.run(scenario())
 
-    assert switched_to == "admin"
-    assert shown == ["from-admin"]
+    assert message == "wait: loading plugins" and not listed
+    assert profile == "default" and shown == ["weather"]
 
 
-def test_the_menu_turns_the_tabs_of_its_item(market, tmp_path, monkeypatch, capsys):
-    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
-    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+def test_a_pack_running_when_s_is_pressed_still_records_its_package(publishing, monkeypatch):
+    released = threading.Event()
+
+    def slow_pack(command_line, **options):
+        if command_line[0] == "pack":
+            released.wait(10)
+        return invoke(command_line, **options)
+
+    app = _app(publishing, runner=slow_pack)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1", "p", "enter")
+            await _until(pilot, lambda: app.screen.busy is not None, "the pack")
+            await pilot.press("S")
+            await pilot.pause()
+            message = _message(app)
+            released.set()
+            await _idle(pilot, app)
+            return message
+
+    message = asyncio.run(scenario())
+
+    assert message == "wait: packing"
+    assert StateFile(state_path()).values(str(publishing.resolve()))["package_built"].endswith(".esplugin")
+
+
+@pytest.mark.parametrize("change", ["switch", "cancel-sign-in"])
+def test_a_build_in_the_market_check_is_still_followed_after_s(plugin_source, market, monkeypatch, capsys, change):
+    _keep_two_accounts(market, monkeypatch, capsys)
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: time.sleep(0.01)))
+    market.answer("GET", f"/uploads/{RELEASE_ID}", httpx.Response(200, json=_build("checking")))
+    source, _spa = plugin_source
+    StateFile(state_path()).remember(str(source.resolve()), {"uploaded_release": RELEASE_ID, "uploaded_release_state": "checking"})
+    app = _app(source)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await _until(pilot, lambda: _bearers(market, f"/uploads/{RELEASE_ID}"), "the watch")
+            await pilot.press("S")
+            await pilot.pause()
+            if change == "switch":
+                await pilot.press("home", "enter")
+            else:
+                await pilot.press("end", "enter")
+                await _until(pilot, lambda: not isinstance(app.screen, MainScreen), "the sign-in")
+                await pilot.press("escape")
+                await _until(pilot, lambda: isinstance(app.screen, MainScreen), "the main screen")
+            asked = len(_bearers(market, f"/uploads/{RELEASE_ID}"))
+            await _until(pilot, lambda: len(_bearers(market, f"/uploads/{RELEASE_ID}")) > asked + 2, "the watch to go on")
+            return app.screen.watches, _bearers(market, f"/uploads/{RELEASE_ID}")[-1]
+
+    watches, last_bearer = asyncio.run(scenario())
+
+    assert watches
+    assert last_bearer == (ADMIN_TOKEN if change == "switch" else DEVELOPER_TOKEN)
+
+
+def test_with_a_token_in_the_environment_the_header_shows_whose_it_is_and_s_says_why_it_cannot_switch(market, tmp_path, monkeypatch, capsys):
+    _keep_two_accounts(market, monkeypatch, capsys)
+    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", ADMIN_TOKEN)
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("admin", "admin_token")))
     app = _app(tmp_path)
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("4", "h")
+            header = str(app.screen.query_one("#header-left").render())
+            await pilot.press("S")
             await pilot.pause()
-            keys = _key_bar(app)
-            await pilot.press("right_square_bracket")
-            await pilot.pause()
-            return app.screen.query_one(Menu).has_focus, keys, app.screen.current.query_one("#account-tabs").current
+            return header, _menu(app), _message(app), app.screen.overlay_open
 
-    menu_focused, keys, tab = asyncio.run(scenario())
+    header, menu, message, listed = asyncio.run(scenario())
 
-    assert menu_focused and "[ ] tabs" in keys
-    assert tab == "Two-factor"
+    assert "(admin) · account from EPICSTAFF_MARKET_TOKEN" in header
+    assert "Review" in menu
+    assert message.startswith("EPICSTAFF_MARKET_TOKEN is set") and not listed

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.market_service.profiles import Secret, market_origin
+from epicstaff_plugin.cli.market_service.profiles import Secret, market_origin, read_profiles
 from fake_market import (
     ACCOUNT,
     CODE,
@@ -368,9 +368,9 @@ def test_a_file_from_an_earlier_version_asks_to_sign_in_again(fake, credentials_
     assert fake[0].requests == []
 
 
-def test_an_expired_cli_session_is_dropped_from_the_file_and_not_sent(fake, credentials_file, capsys):
+def _with_an_expired_session(credentials_file, expires_at="2020-01-01T00:00:00Z"):
     credentials_file.parent.mkdir(parents=True)
-    expired = {"kind": "cli_session", "secret": SESSION, "expires_at": "2020-01-01T00:00:00Z", "saved_at": "2020-01-01T00:00:00Z"}
+    expired = {"kind": "cli_session", "secret": SESSION, "expires_at": expires_at, "saved_at": "2020-01-01T00:00:00Z"}
     token = {"kind": "developer_token", "secret": DEVELOPER_TOKEN, "saved_at": "2020-01-01T00:00:00Z"}
     credentials_file.write_text(
         json.dumps(
@@ -383,11 +383,26 @@ def test_an_expired_cli_session_is_dropped_from_the_file_and_not_sent(fake, cred
     )
     os.chmod(credentials_file, 0o600)
 
+
+def test_an_expired_cli_session_is_dropped_from_the_file_and_not_sent(fake, credentials_file, capsys):
+    _with_an_expired_session(credentials_file)
+
     assert _whoami("--profile", "admin") == 4
 
     assert fake[0].requests == []
     kept = json.loads(credentials_file.read_text())["markets"][ORIGIN]
     assert (kept["default_profile"], sorted(kept["profiles"])) == ("dev", ["dev"])
+
+
+@pytest.mark.parametrize("expires_at", ["2020-01-01T00:00:00Z", "2020-01-01T00:00:00"], ids=["utc", "no-timezone-is-utc"])
+def test_reading_the_kept_sign_ins_lists_an_expired_session_and_never_writes_the_file(fake, credentials_file, expires_at):
+    _with_an_expired_session(credentials_file, expires_at)
+    before = credentials_file.read_bytes()
+
+    listed = {profile["name"]: profile["expired"] for profile in read_profiles()["markets"][0]["profiles"]}
+
+    assert listed == {"admin": True, "dev": False}
+    assert credentials_file.read_bytes() == before
 
 
 # --- no secret is printed or logged ---------------------------------------------------------------

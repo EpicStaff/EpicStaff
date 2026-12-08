@@ -10,6 +10,7 @@ import contextlib
 import queue
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -151,6 +152,7 @@ class StartScreen(Screen[Account | None]):
         self._code_reply: Callable[[str | None], None] | None = None
         self._person: SignInPerson | None = None
         self._markets = session.state.markets()
+        self._prefilled_market = ""
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stage"):
@@ -204,11 +206,10 @@ class StartScreen(Screen[Account | None]):
             )
             result = self.session.check(account)
             if result.ok:
-                account = Account(
-                    account.market,
-                    account.profile,
-                    lookup(result.data, "account.email") or account.email,
-                    lookup(result.data, "account.kind") or account.role,
+                account = replace(
+                    account,
+                    email=lookup(result.data, "account.email") or account.email,
+                    role=lookup(result.data, "account.kind") or account.role,
                 )
                 self.session.signed_in(account)
                 decision = "main"
@@ -266,9 +267,12 @@ class StartScreen(Screen[Account | None]):
         form = self.query_one("#sign-in")
         form.display = True
         last = self._prefill or (self._markets[0] if self._markets else {})
-        self.query_one("#market", Input).value = last.get("url", "")
+        self._prefilled_market = last.get("url", "")
+        self.query_one("#market", Input).value = self._prefilled_market
         self.query_one("#email", Input).value = last.get("email", "")
         self._hint()
+        if self.session.problem:
+            self._error(self.session.problem)
         first_empty = next(
             (
                 field
@@ -324,6 +328,8 @@ class StartScreen(Screen[Account | None]):
     def _market_typed(self, event: Input.Changed) -> None:
         if not self._form_shown or not self.query_one("#market", Input).has_focus:
             return
+        if event.value == self._prefilled_market:
+            return  # filled in by the form, not typed: the history stays closed
         found = self._fill_history(event.value)
         self.query_one("#history").display = bool(found) and bool(event.value)
 

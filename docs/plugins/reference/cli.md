@@ -93,12 +93,23 @@ An account signing in again keeps its profile, whatever its name, so an earlier 
 `default`.
 
 `S` lists every sign-in kept on this machine: market, e-mail, role, profile and when it
-expires. `enter` on one switches to it at once, with no password. The UI remembers it for this
-folder, reloads every pane as that account, and drops whatever the previous account was still
-loading or watching. The Review menu item follows the new account's role. An expired sign-in
-opens the sign-in fields filled with its market and e-mail. The last row, "sign in to another
-account…", opens them empty. `O` signs out of the current account only: other profiles stay
-kept.
+expires. An expired session is listed too, as "expired". Listing them reads the credentials
+file without changing it. `enter` on one switches to it at once, with no password. The UI
+remembers it for this folder and reloads every pane as that account. A build the folder is
+following through the market check goes on being followed as the new account. The Review menu
+item follows the new account's role. An expired sign-in opens the sign-in fields filled with its
+market and e-mail. The last row, "sign in to another account…", opens them empty, and `esc`
+there leaves the current account as it was. `O` signs out of the current account only: other
+profiles stay kept.
+
+While a command runs, `S` waits ("wait: …"): the command's result belongs to the account it
+started as, and it is always shown and remembered. A credentials file the UI cannot use (open to
+other users, not this tool's) is named in red instead of the list.
+
+With `EPICSTAFF_MARKET_TOKEN` set, every command sends that token, whatever profile it names.
+The header then shows the token's account as the market reports it, followed by "account from
+EPICSTAFF_MARKET_TOKEN", Review follows that account's role, and `S` says that switching is off
+until the variable is unset.
 
 Every market command the UI runs uses the current account. On the command line (`:`), a
 `--profile` you type is used instead, at the current market, and a `--market` you type is used

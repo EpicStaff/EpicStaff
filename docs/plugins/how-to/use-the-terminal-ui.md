@@ -42,7 +42,9 @@ market, e-mail, role and profile.
 
 Press `S` for the list of every account kept on this machine and press `enter` on one to switch
 to it, with no password. Every pane reloads as that account, and Review appears only for an
-administrator. An expired one asks for its password again. "sign in to another account…" at the
+administrator. An expired one asks for its password again. While a command runs, `S` waits for
+it to finish. With `EPICSTAFF_MARKET_TOKEN` set, the UI works as that token's account and does
+not switch. "sign in to another account…" at the
 bottom adds one. `O` in **Account** signs out of the current account only.
 
 ## Find your way around

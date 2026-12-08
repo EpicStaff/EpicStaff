@@ -22,10 +22,14 @@ from textual.widgets import OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service.profiles import (
+    TOKEN_ENVIRONMENT_VARIABLE,
+    CredentialsError,
+)
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.engine import still_checked
 from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, shown_once, too_small
-from epicstaff_plugin.tui.session import Account, Session, account_of
+from epicstaff_plugin.tui.session import FROM_ENVIRONMENT, Account, Session, account_of
 from epicstaff_plugin.tui.views import (
     AccountView,
     EditorError,
@@ -35,7 +39,6 @@ from epicstaff_plugin.tui.views import (
     ReviewView,
     View,
     edit_in_editor,
-    expired,
     result_lines,
     when,
 )
@@ -168,9 +171,10 @@ class MainScreen(Screen[None]):
         self.views: dict[str, View] = {}
         self.current: View | None = None
         self.overlay_open = False
-        self.generation = 0
-        """Moves on when the account changes: what a command started for the account before
-        brings back is dropped, and the watches it began end."""
+        self.account_generation = 0
+        """Moves on when the account changes: the watches begun for the account before end,
+        and what they still bring back is dropped. A command cannot be running then: the
+        account is not changed while one runs (`refused_while_busy`)."""
         self._person_reply: Callable[[Any], None] | None = None
 
     @property
@@ -293,7 +297,9 @@ class MainScreen(Screen[None]):
                 line.append(f" · {presenting.text(account.email)}", style=BODY)
             if account.role:
                 line.append(f" ({presenting.text(account.role)})", style=DIM)
-            if account.profile:
+            if account.from_environment:
+                line.append(f" · {FROM_ENVIRONMENT}", style=ORANGE)
+            elif account.profile:
                 line.append(f" · {presenting.text(account.profile)}", style=DIM)
         line.append(" │ ", style=BORDER)
         folder = self.session.folder
@@ -540,14 +546,12 @@ class MainScreen(Screen[None]):
         self.busy = busy
         self.say(f"{busy}...", ORANGE)
 
-        generation = self.generation
-
         def thread() -> None:
             try:
                 outcome: Any = work(self.app.person, self.listener)
             except Exception as error:  # a fault of the UI itself; a command's are results
                 outcome = error
-            self.from_thread(self._work_done, outcome, done, generation)
+            self.from_thread(self._work_done, outcome, done)
 
         self.run_worker(thread, thread=True, group="work", exit_on_error=False)
         return True
@@ -559,15 +563,9 @@ class MainScreen(Screen[None]):
         self.say(f"wait: {self.busy}", ORANGE)
         return True
 
-    def _work_done(self, outcome: Any, done: Callable[[Any], None], generation: int) -> None:
+    def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
         self.busy = None
         self.say("")
-        if generation != self.generation:
-            # Started for the account before: its answer is not this account's. The load the
-            # switch could not start while this ran starts now.
-            if self.current is not None:
-                self.current.reload()
-            return
         if isinstance(outcome, Exception):
             self.say(f"internal error: {presenting.text(outcome)}", RED)
             return
@@ -665,11 +663,26 @@ class MainScreen(Screen[None]):
     # --- account and folder --------------------------------------------------------------------------
 
     def action_accounts(self) -> None:
-        """Every sign-in kept here, to switch to; the last row signs in to another account."""
+        """Every sign-in kept here, to switch to; the last row signs in to another account.
+        Not while a command runs: its result belongs to the account it began as."""
+        if self.refused_while_busy():
+            return
         current = self.session.account
+        if current is not None and current.from_environment:
+            self.say(
+                f"{TOKEN_ENVIRONMENT_VARIABLE} is set: every command uses it, so switching "
+                "account is off; unset it to choose a kept sign-in",
+                ORANGE,
+            )
+            return
+        try:
+            kept_accounts = self.session.kept_accounts()
+        except CredentialsError as error:
+            self.say(presenting.text(error), RED)
+            return
         rows = []
-        for kept in self.session.kept_accounts():
-            gone = expired(kept.get("expires_at"))
+        for kept in kept_accounts:
+            gone = kept["expired"]
             chosen = current is not None and (current.market, current.profile) == (
                 kept["market"],
                 kept["profile"],
@@ -714,7 +727,16 @@ class MainScreen(Screen[None]):
 
     def switch_account(self, account: Account) -> None:
         """Work as another kept sign-in: no password, it is kept here already."""
+        if self.refused_while_busy():
+            return
         self._close_overlay()
+        current = self.session.account
+        if current is not None and (current.market, current.profile) == (
+            account.market,
+            account.profile,
+        ):
+            self.action_focus_work()
+            return
         self.session.signed_in(account)
         self.account_changed()
         self.say(
@@ -729,8 +751,9 @@ class MainScreen(Screen[None]):
         self._close_overlay()
 
         def signed_in(account: Any) -> None:
-            if account is not None:
-                self.say(f"signed in to {presenting.text(account.market)}", DIM)
+            if account is None:
+                return  # cancelled: the account did not change
+            self.say(f"signed in to {presenting.text(account.market)}", DIM)
             self.account_changed()
 
         self.app.push_screen(StartScreen(self.session, signing_in=True, prefill=prefill), signed_in)
@@ -747,7 +770,7 @@ class MainScreen(Screen[None]):
         self.run(["market", "logout"], busy="signing out", done=done)
 
     def account_changed(self) -> None:
-        self.generation += 1
+        self.account_generation += 1
         self._header()
         for view in self.views.values():
             view.account_changed()

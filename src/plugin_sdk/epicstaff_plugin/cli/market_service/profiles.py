@@ -57,7 +57,9 @@ SECRET_PREFIXES = {"esm_cs_": CLI_SESSION, "esm_dt_": DEVELOPER_TOKEN, "esm_at_"
 # The market issues a prefix and 43 base64url characters (256 bits); a little room either way
 # keeps a later length readable.
 SECRET_PATTERN = re.compile(r"^esm_(?:cs|dt|at)_[A-Za-z0-9_-]{32,128}$")
-PROFILE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+PROFILE_NAME_LENGTH = 32
+"""The longest profile name."""
+PROFILE_NAME_PATTERN = re.compile(rf"^[a-z0-9][a-z0-9_-]{{0,{PROFILE_NAME_LENGTH - 1}}}$")
 DEFAULT_PROFILE_NAME = "default"
 FILE_VERSION = 2
 CREDENTIALS_DIRECTORY_NAME = "epicstaff-plugin"
@@ -395,20 +397,33 @@ def list_profiles() -> dict[str, Any]:
         CredentialsError: The file cannot be used.
     """
     path = credentials_path()
-    document = _load(path)
+    return _listing(path, _load(path), mark_expired=False)
+
+
+def read_profiles() -> dict[str, Any]:
+    """`list_profiles`, read only: a CLI session that expired is listed, marked `expired`, and
+    the file is never written, so a reader racing a command that writes it changes nothing.
+    For the terminal UI, which offers to sign in again with an expired one.
+
+    Raises:
+        CredentialsError: The file cannot be used.
+    """
+    path = credentials_path()
+    return _listing(path, _load(path, prune=False), mark_expired=True)
+
+
+def _listing(path: Path, document: dict[str, Any], *, mark_expired: bool) -> dict[str, Any]:
+    now = datetime.now(UTC)
     markets = []
     for origin, market in sorted(document["markets"].items()):
         default = market.get("default_profile")
-        markets.append(
-            {
-                "origin": origin,
-                "default_profile": default,
-                "profiles": [
-                    _profile(name, entry).public(default=name == default)
-                    for name, entry in sorted(market["profiles"].items())
-                ],
-            }
-        )
+        profiles = []
+        for name, entry in sorted(market["profiles"].items()):
+            shown = _profile(name, entry).public(default=name == default)
+            if mark_expired:
+                shown["expired"] = expired(entry.get("expires_at"), now)
+            profiles.append(shown)
+        markets.append({"origin": origin, "default_profile": default, "profiles": profiles})
     return {"file": str(path), "default_market": document.get("default_market"), "markets": markets}
 
 
@@ -446,10 +461,11 @@ def _empty() -> dict[str, Any]:
     return {"version": FILE_VERSION, "default_market": None, "markets": {}}
 
 
-def _load(path: Path, *, replace_old: bool = False) -> dict[str, Any]:
+def _load(path: Path, *, replace_old: bool = False, prune: bool = True) -> dict[str, Any]:
     """Read the file as version 2, without the CLI sessions that expired (written back).
 
     `replace_old`: read a version 1 file as empty, for a command that writes the file anew.
+    `prune`: False reads the file as it is, expired sessions and all, and never writes it.
     """
     raw = _read(path)
     if raw is None:
@@ -470,7 +486,7 @@ def _load(path: Path, *, replace_old: bool = False) -> dict[str, Any]:
         raise unusable
     if not _well_formed(raw):
         raise unusable
-    if _drop_expired_sessions(raw):
+    if prune and _drop_expired_sessions(raw):
         _write(path, raw)
     return raw
 
@@ -497,7 +513,7 @@ def _drop_expired_sessions(document: dict[str, Any]) -> bool:
         market = document["markets"][origin]
         for name in list(market["profiles"]):
             entry = market["profiles"][name]
-            if entry["kind"] == CLI_SESSION and _expired(entry.get("expires_at"), now):
+            if entry["kind"] == CLI_SESSION and expired(entry.get("expires_at"), now):
                 del market["profiles"][name]
                 dropped = True
         if not market["profiles"]:
@@ -509,7 +525,10 @@ def _drop_expired_sessions(document: dict[str, Any]) -> bool:
     return dropped
 
 
-def _expired(expires_at: Any, now: datetime) -> bool:
+def expired(expires_at: Any, now: datetime | None = None) -> bool:
+    """Whether an `expires_at` has passed by `now` (default: this moment). A time without a
+    timezone is UTC; one that is missing or cannot be read has not expired."""
+    now = now or datetime.now(UTC)
     if not isinstance(expires_at, str):
         return False
     try:

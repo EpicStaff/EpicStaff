@@ -15,7 +15,7 @@ import shlex
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -77,20 +77,6 @@ def cell(value: Any) -> str:
 
 def when(value: Any) -> str:
     return moment_text(value, datetime.now().astimezone())
-
-
-def expired(value: Any) -> bool:
-    """Whether a kept sign-in's `expires_at` has passed; False when it has none or it cannot
-    be read."""
-    if not isinstance(value, str):
-        return False
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    if moment.tzinfo is None:
-        return False
-    return moment <= datetime.now(UTC)
 
 
 def state_mark(state: Any) -> str:
@@ -535,7 +521,9 @@ class PluginsView(MarketView):
         self.plugin: str | None = None
         self.build: Row | None = None
         self.listing: dict[str, Any] = {}
-        self._watching: set[str] = set()
+        self._watching: set[tuple[str, int]] = set()
+        """(release, account generation) of each build followed: a switch of account begins
+        new watches while the old ones end."""
         self._pending_select: str | None = None
 
     def compose(self) -> ComposeResult:
@@ -862,18 +850,20 @@ class PluginsView(MarketView):
 
     def watch_build(self, release: str, state: str | None = None) -> None:
         """Follow a build still in the market check, updating its row and the folder's memory
-        of it, until it leaves the check or the UI closes."""
-        if release in self._watching:
+        of it, until it leaves the check, the account changes (`MainScreen.account_changed`
+        follows it again as the new one) or the UI closes."""
+        main = self.main
+        generation = main.account_generation
+        key = (release, generation)
+        if key in self._watching:
             return
-        self._watching.add(release)
+        self._watching.add(key)
         first = CommandResult((), 0, data={"state": state or "checking"})
         session = self.session
-        main = self.main
-        generation = main.generation
 
         def ended() -> bool:
             # A watch belongs to the account it began under: switching account ends it.
-            return main.closing.is_set() or main.generation != generation
+            return main.closing.is_set() or main.account_generation != generation
 
         # Asked as the account the watch began under, even if another is chosen meanwhile.
         words = session.with_market(["market", "dev", "builds", "status", release])
@@ -895,12 +885,12 @@ class PluginsView(MarketView):
             )
 
         def finished() -> None:
-            self._watching.discard(release)
+            self._watching.discard(key)
 
-        self.main.watch(f"build {release}", work, finished)
+        self.main.watch(f"build {release} #{generation}", work, finished)
 
     def _seen(self, release: str, result: CommandResult, generation: int) -> None:
-        if generation != self.main.generation:
+        if generation != self.main.account_generation:
             return
         if not result.ok:
             # The build's state is unknown, not changed: what is remembered of it stays.

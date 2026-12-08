@@ -18,9 +18,14 @@ from epicstaff_plugin.cli.events import Listener
 from epicstaff_plugin.cli.invoke import CommandResult, invoke
 from epicstaff_plugin.cli.market_service.confirm import Person
 from epicstaff_plugin.cli.market_service.profiles import (
+    PROFILE_NAME_LENGTH,
     PROFILE_NAME_PATTERN,
+    TOKEN_ENVIRONMENT_VARIABLE,
     CredentialsError,
-    list_profiles,
+    SignInNeededError,
+    read_profiles,
+    resolve_market,
+    token_in_environment,
 )
 from epicstaff_plugin.cli.output import EXIT_SIGN_IN
 from epicstaff_plugin.tui import detect
@@ -29,8 +34,8 @@ from epicstaff_plugin.tui.engine import Runner, lookup
 from epicstaff_plugin.tui.state import StateFile
 
 ADMIN = "admin"
-PROFILE_NAME_LENGTH = 32
-"""As `PROFILE_NAME_PATTERN` allows."""
+FROM_ENVIRONMENT = f"account from {TOKEN_ENVIRONMENT_VARIABLE}"
+"""How the UI names a credential that comes from the environment."""
 FALLBACK_PROFILE = "account"
 """The profile name for an e-mail whose local part has no letter or digit."""
 SAMPLE = Path("plugin-samples") / "weather"
@@ -45,6 +50,9 @@ class Account:
     profile: str | None
     email: str | None
     role: str | None
+    from_environment: bool = False
+    """The credential is `EPICSTAFF_MARKET_TOKEN`'s, which every command sends whatever profile
+    it names: who it is comes from the market (`whoami`), and switching account is off."""
 
     @property
     def is_admin(self) -> bool:
@@ -65,6 +73,8 @@ class Session:
         self.catalog = catalog or Catalog.load()
         self.runner = runner
         self.account: Account | None = None
+        self.problem: str | None = None
+        """Why the kept sign-ins cannot be read, when they cannot."""
         self.folder = detect.plugin_folder(current)
         if self.folder is not None:
             state.remember_folder(str(self.folder.path))
@@ -75,39 +85,55 @@ class Session:
     # --- signing in --------------------------------------------------------------------------
 
     def kept_accounts(self) -> list[dict[str, Any]]:
-        """Every sign-in kept on this machine, one row each. Read from the credentials file as
-        `market profiles` reads it, not by running it: commands run one at a time, and this is
-        asked while one may run."""
+        """Every sign-in kept on this machine, one row each, an expired one marked `expired`.
+        Read from the credentials file without changing it (`read_profiles`), not by running
+        `market profiles`: commands run one at a time, and this is asked while one may run.
+
+        Raises:
+            CredentialsError: The file cannot be used (open to others, not this tool's).
+        """
         return kept_profiles(_kept_document())
 
     def kept_account(self) -> Account | None:
-        """The kept sign-in to work with, without asking the market: the one this folder used
-        last, else the one used last anywhere, else the default market's default profile."""
-        document = _kept_document()
-        rows = kept_profiles(document)
-        default_market = lookup(document, "default_market")
-        wanted = []
-        for remembered in (self.values(), self.state.values(None)):
-            market, profile = remembered.get("market"), remembered.get("profile")
-            if market and profile:
-                wanted.append(
-                    lambda row, m=market, p=profile: (row["market"], row["profile"]) == (m, p)
-                )
-        for remembered in (self.values(), self.state.values(None)):
-            market = remembered.get("market")
-            if market:
-                wanted.append(lambda row, m=market: row["market"] == m and row["default"])
-        wanted.append(lambda row: row["market"] == default_market and row["default"])
-        for matches in wanted:
-            found = next((row for row in rows if matches(row)), None)
-            if found is not None:
-                return account_of(found)
+        """The sign-in to work with, without asking the market. With `EPICSTAFF_MARKET_TOKEN`
+        set, its credential (who it is, `check` asks). Otherwise the kept one this folder used
+        last, else the one used last anywhere, else a remembered market's default profile, else
+        the default market's; an expired one is passed over. None when there is none, or the
+        credentials file cannot be used (`problem` says why)."""
+        self.problem = None
+        if token_in_environment():
+            try:
+                market = resolve_market(None)
+            except (ValueError, CredentialsError) as error:
+                self.problem = str(error)
+                return None
+            return Account(market, None, None, None, from_environment=True) if market else None
+        try:
+            document = _kept_document()
+        except CredentialsError as error:
+            self.problem = str(error)
+            return None
+        rows = [row for row in kept_profiles(document) if not row["expired"]]
+        memories = [self.values(), self.state.values(None)]
+        # (market, profile) to look for in turn; a None profile is the market's default.
+        wanted = [(memory.get("market"), memory.get("profile")) for memory in memories]
+        wanted += [(memory.get("market"), None) for memory in memories]
+        wanted.append((lookup(document, "default_market"), None))
+        for market, profile in wanted:
+            for row in rows:
+                if row["market"] != market:
+                    continue
+                if (row["profile"] == profile) if profile else row["default"]:
+                    return account_of(row)
         return None
 
     def profile_for(self, market: str, email: str) -> str:
         """The profile a sign-in to `market` as `email` is kept under (`profile_name_for`)."""
-        rows = [row for row in self.kept_accounts() if row["market"] == market]
-        return profile_name_for(email, rows)
+        try:
+            kept = self.kept_accounts()
+        except CredentialsError:
+            kept = []  # `market login` itself says why the file cannot be used.
+        return profile_name_for(email, [row for row in kept if row["market"] == market])
 
     def check(self, account: Account) -> CommandResult:
         """Ask the market who the kept sign-in is (`market whoami`)."""
@@ -148,6 +174,9 @@ class Session:
         command = self.catalog.command_of(words)
         if self.account is None or command is None or not command.takes_market:
             return words
+        if self.account.from_environment:
+            # Every command sends EPICSTAFF_MARKET_TOKEN's credential: a profile changes nothing.
+            return words if _names(words, "--market") else [*words, "--market", self.account.market]
         if _names(words, "--market"):
             return words
         if _names(words, "--profile"):
@@ -214,8 +243,8 @@ def kept_profiles(data: Any) -> list[dict[str, Any]]:
                     "profile": profile.get("name"),
                     "email": account.get("email"),
                     "role": account.get("role"),
-                    "kind": profile.get("kind"),
                     "expires_at": profile.get("expires_at"),
+                    "expired": profile.get("expired") is True,
                     "default": profile.get("default") is True,
                 }
             )
@@ -285,9 +314,15 @@ def new_plugin(sample: Path, target: Path, plugin_id: str) -> detect.PluginFolde
 
 
 def _kept_document() -> dict[str, Any]:
+    """The credentials file as `read_profiles` lists it; empty when nothing usable is kept (an
+    earlier tool's file, replaced by the next sign-in).
+
+    Raises:
+        CredentialsError: The file cannot be used for another reason.
+    """
     try:
-        return list_profiles()
-    except CredentialsError:
+        return read_profiles()
+    except SignInNeededError:
         return {}
 
 
