@@ -50,9 +50,6 @@ class Watch:
     def waits(self, result: CommandResult) -> bool:
         return result.ok and lookup(result.data, self.field) in self.waiting
 
-    def refuses(self, result: CommandResult) -> bool:
-        return result.ok and lookup(result.data, self.field) in self.refused
-
 
 BUILD_CHECK = Watch(field="state", waiting=PASSING_STATES, refused=REFUSED_STATES)
 """A build in the market check: verifying, then checking, until it is ready, failed or

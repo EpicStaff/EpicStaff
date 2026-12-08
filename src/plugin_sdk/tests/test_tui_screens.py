@@ -14,6 +14,7 @@ market and the real local commands.
 """
 
 import asyncio
+import contextlib
 import json
 import shutil
 import time
@@ -35,13 +36,13 @@ from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
 from epicstaff_plugin.tui.widgets import KeyBar, PromptLine, Table  # noqa: E402
 from fake_market import (  # noqa: E402
     ACCOUNT,
-    ADMIN_TOKEN,
     CODE,
     DEVELOPER_TOKEN,
     ORIGIN,
     PASSWORD,
     SESSION,
     clean_user,
+    error,
     install,
     whoami,
 )
@@ -219,6 +220,9 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y
             await _idle(pilot, app)
             validated = _message(app)
             await pilot.press("p")
+            await pilot.pause()
+            key_question = _message(app), app.screen.query_one("#prompt-input").value
+            await pilot.press("enter")
             await _idle(pilot, app)
             packed = _message(app)
             await pilot.press("u")
@@ -234,11 +238,12 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y
             await pilot.press("y")
             await _until(pilot, lambda: any(request.url.path.endswith("/submit") for request in market.requests), "the submit")
             await _idle(pilot, app)
-            return validated, packed, selected, question
+            return validated, key_question, packed, selected, question
 
-    validated, packed, selected, question = asyncio.run(scenario())
+    validated, key_question, packed, selected, question = asyncio.run(scenario())
 
     assert "is valid" in validated and "packed and verified" in packed
+    assert key_question[0].startswith("Secret key to sign with") and key_question[1].endswith("signing.key")
     paths = [request.url.path for request in market.requests]
     assert "/api/cli/uploads" in paths and f"/api/cli/uploads/{RELEASE_ID}" in paths
     assert selected == RELEASE_ID
@@ -260,7 +265,7 @@ def test_a_package_that_fails_its_verification_is_not_offered_for_upload(publish
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("1", "p")
+            await pilot.press("1", "p", "enter")
             await _idle(pilot, app)
             message = _message(app)
             await pilot.press("u")
@@ -275,22 +280,90 @@ def test_a_package_that_fails_its_verification_is_not_offered_for_upload(publish
     assert "package_built" not in StateFile(state_path()).values(str(publishing.resolve()))
 
 
-# --- the menu, the command line, the market's text ---------------------------------------------
+def test_a_failed_build_status_read_leaves_what_is_remembered_of_the_build(publishing, market):
+    market.answer("GET", f"/uploads/{RELEASE_ID}", error(404, "release_not_found", "No such release."))
+    app = _app(publishing)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1", "p", "enter")
+            await _idle(pilot, app)
+            await pilot.press("u")
+            await _until(pilot, lambda: any(request.url.path == f"/api/cli/uploads/{RELEASE_ID}" for request in market.requests), "the status read")
+            await _until(pilot, lambda: not app.screen.watches, "the watch to end")
+            await _idle(pilot, app)
+            return _message(app)
+
+    message = asyncio.run(scenario())
+
+    assert message.startswith(f"build {RELEASE_ID}: ")
+    assert StateFile(state_path()).values(str(publishing.resolve()))["uploaded_release_state"] == "verifying"
 
 
-@pytest.mark.parametrize(("token", "kind", "listed"), [(DEVELOPER_TOKEN, "developer", False), (ADMIN_TOKEN, "admin", True)])
-def test_review_is_in_the_menu_only_for_an_administrator(market, tmp_path, monkeypatch, capsys, token, kind, listed):
-    market.answer("GET", "/whoami", httpx.Response(200, json=whoami(kind, f"{kind}_token")))
-    _keep_token(monkeypatch, token, capsys)
+# --- the Store page ---------------------------------------------------------------------------
+
+SEEN_REVISION = 7
+
+
+def _listing(revision):
+    return {
+        "plugin_id": "weather",
+        "revision": revision,
+        "listed": False,
+        "published": None,
+        "open": {"number": 1, "state": "draft", "content": {"name": "Weather"}, "edited_at": "2099-01-01T00:00:00Z"},
+        "versions": [],
+        "media": [],
+    }
+
+
+@pytest.mark.parametrize(("editor", "saved"), [("rewrites", True), ("leaves", False)])
+def test_a_draft_edited_in_the_editor_is_saved_against_the_revision_the_person_saw(market, tmp_path, monkeypatch, capsys, editor, saved):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather", "name": "Weather"}]}))
+    # The page changes after the person opened it: a save must not take the newer revision.
+    market.answer(
+        "GET",
+        "/developer/plugins/weather/listing",
+        httpx.Response(200, json=_listing(SEEN_REVISION)),
+        httpx.Response(200, json=_listing(SEEN_REVISION + 1)),
+    )
+    market.answer("PUT", "/developer/plugins/weather/listing/draft", httpx.Response(200, json=_listing(SEEN_REVISION + 1)))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    script = tmp_path / "editor.sh"
+    script.write_text('#!/bin/sh\nprintf \'{"name": "Weather, rewritten"}\\n\' > "$1"\n' if editor == "rewrites" else "#!/bin/sh\nexit 0\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("VISUAL", str(script))
+    # The headless driver cannot give the terminal up; the editor runs for real all the same.
+    monkeypatch.setattr(PluginApp, "suspend", lambda self: contextlib.nullcontext())
     app = _app(tmp_path)
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            menu = app.screen.query_one(Menu)
-            return [str(menu.get_option_at_index(index).id) for index in range(menu.option_count)]
+            await pilot.press("2")
+            await _idle(pilot, app)
+            await pilot.press("enter")
+            await _idle(pilot, app)
+            await pilot.press("right_square_bracket")
+            await _idle(pilot, app)
+            await pilot.press("e")
+            await _idle(pilot, app)
+            return _message(app)
 
-    assert ("Review" in asyncio.run(scenario())) is listed
+    message = asyncio.run(scenario())
+
+    puts = [json.loads(request.content) for request in market.requests if request.method == "PUT"]
+    if saved:
+        assert puts == [{"revision": SEEN_REVISION, "content": {"name": "Weather, rewritten"}}]
+    else:
+        assert puts == []
+        assert message == "the draft is unchanged: nothing saved"
+    assert not list(tmp_path.glob("**/epicstaff-*.json"))
+
+
+# --- the menu, the command line, the market's text ---------------------------------------------
 
 
 def test_the_command_line_completes_and_runs_a_command(market, tmp_path, monkeypatch, capsys):

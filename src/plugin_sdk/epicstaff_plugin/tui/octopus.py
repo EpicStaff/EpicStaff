@@ -37,7 +37,6 @@ WIDTH = len(PIXELS[0])
 HEIGHT = len(PIXELS) // 2
 """In text cells."""
 ACCENT = "#685fff"
-BACKGROUND = "#212325"
 LEFT_EYE = "L"
 _FILLED = frozenset("#LR")
 

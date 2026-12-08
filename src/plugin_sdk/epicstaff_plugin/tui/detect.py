@@ -14,7 +14,6 @@ Nothing here changes a file.
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from packaging.utils import InvalidWheelFilename, parse_wheel_filename
 from packaging.version import Version
@@ -112,30 +111,9 @@ def package_path(folder: PluginFolder) -> Path:
     return candidate
 
 
-def detected_values(folder: PluginFolder, current: Path) -> dict[str, Any]:
-    """What the publish flow starts from for `folder`, by the names its steps read."""
-    wheel = sdk_wheel(folder, current) if needs_sdk_wheel(folder) else None
-    return {
-        "folder": str(folder.path),
-        "plugin": folder.plugin_id,
-        "has_spa": folder.has_spa,
-        # keygen makes no folder: the prefix is in the home folder, outside any source.
-        "key_prefix": str(Path.home() / f"{folder.plugin_id}-signing"),
-        "spa_dir": _text(spa_build(folder)),
-        "download_wheels": downloads_wheels(folder),
-        "local_wheel": _text(wheel),
-        "needs_local_wheel": needs_sdk_wheel(folder),
-        "package": str(package_path(folder)),
-    }
-
-
 def _sdk_version(wheel: Path) -> Version | None:
     try:
         name, version, _build, _tags = parse_wheel_filename(wheel.name)
     except InvalidWheelFilename:
         return None
     return version if name == SDK_DISTRIBUTION else None
-
-
-def _text(path: Path | None) -> str | None:
-    return str(path) if path is not None else None

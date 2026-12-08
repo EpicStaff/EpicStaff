@@ -34,6 +34,12 @@ _TOKEN_FLAGS = frozenset({"--wait"})
 _VALUED_TOKEN_FLAGS = frozenset({"--profile", "--wait-timeout"})
 
 
+PASSWORD_PROMPT = "Password: "
+CODE_PROMPT = "Code from your authenticator app: "
+"""The questions for a password and a two-factor code, word for word: the terminal UI's sign-in
+answers them by these."""
+
+
 class Person(Protocol):
     """The person at the terminal UI, which runs a command in its own process."""
 
@@ -124,9 +130,9 @@ class Terminal:
         `code_required`: a decision from the CLI needs two-factor on and a code. Otherwise an
         empty code is left out, for an account without two-factor sign-in.
         """
-        password = self.secret("Password: ", why=why)
+        password = self.secret(PASSWORD_PROMPT, why=why)
         if code_required:
-            code = self.secret("Code from your authenticator app: ", why=why)
+            code = self.secret(CODE_PROMPT, why=why)
         else:
             code = self.secret(
                 "Code from your authenticator app (empty if two-factor sign-in is off): ",

@@ -130,16 +130,18 @@ Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blink
 | | `o` | Open another folder by its path |
 | | `n` | Make a new plugin: a copy of the weather sample with your plugin id, version 0.1.0 |
 | | `v` | [`validate`](#epicstaff-plugin-validate) the folder |
-| | `p` | [`pack`](#epicstaff-plugin-pack), then [`verify`](#epicstaff-plugin-verify) the package. A package that fails verification counts as a failed pack and is not kept |
+| | `p` | Ask for the secret key (filled with the one this folder used last; `tab` completes the path), [`pack`](#epicstaff-plugin-pack), then [`verify`](#epicstaff-plugin-verify) the package. A package that fails verification counts as a failed pack and is not kept |
 | | `u` | Upload the last package, then open its build in Plugins and watch it |
-| Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Log, Diff, Files |
+| Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Diff, Files, Log |
 | | `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
 | Plugins › Builds | `s` | Submit the selected ready build for review (asks `y`/`n`) |
 | | `w` | Withdraw the selected build |
-| Plugins › Listing | `e` | Edit the Store page draft in `$EDITOR` |
+| Plugins › Listing | `e` | Edit the Store page draft in `$VISUAL` or `$EDITOR`. An unchanged draft is not saved |
 | | `m` / `x` | Add an image / delete the selected image |
 | | `s` / `d` | Submit the draft / discard it |
 | Plugins › Versions | `D` / `U` | Deprecate the selected version with a message / undeprecate it |
+
+Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
 | Keys | `n` | Create a signing key ([`keygen`](#epicstaff-plugin-keygen)) |
 | | `r` | Register the selected key with the market |
 | | `x` | Revoke the selected key on the market |

@@ -14,6 +14,7 @@ from typing import Any
 
 from epicstaff_plugin.cli.market_service.call import Call, Done, leaf
 from epicstaff_plugin.cli.market_service.client import MarketClient, MarketError
+from epicstaff_plugin.cli.market_service.confirm import CODE_PROMPT, PASSWORD_PROMPT
 from epicstaff_plugin.cli.market_service.profiles import (
     CLI_SESSION,
     DEFAULT_PROFILE_NAME,
@@ -164,7 +165,7 @@ def _token_profile(call: Call, name: str) -> tuple[Profile, dict[str, Any]]:
 def _session_profile(call: Call, name: str) -> tuple[Profile, dict[str, Any]]:
     terminal = call.terminal
     email = call.arguments.email or terminal.text("E-mail: ", why=WHY_LOGIN)
-    password = terminal.secret("Password: ", why=WHY_LOGIN)
+    password = terminal.secret(PASSWORD_PROMPT, why=WHY_LOGIN)
     label = call.arguments.label or _default_label()
     if len(label) > MAX_LABEL_LENGTH:
         raise UsageError(f"--label is at most {MAX_LABEL_LENGTH} characters")
@@ -173,7 +174,7 @@ def _session_profile(call: Call, name: str) -> tuple[Profile, dict[str, Any]]:
             "POST", "/session", json_body={"email": email, "password": password, "label": label}
         ).data
         if isinstance(answer, dict) and answer.get("two_factor_required") is True:
-            code = terminal.secret("Code from your authenticator app: ", why=WHY_LOGIN)
+            code = terminal.secret(CODE_PROMPT, why=WHY_LOGIN)
             answer = client.request_json(
                 "POST",
                 "/session/two-factor",

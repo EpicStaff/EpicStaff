@@ -13,6 +13,7 @@ from epicstaff_plugin.cli.command_info import ALWAYS, SOMETIMES
 from epicstaff_plugin.cli.market_service import columns
 from epicstaff_plugin.cli.market_service.call import Call, Done, group, leaf
 from epicstaff_plugin.cli.market_service.client import MarketClient, MarketError, segment
+from epicstaff_plugin.cli.market_service.confirm import CODE_PROMPT, PASSWORD_PROMPT
 from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.output import EXIT_INVALID, UsageError
@@ -200,8 +201,8 @@ def two_factor_enable(call: Call) -> Any:
         f"It is valid until {shown(started.get('expires_at'))}.",
         why=WHY_TWO_FACTOR,
     )
-    code = terminal.secret("Code from your authenticator app: ", why=WHY_TWO_FACTOR)
-    password = terminal.secret("Password: ", why=WHY_TWO_FACTOR)
+    code = terminal.secret(CODE_PROMPT, why=WHY_TWO_FACTOR)
+    password = terminal.secret(PASSWORD_PROMPT, why=WHY_TWO_FACTOR)
     confirmed = call.send(
         "POST", "/account/two-factor/confirm", {"code": code.strip(), "current_password": password}
     )
@@ -218,8 +219,8 @@ def two_factor_enable(call: Call) -> Any:
 
 def two_factor_disable(call: Call) -> Any:
     call.require_session("turning two-factor sign-in off")
-    password = call.terminal.secret("Password: ", why=WHY_TWO_FACTOR)
-    code = call.terminal.secret("Code from your authenticator app: ", why=WHY_TWO_FACTOR)
+    password = call.terminal.secret(PASSWORD_PROMPT, why=WHY_TWO_FACTOR)
+    code = call.terminal.secret(CODE_PROMPT, why=WHY_TWO_FACTOR)
     return call.send("DELETE", "/account/two-factor", {"password": password, "code": code.strip()})
 
 

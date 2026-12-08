@@ -14,7 +14,7 @@ from typing import Any, TypeVar
 
 from rich.text import Text
 from textual import events
-from textual.app import ComposeResult
+from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -28,6 +28,7 @@ from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, shown_once, too_
 from epicstaff_plugin.tui.session import Session
 from epicstaff_plugin.tui.views import (
     AccountView,
+    EditorError,
     FolderView,
     KeysView,
     PluginsView,
@@ -57,6 +58,9 @@ Outcome = TypeVar("Outcome")
 VIEWS: tuple[type[View], ...] = (FolderView, PluginsView, KeysView, AccountView, ReviewView)
 DROPPED_WORDS = frozenset({"--json", "--no-input"})
 SPIN_SECONDS = 0.12
+
+LOG_LINES = 500
+"""How many lines the log strip keeps."""
 
 KEY_MAP = (
     ("Everywhere", ""),
@@ -147,7 +151,7 @@ class MainScreen(Screen[None]):
         super().__init__()
         self.session = session
         self.busy: str | None = None
-        self.watches: dict[str, str] = {}
+        self.watches: set[str] = set()
         self._spin = 0
         self.views: dict[str, View] = {}
         self.current: View | None = None
@@ -175,12 +179,13 @@ class MainScreen(Screen[None]):
                         self.views[view_class.NAME] = view
                         yield view
                     yield TextPane(id="overlay")
-            yield RichLog(id="log", markup=False, wrap=True, max_lines=500)
+            yield RichLog(id="log", markup=False, wrap=True, max_lines=LOG_LINES)
             yield PromptLine(id="prompt")
             yield KeyBar(id="keys")
         yield Static(id="too-small")
 
     def on_mount(self) -> None:
+        self.app.person.attach(self)  # type: ignore[attr-defined]
         self.query_one("#menu-pane").border_title = plain(" Menu ")
         for view in self.views.values():
             view.display = False
@@ -231,14 +236,13 @@ class MainScreen(Screen[None]):
         if view is self.current and view.display:
             return
         self._close_overlay()
+        if self.current is not None and self.current is not view:
+            self.current.hidden()
         for other in self.views.values():
             other.display = other is view
         self.current = view
         view.shown()
         self.retitle()
-
-    def view(self, name: str) -> View:
-        return self.views[name]
 
     def retitle(self) -> None:
         if self.current is None:
@@ -405,6 +409,8 @@ class MainScreen(Screen[None]):
         overlay = self.query_one("#overlay", TextPane)
         self._overlay_title = title
         self.overlay_open = True
+        if self.current is not None:
+            self.current.hidden()
         for view in self.views.values():
             view.display = False
         overlay.display = True
@@ -483,11 +489,11 @@ class MainScreen(Screen[None]):
         *,
         busy: str,
         done: Callable[[Outcome], None],
-    ) -> None:
-        """Run `work(person, listener)` in a worker thread; `done` gets its outcome here."""
-        if self.busy is not None:
-            self.say(f"wait: {self.busy}", ORANGE)
-            return
+    ) -> bool:
+        """Run `work(person, listener)` in a worker thread; `done` gets its outcome here.
+        False when another command runs: one runs at a time, and this one does not run."""
+        if self.refused_while_busy():
+            return False
         self.busy = busy
         self.say(f"{busy}...", ORANGE)
 
@@ -499,6 +505,14 @@ class MainScreen(Screen[None]):
             self.from_thread(self._work_done, outcome, done)
 
         self.run_worker(thread, thread=True, group="work", exit_on_error=False)
+        return True
+
+    def refused_while_busy(self) -> bool:
+        """Whether a command runs now; the person is told to wait when one does."""
+        if self.busy is None:
+            return False
+        self.say(f"wait: {self.busy}", ORANGE)
+        return True
 
     def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
         self.busy = None
@@ -511,24 +525,31 @@ class MainScreen(Screen[None]):
 
     def run(
         self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
-    ) -> None:
-        """Run a command, with the signed-in market for a market command."""
+    ) -> bool:
+        """Run a command, with the signed-in market for a market command; False when another
+        command runs, and this one does not."""
+        if self.refused_while_busy():
+            return False
         words = self.session.with_market(command)
-        found = self.session.catalog.command_of(words)
-        if found is not None and found.has_secret:
-            self.log_line(f"$ epicstaff-plugin {found.path} …")
-        else:
-            self.log_line(f"$ epicstaff-plugin {shlex.join(words)}")
+        self.log_line(f"$ epicstaff-plugin {self.shown_command(words)}")
         runner = self.session.runner
-        self.run_work(
+        return self.run_work(
             lambda person, listener: runner(words, person=person, listener=listener),
             busy=busy,
             done=done,
         )
 
+    def shown_command(self, words: Sequence[str]) -> str:
+        """A command line as it may be shown: a command that takes a secret (a setup link's
+        token) shows its path alone."""
+        found = self.session.catalog.command_of(words)
+        if found is not None and found.has_secret:
+            return f"{found.path} …"
+        return shlex.join(words)
+
     def watch(self, name: str, work: Callable[[], None], finished: Callable[[], None]) -> None:
         """Follow something in the background (a build): shown in the header until it ends."""
-        self.watches[name] = name
+        self.watches.add(name)
 
         def thread() -> None:
             try:
@@ -539,7 +560,7 @@ class MainScreen(Screen[None]):
         self.run_worker(thread, thread=True, group="watch", exit_on_error=False)
 
     def _watch_done(self, name: str, finished: Callable[[], None]) -> None:
-        self.watches.pop(name, None)
+        self.watches.discard(name)
         finished()
 
     def edit_text(self, text: str, suffix: str) -> str | None:
@@ -547,11 +568,13 @@ class MainScreen(Screen[None]):
         try:
             with self.app.suspend():
                 return edit_in_editor(text, suffix)
-        except Exception:  # SuspendNotSupported, and a driver that cannot give the terminal up
+        except SuspendNotSupported:
             self.say(
                 "cannot open an editor here: edit the draft with `:market dev listing draft`", RED
             )
-            return None
+        except EditorError as error:
+            self.say(f"not saved: {presenting.text(error)}", RED)
+        return None
 
     # --- the command line ---------------------------------------------------------------------------
 
@@ -573,7 +596,7 @@ class MainScreen(Screen[None]):
         if refusal is not None:
             self.say(refusal, RED)
             return
-        title = presenting.text(": " + " ".join(words))
+        title = presenting.text(": " + self.shown_command(words))
 
         def done(result: CommandResult) -> None:
             self._open_overlay(title, result_lines(result))
@@ -585,11 +608,15 @@ class MainScreen(Screen[None]):
             else:
                 self.failed(result)
 
-        self.run(words, busy=words[0] if len(words) == 1 else " ".join(words[:3]), done=done)
+        command = self.session.catalog.command_of(words)
+        self.run(words, busy=command.path if command is not None else words[0], done=done)
 
     # --- account and folder --------------------------------------------------------------------------
 
     def action_sign_in(self) -> None:
+        if self.refused_while_busy():
+            return
+
         def signed_in(account: Any) -> None:
             if account is not None:
                 self.say(f"signed in to {presenting.text(account.market)}", DIM)

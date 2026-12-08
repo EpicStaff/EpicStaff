@@ -6,7 +6,7 @@ widgets never get them as they are, only through `widgets.plain` (see the rule t
 market cannot style, hide or move what the UI shows, nor attach an action to it.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from epicstaff_plugin.cli.events import KINDS
@@ -171,7 +171,3 @@ def _cell(value: Any) -> str:
 
 def _number(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def joined(lines: Iterable[str]) -> str:
-    return "\n".join(lines)

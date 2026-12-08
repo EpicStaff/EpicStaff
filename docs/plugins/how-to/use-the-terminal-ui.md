@@ -48,7 +48,8 @@ is in [The terminal UI](../reference/cli.md#keys).
    `r` to register it with the market as a production key. The market confirms it with your
    password and a code.
 2. In **Folder** (`1`), press `v` to validate the source and the built app in `spa/dist`.
-3. Press `p` to pack. The UI signs the plugin, then verifies the package as EpicStaff would
+3. Press `p` to pack. The prompt line asks for your secret key, filled with the one you used
+   last in this folder; press `enter`. The UI signs the plugin, then verifies the package as EpicStaff would
    install it. For a backend, it downloads the wheels the lock pins. Before your lock pins the
    SDK, it also adds the newest SDK wheel found in `dist/`. If verification fails, the pack has
    failed, and there is nothing to upload.
@@ -57,16 +58,17 @@ is in [The terminal UI](../reference/cli.md#keys).
    when the build is ready, or to `✗` when it is not.
 5. With the ready build selected, press `s`, then `y`, to submit it for review.
 
-`enter` on a build shows its findings, permissions, log, diff and files; switch between them with
+`enter` on a build shows its findings, permissions, diff, files and log; switch between them with
 `[` and `]`. You can leave while the market check runs, or quit. The next time you open the UI in
 this folder, a build that is still being checked is watched again.
 
 ## Edit your Store page
 
 In **Plugins**, open your plugin and press `]` for **Listing**. Press `e` to edit the draft in
-your `$EDITOR`, `m` to add an image and `x` to delete the selected one, then `s` to submit the
-draft for review. `d` discards it. **Versions** (`]` again) deprecates a version with a message
-(`D`) or undeprecates it (`U`).
+your `$EDITOR`; a draft you leave unchanged is not saved. Press `m` to add an image, `x` to
+delete the selected one, and `s` to submit the draft for review. `d` discards it. **Versions**
+(`]` again) deprecates a version with a message (`D`) or undeprecates it (`U`). If someone
+changed the page since you opened it, the market refuses the change: press `r` and try again.
 
 ## Your account
 

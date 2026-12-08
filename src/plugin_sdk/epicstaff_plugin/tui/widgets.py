@@ -144,11 +144,6 @@ class Table(Vertical):
     def filtered(self) -> str:
         return self._filter
 
-    def select(self, key: str) -> None:
-        for index, row in enumerate(self._shown):
-            if row.key == key:
-                self.rows.highlighted = index
-
     def _draw(self, keep: str | None) -> None:
         self._shown = [
             row
@@ -238,11 +233,6 @@ class Tabs(Static):
         self.active = 0
 
     def on_mount(self) -> None:
-        self._draw()
-
-    def set_names(self, names: Sequence[str]) -> None:
-        self.names = tuple(names)
-        self.active = min(self.active, len(self.names) - 1)
         self._draw()
 
     def step(self, by: int) -> str:

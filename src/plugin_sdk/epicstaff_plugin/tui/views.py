@@ -166,6 +166,13 @@ class View(Vertical):
         """Signed in or out: what the view showed belongs to another account."""
         self.loaded = False
 
+    def hidden(self) -> None:
+        """The view left the work pane (another menu item, help, a command's output)."""
+
+    def not_loaded(self, pane: TextPane) -> None:
+        """A load the main screen refused because another command runs."""
+        pane.show("not loaded: another command is running; ctrl+r loads it", style=DIM)
+
     def refresh_bindings_soon(self) -> None:
         self.main.retitle()
         self.screen.refresh_bindings()
@@ -394,13 +401,11 @@ class FolderView(View):
 
     def action_pack(self) -> None:
         keys = self.session.key_files()
-        if keys:
-            self._pack(keys[0])
-            return
+        remembered = self.session.values().get("key") or (keys[0] if keys else None)
         self.main.ask(
             "Secret key to sign with (.key):",
             lambda path: self._pack(os.path.expanduser(path.strip())),
-            value=self.session.key_prefix() + ".key",
+            value=remembered or self.session.key_prefix() + ".key",
             complete=paths,
         )
 
@@ -481,14 +486,9 @@ class FolderView(View):
 # --- Plugins ------------------------------------------------------------------------------------
 
 PLUGIN_TABS = ("Builds", "Listing", "Versions")
-BUILD_TABS = ("Findings", "Permissions", "Log", "Diff", "Files")
-BUILD_COMMANDS = {
-    "Findings": "findings",
-    "Permissions": "permissions",
-    "Log": "log",
-    "Diff": "diff",
-    "Files": "files",
-}
+RELEASE_TABS = ("Findings", "Permissions", "Diff", "Files", "Log")
+"""A build's details, for its developer (`market dev builds <tab>`) and for a reviewer
+(`market admin releases <tab>`), in one order."""
 LIST, PLUGIN, BUILD = "list", "plugin", "build"
 
 
@@ -529,7 +529,7 @@ class PluginsView(MarketView):
                 yield Table(["IMAGE SHA256", "TYPE", "SIZE", "FITS"], id="media", empty="no images")
             yield Table(["VERSION", "CHANNEL", "PUBLISHED", "DEPRECATED"], id="versions")
         with Vertical(id="build"):
-            yield Tabs(BUILD_TABS, id="build-tabs")
+            yield Tabs(RELEASE_TABS, id="build-tabs")
             yield TextPane(id="build-text")
 
     def on_mount(self) -> None:
@@ -656,6 +656,8 @@ class PluginsView(MarketView):
         assert plugin is not None
 
         def done(result: CommandResult) -> None:
+            if self.plugin != plugin:
+                return
             table = self.query_one("#builds", Table)
             if not result.ok:
                 table.set_rows([])
@@ -693,6 +695,8 @@ class PluginsView(MarketView):
         assert plugin is not None
 
         def done(result: CommandResult) -> None:
+            if self.plugin != plugin:
+                return
             if not result.ok:
                 self.listing = {}
                 self.query_one("#listing-text", TextPane).show(result_lines(result))
@@ -819,15 +823,18 @@ class PluginsView(MarketView):
     def _load_build_tab(self) -> None:
         build = self.build
         assert build is not None
-        tab = self.query_one("#build-tabs", Tabs).current
+        tabs = self.query_one("#build-tabs", Tabs)
+        tab = tabs.current
         pane = self.query_one("#build-text", TextPane)
+
+        def done(result: CommandResult) -> None:
+            if self.build is build and self.level == BUILD and tabs.current == tab:
+                pane.show(result_lines(result))
+
         pane.show("loading...", style=DIM)
-        command = ["market", "dev", "builds", BUILD_COMMANDS[tab], build.key]
-        self.main.run(
-            command,
-            busy=f"loading {tab.lower()}",
-            done=lambda result: pane.show(result_lines(result)),
-        )
+        command = ["market", "dev", "builds", tab.lower(), build.key]
+        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+            self.not_loaded(pane)
 
     # --- watching -------------------------------------------------------------------------------
 
@@ -864,6 +871,10 @@ class PluginsView(MarketView):
         self.main.watch(f"build {release}", work, finished)
 
     def _seen(self, release: str, result: CommandResult) -> None:
+        if not result.ok:
+            # The build's state is unknown, not changed: what is remembered of it stays.
+            self.main.failed(result, prefix=f"build {cell(release)}: ")
+            return
         state = cell(lookup(result.data, "state"))
         if self.session.values().get("uploaded_release") == release:
             self.session.remember({"uploaded_release_state": state})
@@ -930,9 +941,20 @@ class PluginsView(MarketView):
 
     # --- listing ------------------------------------------------------------------------------
 
+    def _revision(self) -> list[str]:
+        """`--revision` of the Store page the person saw: a page changed since is refused
+        (`revision_conflict`) instead of overwritten."""
+        revision = self.listing.get("revision")
+        if isinstance(revision, int) and not isinstance(revision, bool):
+            return ["--revision", str(revision)]
+        return []
+
     def action_edit_draft(self) -> None:
         plugin = self.plugin
         assert plugin is not None
+        if self.main.refused_while_busy():
+            return
+        revision = self._revision()
         content = (
             lookup(self.listing, "open.content") or lookup(self.listing, "published.content") or {}
         )
@@ -942,23 +964,28 @@ class PluginsView(MarketView):
         if edited is None:
             return
         try:
-            json.loads(edited)
+            draft = json.loads(edited)
         except json.JSONDecodeError as error:
             self.main.say(f"not saved: the draft is not JSON: {cell(error)}", RED)
             return
-        handle, name = tempfile.mkstemp(suffix=".json", prefix="epicstaff-draft-")
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(edited)
+        if draft == content:
+            self.main.say("the draft is unchanged: nothing saved")
+            return
+        try:
+            handle, name = tempfile.mkstemp(suffix=".json", prefix="epicstaff-draft-")
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(edited)
+        except OSError as error:
+            self.main.say(f"not saved: cannot write the draft: {cell(error)}", RED)
+            return
 
         def done(result: CommandResult) -> None:
             Path(name).unlink(missing_ok=True)
             self._then_reload("draft saved")(result)
 
-        self.main.run(
-            ["market", "dev", "listing", "draft", plugin, "--file", name],
-            busy="saving the draft",
-            done=done,
-        )
+        command = ["market", "dev", "listing", "draft", plugin, "--file", name, *revision]
+        if not self.main.run(command, busy="saving the draft", done=done):
+            Path(name).unlink(missing_ok=True)
 
     def action_add_media(self) -> None:
         plugin = self.plugin
@@ -1012,7 +1039,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             f"Submit the Store page draft of {cell(plugin)} for review?",
             lambda: self.main.run(
-                ["market", "dev", "listing", "submit", plugin],
+                ["market", "dev", "listing", "submit", plugin, *self._revision()],
                 busy="submitting the draft",
                 done=self._then_reload("draft submitted"),
             ),
@@ -1024,7 +1051,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Discard the draft? What is published stays.",
             lambda: self.main.run(
-                ["market", "dev", "listing", "discard", plugin],
+                ["market", "dev", "listing", "discard", plugin, *self._revision()],
                 busy="discarding the draft",
                 done=self._then_reload("draft discarded"),
             ),
@@ -1041,7 +1068,17 @@ class PluginsView(MarketView):
         self.main.ask(
             f"Deprecate {number}, message for its users:",
             lambda message: self.main.run(
-                ["market", "dev", "versions", "deprecate", plugin, number, "--message", message],
+                [
+                    "market",
+                    "dev",
+                    "versions",
+                    "deprecate",
+                    plugin,
+                    number,
+                    "--message",
+                    message,
+                    *self._revision(),
+                ],
                 busy="deprecating",
                 done=self._then_reload(f"{number} deprecated"),
             ),
@@ -1056,7 +1093,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             f"Withdraw the deprecation of {number}?",
             lambda: self.main.run(
-                ["market", "dev", "versions", "undeprecate", plugin, number],
+                ["market", "dev", "versions", "undeprecate", plugin, number, *self._revision()],
                 busy="withdrawing the deprecation",
                 done=self._then_reload(f"{number} no longer deprecated"),
             ),
@@ -1186,11 +1223,16 @@ class KeysView(MarketView):
         pane.show("loading...", style=DIM)
         pane.focus()
         self.refresh_bindings_soon()
-        self.main.run(
-            ["market", "dev", "keys", "uploads", row.key],
-            busy="loading uploads",
-            done=lambda result: pane.show(result_lines(result)),
-        )
+
+        def done(result: CommandResult) -> None:
+            current = self._row()
+            if self.uploads and current is not None and current.key == row.key:
+                pane.show(result_lines(result))
+
+        if not self.main.run(
+            ["market", "dev", "keys", "uploads", row.key], busy="loading uploads", done=done
+        ):
+            self.not_loaded(pane)
 
     def title(self) -> str:
         row = self._row()
@@ -1319,6 +1361,10 @@ class AccountView(MarketView):
         Binding("O", "sign_out", "sign out"),
     ]
 
+    def __init__(self, main: "MainScreen"):
+        super().__init__(main)
+        self._two_factor_enabled: bool | None = None
+
     def compose(self) -> ComposeResult:
         yield Tabs(ACCOUNT_TABS, id="account-tabs")
         yield TextPane(id="account-text")
@@ -1382,13 +1428,25 @@ class AccountView(MarketView):
         return rules.get(action, True)
 
     def _two_factor(self) -> bool | None:
-        enabled = getattr(self, "_two_factor_enabled", None)
-        return enabled if isinstance(enabled, bool) else None
+        return self._two_factor_enabled
+
+    def _forget_token(self) -> None:
+        """A new token is shown only until the person moves on."""
+        once = self.query_one("#token-once", TextPane)
+        once.show("")
+        once.display = False
+
+    def hidden(self) -> None:
+        self._forget_token()
+
+    def account_changed(self) -> None:
+        super().account_changed()
+        self._two_factor_enabled = None
+        self._forget_token()
 
     def action_tab(self, by: int) -> None:
         self.query_one("#account-tabs", Tabs).step(by)
-        self.query_one("#token-once", TextPane).display = False
-        self.query_one("#token-once", TextPane).show("")
+        self._forget_token()
         self._layout()
         self.refresh_bindings_soon()
         self.reload()
@@ -1405,22 +1463,27 @@ class AccountView(MarketView):
             return
         tab = self._tab()
         if tab == "Profile":
-            self.main.run(
-                ["market", "whoami"],
-                busy="loading the account",
-                done=lambda result: text.show(result_lines(result)),
-            )
+
+            def profile(result: CommandResult) -> None:
+                if self._tab() == tab:
+                    text.show(result_lines(result))
+
+            if not self.main.run(["market", "whoami"], busy="loading the account", done=profile):
+                self.not_loaded(text)
         elif tab == "Two-factor":
 
             def shown(result: CommandResult) -> None:
+                if self._tab() != tab:
+                    return
                 enabled = lookup(result.data, "enabled") if result.ok else None
-                self._two_factor_enabled = enabled
+                self._two_factor_enabled = enabled if isinstance(enabled, bool) else None
                 text.show(result_lines(result))
                 self.refresh_bindings_soon()
 
-            self.main.run(
+            if not self.main.run(
                 ["market", "account", "two-factor", "status"], busy="loading two-factor", done=shown
-            )
+            ):
+                self.not_loaded(text)
         elif tab == "Sessions":
             self._rows(
                 ["market", "account", "sessions", "list"],
@@ -1470,8 +1533,11 @@ class AccountView(MarketView):
     ) -> None:
         table = self.query_one("#account-rows", Table)
         table.set_headers(headers)
+        tab = self._tab()
 
         def done(result: CommandResult) -> None:
+            if self._tab() != tab:
+                return
             if not result.ok:
                 table.set_rows([])
                 table.set_empty(presenting.failure_lines(result)[0])
@@ -1483,7 +1549,9 @@ class AccountView(MarketView):
             )
             self.refresh_bindings_soon()
 
-        self.main.run(command, busy=f"loading {self._tab().lower()}", done=done)
+        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+            table.set_rows([])
+            table.set_empty("not loaded: another command is running; ctrl+r loads it")
 
     def _act(self, command: list[str], busy: str, what: str) -> None:
         def done(result: CommandResult) -> None:
@@ -1569,7 +1637,10 @@ class AccountView(MarketView):
 
     def action_create_token(self) -> None:
         command = self._tokens()
-        argument = self.session.catalog.get(" ".join([*command, "create"])).argument("scope")
+        admin = command[1] == "admin"
+        argument = self.session.catalog.get(
+            "market admin tokens create" if admin else "market dev tokens create"
+        ).argument("scopes")
         scopes = list(argument.choices or ()) if argument is not None else []
 
         def with_label(label: str) -> None:
@@ -1626,8 +1697,6 @@ class AccountView(MarketView):
 
 # --- Review -------------------------------------------------------------------------------------
 
-REVIEW_TABS = ("Findings", "Permissions", "Diff", "Files", "Log")
-
 
 class ReviewView(MarketView):
     NAME = "Review"
@@ -1651,7 +1720,7 @@ class ReviewView(MarketView):
             empty="nothing waits for review",
         )
         with Vertical(id="release"):
-            yield Tabs(REVIEW_TABS, id="review-tabs")
+            yield Tabs(RELEASE_TABS, id="review-tabs")
             yield TextPane(id="review-text")
 
     def on_mount(self) -> None:
@@ -1746,14 +1815,18 @@ class ReviewView(MarketView):
     def _load_tab(self) -> None:
         release = self.release
         assert release is not None
-        tab = self.query_one("#review-tabs", Tabs).current
+        tabs = self.query_one("#review-tabs", Tabs)
+        tab = tabs.current
         pane = self.query_one("#review-text", TextPane)
+
+        def done(result: CommandResult) -> None:
+            if self.release is release and tabs.current == tab:
+                pane.show(result_lines(result))
+
         pane.show("loading...", style=DIM)
-        self.main.run(
-            ["market", "admin", "releases", tab.lower(), release.key],
-            busy=f"loading {tab.lower()}",
-            done=lambda result: pane.show(result_lines(result)),
-        )
+        command = ["market", "admin", "releases", tab.lower(), release.key]
+        if not self.main.run(command, busy=f"loading {tab.lower()}", done=done):
+            self.not_loaded(pane)
 
     def action_back(self) -> None:
         self.back()
@@ -1837,19 +1910,42 @@ def _machine_name() -> str:
         return os.environ.get("COMPUTERNAME", "this computer")
 
 
-def edit_in_editor(text: str, suffix: str) -> str | None:
-    """Open `text` in `$VISUAL` / `$EDITOR` (vi by default); what it saved, None when the editor
-    failed. The temporary file is removed."""
+class EditorError(Exception):
+    """The editor could not run, or what it saved cannot be read: nothing is saved."""
+
+
+def edit_in_editor(text: str, suffix: str) -> str:
+    """Open `text` in `$VISUAL` / `$EDITOR` (vi by default) and return what it saved. The
+    temporary file is removed on every path.
+
+    Raises:
+        EditorError: Why there is nothing to save, in words for the person.
+    """
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
-    handle, name = tempfile.mkstemp(suffix=suffix, prefix="epicstaff-edit-")
+    try:
+        command = shlex.split(editor)
+    except ValueError as error:
+        raise EditorError(f"cannot read the editor command {editor!r}: {error}") from None
+    if not command:
+        raise EditorError("$EDITOR is empty: set it to your editor")
+    try:
+        handle, name = tempfile.mkstemp(suffix=suffix, prefix="epicstaff-edit-")
+    except OSError as error:
+        raise EditorError(f"cannot make a file to edit: {error}") from None
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             stream.write(text)
-        completed = subprocess.run([*shlex.split(editor), name], check=False)
+        try:
+            completed = subprocess.run([*command, name], check=False)
+        except FileNotFoundError:
+            raise EditorError(f"no editor {command[0]!r}: set $EDITOR to your editor") from None
         if completed.returncode != 0:
-            return None
-        return Path(name).read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return None
+            raise EditorError(f"{command[0]} exited with {completed.returncode}")
+        try:
+            return Path(name).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise EditorError("the edited text is not UTF-8") from None
+    except OSError as error:
+        raise EditorError(f"cannot run the editor: {error}") from None
     finally:
         Path(name).unlink(missing_ok=True)

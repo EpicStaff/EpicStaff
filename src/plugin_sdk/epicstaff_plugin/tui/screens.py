@@ -24,6 +24,7 @@ from textual.widgets.option_list import Option
 
 from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service.confirm import CODE_PROMPT, PASSWORD_PROMPT
 from epicstaff_plugin.cli.market_service.profiles import market_origin
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.engine import lookup
@@ -46,7 +47,6 @@ SPLASH_SECONDS = 1.0
 BLINK_AFTER_SECONDS = 0.45
 REVEAL_SECONDS = 0.45
 FORM_LINES = 9
-LOG_LINES = 500
 WAIT_SLICE_SECONDS = 0.2
 
 APP_CSS = f"""
@@ -84,10 +84,10 @@ class SignInPerson:
         self._closing = threading.Event()
 
     def answer(self, prompt: str, *, secret: bool) -> str | None:
-        if prompt.startswith("Password") and self._password is not None:
+        if prompt == PASSWORD_PROMPT and self._password is not None:
             password, self._password = self._password, None
             return password
-        if prompt.startswith("Code"):
+        if prompt == CODE_PROMPT:
             return _wait(self._screen.app, self._closing, self._screen.ask_code)
         return None
 
@@ -452,8 +452,14 @@ def _wait(app: Any, closing: threading.Event, ask: Callable[[Callable[[Any], Non
     """Ask on the application's thread and wait here for the answer; None once `closing` is set
     or the application has stopped."""
     answers: queue.Queue[Any] = queue.Queue(maxsize=1)
+
+    def reply(answer: Any) -> None:
+        # A second reply to the same question (a key pressed twice) is dropped.
+        with contextlib.suppress(queue.Full):
+            answers.put_nowait(answer)
+
     try:
-        app.call_from_thread(ask, answers.put)
+        app.call_from_thread(ask, reply)
     except RuntimeError:
         return None
     while not closing.is_set():
@@ -466,21 +472,30 @@ def _wait(app: Any, closing: threading.Event, ask: Callable[[Callable[[Any], Non
 
 class ScreenPerson:
     """The person a command asks (`market_service.confirm.Person`): on the main screen's prompt
-    line. Closing the application ends every wait with no answer, which stops the command."""
+    line, whichever screen is on top. Closing the application ends every wait with no answer,
+    which stops the command; so does a question before the main screen exists."""
 
     def __init__(self, app: Any):
         self._app = app
         self._closing = threading.Event()
+        self._main: Any = None
+
+    def attach(self, main: Any) -> None:
+        """The main screen, whose prompt line asks."""
+        self._main = main
 
     def answer(self, prompt: str, *, secret: bool) -> str | None:
+        main = self._main
+        if main is None:
+            return None
         return _wait(
-            self._app,
-            self._closing,
-            lambda reply: self._app.screen.person_answer(prompt, secret, reply),
+            self._app, self._closing, lambda reply: main.person_answer(prompt, secret, reply)
         )
 
     def show(self, text: str) -> None:
-        _wait(self._app, self._closing, lambda reply: self._app.screen.person_show(text, reply))
+        main = self._main
+        if main is not None:
+            _wait(self._app, self._closing, lambda reply: main.person_show(text, reply))
 
     def close(self) -> None:
         self._closing.set()
