@@ -120,5 +120,17 @@ describe('SpendingLimitsTabComponent', () => {
 
         expect(rowOf('Weekly').textContent).toContain(serverReason);
         expect(rowOf('Daily').textContent).not.toContain(serverReason);
+
+        type('Weekly', '200');
+        expect(rowOf('Weekly').textContent).not.toContain(serverReason);
+    });
+
+    it('never sends a negative limit', () => {
+        type('Daily', '-5');
+        save();
+
+        for (const request of http.match({ method: 'PATCH', url: SPEND_URL })) {
+            expect(String(request.request.body.limits.day)).not.toMatch(/^-/);
+        }
     });
 });

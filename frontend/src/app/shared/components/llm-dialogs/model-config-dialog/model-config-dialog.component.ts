@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { MatTooltip } from '@angular/material/tooltip';
 import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
@@ -130,6 +131,7 @@ function favoriteKey(provider: string, model: string): string {
         InputNumberComponent,
         IssuesPanelComponent,
         KeyValueListComponent,
+        MatTooltip,
         SchemaFormComponent,
         SelectComponent,
         ValidationErrorsComponent,
@@ -177,6 +179,8 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly isLoading = signal(this.isEditMode);
     protected readonly isSaving = signal(false);
     protected readonly isSchemaLoading = signal(false);
+    /** The cache prices wait for both the input and the output price; see `toggleCachePrices`. */
+    protected readonly areCachePricesDisabled = signal(true);
     protected readonly errorMessage = signal<string | null>(null);
     /** The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows. */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
@@ -307,6 +311,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly optionLabels = OPTION_LABELS;
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
+    protected readonly CACHE_PRICES_DISABLED_HINT = 'Set the input and output prices first.';
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -751,10 +756,20 @@ export class ModelConfigDialogComponent implements OnInit {
         const pricing = this.form.controls.pricing.controls;
         const hasBasePrices =
             pricing.input_price_per_million.value !== null && pricing.output_price_per_million.value !== null;
+        this.areCachePricesDisabled.set(!hasBasePrices);
         for (const control of [pricing.cache_read_price_per_million, pricing.cache_write_price_per_million]) {
             if (hasBasePrices === control.enabled) continue;
-            if (hasBasePrices) control.enable({ emitEvent: false });
-            else control.disable({ emitEvent: false });
+            if (hasBasePrices) {
+                control.enable({ emitEvent: false });
+                continue;
+            }
+            // Cleared, so the field shows what a save sends (null); dirty, so a re-enabled empty field is not
+            // taken as the untouched stored price.
+            if (control.value !== null) {
+                control.setValue(null, { emitEvent: false });
+                control.markAsDirty();
+            }
+            control.disable({ emitEvent: false });
         }
     }
 

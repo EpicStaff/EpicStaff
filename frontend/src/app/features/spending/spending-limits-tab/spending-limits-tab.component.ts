@@ -2,7 +2,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
     ButtonComponent,
     FetchErrorStateComponent,
@@ -13,6 +13,7 @@ import {
 } from '@shared/components';
 import { finalize } from 'rxjs';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { OrganizationSpend, SpendLimits, SpendPeriod } from '../models/organization-spend.model';
 import { OrganizationSpendApiService } from '../services/organization-spend-api.service';
@@ -55,15 +56,16 @@ export class SpendingLimitsTabComponent implements OnInit {
         (this.spend()?.periods ?? []).map((period) => ({
             ...period,
             label: PERIOD_LABELS[period.period],
+            lowercaseLabel: PERIOD_LABELS[period.period].toLowerCase(),
             usedPercent: Math.floor((period.used_fraction ?? 0) * 100),
         }))
     );
 
     protected readonly form = new FormGroup({
-        day: new FormControl<number | null>(null),
-        week: new FormControl<number | null>(null),
-        month: new FormControl<number | null>(null),
-        year: new FormControl<number | null>(null),
+        day: new FormControl<number | null>(null, Validators.min(0)),
+        week: new FormControl<number | null>(null, Validators.min(0)),
+        month: new FormControl<number | null>(null, Validators.min(0)),
+        year: new FormControl<number | null>(null, Validators.min(0)),
     });
 
     private readonly api = inject(OrganizationSpendApiService);
@@ -71,6 +73,11 @@ export class SpendingLimitsTabComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
+        for (const period of PERIODS) {
+            this.form.controls[period].valueChanges
+                .pipe(takeUntilDestroyed(this.destroyRef))
+                .subscribe(() => this.clearFieldError(period));
+        }
         this.load();
     }
 
@@ -91,7 +98,7 @@ export class SpendingLimitsTabComponent implements OnInit {
 
     protected save(): void {
         const spend = this.spend();
-        if (!spend || this.isSaving()) return;
+        if (!spend || this.isSaving() || this.form.invalid) return;
         const limits = changedLimits(spend.limits, this.form.getRawValue());
         if (Object.keys(limits).length === 0) return;
 
@@ -109,11 +116,21 @@ export class SpendingLimitsTabComponent implements OnInit {
                     this.toast.success('Spending limits saved.');
                 },
                 error: (error: HttpErrorResponse) => {
+                    if (wasHandledByForbiddenInterceptor(error)) return;
                     const errors = error.status === 400 ? periodErrors(error.error) : null;
                     if (errors) this.fieldErrors.set(errors);
-                    else this.toast.error(errorDetail(error.error) ?? 'Failed to save spending limits.');
+                    else this.toast.error(serverMessage(error.error) ?? 'Failed to save spending limits.');
                 },
             });
+    }
+
+    private clearFieldError(period: SpendPeriod): void {
+        if (!this.fieldErrors()[period]) return;
+        this.fieldErrors.update((errors) => {
+            const remaining = { ...errors };
+            delete remaining[period];
+            return remaining;
+        });
     }
 
     private apply(spend: OrganizationSpend): void {
@@ -160,6 +177,20 @@ function periodErrors(body: unknown): Partial<Record<SpendPeriod, string>> | nul
     return Object.keys(errors).length > 0 ? errors : null;
 }
 
-function errorDetail(body: unknown): string | null {
-    return isRecord(body) && typeof body['detail'] === 'string' ? body['detail'] : null;
+/**
+ * The first message in a JSON error body that names no period: `{"detail": "…"}`, `{"limits": ["…"]}`,
+ * `{"limits": {"non_field_errors": ["…"]}}` or `{"non_field_errors": ["…"]}`. Null for a non-JSON body (e.g. an HTML 500).
+ */
+function serverMessage(body: unknown): string | null {
+    return isRecord(body) ? firstMessage(body) : null;
+}
+
+function firstMessage(value: unknown): string | null {
+    if (typeof value === 'string') return value;
+    const nested = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+    for (const item of nested) {
+        const message = firstMessage(item);
+        if (message) return message;
+    }
+    return null;
 }

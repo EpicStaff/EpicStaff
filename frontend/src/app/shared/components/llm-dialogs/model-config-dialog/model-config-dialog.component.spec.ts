@@ -810,11 +810,26 @@ describe('ModelConfigDialogComponent', () => {
             expect(body['cache_write_cost_per_token']).toBeCloseTo(1.25e-6, 15);
         });
 
-        it('cannot be set without the input and output prices', () => {
-            const rendered = renderEdit();
+        it('are emptied and saved as null once the input price is cleared', () => {
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                input_cost_per_token: 2.5e-6,
+                output_cost_per_token: 1e-5,
+                cache_read_cost_per_token: 1e-7,
+                cache_write_cost_per_token: 1.25e-6,
+            });
 
-            expect(priceInput(rendered.fixture, /cache read/i).disabled).toBe(true);
-            expect(priceInput(rendered.fixture, /cache write/i).disabled).toBe(true);
+            typePrice(rendered.fixture, /^Input price/, '');
+
+            for (const label of [/cache read/i, /cache write/i]) {
+                expect(priceInput(rendered.fixture, label).disabled).toBe(true);
+                expect(priceInput(rendered.fixture, label).value).toBe('');
+            }
+            // The server refuses an output price without an input price, so both go.
+            typePrice(rendered.fixture, /^Output price/, '');
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['cache_read_cost_per_token']).toBeNull();
+            expect(body['cache_write_cost_per_token']).toBeNull();
         });
     });
 });

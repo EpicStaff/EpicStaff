@@ -220,29 +220,41 @@
                                 />
                             </div>
                             <div data-field-path="pricing.cache_read_price_per_million">
-                                <app-input-number
-                                    formControlName="cache_read_price_per_million"
-                                    placeholder="Provider default"
-                                    label="Cache read price per 1M tokens"
-                                    [min]="0"
-                                    [allowDecimal]="true"
-                                    [alwaysShowSteps]="true"
-                                    [tooltipText]="TOKEN_PRICE_HINT"
-                                />
+                                <div
+                                    class="dialog__tooltip-host"
+                                    [matTooltip]="CACHE_PRICES_DISABLED_HINT"
+                                    [matTooltipDisabled]="!areCachePricesDisabled()"
+                                >
+                                    <app-input-number
+                                        formControlName="cache_read_price_per_million"
+                                        placeholder="Provider default"
+                                        label="Cache read price per 1M tokens"
+                                        [min]="0"
+                                        [allowDecimal]="true"
+                                        [alwaysShowSteps]="true"
+                                        [tooltipText]="TOKEN_PRICE_HINT"
+                                    />
+                                </div>
                                 <app-validation-errors
                                     [control]="form.controls.pricing.controls.cache_read_price_per_million"
                                 />
                             </div>
                             <div data-field-path="pricing.cache_write_price_per_million">
-                                <app-input-number
-                                    formControlName="cache_write_price_per_million"
-                                    placeholder="Provider default"
-                                    label="Cache write price per 1M tokens"
-                                    [min]="0"
-                                    [allowDecimal]="true"
-                                    [alwaysShowSteps]="true"
-                                    [tooltipText]="TOKEN_PRICE_HINT"
-                                />
+                                <div
+                                    class="dialog__tooltip-host"
+                                    [matTooltip]="CACHE_PRICES_DISABLED_HINT"
+                                    [matTooltipDisabled]="!areCachePricesDisabled()"
+                                >
+                                    <app-input-number
+                                        formControlName="cache_write_price_per_million"
+                                        placeholder="Provider default"
+                                        label="Cache write price per 1M tokens"
+                                        [min]="0"
+                                        [allowDecimal]="true"
+                                        [alwaysShowSteps]="true"
+                                        [tooltipText]="TOKEN_PRICE_HINT"
+                                    />
+                                </div>
                                 <app-validation-errors
                                     [control]="form.controls.pricing.controls.cache_write_price_per_million"
                                 />

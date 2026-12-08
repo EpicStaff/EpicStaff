@@ -1,3 +1,5 @@
+@use '../../../../../styles/header-action-buttons';
+
 // Holds the 560px dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so
 // opening it does not grow this wrapper and the CDK overlay does not re-center the dialog.
 .dialog-wrapper {
@@ -114,4 +116,22 @@
 app-input-number {
     display: block;
     max-width: 50%;
+}
+
+// The cache prices' "why disabled" tooltip: a disabled input gets no mouse events, so it lives on this wrapper, which
+// takes the stepper's half width so the tooltip shows only over the field.
+.dialog__tooltip-host {
+    @include header-action-buttons.tooltip-host;
+
+    display: block;
+    max-width: 50%;
+
+    app-input-number {
+        max-width: none;
+    }
+
+    // The disabled input and steps let the pointer through to this wrapper.
+    ::ng-deep :disabled {
+        pointer-events: none;
+    }
 }
