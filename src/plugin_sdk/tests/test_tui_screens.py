@@ -7,6 +7,9 @@ market and the real local commands.
   upload of exactly that package, the market check until the build is ready, and the submit of
   that build. Reopened while the build is still being checked, the flow resumes at its market
   check; once it is submitted, the flow starts afresh.
+- Text from a market is shown as written, never read as markup: a table of a market's rows (its
+  headers and cells) and a select's choices carry no `[@click=...]` action and no style of the
+  market's choosing.
 """
 
 import asyncio
@@ -18,7 +21,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.cli.main import main
+from epicstaff_plugin.tui.catalog import CHOICE, Argument
+from epicstaff_plugin.tui.engine import FormField
+from epicstaff_plugin.tui.widgets import ArgumentForm, ResultView
+from textual.widgets import DataTable, Static
 from epicstaff_plugin.tui import engine as engine_module
 from epicstaff_plugin.tui.app import PluginApp
 from epicstaff_plugin.tui.flows import PUBLISH, SIGN_IN
@@ -196,3 +204,48 @@ def test_publishing_packs_verifies_uploads_follows_the_market_check_and_submits(
 def _reopened(source):
     """The step Publish opens at in a new session for the same folder."""
     return Session(source, StateFile(state_path())).flow_run(PUBLISH).first_step().key
+
+
+MARKUP = "[@click=bell]x[/]"
+"""Markup that would run an action on a click; without a dot, so it can be a row's field name."""
+
+
+def _rendered(widget, line):
+    strip = widget.render_line(line)
+    return "".join(segment.text for segment in strip), [segment.style for segment in strip if segment.style]
+
+
+def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(tmp_path, monkeypatch):
+    clean_user(tmp_path, monkeypatch)
+    app = PluginApp(Session(tmp_path, StateFile(state_path())))
+    choice = Argument(
+        name="kind",
+        flags=("--kind",),
+        positional=False,
+        required=True,
+        kind=CHOICE,
+        multiple=False,
+        choices=(MARKUP, "other"),
+        default=None,
+        help="",
+        label="Kind",
+    )
+
+    async def scenario():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.screen.mount(ResultView(id="view"))
+            await app.screen.mount(ArgumentForm([FormField(choice, "Kind", MARKUP)], id="form"))
+            await pilot.pause()
+            app.screen.query_one("#view", ResultView).show(
+                CommandResult((), 0, data={"results": [{MARKUP: MARKUP}]}), rows=[{MARKUP: MARKUP}]
+            )
+            await pilot.pause()
+            table = app.screen.query_one(DataTable)
+            label = app.screen.query_one("#field-0 SelectCurrent #label", Static)
+            return _rendered(table, 0), _rendered(table, 1), str(label.render())
+
+    (header, header_styles), (row, row_styles), chosen = asyncio.run(scenario())
+
+    assert MARKUP in header.lower() and MARKUP in row  # the header is shown in capitals
+    assert not [style for style in header_styles + row_styles if "@click" in (style.meta or {})]
+    assert chosen == MARKUP

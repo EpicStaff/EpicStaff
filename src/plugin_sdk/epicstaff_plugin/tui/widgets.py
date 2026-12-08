@@ -1,8 +1,13 @@
 """The terminal UI's building blocks: a form made from a command's arguments, a path field that
 completes, and the view of a command's result.
 
-Text from a package, a file or a market is rendered as plain text (`rich.text.Text`), never as
-markup, after `presenting.text` has dropped control and bidirectional characters.
+The rule for every widget of the UI: a string is never handed to a widget as it is. Textual
+reads a plain `str` as markup in a table's headers and cells, a button's, checkbox's or option's
+label and a select's prompts, and markup can style or hide text and attach actions run on a
+click (`[@click=...]`). So every text a widget shows goes through `plain`, which makes a
+`rich.text.Text` that is only ever shown as written, and `notify` is called with
+`markup=False`. Text from a package, a file or a market has also passed `presenting.text` (or
+`shown_text`), which drops control and bidirectional characters.
 """
 
 import os
@@ -37,7 +42,8 @@ class PathSuggester(Suggester):
 
 
 def plain(lines: str | Sequence[str], style: str = "") -> Text:
-    """Lines as text that is never read as markup."""
+    """Lines as text that is never read as markup: what every widget is given instead of a
+    `str`."""
     return Text(lines if isinstance(lines, str) else "\n".join(lines), style=style)
 
 
@@ -88,10 +94,11 @@ def _field_widget(form_field: FormField, widget_id: str, label: str) -> Any:
     if argument.choices is not None and argument.multiple:
         chosen = set(value or [])
         return SelectionList[str](
-            *((choice, choice, choice in chosen) for choice in argument.choices), id=widget_id
+            *((plain(choice), choice, choice in chosen) for choice in argument.choices),
+            id=widget_id,
         )
     if argument.choices is not None or argument.kind == CHOICE:
-        options = [(choice, choice) for choice in argument.choices or ()]
+        options = [(plain(choice), choice) for choice in argument.choices or ()]
         initial = value if value in (argument.choices or ()) else Select.NULL
         return Select[str](
             options,
@@ -189,11 +196,11 @@ class ResultView(Vertical):
     def _table(self, columns: Sequence[str]) -> Any:
         if not self._result_rows:
             return Static(plain("(none)"))
-        table: DataTable[str] = DataTable(cursor_type="row", zebra_stripes=True)
+        table: DataTable[Text] = DataTable(cursor_type="row", zebra_stripes=True)
         headers, cells = presenting.table(self._result_rows, columns)
-        table.add_columns(*headers)
+        table.add_columns(*(plain(header) for header in headers))
         for index, row in enumerate(cells):
-            table.add_row(*row, key=str(index))
+            table.add_row(*(plain(cell) for cell in row), key=str(index))
         return table
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:

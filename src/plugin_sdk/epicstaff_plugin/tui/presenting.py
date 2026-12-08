@@ -1,8 +1,9 @@
 """What a person reads of a command's result and events in the terminal UI, as plain lines.
 
 Every value that came from a package, a file or a market passes through `shown`, which drops
-control and bidirectional characters, and the screens render these lines as plain text, never as
-markup: a market cannot style, hide or move what the UI shows.
+control and bidirectional characters. These are `str`, which Textual would read as markup: the
+widgets never get them as they are, only through `widgets.plain` (see the rule there), so a
+market cannot style, hide or move what the UI shows, nor attach an action to it.
 """
 
 from collections.abc import Iterable, Mapping, Sequence

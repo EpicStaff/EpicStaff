@@ -19,6 +19,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Header, Input, Label, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.tui import presenting
 from epicstaff_plugin.tui.catalog import NOT_IN_UI, Command
@@ -65,8 +66,8 @@ class AnswerScreen(ModalScreen[str | None]):
                     classes="dialog-help",
                 )
             with Horizontal(classes="dialog-buttons"):
-                yield Button("OK", variant="primary", id="ok")
-                yield Button("Cancel", id="cancel")
+                yield Button(plain("OK"), variant="primary", id="ok")
+                yield Button(plain("Cancel"), id="cancel")
 
     @on(Input.Submitted, "#answer")
     @on(Button.Pressed, "#ok")
@@ -95,12 +96,12 @@ class ReadScreen(ModalScreen[None]):
                 plain(
                     presenting.text(self._shown_text)
                     if "\n" not in self._shown_text
-                    else self._shown_text
+                    else shown_text(self._shown_text)
                 )
             )
             yield Label(plain("Shown only now, and not kept by this tool."), classes="dialog-help")
             with Horizontal(classes="dialog-buttons"):
-                yield Button("I have kept it", variant="primary", id="done")
+                yield Button(plain("I have kept it"), variant="primary", id="done")
 
     @on(Button.Pressed, "#done")
     def done(self) -> None:
@@ -118,8 +119,8 @@ class ConfirmScreen(ModalScreen[bool]):
         with Vertical(classes="dialog"):
             yield Label(plain(self._question_text), classes="dialog-title")
             with Horizontal(classes="dialog-buttons"):
-                yield Button("Yes", variant="warning", id="yes")
-                yield Button("No", id="no")
+                yield Button(plain("Yes"), variant="warning", id="yes")
+                yield Button(plain("No"), id="no")
 
     @on(Button.Pressed, "#yes")
     def yes(self) -> None:
@@ -276,8 +277,8 @@ class FlowScreen(Screen[None]):
                 yield Static(id="step-explain")
                 yield Vertical(id="form-holder")
                 with Horizontal(id="actions"):
-                    yield Button("Run", variant="primary", id="run")
-                    yield Button("Stop watching", id="stop-watching")
+                    yield Button(plain("Run"), variant="primary", id="run")
+                    yield Button(plain("Stop watching"), id="stop-watching")
                     yield Horizontal(id="views")
                 yield Static(id="command-line")
                 yield ResultView(id="result")
@@ -334,10 +335,10 @@ class FlowScreen(Screen[None]):
         views = self.query_one("#views", Horizontal)
         views.remove_children()
         views.mount_all(
-            Button(self.flow.step(key).title, name=key, classes="view") for key in step.views
+            Button(plain(self.flow.step(key).title), name=key, classes="view") for key in step.views
         )
         self.query_one("#stop-watching", Button).display = False
-        self.query_one("#run", Button).label = "Choose" if step.command is None else "Run"
+        self.query_one("#run", Button).label = plain("Choose" if step.command is None else "Run")
         self._show_command_line()
         self._show_result(step)
         self.query_one("#inner-result", ResultView).show(None)
@@ -400,7 +401,7 @@ class FlowScreen(Screen[None]):
     def _start(self, step: Step, values: dict[str, Any], *, view: bool = False) -> None:
         missing = self.flow_run.missing(step, values)
         if missing:
-            self.notify("Needs first: " + ", ".join(missing), severity="warning")
+            self.notify("Needs first: " + ", ".join(missing), severity="warning", markup=False)
             return
         self._command_running = True
         self.query_one("#run", Button).disabled = True
