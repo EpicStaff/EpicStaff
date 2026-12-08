@@ -110,7 +110,7 @@ def test_cannot_delete_self(superadmin):
     response = as_user(superadmin).delete(url(superadmin.pk), data=phrase_body(superadmin), format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "cannot_delete_self"
+    assert response.data["errors"][0]["code"] == "cannot_delete_self"
 
 
 @pytest.mark.django_db
@@ -130,7 +130,7 @@ def test_real_delete_with_a_wrong_phrase_is_rejected_and_deletes_nothing(superad
     response = as_user(superadmin).delete(url(victim.pk), **kwargs)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "invalid_verification_phrase"
+    assert response.data["errors"][0]["code"] == "invalid_verification_phrase"
     assert django_user_model.objects.filter(pk=victim.pk).exists()
     # The error must not echo the guess back (it would confirm or leak the email).
     if body and body.get("verification_phrase"):
@@ -147,5 +147,5 @@ def test_email_change_between_preview_and_delete_invalidates_the_phrase(superadm
     response = client.delete(url(victim.pk), data=stale_body, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["code"] == "invalid_verification_phrase"
+    assert response.data["errors"][0]["code"] == "invalid_verification_phrase"
     assert django_user_model.objects.filter(pk=victim.pk).exists()

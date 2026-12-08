@@ -27,6 +27,7 @@ from tables.services.secrets.exceptions import SecretMarkerNotReferenceableError
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
 from tests.plugins_tests.suspension_helpers import flow, llm_config, marker, own, secret_row
 from tests.sealed_values import open_sealed_headers
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
@@ -116,7 +117,7 @@ def test_a_purged_then_recreated_secret_name_refuses_the_plugin_s_run(acme, acme
     )
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == REFUSAL_CODE
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     assert KEY_NAME not in response.content.decode()
     assert not Session.objects.exists()
     redis_client_mock.publish.assert_not_called()
@@ -221,7 +222,7 @@ def test_a_purged_then_recreated_secret_name_refuses_the_plugin_s_indexing(acme,
     response = _index(acme, acme_key, rag)
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == REFUSAL_CODE
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     knowledge_client.index.assert_not_called()
 
 
@@ -248,5 +249,5 @@ def test_a_purged_then_recreated_secret_name_in_a_connection_refuses_the_plugin_
     response = _index(acme, acme_key, rag)
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == REFUSAL_CODE
+    assert error_codes(response.json()) == [REFUSAL_CODE]
     knowledge_client.index.assert_not_called()

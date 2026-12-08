@@ -5,6 +5,7 @@ from tables.models import Secret
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_encryption
+from tests.error_envelope import details_by_attr
 
 
 # ---- fixtures ----
@@ -210,7 +211,7 @@ def test_create_with_disallowed_character_in_name_returns_400(client_a, org_a, n
     )
 
     assert resp.status_code == 400
-    assert resp.data["message"].startswith("name:")
+    assert "name" in details_by_attr(resp.data)
     assert not Secret.all_objects.filter(org=org_a).exists()
 
 

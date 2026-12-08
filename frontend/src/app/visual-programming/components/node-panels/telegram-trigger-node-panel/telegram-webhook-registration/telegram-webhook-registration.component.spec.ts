@@ -252,10 +252,20 @@ describe('TelegramWebhookRegistrationComponent', () => {
                             new HttpErrorResponse({
                                 status: HttpStatusCode.Conflict,
                                 error: {
-                                    status_code: 409,
-                                    code: 'telegram_registration_blocked',
-                                    message: 'Registration is blocked.',
-                                    registration_blocker: { code: 'no_telegram_secret', message: 'Server says no.' },
+                                    type: 'client_error',
+                                    errors: [
+                                        {
+                                            code: 'telegram_registration_blocked',
+                                            detail: 'Registration is blocked.',
+                                            attr: null,
+                                            context: {
+                                                registration_blocker: {
+                                                    code: 'no_telegram_secret',
+                                                    message: 'Server says no.',
+                                                },
+                                            },
+                                        },
+                                    ],
                                 },
                             })
                     )

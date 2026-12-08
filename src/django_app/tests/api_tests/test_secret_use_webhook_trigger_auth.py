@@ -22,6 +22,7 @@ from tables.models.webhook_models import (
 )
 from tables.services.secrets import secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 #: trigger_auth_secret_validator.AUTH_SECRET_MIN_LENGTH -- the plaintext must clear this.
 _LONG_ENOUGH = "x" * 40
@@ -138,7 +139,7 @@ class TestAuthKindOmittedSecretIdPreservesExistingSecret:
         )
 
         assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in response.json()["message"]
+        assert "auth_secret_id" in error_text(response.json())
         trigger.refresh_from_db()
         assert trigger.auth.secret_id == secret.id
 
@@ -192,7 +193,7 @@ class TestEditFormRoundTripOfTheReturnedSecretId:
         )
 
         assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in response.json()["message"]
+        assert "auth_secret_id" in error_text(response.json())
         trigger.refresh_from_db()
         assert trigger.auth.secret_id == secret.id
 

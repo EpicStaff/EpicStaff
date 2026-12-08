@@ -6,6 +6,7 @@ from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMMode
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -39,8 +40,8 @@ def test_custom_model_in_use_delete_refused(
     response = client.delete(f"{url}{custom.id}/")
 
     assert response.status_code == 403
-    assert response.data["code"] == "in_use_restricted"
-    assert "Alpha config, Beta config" in response.data["message"]
+    assert error_codes(response.data) == ["in_use_restricted"]
+    assert "Alpha config, Beta config" in error_text(response.data)
     assert model_class.objects.filter(id=custom.id).exists()
     assert config_class.objects.filter(model=custom).count() == 2
 
@@ -60,9 +61,11 @@ def test_configs_of_another_organization_are_counted_never_named(
     response = client.delete(f"{url}{custom.id}/")
 
     assert response.status_code == 403
-    assert response.data["code"] == "in_use_restricted"
-    assert "Acme config" in response.data["message"]
-    assert "Beta" not in response.data["message"]
+    assert error_codes(response.data) == ["in_use_restricted"]
+    assert "Acme config" in error_text(response.data)
+    # Not in a detail, and not in a context either.
+    assert b"Beta secret project" not in response.content
+    assert b"Beta other project" not in response.content
     assert model_class.objects.filter(id=custom.id).exists()
 
 

@@ -8,6 +8,7 @@ from rest_framework import status
 from tables.models import DocumentMetadata, SourceCollection, StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file, zip_bytes
+from tests.error_envelope import error_codes, error_text
 from tests.knowledge_content import stored_document_content, stored_document_bytes
 
 pytestmark = pytest.mark.django_db
@@ -123,8 +124,9 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [sheet.id, big.id])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data["code"] == "nothing_to_import"
-        assert sorted(response.data["skipped"], key=lambda item: item["path"]) == [
+        assert error_codes(response.data) == ["nothing_to_import"]
+        [error] = response.data["errors"]
+        assert sorted(error["context"]["skipped"], key=lambda item: item["path"]) == [
             {"storage_file_id": big.id, "path": "docs/big.txt", "reason": "too_large"},
             {"storage_file_id": sheet.id, "path": "docs/sheet.xlsx", "reason": "unsupported_type"},
         ]
@@ -155,7 +157,7 @@ class TestImportFromStorage:
             response = _post(auth_client, empty_collection, ids)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data["code"] == "storage_import_limit_exceeded"
+        assert error_codes(response.data) == ["storage_import_limit_exceeded"]
         assert _document_count(empty_collection) == 0
 
     @override_settings(MAX_ARCHIVE_UNCOMPRESSED_SIZE=100)
@@ -174,7 +176,7 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [docx.id])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data["code"] == "upload_rejected"
+        assert error_codes(response.data) == ["upload_rejected"]
         assert _document_count(empty_collection) == 0
 
     def test_duplicate_ids_are_imported_once(
@@ -196,7 +198,7 @@ class TestImportFromStorage:
         response = _post(auth_client, empty_collection, [1, 2, 3])
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "storage_file_ids" in response.data["message"]
+        assert "storage_file_ids" in error_text(response.data)
 
     def test_unknown_storage_id_is_404_and_imports_nothing(
         self, auth_client, storage_manager, default_org, empty_collection
@@ -229,5 +231,5 @@ class TestImportFromStorage:
             response = _post(auth_client, empty_collection, [stored.id])
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.data["code"] == "not_found"
+        assert error_codes(response.data) == ["not_found"]
         assert not DocumentMetadata.objects.filter(file_name="late.txt").exists()

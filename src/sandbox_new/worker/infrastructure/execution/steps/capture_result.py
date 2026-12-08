@@ -8,10 +8,12 @@ scrubbing is not done here: the orchestrator masks stdout/stderr/result on the w
 out, so an earlier step that fails after the output is captured cannot bypass it.
 """
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 
 from worker.application.context import ExecutionContext
 from worker.infrastructure.execution.control_files import (
+    ControlFileTooLargeError,
     UnsafeControlFileError,
     read_control_file,
 )
@@ -29,9 +31,13 @@ class CaptureResultStep:
                 context.result_data = read_control_file(
                     context.result_file_path, max_bytes=self._max_bytes
                 )
+            except ControlFileTooLargeError as error:
+                logger.warning("Rejected result file of {}: {}", context.job.execution_id, error)
+                context.fail(SandboxFailureCode.RESULT_TOO_LARGE)
+                return
             except UnsafeControlFileError as error:
                 logger.error("Rejected result file of {}: {}", context.job.execution_id, error)
-                context.fail(f"Rejected the result file: {error}.")
+                context.fail(SandboxFailureCode.UNSAFE_CONTROL_FILE)
                 return
             except Exception:
                 logger.exception("Exception reading result file")

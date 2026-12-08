@@ -241,7 +241,7 @@ class TestStorageBinApi:
         )
 
         assert response.status_code == 404
-        assert response.json()["code"] == "not_in_recycle_bin"
+        assert response.json()["errors"][0]["code"] == "not_in_recycle_bin"
         assert StorageFile.deleted_objects.filter(org=acme, path__startswith="docs/").count() == 2
 
     def test_a_restore_conflict_is_reported_and_the_rest_go_on(self, admin_client, real_manager, acme):

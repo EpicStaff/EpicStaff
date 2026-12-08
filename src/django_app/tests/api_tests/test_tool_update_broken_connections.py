@@ -75,7 +75,9 @@ class TestToolUpdateBreaksConnections:
         response = _patch(client, tool, [_variable("db_uri"), _variable("token")])
 
         assert response.status_code == 409, response.json()
-        assert response.json()["broken_connections"] == [
+        (error,) = response.json()["errors"]
+        assert error["code"] == "tool_update_breaks_connections"
+        assert error["context"]["broken_connections"] == [
             {
                 "surface": "impact-surface",
                 "flow": None,

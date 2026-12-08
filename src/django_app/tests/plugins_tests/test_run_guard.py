@@ -59,7 +59,7 @@ def test_an_organization_flow_using_a_suspended_plugin_s_row_is_refused_before_a
     response = _run(olga, reached.flow)
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == "plugin_suspended"
+    assert response.json()["errors"][0]["code"] == "plugin_suspended"
     assert not Session.objects.exists()
     redis_client_mock.publish.assert_not_called()
 
@@ -115,7 +115,7 @@ def test_a_row_whose_grant_is_gone_refuses(weather, acme):
     with pytest.raises(PluginSuspendedError) as refused:
         PluginRunGuard().check(_flow_subject(forecast))
 
-    assert refused.value.extra_response_data["plugin"] == {"identifier": "weather", "name": "Weather"}
+    assert refused.value.context["plugin"] == {"identifier": "weather", "name": "Weather"}
 
 
 def test_once_the_plugin_row_is_gone_its_identifier_names_it(weather, grant_to, acme):
@@ -126,7 +126,7 @@ def test_once_the_plugin_row_is_gone_its_identifier_names_it(weather, grant_to, 
     with pytest.raises(PluginSuspendedError) as refused:
         PluginRunGuard().check(_flow_subject(forecast))
 
-    assert refused.value.extra_response_data["plugin"] == {"identifier": "weather", "name": "weather"}
+    assert refused.value.context["plugin"] == {"identifier": "weather", "name": "weather"}
 
 
 # ---- organizations ----
@@ -152,14 +152,18 @@ def test_the_refusal_names_the_plugin_and_the_organization_never_the_resource(gr
     reached.row.save(update_fields=["name"])
     own(reached.row, grant)
 
-    body = _run(olga, reached.flow).json()
+    response = _run(olga, reached.flow)
+    body = response.json()
 
-    assert {key: value for key, value in body.items() if key != "message"} == {
-        "status_code": 409,
-        "code": "plugin_suspended",
-        "plugin": {"identifier": "weather", "name": "Weather"},
-        "organization": {"id": acme.pk},
-    }
+    assert response.status_code == 409, body
+    assert body["type"] == "client_error"
+    assert [{key: value for key, value in item.items() if key != "detail"} for item in body["errors"]] == [
+        {
+            "code": "plugin_suspended",
+            "attr": None,
+            "context": {"plugin": {"identifier": "weather", "name": "Weather"}, "organization": {"id": acme.pk}},
+        }
+    ]
     assert "very-private-secret-name" not in str(body)
     assert str(reached.row.pk) not in str(body).replace(str(acme.pk), "")
 

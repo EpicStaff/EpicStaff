@@ -18,6 +18,7 @@ from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.quickstart_service import QuickstartService
 from tables.services.secrets import secret_encryption, secret_service
+from tests.error_envelope import error_codes, error_text
 
 
 @pytest.fixture
@@ -273,7 +274,8 @@ def test_quickstart_unsupported_provider_returns_its_reason(
     )
 
     assert resp.status_code == 400, resp.content
-    assert "anthropic" in resp.data["error"]
+    assert error_codes(resp.data) == ["quickstart_refused"]
+    assert "anthropic" in error_text(resp.data)
     assert not Secret.objects.filter(org=org).exists()
 
 

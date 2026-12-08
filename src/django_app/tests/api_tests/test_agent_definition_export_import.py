@@ -35,6 +35,7 @@ from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tables.services.transfer_jobs.runner import TransferJobRunner
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
+from tests.error_envelope import error_codes
 from tests.import_export_tests.knowledge_builders import make_document
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
@@ -202,7 +203,7 @@ def test_export_job_with_another_orgs_agent_is_not_found(acme_client, agent, bet
 
     for response in (alone, with_own):
         assert response.status_code == 404, response.content
-        assert response.json()["code"] == "export_entities_not_found"
+        assert response.json()["errors"][0]["code"] == "export_entities_not_found"
     assert not TransferJob.objects.exists()
 
 
@@ -536,5 +537,5 @@ def test_the_synchronous_import_sends_an_archive_with_knowledge_to_the_agent_imp
     response = _import(knowledge_client, exported)
 
     assert response.status_code == 400, response.content
-    assert response.json()["code"] == "use_import_job"
+    assert error_codes(response.json()) == ["use_import_job"]
     assert AgentDefinition.objects.count() == 1

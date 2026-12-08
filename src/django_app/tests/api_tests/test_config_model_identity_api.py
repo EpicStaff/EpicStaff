@@ -10,6 +10,7 @@ from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMMode
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -138,5 +139,5 @@ def test_model_and_a_pair_naming_another_model_get_400(client, acme, kind, pair)
     )
 
     assert response.status_code == 400
-    assert response.data["message"].startswith("model: ")
+    assert error_text(response.data).startswith("model: ")
     assert _stored(config) == before

@@ -31,6 +31,7 @@ from tables.models.realtime_models import (
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
+from tests.error_envelope import details_by_attr, error_text
 
 
 @pytest.fixture
@@ -171,7 +172,7 @@ class TestFkFieldsAreGated:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith(f"{field}:")
+        assert field in details_by_attr(response.json())
         instance.refresh_from_db()
         assert getattr(instance, field) == secret_a.id
 
@@ -209,7 +210,7 @@ def test_quickstart_with_an_existing_secret_requires_use(
     allowed = use_client_6b.post("/api/quickstart/", body, format="json")
 
     assert refused.status_code == 400, refused.json()
-    assert refused.json()["message"].startswith("api_key_secret_id:")
+    assert "api_key_secret_id" in details_by_attr(refused.json())
     assert allowed.status_code == 200, allowed.json()
 
 
@@ -245,7 +246,7 @@ def test_removing_the_m2m_secret_without_use_is_rejected(
     )
 
     assert response.status_code == 400, response.json()
-    assert "secret_ids" in response.json()["message"]
+    assert "secret_ids" in error_text(response.json())
     tool.python_code.refresh_from_db()
     assert list(tool.python_code.secrets.values_list("id", flat=True)) == [secret_a.id]
 
@@ -269,7 +270,7 @@ def test_creating_a_tool_declaring_a_secret_needs_use(no_use_client_6b, use_clie
 
     refused = no_use_client_6b.post("/api/python-code-tool/", body, format="json")
     assert refused.status_code == 400, refused.json()
-    assert "secret_ids" in refused.json()["message"]
+    assert "python_code.secret_ids" in details_by_attr(refused.json())
     assert not PythonCodeTool.objects.filter(name="fkuse-create-tool").exists()
 
     allowed = use_client_6b.post("/api/python-code-tool/", body, format="json")
@@ -377,8 +378,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
         )
 
         assert response.status_code == 400, response.json()
-        message = response.json()["message"]
-        assert f"{attribute}: secret_ids:" in message
+        assert f"{attribute}.secret_ids" in details_by_attr(response.json())
         parent.refresh_from_db()
         assert _declared_ids(parent, attribute) == [secret_a.id]
 
@@ -396,7 +396,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith(f"{attribute}: code: ")
+        assert response.json()["errors"][0]["attr"] == f"{attribute}.code"
         python_code = getattr(parent, attribute)
         python_code.refresh_from_db()
         assert python_code.code == code_before
@@ -475,9 +475,7 @@ def test_bulk_save_declaration_change_without_use_is_rejected_per_node(
     )
 
     assert response.status_code == 400, response.json()
-    [item] = response.json()["errors"][list_key]
-    assert item["index"] == 0
-    assert list(item["errors"][attribute]) == ["secret_ids"]
+    assert list(details_by_attr(response.json())) == [f"{list_key}.0.{attribute}.secret_ids"]
     graph.refresh_from_db()
     node.refresh_from_db()
     assert graph.save_version == before

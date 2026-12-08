@@ -64,7 +64,7 @@ class AbstractUVProvider(abc.ABC):
             Path of the wheel that was built.
 
         Raises:
-            UVBuildError: The source could not be built, or produced no wheel.
+            EnvironmentBuildError: The source could not be built, or produced no wheel.
         """
 
     @staticmethod

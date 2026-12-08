@@ -12,6 +12,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
     Graph,
 )
+from tests.error_envelope import details_by_attr, error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -202,8 +203,13 @@ def test_bulk_save_group_without_resolvable_prompt_unlinks_it(
 
 def _assert_item_rejected_and_rolled_back(resp, graph, version_before, node, *, index):
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    errors = resp.data["errors"]["classification_decision_table_node_list"]
-    assert [error["index"] for error in errors] == [index]
+    # Only the item at `index` is named: `classification_decision_table_node_list.<index>[.<field>]`.
+    rejected_items = {
+        attr.split(".")[1]
+        for attr in details_by_attr(resp.data)
+        if attr and attr.startswith("classification_decision_table_node_list.")
+    }
+    assert rejected_items == {str(index)}, resp.data
     # The whole save rolls back: the node, its group and the version are untouched.
     node.refresh_from_db()
     assert node.node_name == "cdt_prompt"
@@ -435,7 +441,7 @@ def test_per_node_post_soft_deleted_section_of_another_node_rejected(
     )
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert resp.json()["code"] == "section_id_conflict"
+    assert error_codes(resp.json()) == ["section_id_conflict"]
     assert not ClassificationDecisionTableNode.objects.filter(
         node_name="cdt_section_conflict"
     ).exists()

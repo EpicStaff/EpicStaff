@@ -109,7 +109,15 @@ describe('ChatBindingActionsService', () => {
         ({ action, confirm, url, method }) => {
             confirmation[confirm].mockReturnValueOnce(of(true));
             const values = collect(service[action](binding));
-            failWith(url, method, { message: 'Refused.' }, 500);
+            failWith(
+                url,
+                method,
+                {
+                    type: 'server_error',
+                    errors: [{ code: 'internal_error', detail: 'Refused.', attr: null, context: null }],
+                },
+                500
+            );
             expect(values).toEqual([]);
             expect(toast.error).toHaveBeenCalled();
         }
@@ -129,7 +137,12 @@ describe('ChatBindingActionsService', () => {
         { code: 'internal_error', status: 500, reportsChange: false },
     ])('toasts a $code resume refusal, reporting a change: $reportsChange', ({ code, status, reportsChange }) => {
         const values = collect(service.resume(binding));
-        failWith(`${bindingsUrl}/b-1/resume`, 'POST', { code, message: 'Resume refused.' }, status);
+        failWith(
+            `${bindingsUrl}/b-1/resume`,
+            'POST',
+            { type: 'client_error', errors: [{ code, detail: 'Resume refused.', attr: null, context: null }] },
+            status
+        );
         expect(values).toEqual(reportsChange ? [true] : []);
         expect(toast.error).toHaveBeenCalled();
     });

@@ -20,7 +20,10 @@ const UPGRADED_TRIGGER: WebhookTriggerModel = {
 };
 const STOPPED_TRIGGER: WebhookTriggerModel = { ...UPGRADED_TRIGGER, legacy_url: null, legacy_path_route: false };
 const STOP_URL = '/api/webhook-triggers/7/stop-legacy-url/';
-const NOT_FOUND = { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' };
+const NOT_FOUND = {
+    type: 'client_error',
+    errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+};
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {

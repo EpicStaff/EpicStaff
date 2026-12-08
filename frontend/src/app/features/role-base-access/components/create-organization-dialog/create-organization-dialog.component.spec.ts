@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -8,7 +8,6 @@ import { AdminCreateUserResponse, GetOrganizationResponse, OrganizationRetention
 import { EMPTY, of, Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
-import { validationErrorsInterceptor } from '../../../../core/interceptors/validation-errors.interceptor';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
@@ -104,7 +103,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         TestBed.configureTestingModule({
             imports: [CreateOrganizationDialogComponent],
             providers: [
-                provideHttpClient(withInterceptors([validationErrorsInterceptor])),
+                provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: DialogRef, useValue: dialogRef },
@@ -222,7 +221,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         clickSave();
         flushOrganizationUpdate();
         http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            { message: 'Server error' },
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
             { status: 500, statusText: 'Internal Server Error' }
         );
         settle();

@@ -7,6 +7,7 @@ from rbac.models.enums import Permission
 from src.shared.retention import DataType, RetentionPolicy, RetentionRule
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes
 
 
 def retention_url(org_id):
@@ -147,8 +148,8 @@ def test_rejects_value_outside_list(client_as, admin_acme, acme, value):
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["code"] == "invalid"
-    assert [error["field"] for error in response.json()["errors"]] == ["sessions_days"]
+    assert error_codes(response.json()) == ["invalid"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["sessions_days"]
     assert_retention_never_changed(acme)
 
 
@@ -160,7 +161,7 @@ def test_rejects_value_above_cap(client_as, admin_acme, acme, cap_sessions_at_90
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [error["field"] for error in response.json()["errors"]] == ["sessions_days"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["sessions_days"]
     assert_retention_never_changed(acme)
 
 
@@ -213,7 +214,7 @@ def test_non_integer_equal_to_the_stored_value_is_rejected(client_as, admin_acme
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"] == "sessions_days"
+    assert response.json()["errors"][0]["attr"] == "sessions_days"
 
 
 @pytest.mark.django_db
@@ -223,7 +224,7 @@ def test_one_invalid_field_rejects_the_whole_body(client_as, admin_acme, acme):
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [error["field"] for error in response.json()["errors"]] == ["audit_days"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["audit_days"]
     assert_retention_never_changed(acme)
 
 
@@ -310,7 +311,7 @@ def test_rejects_audit_value_below_the_floor(client_as, admin_acme, acme, audit_
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert [error["field"] for error in response.json()["errors"]] == ["audit_days"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["audit_days"]
     assert_retention_never_changed(acme)
 
 
@@ -389,7 +390,7 @@ def test_other_org_returns_404(client_as, admin_acme, beta, method):
         response = client.patch(retention_url(beta.id), {"sessions_days": 30}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "organization_not_found"
+    assert response.json()["errors"][0]["code"] == "organization_not_found"
     assert stored_retention(beta)[0] == 180
 
 
@@ -404,7 +405,7 @@ def test_member_without_organizations_permission_is_denied(client_as, member_onl
         response = client.patch(retention_url(acme.id), {"sessions_days": 30}, format="json")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "permission_denied"
+    assert response.json()["errors"][0]["code"] == "permission_denied"
     assert_retention_never_changed(acme)
 
 
@@ -425,7 +426,7 @@ def test_patch_with_read_but_no_update_is_403(
 
     assert get_response.status_code == status.HTTP_200_OK
     assert patch_response.status_code == status.HTTP_403_FORBIDDEN
-    assert patch_response.json()["code"] == "permission_denied"
+    assert patch_response.json()["errors"][0]["code"] == "permission_denied"
     assert_retention_never_changed(acme)
 
 

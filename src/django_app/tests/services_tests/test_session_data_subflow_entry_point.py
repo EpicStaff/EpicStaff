@@ -1,4 +1,4 @@
-"""A run whose subflow has nothing connected to its Start names that subflow and its node."""
+"""A run whose subflow has nothing connected to its Start names that subflow."""
 
 import pytest
 
@@ -32,7 +32,7 @@ def _build_session_data(service, graph, start_node):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("child_has_start_node", [True, False])
-def test_subflow_with_nothing_connected_to_start_is_named_with_its_node(
+def test_subflow_with_nothing_connected_to_start_is_named(
     default_org, service, child_has_start_node
 ):
     parent = Graph.objects.create(name="Parent", org=default_org)
@@ -54,7 +54,7 @@ def test_subflow_with_nothing_connected_to_start_is_named_with_its_node(
 
 
 @pytest.mark.django_db
-def test_nested_subflow_names_the_flow_with_nothing_connected_and_the_node_inside_its_parent(
+def test_nested_subflow_names_the_flow_with_nothing_connected(
     default_org, service
 ):
     flow_a = Graph.objects.create(name="Flow A", org=default_org)

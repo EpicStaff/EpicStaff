@@ -20,6 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from django_app import asgi
 from django_app.admission import RequestAdmissionMiddleware
+from tests.error_envelope import error_codes
 
 ALLOWED_ORIGIN = "http://allowed-frontend.test"
 
@@ -273,7 +274,7 @@ def test_a_request_still_waiting_at_the_timeout_gets_503_with_retry_after_withou
     assert _status(refused) == 503
     assert _headers(refused)["retry-after"] == "1"
     assert _headers(refused)["access-control-allow-origin"] == ALLOWED_ORIGIN
-    assert json.loads(_body(refused))["code"] == "server_busy"
+    assert error_codes(json.loads(_body(refused))) == ["server_busy"]
 
 
 def test_a_crashing_view_gives_its_slot_back(build_handler):

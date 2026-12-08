@@ -16,6 +16,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.models import Graph, PythonCode, TelegramTriggerNode, WebhookTriggerNode
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 VALID_TEST_PAYLOAD = {"order_id": 42, "text": "привіт 🙂", "items": [{"sku": "A-1"}]}
@@ -101,5 +102,5 @@ class TestTriggerNodeTestPayloadImportEndpoint:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["message"].startswith("test_payload:")
+        assert error_text(response.data).startswith("test_payload")
         assert Graph.objects.count() == graph_count_before

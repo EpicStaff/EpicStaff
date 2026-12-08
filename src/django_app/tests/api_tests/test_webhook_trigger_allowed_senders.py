@@ -16,6 +16,7 @@ from tables.models.webhook_models import (
     WebhookTrigger,
 )
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 TRIGGERS_URL = reverse("webhooktrigger-list")
@@ -121,7 +122,7 @@ class TestAllowedSendersOnCreate:
         response = auth_client.post(TRIGGERS_URL, {"path": "hook", **fields}, format="json")
 
         assert response.status_code == 400
-        assert response.json()["message"].startswith("allowed_source_cidrs:")
+        assert error_text(response.json()).startswith("allowed_source_cidrs")
         assert not WebhookTrigger.objects.exists()
 
     def test_a_huge_list_is_refused_by_its_length_without_reading_the_entries(self, auth_client):
@@ -134,7 +135,7 @@ class TestAllowedSendersOnCreate:
         elapsed = time.perf_counter() - started
 
         assert response.status_code == 400
-        assert response.json()["message"].startswith("allowed_source_cidrs:")
+        assert error_text(response.json()).startswith("allowed_source_cidrs")
         # Parsing and de-duplicating these took 19 seconds before the length limit.
         assert elapsed < 3.0
         assert not WebhookTrigger.objects.exists()
@@ -168,7 +169,7 @@ class TestAllowedSendersOnUpdate:
         response = auth_client.patch(_detail_url(trigger), body, format="json")
 
         assert response.status_code == 400
-        assert response.json()["message"].startswith("allowed_source_cidrs:")
+        assert error_text(response.json()).startswith("allowed_source_cidrs")
         trigger.refresh_from_db()
         assert (trigger.source_mode, trigger.allowed_source_cidrs) == ("any", [])
 
@@ -236,7 +237,7 @@ class TestAllowedSendersOnUpdate:
         )
 
         assert response.status_code == 400
-        assert response.json()["message"].startswith("allowed_source_cidrs:")
+        assert error_text(response.json()).startswith("allowed_source_cidrs")
         trigger.refresh_from_db()
         assert trigger.allowed_source_cidrs == ["preset:retired"]
 

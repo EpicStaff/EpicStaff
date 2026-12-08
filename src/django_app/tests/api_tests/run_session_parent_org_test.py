@@ -125,7 +125,7 @@ def test_parent_session_outside_the_org_is_refused_the_same_way(
     response = _run_with_parent(auth_client, graph_in_org_a, parent_session_id)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["code"] == "parent_session_not_found"
+    assert response.data["errors"][0]["code"] == "parent_session_not_found"
     assert not Session.objects.filter(graph=graph_in_org_a).exists()
 
 

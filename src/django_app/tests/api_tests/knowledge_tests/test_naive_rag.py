@@ -17,6 +17,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
     SourceCollection,
 )
+from tests.error_envelope import error_codes
 from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
@@ -95,6 +96,7 @@ def test_the_rag_is_read_by_collection_and_by_id(auth_client, source_collection,
     assert by_collection.status_code == detail.status_code == status.HTTP_200_OK
     assert by_collection.json()["naive_rag_id"] == detail.json()["naive_rag_id"] == naive_rag.naive_rag_id
     assert none_yet.status_code == status.HTTP_404_NOT_FOUND
+    assert error_codes(none_yet.json()) == ["naive_rag_not_found"]
 
 
 def test_deleting_the_rag_removes_its_base_type(auth_client, naive_rag):
@@ -191,12 +193,19 @@ def test_another_rags_config_is_404_and_untouched(auth_client, naive_rag, foreig
     response = getattr(auth_client, method)(_config_url(naive_rag, foreign_config.pk), {"chunk_size": 3000}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert error_codes(response.json()) == ["document_config_not_found"]
     foreign_config.refresh_from_db()
     assert foreign_config.chunk_size == 1000
 
 
 def _bulk_update(auth_client, naive_rag, items):
     return auth_client.put(reverse("document-config-bulk-update", args=[naive_rag.naive_rag_id]), items, format="json")
+
+
+def _config_errors(response, config) -> list[dict]:
+    """The `errors` a bulk update reports for `config`."""
+    (reported,) = [item for item in response.json()["configs"] if item["naive_rag_document_id"] == config.pk]
+    return reported["errors"]
 
 
 def test_bulk_update_changes_only_the_listed_configs(auth_client, naive_rag, initialized_configs):
@@ -214,12 +223,15 @@ def test_bulk_update_changes_only_the_listed_configs(auth_client, naive_rag, ini
 
 
 @pytest.mark.parametrize(
-    "invalid_change",
-    [{"chunk_size": 1001, "chunk_overlap": 1000}, {"additional_params": {"csv": {"rows_in_chunk": 0}}}],
+    ("invalid_change", "rejected_fields"),
+    [
+        ({"chunk_size": 1001, "chunk_overlap": 1000}, ["chunk_overlap"]),
+        ({"additional_params": {"csv": {"rows_in_chunk": 0}}}, ["additional_params.csv.rows_in_chunk"]),
+    ],
     ids=["overlap-over-half-the-size", "invalid-chunker-params"],
 )
 def test_bulk_update_applies_valid_items_and_reports_the_invalid_ones_with_207(
-    auth_client, naive_rag, initialized_configs, invalid_change
+    auth_client, naive_rag, initialized_configs, invalid_change, rejected_fields
 ):
     valid, invalid = initialized_configs[:2]
 
@@ -227,6 +239,8 @@ def test_bulk_update_applies_valid_items_and_reports_the_invalid_ones_with_207(
 
     assert response.status_code == status.HTTP_207_MULTI_STATUS
     assert (response.json()["updated_count"], response.json()["failed_count"]) == (1, 1)
+    assert [error["field"] for error in _config_errors(response, invalid)] == rejected_fields
+    assert _config_errors(response, valid) == []
     valid.refresh_from_db()
     invalid.refresh_from_db()
     assert valid.chunk_size == 2500
@@ -237,8 +251,8 @@ def test_bulk_update_applies_valid_items_and_reports_the_invalid_ones_with_207(
     ("items", "expected_status"),
     [
         ([{"id": "own", "chunk_size": 5}], status.HTTP_400_BAD_REQUEST),
-        ([{"id": "own", "chunk_size": 3000}, {"id": MISSING, "chunk_size": 3000}], status.HTTP_404_NOT_FOUND),
-        ([{"id": "foreign", "chunk_size": 3000}], status.HTTP_404_NOT_FOUND),
+        ([{"id": "own", "chunk_size": 3000}, {"id": MISSING, "chunk_size": 3000}], status.HTTP_400_BAD_REQUEST),
+        ([{"id": "foreign", "chunk_size": 3000}], status.HTTP_400_BAD_REQUEST),
     ],
     ids=["invalid-size", "unknown-id", "another-rags-config"],
 )
@@ -288,7 +302,7 @@ def test_updating_a_config_with_invalid_chunker_params_is_400_and_stores_nothing
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"].startswith("additional_params.")
+    assert response.json()["errors"][0]["attr"].startswith("additional_params.")
     naive_rag_document_config.refresh_from_db()
     assert naive_rag_document_config.additional_params == {}
 
@@ -327,5 +341,5 @@ def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_calle
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["field"].startswith(field_prefix)
+    assert response.json()["errors"][0]["attr"].startswith(field_prefix)
     knowledge_client.assert_not_called()

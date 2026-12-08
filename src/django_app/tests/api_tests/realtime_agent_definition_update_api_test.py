@@ -25,6 +25,7 @@ from django.urls import reverse
 from agents.models import AgentDefinition
 from tables.models.realtime_models import RealtimeAgentDefinition
 from tests.fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr
 
 
 @pytest.fixture
@@ -128,6 +129,6 @@ def test_patch_language_accepts_only_iso_639_1_and_stores_blank_as_null(
 
     assert resp.status_code == status_code, resp.data
     if status_code == 400:
-        assert "language" in resp.data["message"]
+        assert list(details_by_attr(resp.data)) == ["language"]
     rt_agent_definition.refresh_from_db()
     assert rt_agent_definition.language == stored

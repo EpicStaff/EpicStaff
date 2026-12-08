@@ -496,7 +496,7 @@ class TestRestoreRequiresSecretsUse:
         )
 
         assert response.status_code == 403, response.json()
-        assert response.json()["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
+        assert response.json()["errors"][0]["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
         graph.refresh_from_db()
         assert graph.save_version == save_version_before
         assert set(Graph.objects.values_list("pk", flat=True)) == graph_ids_before
@@ -523,7 +523,7 @@ class TestRestoreRequiresSecretsUse:
         )
 
         assert response.status_code == 403, response.json()
-        assert response.json()["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
+        assert response.json()["errors"][0]["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 
     def test_without_use_a_version_without_declarations_restores(self, no_use_client, graph):
         _python_node(graph=graph, name="STRIPE_KEY")

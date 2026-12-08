@@ -149,7 +149,17 @@ describe('AddSecretDialogComponent', () => {
         clickButton(fixture, 'Save');
 
         http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(
-            { message: 'You need permission to use secrets to change a value.' },
+            {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'You need permission to use secrets to change a value.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
             { status: 400, statusText: 'Bad Request' }
         );
         fixture.detectChanges();

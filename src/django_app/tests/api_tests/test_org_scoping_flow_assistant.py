@@ -31,6 +31,7 @@ from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.llm_clients.base import DoneEvent, TokenEvent
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_codes
 
 pytestmark = pytest.mark.django_db
 
@@ -206,7 +207,7 @@ def test_stream_in_an_org_without_flows_read_is_refused_before_the_llm_is_called
 
     assert response.status_code == 403, response.content
     assert not response.streaming
-    assert response.json()["status_code"] == 403
+    assert response.json()["type"] == "client_error"
     llm_client.assert_not_called()
 
 
@@ -325,7 +326,7 @@ def test_a_non_member_is_refused_like_on_every_org_scoped_endpoint(
     response = _acting_in(outsider, org_a).post(f"/api/flow-assistants/{graph.id}/conversations/", {}, format="json")
 
     assert response.status_code == 403, response.data
-    assert response.data["code"] == "org_membership_required"
+    assert error_codes(response.data) == ["org_membership_required"]
     assert not FlowAssistantConversation.objects.filter(flow_assistant__graph=graph).exists()
 
 

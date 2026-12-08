@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from typing import NamedTuple
 
 import pytest
@@ -10,11 +11,12 @@ from domain.models.chat_mode import ChatMode
 from domain.ports.i_summarization_client import ISummarizationClient
 from domain.ports.i_transcription_client_factory import ITranscriptionClientFactory
 from application.agent_chat_end_client import AgentChatEndClient
+from application.client_error import ClientErrorCode
 from application.conversation_service import ConversationService
 from application.tool_manager_service import ToolManagerService
 from infrastructure.providers.factory import RealtimeAgentClientFactory
 from infrastructure.providers.gemini.gemini_realtime_agent_client import GeminiRealtimeAgentClient
-from tests.conftest import PUBLIC_ERROR_REFERENCE, SECRET_SENTINEL
+from tests.conftest import SECRET_SENTINEL
 from tests.infrastructure.providers.gemini_live_fakes import (
     SESSION_RECORD_PATCH,
     patch_gemini_clock,
@@ -47,6 +49,11 @@ def _make_chat_data(
         tools=[],
         llm=None,
     )
+
+
+def _render_error_code(code: ClientErrorCode) -> dict:
+    """Stand in for the API renderer: the wording is the API layer's, not the service's."""
+    return {"type": "error", "code": code}
 
 
 @pytest.fixture
@@ -91,6 +98,7 @@ def make_service(mock_tool_manager, end_client):
             summ_client=MagicMock(spec=ISummarizationClient),
             transcription_client_factory=MagicMock(spec=ITranscriptionClientFactory),
             chat_end_client=end_client,
+            render_client_error=_render_error_code,
         )
 
     return _make
@@ -174,23 +182,46 @@ async def test_process_message_failure_sends_fixed_error_without_exception_text(
 
     error_payloads = _error_payloads(service)
     assert len(error_payloads) == 1
-    assert error_payloads[0]["message"].startswith("Failed to process the message")
-    assert PUBLIC_ERROR_REFERENCE.search(error_payloads[0]["message"])
+    assert error_payloads[0]["code"] == ClientErrorCode.MESSAGE_PROCESSING_FAILED
     for call in service.client_websocket.send_json.await_args_list:
         assert SECRET_SENTINEL not in str(call.args[0])
 
 
 @pytest.mark.asyncio
-async def test_process_message_failure_logs_detail_under_the_sent_correlation_id(
+async def test_invalid_json_from_the_client_sends_the_invalid_json_error_and_keeps_the_session(
+    service,
+):
+    provider_response = {"type": "response.created"}
+    _prepare_session(
+        service,
+        _provider_client(process_message=AsyncMock(return_value=provider_response)),
+        AsyncMock(
+            side_effect=[
+                json.JSONDecodeError("Expecting value", "not json", 0),
+                {"type": "conversation.item.create"},
+                WebSocketDisconnect(),
+            ]
+        ),
+    )
+
+    await service.execute()
+
+    sent_payloads = [call.args[0] for call in service.client_websocket.send_json.await_args_list]
+    assert sent_payloads == [
+        {"type": "error", "code": ClientErrorCode.INVALID_JSON},
+        provider_response,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_process_message_failure_logs_detail_with_the_connection_key(
     service, captured_log_messages
 ):
     await _run_until_disconnect(service)
 
-    message = _error_payloads(service)[0]["message"]
-    correlation_id = PUBLIC_ERROR_REFERENCE.search(message).group(1)
-    matching_logs = [log for log in captured_log_messages if correlation_id in log]
+    matching_logs = [log for log in captured_log_messages if SECRET_SENTINEL in log]
     assert len(matching_logs) == 1
-    assert SECRET_SENTINEL in matching_logs[0]
+    assert "test_key" in matching_logs[0]
 
 
 # ---------------------------------------------------------------------------
@@ -514,6 +545,7 @@ async def test_a_failing_end_report_does_not_break_the_session_teardown(
         summ_client=MagicMock(spec=ISummarizationClient),
         transcription_client_factory=MagicMock(spec=ITranscriptionClientFactory),
         chat_end_client=AgentChatEndClient("http://django_app:8000/api", "test-key"),
+        render_client_error=_render_error_code,
     )
     provider_client = _provider_client()
     _prepare_session(service, provider_client, AsyncMock(side_effect=WebSocketDisconnect()))

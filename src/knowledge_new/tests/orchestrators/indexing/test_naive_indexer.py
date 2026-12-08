@@ -10,11 +10,12 @@ from domain.enums import (
     ChunkStrategyEnum,
     DocumentStatusEnum,
     IndexStatusEnum,
+    KnowledgeErrorCode,
 )
 from domain.errors import (
     ContentStorageUnavailableError,
-    DocumentNotFoundError,
     EmbeddingConfigNotFoundError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
     SecretDecryptError,
 )
@@ -23,6 +24,7 @@ from domain.models import (
     Document,
     EmbeddingConfig,
     IndexedChunk,
+    IndexingFailure,
     PreviewChunk,
     Rag,
 )
@@ -319,15 +321,50 @@ ZERO_ROWS_CSV_CONFIG = ChunkingConfig(
 
 
 @pytest.mark.parametrize(
-    ("document", "provider_error"),
+    ("document", "provider_error", "expected_failure"),
     [
-        (_document(name="doc.csv", content=b"\xff\xfe", config=CSV_CONFIG), None),
-        (_broken_json_document(7), None),
-        (_document(content=b"\n\n"), None),
-        (_document(), RuntimeError("provider down")),
+        (
+            _document(name="doc.csv", content=b"\xff\xfe", config=CSV_CONFIG),
+            None,
+            IndexingFailure(
+                code=KnowledgeErrorCode.FILE_TEXT_EXTRACTION_FAILED,
+                fields={"extractor": "CSVTextExtractor"},
+            ),
+        ),
+        (
+            _broken_json_document(7),
+            None,
+            IndexingFailure(
+                code=KnowledgeErrorCode.CHUNKING_FAILED, fields={"chunker": "JSONChunker"}
+            ),
+        ),
+        (
+            _document(content=b"\n\n"),
+            None,
+            IndexingFailure(
+                code=KnowledgeErrorCode.NO_CHUNKS_PRODUCED,
+                fields={"document_id": 7, "rag_id": 1},
+            ),
+        ),
+        (
+            _document(),
+            RuntimeError("provider down"),
+            IndexingFailure(
+                code=KnowledgeErrorCode.EMBEDDING_FAILED,
+                fields={
+                    "embedder": "LiteLLMEmbedder",
+                    "provider": "openai",
+                    "model": "text-embedding-3-small",
+                },
+            ),
+        ),
         (
             _document(name="doc.csv", content=b"h\na\nb", config=ZERO_ROWS_CSV_CONFIG),
             None,
+            IndexingFailure(
+                code=KnowledgeErrorCode.UNSUPPORTED,
+                fields={"that": "csv rows_in_chunk (must be an integer of at least 1)", "got": 0},
+            ),
         ),
     ],
     ids=[
@@ -339,18 +376,20 @@ ZERO_ROWS_CSV_CONFIG = ChunkingConfig(
     ],
 )
 async def test_document_failure_marks_document_and_rag_failed(
-    embedding_api, document, provider_error
+    embedding_api, document, provider_error, expected_failure
 ):
     embedding_api.side_effect = provider_error
-    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+    rag = _new_rag()
+    repo = FakeNaiveRagRepo(documents=[document], rag=rag)
 
     await _index(repo, 7)
 
     assert document.status == DocumentStatusEnum.FAILED
-    assert document.error_message
+    assert document.failure == expected_failure
     assert repo.doc_status_log == [DocumentStatusEnum.PROCESSING, DocumentStatusEnum.FAILED]
     assert repo.saved_indexed_chunks == []
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
+    assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED)
 
 
 async def test_one_failing_document_does_not_stop_the_others(embedding_api):
@@ -367,24 +406,86 @@ async def test_one_failing_document_does_not_stop_the_others(embedding_api):
 
 
 @pytest.mark.parametrize(
-    ("embedding_config", "documents", "expected_error"),
+    ("embedding_config", "documents", "expected_error", "expected_failure"),
     [
-        (None, [_document()], EmbeddingConfigNotFoundError),
-        (DEFAULT_EMBEDDING_CONFIG, [], DocumentNotFoundError),
+        (
+            None,
+            [_document()],
+            EmbeddingConfigNotFoundError,
+            IndexingFailure(
+                code=KnowledgeErrorCode.EMBEDDING_CONFIG_NOT_FOUND, fields={"rag_id": 1}
+            ),
+        ),
+        (
+            DEFAULT_EMBEDDING_CONFIG,
+            [],
+            RagHasNoDocumentsError,
+            IndexingFailure(code=KnowledgeErrorCode.RAG_HAS_NO_DOCUMENTS, fields={"rag_id": 1}),
+        ),
     ],
     ids=["embedding_config_not_found", "no_documents"],
 )
 async def test_unusable_rag_is_marked_failed_and_the_error_raised(
-    embedding_api, embedding_config, documents, expected_error
+    embedding_api, embedding_config, documents, expected_error, expected_failure
 ):
-    repo = FakeNaiveRagRepo(documents=documents, rag=_new_rag(), embedding_config=embedding_config)
+    rag = _new_rag()
+    repo = FakeNaiveRagRepo(documents=documents, rag=rag, embedding_config=embedding_config)
 
     with pytest.raises(expected_error):
         await _index(repo, 7)
 
+    assert rag.failure == expected_failure
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
     assert repo.doc_status_log == []
     assert _embedded_texts(embedding_api) == []
+
+
+@pytest.fixture
+def logged():
+    messages: list[str] = []
+    # diagnose=False as in the service's own sink, which keeps frame values out of tracebacks.
+    sink_id = logger.add(messages.append, level="DEBUG", diagnose=False)
+    yield messages
+    logger.remove(sink_id)
+
+
+async def test_unexpected_document_failure_stores_a_fixed_fact_and_logs_the_raw_error(
+    embedding_api, monkeypatch, logged
+):
+    def failing_extractor_factory(extension):
+        raise RuntimeError("parser crashed reading /tmp/upload-7.bin")
+
+    monkeypatch.setattr(naive_indexer, "build_file_text_extractor", failing_extractor_factory)
+    document = _document()
+    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+
+    await _index(repo, 7)
+
+    assert document.status == DocumentStatusEnum.FAILED
+    assert document.failure == IndexingFailure(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
+    log = "".join(logged)
+    assert "document(id=7) in RAG(id=1)" in log
+    assert "RuntimeError: parser crashed reading /tmp/upload-7.bin" in log
+
+
+async def test_unexpected_rag_failure_stores_a_fixed_fact_and_logs_the_raw_error(
+    embedding_api, logged
+):
+    rag = _new_rag()
+    repo = FakeNaiveRagRepo(
+        documents=[_document()],
+        rag=rag,
+        get_documents_raises=RuntimeError("connection to db:5432 reset"),
+    )
+
+    with pytest.raises(RuntimeError):
+        await _index(repo, 7)
+
+    assert rag.status == IndexStatusEnum.FAILED
+    assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
+    log = "".join(logged)
+    assert "RunIndex(rag_id=1, document_ids=frozenset({7})," in log
+    assert "RuntimeError: connection to db:5432 reset" in log
 
 
 async def test_missing_rag_raises_and_marks_nothing(embedding_api):
@@ -527,9 +628,9 @@ async def test_sealed_header_markers_reach_the_embedding_provider_decrypted(
 @pytest.mark.parametrize(
     ("field", "command_fields"),
     [
-        ("embedding_api_key", {"embedding_api_key": "sk-never-sealed"}),
+        ("embedding API key", {"embedding_api_key": "sk-never-sealed"}),
         (
-            "embedding_extra_headers",
+            "embedding request headers",
             {"embedding_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
     ],
@@ -551,8 +652,9 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
     assert embedding_api.await_count == 0
     assert rag.status == IndexStatusEnum.FAILED
-    assert field in rag.error_message
-    assert "sk-never-sealed" not in rag.error_message
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.SECRET_DECRYPT_FAILED, fields={"field": field}
+    )
     assert logged
     assert "sk-never-sealed" not in "".join(logged)
 
@@ -665,7 +767,9 @@ async def test_document_whose_file_is_missing_fails_alone(embedding_api):
     await _index(repo, 1, 2)
 
     assert missing.status == DocumentStatusEnum.FAILED
-    assert missing.error_message == "The content of 'doc.txt' is missing from storage."
+    assert missing.failure == IndexingFailure(
+        code=KnowledgeErrorCode.DOCUMENT_CONTENT_MISSING, fields={"documents": "'doc.txt'"}
+    )
     assert readable.status == DocumentStatusEnum.COMPLETED
 
 
@@ -682,14 +786,48 @@ async def test_unreachable_storage_fails_the_run_not_each_document(embedding_api
     assert rag.status == IndexStatusEnum.FAILED
 
 
-async def test_invalid_csv_params_fail_the_document_with_a_clear_message(embedding_api):
-    document = _document(name="doc.csv", content=b"h\na\nb", config=ZERO_ROWS_CSV_CONFIG)
-    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+@pytest.mark.parametrize(
+    ("document", "expected_message", "expected_level", "expect_traceback"),
+    [
+        pytest.param(
+            _document(name="doc.csv", content=b"h\na\nb", config=ZERO_ROWS_CSV_CONFIG),
+            "Refused indexing document(id=7) in RAG(id=1)",
+            "WARNING",
+            False,
+            id="settings-refused",
+        ),
+        pytest.param(
+            _broken_json_document(7),
+            "Failed indexing document(id=7) in RAG(id=1)",
+            "ERROR",
+            True,
+            id="chunker-failed",
+        ),
+    ],
+)
+async def test_a_failed_document_is_logged_at_the_level_of_who_caused_it(
+    embedding_api, document, expected_message, expected_level, expect_traceback
+):
+    records = []
+    sink_id = logger.add(records.append, level="WARNING", format="{message}")
+    try:
+        await _index(FakeNaiveRagRepo(documents=[document], rag=_new_rag()), 7)
+    finally:
+        logger.remove(sink_id)
 
-    await _index(repo, 7)
+    (record,) = [
+        entry.record
+        for entry in records
+        if entry.record["message"].startswith(expected_message)
+    ]
+    assert record["level"].name == expected_level
+    assert (record["exception"] is not None) is expect_traceback
 
-    assert document.status == DocumentStatusEnum.FAILED
-    assert "rows_in_chunk" in document.error_message
+
+ONE_UNIT_STEP_FAILURE = IndexingFailure(
+    code=KnowledgeErrorCode.INVALID_CHUNKING_CONFIG,
+    fields={"reason": "chunk_overlap 1000 is more than half of chunk_size 1001"},
+)
 
 
 async def test_a_config_outside_the_chunking_limits_fails_only_its_document(embedding_api):
@@ -701,7 +839,7 @@ async def test_a_config_outside_the_chunking_limits_fails_only_its_document(embe
     await _index(repo, 1, 2)
 
     assert bad_document.status == DocumentStatusEnum.FAILED
-    assert "more than half" in bad_document.error_message
+    assert bad_document.failure == ONE_UNIT_STEP_FAILURE
     assert good_document.status == DocumentStatusEnum.COMPLETED
     assert _embedded_texts(embedding_api) == ["alpha", "beta"]
 
@@ -721,4 +859,4 @@ async def test_preview_chunks_from_a_config_outside_the_limits_are_not_embedded(
     assert _embedded_texts(embedding_api) == []
     assert repo.saved_indexed_chunks == []
     assert document.status == DocumentStatusEnum.FAILED
-    assert "more than half" in document.error_message
+    assert document.failure == ONE_UNIT_STEP_FAILURE

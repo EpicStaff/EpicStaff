@@ -6,6 +6,7 @@ from common.utils import new_id, utcnow
 from domain.enums import BindingStyle, Role, RunState, Stream
 from domain.models import CallbackReceipt, ConversationEvent, Message, VisitorToken
 from sqlalchemy import text
+from tests.errors import first_error
 from tests.factories import make_binding, make_closed, make_conversation
 
 ORGANIZATIONS = "/chat/internal/v1/organizations"
@@ -149,7 +150,7 @@ async def test_organization_routes_reject_a_missing_or_wrong_key(client, uow_fac
     response = await client.request(method, f"{ORGANIZATIONS}/{DELETED_ORG}", headers=headers)
 
     assert response.status_code == 401
-    assert response.json()["code"] == "invalid_internal_key"
+    assert first_error(response)["code"] == "invalid_internal_key"
     assert await _org_rows(session_factory, DELETED_ORG) == EVERY_TABLE_ONCE
 
 
@@ -161,7 +162,7 @@ async def test_organization_routes_reject_an_org_id_outside_the_integer_column(c
     response = await client.request(method, f"{ORGANIZATIONS}/{org_id}", headers=key_headers)
 
     assert response.status_code == 400
-    assert response.json()["code"] == "validation_error"
+    assert first_error(response)["code"] == "validation_error"
     assert await _org_rows(session_factory, DELETED_ORG) == EVERY_TABLE_ONCE
 
 

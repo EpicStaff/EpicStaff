@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_codes
 
 
 # ---- shared fixtures ----
@@ -110,7 +111,7 @@ def test_permissions_me_in_a_deactivated_org_says_it_is_deactivated(
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["code"] == "organization_deactivated"
+    assert error_codes(response.json()) == ["organization_deactivated"]
 
 
 @pytest.mark.django_db
@@ -128,7 +129,7 @@ def test_permissions_me_refuses_a_non_member_alike_whatever_the_org(auth_client,
     ]
 
     assert [response.status_code for response in responses] == [status.HTTP_403_FORBIDDEN] * 3
-    assert responses[0].json()["code"] == "org_membership_required"
+    assert error_codes(responses[0].json()) == ["org_membership_required"]
     assert responses[1].content == responses[0].content
     assert responses[2].content == responses[0].content
 

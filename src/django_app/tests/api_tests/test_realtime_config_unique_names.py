@@ -13,6 +13,7 @@ from tables.models.realtime_models import (
     OpenAIRealtimeConfig,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +34,7 @@ def acme_client(client_as, admin_acme, acme):
 
 
 def _refused_on_custom_name(response):
-    return response.status_code == 400 and response.data["message"].startswith("custom_name:")
+    return response.status_code == 400 and "custom_name" in details_by_attr(response.data)
 
 
 @pytest.mark.parametrize("model, route", PROVIDERS)

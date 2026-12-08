@@ -3,6 +3,7 @@
 import pytest
 from plugins.models import Plugin, PluginState
 
+from tests.error_envelope import error_codes
 from tests.plugins_tests.conftest import mark_running, upload_file
 from tests.plugins_tests.package_builder import (
     ICON_SVG,
@@ -30,7 +31,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", 
 
 def _assert_not_found(response):
     assert response.status_code == 404
-    assert response.json()["code"] == "plugin_not_found"
+    assert error_codes(response.json()) == ["plugin_not_found"]
 
 
 def test_the_config_of_a_running_plugin_ignores_a_bad_login_token(anonymous_client, running_plugin):

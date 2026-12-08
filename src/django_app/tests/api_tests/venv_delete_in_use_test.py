@@ -19,6 +19,7 @@ from rest_framework import status
 
 from tables.models import PythonCode, PythonCodeTool
 from tables.models.graph_models import Graph, PythonNode
+from tests.error_envelope import error_text
 
 UPSTREAM_ID = "4711"
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
@@ -108,7 +109,7 @@ def test_a_venv_still_in_use_is_refused_before_anything_is_released(
 
     assert response.status_code == status.HTTP_409_CONFLICT
     if named_owner:
-        assert named_owner in response.data["message"]
+        assert named_owner in error_text(response.data)
     # Refusing after the upstream delete would leave the binding pointing at a
     # venv that no longer exists.
     sandbox_client.remove.assert_not_called()

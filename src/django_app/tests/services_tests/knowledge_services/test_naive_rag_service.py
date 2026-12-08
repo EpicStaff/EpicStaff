@@ -4,6 +4,7 @@ Real DB, no mocking — these services touch neither Redis nor LLM APIs.
 """
 
 import pytest
+from rest_framework.exceptions import ValidationError
 
 from tables.models.knowledge_models import (
     DocumentMetadata,
@@ -233,7 +234,7 @@ class TestValidateAdditionalParams:
         with pytest.raises(InvalidChunkParametersException) as raised:
             NaiveRagService.validate_additional_params(additional_params)
 
-        assert [error["field"] for error in raised.value.errors] == [field]
+        assert list(raised.value.detail) == [field]
 
     def test_every_invalid_parameter_is_reported(self):
         with pytest.raises(InvalidChunkParametersException) as raised:
@@ -241,7 +242,7 @@ class TestValidateAdditionalParams:
                 {"csv": {"rows_in_chunk": 0, "headers_level": -1}, "character": {"regex": 1}}
             )
 
-        assert [error["field"] for error in raised.value.errors] == [
+        assert list(raised.value.detail) == [
             "additional_params.csv.rows_in_chunk",
             "additional_params.csv.headers_level",
             "additional_params.character.regex",
