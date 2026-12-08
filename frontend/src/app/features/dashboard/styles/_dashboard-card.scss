@@ -47,10 +47,10 @@
 @mixin flow-link {
     color: inherit;
     text-decoration: none;
+    transition: color 0.2s ease;
 
-    &:hover {
+    &:is(:hover, :focus-visible) {
         color: var(--accent-color);
-        text-decoration: underline;
     }
 }
 
