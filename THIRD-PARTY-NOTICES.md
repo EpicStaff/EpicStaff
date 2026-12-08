@@ -12,9 +12,9 @@ The EpicStaff project itself is licensed under the terms found in [LICENSE](./LI
 
 <!-- BEGIN GENERATED: frontend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: Wed, 02 Dec 2026 08:20:05 GMT -->
-<!-- commit: abdfe2ca5334472b7e5926ef4320fe149626f636 -->
-<!-- package-lock.json sha256: 21f7f753a335c25d -->
+<!-- generated: Tue, 08 Dec 2026 14:59:53 GMT -->
+<!-- commit: 808ee7e1ceb33f36deae85f44d0480aeb13ae389 -->
+<!-- package-lock.json sha256: 9853d90c0fd01b38 -->
 
 ## Frontend license summary
 
