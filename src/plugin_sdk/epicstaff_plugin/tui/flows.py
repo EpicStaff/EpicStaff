@@ -404,7 +404,163 @@ PUBLISH = Flow(
 )
 
 
-FLOWS: tuple[Flow, ...] = (SIGN_IN, SIGNING_KEY, PUBLISH, ACCOUNT)
+# --- my plugins -----------------------------------------------------------------------------------
+
+_PLUGIN = {"plugin": Known("plugin")}
+
+
+def _choose_plugin() -> Step:
+    return Step(
+        "plugins",
+        "Choose a plugin",
+        "market dev plugins list",
+        explain="Your plugins in the market.",
+        choose=Choose(remember={"plugin": "id"}, columns=()),
+    )
+
+
+MY_PLUGINS = Flow(
+    key="my-plugins",
+    title="My plugins",
+    summary="your plugins and their builds: status, findings, withdraw, deprecate",
+    resume="status",
+    steps=(
+        _choose_plugin(),
+        Step("plugin", "The plugin's versions and builds", "market dev plugins show", _PLUGIN),
+        Step(
+            "builds",
+            "Choose a build",
+            "market dev builds list",
+            {**_PLUGIN, "state": Asked()},
+            choose=Choose(
+                remember={"release": "release_id"},
+                columns=("version", "state", "uploaded_at", "checks.verdict", "release_id"),
+            ),
+        ),
+        Step(
+            "status",
+            "The build's status",
+            "market dev builds status",
+            _RELEASE,
+            explain="Follows a build still in the market check; leave and come back any time.",
+            watch=Watch(field="state", waiting=PASSING_STATES, refused=REFUSED_STATES),
+            views=("findings", "permissions", "diff", "log"),
+        ),
+        Step("findings", "Findings", "market dev builds findings", _RELEASE, inner=True),
+        Step("permissions", "Permissions", "market dev builds permissions", _RELEASE, inner=True),
+        Step("diff", "What changed", "market dev builds diff", _RELEASE, inner=True),
+        Step("log", "Market check log", "market dev builds log", _RELEASE, inner=True),
+        Step(
+            "submit",
+            "Submit the build for review",
+            "market dev builds submit",
+            _RELEASE,
+            confirm="Submit this build for review?",
+            optional=True,
+        ),
+        Step(
+            "withdraw",
+            "Withdraw the build from review",
+            "market dev builds withdraw",
+            _RELEASE,
+            confirm="Take this build out of review?",
+            optional=True,
+        ),
+        Step(
+            "deprecate",
+            "Deprecate a published version",
+            "market dev versions deprecate",
+            {**_PLUGIN, "version": Asked(), "message": Asked()},
+            explain="The Store shows the message to the version's users. A person's decision: "
+            "with a token it waits for your approval.",
+            optional=True,
+        ),
+        Step(
+            "undeprecate",
+            "Withdraw a version's deprecation",
+            "market dev versions undeprecate",
+            {**_PLUGIN, "version": Asked()},
+            optional=True,
+        ),
+    ),
+)
+
+
+# --- store listing ---------------------------------------------------------------------------------
+
+STORE_LISTING = Flow(
+    key="store-listing",
+    title="Store listing",
+    summary="your plugin's Store page: its draft, images, review, and whether it is listed",
+    steps=(
+        _choose_plugin(),
+        Step(
+            "show",
+            "The Store page",
+            "market dev listing show",
+            _PLUGIN,
+            explain="What is published, the draft, and what is in review. Images are listed "
+            "with their SHA-256.",
+        ),
+        Step(
+            "draft",
+            "Save the draft from a file",
+            "market dev listing draft",
+            {**_PLUGIN, "file": Asked()},
+            explain="A JSON file holding the draft's content, as the Store page shows it under "
+            "draft.",
+        ),
+        Step(
+            "media-add",
+            "Add an image",
+            "market dev listing media add",
+            {**_PLUGIN, "file": Asked(), "kind": Asked(Fixed("screenshot"))},
+            optional=True,
+        ),
+        Step(
+            "media-delete",
+            "Delete an image",
+            "market dev listing media delete",
+            {**_PLUGIN, "sha256": Asked()},
+            confirm="Delete this image from the page?",
+            optional=True,
+        ),
+        Step(
+            "discard",
+            "Discard the draft",
+            "market dev listing discard",
+            _PLUGIN,
+            confirm="Discard the draft? What is published stays.",
+            optional=True,
+        ),
+        Step(
+            "submit",
+            "Submit the draft for review",
+            "market dev listing submit",
+            _PLUGIN,
+            confirm="Submit the draft for review?",
+        ),
+        Step(
+            "list",
+            "Show the plugin in the Store",
+            "market dev listing listed",
+            {**_PLUGIN, "on": Fixed(True)},
+            explain="A person's decision: with a token it waits for your approval.",
+            optional=True,
+        ),
+        Step(
+            "unlist",
+            "Hide the plugin from the Store",
+            "market dev listing listed",
+            {**_PLUGIN, "off": Fixed(True)},
+            confirm="Hide this plugin from the Store?",
+            optional=True,
+        ),
+    ),
+)
+
+
+FLOWS: tuple[Flow, ...] = (SIGN_IN, SIGNING_KEY, PUBLISH, MY_PLUGINS, STORE_LISTING, ACCOUNT)
 
 
 def flow(key: str) -> Flow:
