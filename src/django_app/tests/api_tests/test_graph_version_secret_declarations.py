@@ -63,10 +63,9 @@ def test_restore_reports_a_dropped_declaration_in_the_response_warnings(
     response = _restore(client=client, graph=graph, version_id=version_id)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert [w["type"] for w in response.data["warnings"]] == [
-        "secret_declaration_dropped"
-    ]
-    assert "STRIPE_KEY" in response.data["warnings"][0]["reason"]
+    [warning] = response.data["warnings"]
+    assert warning["type"] == "secret_declaration_dropped"
+    assert warning["missing_name"] == "STRIPE_KEY"
     assert _declared_names(graph=graph) == []
 
 

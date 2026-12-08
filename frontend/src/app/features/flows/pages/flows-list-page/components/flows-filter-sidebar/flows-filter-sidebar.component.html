@@ -27,6 +27,7 @@
         <button
             class="filter-sidebar__tab"
             type="button"
+            data-test="flows-filter-builder-tab"
             [class.is-active]="activeTab() === 'builder'"
             [attr.aria-pressed]="activeTab() === 'builder'"
             (click)="setActiveTab('builder')"
@@ -41,6 +42,7 @@
         <button
             class="filter-sidebar__tab"
             type="button"
+            data-test="flows-filter-presets-tab"
             [class.is-active]="activeTab() === 'presets'"
             [attr.aria-pressed]="activeTab() === 'presets'"
             (click)="setActiveTab('presets')"
@@ -119,6 +121,7 @@
             <button
                 class="filter-sidebar__btn filter-sidebar__btn--accent"
                 type="button"
+                data-test="flows-filter-create-preset-button"
                 matTooltip="Create & Apply Preset"
                 appTooltipOnOverflow
                 (click)="createPreset()"

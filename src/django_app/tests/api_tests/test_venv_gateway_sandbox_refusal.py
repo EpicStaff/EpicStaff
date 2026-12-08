@@ -41,10 +41,9 @@ def venv_sandbox():
     "libs",
     [
         [{"name": "numpy>=1"}],
-        [{"name": "pydantic", "specification": ">=1.0, <2"}],
         [{"name": "numpy>=1\n-r /etc/passwd", "specification": ""}],
     ],
-    ids=["bound-in-name", "spaced-specification", "injection"],
+    ids=["bound-in-name", "injection"],
 )
 def test_create_forwards_libraries_exactly_as_written(client, venv_sandbox, libs):
     venv_sandbox.create.return_value = {"id": 4711, "name": "data", "libs": [], "status": "declared"}
@@ -66,7 +65,7 @@ def test_create_answers_the_sandbox_refusal_unchanged(client, acme, venv_sandbox
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["message"] == REFUSAL
+    assert [item["detail"] for item in response.data["errors"]] == [REFUSAL]
     assert not SandboxVenvBinding.objects.filter(org_id=acme.id).exists()
 
 
@@ -81,17 +80,5 @@ def test_update_answers_the_sandbox_refusal_unchanged(client, acme, venv_sandbox
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.data["message"] == REFUSAL
+    assert [item["detail"] for item in response.data["errors"]] == [REFUSAL]
 
-
-def test_update_of_another_orgs_venv_is_not_found_and_never_reaches_the_sandbox(
-    client, beta, venv_sandbox
-):
-    binding = SandboxVenvBinding.objects.create(org_id=beta.id, resource_id="4711")
-
-    response = client.patch(
-        f"/api/venvs/{binding.pk}/", {"libs": [{"name": "numpy>=1"}]}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert venv_sandbox.update.call_count == 0

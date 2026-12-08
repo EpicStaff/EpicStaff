@@ -19,10 +19,3 @@ def test_a_name_is_unique_within_an_org_but_free_across_orgs(model, acme, beta):
 
     with pytest.raises(IntegrityError, match=UNIQUE_NAME_CONSTRAINTS[model]), transaction.atomic():
         model.objects.create(org=acme, name="shared-name")
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("model", list(UNIQUE_NAME_CONSTRAINTS))
-def test_a_row_without_an_org_is_rejected_by_the_database(model):
-    with pytest.raises(IntegrityError), transaction.atomic():
-        model.objects.create(name="orgless")

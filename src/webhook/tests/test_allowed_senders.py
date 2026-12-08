@@ -112,7 +112,12 @@ async def _post(http_client, real_ip: str | None = None, secret: str = SECRET, p
 
 def _assert_refused(response) -> None:
     assert response.status_code == 403
-    assert response.json() == {"detail": "Sender not allowed"}
+    assert response.json() == {
+        "type": "client_error",
+        "errors": [
+            {"code": "forbidden", "detail": "Sender not allowed", "attr": None, "context": None}
+        ],
+    }
 
 
 @pytest.mark.parametrize("peer", [NGINX, CONTAINER, PUBLIC_SENDER])

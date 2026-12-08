@@ -5,6 +5,7 @@ interpolated ``repr`` output, so substring assertions alone would happily pass o
 that cannot be parsed.
 """
 
+import json
 import subprocess
 import sys
 
@@ -119,12 +120,12 @@ async def test_the_wrap_step_includes_the_mutation_tail_when_storage_is_in_play(
     assert "epicstaff_storage" in (tmp_path / "code.py").read_text(encoding="utf-8")
 
 
-def run_wrapped(tmp_path, code, entrypoint="main"):
+def run_wrapped(tmp_path, code, entrypoint="main", func_kwargs=None):
     """Run the wrapped source as the worker would, with stand-ins for the sandbox-only imports."""
     (tmp_path / "dotdict.py").write_text("DotDict = dict\nDotObject = object\nDotList = list\n")
     (tmp_path / "epicstaff_secrets.py").write_text("def get_secret(name):\n    return 'secret'\n")
     script = tmp_path / "code.py"
-    script.write_text(wrap(tmp_path, code=code, entrypoint=entrypoint, func_kwargs={}))
+    script.write_text(wrap(tmp_path, code=code, entrypoint=entrypoint, func_kwargs=func_kwargs or {}))
     return subprocess.run(
         [sys.executable, "-E", "-s", str(script)],
         cwd=tmp_path,
@@ -166,6 +167,8 @@ def test_a_syntax_error_names_the_line_of_the_users_code(tmp_path, code, message
     assert message in result.stderr
     assert f'File "<code>", line {line}' in result.stderr
     assert code.split("\n")[line - 1] in result.stderr
+    assert str(tmp_path) not in result.stderr
+    assert "/tmp" not in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -246,3 +249,42 @@ def test_a_future_import_at_the_top_of_the_code_works(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "output.txt").read_text() == "1"
+
+
+def test_the_user_functions_source_can_be_read_back_with_inspect(tmp_path):
+    # JIT decorators such as numba.jit and torch.jit.script read their function's source.
+    code = "import inspect\n\ndef main(value):\n    return inspect.getsource(main)\n"
+
+    completed = run_wrapped(tmp_path, code, func_kwargs={"value": "x"})
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads((tmp_path / "output.txt").read_text(encoding="utf-8")) == (
+        "def main(value):\n    return inspect.getsource(main)\n"
+    )
+
+
+def test_a_runtime_error_in_the_user_code_is_printed_as_is(tmp_path):
+    completed = run_wrapped(
+        tmp_path, "def main(value):\n    return undefined_name\n", func_kwargs={"value": "x"}
+    )
+
+    assert completed.returncode == 1
+    assert completed.stderr.strip() == "name 'undefined_name' is not defined"
+
+
+def test_a_triple_quoted_string_keeps_its_content(tmp_path):
+    code = 'TEXT = """first\nsecond\n  third"""\n\ndef main(value):\n    return TEXT\n'
+
+    completed = run_wrapped(tmp_path, code, func_kwargs={"value": "x"})
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads((tmp_path / "output.txt").read_text(encoding="utf-8")) == (
+        "first\nsecond\n  third"
+    )
+
+
+def test_the_entrypoint_receives_the_arguments_and_its_result_is_written(tmp_path):
+    completed = run_wrapped(tmp_path, SIMPLE_CODE, func_kwargs={"value": "x"})
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads((tmp_path / "output.txt").read_text(encoding="utf-8")) == {"echo": "x"}

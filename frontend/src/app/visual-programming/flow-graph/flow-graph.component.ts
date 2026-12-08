@@ -113,7 +113,7 @@ import { FlowSettingsService } from '../services/flow-settings.service';
 import { KeyValueEntryDraftsService } from '../services/key-value-entry-drafts.service';
 import { KeymapService } from '../services/keymap.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
-import { NodeFactoryService } from '../services/node-factory.service';
+import { NodeCreationDefaults, NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
 import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
@@ -1807,20 +1807,31 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
 
-        this.arrangeAnimator.markUnarranged();
-        this.undoRedoService.stateChanged();
-
+        // The drop point is taken now: the canvas may pan while a node type waits for the data it starts with.
         const screenPoint = clientPoint ?? this.canvasCenter();
         const position = this.fFlowComponent.getPositionInFlow(
             PointExtensions.initialize(screenPoint.x, screenPoint.y)
         );
+        this.nodeFactory
+            .whenReadyToCreate(request.type)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((defaults) => this.addCreatedNode(request, position, defaults));
+    }
+
+    private addCreatedNode(request: CreateNodeRequest, position: IPoint, defaults: NodeCreationDefaults): void {
+        // The canvas may have turned read-only (e.g. a version preview) while the node waited.
+        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) return;
+
+        this.arrangeAnimator.markUnarranged();
+        this.undoRedoService.stateChanged();
+
         const overrides = request.overrides ?? {};
         const noteOverrides =
             request.type === NodeType.NOTE
                 ? this.buildNoteCreationOverrides(overrides as Partial<GraphNoteModel>)
                 : overrides;
 
-        const newNode = this.nodeFactory.createNode(request.type, { ...noteOverrides, position });
+        const newNode = this.nodeFactory.createNode(request.type, { ...noteOverrides, position }, defaults);
         const safePosition = findNearestFreePosition(
             { x: this.snapToGrid(position.x), y: this.snapToGrid(position.y) },
             getCollisionBounds(newNode),

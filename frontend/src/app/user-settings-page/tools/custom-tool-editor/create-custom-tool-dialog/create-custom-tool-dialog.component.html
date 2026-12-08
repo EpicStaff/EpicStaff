@@ -240,6 +240,7 @@
                         @if (pythonSectionExpanded()) {
                             <div class="inline-editor-host">
                                 <app-code-editor
+                                    data-test="custom-tool-code-editor"
                                     [pythonCode]="form.controls.pythonCode.value"
                                     [showHeader]="false"
                                     [secretNames]="secretNames()"
@@ -285,6 +286,7 @@
                             text="Allow this tool to read and write files in EpicStaff storage."
                         ></app-help-tooltip>
                         <app-toggle-switch
+                            data-test="custom-tool-storage-toggle"
                             ariaLabel="Enable Storage"
                             formControlName="useStorage"
                         ></app-toggle-switch>
@@ -465,6 +467,7 @@
                     <div class="editor-pane-body">
                         @if (activeEditor() === ActiveEditor.Python) {
                             <app-code-editor
+                                data-test="custom-tool-code-editor"
                                 [pythonCode]="form.controls.pythonCode.value"
                                 [showHeader]="false"
                                 [secretNames]="secretNames()"

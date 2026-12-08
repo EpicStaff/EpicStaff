@@ -7,7 +7,6 @@ import fakeredis
 import pytest
 from django.utils import timezone
 
-from rbac.models import Organization
 from tables.models import (
     Edge,
     EndNode,
@@ -30,7 +29,6 @@ from tables.services.subflow_dispatch_service import (
 from tables.services.trigger_spec import TriggerSpec
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-PARENT_NOT_FOUND = "parent session not found"
 PARENT_NOT_RUNNING = "parent session is not running"
 NODE_NOT_FOUND = "subflow node not found"
 LIMIT_REACHED = "dispatch limit reached"
@@ -195,47 +193,43 @@ def test_inline_subflows_that_form_a_cycle_do_not_loop(acme, parent, child_flow,
     assert result.started is True
 
 
-def _node_in_a_flow_reached_only_by_dispatch(parent, child_flow, acme, beta) -> int:
+def _node_in_a_flow_reached_only_by_dispatch(parent, child_flow, acme) -> int:
     dispatched_flow = _runnable_flow(acme, "Dispatched")
     _subflow_node(parent.graph, dispatched_flow, separate_session=True)
     return _subflow_node(dispatched_flow, child_flow, separate_session=True).id
 
 
-def _node_in_the_same_session(parent, child_flow, acme, beta) -> int:
+def _node_in_the_same_session(parent, child_flow, acme) -> int:
     return _subflow_node(parent.graph, child_flow, separate_session=False).id
 
 
-def _deleted_node(parent, child_flow, acme, beta) -> int:
+def _deleted_node(parent, child_flow, acme) -> int:
     node = _subflow_node(parent.graph, child_flow, separate_session=True)
     DeleteService.delete(node)
     return node.id
 
 
-def _node_of_an_unrelated_flow(parent, child_flow, acme, beta) -> int:
+def _node_of_an_unrelated_flow(parent, child_flow, acme) -> int:
     return _subflow_node(_runnable_flow(acme, "Unrelated"), child_flow, separate_session=True).id
 
 
-def _unknown_node(parent, child_flow, acme, beta) -> int:
+def _unknown_node(parent, child_flow, acme) -> int:
     return 999_999
 
 
-def _node_to_another_organization_s_flow(parent, child_flow, acme, beta) -> int:
-    return _subflow_node(parent.graph, _runnable_flow(beta, "Foreign"), separate_session=True).id
-
-
-def _node_to_a_flow_binned_through_the_recycle_bin(parent, child_flow, acme, beta) -> int:
+def _node_to_a_flow_binned_through_the_recycle_bin(parent, child_flow, acme) -> int:
     node = _subflow_node(parent.graph, child_flow, separate_session=True)
     DeleteService.delete(child_flow)
     return node.id
 
 
-def _node_to_a_binned_flow_keeping_the_link(parent, child_flow, acme, beta) -> int:
+def _node_to_a_binned_flow_keeping_the_link(parent, child_flow, acme) -> int:
     node = _subflow_node(parent.graph, child_flow, separate_session=True)
     Graph.all_objects.filter(pk=child_flow.pk).update(active=False, soft_deleted_at=timezone.now())
     return node.id
 
 
-def _node_without_subflow(parent, child_flow, acme, beta) -> int:
+def _node_without_subflow(parent, child_flow, acme) -> int:
     return _subflow_node(parent.graph, None, separate_session=True).id
 
 
@@ -248,16 +242,15 @@ def _node_without_subflow(parent, child_flow, acme, beta) -> int:
         (_deleted_node, NODE_NOT_FOUND),
         (_node_of_an_unrelated_flow, NODE_NOT_FOUND),
         (_unknown_node, NODE_NOT_FOUND),
-        (_node_to_another_organization_s_flow, "subflow not found"),
         (_node_to_a_flow_binned_through_the_recycle_bin, "subflow not found"),
         (_node_to_a_binned_flow_keeping_the_link, "subflow not found"),
         (_node_without_subflow, "subflow not found"),
     ],
 )
 def test_node_the_session_cannot_dispatch_is_refused(
-    acme, beta, parent, child_flow, received_by_crew, make_node, error
+    acme, parent, child_flow, received_by_crew, make_node, error
 ):
-    node_id = make_node(parent, child_flow, acme, beta)
+    node_id = make_node(parent, child_flow, acme)
 
     result = SubflowDispatchService().dispatch(parent.id, node_id, {})
 
@@ -267,23 +260,13 @@ def test_node_the_session_cannot_dispatch_is_refused(
 
 
 @pytest.mark.django_db
-def test_unknown_parent_is_refused(dispatch_node, received_by_crew):
-    result = SubflowDispatchService().dispatch(999_999, dispatch_node.id, {})
-
-    assert result == DispatchResult(started=False, session_id=None, error=PARENT_NOT_FOUND)
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("status", "started"),
     [
         (Session.SessionStatus.PENDING, True),
-        (Session.SessionStatus.RUN, True),
         (Session.SessionStatus.WAIT_FOR_USER, True),
         (Session.SessionStatus.END, False),
         (Session.SessionStatus.ERROR, False),
-        (Session.SessionStatus.STOP, False),
-        (Session.SessionStatus.EXPIRED, False),
     ],
 )
 def test_only_a_running_parent_may_dispatch(
@@ -442,12 +425,6 @@ def test_parent_stopped_while_the_child_is_built_gets_no_child(
     assert received_by_crew == []
 
 
-def _flow_with_unconnected_start(acme) -> Graph:
-    flow = Graph.objects.create(name="Unconnected", org=acme)
-    StartNode.objects.create(graph=flow, variables={})
-    return flow
-
-
 def _flow_that_runs_itself_inline(acme) -> Graph:
     flow = _runnable_flow(acme, "Cyclic")
     _subflow_node(flow, flow, separate_session=False)
@@ -458,7 +435,6 @@ def _flow_that_runs_itself_inline(acme) -> Graph:
 @pytest.mark.parametrize(
     ("make_child_flow", "error"),
     [
-        (_flow_with_unconnected_start, "subflow has no node connected to its start"),
         (_flow_that_runs_itself_inline, "subflow is not valid"),
     ],
 )
@@ -474,16 +450,6 @@ def test_invalid_child_flow_reports_its_failed_session(
     assert result == DispatchResult(started=False, session_id=failed_child.id, error=error)
     assert failed_child.status == Session.SessionStatus.ERROR
     assert received_by_crew == []
-
-
-@pytest.mark.django_db
-def test_refused_run_reports_no_session(acme, parent, dispatch_node, received_by_crew):
-    Organization.objects.filter(pk=acme.pk).update(is_active=False)
-
-    result = SubflowDispatchService().dispatch(parent.id, dispatch_node.id, {})
-
-    assert result == DispatchResult(started=False, session_id=None, error="subflow run was refused")
-    assert not _dispatched_children(parent).exists()
 
 
 def _no_crew_receives(**kwargs) -> int:

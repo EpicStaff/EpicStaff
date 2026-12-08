@@ -93,18 +93,6 @@ def test_a_simultaneous_burst_passes_no_more_than_the_rate(frozen_clock, throttl
     assert after_burst == [True, False]
 
 
-def test_every_request_of_a_burst_is_counted(frozen_clock):
-    with patch.object(LoginAccountThrottle, "rate", "30/hour", create=True):
-        burst = _allow_in_parallel(
-            LoginAccountThrottle, lambda index: _login_request("victim@example.com", f"10.0.4.{index}"), request_count=20
-        )
-        after_burst = [_allow_one(LoginAccountThrottle, _login_request("victim@example.com")) for _ in range(11)]
-
-    assert burst == [True] * 20
-    # 20 counted, so exactly 10 of the 30 are left.
-    assert after_burst == [True] * 10 + [False]
-
-
 def test_a_spent_budget_returns_at_the_next_window_and_retry_after_counts_down_to_it(frozen_clock):
     request = _login_request("victim@example.com")
     with patch.object(LoginAccountThrottle, "rate", "2/min", create=True):

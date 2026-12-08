@@ -29,6 +29,13 @@ services:
       retries: 20
       start_period: 5s
 
+  # The dev SMTP catcher: it exists only with the `dev` compose profile (`run_e2e.py --with-mail`).
+  # Its HTTP API is published on loopback only, so the tests on the host can read the mails at
+  # http://localhost:18025/api/v1/. Compose appends this to the ports of the main file.
+  mailpit:
+    ports:
+      - "127.0.0.1:18025:8025"
+
   # The main file gives knowledge_new no health check, so "running" came up to ~8 s before it
   # listened (a cold LanceDB start) and the first indexing request got a 503. With one,
   # wait_for_stack.py waits until it answers.

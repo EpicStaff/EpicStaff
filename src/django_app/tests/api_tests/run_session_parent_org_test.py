@@ -23,7 +23,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import Organization, OrganizationUser, Role
-from tables.models import Edge, Graph, PythonCode, PythonNode, Session, StartNode
+from tables.models import Graph, Session
+from tests.helpers import start_to_end_graph
 from rbac.models.enums import BuiltInRole
 from tests.fixtures import *  # noqa: F401,F403
 
@@ -62,30 +63,14 @@ def auth_client(member_a, org_a):
     return client
 
 
-def _build_runnable_graph(name: str, org: Organization) -> Graph:
-    """A start node wired to a python node: without an edge off the start node
-    `create_session_data` raises GraphEntryPointException and the run never
-    reaches the parent-link outcome under test."""
-    graph = Graph.objects.create(name=name, org=org)
-    start_node = StartNode.objects.create(graph=graph, variables={})
-    python_code = PythonCode.objects.create(code="def main():\n    return 1\n")
-    python_node = PythonNode.objects.create(
-        graph=graph, python_code=python_code, node_name="python_node"
-    )
-    Edge.objects.create(
-        graph=graph, start_node_id=start_node.pk, end_node_id=python_node.pk
-    )
-    return graph
-
-
 @pytest.fixture
 def graph_in_org_a(org_a: Organization) -> Graph:
-    return _build_runnable_graph("graph-in-org-a", org_a)
+    return start_to_end_graph("graph-in-org-a", org_a)
 
 
 @pytest.fixture
 def graph_in_org_b(org_b: Organization) -> Graph:
-    return _build_runnable_graph("graph-in-org-b", org_b)
+    return start_to_end_graph("graph-in-org-b", org_b)
 
 
 @pytest.fixture
@@ -102,123 +87,54 @@ def session_in_org_b(graph_in_org_b) -> Session:
     )
 
 
-@pytest.mark.django_db
-def test_cross_org_parent_session_id_is_rejected(
-    auth_client, redis_client_mock, graph_in_org_a, session_in_org_b
-):
-    """A parent_session_id from a different org's session must be rejected
-    with a 400 and must NOT create/link the new Session."""
-    url = reverse("run-session")
-
-    response = auth_client.post(
-        url,
-        {
-            "graph_id": graph_in_org_a.pk,
-            "variables": {},
-            "parent_session_id": session_in_org_b.pk,
-        },
+def _run_with_parent(client, graph: Graph, parent_session_id: int):
+    return client.post(
+        reverse("run-session"),
+        {"graph_id": graph.pk, "variables": {}, "parent_session_id": parent_session_id},
         format="json",
     )
 
+
+def _other_org_parent(request, org_a) -> int:
+    return request.getfixturevalue("session_in_org_b").pk
+
+
+def _missing_parent(request, org_a) -> int:
+    return 999_999
+
+
+def _parent_of_a_binned_flow(request, org_a) -> int:
+    binned_parent_flow = start_to_end_graph("binned-parent-flow", org_a)
+    parent_session = Session.objects.create(
+        graph=binned_parent_flow, status=Session.SessionStatus.RUN
+    )
+    binned_parent_flow.delete()
+    return parent_session.pk
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "make_parent", [_other_org_parent, _missing_parent, _parent_of_a_binned_flow]
+)
+def test_parent_session_outside_the_org_is_refused_the_same_way(
+    request, auth_client, redis_client_mock, graph_in_org_a, org_a, make_parent
+):
+    """Another org's session answers exactly like a missing one, so ids cannot be probed."""
+    parent_session_id = make_parent(request, org_a)
+
+    response = _run_with_parent(auth_client, graph_in_org_a, parent_session_id)
+
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["code"] == "parent_session_not_found"
-    assert not Session.objects.filter(parent_session_id=session_in_org_b.pk).exists()
+    assert response.data["errors"][0]["code"] == "parent_session_not_found"
+    assert not Session.objects.filter(graph=graph_in_org_a).exists()
 
 
 @pytest.mark.django_db
 def test_same_org_parent_session_id_is_accepted(
     auth_client, redis_client_mock, graph_in_org_a, session_in_org_a
 ):
-    """A parent_session_id from the SAME org's session must be accepted and
-    linked via Session.parent_session."""
-    url = reverse("run-session")
-
-    response = auth_client.post(
-        url,
-        {
-            "graph_id": graph_in_org_a.pk,
-            "variables": {},
-            "parent_session_id": session_in_org_a.pk,
-        },
-        format="json",
-    )
+    response = _run_with_parent(auth_client, graph_in_org_a, session_in_org_a.pk)
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
-    new_session_id = response.data["session_id"]
-    new_session = Session.objects.get(pk=new_session_id)
+    new_session = Session.objects.get(pk=response.data["session_id"])
     assert new_session.parent_session_id == session_in_org_a.pk
-
-
-@pytest.mark.django_db
-def test_nonexistent_parent_session_id_is_rejected(
-    auth_client, redis_client_mock, graph_in_org_a
-):
-    url = reverse("run-session")
-
-    response = auth_client.post(
-        url,
-        {
-            "graph_id": graph_in_org_a.pk,
-            "variables": {},
-            "parent_session_id": 999999,
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["code"] == "parent_session_not_found"
-    assert not Session.objects.filter(graph=graph_in_org_a).exists()
-
-
-@pytest.mark.django_db
-def test_cross_org_and_nonexistent_parent_get_the_same_response(
-    auth_client, redis_client_mock, graph_in_org_a, session_in_org_b
-):
-    url = reverse("run-session")
-
-    def run_with_parent(parent_session_id: int):
-        return auth_client.post(
-            url,
-            {
-                "graph_id": graph_in_org_a.pk,
-                "variables": {},
-                "parent_session_id": parent_session_id,
-            },
-            format="json",
-        )
-
-    cross_org_response = run_with_parent(session_in_org_b.pk)
-    nonexistent_response = run_with_parent(session_in_org_b.pk + 10_000)
-
-    assert cross_org_response.status_code == status.HTTP_400_BAD_REQUEST
-    assert nonexistent_response.status_code == status.HTTP_400_BAD_REQUEST
-    assert cross_org_response.data == nonexistent_response.data == {
-        "status_code": 400,
-        "code": "parent_session_not_found",
-        "message": "Parent session not found.",
-    }
-
-
-@pytest.mark.django_db
-def test_parent_session_of_a_binned_flow_is_rejected(
-    auth_client, redis_client_mock, graph_in_org_a, org_a
-):
-    binned_parent_flow = _build_runnable_graph("binned-parent-flow", org_a)
-    parent_session = Session.objects.create(
-        graph=binned_parent_flow, status=Session.SessionStatus.RUN
-    )
-    binned_parent_flow.delete()
-
-    response = auth_client.post(
-        reverse("run-session"),
-        {
-            "graph_id": graph_in_org_a.pk,
-            "variables": {},
-            "parent_session_id": parent_session.pk,
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.data["code"] == "parent_session_not_found"
-    assert not Session.objects.filter(parent_session_id=parent_session.pk).exists()

@@ -158,6 +158,8 @@ class PromptConfigData(BaseModel):
     llm_data: LLMData | None = None  # resolved at runtime
 ```
 
+An LLM prompt runs on its own `llm_config`, else on the node's Default LLM: the node's `default_llm_config`, or, while `use_default_llm_config` is on, the organization's current Classification Decision Table default (`DefaultModels.cdt_llm_config`). Django resolves it when the session is built (`ConverterService.convert_classification_decision_table_node_to_pydantic`), so `llm_id` is the id of the config that runs and changing the default changes the next run without saving the flow. A node on the default whose organization has none leaves the prompt without an LLM, which fails as before. Saving: a new node sent with neither `default_llm_config` nor `use_default_llm_config` uses the default when the flow's organization has one; `use_default_llm_config: true` without a default is a 400; sending both is a 400; a non-null `default_llm_config` turns the flag off and `use_default_llm_config: true` clears it.
+
 The prompt is rendered by `src/shared/flow_templates.py` (the same rule applies to task and agent instructions and knowledge queries; its module docstring is the full rule). `{{` / `}}` are literal braces. Each placeholder becomes `str()` of a flow value:
 
 - `{var_name}` is the variable of exactly that name (`{user-id}` works too).
@@ -209,16 +211,18 @@ Reuses the partial-export pipeline (`GraphPartialExportService`), so the file is
 
 The archive's file name is prefixed `CDT_` (e.g. `CDT_my_node_2026-06-11.zip`).
 
+A node on "Use Default" (`use_default_llm_config`) is exported with the flow organization's current CDT default as a dependency, named by `source_default_llm_config`; the same holds for a node in a full flow export or a copy-paste. On import the node keeps the flag when the target organization has a CDT default, and otherwise takes the carried config as its own `default_llm_config` with the flag off. A carried config that nothing in the resolved file uses is dropped before the import, so it is not created and needs no `llm_configs:CREATE`. A file without that key keeps the flag, and the node runs without a Default LLM until the organization sets a default. See *"Use Default" across organizations* in the [import/export doc](../import_export/IMPORT_EXPORT_SYSTEM_DOCUMENTATION.md#organization-scoping).
+
 ### CSV (`export_format=csv`)
 
-Produced by `export_condition_groups_csv()` in `tables/import_export/tabular/classification_decision_table.py`. The archive holds it as `CDT_<node name>_<date>.csv`. This is a **read-only, human-readable report** — it flattens the node's rules into a spreadsheet and **cannot be re-imported**. Use it for review, sharing, or auditing decision logic outside the app.
+Produced by `export_condition_groups_csv()` in `tables/import_export/export_tabular_projections/export_classification_decision_table_csv.py`. The archive holds it as `CDT_<node name>_<date>.csv`. This is a **read-only, human-readable report** — it flattens the node's rules into a spreadsheet and **cannot be re-imported**. Use it for review, sharing, or auditing decision logic outside the app.
 
 The file is laid out as several labelled sections:
 
 | Section | Contents |
 |---|---|
 | `CLASSIFICATION DECISION TABLE` | Node-level summary: node name, default AI model, whether pre/post scripts exist, default next step, on-error step, rule count |
-| `AI MODELS USED` | One row per distinct LLM config referenced by the node or its rows — columns: Configuration Name, Model, Temperature, Max Tokens |
+| `AI MODELS USED` | One row per distinct LLM config the node or its rows run on, including the organization default a node on "Use Default" runs on — columns: Configuration Name, Model, Temperature, Max Tokens |
 | `DECISION RULES` | One row per condition group |
 
 Each rule row in the `DECISION RULES` section has these columns:
@@ -230,6 +234,8 @@ Continue After Match, Next Step
 ```
 
 Notes on formatting:
+- `Default AI Model` names a pinned config as `<config name> (<model>)`, or just the config name when the two match. A node on "Use Default" shows the flow organization's current Classification Decision Table default as the editor does, `Use Default · <model> (<config name>)`, or `Use Default (none set)` while the organization has none. The default is read when the CSV is built, so a later change of the default is not reflected in an exported file.
+- A rule whose LLM prompt has no own config shows the `Default AI Model` value in its `AI Model` column, since the prompt runs on the table's Default LLM.
 - Field-level mappings (`Field Conditions`, `Field Actions`) are rendered as newline-joined `key: value` pairs within a single cell.
 - Node references (`Next Step`, and the node-level next/error steps) are resolved to the target node's `node_name`, falling back to `node #<id>` when the name is unavailable.
 - `Continue After Match` is rendered as `Yes` / `No`.
@@ -247,6 +253,7 @@ ClassificationDecisionTableNode
 ├── pre_input_map, pre_output_variable_path
 ├── post_input_map, post_output_variable_path
 ├── default_next_node, next_error_node, default_llm_config
+├── use_default_llm_config  # Default LLM = the org's current CDT default; never with default_llm_config
 ├── condition_groups → ClassificationConditionGroup[]
 │   ├── group_name, order
 │   ├── expression, field_expressions (JSON)

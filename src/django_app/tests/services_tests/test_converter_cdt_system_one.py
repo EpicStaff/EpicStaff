@@ -1,4 +1,5 @@
 import pytest
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
 from tables.models import ClassificationDecisionTableNode, Graph, SystemOneConfig
 from ai_models.models import LLMConfig, LLMModel, Provider
@@ -67,6 +68,7 @@ def convert(node):
         node,
         resolver=NodeNameResolver(graph_id=node.graph_id),
         graph_id=node.graph_id,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
 

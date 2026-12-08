@@ -65,6 +65,7 @@
             <button
                 type="button"
                 class="composer__take-over-button text-body-medium"
+                data-test="chat-take-over-button"
                 [disabled]="isActionPending()"
                 (click)="claimRequested.emit()"
             >
@@ -80,6 +81,7 @@
             <textarea
                 #messageField
                 class="composer__input text-body"
+                data-test="chat-reply-input"
                 rows="1"
                 placeholder="Type a message…"
                 [attr.aria-label]="isVisitor() ? 'Message as the visitor' : 'Reply as operator'"
@@ -94,6 +96,7 @@
                 <button
                     type="button"
                     class="composer__send"
+                    data-test="chat-send-button"
                     aria-label="Send"
                     [disabled]="!canSubmit() || message.invalid"
                     (click)="send()"

@@ -181,7 +181,17 @@ describe('CodeSectionComponent', () => {
             editTemplate('def main(): return 2');
             vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
             http.expectOne({ method: 'PATCH', url: CODE_URL }).flush(
-                { python_template: ['Enter at most 20000 characters.'] },
+                {
+                    type: 'client_error',
+                    errors: [
+                        {
+                            code: 'max_length',
+                            detail: 'Ensure this field has no more than 20000 characters.',
+                            attr: 'python_template',
+                            context: null,
+                        },
+                    ],
+                },
                 { status: 400, statusText: 'Bad Request' }
             );
             fixture.detectChanges();

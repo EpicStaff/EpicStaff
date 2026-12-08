@@ -134,7 +134,7 @@ def test_put_rejects_an_invalid_default_timezone(member_client, flow, zone):
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "default_timezone" in response.json()["message"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["settings.default_timezone"]
     assert not UserGraphViewSettings.objects.filter(graph=flow).exists()
 
 
@@ -233,7 +233,7 @@ def test_missing_org_header_is_400(client_as, member_only, flow):
     response = client_as(member_only).get(view_settings_url(flow.pk))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["code"] == "org_context_required"
+    assert response.json()["errors"][0]["code"] == "org_context_required"
 
 
 def test_api_key_cannot_save_override(member_only, issue_api_key, acme, flow):

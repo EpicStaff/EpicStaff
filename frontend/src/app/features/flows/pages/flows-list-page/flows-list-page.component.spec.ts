@@ -41,9 +41,15 @@ const SUMMARY: ImportResult = {
 
 const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
 const REFUSAL_BODY = {
-    status_code: 403,
-    code: 'flow_with_trigger_nodes_requires_use_permission',
-    message: 'This flow contains trigger nodes.',
+    type: 'client_error',
+    errors: [
+        {
+            code: 'flow_with_trigger_nodes_requires_use_permission',
+            detail: 'This flow contains trigger nodes.',
+            attr: null,
+            context: null,
+        },
+    ],
 };
 
 function transferJob(overrides: Partial<TransferJob>): TransferJob {
@@ -359,7 +365,7 @@ describe('FlowsListPageComponent bulk export', () => {
         expect(start.request.body).toEqual({ ids: [1, 2], include_knowledge: false });
         // Refused, so no job is polled after the test.
         start.flush(
-            { status_code: 429, code: 'too_many_jobs', message: 'Busy.' },
+            { type: 'client_error', errors: [{ code: 'too_many_jobs', detail: 'Busy.', attr: null, context: null }] },
             { status: 429, statusText: 'Too Many Requests' }
         );
     });

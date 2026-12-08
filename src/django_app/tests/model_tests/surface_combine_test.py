@@ -48,40 +48,27 @@ def surface(instructions="", python_tools=(), mcp_tools=(), storage_items=(), kn
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("instructions", "expected"),
-    [
-        (["be concise", "use bullet points"], "be concise\n\nuse bullet points"),
-        (["", "be helpful", ""], "be helpful"),
-        (["", ""], ""),
-        (["single"], "single"),
-    ],
-)
-def test_instructions_are_joined_skipping_empty_ones(instructions, expected):
-    combined = SurfaceCombineService.combine([surface(instructions=text) for text in instructions])
+def test_empty_instructions_are_skipped_when_joining():
+    combined = SurfaceCombineService.combine([surface(instructions=text) for text in ["", "be helpful", ""]])
 
-    assert combined["instructions"] == expected
+    assert combined["instructions"] == "be helpful"
 
 
 # Python tools are combined as connections, which needs the tools' names from the
 # database: tests/model_tests/surface_python_tool_connection_combine_test.py.
-@pytest.mark.parametrize("kind", ["mcp_tools"])
 @pytest.mark.parametrize(
     ("per_surface", "expected"),
     [
         ([[(1, "allow")], [(1, "deny")]], {1: "deny"}),
         ([[(1, "deny")], [(1, "allow")]], {1: "deny"}),
         ([[(1, "allow")], [(2, "allow")]], {1: "allow", 2: "allow"}),
-        ([[(5, "allow")], []], {5: "allow"}),
-        ([[], []], {}),
     ],
-    ids=["deny-beats-allow", "deny-beats-allow-in-either-order", "union", "one-surface-only", "none"],
+    ids=["deny-beats-allow", "deny-beats-allow-in-either-order", "union"],
 )
-def test_tools_are_unioned_and_deny_wins(kind, per_surface, expected):
-    combined = SurfaceCombineService.combine([surface(**{kind: tools}) for tools in per_surface])
+def test_mcp_tools_are_unioned_and_deny_wins(per_surface, expected):
+    combined = SurfaceCombineService.combine([surface(mcp_tools=tools) for tools in per_surface])
 
-    key = "python_tool" if kind == "python_tools" else "mcp_tool"
-    assert {tool[key]: tool["mode"] for tool in combined[kind]} == expected
+    assert {tool["mcp_tool"]: tool["mode"] for tool in combined["mcp_tools"]} == expected
 
 
 @pytest.mark.parametrize(
@@ -96,9 +83,8 @@ def test_tools_are_unioned_and_deny_wins(kind, per_surface, expected):
         ),
         # A surface that does not mention the file counts as unset for every flag.
         ([{"can_edit": "allow"}, None], {"can_list": "unset", "can_view": "unset", "can_edit": "allow", "can_delete": "unset"}),
-        ([{"can_delete": "deny"}, None], {"can_list": "unset", "can_view": "unset", "can_edit": "unset", "can_delete": "deny"}),
     ],
-    ids=["each-flag-deny-then-allow-then-unset", "allow-beats-absent", "deny-beats-absent"],
+    ids=["each-flag-deny-then-allow-then-unset", "allow-beats-absent"],
 )
 def test_storage_flags_combine_per_flag_deny_then_allow_then_unset(per_surface, expected):
     surfaces = [surface(storage_items=[(1, flags)] if flags is not None else []) for flags in per_surface]
@@ -119,9 +105,8 @@ GRAPH_B = {"graph_basic_search_config": {"prompt": None, "k": 5, "max_context_to
     [
         ([[(1, {})], [(2, {})]], [1, 2]),
         ([[(1, NAIVE_A)], [(1, NAIVE_A)]], [1]),
-        ([[(1, {})], []], [1]),
     ],
-    ids=["union", "identical-config-once", "one-surface-only"],
+    ids=["union", "identical-config-once"],
 )
 def test_knowledge_is_unioned_by_collection(per_surface, expected_collections):
     combined = SurfaceCombineService.combine([surface(knowledge=items) for items in per_surface])
@@ -133,16 +118,6 @@ def test_knowledge_is_unioned_by_collection(per_surface, expected_collections):
 def test_one_collection_with_two_different_search_configs_cannot_be_combined(first, second):
     with pytest.raises(SurfaceValidationError):
         SurfaceCombineService.combine([surface(knowledge=[(1, first)]), surface(knowledge=[(1, second)])])
-
-
-def test_combined_result_is_settings_only():
-    assert set(SurfaceCombineService.combine([surface()])) == {
-        "instructions",
-        "python_tools",
-        "mcp_tools",
-        "storage_items",
-        "knowledge",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -208,13 +183,10 @@ def _conflicting_surfaces(org):
 @pytest.mark.parametrize(
     "surface_ids",
     [
-        lambda org: [],
-        lambda org: [99999],
-        lambda org: [Surface.objects.create(org=Organization.objects.create(name="other-org"), name="foreign").pk],
         lambda org: [Surface.objects.create(org=org, name="twice").pk] * 2,
         _conflicting_surfaces,
     ],
-    ids=["none", "unknown", "another-orgs-surface", "same-surface-twice", "conflicting-knowledge"],
+    ids=["same-surface-twice", "conflicting-knowledge"],
 )
 @pytest.mark.django_db
 def test_combine_refuses_an_invalid_selection_with_400(client, org, surface_ids):

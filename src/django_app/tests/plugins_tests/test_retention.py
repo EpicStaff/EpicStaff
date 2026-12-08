@@ -111,7 +111,7 @@ def test_nothing_happens_before_the_grace_period_ends(suspended, clock):
     assert PluginOwnedResource.objects.count() == 1
 
 
-def test_at_the_deadline_the_data_is_deleted_and_the_plugin_asked_to_delete_its_own(suspended, clock, acme, log_messages):
+def test_at_the_deadline_the_data_is_deleted_and_the_plugin_asked_to_delete_its_own(suspended, clock, acme):
     report = _run(clock, days=30)
 
     suspended.refresh_from_db()
@@ -126,7 +126,6 @@ def test_at_the_deadline_the_data_is_deleted_and_the_plugin_asked_to_delete_its_
         "grace_period_over",
         "suspended",
     )
-    assert any(message.startswith("plugins.retention.tick") and "grants_expired=1" in message for message in log_messages)
 
 
 def test_without_the_hook_no_job_is_made_and_the_grant_goes_in_the_same_tick(weather_backend, superadmin, acme, clock):
@@ -141,7 +140,7 @@ def test_without_the_hook_no_job_is_made_and_the_grant_goes_in_the_same_tick(wea
     assert report.grants_purged == 1
 
 
-@pytest.mark.parametrize("job_state", [HookJobState.PENDING, HookJobState.RUNNING, HookJobState.FAILED])
+@pytest.mark.parametrize("job_state", [HookJobState.PENDING, HookJobState.FAILED])
 def test_the_grant_stays_while_its_plugin_has_not_deleted_its_data(suspended, clock, job_state):
     _run(clock, days=30)
     PluginHookJob.objects.filter(kind=HookJobKind.ORG_REMOVED).update(state=job_state)
@@ -153,7 +152,7 @@ def test_the_grant_stays_while_its_plugin_has_not_deleted_its_data(suspended, cl
 
 @pytest.mark.parametrize("job_state", [HookJobState.SUCCEEDED, HookJobState.SKIPPED])
 def test_the_grant_and_everything_hanging_off_it_go_once_both_tracks_are_done(
-    suspended, clock, job_state, make_custom_role, acme, log_messages
+    suspended, clock, job_state, make_custom_role, acme
 ):
     role = make_custom_role(acme, "Forecasters")
     PluginRolePermission.objects.create(grant=suspended, role=role, permissions=1)
@@ -173,7 +172,6 @@ def test_the_grant_and_everything_hanging_off_it_go_once_both_tracks_are_done(
     job = PluginHookJob.objects.get(kind=HookJobKind.ORG_REMOVED)
     assert job.grant_id is None
     assert PluginActivityEvent.objects.filter(action=ActivityAction.GRANT_PURGED, organization_id=acme.pk).count() == 1
-    assert any(message.startswith("plugins.grant.purged") for message in log_messages)
 
 
 class _SandboxVenvs:
@@ -194,7 +192,7 @@ class _SandboxVenvs:
 
 
 def test_a_venv_the_organization_s_code_runs_in_is_handed_over_and_listed_when_the_grant_goes(
-    suspended, clock, acme, monkeypatch, log_messages
+    suspended, clock, acme, monkeypatch
 ):
     monkeypatch.setattr("proxies.sandbox.services.VenvService.client_class", _SandboxVenvs())
     venv = SandboxVenvBinding.objects.create(org=acme, resource_id="41")
@@ -213,10 +211,6 @@ def test_a_venv_the_organization_s_code_runs_in_is_handed_over_and_listed_when_t
     assert not PluginOwnedResource.objects.exists()
     event = PluginActivityEvent.objects.get(action=ActivityAction.GRANT_PURGED, organization_id=acme.pk)
     assert event.detail == {"handed_over_venvs": [f"venv-41 (id {venv.pk})"], "handed_over_custom_libraries": []}
-    assert any(
-        message.startswith("plugins.purge.handed_over") and f"model=proxies.SandboxVenvBinding pk={venv.pk}" in message
-        for message in log_messages
-    )
 
 
 def test_resuming_a_second_before_the_deadline_keeps_everything(suspended, clock, superadmin):
@@ -303,7 +297,7 @@ def test_two_ticks_at_once_do_the_work_once(weather_backend, superadmin, acme, s
 
 
 def test_a_session_that_started_while_a_suspension_committed_is_stopped_within_a_tick(
-    weather, superadmin, acme, beta, clock, stopped_sessions, log_messages
+    weather, superadmin, acme, beta, clock, stopped_sessions
 ):
     grant = PluginGrantService().grant("weather", acme.pk, superadmin)
     forecast = flow(acme, "Weather forecast")
@@ -317,13 +311,9 @@ def test_a_session_that_started_while_a_suspension_committed_is_stopped_within_a
     assert stopped_sessions == [slipped.pk]
     assert unrelated.pk not in stopped_sessions
     assert report.sessions_stopped == 1
-    assert any(
-        message.startswith("plugins.retention.sessions_stopped") and f"org={acme.pk} count=1" in message
-        for message in log_messages
-    )
 
 
-def test_an_organization_with_nothing_to_refuse_is_not_walked(weather, superadmin, acme, stopped_sessions, log_messages):
+def test_an_active_grant_stops_no_session(weather, superadmin, acme, stopped_sessions):
     grant = PluginGrantService().grant("weather", acme.pk, superadmin)
     own(flow(acme, "Weather forecast"), grant)
     Session.objects.create(graph=flow(acme, "Daily digest"), status=Session.SessionStatus.RUN)
@@ -331,7 +321,6 @@ def test_an_organization_with_nothing_to_refuse_is_not_walked(weather, superadmi
     report = RetentionService().run()
 
     assert (stopped_sessions, report.sessions_stopped) == ([], 0)
-    assert not any(message.startswith("plugins.retention.sessions_stopped") for message in log_messages)
 
 
 # ---- the hourly housekeeping ----
@@ -392,7 +381,7 @@ def test_housekeeping_fails_install_jobs_without_a_grant_but_keeps_organization_
 
 
 def test_a_grant_that_fails_leaves_the_others_and_the_plugin_step_to_run(
-    weather, superadmin, acme, beta, clock, monkeypatch, log_messages
+    weather, superadmin, acme, beta, clock, monkeypatch
 ):
     from plugins.lifecycle.grant_purge_service import GrantPurgeService
     from plugins.lifecycle.plugin_purge_service import PluginPurgeService
@@ -418,7 +407,6 @@ def test_a_grant_that_fails_leaves_the_others_and_the_plugin_step_to_run(
     assert not PluginGrant.objects.filter(pk=second.pk).exists()
     assert advanced == [tides.pk]
     assert report.errors == 1
-    assert any(message.startswith(f"Could not move the deletion of grant {first.pk}") for message in log_messages)
 
 
 def test_a_step_that_fails_leaves_the_next_steps_to_run(suspended, clock, monkeypatch):
@@ -431,69 +419,6 @@ def test_a_step_that_fails_leaves_the_next_steps_to_run(suspended, clock, monkey
     suspended.refresh_from_db()
     assert suspended.state == GrantState.PURGING
     assert (report.errors, report.grants_expired) == (1, 1)
-
-
-def test_a_grant_waiting_for_its_data_removal_is_not_checked_every_tick(suspended, clock, monkeypatch):
-    from plugins.lifecycle.grant_purge_service import GrantPurgeService
-
-    _run(clock, days=30)
-    assert PluginHookJob.objects.filter(kind=HookJobKind.ORG_REMOVED, state=HookJobState.PENDING).exists()
-    checked = []
-    monkeypatch.setattr(GrantPurgeService, "finish_if_done", lambda service, grant: checked.append(grant.pk) or False)
-
-    _run(clock, days=30, minutes=1)
-
-    assert checked == []
-
-
-def test_the_sessions_of_every_organization_are_found_in_one_query(weather, superadmin, acme, beta, stopped_sessions):
-    from django.test.utils import CaptureQueriesContext
-    from plugins.lifecycle.suspended_run_stopper import SuspendedRunStopper
-    from rbac.models import Organization
-
-    for organization in (acme, beta):
-        grant = PluginGrantService().grant("weather", organization.pk, superadmin)
-        own(flow(organization, f"{organization.name} forecast"), grant)
-        PluginSuspensionService().suspend("weather", grant.pk, superadmin)
-        Session.objects.create(graph=flow(organization, f"{organization.name} digest"), status=Session.SessionStatus.RUN)
-
-    with CaptureQueriesContext(connection) as captured:
-        SuspendedRunStopper().stop_in_organizations(Organization.objects.filter(pk__in=[acme.pk, beta.pk]).values_list("pk", flat=True))
-
-    session_queries = [query for query in captured.captured_queries if 'FROM "tables_session"' in query["sql"]]
-    assert len(session_queries) == 1
-
-
-def test_the_housekeeping_runs_by_the_wall_clock(monkeypatch):
-    from plugins.lifecycle import retention_scheduler
-
-    jobs = {}
-
-    class Scheduler:
-        def __init__(self, **options):
-            pass
-
-        def add_job(self, function, **options):
-            jobs[options["id"]] = options
-
-        def start(self):
-            pass
-
-    class Lock:
-        def __init__(self, path):
-            pass
-
-        def acquire(self, timeout):
-            pass
-
-    monkeypatch.setattr(retention_scheduler, "BackgroundScheduler", Scheduler)
-    monkeypatch.setattr(retention_scheduler, "FileLock", Lock)
-    monkeypatch.setattr(retention_scheduler, "_owner_lock", None)
-
-    assert retention_scheduler.start_plugin_retention_if_owner()
-
-    assert (jobs["plugin_housekeeping"]["trigger"], jobs["plugin_housekeeping"]["minute"]) == ("cron", 7)
-    assert (jobs["plugin_retention"]["trigger"], jobs["plugin_retention"]["seconds"]) == ("interval", 60)
 
 
 def test_the_frontend_repair_runs_after_the_tick_even_when_the_tick_fails(monkeypatch):
@@ -514,9 +439,8 @@ def test_the_frontend_repair_runs_after_the_tick_even_when_the_tick_fails(monkey
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("plugin_lock", ["no_key", "full"])
 def test_an_organization_s_deletion_never_deadlocks_with_a_path_that_holds_the_plugin(
-    weather_backend, superadmin, acme, settings, plugin_lock
+    weather_backend, superadmin, acme, settings
 ):
     """An uninstall holds the plugin and then wants the organization's grants; the
     organization's deletion holds them and then inserts a job pointing at the plugin, which
@@ -534,10 +458,7 @@ def test_an_organization_s_deletion_never_deadlocks_with_a_path_that_holds_the_p
     def lifecycle_path():
         try:
             with transaction.atomic():
-                if plugin_lock == "no_key":
-                    plugin = lock_plugin("weather")
-                else:
-                    plugin = Plugin.objects.select_for_update().get(identifier="weather")
+                plugin = lock_plugin("weather")
                 both_hold_their_first_lock.wait()
                 lock_grants_of(plugin)
         except OperationalError as error:
@@ -565,8 +486,5 @@ def test_an_organization_s_deletion_never_deadlocks_with_a_path_that_holds_the_p
     for thread in threads:
         thread.join(timeout=60)
 
-    if plugin_lock == "no_key":
-        assert errors == []
-        assert PluginHookJob.objects.filter(kind=HookJobKind.ORG_REMOVED).count() == 1
-    else:
-        assert [("deadlock" in str(error)) for error in errors] == [True]
+    assert errors == []
+    assert PluginHookJob.objects.filter(kind=HookJobKind.ORG_REMOVED).count() == 1

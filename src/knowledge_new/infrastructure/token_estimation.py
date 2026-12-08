@@ -6,8 +6,8 @@ Nothing here calls a provider: tokenizers and the price map ship with litellm.
 import asyncio
 
 import litellm
-from domain.enums import EmbedderProviderEnum
 from loguru import logger
+from src.shared.litellm_model_names import litellm_lookup_name
 
 # Rough characters-per-token ratio used when litellm cannot tokenize at all.
 _FALLBACK_CHARS_PER_TOKEN = 4
@@ -18,7 +18,7 @@ _WARM_UP_MODELS = ("openai/text-embedding-3-small", "openai/gpt-4o")
 
 def qualified_model_name(provider: str, model: str) -> str:
     """Return the `provider/model` name litellm uses to look up tokenizers and prices."""
-    return f"{provider}/{model}"
+    return litellm_lookup_name(provider, model)
 
 
 def count_tokens(model: str, text: str) -> int:
@@ -68,7 +68,7 @@ def has_exact_tokenizer(provider: str) -> bool:
     Only OpenAI (tiktoken) qualifies. Other providers are counted with a generic
     encoding, which is close but not their real tokenizer.
     """
-    return provider.lower() == EmbedderProviderEnum.OPENAI.value
+    return provider.lower() == "openai"
 
 
 def price_per_token(model: str) -> tuple[float, float] | None:

@@ -12,6 +12,7 @@ from graphrag_cache import CacheConfig
 from graphrag_chunking.chunking_config import ChunkingConfig as GraphRagChunkingConfig
 from graphrag_llm.config import ModelConfig
 from graphrag_storage import StorageConfig
+from infrastructure.database.mappers.stored_failure import stored_error_message
 from infrastructure.database.models import EmbeddingConfig as ORMEmbeddingConfig
 from infrastructure.database.models import (
     GraphRag,
@@ -164,7 +165,7 @@ def graph_rag_update_values(rag: Rag) -> dict:
     return {
         "rag_status": rag.status,
         "indexing_document_config_ids": list(rag.indexing_document_ids),
-        "error_message": rag.error_message,
+        "error_message": stored_error_message(rag),
         "outdated_reasons": rag.outdated_reasons or {},
         "slot": rag.slot,
     }

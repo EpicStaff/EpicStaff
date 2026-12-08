@@ -22,6 +22,7 @@ from tables.models.audit_filter_preset_models import AuditFilterPreset, AuditPre
 from tables.models.flow_filter_preset_models import FlowFilterPreset
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.serializers.profile_preference_serializers import CodePreferencesSerializer
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PROFILE_URL = "/api/profile/"
@@ -196,7 +197,7 @@ def test_patch_rejects_a_removed_preference(member_client, member_only, section,
     response = member_client.patch(section_url(section), {key: value}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert key in response.json()["message"]
+    assert [error["attr"] for error in response.json()["errors"]] == [key]
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 
@@ -216,7 +217,7 @@ def test_patch_unknown_section_is_404(member_client, member_only, section):
     response = member_client.patch(section_url(section), {"temperature": 0.5}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "preference_section_not_found"
+    assert response.json()["errors"][0]["code"] == "preference_section_not_found"
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 
@@ -480,7 +481,7 @@ def test_stale_org_header_does_not_block_saving_what_needs_no_org(
         ("header_of_an_org_the_member_left", status.HTTP_403_FORBIDDEN, "org_membership_required"),
         ("header_of_a_deactivated_org", status.HTTP_403_FORBIDDEN, "organization_deactivated"),
         ("header_that_is_not_an_id", status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("no_org_header", status.HTTP_400_BAD_REQUEST, "invalid"),
+        ("no_org_header", status.HTTP_400_BAD_REQUEST, "organization_required"),
     ],
     ids=["org-left", "org-deactivated", "malformed", "no-header"],
 )
@@ -501,7 +502,7 @@ def test_org_keyed_write_without_a_usable_active_org_is_refused(
     )
 
     assert response.status_code == expected_status
-    assert response.json()["code"] == expected_code
+    assert response.json()["errors"][0]["code"] == expected_code
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 
@@ -684,7 +685,7 @@ def test_code_preference_values(member_client, member_only, key, value, accepted
         assert member_only.preferences == {"code": {key: value}}
     else:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.json()["message"].startswith(f"{key}: ")
+        assert {error["attr"] for error in response.json()["errors"]} == {key}
         assert member_only.preferences == {}
 
 
@@ -707,7 +708,7 @@ def test_chat_send_key_values(member_client, member_only, value, accepted):
         assert member_only.preferences == {"general": {"chat_send_key": value}}
     else:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.json()["message"].startswith("chat_send_key: ")
+        assert [error["attr"] for error in response.json()["errors"]] == ["chat_send_key"]
         assert member_only.preferences == {}
 
 
@@ -748,7 +749,7 @@ def test_lists_preference_values(member_client, member_only, key, value, accepte
         assert member_only.preferences == {"lists": {key: value}}
     else:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.json()["message"].startswith(f"{key}: ")
+        assert {error["attr"] for error in response.json()["errors"]} == {key}
         assert member_only.preferences == {}
 
 
@@ -894,7 +895,9 @@ def test_lists_preset_the_user_cannot_open_is_refused_as_unknown(
     response = _patch_lists_in_acme(client_as, admin_of_both, acme, key, preset.pk)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"] == f'{key}: Invalid pk "{preset.pk}" - object does not exist.'
+    assert details_by_attr(response.json()) == {
+        key: [f'Invalid pk "{preset.pk}" - object does not exist.']
+    }
     admin_of_both.refresh_from_db()
     assert admin_of_both.preferences == {}
 
@@ -960,7 +963,9 @@ def test_lists_preset_without_the_lists_read_right_is_refused_as_unknown(
     response = _patch_lists_in_acme(client_as, chooser, acme, key, preset.pk)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["message"] == f'{key}: Invalid pk "{preset.pk}" - object does not exist.'
+    assert details_by_attr(response.json()) == {
+        key: [f'Invalid pk "{preset.pk}" - object does not exist.']
+    }
     chooser.refresh_from_db()
     assert chooser.preferences == {}
 

@@ -54,7 +54,10 @@ describe('FlowViewOverrideService', () => {
     }
 
     function failRequest(request: TestRequest): void {
-        request.flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
+        request.flush(
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
+            { status: 500, statusText: 'Server Error' }
+        );
     }
 
     function failLoad(): void {

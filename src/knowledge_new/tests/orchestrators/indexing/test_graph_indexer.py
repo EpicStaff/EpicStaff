@@ -10,7 +10,7 @@ import pytest
 from application.commands import RunIndex
 from application.orchestrators.indexing.strategies import graph_indexer
 from application.orchestrators.indexing.strategies.graph_indexer import GraphIndexOrchestrator
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode, SlotEnum
 from domain.errors import (
     ContentStorageUnavailableError,
     DocumentContentMissingError,
@@ -20,8 +20,9 @@ from domain.errors import (
     RagNotFoundError,
     SecretDecryptError,
 )
-from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, Rag
+from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage
+from loguru import logger
 from tests.fakes.document_content_reader import FakeDocumentContentReader
 from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
 
@@ -352,6 +353,35 @@ async def test_indexing_errors_raise_exception_group_and_mark_rag_failed(monkeyp
     assert repo.status_updates == [(frozenset({7}), DocumentStatusEnum.FAILED)]
     assert repo.indexed_content_hashes == {}
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
+
+
+async def test_failed_workflows_store_a_fixed_fact_and_log_every_raw_error(monkeypatch):
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [
+            _result("extract_graph", ValueError("LLM answered 429: quota for org-abc exceeded")),
+            _result("embed_text", OSError("lancedb path /srv/rag_1 is read-only")),
+        ]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    logged: list[str] = []
+    sink_id = logger.add(logged.append, level="DEBUG", diagnose=False)
+    try:
+        with pytest.raises(ExceptionGroup):
+            await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+                _make_request(frozenset({7}))
+            )
+    finally:
+        logger.remove(sink_id)
+
+    assert rag.status == IndexStatusEnum.FAILED
+    assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
+    log = "".join(logged)
+    assert "RunIndex(rag_id=1, document_ids=frozenset({7})," in log
+    assert "ValueError: LLM answered 429: quota for org-abc exceeded" in log
+    assert "OSError: lancedb path /srv/rag_1 is read-only" in log
 
 
 async def test_missing_rag_raises_and_marks_nothing(monkeypatch):
@@ -697,6 +727,37 @@ async def test_the_run_names_its_cache_by_the_settings_it_runs_with(monkeypatch)
     assert other_key == cooler
 
 
+async def test_a_key_sent_under_its_own_argument_rotates_without_a_new_cache(monkeypatch):
+    oci = {"embedding_main_secret_argument": "oci_key", "llm_main_secret_argument": "oci_key"}
+    first = await _cache_prefix_of_run(monkeypatch, **oci)
+    rotated = await _cache_prefix_of_run(monkeypatch, llm_api_key=seal("sk-rotated"), **oci)
+
+    assert rotated == first
+
+
+async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(monkeypatch):
+    config = _make_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(
+            frozenset({7}),
+            embedding_main_secret_argument="oci_key",
+            llm_main_secret_argument="oci_key",
+        )
+    )
+
+    embedding_model = config.embedding_models["default_embedding_model"]
+    completion_model = config.completion_models["default_completion_model"]
+    assert (embedding_model.api_key, embedding_model.call_args["oci_key"]) == (None, "sk-test")
+    assert (completion_model.api_key, completion_model.call_args["oci_key"]) == (None, "sk-llm")
+
+
 async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypatch):
     config = _make_config()
     repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
@@ -718,14 +779,14 @@ async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypat
 @pytest.mark.parametrize(
     ("field", "command_fields"),
     [
-        ("embedding_api_key", {"embedding_api_key": "sk-never-sealed"}),
-        ("llm_api_key", {"llm_api_key": "sk-never-sealed"}),
+        ("embedding API key", {"embedding_api_key": "sk-never-sealed"}),
+        ("LLM API key", {"llm_api_key": "sk-never-sealed"}),
         (
-            "embedding_extra_headers",
+            "embedding request headers",
             {"embedding_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
         (
-            "llm_extra_headers",
+            "LLM request headers",
             {"llm_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
         (
@@ -761,8 +822,9 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
     assert build_index_calls == []
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
-    assert field in rag.error_message
-    assert "sk-never-sealed" not in rag.error_message
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.SECRET_DECRYPT_FAILED, fields={"field": field}
+    )
 
 
 def _metered_config() -> types.SimpleNamespace:
@@ -1016,12 +1078,16 @@ async def test_unreachable_storage_fails_the_run_before_graphrag_starts(monkeypa
 
 
 @pytest.mark.parametrize(
-    ("chunk_size", "chunk_overlap"),
-    [(5001, 5000), (10001, 0), (1000, 501)],
+    ("chunk_size", "chunk_overlap", "expected_reason"),
+    [
+        (5001, 5000, "chunk_overlap 5000 is more than half of chunk_size 5001"),
+        (10001, 0, "chunk_size 10001 is not between 100 and 10000"),
+        (1000, 501, "chunk_overlap 501 is more than half of chunk_size 1000"),
+    ],
     ids=["one-token-step", "size-above-maximum", "overlap-just-over-half"],
 )
 async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
-    monkeypatch, chunk_size, chunk_overlap
+    monkeypatch, chunk_size, chunk_overlap, expected_reason
 ):
     rag = _new_rag()
     config = _make_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
@@ -1041,6 +1107,9 @@ async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
 
     assert build_index_called == []
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.INVALID_CHUNKING_CONFIG, fields={"reason": expected_reason}
+    )
     assert repo.status_updates == []
 
 

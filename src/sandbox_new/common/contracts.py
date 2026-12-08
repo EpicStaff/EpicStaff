@@ -7,7 +7,7 @@ emits an ``ExecutionResultMessage`` when it is done. Neither type may appear in
 any domain or application module -- those layers work with their own models.
 """
 
-from typing import Any, Literal
+from typing import Any
 
 from foundation.schemas import Schema
 from pydantic import Field
@@ -93,6 +93,11 @@ class ExecutionResultMessage(Schema):
     stdout: str = ""
     stderr: str = ""
     returncode: int = 0
+    # Why the sandbox failed the job itself (None when the code failed): a
+    # `SandboxFailureCode` value. Only the code crosses this seam; the manager's result
+    # publisher turns it into the published `error`. Typed as a plain string so a
+    # manager older than its worker still accepts a code it does not know yet.
+    failure_code: str | None = None
     mutations: StorageMutationsMessage | None = None
     # Echoed from the job so the publisher knows which result channel this one belongs on.
     reply_to_crew_channel: bool = False
@@ -100,16 +105,5 @@ class ExecutionResultMessage(Schema):
     # (venv failed, dispatch failed, expired in the queue) keeps False, so it does not
     # count towards the drain rate admission control predicts queue waits from.
     ran: bool = False
-    # The next two only feed the publisher's BENCH checkpoint; neither is published.
+    # Only names the session in the publisher's BENCH checkpoint; never published.
     session_id: int | None = None
-    # Set only on a sandbox-generated failure: "venv_failed" and "dispatch_failed" from
-    # the manager, "hold_timeout" from the manager for a job held past its hold deadline,
-    # "overloaded" for a job that expired in its queue (either side), and "worker_lost"
-    # from the manager for a job assigned to a worker run that vanished -- that one may
-    # have partly or fully run before the run died.
-    # Spelled out rather than imported: this module must not depend on either side of the
-    # seam.
-    not_run_reason: (
-        Literal["venv_failed", "dispatch_failed", "hold_timeout", "worker_lost", "overloaded"]
-        | None
-    ) = None

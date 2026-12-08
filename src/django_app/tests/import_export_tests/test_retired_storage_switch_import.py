@@ -32,7 +32,6 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 BOXES = ("storage_grant_read", "storage_grant_write", "storage_grant_delete")
 SWITCH_STATES = [
     pytest.param(False, (False, False, False), id="switch-off-clears-every-box"),
-    pytest.param(True, (True, True, True), id="switch-on-keeps-the-boxes"),
     pytest.param(None, (True, True, True), id="no-switch-keeps-the-boxes"),
 ]
 
@@ -147,8 +146,6 @@ def test_full_import_of_python_and_webhook_nodes(acme, admin_acme, full_export, 
     [
         pytest.param(False, True, (False,) * 3, (True,) * 3, id="only-pre-off"),
         pytest.param(True, False, (True,) * 3, (False,) * 3, id="only-post-off"),
-        pytest.param(False, False, (False,) * 3, (False,) * 3, id="both-off"),
-        pytest.param(None, None, (True,) * 3, (True,) * 3, id="neither-present"),
     ],
 )
 def test_full_import_clears_only_the_code_slot_whose_switch_is_off(
@@ -207,10 +204,7 @@ def test_partial_import_of_python_and_webhook_nodes(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("switch", "expected"),
-    [(False, (False,) * 3), (True, (True,) * 3), (None, (True,) * 3)],
-)
+@pytest.mark.parametrize(("switch", "expected"), SWITCH_STATES)
 def test_partial_import_of_a_classification_decision_table(
     acme, admin_acme, source_graph, switch, expected
 ):

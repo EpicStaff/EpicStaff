@@ -11,6 +11,7 @@ from packaging.utils import canonicalize_name
 from pydantic import Field, field_validator, model_validator
 
 from manager.domain.enums import JobStatus, VenvStatus, WheelStatus
+from manager.domain.errors import SERVER_ERROR_CODE, BaseError
 from manager.domain.types import LibraryString
 
 __all__ = [
@@ -38,6 +39,17 @@ LIBRARY_NAME_RE = re.compile(
     rf"{DISTRIBUTION_NAME}(?:\[{DISTRIBUTION_NAME}(?:,{DISTRIBUTION_NAME})*\])?"
 )
 VERSION_PATTERN = r"^([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?(\+[a-z0-9]+([-_\.][a-z0-9]+)*)?$"
+
+
+def _failure(error: Exception) -> tuple[str, str | None]:
+    """The code a failed venv or wheel records for `error`, and the text it keeps.
+
+    The text is kept only from an error that marks it as built from the user's own
+    input; any other text may name ids, paths or internals, and stays in the log.
+    """
+    if not isinstance(error, BaseError):
+        return SERVER_ERROR_CODE, None
+    return error.code, str(error) if error.message_is_for_users else None
 
 
 class Library(ValueObject):
@@ -211,6 +223,9 @@ class Venv(Entity):
     libs: list[Library] = Field(default_factory=list)
     hash: str | None = None
     status: VenvStatus = VenvStatus.DECLARED
+    # Why the last build failed: `error_code` always, `error` only when the failure's
+    # own words are built from the user's input (see `BaseError.message_is_for_users`).
+    error_code: str | None = None
     error: str | None = None
     # Set on a venv the sandbox builds and owns itself, and None on one a client declared
     # for its tools or nodes. Found by this key, never by name: a name is something any
@@ -302,10 +317,12 @@ class Venv(Entity):
         )
 
     def mark_as_declared(self):
+        self.error_code = None
         self.error = None
         self.status = VenvStatus.DECLARED
 
     def mark_as_waiting(self):
+        self.error_code = None
         self.error = None
         self.status = VenvStatus.WAITING
 
@@ -313,11 +330,12 @@ class Venv(Entity):
         self.status = VenvStatus.PROCESSING
 
     def mark_as_completed(self):
+        self.error_code = None
         self.error = None
         self.status = VenvStatus.COMPLETED
 
     def mark_as_failed(self, error: Exception):
-        self.error = str(error)
+        self.error_code, self.error = _failure(error)
         self.status = VenvStatus.FAILED
 
 
@@ -431,6 +449,8 @@ class Wheel(Entity):
     upload_sha256: str
     version: str | None = None
     status: WheelStatus = WheelStatus.DECLARED
+    # Why the upload or the build failed, recorded the same way as on `Venv`.
+    error_code: str | None = None
     error: str | None = None
     is_deleted: bool = False
     # Assigned by the database, never by the domain: unset until the wheel is stored.
@@ -472,21 +492,24 @@ class Wheel(Entity):
         return f"{self.library_id}/{self.id}/{kind}/{PurePosixPath(filename).name}"
 
     def mark_as_declared(self):
+        self.error_code = None
         self.error = None
         self.status = WheelStatus.DECLARED
 
     def mark_as_processing(self):
+        self.error_code = None
         self.error = None
         self.status = WheelStatus.PROCESSING
 
     def mark_as_completed(self, version: str, wheel_filename: str):
+        self.error_code = None
         self.error = None
         self.wheel_filename = wheel_filename
         self.version = version
         self.status = WheelStatus.COMPLETED
 
     def mark_as_failed(self, error: Exception):
-        self.error = str(error)
+        self.error_code, self.error = _failure(error)
         self.status = WheelStatus.FAILED
 
     def mark_as_deleted(self):
@@ -497,8 +520,10 @@ class LibraryBuildState(ValueObject):
     """Where a `CustomLibrary`'s versions stand, taken together.
 
     Derived from its wheels rather than stored: see `summarize_wheels`. No status at
-    all means the library holds no version, and `error` belongs to the failed one.
+    all means the library holds no version, and `error_code` and `error` belong to the
+    failed one.
     """
 
     status: WheelStatus | None = None
+    error_code: str | None = None
     error: str | None = None

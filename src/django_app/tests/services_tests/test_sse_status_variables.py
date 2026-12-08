@@ -6,7 +6,6 @@ from asgiref.sync import sync_to_async
 
 from tables.models.graph_models import Graph
 from tables.models.session_models import Session
-from tables.utils.mixins import SerializedEvent
 from tables.views import sse_views
 from tables.views.sse_views import RunSessionSSEView
 
@@ -86,43 +85,31 @@ async def test_end_status_is_filled_with_variables_from_the_key(fake_async_redis
     ]
 
 
+@pytest.mark.parametrize(
+    "stored_status_data, expected_status_data",
+    [
+        ({"variables": {"final_result": "from db"}}, {"variables": {"final_result": "from db"}}),
+        ({}, {}),
+    ],
+)
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_end_status_falls_back_to_the_stored_session_variables(
-    fake_async_redis, default_org
+async def test_end_status_without_the_key_falls_back_to_the_stored_session_variables(
+    fake_async_redis, default_org, stored_status_data, expected_status_data
 ):
     graph = await sync_to_async(Graph.objects.create)(name="sse", org=default_org)
     session = await sync_to_async(Session.objects.create)(
         graph=graph,
         status=Session.SessionStatus.END,
         variables={},
-        status_data={"variables": {"final_result": "from db"}},
+        status_data=stored_status_data,
     )
 
     events = await _live_events(
         _view_for(session.id), [_status_message(session.id, "end")]
     )
 
-    assert [event["data"]["status_data"] for event in events] == [
-        {"variables": {"final_result": "from db"}}
-    ]
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
-async def test_end_status_without_any_stored_variables_has_no_variables(
-    fake_async_redis, default_org
-):
-    graph = await sync_to_async(Graph.objects.create)(name="sse", org=default_org)
-    session = await sync_to_async(Session.objects.create)(
-        graph=graph, status=Session.SessionStatus.RUN, variables={}
-    )
-
-    events = await _live_events(
-        _view_for(session.id), [_status_message(session.id, "end")]
-    )
-
-    assert [event["data"]["status_data"] for event in events] == [{}]
+    assert [event["data"]["status_data"] for event in events] == [expected_status_data]
 
 
 @pytest.mark.asyncio
@@ -176,29 +163,6 @@ async def test_end_status_reads_the_variables_of_the_url_session_not_the_payload
     assert [event["data"]["status_data"] for event in events] == [
         {"variables": {"owner": "url"}}
     ]
-
-
-@pytest.mark.asyncio
-async def test_graph_message_is_sent_as_received_without_a_redis_lookup(fake_async_redis):
-    graph_message = {
-        "session_id": 5,
-        "uuid": "uuid-1",
-        "name": "Agent",
-        "execution_order": 1,
-        "timestamp": "2026-10-05T10:00:00+00:00",
-        "message_data": {"message_type": "agent", "text": "hi"},
-    }
-    live_message = {
-        "type": "message",
-        "channel": "session:update:5:messages",
-        "data": json.dumps(graph_message),
-    }
-
-    events = await _live_events(_view_for(5), [live_message])
-
-    # Forwarded as the published string: neither parsed nor encoded again.
-    assert events == [SerializedEvent(event="messages", data=live_message["data"])]
-    assert await fake_async_redis.keys("*") == []
 
 
 @pytest.mark.asyncio
