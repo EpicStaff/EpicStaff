@@ -170,10 +170,21 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     ariaLabelledby = input<string | null>(null);
     /**
+     * `data-tour` anchor placed on the trigger button itself. Use when a tour's `clicksTarget` must programmatically
+     * open the dropdown — `target.click()` runs on the anchor, and the trigger button carries the `(click)="toggle()"`
+     * handler.
+     */
+    triggerDataAnchor = input<string | null>(null);
+    /**
      * Stable `data-tour` anchor for the dropdown panel. The panel renders in a CDK overlay outside this host, so an
      * attribute on the host cannot reach it.
      */
     dropdownDataAnchor = input<string | null>(null);
+    /**
+     * Per-option `data-tour` anchor, returned per item. A tour can spotlight one specific option inside the open
+     * dropdown panel, so the shield punches a hole over just that option while covering the others.
+     */
+    optionDataAnchorFor = input<((item: SelectItem) => string | null) | null>(null);
 
     changed = output<unknown>();
     opened = output<void>();
@@ -330,7 +341,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
             positionStrategy,
             scrollStrategy: this.overlay.scrollStrategies.reposition(),
             hasBackdrop: true,
-            backdropClass: 'transparent-backdrop',
+            backdropClass: 'cdk-overlay-transparent-backdrop',
             panelClass: this.panelClass() || undefined,
             minWidth: triggerWidth,
             maxWidth: Math.max(triggerWidth, minWidth),

@@ -60,6 +60,7 @@
                         *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
                         type="primary"
                         leftIcon="plus"
+                        [attr.data-tour]="createToolTourAnchors.createToolButton"
                         (click)="onCreateToolClick()"
                     >
                         Create tool

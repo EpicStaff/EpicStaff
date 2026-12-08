@@ -187,7 +187,9 @@
                                       ? createFlowTourAnchors.sidenavFlows
                                       : item.id === 'files'
                                         ? createKnowledgeTourAnchors.sidenavStorage
-                                        : null
+                                        : item.id === 'tools'
+                                          ? createToolTourAnchors.sidenavTools
+                                          : null
                             "
                             [routerLink]="resolveRouteLink(item)"
                             [class.active]="isItemActive(item)"

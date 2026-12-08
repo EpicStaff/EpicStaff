@@ -37,6 +37,7 @@ import { filter } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../create-tool-tour/create-tool-tour-anchors';
 import { EMPTY_TOOLS_FILTER, ToolSortOrder } from '../../models/tool-filter.model';
 import { ToolsLabelsStorageService } from '../../services/tools-labels-storage.service';
 import { ToolsSearchService } from '../../services/tools-search.service';
@@ -478,4 +479,5 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly createToolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
 }

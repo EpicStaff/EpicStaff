@@ -17,7 +17,7 @@ import { isTourTargetVisible } from '../tour-target-visibility';
 import { tourAnnouncement } from './tour-announcement';
 import { TourFocusCycle } from './tour-focus-cycle';
 import { TourPopoverComponent, TourPopoverMaxSize } from './tour-popover.component';
-import { TOUR_HOLE_RADIUS, tourHolePadding, TourSpotlightComponent } from './tour-spotlight.component';
+import { tourHolePadding, tourHoleRadius, TourSpotlightComponent } from './tour-spotlight.component';
 import { revealTourTarget, TourRect, TourTargetGeometry, TourViewportSize } from './tour-target-geometry';
 
 /** Space between the edge of the spotlight hole and the popover. */
@@ -258,8 +258,12 @@ class CdkTourRenderer implements TourRenderer {
         const { host, path } = this.ensureShield(pane);
         const paneRect = pane.getBoundingClientRect();
         const padding = tourHolePadding(anchor);
+        const holeRadius = tourHoleRadius(anchor);
         const paneWidth = pane.clientWidth;
         const paneHeight = pane.clientHeight;
+
+        host.style.left = `${paneRect.left}px`;
+        host.style.top = `${paneRect.top}px`;
         host.style.width = `${paneWidth}px`;
         host.style.height = `${paneHeight}px`;
         path.setAttribute(
@@ -271,7 +275,8 @@ class CdkTourRenderer implements TourRenderer {
                       rect.left - padding - paneRect.left,
                       rect.top - padding - paneRect.top,
                       rect.width + padding * 2,
-                      rect.height + padding * 2
+                      rect.height + padding * 2,
+                      holeRadius
                   )
                 : solidShieldPath(paneWidth, paneHeight)
         );
@@ -289,8 +294,7 @@ class CdkTourRenderer implements TourRenderer {
         const host = this.document.createElement('div');
         host.setAttribute('data-tour-shield', '');
         host.setAttribute('aria-hidden', 'true');
-        host.style.position = 'absolute';
-        host.style.inset = '0';
+        host.style.position = 'fixed';
         // The host itself does not take clicks; the SVG path below does. That way a point outside the SVG (should never
         // happen while we size the SVG to the pane) does not swallow events by accident.
         host.style.pointerEvents = 'none';
@@ -435,9 +439,10 @@ function shieldPath(
     holeLeft: number,
     holeTop: number,
     holeWidth: number,
-    holeHeight: number
+    holeHeight: number,
+    maxRadius: number
 ): string {
-    const radius = Math.min(TOUR_HOLE_RADIUS, holeWidth / 2, holeHeight / 2);
+    const radius = Math.min(maxRadius, holeWidth / 2, holeHeight / 2);
     const paneRect = `M0 0H${paneWidth}V${paneHeight}H0Z`;
     const right = holeLeft + holeWidth;
     const bottom = holeTop + holeHeight;

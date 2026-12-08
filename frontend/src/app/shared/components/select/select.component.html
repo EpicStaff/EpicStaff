@@ -30,6 +30,8 @@
                 #triggerBtn
                 type="button"
                 class="selector__btn"
+                [attr.data-tour]="triggerDataAnchor()"
+                [attr.data-tour-no-padding]="triggerDataAnchor() ? '' : null"
                 [disabled]="isDisabled()"
                 [attr.aria-describedby]="ariaDescribedby()"
                 [attr.id]="triggerLabelledBy() ? triggerId : null"
@@ -234,6 +236,8 @@
         [class.selector__option--disabled]="item.disabled"
         [class.selector__option--has-action]="!!item.trailingActionIcon"
         [attr.aria-pressed]="item.value === selectedValue()"
+        [attr.data-tour]="optionDataAnchorFor()?.(item) ?? null"
+        [attr.data-tour-no-padding]="optionDataAnchorFor()?.(item) ? '' : null"
         [disabled]="!!item.disabled"
         appTooltipOnOverflow=".selector__text"
         [matTooltip]="item.name"

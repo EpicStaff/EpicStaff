@@ -39,6 +39,7 @@ import { ChatInboxStreamService } from '../../../features/chat/services/chat-inb
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
 import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../features/create-knowledge-tour/create-knowledge-tour-anchors';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../features/create-tool-tour/create-tool-tour-anchors';
 import { AppsListComponent } from '../../../features/plugins/components/apps-list/apps-list.component';
 import { PluginIconComponent } from '../../../features/plugins/components/plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../../../features/plugins/components/plugin-menu-icon/plugin-menu-icon.component';
@@ -228,6 +229,7 @@ export class LeftSidebarComponent {
     protected readonly createAgentTourAnchors = CREATE_AGENT_TOUR_ANCHORS;
     protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
     protected readonly createKnowledgeTourAnchors = CREATE_KNOWLEDGE_TOUR_ANCHORS;
+    protected readonly createToolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
     protected readonly backToEpicStaffLabel = BACK_TO_EPICSTAFF_LABEL;
     protected readonly jobsLabel = JOBS_LABEL;
     /** Names the account row when collapsed, and is its tooltip. */

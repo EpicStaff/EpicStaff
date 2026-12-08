@@ -6,19 +6,45 @@ const HOLE_PADDING = 8;
 const HOLE_RADIUS = 8;
 const CDK_OVERLAY_PANE_SELECTOR = '.cdk-overlay-pane';
 const CDK_OVERLAY_CONTAINER_SELECTOR = '.cdk-overlay-container';
-const CDK_OVERLAY_SOLID_BACKDROP_SELECTOR = '.cdk-overlay-backdrop:not(.cdk-overlay-transparent-backdrop)';
+const CDK_OVERLAY_BACKDROP_CLASS = 'cdk-overlay-backdrop';
+const CDK_OVERLAY_TRANSPARENT_BACKDROP_CLASS = 'cdk-overlay-transparent-backdrop';
+const LOCAL_TRANSPARENT_BACKDROP_CLASS = 'transparent-backdrop';
+const TOUR_NO_PADDING_ATTR = 'data-tour-no-padding';
 
-/** Corner radius used for the spotlight hole. Exported so the in-pane shield can match it. */
-export const TOUR_HOLE_RADIUS = HOLE_RADIUS;
+/** Corner radius for a target's spotlight hole: zero when the target opts out of padding (its hole hugs the exact
+ *  rectangle without rounding), otherwise the default radius. */
+export function tourHoleRadius(target: Element): number {
+    return target.hasAttribute(TOUR_NO_PADDING_ATTR) ? 0 : HOLE_RADIUS;
+}
 
 export function tourHolePadding(target: Element): number {
+    if (target.hasAttribute(TOUR_NO_PADDING_ATTR)) {
+        return 0;
+    }
     const pane = target.closest(CDK_OVERLAY_PANE_SELECTOR);
     if (!pane) {
         return HOLE_PADDING;
     }
     const container = pane.closest(CDK_OVERLAY_CONTAINER_SELECTOR);
-    const hasSolidBackdrop = !!container?.querySelector(CDK_OVERLAY_SOLID_BACKDROP_SELECTOR);
-    return hasSolidBackdrop ? HOLE_PADDING : 0;
+    if (!container) {
+        return HOLE_PADDING;
+    }
+
+    let ownBackdrop: Element | null = null;
+    for (const backdrop of Array.from(container.querySelectorAll(`.${CDK_OVERLAY_BACKDROP_CLASS}`))) {
+        const nextSibling = backdrop.nextElementSibling;
+        if (nextSibling && nextSibling.contains(pane)) {
+            ownBackdrop = backdrop;
+            break;
+        }
+    }
+    if (!ownBackdrop) {
+        return 0;
+    }
+    const isTransparent =
+        ownBackdrop.classList.contains(CDK_OVERLAY_TRANSPARENT_BACKDROP_CLASS) ||
+        ownBackdrop.classList.contains(LOCAL_TRANSPARENT_BACKDROP_CLASS);
+    return isTransparent ? 0 : HOLE_PADDING;
 }
 
 /**
@@ -82,17 +108,19 @@ export class TourSpotlightComponent {
             return null;
         }
         const padding = tourHolePadding(target);
+        const radius = tourHoleRadius(target);
         return roundedRectPath(
             rect.left - padding,
             rect.top - padding,
             rect.width + padding * 2,
-            rect.height + padding * 2
+            rect.height + padding * 2,
+            radius
         );
     });
 }
 
-function roundedRectPath(left: number, top: number, width: number, height: number): string {
-    const radius = Math.min(HOLE_RADIUS, width / 2, height / 2);
+function roundedRectPath(left: number, top: number, width: number, height: number, maxRadius: number): string {
+    const radius = Math.min(maxRadius, width / 2, height / 2);
     const right = left + width;
     const bottom = top + height;
     const arc = `A${radius} ${radius} 0 0 1`;
