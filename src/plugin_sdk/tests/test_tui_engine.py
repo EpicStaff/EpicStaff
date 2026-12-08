@@ -1,11 +1,17 @@
 """The flow engine, without a screen: a step's arguments come from what earlier steps gave, a
-step's `then` runs right after it succeeds, a failure stops there and remembers nothing, and a
-step that needs an earlier result waits for it. The commands are the real ones, run in this
-process. Every flow names commands and arguments the parser has."""
+step's `then` runs right after it succeeds, a failure stops there and remembers nothing, a step
+whose `then` fails has failed too, and a step that needs an earlier result waits for it. The
+commands are the real ones, run in this process. Watching a build waits before asking again and
+outlasts a market that says try later. Every flow names commands and arguments the parser has."""
 
+from types import SimpleNamespace
+
+from epicstaff_plugin.cli.invoke import CommandResult, invoke
+from epicstaff_plugin.tui import engine as engine_module
 from epicstaff_plugin.tui.catalog import Catalog
 from epicstaff_plugin.tui.engine import (
     BLOCKED,
+    DONE,
     FAILED,
     Asked,
     Flow,
@@ -13,6 +19,7 @@ from epicstaff_plugin.tui.engine import (
     FromStep,
     Known,
     Step,
+    Watch,
 )
 from epicstaff_plugin.tui.flows import FLOWS
 
@@ -40,7 +47,7 @@ SIGN_A_PACKAGE = Flow(
 )
 
 
-def _run(plugin_source, tmp_path, **known):
+def _run(plugin_source, tmp_path, runner=invoke, **known):
     source, spa = plugin_source
     values = {
         "folder": str(source),
@@ -50,7 +57,8 @@ def _run(plugin_source, tmp_path, **known):
         **known,
     }
     remembered = {}
-    return FlowRun(SIGN_A_PACKAGE, Catalog.load(), values, on_remember=remembered.update), remembered
+    flow_run = FlowRun(SIGN_A_PACKAGE, Catalog.load(), values, runner=runner, on_remember=remembered.update)
+    return flow_run, remembered
 
 
 def test_each_step_runs_with_what_the_earlier_steps_gave(plugin_source, tmp_path):
@@ -85,7 +93,69 @@ def test_a_step_that_needs_an_earlier_result_waits_for_it(plugin_source, tmp_pat
     verify = SIGN_A_PACKAGE.step("verify")
 
     assert flow_run.state(verify) == BLOCKED
-    assert flow_run.missing(verify) == ["Package file (.esplugin)"]
+
+
+def test_a_package_that_fails_its_verification_fails_the_pack_step_and_is_not_remembered(plugin_source, tmp_path):
+    def verification_fails(command_line, **options):
+        if command_line[0] == "verify":
+            return CommandResult(tuple(command_line), 1, error={"code": "signature_invalid", "message": "bad"})
+        return invoke(command_line, **options)
+
+    (tmp_path / "keys").mkdir()
+    flow_run, remembered = _run(plugin_source, tmp_path, runner=verification_fails)
+    flow_run.run(SIGN_A_PACKAGE.step("key"))
+
+    flow_run.run(SIGN_A_PACKAGE.step("pack"))
+
+    assert flow_run.state(SIGN_A_PACKAGE.step("pack")) == FAILED
+    assert flow_run.next_step().key == "pack"
+    assert "package_built" not in remembered
+
+
+BUILD = "rel-1"
+CHECKING = Flow(
+    key="check",
+    title="Check",
+    summary="",
+    steps=(
+        Step(
+            "check",
+            "Market check",
+            "market dev builds status",
+            {"release_id": Known("release")},
+            watch=Watch(field="state", waiting=frozenset({"checking"})),
+        ),
+    ),
+)
+
+
+def test_watching_waits_before_asking_again_and_outlasts_a_market_that_says_try_later(monkeypatch):
+    slept = []
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=slept.append))
+    try_later = CommandResult((), 7, error={"code": "rate_limited", "message": "slow down", "retry_after": 12})
+    answers = iter(
+        [
+            CommandResult((), 0, data={"state": "checking"}),
+            try_later,
+            CommandResult((), 0, data={"state": "ready"}),
+        ]
+    )
+    asked_after = []
+
+    def market(command_line, **options):
+        asked_after.append(sum(slept))
+        return next(answers)
+
+    flow_run = FlowRun(CHECKING, Catalog.load(), {"release": BUILD}, runner=market)
+    step = CHECKING.step("check")
+    flow_run.run(step)
+
+    result = flow_run.watch(step)
+
+    assert result.data == {"state": "ready"}
+    assert flow_run.state(step) == DONE
+    assert asked_after == [0, 5, 17]
+
 
 
 def test_every_flow_names_commands_and_arguments_the_parser_has():

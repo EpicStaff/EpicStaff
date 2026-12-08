@@ -29,6 +29,7 @@ from typing import Any, Protocol
 from epicstaff_plugin.cli.events import Listener
 from epicstaff_plugin.cli.invoke import CommandResult, invoke
 from epicstaff_plugin.cli.market_service.confirm import Person
+from epicstaff_plugin.cli.output import EXIT_TRY_LATER
 from epicstaff_plugin.tui.catalog import TEXT, Argument, Catalog, argv, shown_command_line
 
 
@@ -264,7 +265,9 @@ class FlowRun:
         person: Person | None = None,
         listener: Listener | None = None,
     ) -> CommandResult:
-        """Run `step` (and its `then` step when it succeeds); its result."""
+        """Run `step` (and its `then` step when it succeeds); its result. What the step
+        remembers is remembered only once its `then` step succeeded too: a package that fails
+        its verification is not one to upload."""
         if step.command is None:
             values = self.values(step, given)
             result = CommandResult((), 0, data=values)
@@ -272,10 +275,12 @@ class FlowRun:
             result = self._runner(self.command_line(step, given), person=person, listener=listener)
         self.results[step.key] = result
         if result.ok:
+            if step.then is not None:
+                then = self.run(self.flow.step(step.then), person=person, listener=listener)
+                if not then.ok:
+                    return result
             self._remember(step.remember, result.data)
             self._remember({name: name for name in step.sets}, step.sets)
-            if step.then is not None:
-                self.run(self.flow.step(step.then), person=person, listener=listener)
         return result
 
     def rows(self, step: Step) -> list[dict[str, Any]]:
@@ -310,26 +315,37 @@ class FlowRun:
         listener: Listener | None = None,
         stopped: Callable[[], bool] = lambda: False,
     ) -> CommandResult:
-        """Run a watched step until its result leaves the waiting states, it fails, or
-        `stopped` says the person left: every 5 seconds, backing off to 30."""
+        """Follow a watched step whose last result is still waiting: wait, ask again, until the
+        result leaves the waiting states, the step fails, or `stopped` says the person left.
+
+        The wait starts at 5 seconds and doubles to 30. A market that says try later (it is
+        unreachable, answers a 5xx or a 429) does not end the watch: the last state seen stays,
+        and it is asked again after its `retry_after`, or the next wait when it names none.
+        """
         assert step.watch is not None
         delay = step.watch.first_seconds
-        result = self.run(step, listener=listener)
-        while self.watching(step) and not stopped():
-            waited = 0.0
-            while waited < delay and not stopped():
-                time.sleep(min(1.0, delay - waited))
-                waited += 1.0
-            if stopped():
+        result = self.results[step.key]
+        while self.watching(step):
+            if not _waited(delay, stopped):
                 break
-            result = self.run(step, listener=listener)
+            latest = self.run(step, listener=listener)
             delay = min(delay * 2, step.watch.max_seconds)
+            if latest.exit_code != EXIT_TRY_LATER:
+                result = latest
+                continue
+            self.results[step.key] = result
+            retry_after = (latest.error or {}).get("retry_after")
+            if isinstance(retry_after, int | float) and retry_after > delay:
+                delay = float(retry_after)
+            if listener is not None:
+                message = f"{latest.message or 'the market cannot answer now'}; asking again in {delay:g} s"
+                listener({"event": "note", "message": message})
         return result
 
     def state(self, step: Step) -> str:
         result = self.results.get(step.key)
         if result is not None:
-            if not result.ok or self._refused(step, result):
+            if not result.ok or self._refused(step, result) or self._then_failed(step):
                 return FAILED
             return WATCHING if self.watching(step) else DONE
         if step.command is None and not self.missing(step):
@@ -358,6 +374,10 @@ class FlowRun:
         return None
 
     # --- inside -----------------------------------------------------------------------------------
+
+    def _then_failed(self, step: Step) -> bool:
+        then = self.results.get(step.then) if step.then is not None else None
+        return then is not None and not then.ok
 
     def _refused(self, step: Step, result: CommandResult) -> bool:
         watch = step.watch
@@ -418,3 +438,15 @@ def lookup(data: Any, path: str) -> Any:
             return None
         value = value.get(part)
     return value
+
+
+def _waited(seconds: float, stopped: Callable[[], bool]) -> bool:
+    """Wait `seconds`, a second at a time so a person leaving is noticed; whether it was waited
+    to the end."""
+    waited = 0.0
+    while waited < seconds:
+        if stopped():
+            return False
+        time.sleep(min(1.0, seconds - waited))
+        waited += 1.0
+    return not stopped()
