@@ -1,7 +1,7 @@
 """The flow engine, without a screen: a step's arguments come from what earlier steps gave, a
 step's `then` runs right after it succeeds, a failure stops there and remembers nothing, and a
 step that needs an earlier result waits for it. The commands are the real ones, run in this
-process."""
+process. Every flow names commands and arguments the parser has."""
 
 from epicstaff_plugin.tui.catalog import Catalog
 from epicstaff_plugin.tui.engine import (
@@ -14,6 +14,7 @@ from epicstaff_plugin.tui.engine import (
     Known,
     Step,
 )
+from epicstaff_plugin.tui.flows import FLOWS
 
 SIGN_A_PACKAGE = Flow(
     key="sign-a-package",
@@ -85,3 +86,16 @@ def test_a_step_that_needs_an_earlier_result_waits_for_it(plugin_source, tmp_pat
 
     assert flow_run.state(verify) == BLOCKED
     assert flow_run.missing(verify) == ["Package file (.esplugin)"]
+
+
+def test_every_flow_names_commands_and_arguments_the_parser_has():
+    catalog = Catalog.load()
+    for flow in FLOWS:
+        keys = {step.key for step in flow.steps}
+        for step in flow.steps:
+            assert {step.then, *step.views} - {None} <= keys, f"{flow.key}/{step.key}"
+            if step.command is None:
+                continue
+            command = catalog.get(step.command)
+            unknown = {name for name in step.arguments if command.argument(name) is None}
+            assert not unknown, f"{flow.key}/{step.key}: {step.command} has no {unknown}"

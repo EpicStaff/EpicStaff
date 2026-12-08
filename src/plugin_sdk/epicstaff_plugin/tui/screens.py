@@ -135,6 +135,7 @@ class ConfirmScreen(ModalScreen[bool]):
 class HomeScreen(Screen[None]):
     """Where things stand, and the task flows, the next sensible one first marked."""
 
+    AUTO_FOCUS = "#flows"
     BINDINGS = [
         Binding("c", "commands", "All commands"),
         Binding("r", "refresh", "Refresh"),
@@ -249,6 +250,7 @@ def status_lines(status: Status, *, checking: bool) -> list[str]:
 class FlowScreen(Screen[None]):
     """A task flow: its steps on the left, the chosen step's form, result and log."""
 
+    AUTO_FOCUS = "#steps"
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("c", "commands", "All commands"),
@@ -262,6 +264,7 @@ class FlowScreen(Screen[None]):
         self.step: Step = self.flow_run.next_step() or self.flow_run.steps()[0]
         self._stop_watching = threading.Event()
         self._command_running = False
+        self._form_number = 0
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -304,8 +307,7 @@ class FlowScreen(Screen[None]):
         options = []
         for step in listed:
             mark = STEP_MARKS.get(self.flow_run.state(step), " ")
-            fallback = " (if the usual way fails)" if step.fallback else ""
-            options.append(Option(plain(f"{mark} {step.title}{fallback}"), id=step.key))
+            options.append(Option(plain(f"{mark} {step.title}"), id=step.key))
         steps.set_options(options)
         keys = [step.key for step in listed]
         if self.step.key in keys:
@@ -323,20 +325,24 @@ class FlowScreen(Screen[None]):
             title += "  (asks for your password or a code)"
         self.query_one("#step-title", Static).update(plain(title, style="bold"))
         self.query_one("#step-explain", Static).update(plain(step.explain))
+        # A removed widget leaves after the next refresh: the new form gets an id of its own.
+        self._form_number += 1
         holder = self.query_one("#form-holder", Vertical)
         holder.remove_children()
-        holder.mount(ArgumentForm(self.flow_run.form(step), id="form"))
+        holder.mount(ArgumentForm(self.flow_run.form(step), id=f"form-{self._form_number}"))
         views = self.query_one("#views", Horizontal)
         views.remove_children()
         views.mount_all(
-            Button(self.flow.step(key).title, id=f"view-{key}", classes="view")
-            for key in step.views
+            Button(self.flow.step(key).title, name=key, classes="view") for key in step.views
         )
         self.query_one("#stop-watching", Button).display = False
         self.query_one("#run", Button).label = "Choose" if step.command is None else "Run"
         self._show_command_line()
         self._show_result(step)
         self.query_one("#inner-result", ResultView).show(None)
+
+    def current_form(self) -> ArgumentForm:
+        return self.query_one(f"#form-{self._form_number}", ArgumentForm)
 
     def _show_command_line(self, given: Mapping[str, Any] | None = None) -> None:
         line = self.flow_run.shown_command_line(self.step, given)
@@ -368,7 +374,7 @@ class FlowScreen(Screen[None]):
     def run_pressed(self) -> None:
         if self._command_running:
             return
-        values = self.query_one("#form", ArgumentForm).values()
+        values = self.current_form().values()
         if self.step.confirm is not None:
             step = self.step
 
@@ -382,9 +388,9 @@ class FlowScreen(Screen[None]):
 
     @on(Button.Pressed, ".view")
     def view_pressed(self, event: Button.Pressed) -> None:
-        if self._command_running or event.button.id is None:
+        if self._command_running or event.button.name is None:
             return
-        self._start(self.flow.step(event.button.id.removeprefix("view-")), {}, view=True)
+        self._start(self.flow.step(event.button.name), {}, view=True)
 
     @on(Button.Pressed, "#stop-watching")
     def stop_pressed(self) -> None:
@@ -440,9 +446,7 @@ class FlowScreen(Screen[None]):
         if view:
             self.query_one("#inner-result", ResultView).show(result, heading=step.title)
             return
-        form = self.query("#form").first(ArgumentForm) if self.query("#form") else None
-        if form is not None:
-            form.clear_secrets()
+        self.current_form().clear_secrets()
         if step.key != self.step.key:
             return
         self._fill_steps()
@@ -474,6 +478,7 @@ class FlowScreen(Screen[None]):
 class CommandsScreen(Screen[None]):
     """Every command, grouped, with a search; Enter opens its form."""
 
+    AUTO_FOCUS = "#search"
     BINDINGS = [Binding("escape", "app.pop_screen", "Back")]
 
     def __init__(self, session: Session):

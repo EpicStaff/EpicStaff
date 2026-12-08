@@ -103,8 +103,8 @@ class Step:
     """Only for accounts of these kinds; empty: for every one."""
     inner: bool = False
     """Run only as another step's `then` or view, never listed on its own."""
-    fallback: bool = False
-    """Not on the usual path: offered when the usual one does not work."""
+    optional: bool = False
+    """Not on the usual path: listed, never proposed as the next step."""
 
 
 @dataclass(frozen=True)
@@ -199,15 +199,17 @@ class FlowRun:
 
     def values(self, step: Step, given: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The values the step runs with: proposed, then what the person gave, then the market
-        and profile the flow signed in with."""
+        and profile the flow signed in with, unless the step names its own."""
         values = {**self.proposed(step), **(given or {})}
-        if step.command is not None and self.catalog.get(step.command).takes_market:
-            market = self.known.get("market")
-            if market and not values.get("market"):
-                values["market"] = market
-                values.setdefault("allow_http", str(market).startswith("http://"))
-            if self.known.get("profile") and not values.get("profile"):
-                values["profile"] = self.known["profile"]
+        if step.command is None or not self.catalog.get(step.command).takes_market:
+            return values
+        # A step that names the market or the profile itself (signing in) gets no other.
+        market = self.known.get("market")
+        if market and "market" not in step.arguments:
+            values["market"] = market
+            values["allow_http"] = str(market).startswith("http://")
+        if self.known.get("profile") and "profile" not in step.arguments:
+            values["profile"] = self.known["profile"]
         return values
 
     def missing(self, step: Step, given: Mapping[str, Any] | None = None) -> list[str]:
@@ -318,7 +320,7 @@ class FlowRun:
     def next_step(self) -> Step | None:
         """The first listed step on the usual path that has not succeeded."""
         for step in self.steps():
-            if step.fallback:
+            if step.optional:
                 continue
             if self.state(step) != DONE:
                 return step
