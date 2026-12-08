@@ -63,6 +63,8 @@ USER_MESSAGE_TEMPLATES: Mapping[KnowledgeErrorCode, str] = {
     KnowledgeErrorCode.INVALID_CHUNKING_CONFIG: "The chunking settings aren't valid: {reason}.",
     KnowledgeErrorCode.GRAPH_ARTIFACTS_NOT_READY: "The graph files aren't ready yet.",
     KnowledgeErrorCode.ALL_DOCUMENTS_FAILED: "Failed to index all documents.",
+    # The limit, the spend and the reset stay out: the text is stored, so it would go stale.
+    KnowledgeErrorCode.SPEND_LIMIT_REACHED: "Spend limit reached",
     # The error names the document or its storage key for the log; the user text names neither.
     KnowledgeErrorCode.DOCUMENT_CONTENT_MISSING: "The document's file is missing from storage.",
     KnowledgeErrorCode.CONTENT_STORAGE_UNAVAILABLE: (

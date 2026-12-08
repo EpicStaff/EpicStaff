@@ -37,6 +37,7 @@ from graphrag_llm.metrics import MetricsStore, register_metrics_store
 from infrastructure.spend_meter import SpendMeter
 from litellm.exceptions import BadRequestError
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 
 if TYPE_CHECKING:
     from graphrag.config.models.graph_rag_config import GraphRagConfig
@@ -56,12 +57,17 @@ class GraphSpend:
     """Charges a graphrag run's tally to the organisation, in steps as the tally grows.
 
     `price` gives the USD cost of a tally's tokens; None counts as $0.
+
+    graphrag swallows exceptions inside its extractors and searchers, so a refusal raised
+    mid-run may never reach the caller. The first one is kept in `refusal` for the caller
+    to raise once graphrag returns.
     """
 
     def __init__(self, meter: SpendMeter, price: Callable[[UsageTally], float | None]):
         self._meter = meter
         self._price = price
         self._recorded = UsageTally()
+        self.refusal: SpendLimitReached | None = None
 
     async def record(self, tally: UsageTally) -> None:
         """Record what `tally` gained since the last call."""
@@ -87,7 +93,12 @@ class GraphSpend:
             SpendLimitReached: The organisation is at a spend limit.
         """
         await self.record(tally)
-        await self._meter.check()
+        try:
+            await self._meter.check()
+        except SpendLimitReached as reached:
+            if self.refusal is None:
+                self.refusal = reached
+            raise
 
 
 class TallyMetricsStore(MetricsStore):

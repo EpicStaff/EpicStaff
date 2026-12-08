@@ -19,6 +19,7 @@ import httpx
 import litellm
 import pytest
 from dotdict import DotDict
+from fakeredis import FakeAsyncRedis
 from langgraph.graph import END, StateGraph
 from litellm.types.utils import ModelResponse, Usage
 from loguru import logger
@@ -38,6 +39,8 @@ from src.shared.models.graph_nodes import (
 from src.shared.models import PythonCodeData
 from src.shared.models.ai_providers import LLMConfigData, LLMData
 from src.shared.models.sessions import TokenUsage
+from src.shared.redis_keys import session_token_usage_key
+from src.shared.spend import TokenBudgetReached
 from src.shared.models.system_one import (
     NoulAnswer,
     SystemOneConfigData,
@@ -2399,3 +2402,48 @@ async def test_both_configs_failing_states_the_fallback_failure_without_provider
     published = json.dumps(published_messages(redis_service))
     assert _SENSITIVE_EXCEPTION_TEXT not in published
     assert BROKEN_TOKEN not in published
+
+
+@pytest.mark.asyncio
+async def test_prompt_without_an_organisation_is_refused_once_the_session_used_its_token_budget(
+    monkeypatch,
+):
+    monkeypatch.setattr(RunPythonCodeService, "run_code", fake_run_code, raising=True)
+    redis = FakeAsyncRedis(decode_responses=True)
+    await redis.hset(session_token_usage_key(1), mapping={"total_tokens": 1000})
+    redis_service = recording_redis_service()
+    redis_service.aioredis_client = redis
+    prompt_config = PromptConfigData(
+        prompt_text="Classify the following: {text}",
+        llm_data=make_llm_data(),
+        output_schema={"type": "object", "properties": {"label": {"type": "string"}}},
+        result_variable="classification_result",
+    )
+    groups = [
+        ClassificationConditionGroupData(
+            group_name="prompt_row",
+            expression="True",
+            prompt_id="classify",
+            next_node="after_prompt",
+            continue_flag=False,
+            order=0,
+        ),
+    ]
+    subgraph = ClassificationDecisionTableNodeSubgraph(
+        session_id=1,
+        node_data=make_node_data(condition_groups=groups, prompts={"classify": prompt_config}),
+        graph_builder=StateGraph(State),
+        stop_event=StopEvent(),
+        secrets_cryptographer=TEST_SECRETS_CRYPTOGRAPHER,
+        redis_service=redis_service,
+        org_id=None,
+        token_budget=1000,
+    ).build()
+
+    with patch("litellm.acompletion", new_callable=AsyncMock) as completion:
+        with pytest.raises(TokenBudgetReached):
+            await subgraph.ainvoke(make_state({"text": "hello world"}))
+
+    completion.assert_not_awaited()
+    # A refusal stops the session; it is not this node's error.
+    assert "error" not in [message["message_type"] for message in published_messages(redis_service)]

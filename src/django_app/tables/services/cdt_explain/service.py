@@ -203,6 +203,9 @@ class CdtExplainService:
             if isinstance(event, DoneEvent):
                 if event.usage is not None:
                     # Counted as flow assistant spend, as explanations have no source of their own.
+                    # The sync client: `explain` is sync and reaches here through async_to_sync,
+                    # which outside ASGI runs each call in a new event loop, and a pooled async
+                    # connection cannot cross loops.
                     await sync_to_async(record)(
                         RedisService().redis_client,
                         org_id=org_id,

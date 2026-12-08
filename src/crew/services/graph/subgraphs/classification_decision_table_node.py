@@ -196,9 +196,10 @@ class ClassificationDecisionTableNodeSubgraph:
     def _spend_scope(self) -> dict:
         """The spend ledger arguments of this node's LLM calls.
 
-        A node built without its organisation (outside a session) checks and records nothing.
+        Without an organisation only the session's token budget is checked; a node built
+        without a Redis service checks and records nothing.
         """
-        if self.org_id is None or self.redis_service is None:
+        if self.redis_service is None:
             return {}
         return {
             "redis": self.redis_service.aioredis_client,

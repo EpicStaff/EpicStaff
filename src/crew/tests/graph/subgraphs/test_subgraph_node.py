@@ -18,6 +18,7 @@ from loguru import logger
 from models.state import State
 from services.graph.events import StopEvent
 from services.graph.exceptions import InvalidStatePathError, ReturnCodeError, StopSession
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from clients.subflow_dispatch import COULD_NOT_START_MESSAGE, DispatchOutcome
 from services.graph.graph_builder import SessionGraphBuilder
 from services.graph.subgraphs.subgraph_node import SubGraphNode
@@ -402,23 +403,35 @@ async def test_child_flow_that_fails_streams_the_fact_after_the_childs_own_error
 class StoppingPythonCodeExecutorService:
     """Behaves like RunPythonCodeService when the session is stopped mid-run."""
 
+    def __init__(self, stop: Exception):
+        self.stop = stop
+
     async def run_code(self, *args, **kwargs):
-        raise StopSession(status="stop", reason="Token budget reached.")
+        raise self.stop
 
 
-async def test_stop_inside_the_child_flow_streams_no_subflow_failure():
+@pytest.mark.parametrize(
+    "stop",
+    [
+        pytest.param(StopSession(status="stop", reason="stopped by the user"), id="stop"),
+        # A refused LLM call in the child stops the whole session, like a stop.
+        pytest.param(TokenBudgetReached(1000, 1000), id="token-budget"),
+        pytest.param(SpendLimitReached(), id="spend-limit"),
+    ],
+)
+async def test_stop_inside_the_child_flow_streams_no_error_card(stop):
     node = _subgraph_node(
         _python_child("def main(): return {}"),
         "variables.result",
-        python_code_executor_service=StoppingPythonCodeExecutorService(),
+        python_code_executor_service=StoppingPythonCodeExecutorService(stop),
     )
     node.node_name = "Run B #1 #33"
     messages = []
 
-    with pytest.raises(StopSession):
+    with pytest.raises(type(stop)):
         await node.run(_parent_state(), writer=messages.append)
 
-    assert not any("Subflow node" in details for details in _error_details(messages))
+    assert _error_details(messages) == []
 
 
 async def test_output_path_that_does_not_exist_streams_the_fact():

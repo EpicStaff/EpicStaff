@@ -150,7 +150,7 @@ urlpatterns = [
         name="organization-self-settings",
     ),
     path(
-        "api/admin/organizations/spend/",
+        "api/organizations/spend/",
         OrganizationSpendViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
         name="organization-spend",
     ),

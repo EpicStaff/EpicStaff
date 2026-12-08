@@ -20,6 +20,7 @@ from domain.errors import (
     RelationshipNotFoundError,
     UnsupportedError,
 )
+from foundation.schemas import ErrorResponseSchema
 from litestar import Request, Response, status_codes
 from loguru import logger
 from src.shared.spend import SpendLimitReached
@@ -138,9 +139,16 @@ def handle_client_error(request: Request, error: KnowledgeError) -> Response:
 
 
 def handle_spend_limit_reached(request: Request, error: SpendLimitReached) -> Response:
-    # The callers stop their session on this code, so the body is the shared refusal one.
+    """Answer a spend-limit refusal in the shared envelope; callers stop their session on its code.
+
+    Not logged here: the orchestrator that ran into the limit already logged it.
+    """
+    status_code = status_codes.HTTP_429_TOO_MANY_REQUESTS
     return Response(
-        content=error.response_body(), status_code=status_codes.HTTP_429_TOO_MANY_REQUESTS
+        content=ErrorResponseSchema.for_status(status_code, [error.error_detail()]).model_dump(
+            mode="json"
+        ),
+        status_code=status_code,
     )
 
 

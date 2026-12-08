@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import json
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 import litellm
@@ -39,6 +39,10 @@ JSON_OBJECT_ONLY_PROVIDERS = {"deepseek"}
 # structured outputs, and litellm refuses its tool-call emulation for the others. Gemini
 # answers "Function calling with a response mime type: 'application/json' is unsupported".
 NO_RESPONSE_FORMAT_WITH_TOOLS_PROVIDERS = {"groq", "gemini"}
+
+# How long to wait after the finish reason for the usage chunk, which comes last of its own.
+# A provider that never sends one must not hold the reply open until the call's time limit.
+USAGE_GRACE_SECONDS = 5
 
 
 def _provider_error_from(exc: BaseException) -> tuple[str | None, str] | None:
@@ -298,7 +302,7 @@ class LiteLLMClient(BaseLLMClient):
         token_usage.total_cost_usd = prompt_cost + completion_cost
         return token_usage
 
-    async def _provider_chunks(self, kwargs: dict, deadline: float) -> AsyncIterator:
+    async def _provider_chunks(self, kwargs: dict, deadline: Callable[[], float]) -> AsyncIterator:
         """Yield litellm's stream chunks, turning a provider failure into a domain error.
 
         Only the call and the fetching of the next chunk sit inside the `try`, so the
@@ -306,15 +310,16 @@ class LiteLLMClient(BaseLLMClient):
         deadline wraps each of those awaits, not the whole loop: SSEMixin fetches every
         chunk of the Flow Assistant stream in a task of its own, and `asyncio.timeout_at`
         cancels only the task that entered it, so a timeout spanning a `yield` never fires.
+        `deadline` is read before each await, so the caller can shorten it mid-stream.
         """
         response = None
         try:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout_at(deadline()):
                 response = await litellm.acompletion(**kwargs)
             chunks = aiter(response)
             while True:
                 try:
-                    async with asyncio.timeout_at(deadline):
+                    async with asyncio.timeout_at(deadline()):
                         chunk = await anext(chunks)
                 except StopAsyncIteration:
                     return
@@ -348,7 +353,8 @@ class LiteLLMClient(BaseLLMClient):
     ) -> AsyncIterator[StreamEvent]:
         if time_limit_seconds is None:
             time_limit_seconds = LLM_CONFIG_TIMEOUT_MAX_SECONDS
-        deadline = asyncio.get_running_loop().time() + time_limit_seconds
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + time_limit_seconds
         kwargs = self._build_kwargs(messages, tools)
         logger.debug("LiteLLMClient calling model {}", kwargs.get("model"))
 
@@ -365,39 +371,57 @@ class LiteLLMClient(BaseLLMClient):
         last_finish_reason: str | None = None
         token_usage: TokenUsage | None = None
 
-        async for chunk in self._provider_chunks(kwargs, deadline):
-            usage = getattr(chunk, "usage", None)
-            if usage:
-                token_usage = self._token_usage(usage)
+        # Set once the finish reason arrived: from then on the stream is read only for the usage.
+        awaiting_usage = False
 
-            finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
-            if finish_reason:
-                last_finish_reason = finish_reason
+        def current_deadline() -> float:
+            # Read at each chunk: the grace period below shortens `deadline` mid-stream.
+            return deadline
 
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta is None:
-                continue
+        try:
+            async for chunk in self._provider_chunks(kwargs, current_deadline):
+                usage = getattr(chunk, "usage", None)
+                if usage:
+                    token_usage = self._token_usage(usage)
 
-            # Silently consume reasoning tokens — never forwarded as TokenEvent
-            # (FE shows "status only" per design). Just record the fact;
-            # surfaced via DoneEvent at end-of-stream for the service gate.
-            if getattr(delta, "reasoning_content", None):
-                reasoning_observed = True
+                finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
+                if finish_reason:
+                    last_finish_reason = finish_reason
 
-            # Text token
-            if delta.content:
-                yield TokenEvent(content=delta.content)
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta is not None:
+                    # Silently consume reasoning tokens — never forwarded as TokenEvent
+                    # (FE shows "status only" per design). Just record the fact;
+                    # surfaced via DoneEvent at end-of-stream for the service gate.
+                    if getattr(delta, "reasoning_content", None):
+                        reasoning_observed = True
 
-            # Tool call chunks — accumulate incrementally by index
-            if delta.tool_calls:
-                for tc in delta.tool_calls:
-                    acc = tool_calls_accumulator[tc.index]
-                    if tc.id:
-                        acc["id"] = tc.id
-                    if tc.function and tc.function.name:
-                        acc["name"] = tc.function.name
-                    if tc.function and tc.function.arguments:
-                        acc["args"] += tc.function.arguments
+                    # Text token
+                    if delta.content:
+                        yield TokenEvent(content=delta.content)
+
+                    # Tool call chunks — accumulate incrementally by index
+                    if delta.tool_calls:
+                        for tc in delta.tool_calls:
+                            acc = tool_calls_accumulator[tc.index]
+                            if tc.id:
+                                acc["id"] = tc.id
+                            if tc.function and tc.function.name:
+                                acc["name"] = tc.function.name
+                            if tc.function and tc.function.arguments:
+                                acc["args"] += tc.function.arguments
+
+                if last_finish_reason is not None:
+                    if token_usage is not None:
+                        break
+                    if not awaiting_usage:
+                        awaiting_usage = True
+                        deadline = min(deadline, loop.time() + USAGE_GRACE_SECONDS)
+        except LLMTimeoutError:
+            # The reply is complete; only its usage is missing, so the call is not recorded.
+            if not awaiting_usage:
+                raise
+            logger.warning("Model {} sent no usage after its finish reason", self._model)
 
         # Emit accumulated tool calls (if any) once the stream is done.
         for acc in tool_calls_accumulator.values():

@@ -1,10 +1,11 @@
 """Voice call spend: realtime usage priced and kept in the shared spend ledger."""
 
+import importlib.util
 import json
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
 from functools import cache
-from importlib import resources
+from pathlib import Path
 
 from domain.models.realtime_usage import RealtimeUsage
 from loguru import logger
@@ -21,10 +22,17 @@ _COST_QUANTUM = Decimal("0.000001")
 
 @cache
 def _litellm_price_list() -> dict:
-    # The price list bundled with the pinned litellm, read directly: importing litellm
-    # would fetch a newer list over the network at startup and price calls with it.
-    price_file = resources.files("litellm") / "model_prices_and_context_window_backup.json"
+    # The price list bundled with the pinned litellm, read from its file: importing
+    # litellm, which `importlib.resources` would do, costs seconds and, without
+    # LITELLM_LOCAL_MODEL_COST_MAP, fetches a newer list over the network.
+    package_dir = Path(importlib.util.find_spec("litellm").origin).parent
+    price_file = package_dir / "model_prices_and_context_window_backup.json"
     return json.loads(price_file.read_text())
+
+
+def warm_price_list() -> None:
+    """Load litellm's price list now, so the first voice response is not priced on a cold cache."""
+    _litellm_price_list()
 
 
 def _price(prices: Mapping, *names: str) -> Decimal:

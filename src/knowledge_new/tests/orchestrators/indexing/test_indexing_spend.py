@@ -15,6 +15,7 @@ from application.ports.task_register import AbstractTaskRegister
 from domain.enums import DocumentStatusEnum, IndexStatusEnum
 from domain.models import Document, EmbeddingConfig, Rag
 from foundation.cryptographer import AbstractCryptographer
+from infrastructure.database.mappers.stored_failure import stored_error_message
 from infrastructure.naive.embedders.strategies import litellm_embedder
 from litestar import Litestar
 from litestar.di import Provide
@@ -115,4 +116,5 @@ async def test_indexing_stops_at_the_limit_and_fails_the_rag_with_the_spend_alre
     assert embedding_api.await_count == 2
     spent = await redis.hget(org_spend_by_source_key(ORG_ID, datetime.now(UTC)), "knowledge_indexing")
     assert counter_usd(spent) == Decimal("0.004")
-    assert (rag.status, rag.error_message) == (IndexStatusEnum.FAILED, "Spend limit reached")
+    # The text django_app stores in the RAG's error_message column and shows the user.
+    assert (rag.status, stored_error_message(rag)) == (IndexStatusEnum.FAILED, "Spend limit reached")

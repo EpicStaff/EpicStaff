@@ -13,7 +13,7 @@ export class OrganizationSpendApiService {
     private readonly http = inject(HttpClient);
 
     private get url(): string {
-        return this.configService.apiUrl + 'admin/organizations/spend/';
+        return this.configService.apiUrl + 'organizations/spend/';
     }
 
     get(): Observable<OrganizationSpend> {

@@ -8,7 +8,7 @@ from rbac.models import Organization, OrganizationConfig
 from redis.exceptions import RedisError
 from src.shared.models import UserAction
 from src.shared.redis_keys import org_spend_limits_key
-from tables.services.spend.summary import SpendUnavailableError
+from tables.services.spend.exceptions import SpendUnavailableError
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
@@ -36,18 +36,16 @@ def sync_limits(redis, config: OrganizationConfig) -> None:
         pipeline.execute()
 
 
-def sync_all_limits(redis) -> None:
-    """Re-copy every organisation's limits to Redis, in one MULTI.
+def queue_all_limits(pipeline) -> None:
+    """Queue a re-copy of every organisation's limits on `pipeline`; the caller executes it.
 
-    Restores the hashes after a Redis wipe and repairs any copy a failed write left stale.
+    Restores the hashes after a Redis wipe, inside the re-seed's MULTI.
     """
     configs = OrganizationConfig.objects.only(
         "org_id", *OrganizationConfig.SPEND_LIMIT_FIELD_BY_PERIOD.values()
     )
-    with redis.pipeline(transaction=True) as pipeline:
-        for config in configs:
-            _queue_limits(pipeline, config)
-        pipeline.execute()
+    for config in configs:
+        _queue_limits(pipeline, config)
 
 
 def update_spend_limits(

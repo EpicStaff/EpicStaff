@@ -8,10 +8,15 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0008_llmmodelfavorite'),
+        ('ai_models', '0010_llmconfig_input_cost_cached_tokens_help_text'),
     ]
 
     operations = [
+        migrations.AlterField(
+            model_name='llmconfig',
+            name='input_cost_per_token',
+            field=models.FloatField(blank=True, help_text="USD per prompt token. Null uses litellm's price map. Set together with output_cost_per_token. Cached prompt tokens are charged at this price unless the cache read/write prices are set.", null=True, validators=[tables.validators.finite_number_validator.validate_finite_number, django.core.validators.MinValueValidator(0.0)]),
+        ),
         migrations.AddField(
             model_name='llmconfig',
             name='cache_read_cost_per_token',

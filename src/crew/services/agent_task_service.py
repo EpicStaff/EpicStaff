@@ -106,21 +106,6 @@ def _agent_failure(error: object, correlation_id: str) -> AgentTaskError:
     return AgentTaskError(failure.detail, code=failure.code)
 
 
-def raise_if_llm_call_refused(result: dict, token_budget: int | None) -> None:
-    """Turn an agent run the spend ledger stopped into ``TokenBudgetReached`` / ``SpendLimitReached``.
-
-    The agent refused the run's next LLM call; raising stops the session instead of
-    handing the partial answer to the next node. The agent reports a spend-limit stop
-    only by its stop reason, so ``SpendLimitReached`` carries no details.
-    """
-    stop_reason = result.get("stop_reason")
-    if stop_reason == StopReason.TOKEN_BUDGET_REACHED:
-        total_tokens = (result.get("token_usage") or {}).get("total_tokens", 0)
-        raise TokenBudgetReached(token_budget, total_tokens)
-    if stop_reason == StopReason.SPEND_LIMIT_REACHED:
-        raise SpendLimitReached()
-
-
 class AgentTaskService:
     def __init__(
         self,
@@ -287,7 +272,22 @@ class AgentTaskService:
                         stop_reason = envelope.payload.get("stop_reason")
                         if stop_reason in FAILURE_STOP_REASONS:
                             raise _agent_failure(envelope.payload.get("error"), correlation_id)
+                        self._raise_if_llm_call_refused(envelope.payload)
                         return envelope.payload
+
+    def _raise_if_llm_call_refused(self, result: dict) -> None:
+        """Turn a run the spend ledger stopped into ``TokenBudgetReached`` / ``SpendLimitReached``.
+
+        The agent refused the run's next LLM call; raising stops the session instead of
+        handing the partial answer to the next node. The agent reports a spend-limit stop
+        only by its stop reason, so ``SpendLimitReached`` carries no details.
+        """
+        stop_reason = result.get("stop_reason")
+        if stop_reason == StopReason.TOKEN_BUDGET_REACHED:
+            total_tokens = (result.get("token_usage") or {}).get("total_tokens", 0)
+            raise TokenBudgetReached(self.token_budget, total_tokens)
+        if stop_reason == StopReason.SPEND_LIMIT_REACHED:
+            raise SpendLimitReached()
 
     def _build_agent_spec(
         self,

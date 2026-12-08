@@ -33,7 +33,6 @@ from infrastructure.graphrag.vector_stores import create_vector_store_config
 from infrastructure.token_estimation import qualified_model_name
 from infrastructure.usage_cost import embedding_cost, llm_cost, sum_costs
 from loguru import logger
-from src.shared.spend import SpendLimitReached
 
 
 class GraphIndexOrchestrator(AbstractIndexOrchestrator):
@@ -109,16 +108,20 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 is_update_run=is_update_run,
             )
 
+        # graphrag may swallow a refusal and finish the workflow with empty output, so
+        # the refusal is checked before an empty error list is taken as success. The RAG
+        # then names the limit rather than the workflows the limit failed.
+        if spend is not None and spend.refusal is not None:
+            await self._update_status_of_documents(
+                rag.id, command.document_ids, status=DocumentStatusEnum.FAILED
+            )
+            raise spend.refusal
+
         errors = {r.workflow: r.error for r in results if r.error is not None}
         if errors:
             await self._update_status_of_documents(
                 rag.id, command.document_ids, status=DocumentStatusEnum.FAILED
             )
-            # A reached spend limit fails every workflow that still calls a model; the
-            # RAG then names the limit rather than the workflows.
-            for error in errors.values():
-                if isinstance(error, SpendLimitReached):
-                    raise error
             raise ExceptionGroup(
                 f"GraphRAG indexing failed for RAG(id={rag.id}) "
                 f"in workflow(s): {', '.join(errors.keys())}.",

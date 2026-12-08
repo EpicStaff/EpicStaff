@@ -11,6 +11,7 @@ import {
     LoadingSpinnerComponent,
     WarningNoteComponent,
 } from '@shared/components';
+import { extractFieldErrors, httpFailureReason, joinErrorMessages } from '@shared/utils';
 import { finalize } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
@@ -117,9 +118,20 @@ export class SpendingLimitsTabComponent implements OnInit {
                 },
                 error: (error: HttpErrorResponse) => {
                     if (wasHandledByForbiddenInterceptor(error)) return;
-                    const errors = error.status === 400 ? periodErrors(error.error) : null;
-                    if (errors) this.fieldErrors.set(errors);
-                    else this.toast.error(serverMessage(error.error) ?? 'Failed to save spending limits.');
+                    const fieldErrors = extractFieldErrors(error);
+                    const errorsByPeriod: Partial<Record<SpendPeriod, string>> = {};
+                    const otherMessages: string[] = [];
+                    for (const { attr, detail } of fieldErrors) {
+                        const period = limitPeriod(attr);
+                        if (period) errorsByPeriod[period] = [errorsByPeriod[period], detail].filter(Boolean).join(' ');
+                        else otherMessages.push(detail);
+                    }
+                    this.fieldErrors.set(errorsByPeriod);
+                    if (otherMessages.length > 0) {
+                        this.toast.error(`Couldn't save spending limits. ${joinErrorMessages(otherMessages)}`);
+                    } else if (fieldErrors.length === 0) {
+                        this.toast.error(`Couldn't save spending limits. ${httpFailureReason(error)}`);
+                    }
                 },
             });
     }
@@ -161,36 +173,8 @@ function toLimit(value: number | null): string | null {
     return Number(twoDecimals) === value ? twoDecimals : String(value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** A 400 body `{"limits": {"week": ["…"]}}` as messages by period; null when no period is named. */
-function periodErrors(body: unknown): Partial<Record<SpendPeriod, string>> | null {
-    if (!isRecord(body) || !isRecord(body['limits'])) return null;
-    const limits = body['limits'];
-    const errors: Partial<Record<SpendPeriod, string>> = {};
-    for (const period of PERIODS) {
-        const messages = limits[period];
-        if (Array.isArray(messages) && messages.length > 0) errors[period] = messages.join(' ');
-    }
-    return Object.keys(errors).length > 0 ? errors : null;
-}
-
-/**
- * The first message in a JSON error body that names no period: `{"detail": "…"}`, `{"limits": ["…"]}`,
- * `{"limits": {"non_field_errors": ["…"]}}` or `{"non_field_errors": ["…"]}`. Null for a non-JSON body (e.g. an HTML 500).
- */
-function serverMessage(body: unknown): string | null {
-    return isRecord(body) ? firstMessage(body) : null;
-}
-
-function firstMessage(value: unknown): string | null {
-    if (typeof value === 'string') return value;
-    const nested = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
-    for (const item of nested) {
-        const message = firstMessage(item);
-        if (message) return message;
-    }
-    return null;
+/** The period an error's `attr` names (`limits.week`); null for any other field or none. */
+function limitPeriod(attr: string | null): SpendPeriod | null {
+    const [field, period] = attr?.split('.') ?? [];
+    return field === 'limits' && PERIODS.includes(period as SpendPeriod) ? (period as SpendPeriod) : null;
 }

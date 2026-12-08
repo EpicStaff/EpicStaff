@@ -1,5 +1,6 @@
-"""GET/PATCH /api/admin/organizations/spend/ — an organisation's spend limits per period,
-with the live spend from the Redis ledger and the state of each period."""
+"""GET/PATCH /api/organizations/spend/ — the active organisation's spend limits per period,
+with the live spend from the Redis ledger and the state of each period. The organisation
+comes only from the X-Organization-Id header, as the frontend sends it on non-admin URLs."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -9,20 +10,28 @@ import fakeredis
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
+from rbac.models import OrganizationConfig
 from tables.services.redis_service import RedisService
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-URL = "/api/admin/organizations/spend/"
+URL = "/api/organizations/spend/"
 # A Wednesday: its week started on Monday 2026-12-07.
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
 NO_LIMITS = {"day": None, "week": None, "month": None, "year": None}
 
 
 @pytest.fixture
-def spend_redis():
+def spend_server():
+    return fakeredis.FakeServer()
+
+
+@pytest.fixture
+def spend_redis(spend_server):
     # The client Django uses everywhere: RedisService's, without decoded responses.
-    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    redis = fakeredis.FakeRedis(server=spend_server)
     with patch.object(RedisService(), "_redis_client", redis):
         yield redis
 
@@ -34,6 +43,7 @@ def fixed_now(monkeypatch):
 
 @pytest.fixture
 def admin_client(client_as, admin_acme, acme):
+    # Only the header names the organisation: no query parameter, no body field.
     client = client_as(admin_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     return client
@@ -135,32 +145,27 @@ def test_patch_changes_only_the_periods_it_names_and_syncs_them_to_redis(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("body", "field"),
+    ("body", "attr"),
     [
-        pytest.param({"limits": {"day": 0}}, "day", id="zero"),
-        pytest.param({"limits": {"day": -1}}, "day", id="negative"),
-        pytest.param({"limits": {"day": "1000000000.00"}}, "day", id="above-the-maximum"),
-        pytest.param({"limits": {"day": "50.005"}}, "day", id="three-decimal-places"),
-        pytest.param({"limits": {"day": ""}}, "day", id="empty-string"),
-        pytest.param({"limits": {"day": "abc"}}, "day", id="not-a-number"),
-        pytest.param({"limits": {"hour": "5"}}, "hour", id="unknown-period"),
+        pytest.param({"limits": {"day": 0}}, "limits.day", id="zero"),
+        pytest.param({"limits": {"day": -1}}, "limits.day", id="negative"),
+        pytest.param({"limits": {"day": "1000000000.00"}}, "limits.day", id="above-the-maximum"),
+        pytest.param({"limits": {"week": "50.005"}}, "limits.week", id="three-decimal-places"),
+        pytest.param({"limits": {"day": ""}}, "limits.day", id="empty-string"),
+        pytest.param({"limits": {"day": "abc"}}, "limits.day", id="not-a-number"),
+        pytest.param({"limits": {"hour": "5"}}, "limits.hour", id="unknown-period"),
+        pytest.param({"day": "50.00"}, "limits", id="without-limits"),
     ],
 )
-def test_patch_rejects_an_invalid_limit_under_its_period(admin_client, acme, spend_redis, body, field):
+def test_patch_rejects_an_invalid_limit_under_its_field(admin_client, acme, spend_redis, body, attr):
     response = admin_client.patch(URL, body, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    # Errors sit under the period they belong to, so the page shows each under its field.
-    assert field in response.json()["limits"]
+    body = response.json()
+    # The page shows each error under the field its dotted `attr` names.
+    assert body["type"] == "client_error"
+    assert [item["attr"] for item in body["errors"]] == [attr]
     assert _redis_limits(spend_redis, acme) == {}
-
-
-@pytest.mark.django_db
-def test_patch_without_limits_is_rejected(admin_client, spend_redis):
-    response = admin_client.patch(URL, {"day": "50.00"}, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "limits" in response.json()
 
 
 @pytest.mark.django_db
@@ -200,11 +205,47 @@ def test_admin_of_another_organisation_gets_404(client_as, admin_acme, beta, spe
 
 
 @pytest.mark.django_db
-def test_get_answers_503_when_redis_is_unreachable(admin_client):
-    server = fakeredis.FakeServer()
-    server.connected = False
-    with patch.object(RedisService(), "_redis_client", fakeredis.FakeRedis(server=server)):
-        response = admin_client.get(URL)
+def test_get_answers_503_when_redis_is_unreachable(admin_client, spend_server, spend_redis):
+    spend_server.connected = False
+
+    response = admin_client.get(URL)
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, response.content
-    assert response.json()["code"] == "spend_unavailable"
+    assert error_codes(response.json()) == ["spend_unavailable"]
+
+
+@pytest.mark.django_db
+def test_patch_answers_503_and_keeps_the_saved_limits_when_redis_is_unreachable(
+    admin_client, acme, spend_server, spend_redis
+):
+    _set_limits(admin_client, {"month": "500.00"})
+    spend_server.connected = False
+
+    response = admin_client.patch(URL, {"limits": {"day": "50.00", "month": None}}, format="json")
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, response.content
+    assert error_codes(response.json()) == ["spend_unavailable"]
+    # Postgres and Redis must not disagree: the limits the ledger enforces stay the saved ones.
+    assert OrganizationConfig.objects.get(org=acme).spend_limits() == {
+        **NO_LIMITS,
+        "month": Decimal("500.00"),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "send",
+    [
+        pytest.param(lambda client: client.get(URL), id="get"),
+        pytest.param(lambda client: client.patch(URL, {"limits": {"day": "1.00"}}, format="json"), id="patch"),
+    ],
+)
+def test_api_key_is_refused_even_for_an_organisation_admin(issue_api_key, admin_acme, acme, spend_redis, send):
+    raw_key, _ = issue_api_key(user=admin_acme, org=acme)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = send(client)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert _redis_limits(spend_redis, acme) == {}

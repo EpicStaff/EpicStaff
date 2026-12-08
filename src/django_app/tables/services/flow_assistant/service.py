@@ -23,7 +23,7 @@ from django.db import close_old_connections, transaction
 from django.db.models import Max
 from django.utils import timezone
 from rbac.access.org_context import OrgContextService
-from src.shared.spend import SpendSource, record
+from src.shared.spend import SpendSource, arecord
 from tables.exceptions import (
     ConfigNeedsReviewError,
     LLMConfigInvalidError,
@@ -459,8 +459,8 @@ class FlowAssistantService:
                     if isinstance(event, DoneEvent):
                         if event.usage is not None:
                             # The ledger logs and swallows its own failures, so the reply goes on.
-                            await sync_to_async(record)(
-                                RedisService().redis_client,
+                            await arecord(
+                                RedisService().async_redis_client,
                                 org_id=flow_assistant.graph.org_id,
                                 usage=event.usage,
                                 source=SpendSource.FLOW_ASSISTANT,

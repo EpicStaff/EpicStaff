@@ -1,8 +1,8 @@
 """Run the spend job every 60 s in exactly one web worker per host.
 
 Several web workers on one host share the temp dir, so the one that wins the file lock runs
-it. Separate hosts or containers each run their own, which is safe: the job writes absolute
-values, and the re-seed after a Redis wipe is claimed in Redis by one of them. Tests call
+it. Separate hosts or containers each run their own, which is safe: a saved day only ever
+rises, and the re-seed after a Redis wipe is claimed in Redis by one of them. Tests call
 `run_spend_job` directly; the scheduler never starts in them.
 """
 

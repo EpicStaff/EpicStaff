@@ -82,6 +82,7 @@ TAG_MAP = [
     ("api/graph-organization-users", "Organizations & Admin"),
     ("api/graph-organizations", "Organizations & Admin"),
     ("api/admin/organizations", "Organizations & Admin"),
+    ("api/organizations", "Organizations & Admin"),
     ("api/admin/users", "Organizations & Admin"),
     ("api/admin/roles", "Organizations & Admin"),
     ("api/admin/memberships", "Organizations & Admin"),

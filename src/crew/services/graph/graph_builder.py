@@ -258,7 +258,6 @@ class SessionGraphBuilder:
                 agent_task_service=self.agent_task_service,
                 remembered_outputs_store=self.remembered_outputs_store,
                 storage_credentials=storage_credentials_for(session_data, None),
-                token_budget=self.token_budget,
             )
             self.add_node(task_node)
 
@@ -282,7 +281,6 @@ class SessionGraphBuilder:
                 agent_node_data=agent_node_data,
                 agent_task_service=self.agent_task_service,
                 storage_credentials=storage_credentials_for(session_data, None),
-                token_budget=self.token_budget,
             )
             self.add_node(agent_node)
 

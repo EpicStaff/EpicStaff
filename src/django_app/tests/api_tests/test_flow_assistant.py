@@ -2318,14 +2318,19 @@ def test_a_message_is_refused_with_429_and_not_stored_at_the_flows_spend_limit(
 
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
     body = response.json()
-    assert {key: body[key] for key in ("code", "period", "limit_usd", "spent_usd", "resets_at")} == {
-        "code": "spend_limit_reached",
-        "period": "year",
-        "limit_usd": SPEND_YEARLY_LIMIT,
-        "spent_usd": "150.000000",
-        "resets_at": f"{year + 1}-01-01T00:00:00Z",
-    }
-    assert body["detail"]
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": SPEND_YEARLY_LIMIT,
+            "spent_usd": "150.000000",
+            "resets_at": f"{year + 1}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
     assert conversation_a.message_rows.count() == stored_before
 
 
@@ -2382,3 +2387,68 @@ async def test_a_reply_adds_its_cost_to_the_organisations_spend_as_flow_assistan
     assert events[-1].type == "done"
     assert counter_usd(spend_redis.get(day_key)) == Decimal("1.51")
     assert counter_usd(spend_redis.hget(by_source_key, "flow_assistant")) == Decimal("1.51")
+
+
+# Far below the 600 s model deadline, and finite, so a stream that waits for the provider to
+# close fails the test instead of hanging the suite.
+STREAM_LEFT_OPEN_ANSWERED_WITHIN_SECONDS = 15
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("usage_in_the_finish_chunk", [False, True], ids=["usage-after-finish", "usage-in-finish"])
+async def test_a_reply_ends_and_records_its_cost_when_the_provider_leaves_the_stream_open(
+    graph, gpt4_model, user_a, org_a, default_role, spend_redis, usage_in_the_finish_chunk
+):
+    import asyncio
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from asgiref.sync import sync_to_async
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices, Usage
+
+    from src.shared.spend import counter_usd
+
+    # Custom prices: 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01.
+    priced_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="priced-gpt4o-open-stream",
+        model=gpt4_model,
+        org=org_a,
+        parameters={"temperature": 0.5},
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+    user_message = "What does this flow do?"
+    conversation = await _create_conversation_for_stream(
+        graph, priced_config, user_a, org_a, default_role, user_message
+    )
+    usage = Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+
+    async def fake_acompletion(**kwargs):
+        async def provider_stream():
+            # The assistant answers in structured JSON; only its `message` reaches the user.
+            reply = '{"message": "It sends a report.", "ef_tables": [], "action_message": []}'
+            yield ModelResponseStream(choices=[StreamingChoices(delta=Delta(content=reply))])
+            finish_choices = [StreamingChoices(delta=Delta(), finish_reason="stop")]
+            if usage_in_the_finish_chunk:
+                yield ModelResponseStream(choices=finish_choices, usage=usage)
+            else:
+                yield ModelResponseStream(choices=finish_choices)
+                yield ModelResponseStream(choices=[], usage=usage)
+            # The provider never closes the stream.
+            await asyncio.Event().wait()
+
+        return provider_stream()
+
+    async def reply():
+        return [event async for event in FlowAssistantService().stream_reply(conversation, user_message)]
+
+    with patch("litellm.acompletion", side_effect=fake_acompletion):
+        events = await asyncio.wait_for(reply(), timeout=STREAM_LEFT_OPEN_ANSWERED_WITHIN_SECONDS)
+
+    assert "".join(event.content for event in events if event.type == "token") == "It sends a report."
+    assert events[-1].type == "done"
+    today = datetime.now(UTC).date().isoformat()
+    assert counter_usd(spend_redis.hget(f"org:{org_a.id}:spend:day:{today}:by_source", "flow_assistant")) == Decimal(
+        "0.01"
+    )

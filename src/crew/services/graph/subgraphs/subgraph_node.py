@@ -19,6 +19,7 @@ from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.exceptions import SUBFLOW_FAILED_CODE, InvalidStatePathError, StopSession
 from src.shared.models import GraphData, SubGraphData, SubGraphNodeData
 from src.shared.models.storage_scope import StorageCredentials
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from utils import map_variables_to_input
 from utils.node_label import display_name
 from utils.set_output_variables import set_output_variables
@@ -178,7 +179,8 @@ class SubGraphNode:
             sysvars["execution_order"] = max(sysvars["execution_order"], child_order)
 
             updated_state = self._process_subgraph_result(state, subgraph_input, result)
-        except StopSession:
+        # A refused LLM call in the subflow stops the session, like a stop: no error card.
+        except (StopSession, TokenBudgetReached, SpendLimitReached):
             raise
         except Exception as error:
             fact = f'{self._display_name()} couldn\'t finish flow "{self._flow_name()}".'

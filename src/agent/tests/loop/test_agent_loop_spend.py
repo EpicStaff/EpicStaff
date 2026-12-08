@@ -23,6 +23,7 @@ from fakeredis import FakeAsyncRedis
 from app.emitters.base import Emitter
 from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
 from app.loop.agent_loop import DefaultAgentLoop
+from app.loop.result import LoopResult
 from app.resources.resolver import AgentResolver
 from app.runners.deps import RunnerDependencies
 from app.runners.single_task import SingleTaskRunner
@@ -32,7 +33,6 @@ from shared.models.agent_service import (
     AgentRequest,
     AgentSpec,
     CollectionSpec,
-    LoopResult,
     RunType,
     SearchConfigEntry,
     ToolResult,
@@ -289,12 +289,20 @@ async def test_task_with_an_output_schema_is_not_retried_after_a_refused_llm_cal
 
 
 SPEND_LIMIT_REFUSAL = {
-    "code": "spend_limit_reached",
-    "period": "month",
-    "limit_usd": "500.00",
-    "spent_usd": "500.210000",
-    "resets_at": "2027-01-01T00:00:00Z",
-    "detail": "This organization reached its monthly spend limit ($500.00).",
+    "type": "client_error",
+    "errors": [
+        {
+            "code": "spend_limit_reached",
+            "detail": "This organization reached its monthly spend limit ($500.00).",
+            "attr": None,
+            "context": {
+                "period": "month",
+                "limit_usd": "500.00",
+                "spent_usd": "500.210000",
+                "resets_at": "2027-01-01T00:00:00Z",
+            },
+        }
+    ],
 }
 
 

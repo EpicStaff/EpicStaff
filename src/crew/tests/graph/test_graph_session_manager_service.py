@@ -31,7 +31,6 @@ from models.graph_models import ErrorMessageData, FinishMessageData, GraphMessag
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
-from services.graph.nodes.agent_node import AgentNode
 from services.graph.nodes.knowledge_node import KnowledgeNode
 from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import RedisService
@@ -39,12 +38,7 @@ from src.crew.services.graph import session_audit_provider
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.audit.writers.session_writer import SessionAuditWriter
 from src.shared.models import (
-    AgentDefinitionData,
-    AgentNodeData,
-    AgentNodeTaskData,
-    LLMConfigData,
     KnowledgeNodeData,
-    LLMData,
     NaiveRagSearchConfig,
     SessionData,
 )
@@ -207,53 +201,10 @@ async def test_session_graph_builder_receives_the_subflow_dispatch_client(servic
     assert [kwargs["subflow_dispatch_client"] for kwargs in built] == [dispatch_client]
 
 
-class _AgentServiceAnswering:
-    """Plays the agent service: every agent node run gets ``result``."""
-
-    def __init__(self, result: dict):
-        self.result = result
-
-    async def run_agent_node(self, agent_node_data, stop_event, on_event=None, storage_credentials=None):
-        return self.result
-
-
-def _agent_node_stopped_with(stop_reason: str):
-    def build(session_id: int, stop_event: StopEvent):
-        return _agent_node_stopped(session_id, stop_event, stop_reason)
-
-    return build
-
-
-def _agent_node_stopped(session_id: int, stop_event: StopEvent, stop_reason: str):
-    node = AgentNode(
-        session_id=session_id,
-        node_name="agent_node",
-        stop_event=stop_event,
-        agent_node_data=AgentNodeData(
-            node_name="agent_node",
-            agent_definition=AgentDefinitionData(
-                id=1,
-                name="researcher",
-                instructions="Research.",
-                llm=LLMData(provider="openai", config=LLMConfigData(model="gpt-4o")),
-            ),
-            tasks=[AgentNodeTaskData(name="task_a", order=0, instructions="Write.")],
-        ),
-        agent_task_service=_AgentServiceAnswering(
-            {
-                "final_text": None,
-                "stop_reason": stop_reason,
-                "token_usage": {"total_tokens": 1000},
-            }
-        ),
-    )
-    return lambda state: node.run(state, writer=lambda message: None)
-
-
 def _classification_check_refusing(refusal: Exception):
     # json_llm's check raises inside the classification node, before its LLM call.
     def build(session_id: int, stop_event: StopEvent):
-        async def run(state):
+        async def run(state, writer):
             raise refusal
 
         return run
@@ -262,12 +213,20 @@ def _classification_check_refusing(refusal: Exception):
 
 
 SPEND_LIMIT_REFUSAL = {
-    "code": "spend_limit_reached",
-    "period": "month",
-    "limit_usd": "500.00",
-    "spent_usd": "500.210000",
-    "resets_at": "2027-01-01T00:00:00Z",
-    "detail": "This organization reached its monthly spend limit ($500.00).",
+    "type": "client_error",
+    "errors": [
+        {
+            "code": "spend_limit_reached",
+            "detail": "This organization reached its monthly spend limit ($500.00).",
+            "attr": None,
+            "context": {
+                "period": "month",
+                "limit_usd": "500.00",
+                "spent_usd": "500.210000",
+                "resets_at": "2027-01-01T00:00:00Z",
+            },
+        }
+    ],
 }
 
 
@@ -293,7 +252,7 @@ def _knowledge_node_refused_by_knowledge(continue_on_search_error: bool):
             ),
             continue_on_search_error=continue_on_search_error,
         )
-        return lambda state: node.run(state, writer=lambda message: None)
+        return lambda state, writer: node.run(state, writer=writer)
 
     return build
 
@@ -307,7 +266,16 @@ class _NodesThenLaterNode(FakeCompiledGraph):
         self._later_node_runs = later_node_runs
 
     async def astream(self, input, config, stream_mode):
-        await self._first_node(input)
+        # Like langgraph, what the node wrote streams out before its exception ends the run.
+        written = []
+        try:
+            await self._first_node(input, written.append)
+        except Exception as error:
+            for message in written:
+                yield ("custom", message)
+            raise error
+        for message in written:
+            yield ("custom", message)
         self._later_node_runs.append("later_node")
         yield ("values", self._final_state)
 
@@ -317,19 +285,9 @@ class _NodesThenLaterNode(FakeCompiledGraph):
     ("first_node", "stop_reason"),
     [
         pytest.param(
-            _agent_node_stopped_with("token_budget_reached"),
-            "token budget exceeded",
-            id="budget-agent-node-stop-reason",
-        ),
-        pytest.param(
             _classification_check_refusing(TokenBudgetReached(1000, 1000)),
             "token budget exceeded",
             id="budget-classification-check-raises",
-        ),
-        pytest.param(
-            _agent_node_stopped_with("spend_limit_reached"),
-            "spend limit reached",
-            id="spend-limit-agent-node-stop-reason",
         ),
         pytest.param(
             _classification_check_refusing(
@@ -370,6 +328,12 @@ async def test_refusal_from_a_node_ends_the_session_stopped_before_the_next_node
     assert status_calls[-1].kwargs["reason"] == stop_reason
     assert later_node_runs == []
     service.redis_service.aset_session_final_variables.assert_not_called()
+    # A refusal is a stop, not a node failure: no error card reaches the client.
+    streamed_types = [
+        json.loads(call.args[1])["message_data"]["message_type"]
+        for call in service.redis_service.aadd_graph_message.call_args_list
+    ]
+    assert "error" not in streamed_types
 
 
 @pytest.mark.asyncio

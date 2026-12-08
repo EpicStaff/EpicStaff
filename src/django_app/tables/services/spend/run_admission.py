@@ -25,7 +25,7 @@ _ALWAYS_SPENDING_KINDS = frozenset({RunKind.LLM_CONFIG, RunKind.EMBEDDING_CONFIG
 
 
 class SpendLimitRefusedError(RunAdmissionRefusedError):
-    """The organisation reached a spend limit; the body names the period, the limit and the reset."""
+    """The organisation reached a spend limit; the item's `context` holds the period, limit, spend and reset."""
 
     status_code = 429
     default_code = SPEND_LIMIT_REACHED_CODE
@@ -33,11 +33,10 @@ class SpendLimitRefusedError(RunAdmissionRefusedError):
 
     def __init__(self, reached: SpendLimitReached):
         self.log_key = f"spend_limit_reached:{reached.period}"
-        body = reached.response_body()
-        # The envelope adds `code` from `default_code`, after its own `status_code`.
-        del body["code"]
-        self.extra_response_data = body
-        super().__init__(detail=body["detail"])
+        item = reached.error_detail()
+        # The exception handler renders the item: `code` from `default_code`, `context` as is.
+        self.context = item.context
+        super().__init__(detail=item.detail)
 
 
 def flow_needs_spend_check(graph_id: int) -> bool:

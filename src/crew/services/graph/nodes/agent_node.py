@@ -2,7 +2,7 @@ from typing import Any
 
 from langgraph.types import StreamWriter
 from models.state import State
-from services.agent_task_service import AgentTaskService, raise_if_llm_call_refused
+from services.agent_task_service import AgentTaskService
 from services.graph.events import StopEvent
 from services.graph.exceptions import NodeConfigurationError
 from services.graph.nodes.agent_output_variable import agent_output_variable_value
@@ -25,7 +25,6 @@ class AgentNode(BaseNode):
         agent_node_data: AgentNodeData,
         agent_task_service: AgentTaskService,
         storage_credentials: StorageCredentials | None = None,
-        token_budget: int | None = None,
     ):
         super().__init__(
             session_id=session_id,
@@ -37,7 +36,6 @@ class AgentNode(BaseNode):
         self.agent_node_data = agent_node_data
         self.agent_task_service = agent_task_service
         self.storage_credentials = storage_credentials
-        self.token_budget = token_budget
 
     def get_output_variable_value(self, output: Any) -> Any:
         return agent_output_variable_value(output)
@@ -77,7 +75,6 @@ class AgentNode(BaseNode):
             on_event=on_agent_event,
             storage_credentials=self.storage_credentials,
         )
-        raise_if_llm_call_refused(result, self.token_budget)
 
         return {
             "message": result.get("final_text"),

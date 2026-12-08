@@ -532,3 +532,38 @@ async def test_agent_request_carries_the_org_the_session_and_the_resolved_token_
     assert agent.request is not None
     sent = {field: agent.request.get(field, "<missing>") for field in ("org_id", "session_id", "token_budget")}
     assert sent == {"org_id": 17, "session_id": 321, "token_budget": expected_budget}
+
+
+@pytest.mark.parametrize("node_kind", ["agent_node", "task_node"])
+@pytest.mark.parametrize(
+    ("stop_reason", "session_stop_reason"),
+    [
+        pytest.param("token_budget_reached", "token budget exceeded", id="token-budget"),
+        pytest.param("spend_limit_reached", "spend limit reached", id="spend-limit"),
+    ],
+)
+async def test_agent_run_refused_by_the_ledger_stops_the_session_without_an_error_card(
+    session_manager, service, client, node_kind, stop_reason, session_stop_reason
+):
+    # The agent ends the run on a refused LLM call and says why only in its stop reason.
+    refused = ("agent.result", {"final_text": None, "stop_reason": stop_reason, "token_usage": {"total_tokens": 500}})
+
+    await _run(
+        service,
+        client,
+        run=lambda: session_manager.run_session(_session_with(node_kind, 500), StopEvent()),
+        replies=[refused],
+    )
+
+    redis_service = session_manager.redis_service
+    status_calls = redis_service.aupdate_session_status.call_args_list
+    assert [(call.kwargs["status"], call.kwargs.get("reason")) for call in status_calls] == [
+        ("run", None),
+        ("stop", session_stop_reason),
+    ]
+    # Before spend limits a budget stop showed no node error, and a refusal still shows none.
+    streamed_types = [
+        json.loads(call.args[1])["message_data"]["message_type"]
+        for call in redis_service.aadd_graph_message.call_args_list
+    ]
+    assert "error" not in streamed_types

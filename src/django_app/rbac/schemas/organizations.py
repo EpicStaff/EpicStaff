@@ -167,9 +167,9 @@ ORGANIZATION_SPEND_UPDATE = {
         400: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
             description=(
-                "Validation error under `limits`, keyed by period: a limit of 0 or less, above "
-                "999999999.99, with more than 2 decimal places, blank or not a number; an "
-                "unknown period; or no `limits` at all."
+                "Validation error; each item's `attr` names the period (`limits.week`): a limit "
+                "of 0 or less, above 999999999.99, with more than 2 decimal places, blank or not "
+                "a number, or an unknown period. No `limits` at all has `attr` `limits`."
             ),
         ),
         **_SPEND_COMMON_RESPONSES,

@@ -1,6 +1,6 @@
 """A knowledge search spends the organisation's money, and is refused once its limit is reached."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -130,7 +130,16 @@ async def test_a_search_at_the_limit_is_refused_with_429_before_the_embedding_ca
 
     assert response.status_code == 429
     body = response.json()
-    assert body["code"] == "spend_limit_reached"
-    assert (body["period"], body["limit_usd"], body["spent_usd"]) == ("day", "1.00", "1.000000")
+    assert body["type"] == "client_error"
+    (error,) = body["errors"]
+    assert (error["code"], error["attr"]) == ("spend_limit_reached", None)
+    assert {key: error["context"][key] for key in ("period", "limit_usd", "spent_usd")} == {
+        "period": "day",
+        "limit_usd": "1.00",
+        "spent_usd": "1.000000",
+    }
+    assert datetime.fromisoformat(error["context"]["resets_at"]) == datetime(
+        now.year, now.month, now.day, tzinfo=UTC
+    ) + timedelta(days=1)
     embedding_api.assert_not_awaited()
     assert await redis.hget(org_spend_by_source_key(ORG_ID, now), "knowledge_search") is None

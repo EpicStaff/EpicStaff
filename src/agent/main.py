@@ -37,6 +37,10 @@ from shared.bench_log import add_bench_sink, without_bench
 from shared.knowledge.client import KnowledgeClient
 from shared.redis_streams import RedisStreamClient, StreamEnvelope, StreamMessage
 
+# The ledger is read before every model call: a Redis that stops answering must fail the
+# call, not hang the run.
+SPEND_REDIS_SOCKET_TIMEOUT_SECONDS = 5
+
 
 async def _ensure_request_group(client: RedisStreamClient) -> None:
     await client.ensure_group(
@@ -234,6 +238,8 @@ async def main() -> None:
         port=settings.REDIS_PORT,
         password=settings.REDIS_PASSWORD,
         decode_responses=True,
+        socket_timeout=SPEND_REDIS_SOCKET_TIMEOUT_SECONDS,
+        socket_connect_timeout=SPEND_REDIS_SOCKET_TIMEOUT_SECONDS,
     )
     mcp_gateway = McpToolGateway(
         FastMCPClientFactory(secrets_cryptographer),

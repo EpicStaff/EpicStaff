@@ -239,7 +239,7 @@ class OrganizationSelfServiceViewSet(viewsets.ViewSet):
 class OrganizationSpendViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
     """The active organization's spend limits and its live spend per period.
 
-    GET/PATCH /api/admin/organizations/spend/ (X-Organization-Id header). Both need
+    GET/PATCH /api/organizations/spend/ (X-Organization-Id header). Both need
     ORGANIZATIONS:update: the limits are an admin setting, and members refused by a limit
     already read the period, limit and reset in the 429. JWT-only, reads included.
     """
@@ -273,9 +273,7 @@ class OrganizationSpendViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
     @extend_schema(**ORGANIZATION_SPEND_UPDATE)
     def partial_update(self, request):
         serializer = OrganizationSpendUpdateSerializer(data=request.data)
-        if not serializer.is_valid():
-            # Raw field errors, so each sits under its period (`limits.week`) for the form.
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
         org_id = self.get_active_org_id()
         config = update_spend_limits(
             RedisService().redis_client, org_id=org_id, changes=serializer.validated_data["limits"]

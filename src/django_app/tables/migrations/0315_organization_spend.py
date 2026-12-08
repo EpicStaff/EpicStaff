@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('rbac', '0017_organizationconfig_spend_limits'),
-        ('tables', '0313_session_trigger_dispatch_root_session'),
+        ('tables', '0314_merge_20261204_1052'),
     ]
 
     operations = [

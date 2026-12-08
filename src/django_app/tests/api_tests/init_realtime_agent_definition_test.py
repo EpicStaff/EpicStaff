@@ -436,13 +436,18 @@ def test_init_realtime_is_refused_with_429_at_the_voice_agents_spend_limit(
 
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
     body = response.json()
-    assert {key: body[key] for key in ("code", "period", "limit_usd", "spent_usd", "resets_at")} == {
-        "code": "spend_limit_reached",
-        "period": "year",
-        "limit_usd": "100.00",
-        "spent_usd": "150.000000",
-        "resets_at": f"{year + 1}-01-01T00:00:00Z",
-    }
-    assert body["detail"]
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": "100.00",
+            "spent_usd": "150.000000",
+            "resets_at": f"{year + 1}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
     # No realtime session was handed to the realtime service.
     assert redis.published == []

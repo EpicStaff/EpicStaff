@@ -6,16 +6,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from redis.exceptions import RedisError
 from src.shared.redis_keys import SPEND_PERIODS, org_spend_period_key, period_bounds
 from src.shared.spend import counter_usd
-from utils.exceptions import CustomAPIExeption
+from tables.services.spend.exceptions import SpendUnavailableError
 
 WARNING_FRACTION = Decimal("0.8")
 _FRACTION_QUANTUM = Decimal("0.0001")
-
-
-class SpendUnavailableError(CustomAPIExeption):
-    status_code = 503
-    default_code = "spend_unavailable"
-    default_detail = "The organization's spend cannot be read right now. Try again shortly."
 
 
 def _state(spent_usd: Decimal, limit_usd: Decimal | None) -> str:

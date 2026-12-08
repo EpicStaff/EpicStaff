@@ -1,12 +1,16 @@
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { activeOrgInterceptor } from '../../../core/interceptors/active-org.interceptor';
+import { ActiveOrgService } from '../../../services/auth/active-org.service';
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { API_URL } from '../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../services/config';
 import { SpendingLimitsTabComponent } from './spending-limits-tab.component';
 
-const SPEND_URL = '/api/admin/organizations/spend/';
+const SPEND_URL = '/api/organizations/spend/';
+const ACTIVE_ORG = 7;
 
 function period(name: string, starts: string, resets: string, limit: string | null) {
     return {
@@ -40,6 +44,7 @@ class ResizeObserverStub {
 describe('SpendingLimitsTabComponent', () => {
     let fixture: ComponentFixture<SpendingLimitsTabComponent>;
     let http: HttpTestingController;
+    let load: TestRequest;
 
     /** The row of one period: the largest element around its limit field that holds no other field. */
     function rowOf(periodLabel: string): HTMLElement {
@@ -80,22 +85,36 @@ describe('SpendingLimitsTabComponent', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         TestBed.configureTestingModule({
             providers: [
-                provideHttpClient(),
+                // The real interceptor: the endpoint learns the organisation only from its header.
+                provideHttpClient(withInterceptors([activeOrgInterceptor])),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } as unknown as ConfigService },
+                { provide: PermissionsService, useValue: { isSuperadmin: false } },
             ],
         });
+        TestBed.inject(ActiveOrgService).set(ACTIVE_ORG);
         http = TestBed.inject(HttpTestingController);
         fixture = TestBed.createComponent(SpendingLimitsTabComponent);
         fixture.detectChanges();
-        http.expectOne({ method: 'GET', url: SPEND_URL }).flush(SPEND);
+        load = http.expectOne({ method: 'GET', url: SPEND_URL });
+        load.flush(SPEND);
         fixture.detectChanges();
         await fixture.whenStable();
         fixture.detectChanges();
     });
 
     afterEach(() => {
+        TestBed.inject(ActiveOrgService).clear();
         vi.unstubAllGlobals();
+    });
+
+    it('reads and saves the limits of the active organisation', () => {
+        type('Weekly', '100');
+        save();
+
+        const update = http.expectOne({ method: 'PATCH', url: SPEND_URL });
+        expect(load.request.headers.get('X-Organization-Id')).toBe(String(ACTIVE_ORG));
+        expect(update.request.headers.get('X-Organization-Id')).toBe(String(ACTIVE_ORG));
     });
 
     it('sends only the changed periods: a cleared limit as null and a new one with two decimals', () => {
@@ -113,7 +132,10 @@ describe('SpendingLimitsTabComponent', () => {
         save();
 
         http.expectOne({ method: 'PATCH', url: SPEND_URL }).flush(
-            { limits: { week: [serverReason] } },
+            {
+                type: 'client_error',
+                errors: [{ code: 'max_value', detail: serverReason, attr: 'limits.week', context: null }],
+            },
             { status: 400, statusText: 'Bad Request' }
         );
         fixture.detectChanges();

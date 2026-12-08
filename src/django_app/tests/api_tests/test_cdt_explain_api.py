@@ -248,3 +248,97 @@ def test_a_non_string_text_from_the_model_is_reported_as_a_failure(
     body = response.json()
     assert body["explanations"] == []
     assert [failure["id"] for failure in body["failures"]] == [BLOCK_ID]
+
+
+# ── Spend limits ──────────────────────────────────────────────────────────────
+
+COMPUTATION_STEP = "spine:pre-computation"
+CONDITION_STEP = "rule:condition"
+# One block per prompt section, so each is its own batch and its own model call.
+TWO_BATCH_BLOCKS = [
+    {"id": COMPUTATION_STEP, "block": "pre_computation", "code": "score = 1", "input_map": {}},
+    {"id": CONDITION_STEP, "block": "condition", "expression": "score > 0"},
+]
+
+
+@pytest.fixture
+def spend_redis():
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    with mock.patch.object(RedisService(), "_redis_client", redis):
+        yield redis
+
+
+@pytest.fixture
+def priced_config(acme, openai_model):
+    # 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01 per call.
+    secret = secret_service.create(text="sk-cdt-priced", org=acme, name="cdt-priced-key")
+    return LLMConfig.objects.create(
+        custom_name="priced",
+        model=openai_model,
+        org=acme,
+        api_key_secret=secret,
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+
+
+async def _answering_with_usage(**kwargs):
+    """A model that explains every step it is sent, then reports its usage after the finish chunk."""
+
+    async def stream():
+        content = json.dumps(
+            {"explanations": [{"id": block["id"], "text": "Explained."} for block in TWO_BATCH_BLOCKS]}
+        )
+        yield _chunk(content, None)
+        yield _chunk(None, "stop")
+        yield SimpleNamespace(
+            choices=[], usage=litellm.Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+        )
+
+    return stream()
+
+
+@pytest.mark.django_db
+def test_explaining_is_refused_with_429_at_the_spend_limit(acme_client, cdt_node, acme, priced_config, spend_redis):
+    from datetime import UTC, datetime
+
+    spend_redis.hset(f"org:{acme.id}:spend:limits", mapping={"year": "100.00"})
+    spend_redis.set(f"org:{acme.id}:spend:year:{datetime.now(UTC).year}", "150")
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage) as acompletion:
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    assert error_codes(response.json()) == ["spend_limit_reached"]
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_each_batchs_cost_is_added_to_the_organisations_spend_as_flow_assistant(
+    acme_client, cdt_node, acme, priced_config, spend_redis
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from src.shared.spend import counter_usd
+
+    today = datetime.now(UTC).date().isoformat()
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage):
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [item["id"] for item in response.json()["explanations"]] == [COMPUTATION_STEP, CONDITION_STEP]
+    assert counter_usd(spend_redis.get(f"org:{acme.id}:spend:day:{today}")) == Decimal("0.02")
+    by_source = spend_redis.hgetall(f"org:{acme.id}:spend:day:{today}:by_source")
+    assert {source.decode(): counter_usd(spent) for source, spent in by_source.items()} == {
+        "flow_assistant": Decimal("0.02")
+    }

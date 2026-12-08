@@ -202,6 +202,10 @@ class GraphSearchOrchestrator(AbstractSearchOrchestrator):
                     method=command.search_config.method,
                     rag_id=command.rag_id,
                 )
+                # graphrag's searchers answer an empty result for any exception, a
+                # refusal included, so it is raised here instead.
+                if spend is not None and spend.refusal is not None:
+                    raise spend.refusal
             finally:
                 # Charges what the calls since the last completion call consumed, also
                 # when the search failed.

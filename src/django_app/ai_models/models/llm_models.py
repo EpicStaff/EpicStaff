@@ -75,7 +75,7 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
         validators=[validate_finite_number, MinValueValidator(0.0)],
         help_text=(
             "USD per prompt token. Null uses litellm's price map. Set together with output_cost_per_token. "
-            "Cached prompt tokens are also counted at this price, so the session cost shown does not reflect prompt-cache discounts."
+            "Cached prompt tokens are charged at this price unless the cache read/write prices are set."
         ),
     )
     output_cost_per_token = models.FloatField(

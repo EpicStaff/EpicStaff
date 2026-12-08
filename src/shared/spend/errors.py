@@ -3,8 +3,11 @@
 from datetime import datetime
 from decimal import Decimal
 
+from foundation.schemas import ErrorDetailSchema, ErrorResponseSchema
+from pydantic import ValidationError
+
 SPEND_LIMIT_REACHED_CODE = "spend_limit_reached"
-"""The ``code`` of the 429 body that refuses work at a spend limit."""
+"""The ``code`` of the error item in the 429 that refuses work at a spend limit."""
 
 
 class SpendLimitReached(Exception):  # noqa: N818
@@ -32,47 +35,53 @@ class SpendLimitReached(Exception):  # noqa: N818
         # Shown to users as a failure reason (a RAG's `error_message`), so no figures.
         return "Spend limit reached"
 
-    def response_body(self) -> dict[str, str]:
-        """Return the JSON body of the 429 that refuses work at the limit.
+    def error_detail(self) -> ErrorDetailSchema:
+        """Return the error item a 429 refusing work at the limit carries.
 
-        Only for an exception ``check`` raised: it needs every detail.
+        ``detail`` names the period and the reset, safe to show a user; ``context`` holds
+        the figures ``spend_refusal`` rebuilds the exception from. Only for an exception
+        ``check`` raised: it needs every detail.
         """
         period_adjective = {"day": "daily", "week": "weekly", "month": "monthly", "year": "yearly"}
         limit_usd = f"{self.limit_usd:.2f}"
-        return {
-            "code": SPEND_LIMIT_REACHED_CODE,
-            "period": self.period,
-            "limit_usd": limit_usd,
-            "spent_usd": str(self.spent_usd),
-            "resets_at": self.resets_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "detail": (
+        return ErrorDetailSchema(
+            code=SPEND_LIMIT_REACHED_CODE,
+            detail=(
                 f"This organization reached its {period_adjective[self.period]} spend limit "
                 f"(${limit_usd}). It resets on {self.resets_at:%Y-%m-%d %H:%M} UTC."
             ),
-        }
+            context={
+                "period": self.period,
+                "limit_usd": limit_usd,
+                "spent_usd": f"{self.spent_usd:.6f}",
+                "resets_at": self.resets_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+        )
 
 
 def spend_refusal(response) -> SpendLimitReached | None:
     """Return the refusal an HTTP response carries, None for any other response.
 
     Args:
-        response: An ``httpx.Response``; only a 429 with the body of
-            ``SpendLimitReached.response_body`` is a refusal.
+        response: An ``httpx.Response``; only a 429 whose error envelope holds an item
+            coded ``spend_limit_reached`` (``SpendLimitReached.error_detail``) is a refusal.
     """
     if response.status_code != 429:
         return None
     try:
-        body = response.json()
-    except ValueError:
+        envelope = ErrorResponseSchema.model_validate_json(response.content)
+    except ValidationError:
         return None
-    if not isinstance(body, dict) or body.get("code") != SPEND_LIMIT_REACHED_CODE:
-        return None
-    return SpendLimitReached(
-        body["period"],
-        Decimal(body["limit_usd"]),
-        Decimal(body["spent_usd"]),
-        datetime.fromisoformat(body["resets_at"]),
-    )
+    for item in envelope.errors:
+        if item.code == SPEND_LIMIT_REACHED_CODE and item.context is not None:
+            context = item.context
+            return SpendLimitReached(
+                context["period"],
+                Decimal(context["limit_usd"]),
+                Decimal(context["spent_usd"]),
+                datetime.fromisoformat(context["resets_at"]),
+            )
+    return None
 
 
 class TokenBudgetReached(Exception):  # noqa: N818
@@ -82,3 +91,7 @@ class TokenBudgetReached(Exception):  # noqa: N818
         self.token_budget = token_budget
         self.total_tokens = total_tokens
         super().__init__(token_budget, total_tokens)
+
+    def __str__(self) -> str:
+        # Shown to users as a failure reason, so no figures: they are on the attributes.
+        return "Token budget reached"

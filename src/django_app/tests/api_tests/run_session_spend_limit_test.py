@@ -119,13 +119,19 @@ def test_flow_with_an_agent_node_is_refused_with_429_and_no_session(
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
     body = response.json()
     next_year = datetime.now(UTC).year + 1
-    assert {key: body[key] for key in ("code", "period", "limit_usd", "spent_usd", "resets_at")} == {
-        "code": "spend_limit_reached",
-        "period": "year",
-        "limit_usd": YEARLY_LIMIT,
-        "spent_usd": "150.000000",
-        "resets_at": f"{next_year}-01-01T00:00:00Z",
-    }
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": YEARLY_LIMIT,
+            "spent_usd": "150.000000",
+            "resets_at": f"{next_year}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
     assert not Session.objects.filter(graph=graph).exists()
 
 
