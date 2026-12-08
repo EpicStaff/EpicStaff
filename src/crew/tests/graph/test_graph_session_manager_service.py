@@ -13,13 +13,16 @@ import asyncio
 import importlib
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
+from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 import redis
+from clients import KnowledgeClient
 from dotdict import DotDict
 from fakeredis import FakeAsyncRedis
 from loguru import logger
@@ -30,6 +33,8 @@ from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
 from services.graph.nodes.agent_node import AgentNode
+from services.graph.nodes.knowledge_node import KnowledgeNode
+from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import RedisService
 from src.crew.services.graph import session_audit_provider
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
@@ -39,12 +44,14 @@ from src.shared.models import (
     AgentNodeData,
     AgentNodeTaskData,
     LLMConfigData,
+    KnowledgeNodeData,
     LLMData,
+    NaiveRagSearchConfig,
     SessionData,
 )
 from src.shared.models.graph_nodes import GraphData
 from src.shared.public_error import PublicErrorMessage
-from src.shared.spend import TokenBudgetReached
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from tests.graph.rebuild_counting_dict import RebuildCountingDict
 from tests.graph.recording_audit_client import RecordingAuditClient
 
@@ -213,7 +220,14 @@ class _AgentServiceAnswering:
         return self.result
 
 
-def _agent_node_stopped_by_the_budget(session_id: int, stop_event: StopEvent):
+def _agent_node_stopped_with(stop_reason: str):
+    def build(session_id: int, stop_event: StopEvent):
+        return _agent_node_stopped(session_id, stop_event, stop_reason)
+
+    return build
+
+
+def _agent_node_stopped(session_id: int, stop_event: StopEvent, stop_reason: str):
     node = AgentNode(
         session_id=session_id,
         node_name="agent_node",
@@ -231,7 +245,7 @@ def _agent_node_stopped_by_the_budget(session_id: int, stop_event: StopEvent):
         agent_task_service=_AgentServiceAnswering(
             {
                 "final_text": None,
-                "stop_reason": "token_budget_reached",
+                "stop_reason": stop_reason,
                 "token_usage": {"total_tokens": 1000},
             }
         ),
@@ -239,12 +253,52 @@ def _agent_node_stopped_by_the_budget(session_id: int, stop_event: StopEvent):
     return lambda state: node.run(state, writer=lambda message: None)
 
 
-def _classification_check_refusing(session_id: int, stop_event: StopEvent):
+def _classification_check_refusing(refusal: Exception):
     # json_llm's check raises inside the classification node, before its LLM call.
-    async def run(state):
-        raise TokenBudgetReached(1000, 1000)
+    def build(session_id: int, stop_event: StopEvent):
+        async def run(state):
+            raise refusal
 
-    return run
+        return run
+
+    return build
+
+
+SPEND_LIMIT_REFUSAL = {
+    "code": "spend_limit_reached",
+    "period": "month",
+    "limit_usd": "500.00",
+    "spent_usd": "500.210000",
+    "resets_at": "2027-01-01T00:00:00Z",
+    "detail": "This organization reached its monthly spend limit ($500.00).",
+}
+
+
+def _knowledge_node_refused_by_knowledge(continue_on_search_error: bool):
+    # knowledge_new answers the search with the 429 of a reached spend limit.
+    def build(session_id: int, stop_event: StopEvent):
+        knowledge_client = KnowledgeClient(
+            base_url="http://knowledge.test/",
+            transport=httpx.MockTransport(lambda request: httpx.Response(429, json=SPEND_LIMIT_REFUSAL)),
+        )
+        node = KnowledgeNode(
+            session_id=session_id,
+            node_name="knowledge_node",
+            stop_event=stop_event,
+            input_map={},
+            output_variable_path=None,
+            collection_id=5,
+            rag_type_id="naive:2",
+            query="what is indexed",
+            rag_search_config=NaiveRagSearchConfig(),
+            knowledge_search_service=KnowledgeSearchService(
+                redis_service=Mock(), knowledge_client=knowledge_client
+            ),
+            continue_on_search_error=continue_on_search_error,
+        )
+        return lambda state: node.run(state, writer=lambda message: None)
+
+    return build
 
 
 class _NodesThenLaterNode(FakeCompiledGraph):
@@ -263,14 +317,47 @@ class _NodesThenLaterNode(FakeCompiledGraph):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "first_node",
+    ("first_node", "stop_reason"),
     [
-        pytest.param(_agent_node_stopped_by_the_budget, id="agent-node-stop-reason"),
-        pytest.param(_classification_check_refusing, id="classification-check-raises"),
+        pytest.param(
+            _agent_node_stopped_with("token_budget_reached"),
+            "token budget exceeded",
+            id="budget-agent-node-stop-reason",
+        ),
+        pytest.param(
+            _classification_check_refusing(TokenBudgetReached(1000, 1000)),
+            "token budget exceeded",
+            id="budget-classification-check-raises",
+        ),
+        pytest.param(
+            _agent_node_stopped_with("spend_limit_reached"),
+            "spend limit reached",
+            id="spend-limit-agent-node-stop-reason",
+        ),
+        pytest.param(
+            _classification_check_refusing(
+                SpendLimitReached(
+                    "month", Decimal("500.00"), Decimal("500.210000"), datetime(2027, 1, 1, tzinfo=UTC)
+                )
+            ),
+            "spend limit reached",
+            id="spend-limit-classification-check-raises",
+        ),
+        pytest.param(
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=False),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429",
+        ),
+        pytest.param(
+            # Skipping a busy knowledge service must not skip a reached spend limit.
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=True),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429-continue-on-search-error",
+        ),
     ],
 )
-async def test_budget_stop_from_a_node_ends_the_session_stopped_before_the_next_node(
-    service, monkeypatch, first_node
+async def test_refusal_from_a_node_ends_the_session_stopped_before_the_next_node(
+    service, monkeypatch, first_node, stop_reason
 ):
     session_id = 1
     stop_event = StopEvent()
@@ -283,9 +370,56 @@ async def test_budget_stop_from_a_node_ends_the_session_stopped_before_the_next_
 
     status_calls = service.redis_service.aupdate_session_status.call_args_list
     assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
-    assert status_calls[-1].kwargs["reason"] == "token budget exceeded"
+    assert status_calls[-1].kwargs["reason"] == stop_reason
     assert later_node_runs == []
     service.redis_service.aset_session_final_variables.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_knowledge_search_refused_for_the_spend_limit_names_the_sessions_organisation_and_stops_it(
+    service,
+):
+    # The real graph builder runs, so how the organisation reaches the search is left to the code.
+    search_requests: list[dict] = []
+
+    def knowledge_service(request: httpx.Request) -> httpx.Response:
+        search_requests.append(json.loads(request.content))
+        return httpx.Response(429, json=SPEND_LIMIT_REFUSAL)
+
+    service.knowledge_search_service = KnowledgeSearchService(
+        redis_service=Mock(),
+        knowledge_client=KnowledgeClient(
+            base_url="http://knowledge.test/", transport=httpx.MockTransport(knowledge_service)
+        ),
+    )
+    session_data = SessionData(
+        id=9,
+        org_id=4,
+        graph=GraphData(
+            name="g",
+            entrypoint="knowledge_node",
+            end_node=None,
+            knowledge_node_list=[
+                KnowledgeNodeData(
+                    node_name="knowledge_node",
+                    collection_id=5,
+                    rag_type_id="naive:2",
+                    query="what is indexed",
+                    rag_search_config=NaiveRagSearchConfig(),
+                    input_map={},
+                )
+            ],
+        ),
+        initial_state={},
+        audit_retention_days=0,
+    )
+
+    await service.run_session(session_data, StopEvent())
+
+    assert [(body["org_id"], body["session_id"]) for body in search_requests] == [(4, 9)]
+    status_calls = service.redis_service.aupdate_session_status.call_args_list
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == "spend limit reached"
 
 
 @pytest.mark.parametrize("token_budget", [0, -5])

@@ -241,7 +241,7 @@ class DefaultAgentLoop(AgentLoop):
     the loop and return a partial ``LoopResult``.
 
     With ``redis`` set, every LLM call is first checked against the session's token
-    budget (``shared.spend.acheck``) and its usage is added to the session total right
+    budget and the organisation's spend limits (``shared.spend.acheck``) and its usage is added to the session total right
     after it (``shared.spend.arecord``). A refused call ends the loop with
     ``TOKEN_BUDGET_REACHED`` or ``SPEND_LIMIT_REACHED`` and never reaches the fallback LLM.
     """
@@ -667,7 +667,11 @@ class DefaultAgentLoop(AgentLoop):
         args_str: str,
         timeout: float | None = None,
     ) -> ToolResult:
-        """Coalesce all tool-execution failure modes into ``ToolResult(is_error=True)``."""
+        """Coalesce all tool-execution failure modes into ``ToolResult(is_error=True)``.
+
+        Raises:
+            SpendLimitReached: The tool's provider call was refused at the spend limit.
+        """
         try:
             args = json.loads(args_str) if args_str else {}
 
@@ -699,6 +703,11 @@ class DefaultAgentLoop(AgentLoop):
                 content=f"Tool '{name}' timed out after {timeout}s",
                 is_error=True,
             )
+
+        except SpendLimitReached:
+            # A tool's own provider call refused at the spend limit ends the run, like the
+            # loop's own LLM call does; the model gets no result to retry.
+            raise
 
         except Exception as error:
             return ToolResult(

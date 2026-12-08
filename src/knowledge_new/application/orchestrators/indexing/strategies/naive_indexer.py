@@ -25,6 +25,7 @@ from infrastructure.naive.embedders import build_embedder
 from infrastructure.token_estimation import qualified_model_name
 from infrastructure.usage_cost import embedding_cost
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 
 
 class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
@@ -98,8 +99,9 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 if not indexed_chunks:
                     raise ChunksNotIndexedError(document_id=document.id, rag_id=rag.id)
 
-            # An unreachable storage fails every document alike: the run fails instead.
-            except (RepositoryError, ContentStorageUnavailableError):
+            # An unreachable storage fails every document alike, and a reached spend limit
+            # refuses every later embedding: the run fails instead.
+            except (RepositoryError, ContentStorageUnavailableError, SpendLimitReached):
                 raise
 
             except Exception as e:
@@ -178,7 +180,10 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             embedding_config.provider, embedding_config.model
         )
         return build_embedder(
-            embedding_config.provider, command.embedding_api_key, embedding_config
+            embedding_config.provider,
+            command.embedding_api_key,
+            embedding_config,
+            self.spend_meter,
         )
 
     async def _get_documents_under_uow(self, rag_id: int, ids: frozenset[int]) -> list[Document]:

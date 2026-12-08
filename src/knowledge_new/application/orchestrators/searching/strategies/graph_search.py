@@ -27,7 +27,7 @@ from infrastructure.graphrag.model_access import (
     apply_request_access,
     completion_call_arguments,
 )
-from infrastructure.graphrag.usage_metrics import track_usage
+from infrastructure.graphrag.usage_metrics import GraphSpend, track_usage
 from infrastructure.grounding_guard import apply_grounding_guard
 from infrastructure.prompt_patching import patch_graphrag_prompts
 from infrastructure.token_estimation import qualified_model_name
@@ -116,9 +116,9 @@ class GraphSearchOrchestrator(AbstractSearchOrchestrator):
         ),
     }
 
-    def __init__(self, uow, cryptographer):
+    def __init__(self, uow, cryptographer, spend_meter=None):
         patch_graphrag_prompts()
-        super().__init__(uow, cryptographer)
+        super().__init__(uow, cryptographer, spend_meter)
 
     async def on_execute(self, command: RunSearch) -> SearchResult:
         async with self.uow:
@@ -179,25 +179,50 @@ class GraphSearchOrchestrator(AbstractSearchOrchestrator):
         if callable(extra_kwargs):
             extra_kwargs = extra_kwargs(command.search_config, method_config, files)
 
+        spend = self._graph_spend(pricing)
         # The grounding judge's LLM call is part of the search, so it is metered too.
-        with track_usage(config) as tally:
-            result, context = await specs.searcher(
-                query=command.query,
-                config=config,
-                **files,
-                **extra_kwargs,
-            )
+        with track_usage(config, spend) as tally:
+            try:
+                # The query embedding is not a completion call, so the limit is checked
+                # up front.
+                if spend is not None:
+                    await spend.admit(tally)
+                result, context = await specs.searcher(
+                    query=command.query,
+                    config=config,
+                    **files,
+                    **extra_kwargs,
+                )
 
-            result = await apply_grounding_guard(
-                query=command.query,
-                response=result,
-                context=context,
-                config=config,
-                method=command.search_config.method,
-                rag_id=command.rag_id,
-            )
+                result = await apply_grounding_guard(
+                    query=command.query,
+                    response=result,
+                    context=context,
+                    config=config,
+                    method=command.search_config.method,
+                    rag_id=command.rag_id,
+                )
+            finally:
+                # Charges what the calls since the last completion call consumed, also
+                # when the search failed.
+                if spend is not None:
+                    await spend.record(tally)
 
         return SearchResult(result=result, usage=self._usage(tally, pricing))
+
+    def _graph_spend(self, pricing: GraphPricingConfig | None) -> GraphSpend | None:
+        """Charge the search to the organisation as it goes; None for an unmetered search.
+
+        An unpriced model counts as $0.
+        """
+        if self.spend_meter is None:
+            return None
+
+        def price(tally: UsageTally) -> float:
+            usage = self._usage(tally, pricing)
+            return (usage.embedding_cost_usd or 0.0) + (usage.llm_cost_usd or 0.0)
+
+        return GraphSpend(self.spend_meter, price)
 
     async def _get_pricing(self, rag_id: int) -> GraphPricingConfig | None:
         """Return the RAG's model names and custom prices, None when they cannot be resolved.

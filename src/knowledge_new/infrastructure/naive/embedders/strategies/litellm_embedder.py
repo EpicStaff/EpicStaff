@@ -3,7 +3,9 @@ import settings
 from application.ports import AbstractEmbedder
 from domain.models import Embedding, EmbeddingConfig
 from infrastructure.database.mappers.embedding_arguments import embedding_call_arguments
+from infrastructure.spend_meter import SpendMeter
 from infrastructure.token_estimation import count_tokens_batch, qualified_model_name
+from infrastructure.usage_cost import embedding_cost
 from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
 from src.shared.models.ai_providers import EmbedderConfigData
 
@@ -31,10 +33,22 @@ def _connection_arguments(config: EmbeddingConfig, api_key: str | None) -> dict:
 
 
 class LiteLLMEmbedder(AbstractEmbedder):
-    """Embed text through litellm, naming the model with the shared rule for `config.provider`."""
+    """Embed text through litellm, naming the model with the shared rule for `config.provider`.
+
+    With a `meter`, each call is refused at the organisation's spend limit and its cost
+    is recorded right after it.
+    """
+
+    def __init__(
+        self, api_key: str | None, config: EmbeddingConfig, meter: SpendMeter | None = None
+    ):
+        super().__init__(api_key, config)
+        self.meter = meter
 
     async def _embed(self, text: str) -> Embedding:
         text = text.replace("\n", " ")
+        if self.meter is not None:
+            await self.meter.check()
         model = litellm_call_model(
             self.config.provider, self.config.model, self.config.connection.get("deployment_id")
         )
@@ -50,7 +64,13 @@ class LiteLLMEmbedder(AbstractEmbedder):
         )
         result = response.data
         vector = result[0]["embedding"] if result else []
-        return Embedding(vector=vector, tokens=await self._billed_tokens(response, text))
+        tokens = await self._billed_tokens(response, text)
+        if self.meter is not None:
+            cost_usd = embedding_cost(
+                qualified_model_name(self.config.provider, self.config.model), tokens
+            )
+            await self.meter.record(prompt_tokens=tokens, cost_usd=cost_usd)
+        return Embedding(vector=vector, tokens=tokens)
 
     async def _billed_tokens(self, response, text: str) -> int:
         """Return the prompt tokens the provider reported for `response`.

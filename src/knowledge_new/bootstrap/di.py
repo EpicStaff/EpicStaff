@@ -8,6 +8,7 @@ from infrastructure.document_content_reader import S3DocumentContentReader
 from infrastructure.graphrag.artifact_store import S3ArtifactStore
 from infrastructure.graphrag.s3_bucket import open_bucket
 from litestar.di import Provide
+from redis.asyncio import Redis
 
 __all__ = ["get_dependencies"]
 
@@ -67,6 +68,17 @@ def artifact_store() -> S3ArtifactStore:
 @register(use_cache=True, sync_to_thread=False)
 def content_reader() -> S3DocumentContentReader:
     return S3DocumentContentReader(_knowledge_bucket())
+
+
+@register(use_cache=True, sync_to_thread=False)
+def redis() -> Redis:
+    """The spend ledger's connection: knowledge_new keeps nothing else in Redis."""
+    return Redis(
+        host=settings.REDIS_HOST,
+        port=settings.REDIS_PORT,
+        password=settings.REDIS_PASSWORD,
+        decode_responses=True,
+    )
 
 
 @register(use_cache=True, sync_to_thread=False)

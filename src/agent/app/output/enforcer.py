@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from loguru import logger
 
-from app.constants import FAILURE_STOP_REASONS
+from app.constants import FAILURE_STOP_REASONS, REFUSAL_STOP_REASONS
 from app.exceptions import AgentServiceError, SchemaValidationError
 from app.logging_utils import redact_value
 from app.loop.agent_loop import AgentLoop
@@ -24,12 +24,16 @@ class EnforcementResult:
     Carries the parsed answer plus the token usage, iterations, and tool
     invocations accumulated across every retry attempt the enforcer drove
     internally, so callers can fold them into the final ``LoopResult``.
+
+    ``refused_stop_reason`` is set, and ``parsed`` is ``None``, when the spend
+    ledger refused an LLM call: enforcement ended without an answer.
     """
 
-    parsed: dict
+    parsed: dict | None
     token_usage: TokenUsage
     iterations: int
     tool_invocations: int
+    refused_stop_reason: str | None = None
 
 
 class StructuredOutputEnforcer:
@@ -65,6 +69,17 @@ class StructuredOutputEnforcer:
                 raise AgentServiceError(
                     result.error
                     or f"agent loop failed ({result.stop_reason}) during schema enforcement"
+                )
+
+            if result.stop_reason in REFUSAL_STOP_REASONS:
+                # Every retry would be refused too; the refusal ends the run.
+                context.tool_choice = None
+                return EnforcementResult(
+                    parsed=None,
+                    token_usage=usage,
+                    iterations=iterations,
+                    tool_invocations=tool_invocations,
+                    refused_stop_reason=result.stop_reason,
                 )
 
             if capture.args is None:

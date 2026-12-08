@@ -81,6 +81,7 @@ def _subgraph_node(
             "key_value_client": None,
             "subflow_dispatch_client": None,
             "secrets_cryptographer": None,
+            "token_budget": None,
             **services,
         }
     )

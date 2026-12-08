@@ -2,7 +2,7 @@ from typing import Any
 
 from langgraph.types import StreamWriter
 from models.state import State
-from services.agent_task_service import AgentTaskService, raise_if_token_budget_reached
+from services.agent_task_service import AgentTaskService, raise_if_llm_call_refused
 from services.graph.events import StopEvent
 from services.graph.nodes.agent_output_variable import agent_output_variable_value
 from services.graph.nodes.agent_stream_events import AgentStreamEventForwarder
@@ -76,7 +76,7 @@ class TaskNode(BaseNode):
             on_event=on_agent_event,
             storage_credentials=self.storage_credentials,
         )
-        raise_if_token_budget_reached(result, self.token_budget)
+        raise_if_llm_call_refused(result, self.token_budget)
 
         final_text = result.get("final_text")
         if self.task_node_data.remember_output and final_text:

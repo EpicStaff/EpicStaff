@@ -23,7 +23,11 @@ from rbac.views.auth import (
 )
 from rbac.views.memberships import MembershipAdminViewSet
 from rbac.views.organization_retention import OrganizationRetentionAdminViewSet
-from rbac.views.organizations import OrganizationAdminViewSet, OrganizationSelfServiceViewSet
+from rbac.views.organizations import (
+    OrganizationAdminViewSet,
+    OrganizationSelfServiceViewSet,
+    OrganizationSpendViewSet,
+)
 from rbac.views.permissions import (
     MyOrgsPermissionsView,
     MyPermissionsView,
@@ -144,6 +148,11 @@ urlpatterns = [
         "api/admin/organizations/settings/",
         OrganizationSelfServiceViewSet.as_view({"patch": "partial_update"}),
         name="organization-self-settings",
+    ),
+    path(
+        "api/admin/organizations/spend/",
+        OrganizationSpendViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="organization-spend",
     ),
     path(
         "api/admin/organizations/<int:pk>/retention/",

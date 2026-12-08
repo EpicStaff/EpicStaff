@@ -132,6 +132,7 @@ KEY_REFUSED = {
     # Governance writes: JWT-only through `RestrictApiKeyToUserKeyReads`.
     "api/admin/memberships/<int:pk>/",
     "api/admin/organizations/settings/",
+    "api/admin/organizations/spend/",
     "api/admin/^organizations/(?P<pk>[0-9]+)/deactivate/$",
     "api/admin/^organizations/(?P<pk>[0-9]+)/reactivate/$",
     "api/admin/^users/(?P<pk>[0-9]+)/$",

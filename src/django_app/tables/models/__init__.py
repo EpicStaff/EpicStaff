@@ -98,6 +98,7 @@ from .llm_models import (
     SystemOneConfig,
 )
 from .mcp_models import McpTool
+from .organization_spend_models import OrganizationSpend
 from .python_models import (
     PythonCode,
     PythonCodeResult,
@@ -215,6 +216,7 @@ __all__ = [
     "MetadataMixin",
     "NextVal",
     "OpenAIRealtimeConfig",
+    "OrganizationSpend",
     "Process",
     "PythonCode",
     "PythonCodeResult",

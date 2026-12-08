@@ -1,5 +1,6 @@
 """
-The agent loop checks the session's token budget before every LLM call and records
+The agent loop checks the session's token budget and the organisation's spend limits
+before every LLM call and records
 each call's usage in the session's Redis hash right after it, so a run is stopped
 before it spends past the budget and the session total is live while the run goes on.
 
@@ -10,8 +11,12 @@ they do in production. Redis is ``fakeredis``; the LLM is a scripted fake.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from functools import partial
 
+import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 
@@ -21,8 +26,19 @@ from app.loop.agent_loop import DefaultAgentLoop
 from app.resources.resolver import AgentResolver
 from app.runners.deps import RunnerDependencies
 from app.runners.single_task import SingleTaskRunner
-from shared.models.agent_service import AgentRequest, AgentSpec, LoopResult, RunType, ToolResult
-from shared.models.ai_providers import LLMConfigData, LLMData
+from shared.knowledge import client as knowledge_client_module
+from shared.knowledge.client import KnowledgeClient
+from shared.models.agent_service import (
+    AgentRequest,
+    AgentSpec,
+    CollectionSpec,
+    LoopResult,
+    RunType,
+    SearchConfigEntry,
+    ToolResult,
+)
+from shared.models.ai_providers import EmbedderConfigData, EmbedderData, LLMConfigData, LLMData
+from shared.models.knowledge import NaiveRagSearchConfig
 from shared.redis_keys.session_token_usage import session_token_usage_key
 from tests.cancellation import never_cancelled
 from tests.secret_sealing import agent_cryptographer
@@ -106,7 +122,30 @@ def _final_answer(usage: LLMChunk) -> list[LLMChunk]:
     return [LLMChunk(delta_text="done"), LLMChunk(finish_reason="stop"), usage]
 
 
-async def _run(redis: FakeAsyncRedis, llm: SnapshottingLLM, token_budget: int | None) -> FinalResultEmitter:
+KNOWLEDGE_COLLECTION = CollectionSpec(
+    unique_name="collection:5",
+    collection_id=5,
+    name="handbook",
+    search_configs=[
+        SearchConfigEntry(
+            rag_id=2,
+            rag_type="naive",
+            search_config=NaiveRagSearchConfig(),
+            embedder=EmbedderData(provider="openai", config=EmbedderConfigData(model="text-embedding-3-small")),
+        )
+    ],
+)
+KNOWLEDGE_TOOL = "search_handbook_naive"
+
+
+async def _run(
+    redis: FakeAsyncRedis,
+    llm: SnapshottingLLM,
+    token_budget: int | None,
+    output_schema: dict | None = None,
+    knowledge_client: KnowledgeClient | None = None,
+) -> FinalResultEmitter:
+    collections = [KNOWLEDGE_COLLECTION] if knowledge_client is not None else []
     agent = AgentSpec(
         id=1,
         name="test-agent",
@@ -114,19 +153,21 @@ async def _run(redis: FakeAsyncRedis, llm: SnapshottingLLM, token_budget: int | 
         llm=PRIMARY_LLM,
         fallback_llm=FALLBACK_LLM,
         max_iter=5,
+        collection_refs=[collection.unique_name for collection in collections],
     )
     request = AgentRequest(
         correlation_id="test-corr",
         run_type=RunType.SINGLE_TASK,
         agents=[agent],
-        payload={"task_instructions": "Look it up."},
+        collections=collections,
+        payload={"task_instructions": "Look it up.", "output_schema": output_schema},
         org_id=ORG_ID,
         session_id=SESSION_ID,
         token_budget=token_budget,
     )
     runner = SingleTaskRunner(
         RunnerDependencies(
-            resolver=AgentResolver(sandbox=None, mcp_gateway=None),
+            resolver=AgentResolver(sandbox=None, mcp_gateway=None, knowledge_client=knowledge_client),
             loop=DefaultAgentLoop(llm, agent_cryptographer(), redis=redis),
         )
     )
@@ -197,3 +238,102 @@ async def test_each_llm_call_is_in_the_session_total_before_the_next_call_starts
             "total_cost_usd": 0.004,
         },
     ]
+
+
+async def _organisation_at_its_yearly_limit(redis: FakeAsyncRedis) -> None:
+    year = datetime.now(UTC).year
+    await redis.hset(f"org:{ORG_ID}:spend:limits", mapping={"year": "100.00"})
+    await redis.set(f"org:{ORG_ID}:spend:year:{year}", "100")
+
+
+async def test_organisation_at_its_spend_limit_stops_the_run_before_any_llm_call(redis):
+    await _organisation_at_its_yearly_limit(redis)
+    llm = SnapshottingLLM(redis, [_final_answer(_usage(10, 5, 0, 0.001))] * 2)
+
+    emitter = await _run(redis, llm, token_budget=None)
+
+    assert emitter.errors == []
+    (result,) = emitter.finals
+    assert result.stop_reason == "spend_limit_reached"
+    # Neither the primary nor the fallback LLM was called.
+    assert llm.called_models == []
+
+
+async def _session_at_its_token_budget(redis: FakeAsyncRedis) -> int:
+    await redis.hset(SESSION_KEY, mapping={"total_tokens": 1000})
+    return 1000
+
+
+ANSWER_SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+
+
+@pytest.mark.parametrize(
+    ("refuse", "stop_reason"),
+    [
+        pytest.param(_session_at_its_token_budget, "token_budget_reached", id="token-budget"),
+        pytest.param(_organisation_at_its_yearly_limit, "spend_limit_reached", id="spend-limit"),
+    ],
+)
+async def test_task_with_an_output_schema_is_not_retried_after_a_refused_llm_call(redis, refuse, stop_reason):
+    # Each arrangement returns the run's token budget: the session's, or none for the spend limit.
+    token_budget = await refuse(redis)
+    llm = SnapshottingLLM(redis, [_final_answer(_usage(10, 5, 0, 0.001))] * 5)
+
+    emitter = await _run(redis, llm, token_budget=token_budget, output_schema=ANSWER_SCHEMA)
+
+    # A refusal is a stop, not a schema failure: the session ends stopped, not in error.
+    assert emitter.errors == []
+    (result,) = emitter.finals
+    assert result.stop_reason == stop_reason
+    assert llm.called_models == []
+
+
+SPEND_LIMIT_REFUSAL = {
+    "code": "spend_limit_reached",
+    "period": "month",
+    "limit_usd": "500.00",
+    "spent_usd": "500.210000",
+    "resets_at": "2027-01-01T00:00:00Z",
+    "detail": "This organization reached its monthly spend limit ($500.00).",
+}
+
+
+async def test_knowledge_search_refused_for_the_spend_limit_ends_the_run_without_another_llm_call(
+    redis, monkeypatch
+):
+    search_requests: list[dict] = []
+
+    def knowledge_service(request: httpx.Request) -> httpx.Response:
+        search_requests.append(json.loads(request.content))
+        return httpx.Response(429, json=SPEND_LIMIT_REFUSAL)
+
+    # knowledge_new is the external service here: its HTTP answers come from this transport.
+    monkeypatch.setattr(
+        knowledge_client_module.httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(knowledge_service)),
+    )
+    knowledge_client = KnowledgeClient("http://knowledge.test/")
+    await knowledge_client.start()
+    search_call = [
+        LLMChunk(
+            tool_call_fragment=ToolCallFragment(
+                id="c1", name=KNOWLEDGE_TOOL, arguments_delta='{"query": "refund policy"}'
+            )
+        ),
+        LLMChunk(finish_reason="tool_calls"),
+        _usage(10, 5, 0, 0.001),
+    ]
+    llm = SnapshottingLLM(redis, [search_call, _final_answer(_usage(10, 5, 0, 0.001))])
+
+    try:
+        emitter = await _run(redis, llm, token_budget=None, knowledge_client=knowledge_client)
+    finally:
+        await knowledge_client.stop()
+
+    assert emitter.errors == []
+    (result,) = emitter.finals
+    assert result.stop_reason == "spend_limit_reached"
+    # Only the call that asked for the search: the refusal is not handed back to the model.
+    assert llm.called_models == ["openai/fake-model"]
+    assert [(body["org_id"], body["session_id"]) for body in search_requests] == [(ORG_ID, SESSION_ID)]

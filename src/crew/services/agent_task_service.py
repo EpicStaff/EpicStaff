@@ -49,7 +49,7 @@ from src.shared.models.agent_service import (
 )
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.redis_streams import StreamEnvelope, agent_result_stream
-from src.shared.spend import TokenBudgetReached
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 
 LIVE_EVENT_TYPES = frozenset(
     {
@@ -67,15 +67,19 @@ LIVE_EVENT_TYPES = frozenset(
 class AgentTaskError(Exception): ...
 
 
-def raise_if_token_budget_reached(result: dict, token_budget: int | None) -> None:
-    """Turn an agent run the session's token budget stopped into ``TokenBudgetReached``.
+def raise_if_llm_call_refused(result: dict, token_budget: int | None) -> None:
+    """Turn an agent run the spend ledger stopped into ``TokenBudgetReached`` / ``SpendLimitReached``.
 
     The agent refused the run's next LLM call; raising stops the session instead of
-    handing the partial answer to the next node.
+    handing the partial answer to the next node. The agent reports a spend-limit stop
+    only by its stop reason, so ``SpendLimitReached`` carries no details.
     """
-    if result.get("stop_reason") == StopReason.TOKEN_BUDGET_REACHED:
+    stop_reason = result.get("stop_reason")
+    if stop_reason == StopReason.TOKEN_BUDGET_REACHED:
         total_tokens = (result.get("token_usage") or {}).get("total_tokens", 0)
         raise TokenBudgetReached(token_budget, total_tokens)
+    if stop_reason == StopReason.SPEND_LIMIT_REACHED:
+        raise SpendLimitReached()
 
 
 class AgentTaskTimeoutError(AgentTaskError): ...

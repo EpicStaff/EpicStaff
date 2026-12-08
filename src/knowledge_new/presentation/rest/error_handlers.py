@@ -20,6 +20,7 @@ from domain.errors import (
 )
 from litestar import Request, Response, status_codes
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 
 __all__ = ["get_error_handlers"]
 
@@ -123,6 +124,14 @@ def handle_graph_artifacts_not_ready(request, error: Exception) -> Response:
 @registry(RagInProcessingError)
 def handle_rag_in_processing(request, error: Exception) -> Response:
     return create_response(request, status_codes.HTTP_409_CONFLICT, "rag_in_processing", error)
+
+
+@registry(SpendLimitReached)
+def handle_spend_limit_reached(request: Request, error: SpendLimitReached) -> Response:
+    # The callers stop their session on this code, so the body is the shared refusal one.
+    return Response(
+        content=error.response_body(), status_code=status_codes.HTTP_429_TOO_MANY_REQUESTS
+    )
 
 
 # Registered by status code, Litestar's fallback for any exception that no handler

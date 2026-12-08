@@ -76,6 +76,8 @@ class StopReason(StrEnum):
 
 
 FAILURE_STOP_REASONS = frozenset({StopReason.LLM_ERROR, StopReason.TIMEOUT})
+REFUSAL_STOP_REASONS = frozenset({StopReason.SPEND_LIMIT_REACHED, StopReason.TOKEN_BUDGET_REACHED})
+"""The spend ledger refused an LLM call: the run ends there, with nothing more to retry."""
 
 
 class SearchConfigEntry(BaseModel):

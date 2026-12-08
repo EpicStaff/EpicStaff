@@ -2,6 +2,7 @@ import abc
 
 from domain.errors import EmbeddingError
 from domain.models import Embedding, EmbeddingConfig
+from src.shared.spend import SpendLimitReached
 
 
 class AbstractEmbedder(abc.ABC):
@@ -18,10 +19,13 @@ class AbstractEmbedder(abc.ABC):
             text: The text to embed.
 
         Raises:
-            EmbeddingError: If embedding fails for any reason.
+            SpendLimitReached: The organisation's spend limit refuses the call.
+            EmbeddingError: If embedding fails for any other reason.
         """
         try:
             return await self._embed(text)
+        except SpendLimitReached:
+            raise
         except Exception as e:
             # Provider and model only: the cause can carry the key or connection values.
             raise EmbeddingError(
@@ -34,6 +38,6 @@ class AbstractEmbedder(abc.ABC):
     async def _embed(self, text: str) -> Embedding:
         """Return the embedding vector for `text` and the tokens it consumed.
 
-        `embed` translates any error into `EmbeddingError`, so implementations
-        need not wrap exceptions themselves.
+        `embed` translates any error but `SpendLimitReached` into `EmbeddingError`, so
+        implementations need not wrap exceptions themselves.
         """

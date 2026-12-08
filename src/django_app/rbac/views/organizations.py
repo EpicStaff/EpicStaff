@@ -1,22 +1,29 @@
 import dataclasses
 
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from tables.services.redis_service import RedisService
+from tables.services.spend.limits import update_spend_limits
+from tables.services.spend.summary import period_summary
 
-from rbac.access.gates import HasOrgPermission, RestrictApiKeyToUserKeyReads
+from rbac.access.gates import DenyApiKeyAuth, HasOrgPermission, RestrictApiKeyToUserKeyReads
 from rbac.access.org_context import OrgContextService
+from rbac.exceptions import OrganizationNotFoundError, OrgMembershipRequiredError
 from rbac.governance.organizations import (
     OrganizationManagementService,
 )
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
-from rbac.models import Organization
+from rbac.models import Organization, OrganizationConfig
 from rbac.models.enums import Permission, ResourceType
 from rbac.schemas.organizations import (
     ORGANIZATION_SETTINGS_UPDATE,
+    ORGANIZATION_SPEND_GET,
+    ORGANIZATION_SPEND_UPDATE,
     ORGANIZATIONS_CREATE_POST,
     ORGANIZATIONS_DEACTIVATE_POST,
     ORGANIZATIONS_DESTROY_DELETE,
@@ -25,11 +32,14 @@ from rbac.schemas.organizations import (
     ORGANIZATIONS_RETRIEVE_GET,
     ORGANIZATIONS_UPDATE_PATCH,
 )
+from rbac.scoping.mixins import OrgScopedResolverMixin
 from rbac.serializers.delete import OrganizationDeleteReportSerializer
 from rbac.serializers.organizations import (
     OrganizationListResponseSerializer,
     OrganizationResponseSerializer,
     OrganizationSettingsUpdateSerializer,
+    OrganizationSpendSerializer,
+    OrganizationSpendUpdateSerializer,
 )
 from rbac.validation.hard_delete import HardDeleteValidationService
 from rbac.validation.organization import (
@@ -224,3 +234,60 @@ class OrganizationSelfServiceViewSet(viewsets.ViewSet):
             audit_retention_days=serializer.validated_data["audit_retention_days"],
         )
         return Response(OrganizationResponseSerializer(org).data)
+
+
+class OrganizationSpendViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
+    """The active organization's spend limits and its live spend per period.
+
+    GET/PATCH /api/admin/organizations/spend/ (X-Organization-Id header). Both need
+    ORGANIZATIONS:update: the limits are an admin setting, and members refused by a limit
+    already read the period, limit and reset in the 429. JWT-only, reads included.
+    """
+
+    # Names the served model for user-action and plugin-activity records (`model_of`); never
+    # queried, every action reads through its own lookup.
+    queryset = Organization.objects.none()
+
+    authentication_classes = [JwtAuthentication, ApiKeyAuthentication]
+    # DenyApiKeyAuth before the verb gate, so a key is refused before any org lookup.
+    permission_classes = [IsAuthenticated, DenyApiKeyAuth, HasOrgPermission]
+
+    rbac_resource_type = ResourceType.ORGANIZATIONS
+    rbac_action_map = {"retrieve": Permission.UPDATE, "partial_update": Permission.UPDATE}
+
+    def check_permissions(self, request):
+        # An organisation the caller may not act in is answered as missing, as on the other
+        # admin surfaces: a 403 would confirm that it exists.
+        try:
+            super().check_permissions(request)
+        except OrgMembershipRequiredError as error:
+            raise OrganizationNotFoundError() from error
+
+    @extend_schema(**ORGANIZATION_SPEND_GET)
+    def retrieve(self, request):
+        org_id = self.get_active_org_id()
+        return self._spend_response(
+            org_id, OrganizationConfig.objects.filter(org_id=org_id).first()
+        )
+
+    @extend_schema(**ORGANIZATION_SPEND_UPDATE)
+    def partial_update(self, request):
+        serializer = OrganizationSpendUpdateSerializer(data=request.data)
+        if not serializer.is_valid():
+            # Raw field errors, so each sits under its period (`limits.week`) for the form.
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        org_id = self.get_active_org_id()
+        config = update_spend_limits(
+            RedisService().redis_client, org_id=org_id, changes=serializer.validated_data["limits"]
+        )
+        return self._spend_response(org_id, config)
+
+    @staticmethod
+    def _spend_response(org_id: int, config: OrganizationConfig | None) -> Response:
+        limits = (
+            config.spend_limits() if config is not None else OrganizationConfig().spend_limits()
+        )
+        periods = period_summary(
+            RedisService().redis_client, org_id=org_id, limits=limits, now=timezone.now()
+        )
+        return Response(OrganizationSpendSerializer({"limits": limits, "periods": periods}).data)

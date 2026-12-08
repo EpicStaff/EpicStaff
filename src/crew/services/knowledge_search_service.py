@@ -116,6 +116,7 @@ class KnowledgeSearchService:
         session_id: int | None = None,
         node_name: str | None = None,
         execution_order: int | None = None,
+        org_id: int | None = None,
     ) -> list[str]:
         """
         Search knowledge using specified RAG implementation.
@@ -130,16 +131,19 @@ class KnowledgeSearchService:
             timeout: Timeout in seconds. If None, resolved automatically by rag_type.
             writer: Stream writer to emit the `extracted_chunks` graph message to.
                 If None, no message is emitted.
-            session_id: Session the search was run for. Only used when `writer` is set.
+            session_id: Session the search was run for; its total counts the search's tokens.
             node_name: Name of the calling node. Only used when `writer` is set.
             execution_order: Execution order of the calling node. Only used when
                 `writer` is set.
+            org_id: Organisation the search's provider calls are charged to.
 
         Returns:
             List of knowledge results (strings)
 
         Raises:
             StopSession: `stop_event` was set before the search returned.
+            SpendLimitReached: knowledge_new refused the search at the organisation's
+                spend limit.
         """
 
         rag_type, rag_id = self._parse_rag_type_id(rag_type_id)
@@ -164,6 +168,8 @@ class KnowledgeSearchService:
             timeout=timeout,
             embedding_api_key=resolved_embedder_key,
             llm_api_key=resolved_llm_key,
+            org_id=org_id,
+            session_id=session_id,
             embedding_extra_headers=rag_embedder_extra_headers,
             llm_extra_headers=rag_llm_extra_headers,
             embedding_connection=rag_embedder_connection,

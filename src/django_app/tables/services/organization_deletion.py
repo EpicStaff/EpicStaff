@@ -127,6 +127,9 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # own -- the configs it points at are counted as llm_configs,
         # embedding_configs and realtime_configs:
         "ai_models.DefaultModels",
+        # The organization's daily spend history, written by the spend job; a record of
+        # usage, not a resource anyone manages.
+        "tables.OrganizationSpend",
         # RAG family -- NaiveRag/GraphRag/BaseRagType and their own descendants,
         # implied by the already-mapped "knowledge_collections" (they all chain
         # back to a SourceCollection via BaseRagType.source_collection, CASCADE):
