@@ -45,6 +45,61 @@ own virtual environment, where your backend's lock is installed
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
 | [`describe`](#epicstaff-plugin-describe) | Describes every command for an agent, or prints the guide for agents |
 
+Run with no command at a terminal, `epicstaff-plugin` opens a [terminal UI](#the-terminal-ui)
+that walks you through these commands.
+
+## The terminal UI
+
+Running `epicstaff-plugin` with nothing after it opens a terminal UI. It needs the `tui` extra,
+which adds [Textual](https://textual.textualize.io/). The plain install does not include it, and
+neither does a plugin backend:
+
+```bash
+uv tool install './src/plugin_sdk[tui]'
+```
+
+The UI opens only when a person is at a terminal: standard input, output and error are all
+terminals, `TERM` is not `dumb`, and none of `--json`, `--no-input`, `EPICSTAFF_PLUGIN_OUTPUT=json`
+or `CI` is set. Otherwise the bare command prints its usage and exits as before, so a script or an
+agent never waits on a screen. Without the extra, the bare command prints its usage and one line
+on installing `epicstaff-plugin[tui]`. Every command with arguments behaves exactly as this page
+describes, with or without the extra.
+
+The home screen shows where you stand: the market and profile you are signed in with, the
+plugin folder you started in, your signing key and whether the market has it. It marks the next
+task to do. Each task is a list of steps. A step runs the command of the same name in-process,
+shows the command line it runs, and shows the result as a table where you choose a row:
+
+| Task | Steps |
+|---|---|
+| Sign in | Your profiles, [`market login`](#epicstaff-plugin-market-login), `whoami`, switching profile, signing out |
+| Set up a signing key | Picking a key or [`keygen`](#epicstaff-plugin-keygen), `market dev keys register`, `market dev keys list`; `market dev keys proof` as a fallback |
+| Publish a version | [`validate`](#epicstaff-plugin-validate), Pack ([`pack`](#epicstaff-plugin-pack) then [`verify`](#epicstaff-plugin-verify)), `market dev upload`, Market check (`market dev builds status`, with its findings, permissions and log), `market dev builds submit` |
+| My plugins | Your plugins and builds, their status, findings, permissions, diff and log; withdraw, submit, deprecate and undeprecate |
+| Store listing | The page, its draft, images, discard, submit, listed |
+| Account and access | Two-factor sign-in, CLI sessions, pending actions (approve, reject, cancel), API tokens, display name, password |
+| Admin review queue | `market admin releases list`, then a release's findings, permissions, diff, files and log, then approve or reject with a reason |
+| All commands | Every command but `dev` and `describe`, grouped and searchable, each with a form built from its arguments |
+
+- **Found by itself.** In a plugin folder, Publish finds the built app in `spa/dist` (when the
+  manifest has an app) and, for a backend whose lock does not pin the SDK yet, the newest
+  `epicstaff_plugin-*.whl` in `dist/` of the folder, its parent or the current directory, for
+  `--local-wheel`. It asks only for what it did not find.
+- **Remembered.** Per plugin folder, the UI keeps the market, profile, signing key path, built
+  app folder, SDK wheel, last package and the build or pending action you were following. They
+  are kept in `terminal-ui.json` beside the [kept credentials](#credentials-and-profiles), mode
+  `0600`. It never keeps a password, code, token or key: a value that looks like a secret is
+  refused.
+- **Long waits.** The Market check and a pending action are followed by polling until they are
+  decided. You can stop following and come back later: Publish and My plugins reopen at the
+  build you left.
+- **Passwords and codes** are typed into masked dialogs. They go straight to the command and are
+  never shown, logged or kept. A command that needs a person asks you there, so it does not end
+  with exit `6`.
+
+Keys: arrows and Enter to move and choose, Escape to go back, `c` for All commands, `q` on the
+home screen to quit.
+
 ## Exit codes and output
 
 Every command exits with:

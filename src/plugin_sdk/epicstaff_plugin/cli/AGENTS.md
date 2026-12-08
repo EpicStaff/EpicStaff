@@ -7,6 +7,8 @@ itself), exit codes, error codes and events: use it instead of `--help` text.
 
 ## Always
 
+- Never run `epicstaff-plugin` with no command: at a terminal it opens a screen for a person.
+  Start with `epicstaff-plugin describe --json`.
 - Run every command with `--json --no-input`, or set `EPICSTAFF_PLUGIN_OUTPUT=json` and pass
   `--no-input`. With either of `--json` or the variable nothing is ever asked at a terminal; a
   value left out is exit `2` at once.

@@ -560,7 +560,77 @@ STORE_LISTING = Flow(
 )
 
 
-FLOWS: tuple[Flow, ...] = (SIGN_IN, SIGNING_KEY, PUBLISH, MY_PLUGINS, STORE_LISTING, ACCOUNT)
+# --- admin review queue ----------------------------------------------------------------------------
+
+_REVIEWED = {"release_id": Known("review_release")}
+
+ADMIN_REVIEW = Flow(
+    key="admin-review",
+    title="Admin review queue",
+    summary="the releases waiting for review: read them, then approve or reject",
+    steps=(
+        Step(
+            "queue",
+            "Choose a release to review",
+            "market admin releases list",
+            {"state": Asked(Fixed("in_review"))},
+            explain="The review queue first. Choose a release to read it.",
+            choose=Choose(
+                remember={"review_release": "id"},
+                columns=("plugin_id", "version", "state", "updated_at", "review_reasons", "id"),
+            ),
+        ),
+        Step(
+            "show",
+            "The release",
+            "market admin releases show",
+            _REVIEWED,
+            explain="Its state, checks and why it is in review. Read its findings, what it asks "
+            "for, what changed and its files before you decide.",
+            views=("findings", "permissions", "diff", "files", "log"),
+        ),
+        Step("findings", "Findings", "market admin releases findings", _REVIEWED, inner=True),
+        Step(
+            "permissions",
+            "What it asks for",
+            "market admin releases permissions",
+            _REVIEWED,
+            inner=True,
+        ),
+        Step("diff", "What changed", "market admin releases diff", _REVIEWED, inner=True),
+        Step("files", "Files", "market admin releases files", _REVIEWED, inner=True),
+        Step("log", "Market check log", "market admin releases log", _REVIEWED, inner=True),
+        Step(
+            "approve",
+            "Approve and publish",
+            "market admin releases approve",
+            {**_REVIEWED, "allow_similar": Asked()},
+            explain="Asks for your password and a two-factor code. The release is published.",
+            confirm="Approve this release? It is published.",
+        ),
+        Step(
+            "reject",
+            "Reject",
+            "market admin releases reject",
+            {**_REVIEWED, "reason": Asked(label="Why (shown to the developer)")},
+            explain="Asks for your password and a two-factor code. Final: the developer "
+            "uploads a new build.",
+            confirm="Reject this release? This is final.",
+            optional=True,
+        ),
+    ),
+)
+
+
+FLOWS: tuple[Flow, ...] = (
+    SIGN_IN,
+    SIGNING_KEY,
+    PUBLISH,
+    MY_PLUGINS,
+    STORE_LISTING,
+    ACCOUNT,
+    ADMIN_REVIEW,
+)
 
 
 def flow(key: str) -> Flow:

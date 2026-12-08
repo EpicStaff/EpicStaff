@@ -45,6 +45,7 @@ DOCUMENTED_PAGES = [
     "how-to/settings.md",
     "how-to/sign-and-package.md",
     "how-to/upgrade-hook.md",
+    "how-to/use-the-terminal-ui.md",
     "how-to/user-permissions.md",
     "reference/cli.md",
     "reference/compatibility-and-versioning.md",
