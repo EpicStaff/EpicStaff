@@ -84,7 +84,7 @@ Any key skips the splash. With `TEXTUAL_ANIMATIONS=none`, nothing moves or blink
 ### Layout
 
 ```text
-epicstaff-plugin │ <market> · <email> (<role>) │ <plugin id> <version>  <folder>   ◐ <activity>
+<header>
 ╭ Menu ──────╮╭ [2] Plugins › weather › Builds ─────────────────────────────────────╮
 │ 1 Folder   ││ Builds │ Listing │ Versions                                        │
 │ 2 Plugins  ││ VERSION  STATE     UPLOADED     RELEASE ID                          │
@@ -96,8 +96,9 @@ epicstaff-plugin │ <market> · <email> (<role>) │ <plugin id> <version>  <fo
 <key bar: only the keys that work here>
 ```
 
-- **Header.** The market, your e-mail and role, and the plugin folder you work on. On the right,
-  a spinner with the command that is running, or the number of builds being watched.
+- **Header.** One line with the market, your e-mail and role, and the plugin folder you work on:
+  `epicstaff-plugin │ <market> · <email> (<role>) │ <plugin id> <version> <folder>`. On the
+  right, a spinner with the command that is running, or the number of builds being watched.
 - **Panes.** The menu on the left and the work pane on the right. The focused pane's border is
   the accent colour. The work pane's title is its path, for example
   `[2] Plugins › weather › Builds`. The selected row is a full-width accent bar.
