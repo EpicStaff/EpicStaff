@@ -1,46 +1,45 @@
-"""What the terminal UI knows while it runs: the plugin folder, what it remembers for it, and the
-home screen's checklist. No Textual here: the screens show what this computes.
+"""What the terminal UI knows while it runs: who is signed in where, the plugin folder it works
+on, and what it remembers between visits (`state`). No Textual here: the screens show this.
 
-What a flow knows (`known`) is, from weakest to strongest: what is remembered without a folder
-(the market and profile signed in with), what `detect` finds in the folder, then what is
-remembered for the folder. A step's result that names a remembered value updates both `known`
-and the state file (`state`); choosing another folder starts again from that folder's values.
+A command runs through `run`, which adds the signed-in market and profile to a market command
+that names none, so every pane talks to the market the header shows.
 """
 
+import json
 import os
-from collections.abc import Mapping
+import shutil
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from epicstaff_plugin.cli.invoke import invoke
-from epicstaff_plugin.cli.keys import read_secret_key
-from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.events import Listener
+from epicstaff_plugin.cli.invoke import CommandResult, invoke
+from epicstaff_plugin.cli.market_service.confirm import Person
+from epicstaff_plugin.cli.market_service.profiles import market_origin
+from epicstaff_plugin.cli.output import EXIT_SIGN_IN
 from epicstaff_plugin.tui import detect
 from epicstaff_plugin.tui.catalog import Catalog
-from epicstaff_plugin.tui.engine import Flow, FlowRun, Runner
+from epicstaff_plugin.tui.engine import Runner, lookup
 from epicstaff_plugin.tui.state import StateFile
 
-FOLDER = "folder"
-BUILT_PACKAGE = "package_built"
-SIGNED_IN_ACROSS_FOLDERS = ("market", "profile")
-"""Remembered without a folder too: signing in is not a folder's."""
+ADMIN = "admin"
+SAMPLE = Path("plugin-samples") / "weather"
+NOT_COPIED = frozenset({"node_modules", "dist", ".venv", "__pycache__", ".pytest_cache"})
 
 
 @dataclass(frozen=True)
-class Status:
-    """The home screen's checklist, and the flow it points to."""
+class Account:
+    """A kept sign-in: the market, the profile it is kept as, and who it is."""
 
-    market: str | None
+    market: str
     profile: str | None
     email: str | None
     role: str | None
-    expires_at: str | None
-    key: str | None
-    key_registered: bool | None
-    """None: not known (not signed in, no key, or the market could not say)."""
-    folder: detect.PluginFolder | None
-    next_flow: str
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == ADMIN
 
 
 class Session:
@@ -56,115 +55,125 @@ class Session:
         self.state = state
         self.catalog = catalog or Catalog.load()
         self.runner = runner
+        self.account: Account | None = None
         self.folder = detect.plugin_folder(current)
-        self.known: dict[str, Any] = {}
-        self._load_known()
-
-    # --- what is known ------------------------------------------------------------------------
-
-    def flow_run(self, flow: Flow) -> FlowRun:
-        return FlowRun(
-            flow, self.catalog, self.known, runner=self.runner, on_remember=self.remember
-        )
-
-    def remember(self, values: Mapping[str, Any]) -> None:
-        """A step's result named these values: keep them, and follow a new folder."""
-        if FOLDER in values:
-            folder = detect.plugin_folder(Path(os.path.expanduser(str(values[FOLDER]))))
-            if folder is not None and folder != self.folder:
-                self.folder = folder
-                self._load_known()
-                return
-        self.state.remember(self._folder_key, values)
-        across = {name: values[name] for name in SIGNED_IN_ACROSS_FOLDERS if name in values}
-        if across and self.folder is not None:
-            self.state.remember(None, across)
-        if BUILT_PACKAGE in values and self.folder is not None:
-            # The name packed now is taken: the next pack proposes a free one.
-            self.known["package"] = str(detect.package_path(self.folder))
-
-    @property
-    def _folder_key(self) -> str | None:
-        return str(self.folder.path) if self.folder is not None else None
-
-    def _load_known(self) -> None:
-        values: dict[str, Any] = dict(self.state.values(None))
         if self.folder is not None:
-            values.update(detect.detected_values(self.folder, self.current))
-            values.update(self.state.values(self._folder_key))
-        values.setdefault("key_label", _machine_name())
-        values.setdefault("key_prefix", str(Path.home() / "epicstaff-plugin-signing"))
-        self.known.clear()
-        self.known.update(values)
+            state.remember_folder(str(self.folder.path))
+        else:
+            remembered = next(iter(self.folders()), None)
+            self.folder = remembered
 
-    # --- the checklist --------------------------------------------------------------------------
+    # --- signing in --------------------------------------------------------------------------
 
-    def status(self, *, ask_market: bool = True) -> Status:
-        """Who is signed in where, whether the signing key is registered there, and the plugin
-        folder. `ask_market`: ask the market for the registered keys (the network)."""
-        profile = self._signed_in_profile()
-        if profile is not None:
-            self.known.setdefault("market", profile["market"])
-            self.known.setdefault("profile", profile["profile"])
-            if profile.get("role"):
-                self.known["role"] = profile["role"]
-        key = self.known.get("key")
-        key_registered = None
-        if ask_market and profile is not None and isinstance(key, str):
-            key_registered = self._key_registered(key)
-        return Status(
-            market=profile["market"] if profile else None,
-            profile=profile["profile"] if profile else None,
-            email=profile.get("email") if profile else None,
-            role=profile.get("role") if profile else None,
-            expires_at=profile.get("expires_at") if profile else None,
-            key=key if isinstance(key, str) else None,
-            key_registered=key_registered,
-            folder=self.folder,
-            next_flow=_next_flow(profile, key, key_registered, self.folder),
-        )
-
-    def _signed_in_profile(self) -> dict[str, Any] | None:
-        """The kept profile the flows use: the one remembered, else the default market's
-        default; None when none is kept."""
+    def kept_account(self) -> Account | None:
+        """The kept sign-in to work with, without asking the market: the one remembered last,
+        else the default market's default profile."""
         result = self.runner(["market", "profiles"])
         if not result.ok:
             return None
         rows = kept_profiles(result.data)
-        market, name = self.known.get("market"), self.known.get("profile")
-        default_market = (
-            result.data.get("default_market") if isinstance(result.data, dict) else None
-        )
+        remembered = self.state.values(None)
+        market, profile = remembered.get("market"), remembered.get("profile")
+        default_market = lookup(result.data, "default_market")
         for wanted in (
-            lambda row: row["market"] == market and row["profile"] == name,
+            lambda row: row["market"] == market and row["profile"] == profile,
             lambda row: row["market"] == market and row["default"],
             lambda row: row["market"] == default_market and row["default"],
         ):
             found = next((row for row in rows if wanted(row)), None)
             if found is not None:
-                return found
+                return Account(found["market"], found["profile"], found["email"], found["role"])
         return None
 
-    def _key_registered(self, key: str) -> bool | None:
-        try:
-            key_id = read_secret_key(Path(os.path.expanduser(key))).public_key.display_id
-        except UsageError:
-            return None
-        command = ["market", "dev", "keys", "list", "--all"]
-        if self.known.get("market"):
-            command += ["--market", str(self.known["market"])]
-            if str(self.known["market"]).startswith("http://"):
-                command.append("--allow-http")
-        if self.known.get("profile"):
-            command += ["--profile", str(self.known["profile"])]
-        result = self.runner(command)
-        rows = result.data.get("results") if result.ok and isinstance(result.data, dict) else None
-        if not isinstance(rows, list):
-            return None
-        return any(
-            isinstance(row, dict) and row.get("key_id") == key_id and row.get("state") != "revoked"
-            for row in rows
-        )
+    def check(self, account: Account) -> CommandResult:
+        """Ask the market who the kept sign-in is (`market whoami`)."""
+        return self.runner(["market", "whoami", *_market_options(account)])
+
+    def signed_in(self, account: Account) -> None:
+        self.account = account
+        self.state.remember(None, {"market": account.market, "profile": account.profile})
+        self.state.remember_market(account.market, account.email)
+
+    def signed_out(self) -> None:
+        self.account = None
+        self.state.remember(None, {"profile": None})
+
+    @staticmethod
+    def needs_sign_in(result: CommandResult) -> bool:
+        return result.exit_code == EXIT_SIGN_IN
+
+    # --- running commands --------------------------------------------------------------------
+
+    def run(
+        self,
+        command_line: Sequence[str],
+        *,
+        person: Person | None = None,
+        listener: Listener | None = None,
+    ) -> CommandResult:
+        return self.runner(self.with_market(command_line), person=person, listener=listener)
+
+    def with_market(self, command_line: Sequence[str]) -> list[str]:
+        """The command line, with the signed-in market and profile when it is a market command
+        that names no market itself."""
+        words = list(command_line)
+        command = self.catalog.command_of(words)
+        if self.account is None or command is None or not command.takes_market:
+            return words
+        if "--market" in words or any(word.startswith("--market=") for word in words):
+            return words
+        return [*words, *_market_options(self.account)]
+
+    # --- plugin folders ----------------------------------------------------------------------
+
+    def folders(self) -> list[detect.PluginFolder]:
+        """The plugin folders known: opened before, newest first; gone ones left out."""
+        found = []
+        for path in self.state.folders():
+            folder = detect.plugin_folder(Path(path))
+            if folder is not None and folder not in found:
+                found.append(folder)
+        return found
+
+    def open_folder(self, path: str) -> detect.PluginFolder | None:
+        """Work on the plugin at `path`; None when it holds no manifest."""
+        folder = detect.plugin_folder(Path(os.path.expanduser(path)))
+        if folder is not None:
+            self.folder = folder
+            self.state.remember_folder(str(folder.path))
+        return folder
+
+    def values(self, folder: detect.PluginFolder | None = None) -> dict[str, str]:
+        """What is remembered for a folder (the current one by default)."""
+        chosen = folder or self.folder
+        return self.state.values(str(chosen.path)) if chosen is not None else {}
+
+    def remember(self, values: Mapping[str, Any]) -> None:
+        """Keep values for the current folder (`state.REMEMBERED`)."""
+        if self.folder is not None:
+            self.state.remember(str(self.folder.path), values)
+
+    def key_files(self) -> list[str]:
+        """The secret key files known: remembered for the folder, then made or used here."""
+        remembered = self.values().get("key")
+        found = [remembered] if remembered else []
+        found += [path for path in self.state.key_files() if path not in found]
+        return [path for path in found if Path(os.path.expanduser(path)).is_file()]
+
+    def key_prefix(self) -> str:
+        """Where keygen writes a new key by default: the home folder, outside any source."""
+        name = self.folder.plugin_id if self.folder is not None else "epicstaff-plugin"
+        return str(Path.home() / f"{name}-signing")
+
+
+def market_address(text: str) -> str:
+    """The market origin a person typed: `localhost:8090` is `http://localhost:8090`,
+    `market.example.com` is `https://market.example.com`.
+
+    Raises:
+        ValueError: It is not a market address (the message says why).
+    """
+    return market_origin(text.strip())
 
 
 def kept_profiles(data: Any) -> list[dict[str, Any]]:
@@ -184,31 +193,45 @@ def kept_profiles(data: Any) -> list[dict[str, Any]]:
                     "profile": profile.get("name"),
                     "email": account.get("email"),
                     "role": account.get("role"),
-                    "kind": profile.get("kind"),
-                    "expires_at": profile.get("expires_at"),
                     "default": profile.get("default") is True,
                 }
             )
     return rows
 
 
-def _next_flow(
-    profile: Mapping[str, Any] | None,
-    key: Any,
-    key_registered: bool | None,
-    folder: detect.PluginFolder | None,
-) -> str:
-    if profile is None:
-        return "sign-in"
-    if profile.get("role") == "admin":
-        return "admin-review"
-    if not key or key_registered is False:
-        return "signing-key"
-    return "publish" if folder is not None else "my-plugins"
+def find_sample(*starts: Path) -> Path | None:
+    """The weather sample of an EpicStaff checkout above one of `starts`; None when none is."""
+    for start in starts:
+        for folder in (start.resolve(), *start.resolve().parents):
+            candidate = folder / SAMPLE
+            if (candidate / detect.MANIFEST).is_file():
+                return candidate
+    return None
 
 
-def _machine_name() -> str:
-    try:
-        return os.uname().nodename.split(".")[0] or "this computer"
-    except AttributeError:
-        return os.environ.get("COMPUTERNAME", "this computer")
+def new_plugin(sample: Path, target: Path, plugin_id: str) -> detect.PluginFolder:
+    """Copy the sample to `target` (which must not exist) as plugin `plugin_id`, version 0.1.0:
+    its manifest gets the new id; everything else is the sample's, to rename as you go.
+
+    Raises:
+        ValueError: `target` exists, or the copy has no readable manifest.
+    """
+    if target.exists():
+        raise ValueError(f"{target} exists: choose a new folder")
+    shutil.copytree(sample, target, ignore=shutil.ignore_patterns(*NOT_COPIED))
+    manifest_path = target / detect.MANIFEST
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["id"] = plugin_id
+    manifest["version"] = "0.1.0"
+    manifest_path.write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
+    folder = detect.plugin_folder(target)
+    if folder is None:
+        raise ValueError(f"{target} has no readable manifest")
+    return folder
+
+
+def _market_options(account: Account) -> list[str]:
+    options = ["--market", account.market]
+    if account.profile:
+        options += ["--profile", account.profile]
+    return options

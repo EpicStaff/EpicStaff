@@ -1,15 +1,16 @@
-"""The terminal UI's riskiest screens, driven headless with Textual's pilot against the fake
+"""The terminal UI driven headless with Textual's pilot, by key presses only, against the fake
 market and the real local commands.
 
-- A command that asks a person for a password and a code asks in masked dialogs, sends exactly
-  what was typed, and nothing typed or issued is shown in the log or kept in the UI's state file.
-- Publishing a version runs validate, Pack (with the package verified inside the same step), the
-  upload of exactly that package, the market check until the build is ready, and the submit of
-  that build. Reopened while the build is still being checked, the flow resumes at its market
-  check; once it is submitted, the flow starts afresh.
-- Text from a market is shown as written, never read as markup: a table of a market's rows (its
-  headers and cells) and a select's choices carry no `[@click=...]` action and no style of the
-  market's choosing.
+- With a kept sign-in the market still accepts, the octopus gives way to the main screen.
+- Without one, the sign-in fields appear: a market chosen from the history fills the e-mail, the
+  password is sent, the Password line becomes a Code line for the two-factor code, and neither
+  the password, the code nor the session reaches the state file or the log.
+- From Folder, v validates, p packs and verifies, u uploads that package and lands on the new
+  build in Plugins, which is watched until ready; s and y submit it. A package whose
+  verification fails is not offered for upload.
+- Review is in the menu only for an administrator.
+- `:` runs any command, Tab completing its words.
+- Text from a market is shown as written, never read as markup.
 """
 
 import asyncio
@@ -21,20 +22,20 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.invoke import CommandResult
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.tui.catalog import CHOICE, Argument
-from epicstaff_plugin.tui.engine import FormField
-from epicstaff_plugin.tui.widgets import ArgumentForm, ResultView
-from textual.widgets import DataTable, Static
-from epicstaff_plugin.tui import engine as engine_module
-from epicstaff_plugin.tui.app import PluginApp
-from epicstaff_plugin.tui.flows import PUBLISH, SIGN_IN
-from epicstaff_plugin.tui.screens import AnswerScreen, ConfirmScreen, FlowScreen
-from epicstaff_plugin.tui.session import Session
-from epicstaff_plugin.tui.state import StateFile, state_path
-from fake_market import (
+pytest.importorskip("textual")
+
+from epicstaff_plugin.cli.invoke import CommandResult, invoke  # noqa: E402
+from epicstaff_plugin.cli.main import main  # noqa: E402
+from epicstaff_plugin.tui import engine as engine_module  # noqa: E402
+from epicstaff_plugin.tui.app import PluginApp  # noqa: E402
+from epicstaff_plugin.tui.main import MainScreen, Menu  # noqa: E402
+from epicstaff_plugin.tui.session import Session  # noqa: E402
+from epicstaff_plugin.tui.state import StateFile, state_path  # noqa: E402
+from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
+from epicstaff_plugin.tui.widgets import KeyBar, PromptLine, Table  # noqa: E402
+from fake_market import (  # noqa: E402
     ACCOUNT,
+    ADMIN_TOKEN,
     CODE,
     DEVELOPER_TOKEN,
     ORIGIN,
@@ -42,17 +43,11 @@ from fake_market import (
     SESSION,
     clean_user,
     install,
-    multipart_parts,
+    whoami,
 )
 
-pytest.importorskip("textual")
-
-SIGNED_IN = {
-    "token": SESSION,
-    "session": {"label": "laptop", "expires_at": "2099-01-01T00:00:00Z"},
-    "account": ACCOUNT,
-    "role": "developer",
-}
+SIZE = (120, 40)
+RELEASE_ID = "rel-1"
 
 
 async def _until(pilot, condition, what, timeout=10.0):
@@ -63,189 +58,284 @@ async def _until(pilot, condition, what, timeout=10.0):
         await pilot.pause(0.05)
 
 
-async def _answer(pilot, app, text):
-    await _until(pilot, lambda: isinstance(app.screen, AnswerScreen), "a question")
-    field = app.screen.query_one("#answer")
-    masked = field.password
-    field.value = text
-    await pilot.press("enter")
-    return masked
+async def _main(pilot, app):
+    """Wait for the main screen, mounted with its menu filled."""
+    await _until(
+        pilot,
+        lambda: isinstance(app.screen, MainScreen) and app.screen.is_mounted and app.screen.query(Menu) and app.screen.query_one(Menu).option_count,
+        "the main screen",
+    )
+    await pilot.pause()
+
+
+async def _type(pilot, text):
+    await pilot.press(*("space" if character == " " else character for character in text))
+
+
+def _keep_token(monkeypatch, token, capsys):
+    """A kept sign-in for the fake market, as `market login --token-stdin` keeps one."""
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(token + "\n"))
+    assert main(["market", "login", "--market", ORIGIN, "--token-stdin"]) == 0
+    capsys.readouterr()
+
+
+def _key_bar(app):
+    return str(app.screen.query_one(KeyBar).render())
+
+
+def _message(app):
+    return str(app.screen.query_one(PromptLine).query_one("#prompt-label").render())
 
 
 @pytest.fixture
 def market(tmp_path, monkeypatch):
     clean_user(tmp_path, monkeypatch)
     fake, _terminal, _clock = install(monkeypatch)
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: None))
     return fake
 
 
-def test_signing_in_asks_for_the_password_and_code_in_masked_dialogs_and_keeps_neither(market, tmp_path):
+def _app(folder, runner=invoke):
+    return PluginApp(Session(folder, StateFile(state_path()), runner=runner))
+
+
+# --- the start --------------------------------------------------------------------------------
+
+
+def test_a_kept_sign_in_the_market_accepts_goes_from_the_octopus_to_the_main_screen(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.pause()
+            return str(app.screen.query_one("#header-left").render())
+
+    header = asyncio.run(scenario())
+
+    assert ORIGIN in header and ACCOUNT["email"] in header
+
+
+def test_signing_in_takes_the_market_from_the_history_then_the_password_and_the_code_and_keeps_neither(market, tmp_path):
+    signed_in = {
+        "token": SESSION,
+        "session": {"label": "laptop", "expires_at": "2099-01-01T00:00:00Z"},
+        "account": ACCOUNT,
+        "role": "developer",
+    }
     market.answer(
         "POST",
         "/session",
         httpx.Response(200, json={"two_factor_required": True, "challenge": "ch-1", "expires_at": "2099-01-01T00:00:00Z"}),
     )
-    market.answer("POST", "/session/two-factor", httpx.Response(201, json=SIGNED_IN))
-    session = Session(tmp_path, StateFile(state_path()))
-    app = PluginApp(session)
+    market.answer("POST", "/session/two-factor", httpx.Response(201, json=signed_in))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": []}))
+    state = StateFile(state_path())
+    state.remember_market(ORIGIN, ACCOUNT["email"])
+    state.remember_market("https://other.example.com", "bob@example.com")
+    app = _app(tmp_path)
 
     async def scenario():
-        async with app.run_test(size=(120, 50)) as pilot:
-            screen = FlowScreen(session, SIGN_IN)
-            await app.push_screen(screen)
-            screen.show_step(SIGN_IN.step("login"))
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.screen.query("#sign-in") and app.screen.query_one("#sign-in").display, "the sign-in")
+            prefilled = app.screen.query_one("#market").value
+            await pilot.press("shift+tab", "shift+tab")
+            await pilot.press("down")
+            await pilot.press("down", "enter")
+            chosen = app.screen.query_one("#market").value, app.screen.query_one("#email").value
+            await _type(pilot, PASSWORD)
+            await pilot.press("enter")
+            await _until(pilot, lambda: str(app.screen.query_one("#secret-label").render()) == "Code", "the code line")
+            await _type(pilot, CODE)
+            await pilot.press("enter")
+            await _main(pilot, app)
+            await pilot.press("L")
             await pilot.pause()
-            form = screen.current_form()
-            form.query_one("#field-0").value = ORIGIN
-            form.query_one("#field-1").value = ACCOUNT["email"]
-            screen.query_one("#run").press()
-            password_masked = await _answer(pilot, app, PASSWORD)
-            code_masked = await _answer(pilot, app, CODE)
-            await _until(pilot, lambda: "login" in screen.flow_run.results, "the sign-in")
-            await app.workers.wait_for_complete()
-            await pilot.pause()
-            log = "\n".join(line.text for line in screen.query_one("#events").lines)
-            return password_masked, code_masked, screen.flow_run.results["login"], log
+            log = "\n".join(str(line.text) for line in app.screen.query_one("#log").lines)
+            return prefilled, chosen, log
 
-    password_masked, code_masked, result, log = asyncio.run(scenario())
+    prefilled, chosen, log = asyncio.run(scenario())
 
-    assert password_masked and code_masked
-    assert result.ok, result.error
-    sent = {request.url.path: json.loads(request.content) for request in market.requests}
+    assert prefilled == "https://other.example.com"
+    assert chosen == (ORIGIN, ACCOUNT["email"])
+    sent = {request.url.path: json.loads(request.content) for request in market.requests if request.method == "POST"}
     assert sent["/api/cli/session"]["password"] == PASSWORD
     assert sent["/api/cli/session/two-factor"] == {"challenge": "ch-1", "code": CODE}
-    state = state_path().read_text()
-    assert json.loads(state)["folders"][""] == {"market": ORIGIN, "profile": "default"}
+    kept = state_path().read_text()
+    assert json.loads(kept)["markets"][0] == {"url": ORIGIN, "email": ACCOUNT["email"]}
     for secret in (PASSWORD, CODE, SESSION):
-        assert secret not in state
+        assert secret not in kept
         assert secret not in log
 
 
-RELEASE_ID = "rel-1"
+# --- publishing from Folder -------------------------------------------------------------------
 
 
 def _build(state):
-    return httpx.Response(200, json={"release_id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "state": state})
+    return {"release_id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "state": state, "uploaded_at": "2099-01-01T00:00:00Z"}
 
 
 @pytest.fixture
-def publishing(plugin_source, tmp_path, monkeypatch, capsys):
-    """A plugin folder with its app built in `spa/dist`, a signing key remembered for it, and a
-    developer token for the fake market, which takes the upload and checks the build."""
-    clean_user(tmp_path, monkeypatch)
-    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
-    market, _terminal, _clock = install(monkeypatch)
-    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: None))
+def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
+    """A plugin folder with its app built and a signing key it remembers, signed in with a
+    developer token; the fake market takes the upload, checks the build and takes the submit."""
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     source, spa = plugin_source
     shutil.copytree(spa, source / "spa" / "dist")
     key_prefix = tmp_path / "signing"
     assert main(["keygen", "--out", str(key_prefix)]) == 0
     capsys.readouterr()
-    StateFile(state_path()).remember(None, {"market": ORIGIN})
     StateFile(state_path()).remember(str(source.resolve()), {"key": str(key_prefix) + ".key"})
+    market.answer("POST", "/uploads", httpx.Response(202, json={"release_id": RELEASE_ID, "state": "verifying", "status_url": "x"}))
+    market.answer("GET", f"/uploads/{RELEASE_ID}", httpx.Response(200, json=_build("ready")))
     market.answer(
-        "POST", "/uploads", httpx.Response(202, json={"release_id": RELEASE_ID, "state": "verifying", "status_url": "x"})
+        "GET",
+        "/developer/plugins/weather/builds",
+        httpx.Response(200, json={"results": [_build("checking")]}),
+        httpx.Response(200, json={"results": [_build("in_review")]}),
     )
-    market.answer("GET", f"/uploads/{RELEASE_ID}", _build("checking"), _build("ready"))
     market.answer("POST", f"/developer/releases/{RELEASE_ID}/submit", httpx.Response(200, json={"state": "in_review"}))
-    return market, source
+    return source
 
 
-async def _run_step(pilot, screen, key):
-    screen.show_step(PUBLISH.step(key))
+async def _idle(pilot, app):
+    await _until(pilot, lambda: app.screen.busy is None, "the command")
     await pilot.pause()
-    screen.query_one("#run").press()
-    await pilot.pause()
-    if isinstance(screen.app.screen, ConfirmScreen):
-        screen.app.screen.query_one("#yes").press()
-    await _until(pilot, lambda: key in screen.flow_run.results and not screen._command_running, key)
-    await pilot.pause()
-    return screen.flow_run.results[key]
 
 
-def test_publishing_packs_verifies_uploads_follows_the_market_check_and_submits(publishing):
-    market, source = publishing
-    session = Session(source, StateFile(state_path()))
-    app = PluginApp(session)
+def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_which_s_y_submits(publishing, market):
+    app = _app(publishing)
 
     async def scenario():
-        async with app.run_test(size=(120, 50)) as pilot:
-            screen = FlowScreen(session, PUBLISH)
-            await app.push_screen(screen)
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1")
+            await pilot.press("v")
+            await _idle(pilot, app)
+            validated = _message(app)
+            await pilot.press("p")
+            await _idle(pilot, app)
+            packed = _message(app)
+            await pilot.press("u")
+            await _until(pilot, lambda: app.screen.current.NAME == PluginsView.NAME, "the Plugins pane")
+            plugins = app.screen.current
+            builds = plugins.query_one("#builds", Table)
+            await _until(pilot, lambda: builds.current is not None and builds.current.data["state"] == "ready", "the build ready")
+            await _idle(pilot, app)
+            selected = builds.current.key
+            await pilot.press("s")
             await pilot.pause()
-            opened_at = screen.step.key
-            validated = await _run_step(pilot, screen, "validate")
-            packed = await _run_step(pilot, screen, "pack")
-            inner = [str(widget.render()) for widget in screen.query_one("#inner-result").query("Static")]
-            uploaded = await _run_step(pilot, screen, "upload")
-            reopened_while_checked = _reopened(source)
-            checked = await _run_step(pilot, screen, "check")
-            submitted = await _run_step(pilot, screen, "submit")
-            return opened_at, validated, packed, inner, uploaded, reopened_while_checked, checked, submitted
+            question = _message(app)
+            await pilot.press("y")
+            await _until(pilot, lambda: any(request.url.path.endswith("/submit") for request in market.requests), "the submit")
+            await _idle(pilot, app)
+            return validated, packed, selected, question
 
-    opened_at, validated, packed, inner, uploaded, reopened_while_checked, checked, submitted = asyncio.run(scenario())
+    validated, packed, selected, question = asyncio.run(scenario())
 
-    assert opened_at == "validate"
-    assert validated.ok and packed.ok and packed.data["signed"] is True
-    assert inner[0] == "Verify the package" and f"path: {packed.data['path']}" in inner[1]
-    assert uploaded.ok
-    upload = next(request for request in market.requests if request.url.path == "/api/cli/uploads")
-    with open(packed.data["path"], "rb") as package:
-        assert multipart_parts(upload)["package"][2] == package.read()
-    assert checked.ok and checked.data["state"] == "ready"
-    assert [request.url.path for request in market.requests].count(f"/api/cli/uploads/{RELEASE_ID}") == 2
-    assert submitted.ok
-    assert market.requests[-1].url.path == f"/api/cli/developer/releases/{RELEASE_ID}/submit"
-
-    assert reopened_while_checked == "check"
-    assert _reopened(source) == "validate"
+    assert "is valid" in validated and "packed and verified" in packed
+    paths = [request.url.path for request in market.requests]
+    assert "/api/cli/uploads" in paths and f"/api/cli/uploads/{RELEASE_ID}" in paths
+    assert selected == RELEASE_ID
+    assert question == "Submit weather 0.1.0 for review? y/n"
+    assert paths.count(f"/api/cli/developer/releases/{RELEASE_ID}/submit") == 1
+    remembered = StateFile(state_path()).values(str(publishing.resolve()))
+    assert remembered["uploaded_release"] == RELEASE_ID
+    assert remembered["uploaded_release_state"] == "submitted"
 
 
-def _reopened(source):
-    """The step Publish opens at in a new session for the same folder."""
-    return Session(source, StateFile(state_path())).flow_run(PUBLISH).first_step().key
+def test_a_package_that_fails_its_verification_is_not_offered_for_upload(publishing, market):
+    def verification_fails(command_line, **options):
+        if command_line[0] == "verify":
+            return CommandResult(tuple(command_line), 1, error={"code": "signature_invalid", "message": "bad"})
+        return invoke(command_line, **options)
+
+    app = _app(publishing, runner=verification_fails)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1", "p")
+            await _idle(pilot, app)
+            message = _message(app)
+            await pilot.press("u")
+            await pilot.pause()
+            return message, _key_bar(app)
+
+    message, keys = asyncio.run(scenario())
+
+    assert message.startswith("verify failed: signature_invalid")
+    assert " upload" not in keys
+    assert not any(request.url.path == "/api/cli/uploads" for request in market.requests)
+    assert "package_built" not in StateFile(state_path()).values(str(publishing.resolve()))
+
+
+# --- the menu, the command line, the market's text ---------------------------------------------
+
+
+@pytest.mark.parametrize(("token", "kind", "listed"), [(DEVELOPER_TOKEN, "developer", False), (ADMIN_TOKEN, "admin", True)])
+def test_review_is_in_the_menu_only_for_an_administrator(market, tmp_path, monkeypatch, capsys, token, kind, listed):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami(kind, f"{kind}_token")))
+    _keep_token(monkeypatch, token, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            menu = app.screen.query_one(Menu)
+            return [str(menu.get_option_at_index(index).id) for index in range(menu.option_count)]
+
+    assert ("Review" in asyncio.run(scenario())) is listed
+
+
+def test_the_command_line_completes_and_runs_a_command(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("colon")
+            await _type(pilot, "market who")
+            await pilot.press("tab")
+            completed = app.screen.query_one("#prompt-input").value
+            await pilot.press("enter")
+            await _idle(pilot, app)
+            return completed, app.screen.query_one("#overlay").text
+
+    completed, output = asyncio.run(scenario())
+
+    assert completed == "market whoami "
+    assert f"email: {ACCOUNT['email']}" in output
 
 
 MARKUP = "[@click=bell]x[/]"
-"""Markup that would run an action on a click; without a dot, so it can be a row's field name."""
+"""Markup that would run an action on a click."""
 
 
-def _rendered(widget, line):
-    strip = widget.render_line(line)
-    return "".join(segment.text for segment in strip), [segment.style for segment in strip if segment.style]
-
-
-def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(tmp_path, monkeypatch):
-    clean_user(tmp_path, monkeypatch)
-    app = PluginApp(Session(tmp_path, StateFile(state_path())))
-    choice = Argument(
-        name="kind",
-        flags=("--kind",),
-        positional=False,
-        required=True,
-        kind=CHOICE,
-        multiple=False,
-        choices=(MARKUP, "other"),
-        default=None,
-        help="",
-        label="Kind",
-    )
+def test_a_market_s_text_is_shown_as_written_and_never_read_as_markup(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather", "name": MARKUP, "state": MARKUP}]}))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
 
     async def scenario():
-        async with app.run_test(size=(120, 40)) as pilot:
-            await app.screen.mount(ResultView(id="view"))
-            await app.screen.mount(ArgumentForm([FormField(choice, "Kind", MARKUP)], id="form"))
-            await pilot.pause()
-            app.screen.query_one("#view", ResultView).show(
-                CommandResult((), 0, data={"results": [{MARKUP: MARKUP}]}), rows=[{MARKUP: MARKUP}]
-            )
-            await pilot.pause()
-            table = app.screen.query_one(DataTable)
-            label = app.screen.query_one("#field-0 SelectCurrent #label", Static)
-            return _rendered(table, 0), _rendered(table, 1), str(label.render())
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("2")
+            await _idle(pilot, app)
+            rows = app.screen.current.query_one("#plugin-list", Table).rows
+            strip = rows.render_line(0)
+            return "".join(segment.text for segment in strip), [segment.style for segment in strip if segment.style]
 
-    (header, header_styles), (row, row_styles), chosen = asyncio.run(scenario())
+    text, styles = asyncio.run(scenario())
 
-    assert MARKUP in header.lower() and MARKUP in row  # the header is shown in capitals
-    assert not [style for style in header_styles + row_styles if "@click" in (style.meta or {})]
-    assert chosen == MARKUP
+    assert text.count(MARKUP) == 2
+    assert not [style for style in styles if "@click" in (style.meta or {})]
+

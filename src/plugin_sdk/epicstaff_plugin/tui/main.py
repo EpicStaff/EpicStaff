@@ -1,0 +1,654 @@
+"""The main screen: a one-line header, a menu pane and a work pane side by side (lazygit style),
+an optional log strip, the prompt line and the key bar.
+
+The menu lists things (Folder, Plugins, Keys, Account, and Review for an administrator); the work
+pane shows the selected one (`views`). Everything is done with keys: the key bar lists the ones
+that work where the focus is, `?` shows them all.
+"""
+
+import contextlib
+import shlex
+import threading
+from collections.abc import Callable, Sequence
+from typing import Any, TypeVar
+
+from rich.text import Text
+from textual import events
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import Screen
+from textual.widgets import OptionList, RichLog, Static
+from textual.widgets.option_list import Option
+
+from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.tui import presenting
+from epicstaff_plugin.tui.engine import still_checked
+from epicstaff_plugin.tui.screens import BASE_CSS, StartScreen, shown_once, too_small
+from epicstaff_plugin.tui.session import Session
+from epicstaff_plugin.tui.views import (
+    AccountView,
+    FolderView,
+    KeysView,
+    PluginsView,
+    ReviewView,
+    View,
+    edit_in_editor,
+    result_lines,
+)
+from epicstaff_plugin.tui.widgets import (
+    ACCENT,
+    BACKGROUND,
+    BODY,
+    BORDER,
+    DIM,
+    ORANGE,
+    RED,
+    SPINNER,
+    Candidates,
+    KeyBar,
+    PromptLine,
+    RowList,
+    TextPane,
+    plain,
+)
+
+Outcome = TypeVar("Outcome")
+VIEWS: tuple[type[View], ...] = (FolderView, PluginsView, KeysView, AccountView, ReviewView)
+DROPPED_WORDS = frozenset({"--json", "--no-input"})
+SPIN_SECONDS = 0.12
+
+KEY_MAP = (
+    ("Everywhere", ""),
+    ("1-5", "jump to a menu item"),
+    ("tab / S-tab, h / l", "move between the menu and the work pane"),
+    ("↑ ↓, j / k", "move"),
+    ("enter", "open, drill in"),
+    ("esc", "back, up a level, cancel a prompt"),
+    ("/", "filter the focused list"),
+    ("^r", "refresh (r too in Folder and Plugins)"),
+    ("?", "this help"),
+    (":", "run any command, Tab completes its words"),
+    ("L", "show or hide the log of the last commands"),
+    ("S", "sign in, or switch market"),
+    ("q, ^c", "quit"),
+    ("Folder", ""),
+    ("enter", "work on the selected folder"),
+    ("o / n", "open another folder / make a new plugin from the sample"),
+    ("v / p / u", "validate / pack (and verify) / upload the last package"),
+    ("Plugins", ""),
+    ("[ ]", "previous / next tab: Builds │ Listing │ Versions, or a build's tabs"),
+    ("Builds", "enter details, s submit, w withdraw"),
+    ("Listing", "e edit the draft in $EDITOR, m add media, x delete media, s submit, d discard"),
+    ("Versions", "D deprecate, U undeprecate"),
+    ("Keys", ""),
+    ("n / r / x", "new key / register it / revoke it; enter lists its uploads"),
+    ("Account", ""),
+    ("[ ]", "Profile │ Two-factor │ Sessions │ Pending │ Tokens"),
+    ("Profile", "e display name, P password"),
+    ("Two-factor", "e enable, d disable"),
+    ("Sessions", "x end"),
+    ("Pending", "a approve, r reject, c cancel"),
+    ("Tokens", "n new CI token (shown once), x revoke"),
+    ("O", "sign out"),
+    ("Review (administrators)", ""),
+    ("enter", "details: [ ] Findings │ Permissions │ Diff │ Files │ Log"),
+    ("a / r / d", "approve / reject with a reason / download"),
+)
+
+
+class Menu(RowList):
+    """The things the work pane shows; the highlighted one is shown."""
+
+
+class MainScreen(Screen[None]):
+    CSS = (
+        BASE_CSS
+        + f"""
+    #main {{ height: 100%; }}
+    #header {{ height: 1; padding: 0 1; }}
+    #header-left {{ width: 1fr; }}
+    #header-right {{ width: auto; color: {ORANGE}; }}
+    #body {{ height: 1fr; }}
+    #menu-pane {{ width: 22; border: round {BORDER}; border-title-color: {DIM}; }}
+    #work {{ width: 1fr; border: round {BORDER}; border-title-color: {DIM}; }}
+    #menu-pane:focus-within, #work:focus-within {{ border: round {ACCENT}; border-title-color: {ACCENT}; }}
+    Menu {{ border: none; padding: 0; height: 1fr; background: {BACKGROUND}; }}
+    Menu:focus {{ border: none; background-tint: {BACKGROUND} 0%; }}
+    Menu > .option-list--option {{ padding: 0 1; color: {BODY}; }}
+    Menu > .option-list--option-highlighted {{ background: {BORDER}; color: {BODY}; text-style: none; }}
+    Menu:focus > .option-list--option-highlighted {{ background: {ACCENT}; color: #ffffff; text-style: none; }}
+    #overlay {{ display: none; }}
+    #log {{ height: 8; border-top: solid {BORDER}; background: {BACKGROUND}; color: {DIM}; display: none; padding: 0 1; }}
+    """
+    )
+    BINDINGS = [
+        Binding("1", "menu(0)", "jump", key_display="1-5", show=False),
+        *(
+            Binding(str(number), f"menu({number - 1})", "jump", show=False)
+            for number in range(2, 6)
+        ),
+        Binding("tab", "switch_focus", "pane", show=False),
+        Binding("shift+tab", "switch_focus", "pane", show=False),
+        Binding("h", "focus_menu", "menu", show=False),
+        Binding("l", "focus_work", "work", show=False),
+        Binding("escape", "back", "back", show=False),
+        Binding("slash", "filter", "filter", key_display="/"),
+        Binding("ctrl+r", "reload", "refresh", show=False),
+        Binding("question_mark", "help", "help", key_display="?"),
+        Binding("colon", "command", "command", key_display=":"),
+        Binding("L", "log", "log", show=False),
+        Binding("S", "sign_in", "sign in", show=False),
+        Binding("q", "quit", "quit"),
+        Binding("ctrl+c", "quit", "quit", show=False, priority=True),
+    ]
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.session = session
+        self.busy: str | None = None
+        self.watches: dict[str, str] = {}
+        self._spin = 0
+        self.views: dict[str, View] = {}
+        self.current: View | None = None
+        self.overlay_open = False
+        self._person_reply: Callable[[Any], None] | None = None
+
+    @property
+    def closing(self) -> threading.Event:
+        """Set when the application quits: background watches end at once."""
+        return self.app.closing  # type: ignore[attr-defined]
+
+    # --- layout -------------------------------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="main"):
+            with Horizontal(id="header"):
+                yield Static(id="header-left")
+                yield Static(id="header-right")
+            with Horizontal(id="body"):
+                with Vertical(id="menu-pane"):
+                    yield Menu(id="menu")
+                with Vertical(id="work"):
+                    for view_class in VIEWS:
+                        view = view_class(self)
+                        self.views[view_class.NAME] = view
+                        yield view
+                    yield TextPane(id="overlay")
+            yield RichLog(id="log", markup=False, wrap=True, max_lines=500)
+            yield PromptLine(id="prompt")
+            yield KeyBar(id="keys")
+        yield Static(id="too-small")
+
+    def on_mount(self) -> None:
+        self.query_one("#menu-pane").border_title = plain(" Menu ")
+        for view in self.views.values():
+            view.display = False
+        self._fill_menu()
+        self._resized(self.app.size.width, self.app.size.height)
+        self.set_interval(SPIN_SECONDS, self._tick)
+        self._header()
+        self.action_focus_work()
+        self._resume_watch()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._resized(event.size.width, event.size.height)
+
+    def _resized(self, width: int, height: int) -> None:
+        small = too_small(width, height)
+        self.query_one("#main").display = not small
+        notice = self.query_one("#too-small", Static)
+        notice.display = small
+        notice.update(plain("enlarge the terminal to at least 80 x 24"))
+
+    def _menu_items(self) -> list[str]:
+        account = self.session.account
+        names = [view.NAME for view in VIEWS if view is not ReviewView]
+        if account is not None and account.is_admin:
+            names.append(ReviewView.NAME)
+        return names
+
+    def _fill_menu(self) -> None:
+        menu = self.query_one(Menu)
+        chosen = self.current.NAME if self.current is not None else None
+        names = self._menu_items()
+        menu.set_options(
+            Option(plain(f"{index}  {name}"), id=name) for index, name in enumerate(names, 1)
+        )
+        menu.highlighted = names.index(chosen) if chosen in names else 0
+        self._show(names[menu.highlighted or 0])
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if isinstance(event.option_list, Menu) and event.option.id is not None:
+            self._show(str(event.option.id))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if isinstance(event.option_list, Menu):
+            self.action_focus_work()
+
+    def _show(self, name: str) -> None:
+        view = self.views[name]
+        if view is self.current and view.display:
+            return
+        self._close_overlay()
+        for other in self.views.values():
+            other.display = other is view
+        self.current = view
+        view.shown()
+        self.retitle()
+
+    def view(self, name: str) -> View:
+        return self.views[name]
+
+    def retitle(self) -> None:
+        if self.current is None:
+            return
+        number = (
+            self._menu_items().index(self.current.NAME) + 1
+            if self.current.NAME in self._menu_items()
+            else 0
+        )
+        if self.overlay_open:
+            self.query_one("#work").border_title = plain(f" {self._overlay_title} ")
+            return
+        self.query_one("#work").border_title = plain(f" [{number}] {self.current.title()} ")
+
+    def _header(self) -> None:
+        line = Text("epicstaff-plugin", style=f"bold {ACCENT}")
+        line.append(" │ ", style=BORDER)
+        account = self.session.account
+        if account is None:
+            line.append("not signed in — S signs in", style=DIM)
+        else:
+            line.append(presenting.text(account.market), style=BODY)
+            if account.email:
+                line.append(f" · {presenting.text(account.email)}", style=BODY)
+            if account.role:
+                line.append(f" ({presenting.text(account.role)})", style=DIM)
+        line.append(" │ ", style=BORDER)
+        folder = self.session.folder
+        if folder is None:
+            line.append("no plugin folder", style=DIM)
+        else:
+            line.append(
+                f"{presenting.text(folder.plugin_id)} {presenting.text(folder.version)}", style=BODY
+            )
+            line.append(f"  {presenting.text(folder.path)}", style=DIM)
+        self.query_one("#header-left", Static).update(line)
+
+    def _tick(self) -> None:
+        right = self.query_one("#header-right", Static)
+        activity = self.busy or (f"watching {len(self.watches)} build(s)" if self.watches else None)
+        if activity is None:
+            right.update(plain(""))
+            return
+        self._spin = (self._spin + 1) % len(SPINNER)
+        right.update(plain(f" {SPINNER[self._spin]} {activity}", style=ORANGE))
+
+    # --- focus and keys ---------------------------------------------------------------------------
+
+    def work_has_focus(self) -> bool:
+        focused = self.app.focused
+        return focused is not None and self.query_one("#work") in focused.ancestors_with_self
+
+    def prompt_hints(self) -> list[tuple[str, str]] | None:
+        """The keys of the prompt line while it asks; None while it does not."""
+        if not self.is_mounted:
+            return None
+        prompt = self.query_one(PromptLine)
+        if not prompt.asking:
+            return None
+        if prompt.confirming:
+            return [("y", "yes"), ("n / esc", "no")]
+        hints = [("enter", "ok")]
+        if prompt.completes:
+            hints.append(("tab", "complete"))
+        return [*hints, ("esc", "cancel")]
+
+    def enter_hint(self) -> str | None:
+        if not self.is_mounted:
+            return None
+        if self.query_one(Menu).has_focus:
+            return "open"
+        focused = self.app.focused
+        if self.current is None or not self.work_has_focus() or self.overlay_open:
+            return None
+        if isinstance(focused, OptionList) and focused.highlighted is None:
+            return None
+        return self.current.enter_hint()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "menu":
+            return int(parameters[0]) < len(self._menu_items())  # type: ignore[call-overload]
+        if action == "filter":
+            return self._filter_target() is not None
+        return True
+
+    def action_menu(self, index: int) -> None:
+        menu = self.query_one(Menu)
+        menu.highlighted = index
+        self._show(self._menu_items()[index])
+        self.action_focus_work()
+
+    def action_switch_focus(self) -> None:
+        if self.work_has_focus():
+            self.action_focus_menu()
+        else:
+            self.action_focus_work()
+
+    def action_focus_menu(self) -> None:
+        self.query_one(Menu).focus()
+
+    def action_focus_work(self) -> None:
+        if self.overlay_open:
+            self.query_one("#overlay").focus()
+        elif self.current is not None:
+            self.current.focus_target().focus()
+
+    def action_back(self) -> None:
+        if self.overlay_open:
+            self._close_overlay()
+            self.action_focus_work()
+        elif self.work_has_focus() and self.current is not None and not self.current.back():
+            self.action_focus_menu()
+
+    def action_reload(self) -> None:
+        if self.current is not None:
+            self.current.reload()
+
+    def _filter_target(self):
+        if self.current is None or self.overlay_open or not self.work_has_focus():
+            return None
+        return self.current.filter_target()
+
+    def action_filter(self) -> None:
+        table = self._filter_target()
+        if table is None:
+            return
+        before = table.filtered
+        self.ask(
+            "/",
+            lambda _text: None,
+            on_cancel=lambda: table.filter(before),
+            value=before,
+            on_change=table.filter,
+        )
+
+    def action_help(self) -> None:
+        if self.overlay_open and self._overlay_title == "Keys":
+            self.action_back()
+            return
+        text = Text()
+        for key, what in KEY_MAP:
+            if not what:
+                text.append(f"\n{key}\n", style=f"bold {ACCENT}")
+                continue
+            text.append(f"  {key:<22}", style=f"bold {BODY}")
+            text.append(f"{what}\n", style=DIM)
+        self._open_overlay("Keys", text)
+
+    def action_log(self) -> None:
+        log = self.query_one("#log")
+        log.display = not log.display
+
+    def action_quit(self) -> None:
+        self.app.action_quit_now()
+
+    def on_candidates(self, message: Candidates) -> None:
+        self.say(
+            "  ".join(message.candidates[:12]) + (" …" if len(message.candidates) > 12 else "")
+        )
+
+    # --- the overlay: help, a command's output, text shown once -----------------------------------
+
+    def _open_overlay(self, title: str, text: Text) -> None:
+        overlay = self.query_one("#overlay", TextPane)
+        self._overlay_title = title
+        self.overlay_open = True
+        for view in self.views.values():
+            view.display = False
+        overlay.display = True
+        overlay.show(text)
+        overlay.focus()
+        self.retitle()
+
+    def _close_overlay(self) -> None:
+        if not self.overlay_open:
+            return
+        overlay = self.query_one("#overlay", TextPane)
+        overlay.show("")
+        overlay.display = False
+        self.overlay_open = False
+        if self.current is not None:
+            self.current.display = True
+        self.retitle()
+
+    # --- the prompt line ---------------------------------------------------------------------------
+
+    def say(self, text: str, style: str = DIM) -> None:
+        self.query_one(PromptLine).say(text, style)
+
+    def ask(self, question: str, on_answer: Callable[[str], None], **options: Any) -> None:
+        self.query_one(PromptLine).ask(question, on_answer, **options)
+
+    def confirm(self, question: str, on_yes: Callable[[], None]) -> None:
+        self.query_one(PromptLine).confirm(question, on_yes)
+
+    def person_answer(self, prompt: str, secret: bool, reply: Callable[[str | None], None]) -> None:
+        """A command asks the person: on the prompt line, masked for a secret."""
+        question = presenting.text(prompt.strip())
+        self.ask(question, reply, on_cancel=lambda: reply(None), secret=secret)
+
+    def person_show(self, text: str, reply: Callable[[None], None]) -> None:
+        """Text for the person's eyes only, in the work pane until they have kept it."""
+        self._open_overlay("shown once", shown_once(text))
+
+        def kept(_answer: str | None = None) -> None:
+            self._close_overlay()
+            reply(None)
+
+        self.ask("Kept it? enter:", kept, on_cancel=kept)
+
+    # --- the log strip --------------------------------------------------------------------------
+
+    def log_line(self, line: str) -> None:
+        self.query_one("#log", RichLog).write(plain(line))
+
+    def listener(self, event: dict[str, Any]) -> None:
+        """A command's progress event, from its worker thread."""
+        line = presenting.event_line(event)
+        if line is not None:
+            self.from_thread(self.log_line, line)
+
+    def from_thread(self, function: Callable[..., Any], *arguments: Any) -> None:
+        # RuntimeError: the application is not running any more; what it would show is dropped.
+        with contextlib.suppress(RuntimeError):
+            self.app.call_from_thread(function, *arguments)
+
+    def failed(self, result: CommandResult, *, prefix: str = "") -> None:
+        lines = presenting.failure_lines(result)
+        self.say(prefix + lines[0], RED)
+        for line in lines:
+            self.log_line(f"  {line}")
+        if self.session.needs_sign_in(result) and self.session.account is not None:
+            self.session.account = None
+            self.account_changed()
+            self.say(prefix + lines[0] + " — press S to sign in", RED)
+
+    # --- running commands ------------------------------------------------------------------------
+
+    def run_work(
+        self,
+        work: Callable[[Any, Any], Outcome],
+        *,
+        busy: str,
+        done: Callable[[Outcome], None],
+    ) -> None:
+        """Run `work(person, listener)` in a worker thread; `done` gets its outcome here."""
+        if self.busy is not None:
+            self.say(f"wait: {self.busy}", ORANGE)
+            return
+        self.busy = busy
+        self.say(f"{busy}...", ORANGE)
+
+        def thread() -> None:
+            try:
+                outcome: Any = work(self.app.person, self.listener)
+            except Exception as error:  # a fault of the UI itself; a command's are results
+                outcome = error
+            self.from_thread(self._work_done, outcome, done)
+
+        self.run_worker(thread, thread=True, group="work", exit_on_error=False)
+
+    def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
+        self.busy = None
+        self.say("")
+        if isinstance(outcome, Exception):
+            self.say(f"internal error: {presenting.text(outcome)}", RED)
+            return
+        done(outcome)
+        self.screen.refresh_bindings()
+
+    def run(
+        self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
+    ) -> None:
+        """Run a command, with the signed-in market for a market command."""
+        words = self.session.with_market(command)
+        found = self.session.catalog.command_of(words)
+        if found is not None and found.has_secret:
+            self.log_line(f"$ epicstaff-plugin {found.path} …")
+        else:
+            self.log_line(f"$ epicstaff-plugin {shlex.join(words)}")
+        runner = self.session.runner
+        self.run_work(
+            lambda person, listener: runner(words, person=person, listener=listener),
+            busy=busy,
+            done=done,
+        )
+
+    def watch(self, name: str, work: Callable[[], None], finished: Callable[[], None]) -> None:
+        """Follow something in the background (a build): shown in the header until it ends."""
+        self.watches[name] = name
+
+        def thread() -> None:
+            try:
+                work()
+            finally:
+                self.from_thread(self._watch_done, name, finished)
+
+        self.run_worker(thread, thread=True, group="watch", exit_on_error=False)
+
+    def _watch_done(self, name: str, finished: Callable[[], None]) -> None:
+        self.watches.pop(name, None)
+        finished()
+
+    def edit_text(self, text: str, suffix: str) -> str | None:
+        """Edit text in the person's editor, the UI suspended meanwhile."""
+        try:
+            with self.app.suspend():
+                return edit_in_editor(text, suffix)
+        except Exception:  # SuspendNotSupported, and a driver that cannot give the terminal up
+            self.say(
+                "cannot open an editor here: edit the draft with `:market dev listing draft`", RED
+            )
+            return None
+
+    # --- the command line ---------------------------------------------------------------------------
+
+    def action_command(self) -> None:
+        self.ask(":", self._run_command_line, complete=self.session.catalog.completions)
+
+    def _run_command_line(self, text: str) -> None:
+        try:
+            words = shlex.split(text)
+        except ValueError as error:
+            self.say(f"cannot read the command: {presenting.text(error)}", RED)
+            return
+        if words[:1] == ["epicstaff-plugin"]:
+            words = words[1:]
+        words = [word for word in words if word not in DROPPED_WORDS]
+        if not words:
+            return
+        refusal = self.session.catalog.refusal(words)
+        if refusal is not None:
+            self.say(refusal, RED)
+            return
+        title = presenting.text(": " + " ".join(words))
+
+        def done(result: CommandResult) -> None:
+            self._open_overlay(title, result_lines(result))
+            if result.ok:
+                self.say(
+                    f"✓ {title.lstrip(': ')}",
+                    ORANGE if presenting.pending_action_line(result.data) else DIM,
+                )
+            else:
+                self.failed(result)
+
+        self.run(words, busy=words[0] if len(words) == 1 else " ".join(words[:3]), done=done)
+
+    # --- account and folder --------------------------------------------------------------------------
+
+    def action_sign_in(self) -> None:
+        def signed_in(account: Any) -> None:
+            if account is not None:
+                self.say(f"signed in to {presenting.text(account.market)}", DIM)
+            self.account_changed()
+
+        self.app.push_screen(StartScreen(self.session, signing_in=True), signed_in)
+
+    def sign_out(self) -> None:
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.failed(result)
+                return
+            self.session.signed_out()
+            self.say("signed out")
+            self.account_changed()
+
+        self.run(["market", "logout"], busy="signing out", done=done)
+
+    def account_changed(self) -> None:
+        self._header()
+        for view in self.views.values():
+            view.account_changed()
+        self._fill_menu()
+        if self.current is not None:
+            self.current.shown()
+        self.refresh_bindings()
+
+    def folder_changed(self) -> None:
+        self._header()
+        self.views[FolderView.NAME].reload()
+        self._resume_watch()
+        self.refresh_bindings()
+
+    def _resume_watch(self) -> None:
+        """While the folder's uploaded build is still in the market check, follow it."""
+        values = self.session.values()
+        folder = self.session.folder
+        release, state = values.get("uploaded_release"), values.get("uploaded_release_state")
+        if (
+            folder is None
+            or not release
+            or not still_checked(state)
+            or self.session.account is None
+        ):
+            return
+        plugins = self.views[PluginsView.NAME]
+        assert isinstance(plugins, PluginsView)
+        plugins.watch_build(release, state)
+
+    def show_build(self, plugin: str, release: str, version: str, state: str) -> None:
+        """After an upload: Plugins, the plugin, its Builds tab, the new build selected and
+        watched."""
+        plugins = self.views[PluginsView.NAME]
+        assert isinstance(plugins, PluginsView)
+        plugins.loaded = True
+        names = self._menu_items()
+        self.query_one(Menu).highlighted = names.index(PluginsView.NAME)
+        self._show(PluginsView.NAME)
+        plugins.open_plugin(plugin, select=release)
+        if still_checked(state):
+            plugins.watch_build(release, state)
+        self.action_focus_work()

@@ -1,11 +1,15 @@
-"""What the terminal UI remembers per plugin folder, so the next visit starts where this one left.
+"""What the terminal UI remembers between visits: conveniences only, never a secret.
 
-Per folder (its absolute path; `""` for none): the market and profile it signs in with, the
-secret key's path, the built app's folder, the SDK wheel, the package packed last, the build
-uploaded from it with the state it was last seen in (how its market check is resumed), and the
-pending action being followed. Nothing else is written: never a password, a code, a token or a
-key's content, only the names in `REMEMBERED`, and never a value that looks like a market
-credential. A build chosen in My plugins is not kept: it is not this folder's upload.
+- per plugin folder (its absolute path; `""` for none): the market and profile signed in with,
+  the secret key's path, the package packed and verified last, the last validate's outcome, and
+  the build uploaded from it with the version and the state it was last seen in (how watching
+  its market check is resumed);
+- the markets signed in to before, each with the e-mail used there, newest first;
+- the plugin folders opened before, newest first;
+- the secret key files used or made here, newest first (their paths, never their content).
+
+Nothing else is written: never a password, a code, a token or a key's content, only the names in
+`REMEMBERED` and the histories, and never a value that looks like a market credential.
 
 The file is `terminal-ui.json` beside the market credentials (`$XDG_CONFIG_HOME/epicstaff-plugin/`,
 `%APPDATA%\\epicstaff-plugin\\` on Windows), never in the plugin folder, where it could be packed
@@ -30,21 +34,23 @@ STATE_FILE_NAME = "terminal-ui.json"
 FILE_VERSION = 1
 MAX_STATE_FILE_BYTES = 1024 * 1024
 MAX_VALUE_LENGTH = 4096
+HISTORY_LIMIT = 20
 REMEMBERED = frozenset(
     {
         "market",
         "profile",
         "key",
-        "spa_dir",
-        "local_wheel",
         "package_built",
+        "validated",
         "uploaded_release",
+        "uploaded_version",
         "uploaded_release_state",
-        "pending_action",
-        "plugin",
     }
 )
 NO_FOLDER = ""
+MARKETS = "markets"
+FOLDERS = "folder_history"
+KEYS = "key_history"
 _PRIVATE_DIRECTORY_MODE = 0o700
 _PRIVATE_FILE_MODE = 0o600
 
@@ -61,6 +67,8 @@ class StateFile:
     def __init__(self, path: Path | None):
         self._path = path
 
+    # --- per folder -------------------------------------------------------------------------------
+
     def values(self, folder: str | None) -> dict[str, str]:
         """What is remembered for `folder` (None: no plugin folder)."""
         entry = self._load()["folders"].get(folder or NO_FOLDER)
@@ -68,8 +76,6 @@ class StateFile:
 
     def remember(self, folder: str | None, values: Mapping[str, Any]) -> None:
         """Keep the remembered names among `values` for `folder`; a None value forgets one."""
-        if self._path is None:
-            return
         document = self._load()
         entry = dict(document["folders"].get(folder or NO_FOLDER) or {})
         for name, value in values.items():
@@ -80,6 +86,62 @@ class StateFile:
             elif _keepable(value):
                 entry[name] = value
         document["folders"][folder or NO_FOLDER] = entry
+        self._save(document)
+
+    # --- histories ----------------------------------------------------------------------------------
+
+    def markets(self) -> list[dict[str, str]]:
+        """The markets signed in to before, newest first: `url`, and `email` when known."""
+        found = []
+        for entry in self._load().get(MARKETS) or []:
+            if isinstance(entry, dict) and _keepable(entry.get("url")):
+                email = entry.get("email")
+                found.append(
+                    {"url": entry["url"], **({"email": email} if _keepable(email) else {})}
+                )
+        return found
+
+    def remember_market(self, url: str, email: str | None) -> None:
+        """Put the market first in the history, with the e-mail used there."""
+        if not _keepable(url):
+            return
+        document = self._load()
+        entry = {"url": url, **({"email": email} if email and _keepable(email) else {})}
+        others = [item for item in self.markets() if item["url"] != url]
+        document[MARKETS] = [entry, *others][:HISTORY_LIMIT]
+        self._save(document)
+
+    def folders(self) -> list[str]:
+        """The plugin folders opened before, newest first."""
+        return self._paths(FOLDERS)
+
+    def remember_folder(self, path: str) -> None:
+        self._remember_path(FOLDERS, path)
+
+    def key_files(self) -> list[str]:
+        """The secret key files used or made here, newest first."""
+        return self._paths(KEYS)
+
+    def remember_key_file(self, path: str) -> None:
+        self._remember_path(KEYS, path)
+
+    # --- inside -----------------------------------------------------------------------------------
+
+    def _paths(self, name: str) -> list[str]:
+        return [path for path in self._load().get(name) or [] if _keepable(path)]
+
+    def _remember_path(self, name: str, path: str) -> None:
+        if not _keepable(path):
+            return
+        document = self._load()
+        document[name] = [path, *(item for item in self._paths(name) if item != path)][
+            :HISTORY_LIMIT
+        ]
+        self._save(document)
+
+    def _save(self, document: dict[str, Any]) -> None:
+        if self._path is None:
+            return
         try:
             _write(self._path, document)
         except OSError:

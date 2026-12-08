@@ -1,0 +1,1855 @@
+"""The work panes of the main screen, one per menu item: Folder, Plugins, Keys, Account, Review.
+
+Each lists things and acts on the selected one with single keys; it runs commands through the
+main screen (`MainScreen.run`), which runs them in a worker thread, shows progress in the header
+and the log strip, and asks the person on the prompt line. A view's keys are bindings whose
+`check_action` says where they work, so the key bar lists only the keys that work now.
+
+Every value from the market, a file or a package passes `presenting.text` and reaches a widget
+through `plain` (`widgets`).
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import tempfile
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from rich.text import Text
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Vertical
+from textual.widget import Widget
+from textual.widgets import OptionList
+
+from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.keys import read_secret_key
+from epicstaff_plugin.cli.market_service.columns import moment_text
+from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.prompts import complete_path
+from epicstaff_plugin.tui import detect, engine, presenting
+from epicstaff_plugin.tui.engine import BUILD_CHECK, lookup, still_checked
+from epicstaff_plugin.tui.session import find_sample, new_plugin
+from epicstaff_plugin.tui.widgets import (
+    BODY,
+    BUSY,
+    CRUMB,
+    DIM,
+    FAILED,
+    GREEN,
+    NONE,
+    OK,
+    RED,
+    Row,
+    Table,
+    Tabs,
+    TextPane,
+    mark,
+    plain,
+)
+
+if TYPE_CHECKING:
+    from epicstaff_plugin.tui.main import MainScreen
+
+
+def paths(text: str) -> list[str]:
+    """Tab completion of a path on the prompt line."""
+    found, index = [], 0
+    while (match := complete_path(text, index)) is not None and index < 200:
+        found.append(match)
+        index += 1
+    return found
+
+
+def results(data: Any) -> list[dict[str, Any]]:
+    """The rows of a list answer: `results`, or the answer itself when it is a list."""
+    rows = data.get("results") if isinstance(data, dict) else data
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def cell(value: Any) -> str:
+    return presenting.text(value)
+
+
+def when(value: Any) -> str:
+    return moment_text(value, datetime.now().astimezone())
+
+
+def state_mark(state: Any) -> str:
+    if state in BUILD_CHECK.waiting:
+        return BUSY
+    if state in BUILD_CHECK.refused or state in ("revoked", "withdrawn"):
+        return FAILED
+    if state in ("ready", "in_review", "submitted", "approved", "published", "active"):
+        return OK
+    return NONE
+
+
+def result_lines(result: CommandResult) -> Text:
+    """A command's result to read: why it failed, or its data; a list as aligned columns."""
+    if not result.ok:
+        return plain(presenting.failure_lines(result), style=RED)
+    lines = []
+    pending = presenting.pending_action_line(result.data)
+    if pending:
+        lines.append(pending)
+    lines += presenting.warning_lines(result.data)
+    rows = results(result.data)
+    if rows:
+        headers, cells = presenting.table(rows)
+        widths = [
+            min(max([len(header)] + [len(row[index]) for row in cells]), 40)
+            for index, header in enumerate(headers)
+        ]
+        lines.append(
+            "  ".join(header.ljust(width) for header, width in zip(headers, widths, strict=False))
+        )
+        for row in cells:
+            lines.append(
+                "  ".join(value.ljust(width) for value, width in zip(row, widths, strict=False))
+            )
+    else:
+        lines += presenting.data_lines(result.data)
+    return plain(lines, style=BODY)
+
+
+class View(Vertical):
+    """One menu item's work pane."""
+
+    NAME = ""
+    DEFAULT_CSS = "View { height: 1fr; }"
+
+    def __init__(self, main: "MainScreen"):
+        super().__init__()
+        self.main = main
+        self.loaded = False
+
+    @property
+    def session(self):
+        return self.main.session
+
+    def title(self) -> str:
+        return self.NAME
+
+    def focus_target(self) -> Widget:
+        return self.query(Table).first().rows
+
+    def filter_target(self) -> Table | None:
+        focused = self.app.focused
+        for table in self.query(Table):
+            if table.display and focused is table.rows:
+                return table
+        return None
+
+    def enter_hint(self) -> str | None:
+        """What enter does in this view now, for the key bar."""
+        return None
+
+    def shown(self) -> None:
+        """The view is now the work pane's: load it the first time."""
+        if not self.loaded:
+            self.loaded = True
+            self.reload()
+
+    def reload(self) -> None:
+        """Ask again for what the view shows."""
+
+    def back(self) -> bool:
+        """esc: up one level; False at the top."""
+        return False
+
+    def account_changed(self) -> None:
+        """Signed in or out: what the view showed belongs to another account."""
+        self.loaded = False
+
+    def refresh_bindings_soon(self) -> None:
+        self.main.retitle()
+        self.screen.refresh_bindings()
+
+
+class MarketView(View):
+    """A view of the market: says how to sign in while nobody is."""
+
+    def signed_in(self) -> bool:
+        return self.session.account is not None
+
+    def not_signed_in(self, table: Table) -> None:
+        table.set_rows([])
+        table.set_empty("not signed in — press S to sign in")
+
+
+# --- Folder ---------------------------------------------------------------------------------------
+
+
+class FolderView(View):
+    NAME = "Folder"
+    DEFAULT_CSS = """
+    FolderView > Table { height: auto; max-height: 12; }
+    FolderView > Table > RowList { height: auto; max-height: 11; }
+    FolderView > TextPane { height: 1fr; margin-top: 1; }
+    """
+    BINDINGS = [
+        Binding("v", "validate", "validate"),
+        Binding("p", "pack", "pack"),
+        Binding("u", "upload", "upload"),
+        Binding("o", "open", "open path"),
+        Binding("n", "new", "new plugin"),
+        Binding("r", "reload", "refresh"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        yield Table(
+            ["ID", "VERSION", "PATH"], empty="no plugin folder yet: o opens one, n makes one"
+        )
+        yield TextPane(id="folder-details", can_focus=False)
+
+    def enter_hint(self) -> str | None:
+        return "switch folder"
+
+    def reload(self) -> None:
+        table = self.query_one(Table)
+        current = self.session.folder
+        folders = self.session.folders()
+        if current is not None and current not in folders:
+            folders.insert(0, current)
+        table.set_rows(
+            [
+                Row(
+                    str(folder.path),
+                    (cell(folder.plugin_id), cell(folder.version), cell(folder.path)),
+                    mark=OK if folder == current else NONE,
+                    data=folder,
+                )
+                for folder in folders
+            ],
+            select=str(current.path) if current is not None else None,
+        )
+        self._details()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self._details()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        row = self.query_one(Table).current
+        if row is not None:
+            self.session.open_folder(row.key)
+            self.main.say(f"working on {cell(row.data.plugin_id)} {cell(row.data.version)}")
+            self.main.folder_changed()
+
+    def _selected(self) -> detect.PluginFolder | None:
+        row = self.query_one(Table).current
+        return row.data if row is not None else None
+
+    def _details(self) -> None:
+        folder = self._selected()
+        pane = self.query_one("#folder-details", TextPane)
+        if folder is None:
+            pane.show("")
+            return
+        values = self.session.values(folder)
+        text = Text()
+
+        def line(name: str, kind: str | None, value: str) -> None:
+            text.append(f"{name:<10}", style=DIM)
+            if kind is not None:
+                text.append_text(mark(kind))
+                text.append(" ")
+            text.append(value + "\n", style=BODY)
+
+        line("id", None, cell(folder.plugin_id))
+        line("version", None, cell(folder.version))
+        line("path", None, cell(folder.path))
+        if not folder.has_spa:
+            line("app", None, "no single-page app")
+        elif detect.spa_build(folder) is not None:
+            line("app", OK, "spa/dist built")
+        else:
+            line("app", FAILED, "spa/dist not built: build the app first")
+        if not detect.needs_sdk_wheel(folder):
+            line(
+                "SDK wheel",
+                OK if folder.has_backend else None,
+                "pinned in the lock" if folder.has_backend else "no backend",
+            )
+        else:
+            wheel = detect.sdk_wheel(folder, self.session.current)
+            line("SDK wheel", OK if wheel else FAILED, cell(wheel) if wheel else "none in dist/")
+        validated = values.get("validated")
+        line(
+            "validate",
+            {"passed": OK, "failed": FAILED}.get(validated or "", NONE),
+            validated or "not run here",
+        )
+        package = values.get("package_built")
+        line(
+            "package",
+            OK if package else NONE,
+            f"{cell(package)} (verified)" if package else "none: p packs",
+        )
+        build = values.get("uploaded_release")
+        if build:
+            state = values.get("uploaded_release_state")
+            line(
+                "build",
+                state_mark(state),
+                f"{cell(values.get('uploaded_version'))} {cell(state)} ({cell(build)})",
+            )
+        pane.show(text)
+
+    # --- actions -------------------------------------------------------------------------------
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if not self.is_mounted:
+            return True
+        if action in ("validate", "pack"):
+            return self.session.folder is not None
+        if action == "upload":
+            return self._package() is not None
+        return True
+
+    def _package(self) -> str | None:
+        package = self.session.values().get("package_built")
+        return package if package and Path(package).is_file() else None
+
+    def action_reload(self) -> None:
+        self.reload()
+
+    def action_open(self) -> None:
+        self.main.ask(
+            "Open plugin folder:",
+            self._open,
+            value=str(self.session.current) + os.sep,
+            complete=paths,
+        )
+
+    def _open(self, path: str) -> None:
+        folder = self.session.open_folder(path.strip())
+        if folder is None:
+            self.main.say(f"{cell(path)} holds no manifest.json", RED)
+            return
+        self.main.say(f"working on {cell(folder.plugin_id)} {cell(folder.version)}")
+        self.main.folder_changed()
+
+    def action_new(self) -> None:
+        sample = find_sample(self.session.current, Path(__file__).parent)
+        if sample is None:
+            self.main.ask(
+                "Copy the sample plugin from:",
+                lambda path: self._new_at(Path(os.path.expanduser(path.strip()))),
+                complete=paths,
+            )
+            return
+        self._new_at(sample)
+
+    def _new_at(self, sample: Path) -> None:
+        if not (sample / detect.MANIFEST).is_file():
+            self.main.say(f"{cell(sample)} holds no manifest.json", RED)
+            return
+        default = Path.cwd() / "my-plugin"
+        self.main.ask(
+            "New plugin folder:",
+            lambda path: self._new_named(sample, Path(os.path.expanduser(path.strip()))),
+            value=str(default),
+            complete=paths,
+        )
+
+    def _new_named(self, sample: Path, target: Path) -> None:
+        self.main.ask(
+            "Plugin id:",
+            lambda plugin_id: self._create(sample, target, plugin_id.strip()),
+            value=target.name,
+        )
+
+    def _create(self, sample: Path, target: Path, plugin_id: str) -> None:
+        try:
+            folder = new_plugin(sample, target, plugin_id)
+        except (OSError, ValueError) as error:
+            self.main.say(cell(error), RED)
+            return
+        self.session.open_folder(str(folder.path))
+        self.main.say(f"made {cell(folder.path)} from the sample: rename what still says weather")
+        self.main.folder_changed()
+
+    def action_validate(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
+        command = ["validate", str(folder.path)]
+        spa = detect.spa_build(folder)
+        if spa is not None:
+            command += ["--spa-dir", str(spa)]
+
+        def done(result: CommandResult) -> None:
+            self.session.remember({"validated": "passed" if result.ok else "failed"})
+            if result.ok:
+                self.main.say(f"✓ {cell(folder.plugin_id)} {cell(folder.version)} is valid", GREEN)
+            else:
+                self.main.failed(result)
+            self.reload()
+
+        self.main.run(command, busy="validating", done=done)
+
+    def action_pack(self) -> None:
+        keys = self.session.key_files()
+        if keys:
+            self._pack(keys[0])
+            return
+        self.main.ask(
+            "Secret key to sign with (.key):",
+            lambda path: self._pack(os.path.expanduser(path.strip())),
+            value=self.session.key_prefix() + ".key",
+            complete=paths,
+        )
+
+    def _pack(self, key: str) -> None:
+        folder = self.session.folder
+        assert folder is not None
+        command = [
+            "pack",
+            str(folder.path),
+            "--key",
+            key,
+            "--out",
+            str(detect.package_path(folder)),
+        ]
+        spa = detect.spa_build(folder)
+        if spa is not None:
+            command += ["--spa-dir", str(spa)]
+        if detect.downloads_wheels(folder):
+            command.append("--download-wheels")
+        if detect.needs_sdk_wheel(folder):
+            wheel = detect.sdk_wheel(folder, self.session.current)
+            if wheel is not None:
+                command += ["--local-wheel", str(wheel)]
+        self.main.log_line(f"$ epicstaff-plugin {shlex.join(command)}")
+
+        def work(person, listener) -> engine.Packed:
+            return engine.pack_and_verify(
+                self.session.runner, command, person=person, listener=listener
+            )
+
+        def done(packed: engine.Packed) -> None:
+            if packed.ok:
+                self.session.remember({"package_built": packed.path, "key": key})
+                self.session.state.remember_key_file(key)
+                self.main.say(f"✓ packed and verified {cell(packed.path)}", GREEN)
+            else:
+                self.session.remember({"package_built": None})
+                failure = packed.failure
+                if failure is not None:
+                    what = "verify" if failure is packed.verify else "pack"
+                    self.main.failed(failure, prefix=f"{what} failed: ")
+            self.reload()
+            self.refresh_bindings_soon()
+
+        self.main.run_work(work, busy="packing", done=done)
+
+    def action_upload(self) -> None:
+        package = self._package()
+        folder = self.session.folder
+        if package is None or folder is None:
+            return
+        if self.session.account is None:
+            self.main.say("not signed in — press S to sign in", RED)
+            return
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                return
+            release = lookup(result.data, "release_id")
+            state = lookup(result.data, "state")
+            self.session.remember(
+                {
+                    "uploaded_release": cell(release),
+                    "uploaded_version": folder.version,
+                    "uploaded_release_state": cell(state),
+                }
+            )
+            self.main.say(
+                f"uploaded {cell(folder.plugin_id)} {cell(folder.version)}: build {cell(release)}"
+            )
+            self.reload()
+            self.main.show_build(folder.plugin_id, cell(release), folder.version, cell(state))
+
+        self.main.run(["market", "dev", "upload", package], busy="uploading", done=done)
+
+
+# --- Plugins ------------------------------------------------------------------------------------
+
+PLUGIN_TABS = ("Builds", "Listing", "Versions")
+BUILD_TABS = ("Findings", "Permissions", "Log", "Diff", "Files")
+BUILD_COMMANDS = {
+    "Findings": "findings",
+    "Permissions": "permissions",
+    "Log": "log",
+    "Diff": "diff",
+    "Files": "files",
+}
+LIST, PLUGIN, BUILD = "list", "plugin", "build"
+
+
+class PluginsView(MarketView):
+    NAME = "Plugins"
+    BINDINGS = [
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
+        Binding("s", "submit_build", "submit"),
+        Binding("w", "withdraw", "withdraw"),
+        Binding("e", "edit_draft", "edit draft"),
+        Binding("m", "add_media", "add media"),
+        Binding("x", "delete_media", "delete media"),
+        Binding("s", "submit_listing", "submit listing"),
+        Binding("d", "discard", "discard draft"),
+        Binding("D", "deprecate", "deprecate"),
+        Binding("U", "undeprecate", "undeprecate"),
+        Binding("r", "reload", "refresh"),
+        Binding("escape", "back", "back"),
+    ]
+
+    def __init__(self, main: "MainScreen"):
+        super().__init__(main)
+        self.level = LIST
+        self.plugin: str | None = None
+        self.build: Row | None = None
+        self.listing: dict[str, Any] = {}
+        self._watching: set[str] = set()
+        self._pending_select: str | None = None
+
+    def compose(self) -> ComposeResult:
+        yield Table(["PLUGIN", "NAME", "LATEST", "STATE"], id="plugin-list")
+        with Vertical(id="plugin"):
+            yield Tabs(PLUGIN_TABS, id="plugin-tabs")
+            yield Table(["VERSION", "STATE", "UPLOADED", "RELEASE ID"], id="builds")
+            with Vertical(id="listing"):
+                yield TextPane(id="listing-text", can_focus=False)
+                yield Table(["IMAGE SHA256", "TYPE", "SIZE", "FITS"], id="media", empty="no images")
+            yield Table(["VERSION", "CHANNEL", "PUBLISHED", "DEPRECATED"], id="versions")
+        with Vertical(id="build"):
+            yield Tabs(BUILD_TABS, id="build-tabs")
+            yield TextPane(id="build-text")
+
+    def on_mount(self) -> None:
+        self._show_level()
+
+    def title(self) -> str:
+        parts = [self.NAME]
+        if self.level != LIST and self.plugin:
+            parts.append(cell(self.plugin))
+            parts.append(self.query_one("#plugin-tabs", Tabs).current)
+        if self.level == BUILD and self.build is not None:
+            parts.append(f"{self.build.cells[0]} {self.query_one('#build-tabs', Tabs).current}")
+        return CRUMB.join(parts)
+
+    def enter_hint(self) -> str | None:
+        if self.level == LIST:
+            return "open plugin"
+        if self.level == PLUGIN and self._tab() == "Builds":
+            return "build details"
+        return None
+
+    def focus_target(self) -> Widget:
+        if self.level == LIST:
+            return self.query_one("#plugin-list", Table).rows
+        if self.level == BUILD:
+            return self.query_one("#build-text", TextPane)
+        return {
+            "Builds": self.query_one("#builds", Table).rows,
+            "Listing": self.query_one("#media", Table).rows,
+            "Versions": self.query_one("#versions", Table).rows,
+        }[self._tab()]
+
+    def _tab(self) -> str:
+        return self.query_one("#plugin-tabs", Tabs).current
+
+    def _show_level(self) -> None:
+        self.query_one("#plugin-list").display = self.level == LIST
+        self.query_one("#plugin").display = self.level == PLUGIN
+        self.query_one("#build").display = self.level == BUILD
+        tab = self._tab()
+        self.query_one("#builds").display = tab == "Builds"
+        self.query_one("#listing").display = tab == "Listing"
+        self.query_one("#versions").display = tab == "Versions"
+        if self.main.work_has_focus():
+            self.focus_target().focus()
+        self.refresh_bindings_soon()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if not self.is_mounted:
+            return True
+        tab = self._tab()
+        on_build = self.level == PLUGIN and tab == "Builds"
+        on_listing = self.level == PLUGIN and tab == "Listing"
+        on_versions = self.level == PLUGIN and tab == "Versions"
+        state = self.build_row().data.get("state") if on_build and self.build_row() else None
+        rules = {
+            "tab": self.level in (PLUGIN, BUILD),
+            "submit_build": on_build and state == "ready",
+            "withdraw": on_build and state in ("in_review", "submitted"),
+            "edit_draft": on_listing,
+            "add_media": on_listing,
+            "delete_media": on_listing and self.query_one("#media", Table).current is not None,
+            "submit_listing": on_listing and bool(self.listing.get("open")),
+            "discard": on_listing and bool(self.listing.get("open")),
+            "deprecate": on_versions and self._version() is not None,
+            "undeprecate": on_versions
+            and bool(self._version() and self._version().get("deprecation")),
+            "back": self.level != LIST,
+            "reload": True,
+        }
+        return rules.get(action, True) and (self.signed_in() or action in ("back", "reload"))
+
+    # --- loading -------------------------------------------------------------------------------
+
+    def reload(self) -> None:
+        if not self.signed_in():
+            self.not_signed_in(self.query_one("#plugin-list", Table))
+            return
+        if self.level == LIST:
+            self._load_plugins()
+        elif self.level == PLUGIN:
+            self._load_tab()
+        else:
+            self._load_build_tab()
+
+    def action_reload(self) -> None:
+        self.reload()
+
+    def _load_plugins(self) -> None:
+        def done(result: CommandResult) -> None:
+            table = self.query_one("#plugin-list", Table)
+            if not result.ok:
+                table.set_rows([])
+                table.set_empty(presenting.failure_lines(result)[0])
+                self.main.failed(result)
+                return
+            table.set_empty("no plugins yet: upload one from Folder")
+            table.set_rows(
+                [
+                    Row(
+                        cell(row.get("id")),
+                        (
+                            cell(row.get("id")),
+                            cell(row.get("name")),
+                            cell(row.get("latest_version") or row.get("latest_release")),
+                            cell(row.get("state")),
+                        ),
+                        data=row,
+                    )
+                    for row in results(result.data)
+                ]
+            )
+
+        self.main.run(["market", "dev", "plugins", "list"], busy="loading plugins", done=done)
+
+    def _load_tab(self) -> None:
+        if self._tab() == "Builds":
+            self._load_builds()
+        else:
+            self._load_listing()
+
+    def _load_builds(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+
+        def done(result: CommandResult) -> None:
+            table = self.query_one("#builds", Table)
+            if not result.ok:
+                table.set_rows([])
+                table.set_empty(presenting.failure_lines(result)[0])
+                self.main.failed(result)
+                return
+            table.set_empty("no builds: upload one from Folder")
+            table.set_rows(
+                [self._build_row(row) for row in results(result.data)], select=self._pending_select
+            )
+            self._pending_select = None
+            for row in table.all_rows:
+                if still_checked(row.data.get("state")):
+                    self.watch_build(row.key)
+            self.refresh_bindings_soon()
+
+        self.main.run(["market", "dev", "builds", "list", plugin], busy="loading builds", done=done)
+
+    def _build_row(self, row: dict[str, Any]) -> Row:
+        state = row.get("state")
+        return Row(
+            cell(row.get("release_id")),
+            (
+                cell(row.get("version")),
+                cell(state),
+                when(row.get("uploaded_at")),
+                cell(row.get("release_id")),
+            ),
+            mark=state_mark(state),
+            data=dict(row),
+        )
+
+    def _load_listing(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.listing = {}
+                self.query_one("#listing-text", TextPane).show(result_lines(result))
+                self.main.failed(result)
+                return
+            self.listing = result.data if isinstance(result.data, dict) else {}
+            self.query_one("#listing-text", TextPane).show(self._listing_text())
+            self.query_one("#media", Table).set_rows(
+                [
+                    Row(
+                        cell(media.get("sha256")),
+                        (
+                            cell(media.get("sha256")),
+                            cell(media.get("media_type")),
+                            cell(media.get("size")),
+                            ", ".join(cell(fit) for fit in media.get("fits") or []),
+                        ),
+                        data=media,
+                    )
+                    for media in results(self.listing.get("media"))
+                ]
+            )
+            self.query_one("#versions", Table).set_rows(
+                [
+                    Row(
+                        cell(version.get("version")),
+                        (
+                            cell(version.get("version")),
+                            cell(version.get("channel")),
+                            when(version.get("published_at")),
+                            cell(lookup(version, "deprecation.message") or ""),
+                        ),
+                        mark=FAILED if version.get("deprecation") else OK,
+                        data=version,
+                    )
+                    for version in results(self.listing.get("versions"))
+                ]
+            )
+            self.refresh_bindings_soon()
+
+        self.main.run(
+            ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
+        )
+
+    def _listing_text(self) -> Text:
+        text = Text()
+        listed = self.listing.get("listed") is True
+        text.append_text(mark(OK if listed else NONE))
+        text.append(
+            " listed in the Store\n" if listed else " not listed in the Store\n", style=BODY
+        )
+        published = self.listing.get("published")
+        draft = self.listing.get("open")
+        text.append("published  ", style=DIM)
+        text.append(("yes" if published else "nothing yet") + "\n", style=BODY)
+        text.append("draft      ", style=DIM)
+        if isinstance(draft, dict):
+            text.append(
+                f"#{cell(draft.get('number'))} {cell(draft.get('state'))}, edited {when(draft.get('edited_at'))}\n",
+                style=BODY,
+            )
+        else:
+            text.append("none: e starts one\n", style=BODY)
+        return text
+
+    def _version(self) -> dict[str, Any] | None:
+        row = self.query_one("#versions", Table).current
+        return row.data if row is not None else None
+
+    def build_row(self) -> Row | None:
+        return self.query_one("#builds", Table).current
+
+    # --- moving -------------------------------------------------------------------------------
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if self.level == LIST:
+            row = self.query_one("#plugin-list", Table).current
+            if row is not None:
+                self.open_plugin(row.key)
+        elif self.level == PLUGIN and self._tab() == "Builds":
+            row = self.build_row()
+            if row is not None:
+                self.build = row
+                self.level = BUILD
+                self._show_level()
+                self._load_build_tab()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self.refresh_bindings_soon()
+
+    def open_plugin(self, plugin: str, *, select: str | None = None) -> None:
+        self.plugin = plugin
+        self.level = PLUGIN
+        self._pending_select = select
+        self.query_one("#plugin-tabs", Tabs).show_tab("Builds")
+        self.query_one("#builds", Table).set_rows([], select=None)
+        self._show_level()
+        self._load_tab()
+
+    def action_tab(self, by: int) -> None:
+        if self.level == PLUGIN:
+            self.query_one("#plugin-tabs", Tabs).step(by)
+            self._show_level()
+            self._load_tab()
+        elif self.level == BUILD:
+            self.query_one("#build-tabs", Tabs).step(by)
+            self.refresh_bindings_soon()
+            self._load_build_tab()
+
+    def action_back(self) -> None:
+        self.back()
+
+    def back(self) -> bool:
+        if self.level == BUILD:
+            self.level = PLUGIN
+        elif self.level == PLUGIN:
+            self.level = LIST
+            self._load_plugins()
+        else:
+            return False
+        self._show_level()
+        return True
+
+    def _load_build_tab(self) -> None:
+        build = self.build
+        assert build is not None
+        tab = self.query_one("#build-tabs", Tabs).current
+        pane = self.query_one("#build-text", TextPane)
+        pane.show("loading...", style=DIM)
+        command = ["market", "dev", "builds", BUILD_COMMANDS[tab], build.key]
+        self.main.run(
+            command,
+            busy=f"loading {tab.lower()}",
+            done=lambda result: pane.show(result_lines(result)),
+        )
+
+    # --- watching -------------------------------------------------------------------------------
+
+    def watch_build(self, release: str, state: str | None = None) -> None:
+        """Follow a build still in the market check, updating its row and the folder's memory
+        of it, until it leaves the check or the UI closes."""
+        if release in self._watching:
+            return
+        self._watching.add(release)
+        first = CommandResult((), 0, data={"state": state or "checking"})
+        session = self.session
+
+        def ask() -> CommandResult:
+            return session.run(
+                ["market", "dev", "builds", "status", release], listener=self.main.listener
+            )
+
+        def seen(result: CommandResult) -> None:
+            self.main.from_thread(self._seen, release, result)
+
+        def work() -> None:
+            engine.watch(
+                ask,
+                first,
+                BUILD_CHECK,
+                listener=self.main.listener,
+                stopped=self.main.closing.is_set,
+                seen=seen,
+            )
+
+        def finished() -> None:
+            self._watching.discard(release)
+
+        self.main.watch(f"build {release}", work, finished)
+
+    def _seen(self, release: str, result: CommandResult) -> None:
+        state = cell(lookup(result.data, "state"))
+        if self.session.values().get("uploaded_release") == release:
+            self.session.remember({"uploaded_release_state": state})
+        table = self.query_one("#builds", Table)
+        rows = [
+            self._build_row({**row.data, "state": state}) if row.key == release else row
+            for row in table.all_rows
+        ]
+        if rows:
+            table.set_rows(rows)
+        if not still_checked(state):
+            colour = GREEN if state == "ready" else RED
+            self.main.say(f"build {cell(release)} is {state}", colour)
+        self.refresh_bindings_soon()
+
+    # --- builds ---------------------------------------------------------------------------------
+
+    def action_submit_build(self) -> None:
+        row = self.build_row()
+        if row is None:
+            return
+        version = row.cells[0]
+
+        def submit() -> None:
+            def done(result: CommandResult) -> None:
+                if not result.ok:
+                    self.main.failed(result)
+                    return
+                if self.session.values().get("uploaded_release") == row.key:
+                    self.session.remember({"uploaded_release_state": "submitted"})
+                self.main.say(f"✓ {cell(self.plugin)} {version} submitted for review", GREEN)
+                self._load_builds()
+
+            self.main.run(
+                ["market", "dev", "builds", "submit", row.key], busy="submitting", done=done
+            )
+
+        self.main.confirm(f"Submit {cell(self.plugin)} {version} for review?", submit)
+
+    def action_withdraw(self) -> None:
+        row = self.build_row()
+        if row is None:
+            return
+
+        def withdraw() -> None:
+            self.main.run(
+                ["market", "dev", "builds", "withdraw", row.key],
+                busy="withdrawing",
+                done=self._then_reload("withdrawn from review"),
+            )
+
+        self.main.confirm(f"Take {cell(self.plugin)} {row.cells[0]} out of review?", withdraw)
+
+    def _then_reload(self, what: str) -> Callable[[CommandResult], None]:
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                return
+            pending = presenting.pending_action_line(result.data)
+            self.main.say(pending or f"✓ {what}", GREEN)
+            self._load_tab()
+
+        return done
+
+    # --- listing ------------------------------------------------------------------------------
+
+    def action_edit_draft(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+        content = (
+            lookup(self.listing, "open.content") or lookup(self.listing, "published.content") or {}
+        )
+        edited = self.main.edit_text(
+            json.dumps(content, indent=2, ensure_ascii=False) + "\n", ".json"
+        )
+        if edited is None:
+            return
+        try:
+            json.loads(edited)
+        except json.JSONDecodeError as error:
+            self.main.say(f"not saved: the draft is not JSON: {cell(error)}", RED)
+            return
+        handle, name = tempfile.mkstemp(suffix=".json", prefix="epicstaff-draft-")
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(edited)
+
+        def done(result: CommandResult) -> None:
+            Path(name).unlink(missing_ok=True)
+            self._then_reload("draft saved")(result)
+
+        self.main.run(
+            ["market", "dev", "listing", "draft", plugin, "--file", name],
+            busy="saving the draft",
+            done=done,
+        )
+
+    def action_add_media(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+        choices = self.session.catalog.get("market dev listing media add").argument("kind")
+        kinds = list(choices.choices or ()) if choices is not None else []
+
+        def with_kind(path: str) -> None:
+            def add(kind: str) -> None:
+                command = [
+                    "market",
+                    "dev",
+                    "listing",
+                    "media",
+                    "add",
+                    plugin,
+                    os.path.expanduser(path.strip()),
+                    "--kind",
+                    kind.strip(),
+                ]
+                self.main.run(
+                    command, busy="uploading the image", done=self._then_reload("image added")
+                )
+
+            self.main.ask(
+                f"Kind ({'/'.join(kinds)}):",
+                add,
+                value="screenshot" if "screenshot" in kinds else "",
+                complete=lambda text: [kind for kind in kinds if kind.startswith(text)],
+            )
+
+        self.main.ask("Image file:", with_kind, complete=paths)
+
+    def action_delete_media(self) -> None:
+        row = self.query_one("#media", Table).current
+        plugin = self.plugin
+        if row is None or plugin is None:
+            return
+        self.main.confirm(
+            f"Delete image {row.key[:12]}… from the page?",
+            lambda: self.main.run(
+                ["market", "dev", "listing", "media", "delete", plugin, row.key],
+                busy="deleting the image",
+                done=self._then_reload("image deleted"),
+            ),
+        )
+
+    def action_submit_listing(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+        self.main.confirm(
+            f"Submit the Store page draft of {cell(plugin)} for review?",
+            lambda: self.main.run(
+                ["market", "dev", "listing", "submit", plugin],
+                busy="submitting the draft",
+                done=self._then_reload("draft submitted"),
+            ),
+        )
+
+    def action_discard(self) -> None:
+        plugin = self.plugin
+        assert plugin is not None
+        self.main.confirm(
+            "Discard the draft? What is published stays.",
+            lambda: self.main.run(
+                ["market", "dev", "listing", "discard", plugin],
+                busy="discarding the draft",
+                done=self._then_reload("draft discarded"),
+            ),
+        )
+
+    # --- versions ----------------------------------------------------------------------------
+
+    def action_deprecate(self) -> None:
+        version = self._version()
+        plugin = self.plugin
+        if version is None or plugin is None:
+            return
+        number = cell(version.get("version"))
+        self.main.ask(
+            f"Deprecate {number}, message for its users:",
+            lambda message: self.main.run(
+                ["market", "dev", "versions", "deprecate", plugin, number, "--message", message],
+                busy="deprecating",
+                done=self._then_reload(f"{number} deprecated"),
+            ),
+        )
+
+    def action_undeprecate(self) -> None:
+        version = self._version()
+        plugin = self.plugin
+        if version is None or plugin is None:
+            return
+        number = cell(version.get("version"))
+        self.main.confirm(
+            f"Withdraw the deprecation of {number}?",
+            lambda: self.main.run(
+                ["market", "dev", "versions", "undeprecate", plugin, number],
+                busy="withdrawing the deprecation",
+                done=self._then_reload(f"{number} no longer deprecated"),
+            ),
+        )
+
+
+# --- Keys ---------------------------------------------------------------------------------------
+
+
+class KeysView(MarketView):
+    NAME = "Keys"
+    BINDINGS = [
+        Binding("n", "new", "new key"),
+        Binding("r", "register", "register"),
+        Binding("x", "revoke", "revoke"),
+        Binding("escape", "back", "back"),
+    ]
+
+    def __init__(self, main: "MainScreen"):
+        super().__init__(main)
+        self.uploads = False
+
+    def compose(self) -> ComposeResult:
+        yield Table(["LABEL", "PURPOSE", "STATE", "KEY ID", "FILE"], empty="no keys: n makes one")
+        yield TextPane(id="key-uploads")
+
+    def on_mount(self) -> None:
+        self.query_one("#key-uploads").display = False
+
+    def enter_hint(self) -> str | None:
+        return "uploads" if not self.uploads else None
+
+    def focus_target(self) -> Widget:
+        return self.query_one("#key-uploads") if self.uploads else self.query_one(Table).rows
+
+    def _row(self) -> Row | None:
+        return self.query_one(Table).current
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if not self.is_mounted:
+            return True
+        row = self._row()
+        data = row.data if row is not None else {}
+        rules = {
+            "register": not self.uploads
+            and self.signed_in()
+            and bool(data.get("file"))
+            and not data.get("id"),
+            "revoke": not self.uploads
+            and self.signed_in()
+            and bool(data.get("id"))
+            and data.get("state") != "revoked",
+            "back": self.uploads,
+            "new": not self.uploads,
+        }
+        return rules.get(action, True)
+
+    def reload(self) -> None:
+        local = self._local_keys()
+        if not self.signed_in():
+            self._show(local, [])
+            return
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+            self._show(local, results(result.data) if result.ok else [])
+
+        self.main.run(["market", "dev", "keys", "list", "--all"], busy="loading keys", done=done)
+
+    def _local_keys(self) -> dict[str, str]:
+        """key id -> secret key file, for the key files known here."""
+        found = {}
+        for path in self.session.key_files():
+            try:
+                key_id = read_secret_key(Path(os.path.expanduser(path))).public_key.display_id
+            except (UsageError, OSError):
+                continue
+            found.setdefault(key_id, path)
+        return found
+
+    def _show(self, local: dict[str, str], registered: Sequence[dict[str, Any]]) -> None:
+        rows = []
+        seen = set()
+        for key in registered:
+            key_id = cell(key.get("key_id"))
+            seen.add(key_id)
+            state = key.get("state")
+            rows.append(
+                Row(
+                    key_id,
+                    (
+                        cell(key.get("label")),
+                        cell(key.get("purpose")),
+                        cell(state),
+                        key_id,
+                        cell(local.get(key_id, "")),
+                    ),
+                    mark=FAILED if state == "revoked" else OK,
+                    data={**key, "file": local.get(key_id)},
+                )
+            )
+        for key_id, path in local.items():
+            if key_id not in seen:
+                rows.append(
+                    Row(
+                        key_id,
+                        ("-", "-", "not registered", key_id, cell(path)),
+                        mark=NONE,
+                        data={"file": path, "key_id": key_id},
+                    )
+                )
+        self.query_one(Table).set_rows(rows)
+        self.refresh_bindings_soon()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self.refresh_bindings_soon()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        row = self._row()
+        if row is None or not self.signed_in():
+            return
+        pane = self.query_one("#key-uploads", TextPane)
+        self.uploads = True
+        self.query_one(Table).display = False
+        pane.display = True
+        pane.show("loading...", style=DIM)
+        pane.focus()
+        self.refresh_bindings_soon()
+        self.main.run(
+            ["market", "dev", "keys", "uploads", row.key],
+            busy="loading uploads",
+            done=lambda result: pane.show(result_lines(result)),
+        )
+
+    def title(self) -> str:
+        row = self._row()
+        return (
+            f"Keys{CRUMB}{row.key}{CRUMB}uploads" if self.uploads and row is not None else self.NAME
+        )
+
+    def action_back(self) -> None:
+        self.back()
+
+    def back(self) -> bool:
+        if not self.uploads:
+            return False
+        self.uploads = False
+        self.query_one("#key-uploads").display = False
+        self.query_one(Table).display = True
+        self.query_one(Table).rows.focus()
+        self.refresh_bindings_soon()
+        return True
+
+    def action_new(self) -> None:
+        def make(prefix: str) -> None:
+            prefix = os.path.expanduser(prefix.strip())
+
+            def done(result: CommandResult) -> None:
+                if not result.ok:
+                    self.main.failed(result)
+                    return
+                path = cell(lookup(result.data, "secret_key_path"))
+                self.session.state.remember_key_file(path)
+                self.session.remember({"key": path})
+                self.main.say(
+                    f"✓ made {path}: keep it outside the plugin folder; r registers it", GREEN
+                )
+                self.reload()
+
+            self.main.run(["keygen", "--out", prefix], busy="making a key", done=done)
+
+        self.main.ask(
+            "New key, file prefix:", make, value=self.session.key_prefix(), complete=paths
+        )
+
+    def action_register(self) -> None:
+        row = self._row()
+        if row is None:
+            return
+        argument = self.session.catalog.get("market dev keys register").argument("purpose")
+        purposes = list(argument.choices or ()) if argument is not None else []
+
+        def with_purpose(purpose: str) -> None:
+            def register(label: str) -> None:
+                command = [
+                    "market",
+                    "dev",
+                    "keys",
+                    "register",
+                    "--key",
+                    row.data["file"],
+                    "--purpose",
+                    purpose.strip(),
+                    "--label",
+                    label.strip(),
+                ]
+
+                def done(result: CommandResult) -> None:
+                    if not result.ok:
+                        self.main.failed(result)
+                        return
+                    self.main.say(f"✓ registered {row.key}", GREEN)
+                    self.reload()
+
+                self.main.run(command, busy="registering the key", done=done)
+
+            self.main.ask("Label:", register, value=_machine_name())
+
+        self.main.ask(
+            f"Purpose ({'/'.join(purposes)}):",
+            with_purpose,
+            value="production" if "production" in purposes else "",
+            complete=lambda text: [purpose for purpose in purposes if purpose.startswith(text)],
+        )
+
+    def action_revoke(self) -> None:
+        row = self._row()
+        if row is None:
+            return
+        identifier = cell(row.data.get("id") or row.key)
+
+        def revoked(result: CommandResult) -> None:
+            if result.ok:
+                self.main.say(f"✓ revoked {row.key}", GREEN)
+            else:
+                self.main.failed(result)
+            self.reload()
+
+        self.main.confirm(
+            f"Revoke key {row.key}? Builds it signs are refused from now on.",
+            lambda: self.main.run(
+                ["market", "dev", "keys", "revoke", identifier],
+                busy="revoking the key",
+                done=revoked,
+            ),
+        )
+
+
+# --- Account ------------------------------------------------------------------------------------
+
+ACCOUNT_TABS = ("Profile", "Two-factor", "Sessions", "Pending", "Tokens")
+
+
+class AccountView(MarketView):
+    NAME = "Account"
+    BINDINGS = [
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
+        Binding("e", "name", "display name"),
+        Binding("P", "password", "password"),
+        Binding("e", "two_factor_on", "enable"),
+        Binding("d", "two_factor_off", "disable"),
+        Binding("x", "end_session", "end session"),
+        Binding("a", "approve", "approve"),
+        Binding("r", "reject", "reject"),
+        Binding("c", "cancel", "cancel"),
+        Binding("n", "create_token", "new CI token"),
+        Binding("x", "revoke_token", "revoke"),
+        Binding("O", "sign_out", "sign out"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        yield Tabs(ACCOUNT_TABS, id="account-tabs")
+        yield TextPane(id="account-text")
+        yield TextPane(id="token-once", can_focus=False)
+        yield Table([], id="account-rows")
+
+    def on_mount(self) -> None:
+        self.query_one("#token-once").display = False
+        self._layout()
+
+    def _tab(self) -> str:
+        return self.query_one("#account-tabs", Tabs).current
+
+    def _layout(self) -> None:
+        listed = self._tab() in ("Sessions", "Pending", "Tokens")
+        self.query_one("#account-text").display = not listed
+        self.query_one("#account-rows").display = listed
+        if self.main.work_has_focus():
+            self.focus_target().focus()
+
+    def title(self) -> str:
+        return f"Account{CRUMB}{self._tab()}"
+
+    def focus_target(self) -> Widget:
+        if self._tab() in ("Sessions", "Pending", "Tokens"):
+            return self.query_one("#account-rows", Table).rows
+        return self.query_one("#account-text", TextPane)
+
+    def filter_target(self) -> Table | None:
+        return (
+            self.query_one("#account-rows", Table)
+            if self.query_one("#account-rows").display
+            else None
+        )
+
+    def _row(self) -> Row | None:
+        return self.query_one("#account-rows", Table).current
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if not self.is_mounted:
+            return True
+        tab = self._tab()
+        row = self._row()
+        data = row.data if row is not None else {}
+        rules = {
+            "name": tab == "Profile",
+            "password": tab == "Profile",
+            "two_factor_on": tab == "Two-factor" and self._two_factor() is False,
+            "two_factor_off": tab == "Two-factor" and self._two_factor() is True,
+            "end_session": tab == "Sessions" and row is not None,
+            "approve": tab == "Pending" and data.get("status") == "pending",
+            "reject": tab == "Pending" and data.get("status") == "pending",
+            "cancel": tab == "Pending" and data.get("status") == "pending",
+            "create_token": tab == "Tokens",
+            "revoke_token": tab == "Tokens" and row is not None and not data.get("revoked"),
+        }
+        if action == "tab":
+            return True
+        if not self.signed_in():
+            return False
+        return rules.get(action, True)
+
+    def _two_factor(self) -> bool | None:
+        enabled = getattr(self, "_two_factor_enabled", None)
+        return enabled if isinstance(enabled, bool) else None
+
+    def action_tab(self, by: int) -> None:
+        self.query_one("#account-tabs", Tabs).step(by)
+        self.query_one("#token-once", TextPane).display = False
+        self.query_one("#token-once", TextPane).show("")
+        self._layout()
+        self.refresh_bindings_soon()
+        self.reload()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self.refresh_bindings_soon()
+
+    def reload(self) -> None:
+        text = self.query_one("#account-text", TextPane)
+        table = self.query_one("#account-rows", Table)
+        if not self.signed_in():
+            text.show("not signed in — press S to sign in", style=DIM)
+            self.not_signed_in(table)
+            return
+        tab = self._tab()
+        if tab == "Profile":
+            self.main.run(
+                ["market", "whoami"],
+                busy="loading the account",
+                done=lambda result: text.show(result_lines(result)),
+            )
+        elif tab == "Two-factor":
+
+            def shown(result: CommandResult) -> None:
+                enabled = lookup(result.data, "enabled") if result.ok else None
+                self._two_factor_enabled = enabled
+                text.show(result_lines(result))
+                self.refresh_bindings_soon()
+
+            self.main.run(
+                ["market", "account", "two-factor", "status"], busy="loading two-factor", done=shown
+            )
+        elif tab == "Sessions":
+            self._rows(
+                ["market", "account", "sessions", "list"],
+                ["LABEL", "CREATED", "LAST SEEN", "EXPIRES", "ID"],
+                lambda row: (
+                    cell(row.get("label")) + (" (this one)" if row.get("current") else ""),
+                    when(row.get("created_at")),
+                    when(row.get("last_seen_at")),
+                    when(row.get("expires_at")),
+                    cell(row.get("id")),
+                ),
+            )
+        elif tab == "Pending":
+            self._rows(
+                ["market", "account", "pending", "list", "--status", "pending"],
+                ["STATUS", "SUMMARY", "TOKEN", "EXPIRES", "ID"],
+                lambda row: (
+                    cell(row.get("status")),
+                    cell(row.get("summary")),
+                    cell(lookup(row, "token.label")),
+                    when(row.get("expires_at")),
+                    cell(row.get("id")),
+                ),
+            )
+        else:
+            self._rows(
+                [*self._tokens(), "list"],
+                ["LABEL", "SCOPES", "EXPIRES", "LAST USED", "ID"],
+                lambda row: (
+                    cell(row.get("label")),
+                    ", ".join(cell(scope) for scope in row.get("scopes") or []),
+                    when(row.get("expires_at")),
+                    when(row.get("last_used_at")),
+                    cell(row.get("id")),
+                ),
+            )
+
+    def _tokens(self) -> list[str]:
+        account = self.session.account
+        return ["market", "admin" if account is not None and account.is_admin else "dev", "tokens"]
+
+    def _rows(
+        self,
+        command: list[str],
+        headers: list[str],
+        cells: Callable[[dict[str, Any]], tuple[str, ...]],
+    ) -> None:
+        table = self.query_one("#account-rows", Table)
+        table.set_headers(headers)
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                table.set_rows([])
+                table.set_empty(presenting.failure_lines(result)[0])
+                self.main.failed(result)
+                return
+            table.set_empty("(none)")
+            table.set_rows(
+                [Row(cell(row.get("id")), cells(row), data=row) for row in results(result.data)]
+            )
+            self.refresh_bindings_soon()
+
+        self.main.run(command, busy=f"loading {self._tab().lower()}", done=done)
+
+    def _act(self, command: list[str], busy: str, what: str) -> None:
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+            else:
+                self.main.say(presenting.pending_action_line(result.data) or f"✓ {what}", GREEN)
+            self.reload()
+
+        self.main.run(command, busy=busy, done=done)
+
+    def action_name(self) -> None:
+        self.main.ask(
+            "Display name:",
+            lambda name: self._act(
+                ["market", "account", "name", "set", name.strip()],
+                "renaming",
+                "display name changed",
+            ),
+        )
+
+    def action_password(self) -> None:
+        self._act(["market", "account", "password"], "changing the password", "password changed")
+
+    def action_two_factor_on(self) -> None:
+        self._act(
+            ["market", "account", "two-factor", "enable"],
+            "turning two-factor on",
+            "two-factor sign-in is on",
+        )
+
+    def action_two_factor_off(self) -> None:
+        self.main.confirm(
+            "Turn two-factor sign-in off?",
+            lambda: self._act(
+                ["market", "account", "two-factor", "disable"],
+                "turning two-factor off",
+                "two-factor sign-in is off",
+            ),
+        )
+
+    def action_end_session(self) -> None:
+        row = self._row()
+        if row is not None:
+            self.main.confirm(
+                f"End session {row.cells[0]}?",
+                lambda: self._act(
+                    ["market", "account", "sessions", "end", row.key],
+                    "ending the session",
+                    "session ended",
+                ),
+            )
+
+    def action_approve(self) -> None:
+        row = self._row()
+        if row is not None:
+            self.main.confirm(
+                f"Approve: {row.cells[1]}? It runs as you.",
+                lambda: self._act(
+                    ["market", "account", "pending", "approve", row.key], "approving", "approved"
+                ),
+            )
+
+    def action_reject(self) -> None:
+        row = self._row()
+        if row is not None:
+            self.main.confirm(
+                f"Reject: {row.cells[1]}?",
+                lambda: self._act(
+                    ["market", "account", "pending", "reject", row.key], "rejecting", "rejected"
+                ),
+            )
+
+    def action_cancel(self) -> None:
+        row = self._row()
+        if row is not None:
+            self.main.confirm(
+                f"Cancel: {row.cells[1]}?",
+                lambda: self._act(
+                    ["market", "account", "pending", "cancel", row.key], "cancelling", "cancelled"
+                ),
+            )
+
+    def action_create_token(self) -> None:
+        command = self._tokens()
+        argument = self.session.catalog.get(" ".join([*command, "create"])).argument("scope")
+        scopes = list(argument.choices or ()) if argument is not None else []
+
+        def with_label(label: str) -> None:
+            def with_scopes(chosen: str) -> None:
+                def with_days(days: str) -> None:
+                    words = [*command, "create", "--label", label.strip()]
+                    for scope in chosen.replace(",", " ").split():
+                        words += ["--scope", scope]
+                    if days.strip():
+                        words += ["--days", days.strip()]
+                    self.main.run(words, busy="creating the token", done=self._token_created)
+
+                self.main.ask("Days it lasts (empty: the market's default):", with_days)
+
+            self.main.ask(
+                f"Scopes, space-separated ({' '.join(scopes)}):",
+                with_scopes,
+                complete=lambda text: [
+                    scope for scope in scopes if scope.startswith(text.split(" ")[-1])
+                ],
+            )
+
+        self.main.ask("Token label:", with_label)
+
+    def _token_created(self, result: CommandResult) -> None:
+        if not result.ok:
+            self.main.failed(result)
+            return
+        token = lookup(result.data, "token")
+        once = self.query_one("#token-once", TextPane)
+        line = Text("token  ", style=DIM)
+        line.append(cell(token), style=f"bold {GREEN}")
+        line.append("\nshown once: copy it now, it won't be shown again", style=DIM)
+        once.show(line)
+        once.display = True
+        self.main.say("token created: copy it now, it won't be shown again", GREEN)
+        self.reload()
+
+    def action_revoke_token(self) -> None:
+        row = self._row()
+        if row is not None:
+            self.main.confirm(
+                f"Revoke token {row.cells[0]}? Whatever uses it stops working.",
+                lambda: self._act(
+                    [*self._tokens(), "revoke", row.key], "revoking the token", "token revoked"
+                ),
+            )
+
+    def action_sign_out(self) -> None:
+        self.main.confirm(
+            "Sign out of this market and forget the sign-in here?", self.main.sign_out
+        )
+
+
+# --- Review -------------------------------------------------------------------------------------
+
+REVIEW_TABS = ("Findings", "Permissions", "Diff", "Files", "Log")
+
+
+class ReviewView(MarketView):
+    NAME = "Review"
+    BINDINGS = [
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
+        Binding("a", "approve", "approve"),
+        Binding("r", "reject", "reject"),
+        Binding("d", "download", "download"),
+        Binding("escape", "back", "back"),
+    ]
+
+    def __init__(self, main: "MainScreen"):
+        super().__init__(main)
+        self.release: Row | None = None
+
+    def compose(self) -> ComposeResult:
+        yield Table(
+            ["PLUGIN", "VERSION", "STATE", "UPDATED", "REVIEW", "RELEASE ID"],
+            id="queue",
+            empty="nothing waits for review",
+        )
+        with Vertical(id="release"):
+            yield Tabs(REVIEW_TABS, id="review-tabs")
+            yield TextPane(id="review-text")
+
+    def on_mount(self) -> None:
+        self.query_one("#release").display = False
+
+    def enter_hint(self) -> str | None:
+        return "details" if self.release is None else None
+
+    def title(self) -> str:
+        if self.release is None:
+            return f"Review{CRUMB}queue"
+        return f"Review{CRUMB}{self.release.cells[0]} {self.release.cells[1]}{CRUMB}{self.query_one('#review-tabs', Tabs).current}"
+
+    def focus_target(self) -> Widget:
+        return (
+            self.query_one("#review-text")
+            if self.release is not None
+            else self.query_one("#queue", Table).rows
+        )
+
+    def _selected(self) -> Row | None:
+        return self.release or self.query_one("#queue", Table).current
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if not self.is_mounted:
+            return True
+        rules = {
+            "tab": self.release is not None,
+            "back": self.release is not None,
+            "approve": self._selected() is not None,
+            "reject": self._selected() is not None,
+            "download": self._selected() is not None,
+        }
+        return rules.get(action, True) and self.signed_in()
+
+    def reload(self) -> None:
+        table = self.query_one("#queue", Table)
+        if not self.signed_in():
+            self.not_signed_in(table)
+            return
+
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                table.set_rows([])
+                table.set_empty(presenting.failure_lines(result)[0])
+                self.main.failed(result)
+                return
+            table.set_rows(
+                [
+                    Row(
+                        cell(row.get("id")),
+                        (
+                            cell(row.get("plugin_id")),
+                            cell(row.get("version")),
+                            cell(row.get("state")),
+                            when(row.get("updated_at")),
+                            ", ".join(cell(reason) for reason in row.get("review_reasons") or []),
+                            cell(row.get("id")),
+                        ),
+                        data=row,
+                    )
+                    for row in results(result.data)
+                ]
+            )
+            self.refresh_bindings_soon()
+
+        self.main.run(
+            ["market", "admin", "releases", "list", "--state", "in_review"],
+            busy="loading the queue",
+            done=done,
+        )
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        row = self.query_one("#queue", Table).current
+        if row is None:
+            return
+        self.release = row
+        self.query_one("#queue").display = False
+        self.query_one("#release").display = True
+        self.query_one("#review-text").focus()
+        self.refresh_bindings_soon()
+        self._load_tab()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self.refresh_bindings_soon()
+
+    def action_tab(self, by: int) -> None:
+        self.query_one("#review-tabs", Tabs).step(by)
+        self.refresh_bindings_soon()
+        self._load_tab()
+
+    def _load_tab(self) -> None:
+        release = self.release
+        assert release is not None
+        tab = self.query_one("#review-tabs", Tabs).current
+        pane = self.query_one("#review-text", TextPane)
+        pane.show("loading...", style=DIM)
+        self.main.run(
+            ["market", "admin", "releases", tab.lower(), release.key],
+            busy=f"loading {tab.lower()}",
+            done=lambda result: pane.show(result_lines(result)),
+        )
+
+    def action_back(self) -> None:
+        self.back()
+
+    def back(self) -> bool:
+        if self.release is None:
+            return False
+        self.release = None
+        self.query_one("#release").display = False
+        self.query_one("#queue").display = True
+        self.query_one("#queue", Table).rows.focus()
+        self.refresh_bindings_soon()
+        return True
+
+    def _decided(self, what: str) -> Callable[[CommandResult], None]:
+        def done(result: CommandResult) -> None:
+            if not result.ok:
+                self.main.failed(result)
+                return
+            self.main.say(presenting.pending_action_line(result.data) or f"✓ {what}", GREEN)
+            self.back()
+            self.reload()
+
+        return done
+
+    def action_approve(self) -> None:
+        row = self._selected()
+        if row is not None:
+            self.main.confirm(
+                f"Approve {row.cells[0]} {row.cells[1]}? It is published.",
+                lambda: self.main.run(
+                    ["market", "admin", "releases", "approve", row.key],
+                    busy="approving",
+                    done=self._decided(f"{row.cells[0]} {row.cells[1]} approved"),
+                ),
+            )
+
+    def action_reject(self) -> None:
+        row = self._selected()
+        if row is not None:
+            self.main.ask(
+                "Reject reason:",
+                lambda reason: self.main.run(
+                    ["market", "admin", "releases", "reject", row.key, "--reason", reason],
+                    busy="rejecting",
+                    done=self._decided(f"{row.cells[0]} {row.cells[1]} rejected"),
+                ),
+            )
+
+    def action_download(self) -> None:
+        row = self._selected()
+        if row is not None:
+            default = str(Path.cwd() / f"{row.cells[0]}-{row.cells[1]}.esplugin")
+
+            def download(path: str) -> None:
+                self.main.run(
+                    [
+                        "market",
+                        "admin",
+                        "releases",
+                        "download",
+                        row.key,
+                        "--out",
+                        os.path.expanduser(path.strip()),
+                    ],
+                    busy="downloading",
+                    done=lambda result: (
+                        self.main.failed(result)
+                        if not result.ok
+                        else self.main.say(f"✓ saved {cell(path)}", GREEN)
+                    ),
+                )
+
+            self.main.ask("Save the package as:", download, value=default, complete=paths)
+
+
+def _machine_name() -> str:
+    try:
+        return os.uname().nodename.split(".")[0] or "this computer"
+    except AttributeError:
+        return os.environ.get("COMPUTERNAME", "this computer")
+
+
+def edit_in_editor(text: str, suffix: str) -> str | None:
+    """Open `text` in `$VISUAL` / `$EDITOR` (vi by default); what it saved, None when the editor
+    failed. The temporary file is removed."""
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+    handle, name = tempfile.mkstemp(suffix=suffix, prefix="epicstaff-edit-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        completed = subprocess.run([*shlex.split(editor), name], check=False)
+        if completed.returncode != 0:
+            return None
+        return Path(name).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    finally:
+        Path(name).unlink(missing_ok=True)
