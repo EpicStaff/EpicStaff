@@ -10,10 +10,12 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from conftest import WEATHER_SAMPLE
+import epicstaff_plugin
 from epicstaff_plugin.cli import prompts
 from epicstaff_plugin.cli.main import main
 
@@ -222,7 +224,7 @@ def test_a_secret_is_read_from_the_terminal_without_being_echoed():
 
 
 def test_a_command_with_standard_input_from_a_pipe_fails_at_once_instead_of_waiting(tmp_path):
-    environment = {key: value for key, value in os.environ.items() if key not in ("CI", "EPICSTAFF_PLUGIN_OUTPUT")}
+    environment = _environment()
 
     finished = subprocess.run(
         [sys.executable, "-c", "from epicstaff_plugin.cli.main import run; run()", "validate"],
@@ -243,7 +245,7 @@ def test_at_a_terminal_with_standard_output_redirected_the_question_is_asked_and
     import pty
 
     controller, terminal = pty.openpty()
-    environment = {key: value for key, value in os.environ.items() if key not in ("CI", "EPICSTAFF_PLUGIN_OUTPUT")}
+    environment = _environment()
     shown = bytearray()
     answered = threading.Event()
 
@@ -281,3 +283,13 @@ def test_at_a_terminal_with_standard_output_redirected_the_question_is_asked_and
     assert process.returncode == 0, shown.decode(errors="replace")
     assert b"is valid (source)" in result
     assert b"a value is needed" not in shown
+
+
+def _environment():
+    """This environment for a child Python started in another folder: without `CI` and the JSON
+    switch, and with the SDK importable even when the project is not installed in the venv (CI
+    syncs with --no-install-project)."""
+    environment = {key: value for key, value in os.environ.items() if key not in ("CI", "EPICSTAFF_PLUGIN_OUTPUT")}
+    sdk_root = str(Path(epicstaff_plugin.__file__).resolve().parents[1])
+    environment["PYTHONPATH"] = os.pathsep.join(filter(None, (sdk_root, environment.get("PYTHONPATH"))))
+    return environment
