@@ -12,9 +12,9 @@ The EpicStaff project itself is licensed under the terms found in [LICENSE](./LI
 
 <!-- BEGIN GENERATED: frontend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: Tue, 08 Dec 2026 14:59:53 GMT -->
-<!-- commit: 808ee7e1ceb33f36deae85f44d0480aeb13ae389 -->
-<!-- package-lock.json sha256: 9853d90c0fd01b38 -->
+<!-- generated: Tue, 08 Dec 2026 16:53:00 GMT -->
+<!-- commit: fea7db8a0336c17f255c894693a82aa61eaca7ed -->
+<!-- package-lock.json sha256: ccf53af1031baea2 -->
 
 ## Frontend license summary
 
@@ -69,7 +69,7 @@ Production npm dependencies of the Angular frontend. Backend Python packages are
 | `d3-quadtree` | 3.0.2 | ISC |
 | `d3-timer` | 3.0.2 | ISC |
 | `docx-preview` | 0.3.7 | Apache-2.0 |
-| `dompurify` | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
+| `dompurify` | 3.5.1 | (MPL-2.0 OR Apache-2.0) |
 | `entities` | 8.0.0 | BSD-2-Clause |
 | `fflate` | 0.8.3 | MIT |
 | `graceful-fs` | 4.2.11 | ISC |
@@ -1789,7 +1789,7 @@ Apache License
 
 </details>
 
-### dompurify@3.4.17
+### dompurify@3.5.1
 
 - **License:** (MPL-2.0 OR Apache-2.0)
 - **Publisher:** Dr.-Ing. Mario Heiderich, Cure53 <mario@cure53.de>
