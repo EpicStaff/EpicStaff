@@ -10,6 +10,7 @@ from src.shared.models.system_one import (
     SystemOneQuestion,
     SystemOneResult,
 )
+from src.shared.spend import SpendSource, acheck, arecord
 from src.shared.system_one.base import SystemOneError
 from src.shared.system_one.constants import (
     JEV_INPUT_PRICE_USD_PER_TOKEN,
@@ -60,6 +61,10 @@ class TypeSafeAdapter:
         config: SystemOneConfigData,
         state: dict[str, Any],
         questions: dict[str, SystemOneQuestion],
+        redis=None,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> tuple[SystemOneResult, TokenUsage]:
         # A key httpx cannot put in a header raises an error whose text quotes the key.
         api_key = (config.api_key or "").strip()
@@ -76,6 +81,8 @@ class TypeSafeAdapter:
                 for name, question in questions.items()
             },
         }
+        if redis is not None:
+            await acheck(redis, org_id=org_id, session_id=session_id, token_budget=token_budget)
         failure: SystemOneError | None = None
         try:
             # The httpx timeout applies per phase (connect/read/write/pool), not as a total
@@ -127,6 +134,14 @@ class TypeSafeAdapter:
                 prompt_tokens * JEV_INPUT_PRICE_USD_PER_TOKEN[config.model_name], 10
             ),
         )
+        if redis is not None:
+            await arecord(
+                redis,
+                org_id=org_id,
+                usage=usage,
+                source=SpendSource.CLASSIFICATION,
+                session_id=session_id,
+            )
         result = SystemOneResult(
             answers=parsed.answers, provider=TYPESAFE_PROVIDER, model_version=model_version
         )

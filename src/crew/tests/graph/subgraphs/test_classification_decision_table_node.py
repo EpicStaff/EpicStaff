@@ -13,6 +13,7 @@ class with its own singleton.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -40,7 +41,12 @@ from src.shared.models import PythonCodeData
 from src.shared.models.ai_providers import LLMConfigData, LLMData
 from src.shared.models.sessions import TokenUsage
 from src.shared.redis_keys import session_token_usage_key
-from src.shared.spend import TokenBudgetReached
+from src.shared.redis_keys.org_spend import (
+    org_spend_by_source_key,
+    org_spend_limits_key,
+    org_spend_period_key,
+)
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.models.system_one import (
     NoulAnswer,
     SystemOneConfigData,
@@ -1271,7 +1277,7 @@ class FakeSystemOneAdapter:
     def __init__(self, noul: float = 0.92, error: Exception | None = None, cost: float = 0.0):
         self.noul, self.error, self.cost, self.states = noul, error, cost, []
 
-    async def evaluate(self, *, config, state, questions):
+    async def evaluate(self, *, config, state, questions, **_spend_scope):
         self.states.append(state)
         if self.error:
             raise self.error
@@ -2447,3 +2453,142 @@ async def test_prompt_without_an_organisation_is_refused_once_the_session_used_i
     completion.assert_not_awaited()
     # A refusal stops the session; it is not this node's error.
     assert "error" not in [message["message_type"] for message in published_messages(redis_service)]
+
+
+# ---------------------------------------------------------------------------
+# System One spend: every provider is checked before its call and recorded after it
+# ---------------------------------------------------------------------------
+
+SPEND_ORG_ID = 7
+
+# Cost of one call per provider: the LLM at its config prices (50 * 0.001 + 20 * 0.002),
+# TypeSafe and OpenAI at their input price per token (377 * 0.042e-6, 420 * 0.10e-6).
+SYSTEM_ONE_CALL_COSTS = {"llm": 0.09, "typesafe": 0.000015834, "openai": 0.000042}
+
+
+def install_system_one_provider(monkeypatch, provider: str) -> tuple[SystemOneConfigData, list]:
+    """Register the real adapter for `provider` behind a fake provider; return its config
+    and the list every provider call lands in."""
+    provider_calls: list = []
+    if provider == "llm":
+
+        async def fake_acompletion(**kwargs):
+            provider_calls.append(kwargs)
+            return llm_system_one_reply()
+
+        monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
+        monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
+        llm_config = LLMConfigData(
+            model=LLM_MODEL, input_cost_per_token=0.001, output_cost_per_token=0.002
+        )
+        config = SystemOneConfigData(
+            id=2, provider="llm", llm_data=LLMData(provider="openai", config=llm_config)
+        )
+        return config, provider_calls
+
+    adapter_class, model_name, reply_body = {
+        "typesafe": (TypeSafeAdapter, "jev-1.14.0", TYPESAFE_RECORDED),
+        "openai": (OpenAIDecisionsAdapter, "gpt-6-luna", OPENAI_RECORDED),
+    }[provider]
+    adapter = adapter_class(transport=recording_transport(reply_body, provider_calls))
+    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, provider, adapter)
+    config = SystemOneConfigData(
+        id=1, provider=provider, model_name=model_name, api_key=sealed("provider-key")
+    )
+    return config, provider_calls
+
+
+def build_spend_scoped_subgraph(node_data, redis, token_budget: int | None = None):
+    redis_service = recording_redis_service()
+    redis_service.aioredis_client = redis
+    subgraph = ClassificationDecisionTableNodeSubgraph(
+        session_id=1,
+        node_data=node_data,
+        graph_builder=StateGraph(State),
+        stop_event=StopEvent(),
+        secrets_cryptographer=TEST_SECRETS_CRYPTOGRAPHER,
+        redis_service=redis_service,
+        org_id=SPEND_ORG_ID,
+        token_budget=token_budget,
+    ).build()
+    return subgraph, redis_service
+
+
+async def org_at_its_day_limit(redis) -> None:
+    await redis.hset(org_spend_limits_key(SPEND_ORG_ID), mapping={"day": "0.50"})
+    await redis.set(org_spend_period_key(SPEND_ORG_ID, "day", datetime.now(UTC)), "0.50")
+
+
+async def session_at_its_token_budget(redis) -> None:
+    await redis.hset(session_token_usage_key(1), mapping={"total_tokens": 1000})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["llm", "typesafe", "openai"])
+@pytest.mark.parametrize(
+    ("exhaust", "refusal"),
+    [
+        pytest.param(org_at_its_day_limit, SpendLimitReached, id="org-spend-limit"),
+        pytest.param(session_at_its_token_budget, TokenBudgetReached, id="token-budget"),
+    ],
+)
+async def test_system_one_prompt_is_refused_before_the_provider_call_once_spend_is_used(
+    monkeypatch, sandbox, provider, exhaust, refusal
+):
+    config, provider_calls = install_system_one_provider(monkeypatch, provider)
+    redis = FakeAsyncRedis(decode_responses=True)
+    await exhaust(redis)
+    subgraph, redis_service = build_spend_scoped_subgraph(
+        system_one_node(config), redis, token_budget=1000
+    )
+
+    with pytest.raises(refusal):
+        await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert provider_calls == []
+    # A refusal stops the session; it is not this node's error.
+    assert "error" not in [message["message_type"] for message in published_messages(redis_service)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["llm", "typesafe", "openai"])
+async def test_system_one_prompt_cost_is_added_to_the_org_spend_as_classification(
+    monkeypatch, sandbox, provider
+):
+    config, _ = install_system_one_provider(monkeypatch, provider)
+    redis = FakeAsyncRedis(decode_responses=True)
+    subgraph, _ = build_spend_scoped_subgraph(system_one_node(config), redis)
+
+    result = await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert result_node(result) == "eng_branch"
+    now = datetime.now(UTC)
+    expected_cost = SYSTEM_ONE_CALL_COSTS[provider]
+    day_spend = await redis.get(org_spend_period_key(SPEND_ORG_ID, "day", now))
+    by_source = await redis.hgetall(org_spend_by_source_key(SPEND_ORG_ID, now))
+    assert float(day_spend or 0) == pytest.approx(expected_cost)
+    assert float(by_source.get("classification", 0)) == pytest.approx(expected_cost)
+
+
+@pytest.mark.asyncio
+async def test_a_system_one_call_openai_declines_is_still_added_to_the_org_spend(
+    monkeypatch, sandbox
+):
+    declined_reply = (
+        '{"model":"gpt-6-luna","answers":[{"type":"refusal","name":"is_engineering"}],'
+        '"usage":{"input_tokens":420,"output_tokens":0}}'
+    )
+    adapter = OpenAIDecisionsAdapter(transport=recording_transport(declined_reply, []))
+    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "openai", adapter)
+    config = SystemOneConfigData(
+        id=1, provider="openai", model_name="gpt-6-luna", api_key=sealed("provider-key")
+    )
+    redis = FakeAsyncRedis(decode_responses=True)
+    subgraph, _ = build_spend_scoped_subgraph(system_one_node(config), redis)
+
+    result = await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert result_node(result) == "error_node"
+    now = datetime.now(UTC)
+    by_source = await redis.hgetall(org_spend_by_source_key(SPEND_ORG_ID, now))
+    assert float(by_source.get("classification", 0)) == pytest.approx(0.000042)

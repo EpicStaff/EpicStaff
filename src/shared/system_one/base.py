@@ -12,10 +12,21 @@ class SystemOneError(Exception):
 
 
 class SystemOneAdapter(Protocol):
+    """Answers System One questions through one provider.
+
+    With ``redis`` set, the adapter checks the spend ledger before its paid call (raising
+    ``TokenBudgetReached`` / ``SpendLimitReached`` unwrapped) and records the call's usage
+    under ``SpendSource.CLASSIFICATION`` right after it.
+    """
+
     async def evaluate(
         self,
         *,
         config: SystemOneConfigData,
         state: dict[str, Any],
         questions: dict[str, SystemOneQuestion],
+        redis=None,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> tuple[SystemOneResult, TokenUsage]: ...

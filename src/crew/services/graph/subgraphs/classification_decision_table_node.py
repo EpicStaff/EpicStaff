@@ -562,6 +562,8 @@ def main(**kwargs) -> dict:
 
         Every failure is raised as ClassificationDecisionTableNodeError with our own
         wording, so provider and validation text never reaches the session messages.
+        A spend-ledger refusal (TokenBudgetReached, SpendLimitReached) propagates unwrapped
+        and stops the session, as on the LLM prompt path.
         """
         config = prompt_config.system_one_config
         if config is None:
@@ -588,7 +590,9 @@ def main(**kwargs) -> dict:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
 
         try:
-            result, usage = await evaluate(decrypted_config, state_sent, questions)
+            result, usage = await evaluate(
+                decrypted_config, state_sent, questions, **self._spend_scope()
+            )
         except SystemOneError as error:
             logger.opt(exception=error).error(
                 "System One call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
