@@ -1,7 +1,11 @@
 import pytest
+from src.shared.models import UserAction
 from src.shared.retention import DataType, RetentionPolicy, RetentionRule
 
-from rbac.governance.organization_retention import effective_retention_days_for_org
+from rbac.governance.organization_retention import (
+    OrganizationRetentionService,
+    effective_retention_days_for_org,
+)
 from rbac.models import OrganizationConfig
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -43,3 +47,34 @@ def test_effective_retention_days_for_org(acme, stored_config, data_type, expect
         OrganizationConfig.objects.create(org=acme, **stored_config)
 
     assert effective_retention_days_for_org(acme.id, data_type) == expected_days
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored_timezone", "sent_timezone", "expect_audit"),
+    [
+        (None, "Europe/Kyiv", True),
+        ("Europe/Kyiv", None, True),
+        ("Europe/Kyiv", "Asia/Tokyo", True),
+        ("Europe/Kyiv", "Europe/Kyiv", False),
+        (None, None, False),
+    ],
+    ids=["set", "reset", "switch", "same-value", "null-over-null"],
+)
+def test_timezone_change_is_audited_and_resending_it_is_not(
+    mocker, superadmin, acme, stored_timezone, sent_timezone, expect_audit
+):
+    OrganizationConfig.objects.create(org=acme, retention_timezone=stored_timezone)
+    recorder = mocker.patch("user_audit.recorder.record_user_action")
+
+    config = OrganizationRetentionService().update_retention(
+        superadmin, acme.id, {"timezone": sent_timezone}
+    )
+
+    assert config.retention_timezone == sent_timezone
+    assert config.retention_updated_at is not None
+    assert config.retention_updated_by_id == superadmin.id
+    if expect_audit:
+        recorder.assert_called_once_with(action=UserAction.UPDATED, org_id=acme.id, target=acme)
+    else:
+        recorder.assert_not_called()

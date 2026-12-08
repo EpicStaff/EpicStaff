@@ -28,13 +28,19 @@ export interface OrganizationRetention {
     conversations_effective_days: number;
     audit_days: number | null;
     audit_effective_days: number;
+    /** The organization's chosen IANA zone for the nightly purge; null means the instance default. */
+    timezone: string | null;
+    /** The zone the purge actually uses. */
+    effective_timezone: string;
+    /** The instance timezone. */
+    default_timezone: string;
     /** Null while the organization has never changed its retention. */
     updated_at: string | null;
     updated_by: UserSummary | null;
     retention_policy: RetentionPolicy;
 }
 
-/** A non-empty subset of the choices; unsent types are left unchanged. */
+/** A non-empty subset of the choices; unsent fields are left unchanged. A null `timezone` resets to the instance default. */
 export type OrganizationRetentionUpdate = Partial<
-    Pick<OrganizationRetention, 'sessions_days' | 'conversations_days' | 'audit_days'>
+    Pick<OrganizationRetention, 'sessions_days' | 'conversations_days' | 'audit_days' | 'timezone'>
 >;

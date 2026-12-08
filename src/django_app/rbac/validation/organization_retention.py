@@ -1,4 +1,7 @@
+from dataclasses import dataclass
+from functools import cache
 from typing import Any
+from zoneinfo import available_timezones
 
 from django.conf import settings
 from src.shared.retention import DataType, allowed_org_values
@@ -15,6 +18,22 @@ REQUEST_FIELD_BY_DATA_TYPE: dict[DataType, str] = {
     DataType.CONVERSATIONS: "conversations_days",
     DataType.AUDIT: "audit_days",
 }
+TIMEZONE_FIELD = "timezone"
+
+
+@cache
+def _known_timezones() -> frozenset[str]:
+    # Scanning the tzdata files is slow; the set does not change while the process runs.
+    return frozenset(available_timezones())
+
+
+@dataclass(frozen=True)
+class ValidatedRetention:
+    """The validated PATCH body. `timezone` is meaningful only when `timezone_sent`."""
+
+    days: dict[DataType, int | None]
+    timezone: str | None
+    timezone_sent: bool
 
 
 class OrganizationRetentionValidationService(BaseRBACValidator):
@@ -24,8 +43,8 @@ class OrganizationRetentionValidationService(BaseRBACValidator):
     names the rejected fields as well.
     """
 
-    def validate_update(self, data: Any, current: OrganizationConfig) -> dict[DataType, int | None]:
-        """Return the sent values keyed by data type.
+    def validate_update(self, data: Any, current: OrganizationConfig) -> ValidatedRetention:
+        """Return the sent values: days keyed by data type, and the timezone if sent.
 
         A value is accepted when it is null (the instance default), one of the values the
         policy allows, or the value the organization already stores. The last case keeps a
@@ -36,10 +55,9 @@ class OrganizationRetentionValidationService(BaseRBACValidator):
             current: The organization's stored config, locked by the caller.
         """
         fields = REQUEST_FIELD_BY_DATA_TYPE
-        if not isinstance(data, dict) or not any(name in data for name in fields.values()):
-            self._raise(
-                [FieldError("body", None, f"Send at least one of: {', '.join(fields.values())}.")]
-            )
+        accepted = [*fields.values(), TIMEZONE_FIELD]
+        if not isinstance(data, dict) or not any(name in data for name in accepted):
+            self._raise([FieldError("body", None, f"Send at least one of: {', '.join(accepted)}.")])
 
         errors: list[FieldError] = []
         values: dict[DataType, int | None] = {}
@@ -51,8 +69,26 @@ class OrganizationRetentionValidationService(BaseRBACValidator):
             if error is not None:
                 errors.append(error)
             values[data_type] = value
+        timezone: str | None = None
+        timezone_sent = TIMEZONE_FIELD in data
+        if timezone_sent:
+            timezone = data[TIMEZONE_FIELD]
+            if not self._is_valid_timezone(timezone):
+                errors.append(
+                    FieldError(
+                        TIMEZONE_FIELD,
+                        timezone,
+                        "Must be an IANA timezone name, such as Europe/Kyiv, "
+                        "or null for the instance default.",
+                    )
+                )
         self._raise(errors)
-        return values
+        return ValidatedRetention(days=values, timezone=timezone, timezone_sent=timezone_sent)
+
+    @staticmethod
+    def _is_valid_timezone(value: Any) -> bool:
+        # Case-sensitive and untrimmed on purpose: exactly the names Django and the manager load.
+        return value is None or (isinstance(value, str) and value in _known_timezones())
 
     @staticmethod
     def _retention_days_error(

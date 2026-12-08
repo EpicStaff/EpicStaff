@@ -374,6 +374,100 @@ def test_audit_visibility_change_does_not_stamp_retention_as_updated(client_as, 
     assert retention["updated_by"] is None
 
 
+# ---- timezone ----
+
+TIMEZONE_ERROR = "Must be an IANA timezone name, such as Europe/Kyiv, or null for the instance default."
+
+
+def store_timezone(org, timezone_name):
+    OrganizationConfig.objects.filter(org=org).update(retention_timezone=timezone_name)
+
+
+def stored_timezone(org):
+    return OrganizationConfig.objects.get(org=org).retention_timezone
+
+
+@pytest.mark.django_db
+def test_get_without_a_chosen_timezone_follows_the_instance_default(
+    client_as, superadmin, acme, settings
+):
+    response = client_as(superadmin).get(retention_url(acme.id))
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["timezone"] is None
+    assert body["effective_timezone"] == settings.TIME_ZONE
+    assert body["default_timezone"] == settings.TIME_ZONE
+
+
+@pytest.mark.django_db
+def test_patch_sets_the_timezone(client_as, admin_acme, acme):
+    response = client_as(admin_acme).patch(
+        retention_url(acme.id), {"timezone": "Europe/Kyiv"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["timezone"] == "Europe/Kyiv"
+    assert body["effective_timezone"] == "Europe/Kyiv"
+    assert body["updated_by"]["id"] == admin_acme.id
+    assert stored_timezone(acme) == "Europe/Kyiv"
+    assert OrganizationConfig.objects.get(org=acme).retention_updated_by_id == admin_acme.id
+
+
+@pytest.mark.django_db
+def test_patch_null_resets_the_timezone_to_the_instance_default(client_as, admin_acme, acme):
+    store_timezone(acme, "Europe/Kyiv")
+
+    response = client_as(admin_acme).patch(
+        retention_url(acme.id), {"timezone": None}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["timezone"] is None
+    assert body["effective_timezone"] == body["default_timezone"]
+    assert stored_timezone(acme) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ["Mars/Base", "europe/kyiv", "", " Europe/Kyiv", 5])
+def test_patch_rejects_an_invalid_timezone(client_as, admin_acme, acme, value):
+    store_timezone(acme, "Asia/Tokyo")
+
+    response = client_as(admin_acme).patch(
+        retention_url(acme.id), {"timezone": value}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    errors = response.json()["errors"]
+    assert [error["field"] for error in errors] == ["timezone"]
+    assert errors[0]["reason"] == TIMEZONE_ERROR
+    assert stored_timezone(acme) == "Asia/Tokyo"
+
+
+@pytest.mark.django_db
+def test_empty_patch_names_timezone_among_the_accepted_fields(client_as, admin_acme, acme):
+    response = client_as(admin_acme).patch(retention_url(acme.id), {}, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    errors = response.json()["errors"]
+    assert [error["field"] for error in errors] == ["body"]
+    assert errors[0]["reason"] == (
+        "Send at least one of: sessions_days, conversations_days, audit_days, timezone."
+    )
+
+
+@pytest.mark.django_db
+def test_other_org_timezone_cannot_be_changed(client_as, admin_acme, beta):
+    response = client_as(admin_acme).patch(
+        retention_url(beta.id), {"timezone": "Europe/Kyiv"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert stored_timezone(beta) is None
+
+
 # ---- access ----
 
 

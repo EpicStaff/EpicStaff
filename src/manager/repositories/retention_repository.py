@@ -17,10 +17,23 @@ _LIST_ORG_RETENTION = text(
     """
     SELECT organization.id AS org_id,
         config.retention_sessions_days AS sessions_days,
-        config.retention_conversations_days AS conversations_days
+        config.retention_conversations_days AS conversations_days,
+        config.retention_timezone AS timezone
     FROM rbac_organization organization
     LEFT JOIN rbac_organization_config config ON config.org_id = organization.id
     ORDER BY organization.id
+    """
+)
+
+_GET_ORG_RETENTION = text(
+    """
+    SELECT organization.id AS org_id,
+        config.retention_sessions_days AS sessions_days,
+        config.retention_conversations_days AS conversations_days,
+        config.retention_timezone AS timezone
+    FROM rbac_organization organization
+    LEFT JOIN rbac_organization_config config ON config.org_id = organization.id
+    WHERE organization.id = :org_id
     """
 )
 
@@ -131,6 +144,8 @@ class OrgRetentionRow:
     org_id: int
     sessions_days: int | None
     conversations_days: int | None
+    # IANA zone of the organization's nightly purge; None follows the instance timezone.
+    timezone: str | None
 
 
 class RetentionInterruptedError(Exception):
@@ -179,9 +194,19 @@ class RetentionRepository:
         async with self.session_factory() as session:
             result = await session.execute(_LIST_ORG_RETENTION)
             return [
-                OrgRetentionRow(row.org_id, row.sessions_days, row.conversations_days)
+                OrgRetentionRow(row.org_id, row.sessions_days, row.conversations_days, row.timezone)
                 for row in result
             ]
+
+    async def get_org_retention(self, org_id: int) -> OrgRetentionRow | None:
+        """Return one organization's retention choices, or None when it does not exist."""
+        async with self.session_factory() as session:
+            row = (await session.execute(_GET_ORG_RETENTION, {"org_id": org_id})).first()
+            if row is None:
+                return None
+            return OrgRetentionRow(
+                row.org_id, row.sessions_days, row.conversations_days, row.timezone
+            )
 
     async def delete_expired_sessions(
         self, org_id: int | None, cutoff: datetime, batch_size: int = 200

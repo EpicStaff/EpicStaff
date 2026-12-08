@@ -3,10 +3,11 @@
     class="tz-selector__btn"
     type="button"
     aria-haspopup="listbox"
+    [attr.aria-labelledby]="ariaLabelledby()"
     [attr.aria-expanded]="open()"
     [disabled]="isDisabled()"
     [class.tz-selector__btn--open]="open()"
-    [class.tz-selector__btn--placeholder]="!selectedValue()"
+    [class.tz-selector__btn--placeholder]="!selectedValue() && !selectedOption()"
     [class.tz-selector__btn--readonly]="readonly()"
     matTooltip="Timezone"
     (click)="toggle()"
@@ -62,13 +63,15 @@
                     class="tz-selector__option"
                     role="option"
                     [id]="optionId(index)"
-                    [attr.aria-selected]="index === activeIndex()"
+                    [attr.aria-selected]="tz.iana === selectedValue()"
                     [class.tz-selector__option--selected]="tz.iana === selectedValue()"
                     [class.tz-selector__option--active]="index === activeIndex()"
                     (click)="onSelect(tz)"
                 >
-                    <span class="tz-selector__iana">{{ tz.iana }}</span>
-                    <span class="tz-selector__offset">{{ tz.offsetLabel }}</span>
+                    <span class="tz-selector__iana">{{ tz.iana ?? tz.displayLabel }}</span>
+                    @if (tz.offsetLabel) {
+                        <span class="tz-selector__offset">{{ tz.offsetLabel }}</span>
+                    }
                 </div>
             }
             @if (!filteredOptions().length) {
