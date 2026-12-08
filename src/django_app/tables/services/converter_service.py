@@ -13,6 +13,7 @@ from ai_models.services.connection_arguments import (
     llm_config_main_secret_argument,
     provider_main_secret_argument,
 )
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
@@ -367,6 +368,9 @@ class ConverterService(metaclass=SingletonMeta):
         self, rt_agent_chat: RealtimeAgentChat, user_id: int | None = None
     ) -> RealtimeAgentChatData:
         ad = rt_agent_chat.rt_agent_definition.agent_definition.fill_with_defaults()
+        llm_config = ad.resolve_llm_config(
+            OrgDefaultModelResolver(ad.org_id, roles=(ad.default_model_role,)), org_id=ad.org_id
+        )
 
         surface_resolution = self.realtime_surface_service.resolve(ad)
 
@@ -412,9 +416,7 @@ class ConverterService(metaclass=SingletonMeta):
         # Read through the catalog like every run path, so a config whose settings the
         # model no longer accepts refuses the session.
         llm_temperature = (
-            llm_config_parameters(ad.llm_config).get("temperature")
-            if ad.llm_config is not None
-            else None
+            llm_config_parameters(llm_config).get("temperature") if llm_config is not None else None
         )
         temperature = ad.default_temperature if llm_temperature is None else llm_temperature
 
@@ -438,7 +440,7 @@ class ConverterService(metaclass=SingletonMeta):
             rag_llm_parameters=surface_resolution.rag_llm_parameters,
             rag_embedder_main_secret_argument=surface_resolution.rag_embedder_main_secret_argument,
             rag_llm_main_secret_argument=surface_resolution.rag_llm_main_secret_argument,
-            llm=self.convert_llm_config_to_pydantic(ad.llm_config),
+            llm=self.convert_llm_config_to_pydantic(llm_config),
             memory=False,
             tools=surface_resolution.tools,
             rt_model_name=rt_model_name,
@@ -949,7 +951,15 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         org_id: int | None = None,
         attached_storage_paths: list[str] | None = None,
+        default_model_resolver: OrgDefaultModelResolver,
     ):
+        """Convert a Classification Decision Table node into its crew payload.
+
+        An LLM prompt runs on its own LLM config, else on the node's Default LLM: the
+        node's own config, or, while the node uses the organization default, the current
+        Classification Decision Table default of the flow's organization (`org_id`), from
+        `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+        """
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -967,7 +977,7 @@ class ConverterService(metaclass=SingletonMeta):
         ]
 
         prompts_dict = {}
-        default_llm_config = node.default_llm_config
+        default_llm_config = node.resolve_llm_config(default_model_resolver, org_id=org_id)
 
         for pc in node.prompt_configs.all():
             if pc.kind == SYSTEM_ONE_PROMPT_KIND:

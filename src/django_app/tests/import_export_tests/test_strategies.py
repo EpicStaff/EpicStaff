@@ -123,14 +123,8 @@ class TestAgentDefinitionStrategy:
                 False,
             ),
             (_set_field("llm_config", None), False),
-            (
-                lambda data, agent_definition: data.update(
-                    fcm_llm_config=agent_definition.llm_config_id
-                ),
-                False,
-            ),
         ],
-        ids=["unchanged", "name", "instruction-list", "llm-config", "fcm-llm-config"],
+        ids=["unchanged", "name", "instruction-list", "llm-config"],
     )
     def test_reimport_reuses_only_an_identical_agent(
         self, agent_definition, export_service, edit_file, reused

@@ -23,6 +23,7 @@ import {
 } from '@foblex/flow';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode, ShortcutSettings } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { EMPTY, of } from 'rxjs';
 
 import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/graph.model';
@@ -380,6 +381,99 @@ describe('FlowGraphComponent', () => {
             pressShiftA();
 
             expect(addedNodes()).toEqual([]);
+        });
+
+        describe('a new classification decision table', () => {
+            function pressShiftC(): void {
+                press({ code: 'KeyC', key: 'C', shiftKey: true });
+            }
+
+            function orgDefaultsLoaded(cdtDefault: number | null): void {
+                TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+                    id: 1,
+                    agent_llm_config: null,
+                    flow_assistant_llm_config: null,
+                    cdt_llm_config: cdtDefault,
+                    embedding_config: null,
+                    voice_llm_config: null,
+                    transcription_llm_config: null,
+                });
+            }
+
+            /** What an added node is, where it is, and the Default LLM a table starts with. */
+            function added(): unknown[] {
+                return addedNodes().map((node) => {
+                    const table = (node as ClassificationDecisionTableNodeModel).data.table;
+                    return [
+                        node.type,
+                        node.position,
+                        {
+                            default_llm_config: table.default_llm_config,
+                            use_default_llm_config: table.use_default_llm_config,
+                        },
+                    ];
+                });
+            }
+
+            it.each([
+                {
+                    case: 'has a default',
+                    cdtDefault: 6,
+                    defaultLlm: { default_llm_config: null, use_default_llm_config: true },
+                },
+                {
+                    case: 'has none',
+                    cdtDefault: null,
+                    defaultLlm: { default_llm_config: null, use_default_llm_config: false },
+                },
+            ])('starts on the organization default only when the organization $case', ({ cdtDefault, defaultLlm }) => {
+                setUp({ beforeCreate: () => orgDefaultsLoaded(cdtDefault) });
+                hoverCanvasAt(400, 300);
+
+                pressShiftC();
+
+                expect(added()).toEqual([[NodeType.CLASSIFICATION_TABLE, { x: 400, y: 300 }, defaultLlm]]);
+            });
+
+            it.each([{ forcedReload: false }, { forcedReload: true }])(
+                'waits for defaults still loading, then adds the table on the default where the pointer was (a forced reload emptying the cache before it is created: $forcedReload)',
+                ({ forcedReload }) => {
+                    setUp();
+                    const storage = TestBed.inject(DefaultModelsStorageService);
+                    const http = TestBed.inject(HttpTestingController);
+                    if (forcedReload) {
+                        // Answered before the table's own wait: a forced reload (the flow page sends one) marks the
+                        // cache outdated after the defaults arrived but before the table is created.
+                        storage.loadDefaultModels().subscribe(() => storage.reloadDefaultModels().subscribe());
+                    }
+                    hoverCanvasAt(400, 300);
+
+                    pressShiftC();
+                    expect(added()).toEqual([]);
+                    hoverCanvasAt(100, 100);
+                    http.expectOne((request) => request.url.endsWith('default-models/')).flush({
+                        id: 1,
+                        agent_llm_config: null,
+                        flow_assistant_llm_config: null,
+                        cdt_llm_config: 6,
+                        embedding_config: null,
+                        voice_llm_config: null,
+                        transcription_llm_config: null,
+                    });
+                    if (forcedReload) {
+                        expect(storage.isDefaultModelsLoaded()).toBe(false);
+                        http.expectOne((request) => request.url.endsWith('default-models/'));
+                    }
+
+                    expect(added()).toEqual([
+                        [
+                            NodeType.CLASSIFICATION_TABLE,
+                            { x: 400, y: 300 },
+                            { default_llm_config: null, use_default_llm_config: true },
+                        ],
+                    ]);
+                }
+            );
         });
 
         describe('Subgraph shortcuts', () => {

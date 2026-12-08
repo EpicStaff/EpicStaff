@@ -26,7 +26,6 @@ class AgentData(BaseModel):
     max_retry_limit: int
     llm: LLMData | None = None
     embedder: EmbedderData | None = None
-    function_calling_llm: LLMData | None
     knowledge_collection_id: int | None
 
     rag_type_id: str | None = None

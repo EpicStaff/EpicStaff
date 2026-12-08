@@ -4,10 +4,17 @@ has its own start node.
 """
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
+from agents.models import AgentDefinition
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from rbac.models import Organization
 from tables.models import Graph, PythonCode, Session
 from tables.models.graph_models import (
+    AgentNode,
+    ClassificationDecisionTableNode,
+    ClassificationDecisionTablePrompt,
     Edge,
     PythonNode,
     StartNode,
@@ -121,3 +128,65 @@ def test_payload_carries_org_and_secrets_read_from_the_graph_rows(
     assert inner_python.python_code.secret_names == []
 
     assert Session.objects.get(pk=session_id).status == Session.SessionStatus.PENDING
+
+
+def _add_model_users(graph: Graph, subgraph: Graph, config: LLMConfig) -> list:
+    """An agent node and a Classification Decision Table in the flow, and an agent node in
+    its subflow (same organization), all on `config`. Returns the rows that choose it."""
+    org = graph.org
+    flow_agent = AgentDefinition.objects.create(org=org, name="flow agent", llm_config=config)
+    subflow_agent = AgentDefinition.objects.create(org=org, name="subflow agent", llm_config=config)
+    AgentNode.objects.create(graph=graph, node_name="flow_agent", agent_definition=flow_agent)
+    AgentNode.objects.create(
+        graph=subgraph, node_name="subflow_agent", agent_definition=subflow_agent
+    )
+    table = ClassificationDecisionTableNode.objects.create(
+        graph=graph, node_name="router", default_llm_config=config
+    )
+    ClassificationDecisionTablePrompt.objects.create(
+        cdt_node=table, prompt_key="triage", prompt_text="Classify {text}"
+    )
+    return [flow_agent, subflow_agent, table]
+
+
+def _switch_to_the_org_default(rows) -> None:
+    for row in rows:
+        setattr(row, row.default_model_config_field, None)
+        row.use_default_llm_config = True
+        row.save()
+
+
+def _default_models_queries(captured: CaptureQueriesContext) -> list[str]:
+    table = DefaultModels._meta.db_table
+    return [query["sql"] for query in captured.captured_queries if f'"{table}"' in query["sql"]]
+
+
+@pytest.mark.django_db
+def test_the_org_defaults_are_read_once_and_only_when_something_runs_on_them(
+    representative_graph, subgraph, published
+):
+    org = representative_graph.org
+    provider, _ = Provider.objects.get_or_create(name="openai")
+    config = LLMConfig.objects.create(
+        org=org,
+        custom_name="query-count-llm",
+        model=LLMModel.objects.create(name="query-count-model", llm_provider=provider),
+    )
+    DefaultModels.objects.create(org=org, agent_llm_config=config, cdt_llm_config=config)
+    rows = _add_model_users(representative_graph, subgraph, config)
+    with CaptureQueriesContext(connection) as on_own_configs:
+        _run(representative_graph)
+
+    _switch_to_the_org_default(rows)
+    with CaptureQueriesContext(connection) as on_the_default:
+        _run(representative_graph)
+
+    assert _default_models_queries(on_own_configs) == []
+    assert len(_default_models_queries(on_the_default)) == 1
+    [_, (session_data, _)] = published
+    [subgraph_data] = session_data.unique_subgraph_list
+    [table] = session_data.graph.classification_decision_table_node_list
+    assert [
+        node.agent_definition.llm.config.model
+        for node in [*session_data.graph.agent_node_list, *subgraph_data.data.agent_node_list]
+    ] + [table.prompts["triage"].llm_data.config.model] == ["query-count-model"] * 3

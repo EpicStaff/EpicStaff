@@ -18,7 +18,6 @@ class ResizeObserverStub {
 }
 
 const STORED: AgentAdditionalSettingsData = {
-    fcm_llm_config: null,
     openai_config: null,
     elevenlabs_config: null,
     gemini_config: null,

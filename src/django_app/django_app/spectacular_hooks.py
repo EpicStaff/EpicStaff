@@ -97,7 +97,10 @@ TAG_MAP = [
     ("api/audit", "Audit"),
     # Internal endpoint the chat service writes user actions to
     ("api/internal/user-actions", "Audit"),
+    # Dashboard
+    ("api/dashboard", "Dashboard"),
     ("api/quickstart", "Quickstart"),
+    # Key Value Tables
     ("api/key-value-tables", "Key Value Tables"),
     ("api/key-value-table-entries", "Key Value Tables"),
     # Internal session endpoints, whose key is `sessions`
@@ -131,6 +134,7 @@ TAGS_ORDER = [
     "Storage",
     "Recycle Bin",
     "Audit",
+    "Dashboard",
     "Quickstart",
     "Key Value Tables",
     "Plugins",

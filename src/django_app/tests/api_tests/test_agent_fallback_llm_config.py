@@ -3,7 +3,7 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from agents.models import AgentDefinition
-from ai_models.models import LLMConfig
+from ai_models.models import DefaultModels, LLMConfig
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -112,6 +112,35 @@ class TestFallbackLlmConfigApi:
         results = response.json()
         results = results["results"] if isinstance(results, dict) else results
         assert [item["id"] for item in results] == [agent.id]
+
+
+@pytest.mark.django_db
+class TestFallbackNextToTheOrganizationDefault:
+    """The organization default counts as a primary, whether or not it is set right now."""
+
+    def test_a_fallback_next_to_the_default_is_allowed(self, client, acme, primary, other):
+        DefaultModels.objects.create(org=acme, agent_llm_config=primary)
+
+        response = client.post(
+            reverse("agentdefinition-list"),
+            {"name": "on-default", "use_default_llm_config": True, "fallback_llm_config": other.id},
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        stored = AgentDefinition.objects.get(id=response.json()["id"])
+        assert (stored.use_default_llm_config, stored.fallback_llm_config_id) == (True, other.id)
+
+    def test_turning_the_default_off_without_a_primary_is_rejected(self, client, acme, other):
+        agent = AgentDefinition.objects.create(
+            org=acme, name="on-default", use_default_llm_config=True, fallback_llm_config=other
+        )
+
+        response = client.patch(_detail(agent), {"use_default_llm_config": False}, format="json")
+
+        _assert_invalid(response, "fallback_llm_config")
+        agent.refresh_from_db()
+        assert agent.use_default_llm_config is True
 
 
 @pytest.fixture

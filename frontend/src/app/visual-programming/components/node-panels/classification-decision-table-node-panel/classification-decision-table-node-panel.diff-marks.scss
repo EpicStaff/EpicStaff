@@ -2,21 +2,6 @@
 
 // The panel's version diff marks (Changes tab of a version preview), apart from its other styles.
 
-// The default LLM has no control in the panel: a line of its own across the header, only while a restore changes it.
-.default-llm-mark {
-    grid-column: 1 / -1;
-}
-
-.default-llm-line {
-    margin: 0;
-    color: var(--color-text-primary);
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-}
-
-@include diff-value-mark.marked-inside('.default-llm-line', $draws-box: true);
-
 .prompts-section {
     // Room for the badge on the corner of the first card, inside the list that would clip it.
     .prompts-list--diff {

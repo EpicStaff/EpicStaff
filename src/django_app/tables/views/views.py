@@ -68,6 +68,7 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeDataFieldsSerializer,
 )
 from tables.serializers.quickstart_serializers import (
+    QuickstartApplySerializer,
     QuickstartConfigSerializer,
     QuickstartSerializer,
     QuickstartStatusSerializer,
@@ -880,8 +881,10 @@ class QuickstartView(APIView):
 
 class QuickstartApplyView(APIView):
     """
-    Applies a quickstart config to DefaultModels.
-    If config_name is omitted, the most recently created quickstart config is used.
+    Applies the organization's latest quickstart config to DefaultModels.
+
+    With `overwrite` false (the default) only empty defaults are filled; with true every
+    default quickstart covers is replaced.
 
     Writes the active organization's DefaultModels row and requires LLM config create and
     update permissions.
@@ -902,11 +905,17 @@ class QuickstartApplyView(APIView):
                 resource_type=self.rbac_resource_type,
                 action=required_action,
             )
+        serializer = QuickstartApplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         last = quickstart_service.get_last_quickstart(org_id)
         if not last:
             raise QuickstartNotFoundError()
 
-        dm = quickstart_service.apply_to_default_models(last["config_name"], org_id=org_id)
+        dm = quickstart_service.apply_to_default_models(
+            last["config_name"],
+            org_id=org_id,
+            overwrite=serializer.validated_data["overwrite"],
+        )
         return Response(
             DefaultModelsSerializer(dm, context={"request": request}).data,
             status=status.HTTP_200_OK,

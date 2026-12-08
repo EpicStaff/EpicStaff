@@ -71,17 +71,22 @@
                             class="field"
                             [attr.data-tour]="tourAnchors.llmConfig"
                         >
-                            <label class="label">Model configuration<span class="required">*</span></label>
+                            <label class="label"
+                                ><span [id]="primaryLlmLabelId">Model configuration</span
+                                ><span class="required">*</span></label
+                            >
                             <app-llm-model-selector
                                 data-test="agents-llm-selector"
                                 formControlName="llm_config"
                                 placeholder="Select AI model"
+                                [ariaLabelledby]="primaryLlmLabelId"
+                                [defaultConfigOption]="agentDefaultOption()"
                                 (modelSelected)="onPrimaryLlmSelected()"
                             />
                         </div>
                         <div class="field">
                             <label class="label label--with-help">
-                                Fallback LLM
+                                <span [id]="fallbackLlmLabelId">Fallback LLM</span>
                                 <app-help-tooltip
                                     text="Used only when the primary LLM is unavailable (outage, rate limit, bad key, removed model). A too-long prompt still fails."
                                     size="14px"
@@ -90,8 +95,9 @@
                             <app-llm-model-selector
                                 formControlName="fallback_llm_config"
                                 placeholder="No fallback"
+                                [ariaLabelledby]="fallbackLlmLabelId"
                                 [excludedConfigId]="liveLlmConfigId()"
-                                [readonly]="!liveLlmConfigId()"
+                                [readonly]="liveLlmSelection() == null"
                                 (modelSelected)="autosave()"
                             />
                         </div>

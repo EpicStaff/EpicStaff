@@ -153,10 +153,16 @@ def test_realtime_agents_and_voice_channels_using_the_plugin_s_rows_are_listed(g
 def test_only_default_models_pointing_at_the_plugin_s_configs_are_listed(grant, acme, superadmin_client):
     owned = llm_config(acme, "Weather summaries")
     own(owned, grant)
-    DefaultModels.objects.create(org=acme, agent_fcm_llm_config=owned, memory_llm_config=llm_config(acme, "Ours"))
+    DefaultModels.objects.create(
+        org=acme,
+        agent_llm_config=owned,
+        flow_assistant_llm_config=llm_config(acme, "Ours"),
+        cdt_llm_config=owned,
+    )
 
     assert superadmin_client.get(_preview_url(grant.pk)).json()["default_models"] == [
-        {"setting": "agent_fcm_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}}
+        {"setting": "agent_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
+        {"setting": "cdt_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
     ]
 
 

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 from ai_models.models import LLMConfig
+from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import IntegrityError
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
+from rbac.scoping.fields import (
+    OrgScopedPrimaryKeyRelatedField,
+    OrgScopedUniqueValidator,
+    resolve_active_org_id,
+)
 from rest_framework import serializers
 from tables.models.label_models import Label
 
@@ -13,7 +18,7 @@ from agents.models.agent_models import (
     SurfacePlace,
 )
 from agents.models.surface_models import Surface
-from agents.services.prompt_caching import prompt_caching_available
+from agents.services.prompt_caching import agent_prompt_caching_available
 from agents.services.surface_service import AgentDefinitionSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 
@@ -125,8 +130,8 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "instruction_list",
             "instructions",
             "llm_config",
+            "use_default_llm_config",
             "fallback_llm_config",
-            "fcm_llm_config",
             "max_iter",
             "max_rpm",
             "max_execution_time",
@@ -149,7 +154,20 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
 DUPLICATE_NAME_MESSAGE = "An agent with this name already exists in the organization."
 
 
-class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.ModelSerializer):
+class AgentDefinitionWriteSerializer(
+    UsesDefaultModelConfigSerializerMixin,
+    AuthorStampingSerializerMixin,
+    serializers.ModelSerializer,
+):
+    """Create and update an agent definition.
+
+    The model is either the agent's own `llm_config` or, with `use_default_llm_config`,
+    the organization's current default agent model, resolved when a run starts. A create
+    that sends neither field uses the default when the organization has one. Sending a
+    non-null `llm_config` turns the default off; sending `use_default_llm_config: true`
+    clears `llm_config`; sending both is a 400. See `UsesDefaultModelConfigSerializerMixin`.
+    """
+
     last_edit_state_serializer_class = AgentDefinitionReadSerializer
 
     # The model and provider are read by the prompt caching rule in `validate`.
@@ -160,11 +178,6 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
     )
     fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.select_related("model__llm_provider"),
-        required=False,
-        allow_null=True,
-    )
-    fcm_llm_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=LLMConfig.objects.all(),
         required=False,
         allow_null=True,
     )
@@ -192,8 +205,8 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             "description",
             "instruction_list",
             "llm_config",
+            "use_default_llm_config",
             "fallback_llm_config",
-            "fcm_llm_config",
             "max_iter",
             "max_rpm",
             "max_execution_time",
@@ -209,6 +222,12 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             "default_surfaces",
         ]
 
+    def default_model_org_id(self, attrs: dict) -> int | None:
+        if self.instance is not None:
+            return self.instance.org_id
+        # A new agent is created in the active organization (OrgScopedViewSetMixin).
+        return resolve_active_org_id(self.context["request"])
+
     def validate(self, attrs):
         # Released clients still send the old single `instructions` text; refuse it loudly
         # instead of saving the agent without them.
@@ -217,12 +236,10 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
                 {"instructions": "This field is read-only. Send instruction_list instead."}
             )
 
-        primary, fallback = self._effective_llm_configs(attrs)
-        self._validate_fallback_llm_config(primary, fallback)
-        # The form offers caching only for a model that takes markers, so a value it can
-        # no longer show is not kept: switching back to such a model leaves caching off.
-        if not prompt_caching_available(primary, fallback):
-            attrs["prompt_caching_enabled"] = False
+        self.validate_default_model_choice(attrs)
+        primary, uses_default, fallback = self._effective_llm_configs(attrs)
+        self._validate_fallback_llm_config(primary, uses_default, fallback)
+        self._apply_prompt_caching_rule(attrs, primary, uses_default, fallback)
 
         default_surfaces_data = attrs.get("default_surfaces")
 
@@ -235,24 +252,46 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
         return attrs
 
     def _effective_llm_configs(self, attrs):
-        # A partial update sends only some fields: judge the saved pair after the write.
+        # A partial update sends only some fields: judge the saved values after the write.
+        # Runs after validate_default_model_choice, which settles the flag and the primary.
         primary = attrs.get("llm_config", self.instance.llm_config if self.instance else None)
+        uses_default = attrs.get(
+            "use_default_llm_config",
+            self.instance.use_default_llm_config if self.instance else False,
+        )
         fallback = attrs.get(
             "fallback_llm_config", self.instance.fallback_llm_config if self.instance else None
         )
-        return primary, fallback
+        return primary, uses_default, fallback
 
-    def _validate_fallback_llm_config(self, primary, fallback):
+    def _apply_prompt_caching_rule(self, attrs, primary, uses_default, fallback):
+        # The form offers caching only for a model that takes markers, so a value it can
+        # no longer show is not kept: switching back to such a model leaves caching off.
+        caching_enabled = attrs.get(
+            "prompt_caching_enabled",
+            self.instance.prompt_caching_enabled if self.instance else False,
+        )
+        if caching_enabled and not agent_prompt_caching_available(
+            primary,
+            fallback,
+            use_default_llm_config=uses_default,
+            org_id=self.default_model_org_id(attrs),
+        ):
+            attrs["prompt_caching_enabled"] = False
+
+    def _validate_fallback_llm_config(self, primary, uses_default, fallback):
         if fallback is None:
             return
         # Deleting the primary config leaves (None, fallback) behind. Resending that stored
-        # pair must not lock the agent out of every edit.
-        if self.instance and (primary, fallback) == (
+        # pair must not lock the agent out of every edit; turning the default off is a change.
+        if self.instance and (primary, uses_default, fallback) == (
             self.instance.llm_config,
+            self.instance.use_default_llm_config,
             self.instance.fallback_llm_config,
         ):
             return
-        if primary is None:
+        # The organization default counts as a primary, whether or not it is set right now.
+        if primary is None and not uses_default:
             raise serializers.ValidationError(
                 {"fallback_llm_config": "Set a primary LLM config before a fallback."}
             )

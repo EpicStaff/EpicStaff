@@ -26,7 +26,7 @@ from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.models import Graph
-from ai_models.models import LLMConfig, LLMModel, Provider
+from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
 from tables.models.flow_assistant_models import (
     FlowAssistant,
     FlowAssistantConversation,
@@ -1220,14 +1220,39 @@ def test_get_node_agent_shows_its_llm_temperature_but_never_its_connection(graph
 
     result = get_node(graph.pk, str(node.pk))
 
-    assert result["agent_definition"]["llm_config_summary"] == {
-        "provider": "openai",
-        "model": "gpt-4o",
-        "temperature": 0.5,
-    }
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        False,
+        {"provider": "openai", "model": "gpt-4o", "temperature": 0.5},
+    )
     shown = json.dumps(result, default=str)
     assert "gateway.example" not in shown
     assert "GATEWAY_TOKEN" not in shown
+
+
+@pytest.mark.django_db
+def test_get_node_agent_on_the_org_default_names_no_model(graph, llm_config):
+    """The default is resolved when a run starts and may change before then, so the tool
+    says the agent runs on it and names no model, even while the organization has one set."""
+    from agents.models import AgentDefinition
+    from tables.models.graph_models import AgentNode
+    from tables.services.flow_assistant import get_node
+
+    DefaultModels.objects.update_or_create(org=graph.org, defaults={"agent_llm_config": llm_config})
+    agent_definition = AgentDefinition.objects.create(
+        org=graph.org, name="writer", use_default_llm_config=True
+    )
+    node = AgentNode.objects.create(
+        graph=graph, node_name="writer", agent_definition=agent_definition
+    )
+
+    result = get_node(graph.pk, str(node.pk))
+
+    shown_agent = result["agent_definition"]
+    assert (shown_agent["use_default_llm_config"], shown_agent["llm_config_summary"]) == (
+        True,
+        None,
+    )
 
 
 @pytest.mark.django_db

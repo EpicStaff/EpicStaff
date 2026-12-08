@@ -122,7 +122,7 @@ def test_quickstart_apply_writes_only_the_active_orgs_default_models(db, django_
     # Both orgs' bundles are named "quickstart_openai"; only org B's configs may be picked.
     default_models = DefaultModels.objects.get(org=org_b)
     assert default_models.agent_llm_config_id == LLMConfig.objects.get(org=org_b).id
-    assert default_models.memory_embedding_config_id == EmbeddingConfig.objects.get(org=org_b).id
+    assert default_models.embedding_config_id == EmbeddingConfig.objects.get(org=org_b).id
     assert not DefaultModels.objects.filter(org=org_a).exists()
 
 
