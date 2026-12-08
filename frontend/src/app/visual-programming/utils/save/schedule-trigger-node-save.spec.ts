@@ -16,7 +16,8 @@ describe('saving a schedule trigger node just dropped on the canvas', () => {
     });
 
     it('sends an inactive one-time schedule starting at its proposed time', () => {
-        vi.useFakeTimers();
+        // Only the clock is faked: faking Intl too would hide the browser-zone stub below from the code.
+        vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date(2026, 9, 23, 12, 41, 7));
         // A browser in Kyiv, and a flow with no zone of its own: the new schedule runs in the browser's zone.
         const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
