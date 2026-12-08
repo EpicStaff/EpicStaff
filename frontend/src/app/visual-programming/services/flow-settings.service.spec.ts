@@ -110,7 +110,7 @@ describe('FlowSettingsService', () => {
     it("opens with the account's values when the override cannot be loaded", () => {
         overrides.load(GRAPH_ID);
         http.expectOne({ method: 'GET', url: VIEW_SETTINGS_URL }).flush(
-            { detail: 'Not found.' },
+            { type: 'client_error', errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }] },
             { status: 404, statusText: 'Not Found' }
         );
 

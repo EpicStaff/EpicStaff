@@ -6,6 +6,7 @@ is the grant of its own slot.
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
 from tables.models import ClassificationDecisionTableNode, Graph, PythonCode
 from tables.services.converter_service import ConverterService
@@ -27,6 +28,7 @@ def _convert(converter, node, graph_id, session_id):
         resolver=NodeNameResolver(graph_id=node.graph_id),
         graph_id=graph_id,
         session_id=session_id,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
 

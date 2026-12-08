@@ -22,7 +22,8 @@ from tables.models import (
     StorageFile,
     WebhookTrigger,
 )
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
 from tables.models.graph_models import (
     AgentNode,
     ClassificationDecisionTableNode,
@@ -128,11 +129,15 @@ def _agent_llm_config(organization) -> Reach:
     return Reach(agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer"), llm_config=config)), config)
 
 
-def _agent_fcm_llm_config(organization) -> Reach:
-    config = llm_config(organization, _unique("Weather routing"))
-    return Reach(
-        agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer"), fcm_llm_config=config)), config
+def _agent_fallback_llm_config(organization) -> Reach:
+    config = llm_config(organization, _unique("Weather backup"))
+    writer = agent(
+        organization,
+        _unique("writer"),
+        llm_config=llm_config(organization, _unique("Primary")),
+        fallback_llm_config=config,
     )
+    return Reach(agent_node_flow(organization, _unique("Digest"), writer), config)
 
 
 def _secret_declared_by_code(organization) -> Reach:
@@ -276,6 +281,28 @@ def _decision_table_prompt_llm_config(organization) -> Reach:
     return Reach(graph, config)
 
 
+def _org_default(organization, role: str, name: str) -> LLMConfig:
+    """Make a new config the organization's default of `role`."""
+    config = llm_config(organization, _unique(name))
+    DefaultModels.objects.update_or_create(org=organization, defaults={role: config})
+    return config
+
+
+def _agent_llm_config_through_the_org_default(organization) -> Reach:
+    config = _org_default(organization, DefaultModelRole.AGENT, "Weather summaries")
+    writer = agent(organization, _unique("writer"), use_default_llm_config=True)
+    return Reach(agent_node_flow(organization, _unique("Digest"), writer), config)
+
+
+def _decision_table_llm_config_through_the_org_default(organization) -> Reach:
+    config = _org_default(
+        organization, DefaultModelRole.CLASSIFICATION_DECISION_TABLE, "Weather classifier"
+    )
+    graph = flow(organization, _unique("Digest"))
+    ClassificationDecisionTableNode.objects.create(graph=graph, node_name="cdt", use_default_llm_config=True)
+    return Reach(graph, config)
+
+
 def _owned_subflow(organization) -> Reach:
     graph = flow(organization, _unique("Digest"))
     subflow = flow(organization, _unique("Weather forecast"))
@@ -294,7 +321,7 @@ def _subflow_using_an_owned_agent(organization) -> Reach:
 REACHES: dict[str, Callable[[object], Reach]] = {
     "agent definition": _agent_definition,
     "agent llm config": _agent_llm_config,
-    "agent fcm llm config": _agent_fcm_llm_config,
+    "agent fallback llm config": _agent_fallback_llm_config,
     "secret declared by python code": _secret_declared_by_code,
     "secret behind an llm config": _secret_behind_llm_config,
     "secret named by an llm config's header": _secret_named_by_an_llm_config_header,
@@ -311,6 +338,8 @@ REACHES: dict[str, Callable[[object], Reach]] = {
     "telegram bot secret": _telegram_bot_secret,
     "decision table default llm config": _decision_table_default_llm_config,
     "decision table prompt llm config": _decision_table_prompt_llm_config,
+    "agent llm config through the org default": _agent_llm_config_through_the_org_default,
+    "decision table llm config through the org default": _decision_table_llm_config_through_the_org_default,
     "owned subflow": _owned_subflow,
     "subflow using an owned agent": _subflow_using_an_owned_agent,
 }

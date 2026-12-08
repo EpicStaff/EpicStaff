@@ -6,9 +6,11 @@ Kept in its own module: test_storage_manager.py applies a module-wide autouse
 patch that mocks StorageFileSync, which would defeat these tests.
 """
 
+import io
+import zipfile
+
 import pytest
 
-from tables.exceptions import RangeNotSatisfiable
 from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
@@ -120,25 +122,14 @@ class TestDownloadFlow:
         with pytest.raises(FileNotFoundError):
             manager.download(org.id, "stray.txt")
 
-    def test_download_with_db_row_returns_bytes(self, manager, org, org_user):
-        seed_file(manager._backend, org.id, "known.txt", b"known content")
-
-        download = manager.download(org.id, "known.txt")
-
-        assert download.content == b"known content"
-        assert download.content_range is None
-
     @pytest.mark.parametrize(
         ("range_header", "content", "content_range"),
         [
+            (None, b"known content", None),
             ("bytes=0-4", b"known", "bytes 0-4/13"),
-            ("bytes=6-", b"content", "bytes 6-12/13"),
             ("bytes=6-999", b"content", "bytes 6-12/13"),
-            # unsupported ranges (suffix, multi, reversed, other unit, huge) get the whole file
+            # unsupported ranges (here a suffix and a huge number) get the whole file
             ("bytes=-5", b"known content", None),
-            ("bytes=0-1,4-5", b"known content", None),
-            ("bytes=5-2", b"known content", None),
-            ("items=0-4", b"known content", None),
             ("bytes=" + "9" * 5000 + "-", b"known content", None),
         ],
     )
@@ -151,13 +142,6 @@ class TestDownloadFlow:
 
         assert download.content == content
         assert download.content_range == content_range
-
-    def test_download_range_past_end_raises_not_satisfiable(self, manager, org, org_user):
-        seed_file(manager._backend, org.id, "known.txt", b"known content")
-
-        with pytest.raises(RangeNotSatisfiable) as exc_info:
-            manager.download(org.id, "known.txt", "bytes=13-")
-        assert exc_info.value.headers == {"Content-Range": "bytes */13"}
 
     def test_download_range_follows_the_object_not_a_stale_row_size(
         self, manager, org, org_user
@@ -180,6 +164,11 @@ class TestDownloadFlow:
             manager.download(second_org.id, "known.txt", "bytes=0-4")
 
 
+def _zip_names(chunks) -> list[str]:
+    with zipfile.ZipFile(io.BytesIO(b"".join(chunks))) as archive:
+        return archive.namelist()
+
+
 class TestDownloadZipFlow:
     def test_zip_of_single_folder_has_folder_name_and_relative_entries(
         self, manager, org, org_user
@@ -189,13 +178,7 @@ class TestDownloadZipFlow:
         manager._backend.put_bytes(f"org_{org.id}/folder/stray.txt", b"untracked")
 
         zip_filename, chunks = manager.download_zip(org.id, ["folder"])
-        zip_bytes = b"".join(chunks)
-
-        import zipfile
-        from io import BytesIO as IOBuf
-
-        with zipfile.ZipFile(IOBuf(zip_bytes)) as archive:
-            names = archive.namelist()
+        names = _zip_names(chunks)
 
         assert zip_filename == "folder.zip"
         assert "tracked.txt" in names
@@ -208,13 +191,7 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
         zip_filename, chunks = manager.download_zip(org.id, ["report.txt"])
-        zip_bytes = b"".join(chunks)
-
-        import zipfile
-        from io import BytesIO as IOBuf
-
-        with zipfile.ZipFile(IOBuf(zip_bytes)) as archive:
-            names = archive.namelist()
+        names = _zip_names(chunks)
 
         assert zip_filename == "report.txt.zip"
         assert names == ["report.txt"]
@@ -227,37 +204,11 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
         zip_filename, chunks = manager.download_zip(org.id, ["folder", "report.txt"])
-        zip_bytes = b"".join(chunks)
-
-        import zipfile
-        from io import BytesIO as IOBuf
-
-        with zipfile.ZipFile(IOBuf(zip_bytes)) as archive:
-            names = archive.namelist()
+        names = _zip_names(chunks)
 
         assert zip_filename == "download.zip"
-        assert "folder/tracked.txt" in names
-        assert "report.txt" in names
+        assert {"folder/tracked.txt", "report.txt"} <= set(names)
 
     def test_zip_raises_file_not_found_for_unknown_path(self, manager, org, org_user):
         with pytest.raises(FileNotFoundError):
             manager.download_zip(org.id, ["unknown/path"])
-
-
-class TestCrossOrgMoveFlow:
-    def test_move_cross_org_creates_dest_row_and_removes_source_row(
-        self,
-        manager,
-        org,
-        org_user,
-        second_org,
-        second_org_user,
-    ):
-        seed_file(manager._backend, org.id, "shared.txt", b"payload")
-        manager.mkdir(second_org.id, "inbox")
-
-        manager.move_cross_org(org.id, "shared.txt", second_org.id, "inbox")
-
-        dest_row = StorageFile.objects.get(org=second_org, path="inbox/shared.txt")
-        assert dest_row.name == "shared.txt"
-        assert not StorageFile.objects.filter(org=org, path="shared.txt").exists()

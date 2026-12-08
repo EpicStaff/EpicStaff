@@ -147,9 +147,13 @@ describe('UserPreferencesService', () => {
 
         service.patchSection('flow_editor', { edge_style: 'adaptive-curve', show_minimap: false });
         waitOutDebounce();
-        httpMock
-            .expectOne({ method: 'PATCH', url: FLOW_EDITOR_URL })
-            .flush({ edge_style: ['Not a valid choice.'] }, { status: 400, statusText: 'Bad Request' });
+        httpMock.expectOne({ method: 'PATCH', url: FLOW_EDITOR_URL }).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'invalid_choice', detail: 'Not a valid choice.', attr: 'edge_style', context: null }],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
 
         expect(flowEditor()).toEqual(STORED_FLOW_EDITOR);
         const toasts = await errorToasts();

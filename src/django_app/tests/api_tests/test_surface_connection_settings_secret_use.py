@@ -12,6 +12,7 @@ from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tables.services.secrets.secret_use_checks import check_task_node_write
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 SURFACES_URL = "/api/surfaces/"
@@ -96,7 +97,9 @@ class TestSurfaceConnectionMarkers:
         )
 
         assert response.status_code == 400, response.json()
-        assert "python_tools" in response.json()["message"]
+        assert any(
+            attr and attr.startswith("python_tools") for attr in details_by_attr(response.json())
+        )
         assert not Surface.objects.filter(name="marker-create").exists()
 
     def test_creating_with_a_marker_with_use_is_allowed(self, use_client, python_tool):
@@ -108,34 +111,25 @@ class TestSurfaceConnectionMarkers:
 
         assert response.status_code == 201, response.json()
 
-    def test_keeping_a_marker_without_use_is_allowed(
-        self, no_use_client, python_tool, surface_with_marker
+    @pytest.mark.parametrize(
+        "settings",
+        [MARKER_SETTINGS, {"db_uri": "postgres://"}],
+        ids=["keep marker", "remove marker"],
+    )
+    def test_keeping_or_removing_a_marker_without_use_is_allowed(
+        self, no_use_client, python_tool, surface_with_marker, settings
     ):
         surface, connection = surface_with_marker
 
         response = no_use_client.patch(
             f"{SURFACES_URL}{surface.pk}/",
-            {
-                "instructions": "edited",
-                "python_tools": [_connection(python_tool, MARKER_SETTINGS, connection.pk)],
-            },
+            {"python_tools": [_connection(python_tool, settings, connection.pk)]},
             format="json",
         )
 
         assert response.status_code == 200, response.json()
-
-    def test_removing_a_marker_without_use_is_allowed(
-        self, no_use_client, python_tool, surface_with_marker
-    ):
-        surface, connection = surface_with_marker
-
-        response = no_use_client.patch(
-            f"{SURFACES_URL}{surface.pk}/",
-            {"python_tools": [_connection(python_tool, {"db_uri": "postgres://"}, connection.pk)]},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
+        connection.refresh_from_db()
+        assert connection.settings == settings
 
     def test_copying_a_marker_into_a_new_connection_without_use_is_rejected(
         self, no_use_client, python_tool, surface_with_marker

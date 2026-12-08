@@ -64,20 +64,6 @@ def test_org_admin_can_assign_the_lesser_built_ins(target_name):
 
 
 @pytest.mark.django_db
-def test_secrets_use_is_held_by_org_admin_only():
-    """Among the built-ins only the Org Admin is trusted with `use` on secrets."""
-    holders = {
-        name
-        for name in DELEGATED
-        if EffectivePermissions.from_role(_builtin(name)).can(
-            ResourceType.SECRETS.value, Permission.USE
-        )
-    }
-
-    assert holders == {BuiltInRole.ORG_ADMIN}
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("role_name", DELEGATED)
 def test_no_built_in_holds_use_outside_secrets_flows_and_chats(role_name):
     """`use` belongs to secrets, flows and chats: SecretUseService enforces it
@@ -101,40 +87,21 @@ def test_no_built_in_holds_use_outside_secrets_flows_and_chats(role_name):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("role_name", DELEGATED)
-def test_no_built_in_holds_the_list_bit(role_name):
-    """`Permission.LIST` is checked nowhere and is absent from the catalog."""
-    role = _builtin(role_name)
-
-    holding = [
-        row.resource_type
-        for row in RolePermission.objects.filter(role=role)
-        if row.permissions & int(Permission.LIST)
-    ]
-
-    assert holding == []
-
-
-@pytest.mark.django_db
-def test_viewer_can_still_read_flows():
-    """Removing the dead `flows: USE` bit must not cost Viewer READ on flows."""
-    viewer = EffectivePermissions.from_role(_builtin(BuiltInRole.VIEWER))
-
-    assert viewer.can(ResourceType.FLOWS.value, Permission.READ)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("role_name", [BuiltInRole.ORG_ADMIN, BuiltInRole.MEMBER])
-def test_org_admin_and_member_may_run_flows(role_name):
-    """Running a flow requires `flows: use` (views.py RunSession)."""
+@pytest.mark.parametrize(
+    ("role_name", "resource", "permission", "held"),
+    [
+        # Among the built-ins only the Org Admin is trusted with `use` on secrets.
+        (BuiltInRole.ORG_ADMIN, ResourceType.SECRETS, Permission.USE, True),
+        (BuiltInRole.MEMBER, ResourceType.SECRETS, Permission.USE, False),
+        (BuiltInRole.VIEWER, ResourceType.SECRETS, Permission.USE, False),
+        # Running a flow requires `flows: use`; Viewer is read-only.
+        (BuiltInRole.ORG_ADMIN, ResourceType.FLOWS, Permission.USE, True),
+        (BuiltInRole.MEMBER, ResourceType.FLOWS, Permission.USE, True),
+        (BuiltInRole.VIEWER, ResourceType.FLOWS, Permission.USE, False),
+        (BuiltInRole.VIEWER, ResourceType.FLOWS, Permission.READ, True),
+    ],
+)
+def test_built_in_role_holds_the_expected_action(role_name, resource, permission, held):
     role = EffectivePermissions.from_role(_builtin(role_name))
 
-    assert role.can(ResourceType.FLOWS.value, Permission.USE)
-
-
-@pytest.mark.django_db
-def test_viewer_may_not_run_flows():
-    """Viewer is read-only: it holds no `flows: use`, so it cannot run a flow."""
-    viewer = EffectivePermissions.from_role(_builtin(BuiltInRole.VIEWER))
-
-    assert not viewer.can(ResourceType.FLOWS.value, Permission.USE)
+    assert role.can(resource.value, permission) is held

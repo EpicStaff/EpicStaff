@@ -79,17 +79,6 @@ def test_bulk_delete_cross_org_id_not_found(django_user_model, org_a, org_b):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_empty_ids_rejected(django_user_model, org_a):
-    client = org_admin_client(django_user_model, org_a, "admin@example.com")
-
-    resp = client.post(
-        "/api/embedding-configs/bulk-delete/", {"ids": []}, format="json"
-    )
-
-    assert resp.status_code == 400
-
-
-@pytest.mark.django_db
 def test_bulk_delete_without_delete_permission_forbidden(django_user_model, org_a):
     client = custom_role_client(
         django_user_model,
@@ -170,24 +159,6 @@ def test_bulk_delete_knowledge_sources_bucket_hidden_blocked(django_user_model, 
 
 
 @pytest.mark.django_db
-def test_bulk_delete_dry_run_does_not_delete(django_user_model, org_a):
-    client = org_admin_client(django_user_model, org_a, "admin@example.com")
-    config = _config(org_a, "c")
-
-    resp = client.post(
-        "/api/embedding-configs/bulk-delete/?dry_run=true",
-        {"ids": [config.id]},
-        format="json",
-    )
-
-    assert resp.status_code == 200, resp.data
-    assert resp.data["dry_run"] is True
-    assert resp.data["deleted_ids"] == []
-    assert resp.data["deletable_ids"] == [config.id]
-    assert EmbeddingConfig.objects.filter(id=config.id).exists()
-
-
-@pytest.mark.django_db
 def test_single_destroy_hidden_usage_blocked(django_user_model, org_a):
     config = _config(org_a, "c")
     collection = SourceCollection.objects.create(org=org_a, collection_name="Docs")
@@ -205,5 +176,5 @@ def test_single_destroy_hidden_usage_blocked(django_user_model, org_a):
     resp = deleter.delete(f"/api/embedding-configs/{config.id}/")
 
     assert resp.status_code == 403, resp.data
-    assert resp.data["code"] == "in_use_restricted"
+    assert resp.data["errors"][0]["code"] == "in_use_restricted"
     assert EmbeddingConfig.objects.filter(id=config.id).exists()

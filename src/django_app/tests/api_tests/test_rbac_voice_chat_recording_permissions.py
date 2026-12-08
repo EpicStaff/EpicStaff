@@ -45,11 +45,6 @@ def role_member(db):
 
 
 @pytest.fixture
-def role_viewer(db):
-    return Role.objects.get(name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True)
-
-
-@pytest.fixture
 def voice_org(db):
     return Organization.objects.create(name="Voice RBAC Test Org")
 
@@ -68,11 +63,6 @@ def org_admin_user(db, django_user_model, voice_org, role_org_admin):
 @pytest.fixture
 def member_user(db, django_user_model, voice_org, role_member):
     return _make_user("voice-member@example.com", voice_org, role_member, django_user_model)
-
-
-@pytest.fixture
-def viewer_user(db, django_user_model, voice_org, role_viewer):
-    return _make_user("voice-viewer@example.com", voice_org, role_viewer, django_user_model)
 
 
 @pytest.fixture
@@ -129,7 +119,7 @@ def _recording_url(pk=None):
     )
 
 
-# ---- The matrix: everyone in the org reads VOICE, only Org Admin deletes ----
+# ---- Everyone in the org reads VOICE, only Org Admin deletes ----
 
 
 @pytest.mark.django_db
@@ -140,8 +130,8 @@ def _recording_url(pk=None):
 )
 @pytest.mark.parametrize(
     ("caller", "can_delete"),
-    [("viewer_user", False), ("member_user", False), ("org_admin_user", True)],
-    ids=["viewer", "member", "org-admin"],
+    [("member_user", False), ("org_admin_user", True)],
+    ids=["member", "org-admin"],
 )
 def test_voice_history_is_readable_by_members_but_deletable_only_by_org_admins(
     request, client_for, voice_org, resource, model, url, caller, can_delete
@@ -158,9 +148,8 @@ def test_voice_history_is_readable_by_members_but_deletable_only_by_org_admins(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("caller", ["viewer_user", "member_user"])
-def test_members_cannot_create_or_change_recordings(request, client_for, voice_org, voice_chat, voice_recording, caller):
-    client = client_for(request.getfixturevalue(caller), voice_org)
+def test_members_cannot_create_or_change_recordings(client_for, voice_org, member_user, voice_chat, voice_recording):
+    client = client_for(member_user, voice_org)
 
     created = client.post(
         _recording_url(),

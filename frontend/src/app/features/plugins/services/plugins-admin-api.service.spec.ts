@@ -104,18 +104,30 @@ describe('PluginsAdminApiService', () => {
             new Blob(
                 [
                     JSON.stringify({
-                        status_code: 409,
-                        code: 'plugin_development_mode_off',
-                        message: 'Plugin development mode is off on this deployment.',
+                        type: 'client_error',
+                        errors: [
+                            {
+                                code: 'plugin_development_mode_off',
+                                detail: 'Plugin development mode is off on this deployment.',
+                                attr: null,
+                                context: null,
+                            },
+                        ],
                     }),
                 ],
                 { type: 'application/json' }
             ),
             409,
             {
-                status_code: 409,
-                code: 'plugin_development_mode_off',
-                message: 'Plugin development mode is off on this deployment.',
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'plugin_development_mode_off',
+                        detail: 'Plugin development mode is off on this deployment.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
         ],
         [

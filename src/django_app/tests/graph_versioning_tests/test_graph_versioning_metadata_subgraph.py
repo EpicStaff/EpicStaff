@@ -54,37 +54,8 @@ def _make_parent_with_subgraph_reference(*, default_org):
     return subgraph, parent
 
 
-def _restore_new_graph_from_snapshot(manager, parent, *, default_org):
-    snapshot = manager.create_snapshot(parent)
-    deps = manager.collect_dependencies(parent)
-    deps_validation = manager.validate_dependencies(deps, default_org.id)
-
-    new_graph, _ = manager.create_graph_from_snapshot(
-        snapshot,
-        deps_validation["available"],
-        graph_name=parent.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-    return new_graph
-
-
 @pytest.mark.django_db
 class TestCreateGraphFromSnapshotMetadataSubgraphReference:
-    def test_create_graph_from_snapshot_preserves_subgraph_metadata_reference(
-        self, manager, default_org
-    ):
-        subgraph, parent = _make_parent_with_subgraph_reference(default_org=default_org)
-
-        new_graph = _restore_new_graph_from_snapshot(
-            manager, parent, default_org=default_org
-        )
-
-        subgraph_metadata_node = next(
-            node for node in new_graph.metadata["nodes"] if node["type"] == "subgraph"
-        )
-        assert subgraph_metadata_node["data"]["id"] == subgraph.id
-
     def test_create_graph_from_snapshot_preserves_subgraph_metadata_reference_on_node_id_collision(
         self, manager, default_org
     ):

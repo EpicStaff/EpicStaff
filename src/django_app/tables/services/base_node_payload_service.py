@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from agents.models import AgentDefinition
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from loguru import logger
 from src.shared.models import (
     AgentDefinitionData,
@@ -39,12 +40,27 @@ class BaseNodePayloadService:
         self.converter_service = converter_service
 
     def _build_agent_definition_data(
-        self, agent_definition: AgentDefinition | None
+        self,
+        agent_definition: AgentDefinition | None,
+        *,
+        default_model_resolver: OrgDefaultModelResolver,
     ) -> AgentDefinitionData | None:
+        """Return the agent's payload with its LLM resolved for this run.
+
+        Args:
+            default_model_resolver: The session's resolver of the flow organization's
+                defaults. An agent that uses the organization default runs on its current
+                agent default. An agent of another organization never takes that
+                organization's default, and an organization without one leaves the agent
+                without an LLM: the run fails as it does for an agent without a model.
+        """
         if agent_definition is None:
             return None
 
         agent_definition.fill_with_defaults()
+        llm_config = agent_definition.resolve_llm_config(
+            default_model_resolver, org_id=agent_definition.org_id
+        )
         fallback_llm, fallback_llm_warning = self.converter_service.convert_fallback_llm_config(
             agent_definition.fallback_llm_config,
             org_id=agent_definition.org_id,
@@ -56,22 +72,18 @@ class BaseNodePayloadService:
             name=agent_definition.name,
             description=agent_definition.description,
             instructions=agent_definition.instructions,
-            llm_config_id=agent_definition.llm_config_id,
-            fcm_llm_config_id=agent_definition.fcm_llm_config_id,
+            llm_config_id=llm_config.pk if llm_config is not None else None,
             max_iter=agent_definition.max_iter,
             max_rpm=agent_definition.max_rpm,
             max_execution_time=agent_definition.max_execution_time,
-            cache=agent_definition.cache,
+            prompt_caching_enabled=agent_definition.prompt_caching_enabled,
             max_retry_limit=agent_definition.max_retry_limit,
             default_temperature=agent_definition.default_temperature,
             max_tool_calls=agent_definition.max_tool_calls,
             tool_timeout=agent_definition.tool_timeout,
             max_consecutive_failures=agent_definition.max_consecutive_failures,
             schema_max_retries=agent_definition.schema_max_retries,
-            llm=self.converter_service.convert_llm_config_to_pydantic(agent_definition.llm_config),
-            fcm_llm=self.converter_service.convert_llm_config_to_pydantic(
-                agent_definition.fcm_llm_config
-            ),
+            llm=self.converter_service.convert_llm_config_to_pydantic(llm_config),
             fallback_llm_config_id=agent_definition.fallback_llm_config_id,
             fallback_llm=fallback_llm,
             fallback_llm_warning=fallback_llm_warning,

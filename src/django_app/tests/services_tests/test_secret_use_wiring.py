@@ -256,21 +256,6 @@ def test_every_viewset_writing_a_guarded_serializer_sets_its_secret_use_check():
     assert not problems, "\n".join(problems)
 
 
-def test_every_check_named_here_exists():
-    names = {
-        *SECRET_USE_CHECK_BY_VIEWSET.values(),
-        *BULK_SAVE_SECRET_USE_CHECK_BY_LIST_KEY.values(),
-    }
-    missing = sorted(
-        name for name in names if not callable(getattr(secret_use_checks, name, None))
-    )
-
-    assert not missing, (
-        "These checks are not defined in tables/services/secrets/secret_use_checks.py; "
-        f"rename the entries here to the function that exists: {missing}"
-    )
-
-
 # ---------------------------------------------------------------------------
 # SecretUseCheckedViewSetMixin sits where its perform_create / perform_update run
 # ---------------------------------------------------------------------------

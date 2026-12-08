@@ -102,8 +102,6 @@ export * from './template-textarea/template-textarea.component';
 export * from './textarea/textarea.component';
 export * from './time-picker/time-picker.component';
 export * from './timezone-selector/timezone-selector.component';
-export * from './tools-selector/tools-selector.component';
-export * from './tools-selector/tools-source.token';
 export * from './tooltip/tooltip.component';
 export * from './unsaved-changes-dialog';
 export * from './user-avatar/user-avatar.component';

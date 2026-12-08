@@ -4,23 +4,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { FullLLMConfigService, RealtimeVoice, RealtimeVoicesService } from '@shared/services';
+import { RealtimeVoice, RealtimeVoicesService } from '@shared/services';
 
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
-import {
-    AdvancedTabComponent,
-    ExecutionTabComponent,
-    GeneralTabComponent,
-    RealtimeProvider,
-    Tab,
-    TabId,
-    VoiceTabComponent,
-} from './tabs';
+import { AdvancedTabComponent, ExecutionTabComponent, RealtimeProvider, Tab, TabId, VoiceTabComponent } from './tabs';
 
 export interface AgentAdditionalSettingsData {
-    fcm_llm_config: number | null;
     openai_config: number | null;
     elevenlabs_config: number | null;
     gemini_config: number | null;
@@ -29,7 +20,9 @@ export interface AgentAdditionalSettingsData {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    cache: boolean;
+    prompt_caching_enabled: boolean;
+    /** Whether the agent's primary or fallback model takes prompt-cache markers; only then is the Advanced tab shown. */
+    promptCachingAvailable: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -37,7 +30,6 @@ export interface AgentAdditionalSettingsData {
 }
 
 export interface AgentAdditionalSettingsResult {
-    fcm_llm_config: number | null;
     openai_config: number | null;
     elevenlabs_config: number | null;
     gemini_config: number | null;
@@ -46,7 +38,7 @@ export interface AgentAdditionalSettingsResult {
     max_rpm: number;
     max_execution_time: number;
     max_retry_limit: number;
-    cache: boolean;
+    prompt_caching_enabled: boolean;
     max_tool_calls: number;
     tool_timeout: number;
     max_consecutive_failures: number;
@@ -60,7 +52,6 @@ export interface AgentAdditionalSettingsResult {
         IconButtonComponent,
         ButtonComponent,
         TabButtonComponent,
-        GeneralTabComponent,
         ExecutionTabComponent,
         AdvancedTabComponent,
         VoiceTabComponent,
@@ -73,7 +64,6 @@ export interface AgentAdditionalSettingsResult {
 export class AgentAdditionalSettingsDialogComponent implements OnInit {
     private readonly fb = inject(FormBuilder);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly fullLlmConfigService = inject(FullLLMConfigService);
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
@@ -82,16 +72,15 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
 
     readonly dialogRef = inject<DialogRef<AgentAdditionalSettingsResult | undefined>>(DialogRef);
 
-    readonly activeTab = signal<TabId>(TabId.GENERAL);
-    readonly loadingLLMs = signal<boolean>(true);
-    readonly combinedLLMs = this.fullLlmConfigService.fullConfigs;
+    readonly activeTab = signal<TabId>(TabId.VOICE);
     readonly voicesMap = signal<Record<string, RealtimeVoice[]>>({});
+    protected readonly promptCachingAvailable = this.data.promptCachingAvailable;
 
     readonly tabs: Tab[] = [
-        { id: TabId.GENERAL, label: 'General' },
         { id: TabId.VOICE, label: 'Voice' },
         { id: TabId.EXECUTION, label: 'Execution' },
-        { id: TabId.ADVANCED, label: 'Advanced' },
+        // Prompt caching is the tab's only setting.
+        ...(this.promptCachingAvailable ? [{ id: TabId.ADVANCED, label: 'Advanced' }] : []),
     ];
 
     readonly activeProvider = signal<RealtimeProvider | null>(this.initialProvider());
@@ -110,7 +99,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     ]);
 
     readonly form: FormGroup = this.fb.group({
-        fcm_llm_config: [this.data.fcm_llm_config],
         openai_config: [this.data.openai_config],
         elevenlabs_config: [this.data.elevenlabs_config],
         gemini_config: [this.data.gemini_config],
@@ -132,19 +120,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
             this.data.max_consecutive_failures,
             [Validators.required, Validators.min(1), Validators.max(20)],
         ],
-        // Cache is not implemented on the backend runtime yet — shown but disabled.
-        cache: [{ value: this.data.cache, disabled: true }],
+        prompt_caching_enabled: [this.data.prompt_caching_enabled],
     });
 
     ngOnInit(): void {
-        this.fullLlmConfigService
-            .getFullLLMConfigs()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: () => this.loadingLLMs.set(false),
-                error: () => this.loadingLLMs.set(false),
-            });
-
         this.voicesService
             .getVoices()
             .pipe(takeUntilDestroyed(this.destroyRef))

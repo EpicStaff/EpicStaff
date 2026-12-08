@@ -47,27 +47,18 @@ def test_every_channel_change_tells_realtime_to_drop_its_cached_config(
 
 
 @pytest.mark.django_db
-def test_saving_twilio_settings_tells_realtime_to_drop_the_channels_cached_config(
-    org, django_capture_on_commit_callbacks
+@pytest.mark.parametrize("change", ["save", "delete"])
+def test_a_twilio_settings_change_tells_realtime_to_drop_the_channels_cached_config(
+    org, django_capture_on_commit_callbacks, change
 ):
     channel = _create(org)
     twilio = TwilioChannel.objects.create(channel=channel, account_sid="AC1")
     with mock.patch("tables.signals.webhook_signals.RedisService") as redis_service, \
             django_capture_on_commit_callbacks(execute=True):
-        twilio.phone_number = "+15551234567"
-        twilio.save()
-
-    redis_service.return_value.publish_channel_invalidation.assert_called_once_with(channel.token)
-
-
-@pytest.mark.django_db
-def test_deleting_twilio_settings_tells_realtime_to_drop_the_channels_cached_config(
-    org, django_capture_on_commit_callbacks
-):
-    channel = _create(org)
-    twilio = TwilioChannel.objects.create(channel=channel, account_sid="AC1")
-    with mock.patch("tables.signals.webhook_signals.RedisService") as redis_service, \
-            django_capture_on_commit_callbacks(execute=True):
-        twilio.delete()
+        if change == "save":
+            twilio.phone_number = "+15551234567"
+            twilio.save()
+        else:
+            twilio.delete()
 
     redis_service.return_value.publish_channel_invalidation.assert_called_once_with(channel.token)

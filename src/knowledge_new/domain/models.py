@@ -5,10 +5,11 @@ from typing import Any
 
 from domain.enums import (
     DocumentStatusEnum,
-    EmbedderProviderEnum,
     IndexStatusEnum,
+    KnowledgeErrorCode,
     SlotEnum,
 )
+from domain.errors import KnowledgeError
 from pydantic import Field, computed_field
 from src.shared.models.base import Entity, ValueObject
 from src.shared.models.knowledge_new import (
@@ -39,6 +40,7 @@ __all__ = [
     "GraphSearchConfig",
     "IndexRequest",
     "IndexedChunk",
+    "IndexingFailure",
     "NaiveSearchConfig",
     "PrechunkRequest",
     "PrechunkResponse",
@@ -51,9 +53,38 @@ __all__ = [
 ]
 
 
+class IndexingFailure(ValueObject):
+    """What made an indexing run or a document fail.
+
+    `fields` are those of the domain error behind it (ids, component names, the
+    rejected value). The text stored for users is chosen from `code` outside the domain.
+    """
+
+    code: KnowledgeErrorCode
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def from_error(cls, error: Exception) -> "IndexingFailure":
+        """Record a domain error by its code and fields; any other exception as unexpected.
+
+        Exception groups included, a non-domain exception can carry provider responses or
+        paths, so nothing of it is kept; the caller logs the raw error.
+        """
+        if isinstance(error, KnowledgeError):
+            return cls(code=error.code, fields=error.fields)
+        return cls(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
+
+
 class Rag(Entity):
+    """A RAG's indexing state.
+
+    `failure` is the failure recorded in this run. `error_message` is the text already
+    stored for an earlier one, loaded as is: the domain only clears it.
+    """
+
     status: IndexStatusEnum
     indexing_document_ids: set[int]
+    failure: IndexingFailure | None = None
     error_message: str | None = None
     outdated_reasons: dict[str, str] = Field(default_factory=dict)
     slot: SlotEnum | None = None
@@ -63,26 +94,21 @@ class Rag(Entity):
 
     def mark_as_new(self):
         self.status = IndexStatusEnum.NEW
-        self.error_message = None
+        self._clear_failure()
         self.outdated_reasons.clear()
 
     def mark_as_processing(self, document_ids: Iterable[int]):
         self.status = IndexStatusEnum.PROCESSING
         self.indexing_document_ids.update(document_ids)
-        self.error_message = None
+        self._clear_failure()
 
     def mark_as_completed(self):
         self.status = IndexStatusEnum.COMPLETED
 
-    def mark_as_failed(self, error: Exception | str):
+    def mark_as_failed(self, failure: IndexingFailure):
         self.status = IndexStatusEnum.FAILED
-        if isinstance(error, BaseExceptionGroup):
-            sub_details = "; ".join(f"{type(e).__name__}: {e}" for e in error.exceptions)
-            self.error_message = (
-                f"{error.message} [{sub_details}]" if sub_details else error.message
-            )
-        else:
-            self.error_message = str(error)
+        self.failure = failure
+        self.error_message = None
 
     def mark_as_outdated(self, **reasons: str):
         self.status = IndexStatusEnum.OUTDATED
@@ -93,6 +119,10 @@ class Rag(Entity):
 
     def mark_as_cancelled(self):
         self.status = IndexStatusEnum.CANCELLED
+        self._clear_failure()
+
+    def _clear_failure(self):
+        self.failure = None
         self.error_message = None
 
 
@@ -103,7 +133,10 @@ class IndexedChunk(PreviewChunk):
 
 
 class Document(Entity):
-    """A file tracked through chunking and indexing."""
+    """A file tracked through chunking and indexing.
+
+    `failure` and `error_message` follow the same rule as on `Rag`.
+    """
 
     name: str = Field(frozen=True)
     # Where the file's bytes are stored; an `AbstractDocumentContentReader` reads them.
@@ -117,6 +150,7 @@ class Document(Entity):
     status: DocumentStatusEnum
     preview_chunks: list[PreviewChunk] = Field(default_factory=list)
     indexed_chunks: list[IndexedChunk] = Field(default_factory=list)
+    failure: IndexingFailure | None = None
     error_message: str | None = None
 
     @computed_field
@@ -128,6 +162,7 @@ class Document(Entity):
 
     def mark_as_processing(self):
         self.status = DocumentStatusEnum.PROCESSING
+        self.failure = None
         self.error_message = None
 
     def mark_as_completed(self, chunks: list[IndexedChunk]):
@@ -137,9 +172,10 @@ class Document(Entity):
         self.last_indexing_config = self.config.model_copy(deep=True)
         self.indexed_content_hash = self.content_hash
 
-    def mark_as_failed(self, error: Exception | str):
+    def mark_as_failed(self, failure: IndexingFailure):
         self.status = DocumentStatusEnum.FAILED
-        self.error_message = str(error)
+        self.failure = failure
+        self.error_message = None
 
 
 class GraphDocument(Entity):
@@ -159,15 +195,17 @@ class GraphDocument(Entity):
 class EmbeddingConfig(ValueObject):
     """Configuration for an embedding provider client.
 
-    `parameters` (dimensions, task_type...), `connection` and `extra_headers` come with each
-    request: the settings the model catalog allows, and the resolved connection and headers,
-    which can hold secrets and stay out of repr.
+    `parameters` (dimensions, task_type...), `connection`, `main_secret_argument` and
+    `extra_headers` come with each request: the settings the model catalog allows, the
+    resolved connection and headers, which can hold secrets and stay out of repr, and the
+    LiteLLM argument the API key is sent as.
     """
 
-    provider: EmbedderProviderEnum
+    provider: str
     model: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     connection: dict[str, str] = Field(default_factory=dict, repr=False)
+    main_secret_argument: str = "api_key"
     extra_headers: dict[str, str] = Field(default_factory=dict, repr=False)
     extra: dict = Field(default_factory=dict)
 

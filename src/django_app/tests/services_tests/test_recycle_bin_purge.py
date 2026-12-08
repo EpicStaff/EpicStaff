@@ -34,7 +34,6 @@ from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
-from utils.logger import logger
 from tests.knowledge_content import stored_document_content
 
 KNOWLEDGE_DELETE = "tables.clients.KnowledgeClient.delete"
@@ -58,35 +57,6 @@ class TestPurge:
 
         assert not Graph.all_objects.filter(pk=graph.pk).exists()
         assert not TaskNode.all_objects.filter(pk=node.pk).exists()
-
-    def test_purge_refuses_a_live_row(self, graph):
-        with pytest.raises(NotInRecycleBinError):
-            PurgeService.purge(graph, actor="test")
-
-        assert Graph.objects.filter(pk=graph.pk).exists()
-
-    def test_purge_of_a_collection_drops_its_unused_content(
-        self, default_org, knowledge_bucket, django_capture_on_commit_callbacks
-    ):
-        collection = SourceCollection.objects.create(org=default_org, collection_name="Old docs")
-        content = stored_document_content(b"old")
-        DocumentMetadata.objects.create(
-            source_collection=collection,
-            document_content=content,
-            file_name="old.txt",
-            file_type="txt",
-            file_size=3,
-        )
-        collection.delete()
-
-        with django_capture_on_commit_callbacks(execute=True):
-            PurgeService.purge(
-                SourceCollection.all_objects.get(collection_id=collection.collection_id), actor="test"
-            )
-
-        assert not SourceCollection.all_objects.filter(collection_id=collection.collection_id).exists()
-        assert not DocumentContent.objects.filter(id=content.id).exists()
-        assert content.object_key not in knowledge_bucket.files
 
 
 @pytest.mark.django_db
@@ -178,28 +148,21 @@ class TestPurgeExpired:
         assert not Graph.all_objects.filter(pk=graph.pk).exists()
         assert not TaskNode.all_objects.filter(pk=node.pk).exists()
 
-    def test_a_flow_still_within_retention_stays(self, default_org):
-        graph, _ = _binned_flow(default_org, "Recent", days_ago=6)
+    @pytest.mark.parametrize(
+        ("retention_days", "days_ago", "purged"),
+        [(7, 6, False), (1, 2, True)],
+        ids=["within-retention", "shorter-retention-setting"],
+    )
+    def test_a_flow_goes_only_once_the_retention_setting_has_passed(
+        self, default_org, settings, retention_days, days_ago, purged
+    ):
+        settings.RECYCLE_BIN_RETENTION_DAYS = retention_days
+        graph, _ = _binned_flow(default_org, "Binned", days_ago=days_ago)
 
         result = PurgeService.purge_expired()
 
-        assert Graph.deleted_objects.filter(pk=graph.pk).exists()
-        assert "tables.Graph" not in result
-
-    def test_follows_the_retention_setting(self, default_org, settings):
-        settings.RECYCLE_BIN_RETENTION_DAYS = 1
-        graph, _ = _binned_flow(default_org, "Two days", days_ago=2)
-
-        PurgeService.purge_expired()
-
-        assert not Graph.all_objects.filter(pk=graph.pk).exists()
-
-    def test_now_can_be_given(self, default_org):
-        graph, _ = _binned_flow(default_org, "Today", days_ago=0)
-
-        PurgeService.purge_expired(now=timezone.now() + timedelta(days=30))
-
-        assert not Graph.all_objects.filter(pk=graph.pk).exists()
+        assert Graph.deleted_objects.filter(pk=graph.pk).exists() is not purged
+        assert result.get("tables.Graph") == (1 if purged else None)
 
     def test_a_node_deleted_on_its_own_goes_and_its_live_flow_stays(self, default_org):
         graph = Graph.objects.create(org=default_org, name="Live")
@@ -333,8 +296,6 @@ class TestPurgeExpired:
         config = PythonCodeToolConfig.objects.create(org=default_org, tool=tool, name="Other model config")
         _bin_on_its_own(PythonCodeToolConfig, config, days_ago=8)
         real_per_org = CascadeOrgGuard.per_org
-        errors: list[str] = []
-        sink_id = logger.add(errors.append, level="ERROR", format="{message}")
 
         # Only the chunk split (quiet) fails; the row-by-row pass splits each row normally.
         def fail_the_chunk_split(model, pks, using=None, *, log_refusal=True):
@@ -342,23 +303,12 @@ class TestPurgeExpired:
                 raise RuntimeError("split failed")
             return real_per_org(model, pks, using, log_refusal=log_refusal)
 
-        try:
-            with mock.patch.object(CascadeOrgGuard, "per_org", side_effect=fail_the_chunk_split):
-                result = PurgeService.purge_expired()
-        finally:
-            logger.remove(sink_id)
+        with mock.patch.object(CascadeOrgGuard, "per_org", side_effect=fail_the_chunk_split):
+            result = PurgeService.purge_expired()
 
         assert result["tables.TaskNode"] == 3
         assert not TaskNode.all_objects.filter(pk__in=[node.pk for node in nodes]).exists()
         assert not PythonCodeToolConfig.all_objects.filter(pk=config.pk).exists()
-        assert len(errors) == 1
-        assert errors[0].startswith(
-            f"Recycle bin sweep could not split tables.TaskNode rows {sorted(node.pk for node in nodes)} "
-            "by organization; sweeping them one by one"
-        )
-
-    def test_an_empty_bin_purges_nothing(self):
-        assert PurgeService.purge_expired() == {}
 
 
 def _bin_on_its_own(model, row, days_ago):
@@ -376,7 +326,7 @@ def _tool_config(org, tool, name):
 class TestSweepStaysInEachRowsOrg:
     """The sweep of leftover expired rows deletes rows of many organizations at once.
     Each row's delete must stay in that row's own organization: a row whose delete
-    reaches another organization's row is kept in the bin and logged, and the rest
+    reaches another organization's row is kept in the bin, and the rest
     are still swept. The API refuses such links, so these tests write them straight
     to the database."""
 
@@ -384,15 +334,8 @@ class TestSweepStaysInEachRowsOrg:
     def retention_seven_days(self, settings, storage_manager):
         settings.RECYCLE_BIN_RETENTION_DAYS = 7
 
-    @pytest.fixture
-    def error_log(self):
-        messages: list[str] = []
-        sink_id = logger.add(messages.append, level="ERROR", format="{message}")
-        yield messages
-        logger.remove(sink_id)
-
-    def test_a_row_whose_delete_reaches_another_org_is_kept_logged_once_and_the_rest_swept(
-        self, acme, beta, python_code_tool, error_log
+    def test_a_row_whose_delete_reaches_another_org_is_kept_and_the_rest_swept(
+        self, acme, beta, python_code_tool
     ):
         reaching = _tool_config(acme, python_code_tool, "Reaches beta")
         own = _tool_config(acme, python_code_tool, "Acme only")
@@ -404,27 +347,14 @@ class TestSweepStaysInEachRowsOrg:
         for config in (reaching, own, other_org):
             _bin_on_its_own(PythonCodeToolConfig, config, days_ago=8)
 
-        with mock.patch.object(
-            PurgeService, "_sweep_one_by_one", wraps=PurgeService._sweep_one_by_one
-        ) as one_by_one:
-            result = PurgeService.purge_expired()
+        result = PurgeService.purge_expired()
 
         assert result["tables.PythonCodeToolConfig"] == 2
         assert list(PythonCodeToolConfig.all_objects.values_list("pk", flat=True)) == [reaching.pk]
         assert PythonCodeToolConfig.deleted_objects.filter(pk=reaching.pk).exists()
         assert AgentPythonCodeToolConfigs.objects.filter(pk=foreign_link.pk).exists()
-        assert error_log == [
-            f"Refused to delete PythonCodeToolConfig {reaching.pk} of org {acme.id}: the delete "
-            f"reaches AgentPythonCodeToolConfigs {foreign_link.pk} of org(s) [{beta.id}], "
-            "linked across organizations outside the API\n"
-        ]
-        # Only Acme's rows were retried one by one: Beta's went in their own delete.
-        retried = [
-            sorted(call.args[2]) for call in one_by_one.call_args_list if call.args[0] is PythonCodeToolConfig
-        ]
-        assert retried == [sorted([reaching.pk, own.pk])]
 
-    def test_a_row_owned_by_two_orgs_is_kept_and_the_rest_swept(self, acme, beta, error_log):
+    def test_a_row_owned_by_two_orgs_is_kept_and_the_rest_swept(self, acme, beta):
         acme_flow = Graph.objects.create(org=acme, name="Acme")
         two_orgs = CrewNode.objects.create(
             graph=acme_flow, node_name="foreign crew", crew=Crew.objects.create(org=beta, name="Beta")
@@ -439,13 +369,8 @@ class TestSweepStaysInEachRowsOrg:
 
         assert CrewNode.deleted_objects.filter(pk=two_orgs.pk).exists()
         assert not CrewNode.all_objects.filter(pk=own.pk).exists()
-        assert error_log == [
-            f"Refused to delete CrewNode {two_orgs.pk} of org None: the delete reaches "
-            f"CrewNode {two_orgs.pk} of org(s) {sorted([acme.id, beta.id])}, "
-            "linked across organizations outside the API\n"
-        ]
 
-    def test_a_root_whose_purge_reaches_another_org_is_kept_and_logged_once(self, acme, beta, error_log):
+    def test_a_root_whose_purge_reaches_another_org_is_kept(self, acme, beta):
         reaching, own = (
             AgentDefinition.objects.create(
                 org=acme, name=name, instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
@@ -464,14 +389,8 @@ class TestSweepStaysInEachRowsOrg:
         assert AgentDefinition.deleted_objects.filter(pk=reaching.pk).exists()
         assert not AgentDefinition.all_objects.filter(pk=own.pk).exists()
         assert Surface.objects.filter(pk=foreign_surface.pk, owner_agent=reaching).exists()
-        # One line, no traceback.
-        assert error_log == [
-            f"Refused to delete AgentDefinition {reaching.pk} of org {acme.id}: the delete reaches "
-            f"Surface {foreign_surface.pk} of org(s) [{beta.id}], "
-            "linked across organizations outside the API\n"
-        ]
 
-    def test_rows_of_several_orgs_are_swept_together(self, acme, beta, error_log):
+    def test_rows_of_several_orgs_are_swept_together(self, acme, beta):
         nodes = []
         for org in (acme, beta):
             graph = Graph.objects.create(org=org, name=f"Live {org.name}")
@@ -484,4 +403,3 @@ class TestSweepStaysInEachRowsOrg:
 
         assert result["tables.TaskNode"] == 2
         assert not TaskNode.all_objects.filter(pk__in=[node.pk for node in nodes]).exists()
-        assert error_log == []

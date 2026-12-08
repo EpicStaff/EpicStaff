@@ -163,10 +163,15 @@ async def test_search_sends_target_extra_headers_and_connections():
             "embedder_parameters": {"dimensions": 256},
             "llm_connection": {"aws_region_name": "eu-west-1"},
             "llm_parameters": {"temperature": 0.1},
+            "embedder_main_secret_argument": "oci_key",
+            "llm_main_secret_argument": "oci_key",
         }
     )
     client = _client_with_handler(handler)
     await client.search(target, "why", timeout=2.0)
+
+    assert captured["body"]["embedding_main_secret_argument"] == "oci_key"
+    assert captured["body"]["llm_main_secret_argument"] == "oci_key"
 
     assert captured["body"]["embedding_extra_headers"] == {"X-Emb": "emb-resolved"}
     assert captured["body"]["llm_extra_headers"] == {"X-Llm": "llm-resolved"}
@@ -188,6 +193,8 @@ async def test_search_without_extra_headers_sends_empty_objects():
     client = _client_with_handler(handler)
     await client.search(_naive_target(), "hello", timeout=2.0)
 
+    assert captured["body"]["embedding_main_secret_argument"] == "api_key"
+    assert captured["body"]["llm_main_secret_argument"] == "api_key"
     assert captured["body"]["embedding_extra_headers"] == {}
     assert captured["body"]["llm_extra_headers"] == {}
     assert captured["body"]["embedding_connection"] == {}

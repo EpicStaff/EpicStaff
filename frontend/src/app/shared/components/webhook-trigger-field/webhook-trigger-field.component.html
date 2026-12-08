@@ -42,6 +42,7 @@
         <app-custom-input
             label="Webhook Path"
             formControlName="path"
+            data-test="webhook-trigger-field-path-input"
             placeholder="e.g. my-webhook"
             [required]="true"
             [activeColor]="activeColor()"
@@ -60,6 +61,7 @@
             [required]="true"
             tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header."
             formControlName="auth_kind"
+            data-test="webhook-trigger-field-auth-kind-select"
             [items]="authKindItems"
             [locked]="authKindLocked()"
             [readonly]="readonly()"
@@ -71,6 +73,7 @@
         @if (authKindValue() === 'webhook' || authKindValue() === 'telegram') {
             <app-select
                 formControlName="auth_secret_id"
+                data-test="webhook-trigger-field-auth-secret-select"
                 label="Auth Secret"
                 variant="boxed"
                 tooltipText="The stored secret used to authenticate inbound requests to this trigger."
@@ -115,6 +118,7 @@
                         label="Online"
                         tooltipText="While offline, the trigger's URL answers 404 and no flow starts."
                         formControlName="is_enabled"
+                        data-test="webhook-trigger-field-online-switch"
                     />
                     @if (!isEnabledValue()) {
                         <p class="wt-online__hint">Offline: senders get 404 until the trigger is turned back on.</p>

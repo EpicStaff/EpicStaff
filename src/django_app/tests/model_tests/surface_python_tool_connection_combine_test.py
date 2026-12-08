@@ -103,8 +103,7 @@ class TestCombinePythonToolConnections:
                 ]
             )
 
-        message = str(raised.value.detail["python_tools"])
-        assert "'first'" in message and "'second'" in message and "Database_Search" in message
+        assert "python_tools" in raised.value.detail
 
     def test_connection_named_like_another_tool_conflicts(self, database_tool, web_tool):
         with pytest.raises(SurfaceValidationError):

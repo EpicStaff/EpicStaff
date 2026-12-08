@@ -1,11 +1,16 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { getDebugNode, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { NodeType } from '@shared/models';
-import { LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { DefaultModelsStorageService, LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
-import { PromptConfig } from '../../../core/models/classification-decision-table.model';
+import {
+    ClassificationDecisionTableData,
+    PromptConfig,
+} from '../../../core/models/classification-decision-table.model';
 import { ClassificationDecisionTableNodeModel } from '../../../core/models/node.model';
 import { FlowService } from '../../../services/flow.service';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
@@ -36,6 +41,8 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
         systemOneLoaded.set(true);
         TestBed.configureTestingModule({
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 { provide: FlowService, useValue: {} },
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
                 { provide: FlowSettingsService, useValue: {} },
@@ -59,8 +66,12 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
         });
     });
 
+    type TableLlms = Partial<
+        Pick<ClassificationDecisionTableData, 'default_llm_config' | 'use_default_llm_config' | 'fallback_llm_config'>
+    >;
+
     /** The header badge's tooltip, or null when the header shows no badge. */
-    function headerWarning(prompts: Record<string, PromptConfig>, fallbackLlmConfig: number | null): string | null {
+    function headerWarning(prompts: Record<string, PromptConfig>, llms: TableLlms): string | null {
         const fixture = TestBed.createComponent(ClassificationDecisionTableNodeComponent);
         fixture.componentRef.setInput('node', {
             id: 'classification',
@@ -73,7 +84,8 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
                     prompts,
                     condition_groups: [],
                     default_llm_config: null,
-                    fallback_llm_config: fallbackLlmConfig,
+                    fallback_llm_config: null,
+                    ...llms,
                 },
             },
         } as unknown as ClassificationDecisionTableNodeModel);
@@ -145,6 +157,38 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
         systemOneLoaded.set(loaded);
         if (!loaded) systemOneConfigs.set([]);
 
-        expect(headerWarning({ check: prompt() }, fallback) !== null).toBe(warns);
+        expect(headerWarning({ check: prompt() }, { fallback_llm_config: fallback }) !== null).toBe(warns);
     });
+
+    // A prompt without its own LLM runs with the table's Default LLM, which may follow the organization's default.
+    it.each([
+        { case: 'the table has a Default LLM', llms: { default_llm_config: 2 }, orgDefault: null, warns: false },
+        {
+            case: 'the table follows an organization default',
+            llms: { use_default_llm_config: true },
+            orgDefault: 5,
+            warns: false,
+        },
+        {
+            case: 'the table follows the default of an organization that has none',
+            llms: { use_default_llm_config: true },
+            orgDefault: null,
+            warns: true,
+        },
+    ])(
+        'warns about an LLM prompt with no LLM of its own only when it is left none: $case',
+        ({ llms, orgDefault, warns }) => {
+            TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+                id: 1,
+                agent_llm_config: null,
+                flow_assistant_llm_config: null,
+                cdt_llm_config: orgDefault,
+                embedding_config: null,
+                voice_llm_config: null,
+                transcription_llm_config: null,
+            });
+
+            expect(headerWarning({ check: llmPrompt(null) }, llms) !== null).toBe(warns);
+        }
+    );
 });

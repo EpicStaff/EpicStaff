@@ -9,11 +9,11 @@ import importlib
 import pkgutil
 
 import pytest
-from rest_framework import serializers
+from django.urls import reverse
+from rest_framework import serializers, status
 
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, SoftDeleteFields
-from tables.models.graph_models import Condition, ConditionGroup, DecisionTableNode
-from tables.services.graph_bulk_save_service.saveables import DecisionTableNodeSaveable
+from tables.models.graph_models import Condition, ConditionGroup
 
 _SERIALIZER_PACKAGES = (
     "tables.serializers",
@@ -61,25 +61,37 @@ def test_serializer_does_not_expose_soft_delete_fields(serializer_class):
 
 
 @pytest.mark.django_db
-def test_bulk_save_ignores_soft_delete_state_in_condition_groups(graph):
+def test_bulk_save_ignores_soft_delete_state_in_condition_groups(auth_client, graph):
     # Bulk save builds condition groups and conditions straight from the
     # request, past any serializer, so it filters the fields itself.
-    node = DecisionTableNode.objects.create(graph=graph, node_name="decision")
     soft_delete_state = {"active": False, "soft_deleted_at": "2026-01-01T00:00:00Z"}
-
-    created_groups = DecisionTableNodeSaveable._create_condition_groups(
-        node,
-        [
+    payload = {
+        "save_version": graph.save_version,
+        "decision_table_node_list": [
             {
-                "group_name": "group",
-                "order": 0,
-                **soft_delete_state,
-                "conditions": [{"condition_name": "c", "condition": "x > 1", **soft_delete_state}],
+                "graph": graph.id,
+                "node_name": "decision",
+                "condition_groups": [
+                    {
+                        "group_name": "group",
+                        "group_type": "simple",
+                        "order": 0,
+                        **soft_delete_state,
+                        "conditions": [
+                            {"condition_name": "c", "condition": "x > 1", **soft_delete_state}
+                        ],
+                    }
+                ],
             }
         ],
+    }
+
+    response = auth_client.post(
+        reverse("graphs-save-flow", args=[graph.id]), payload, format="json"
     )
 
-    group = ConditionGroup.all_objects.get(pk=created_groups[0].pk)
-    assert group.active is True and group.soft_deleted_at is None
+    assert response.status_code == status.HTTP_200_OK, response.content
+    group = ConditionGroup.all_objects.get(decision_table_node__graph=graph)
+    assert (group.active, group.soft_deleted_at) == (True, None)
     condition = Condition.all_objects.get(condition_group=group)
-    assert condition.active is True and condition.soft_deleted_at is None
+    assert (condition.active, condition.soft_deleted_at) == (True, None)

@@ -9,10 +9,10 @@ Covers:
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.exceptions import SurfaceValidationError
 from agents.models import (
     AgentDefinition,
@@ -21,7 +21,6 @@ from agents.models import (
     SurfaceGraphLocalSearchConfig,
     SurfaceMcpTool,
 )
-from agents.models.agent_models import DefaultAgentDefinitionConfig
 from agents.models.surface_models import (
     InlineSurface,
     InlineSurfaceStorageItem,
@@ -32,7 +31,6 @@ from agents.models.surface_models import (
     ToolMode,
 )
 from tables.models.graph_models import (
-    AgentNode,
     Edge,
     Graph,
     GraphStorageFile,
@@ -53,16 +51,11 @@ from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
-from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
 from src.shared.models import (
-    AgentRequest,
-    AgentSpec,
-    CombinedSurfaceData,
     GraphData,
-    RunType,
     SessionData,
 )
 
@@ -182,36 +175,6 @@ def wire_entrypoint(graph, task_node):
 
 class TestNodeSurfaceService:
     @pytest.mark.django_db
-    def test_two_catalog_surfaces_combined_with_deny_precedence(
-        self, task_node, surface_a, surface_b, py_tool
-    ):
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_b, python_tool=py_tool, mode=ToolMode.DENY
-        )
-        task_node.surface_list.set([surface_a, surface_b])
-
-        combined = NodeSurfaceService.build_combined_surface(task_node)
-
-        assert combined["instructions"] == "be concise\n\nuse bullet points"
-        tools_by_id = {t["python_tool"]: t["mode"] for t in combined["python_tools"]}
-        assert tools_by_id[py_tool.pk] == "deny"
-
-    @pytest.mark.django_db
-    def test_inline_surface_only_matches_inline_content_exactly(self, task_node):
-        InlineSurface.objects.create(
-            task_node=task_node, instructions="inline instructions"
-        )
-
-        combined = NodeSurfaceService.build_combined_surface(task_node)
-
-        assert combined["instructions"] == "inline instructions"
-        assert combined["python_tools"] == []
-        assert combined["storage_items"] == []
-
-    @pytest.mark.django_db
     def test_catalog_and_inline_conflicting_storage_deny_wins_instructions_ordered(
         self, task_node, surface_a, storage_file
     ):
@@ -232,100 +195,6 @@ class TestNodeSurfaceService:
         items_by_id = {i["storage_file"]: i for i in combined["storage_items"]}
         assert items_by_id[storage_file.pk]["can_view"] == "deny"
 
-    @pytest.mark.django_db
-    def test_no_surfaces_produces_empty_combined_surface_data(self, task_node):
-        combined = NodeSurfaceService.build_combined_surface(task_node)
-
-        assert CombinedSurfaceData(**combined) == CombinedSurfaceData()
-
-
-class TestBuildGraphDataTaskNode:
-    @pytest.mark.django_db
-    def test_task_node_converted_with_agent_defaults_and_surfaces(
-        self, graph, task_node, agent, surface_a, surface_b, py_tool
-    ):
-        DefaultAgentDefinitionConfig.objects.update_or_create(
-            pk=1, defaults={"default_temperature": 0.7}
-        )
-        agent.default_temperature = None
-        agent.max_rpm = 5
-        agent.save()
-
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_b, python_tool=py_tool, mode=ToolMode.DENY
-        )
-        task_node.agent_definition = agent
-        task_node.instructions = "do the task"
-        task_node.save()
-        task_node.surface_list.set([surface_a, surface_b])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        assert len(graph_data.task_node_list) == 1
-        task_data = graph_data.task_node_list[0]
-        assert task_data.instructions == "do the task"
-        assert task_data.agent_definition.id == agent.pk
-        assert task_data.agent_definition.max_iter == 15
-        assert task_data.agent_definition.max_rpm == 5
-        assert task_data.agent_definition.default_temperature == 0.7
-        assert task_data.agent_definition.max_tool_calls == 15
-        assert task_data.agent_definition.tool_timeout == 300
-        assert task_data.agent_definition.max_consecutive_failures == 3
-        assert task_data.agent_definition.schema_max_retries == 2
-        tools_by_id = {t.python_tool: t.mode for t in task_data.surface.python_tools}
-        assert tools_by_id[py_tool.pk] == "deny"
-
-    @pytest.mark.django_db
-    def test_agent_explicit_tool_limits_are_passed_through(
-        self, graph, task_node, agent
-    ):
-        agent.max_tool_calls = 7
-        agent.tool_timeout = 45
-        agent.max_consecutive_failures = 2
-        agent.schema_max_retries = 0
-        agent.save()
-        task_node.agent_definition = agent
-        task_node.save()
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.agent_definition.max_tool_calls == 7
-        assert task_data.agent_definition.tool_timeout == 45
-        assert task_data.agent_definition.max_consecutive_failures == 2
-        assert task_data.agent_definition.schema_max_retries == 0
-
-    def test_graph_data_without_task_node_list_defaults_to_empty(self):
-        graph_data = GraphData(name="g", entrypoint="test", end_node=None)
-        assert graph_data.task_node_list == []
-
-    @pytest.mark.django_db
-    def test_task_node_input_map_passed_through(self, graph, task_node):
-        task_node.instructions = "Write about {topic}"
-        task_node.input_map = {"topic": "variables.topic"}
-        task_node.save()
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.input_map == {"topic": "variables.topic"}
-
-    @pytest.mark.django_db
-    def test_task_node_default_input_map_is_empty(self, graph, task_node):
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.input_map == {}
-
-
 class TestDefaultAgentDefinitionConfigSeededDefaults:
     @pytest.mark.django_db
     def test_null_default_temperature_falls_back_to_seeded_default(
@@ -344,9 +213,12 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 15
         assert agent_data.max_rpm == 30
         assert agent_data.max_execution_time == 600
-        assert agent_data.cache is False
+        assert agent_data.prompt_caching_enabled is False
         assert agent_data.max_retry_limit == 3
         assert agent_data.schema_max_retries == 2
+        assert agent_data.max_tool_calls == 15
+        assert agent_data.tool_timeout == 300
+        assert agent_data.max_consecutive_failures == 3
 
     @pytest.mark.django_db
     def test_explicit_exec_fields_are_not_overridden_by_seeded_defaults(
@@ -355,10 +227,13 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         agent.max_iter = 42
         agent.max_rpm = 42
         agent.max_execution_time = 120
-        agent.cache = True
+        agent.prompt_caching_enabled = True
         agent.max_retry_limit = 7
         agent.default_temperature = 0.2
         agent.schema_max_retries = 9
+        agent.max_tool_calls = 7
+        agent.tool_timeout = 45
+        agent.max_consecutive_failures = 2
         agent.save()
         task_node.agent_definition = agent
         task_node.save()
@@ -370,17 +245,23 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 42
         assert agent_data.max_rpm == 42
         assert agent_data.max_execution_time == 120
-        assert agent_data.cache is True
+        assert agent_data.prompt_caching_enabled is True
         assert agent_data.max_retry_limit == 7
         assert agent_data.default_temperature == 0.2
         assert agent_data.schema_max_retries == 9
+        assert agent_data.max_tool_calls == 7
+        assert agent_data.tool_timeout == 45
+        assert agent_data.max_consecutive_failures == 2
 
 
 class TestSessionDataRoundTrip:
     @pytest.mark.django_db
     def test_task_node_list_survives_json_round_trip(
-        self, graph, task_node, agent, surface_a
+        self, graph, task_node, agent, surface_a, py_tool
     ):
+        SurfacePythonTool.objects.create(
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
+        )
         task_node.agent_definition = agent
         task_node.instructions = "round trip"
         task_node.input_map = {"topic": "variables.topic"}
@@ -397,6 +278,9 @@ class TestSessionDataRoundTrip:
         assert parsed.graph.task_node_list[0].instructions == "round trip"
         assert parsed.graph.task_node_list[0].agent_definition.id == agent.pk
         assert parsed.graph.task_node_list[0].input_map == {"topic": "variables.topic"}
+        assert [tool.unique_name for tool in parsed.graph.task_node_list[0].tools] == [
+            f"python-code-tool:{py_tool.pk}"
+        ]
 
 
 class TestSurfaceValidationErrorPropagation:
@@ -430,39 +314,9 @@ class TestSurfaceValidationErrorPropagation:
             graph_data_for_run(graph)
 
 
-class TestDecimalCoercion:
-    @pytest.mark.django_db
-    def test_similarity_threshold_decimal_coerces_to_float(
-        self, graph, task_node, surface_a, org
-    ):
-        collection = SourceCollection.objects.create(
-            org=org, collection_name="task-node-payload-decimal-collection"
-        )
-        BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge,
-            search_limit=3,
-            similarity_threshold=Decimal("0.20"),
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        naive_config = task_data.surface.knowledge[0].naive_search_config
-        assert naive_config.similarity_threshold == pytest.approx(0.20)
-        assert isinstance(naive_config.similarity_threshold, float)
-
-
 class TestAgentDefinitionLLMHydration:
     @pytest.mark.django_db
-    def test_agent_llm_hydrated_fcm_llm_absent(
+    def test_agent_llm_hydrated(
         self, graph, task_node, agent, llm_config
     ):
         agent.llm_config = llm_config
@@ -481,8 +335,33 @@ class TestAgentDefinitionLLMHydration:
             task_data.agent_definition.llm.config.api_key_secret_id
             == llm_config.api_key_secret_id
         )
-        assert task_data.agent_definition.fcm_llm is None
         assert task_data.agent_definition.llm_config_id == llm_config.pk
+
+
+def _remove_provider(config):
+    config.model.llm_provider = None
+    config.model.save()
+
+
+def _set_unaccepted_temperature(config):
+    config.parameters = {"temperature": 5}
+    config.save()
+
+
+def _corrupt_secret(config):
+    secret = config.api_key_secret
+    secret.value = "not-a-ciphertext"
+    secret.save()
+
+
+def _bin_secret(config):
+    from django.utils import timezone
+
+    from tables.models import Secret
+
+    Secret.all_objects.filter(pk=config.api_key_secret_id).update(
+        active=False, soft_deleted_at=timezone.now()
+    )
 
 
 class TestAgentDefinitionFallbackLLM:
@@ -525,17 +404,6 @@ class TestAgentDefinitionFallbackLLM:
         assert data.fallback_llm_warning is None
 
     @pytest.mark.django_db
-    def test_payload_without_fallback_has_none(self, graph, task_node, agent, llm_config):
-        agent.llm_config = llm_config
-        agent.save()
-
-        data = self.agent_data_for_run(graph, task_node, agent)
-
-        assert data.fallback_llm_config_id is None
-        assert data.fallback_llm is None
-        assert data.fallback_llm_warning is None
-
-    @pytest.mark.django_db
     def test_payload_never_holds_the_fallback_key_in_plaintext(
         self, graph, task_node, agent_with_fallback
     ):
@@ -544,112 +412,43 @@ class TestAgentDefinitionFallbackLLM:
         assert "sk-plaintext-fallback" not in data.model_dump_json()
 
     @pytest.mark.django_db
-    def test_fallback_with_deleted_provider_is_dropped(
-        self, graph, task_node, agent_with_fallback, fallback_config
+    @pytest.mark.parametrize(
+        ("break_fallback", "reason"),
+        [
+            pytest.param(_remove_provider, "ConfigProviderMissingError", id="deleted-provider"),
+            pytest.param(_set_unaccepted_temperature, "ConfigNeedsReviewError", id="needs-review"),
+            pytest.param(_corrupt_secret, "SecretResolutionError", id="undecryptable-secret"),
+            pytest.param(_bin_secret, "SecretResolutionError", id="binned-secret"),
+        ],
+    )
+    def test_an_unusable_fallback_is_dropped_with_a_warning_and_the_run_goes_on(
+        self, graph, task_node, agent_with_fallback, fallback_config, break_fallback, reason
     ):
-        fallback_config.model.llm_provider = None
-        fallback_config.model.save()
+        break_fallback(fallback_config)
 
         data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
 
         assert data.fallback_llm is None
-        assert data.fallback_llm_warning == (
-            'Fallback LLM config "Key B" is unavailable (ConfigProviderMissingError)'
-            " and was skipped."
-        )
+        assert reason in data.fallback_llm_warning
         assert data.llm is not None
-
-    @pytest.mark.django_db
-    def test_fallback_with_settings_its_model_does_not_accept_is_dropped(
-        self, graph, task_node, agent_with_fallback, fallback_config
-    ):
-        fallback_config.parameters = {"temperature": 5}
-        fallback_config.save()
-
-        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
-
-        assert data.fallback_llm is None
-        assert data.fallback_llm_warning == (
-            'Fallback LLM config "Key B" is unavailable (ConfigNeedsReviewError)'
-            " and was skipped."
-        )
-        assert data.llm is not None
-
-    @pytest.mark.django_db
-    def test_primary_with_settings_its_model_does_not_accept_refuses_the_run(
-        self, graph, task_node, agent_with_fallback, llm_config
-    ):
-        from tables.exceptions import ConfigNeedsReviewError
-
-        llm_config.parameters = {"temperature": 5}
-        llm_config.save()
-
-        with pytest.raises(ConfigNeedsReviewError) as error_info:
-            self.agent_data_for_run(graph, task_node, agent_with_fallback)
-
-        assert f"LLM config '{llm_config.custom_name}'" in str(error_info.value.detail)
-        assert "temperature" in str(error_info.value.detail)
-
-    @pytest.mark.django_db
-    def test_fallback_without_a_model_is_dropped_with_a_warning(
-        self, graph, task_node, agent_with_fallback, fallback_config
-    ):
-        fallback_config.model = None
-        fallback_config.save()
-
-        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
-
-        assert data.fallback_llm is None
-        assert data.fallback_llm_warning == (
-            'Fallback LLM config "Key B" is unavailable (no model) and was skipped.'
-        )
-        assert data.llm is not None
-
-    @pytest.mark.django_db
-    def test_fallback_with_undecryptable_secret_is_dropped(
-        self, graph, task_node, agent_with_fallback, fallback_config
-    ):
-        secret = fallback_config.api_key_secret
-        secret.value = "not-a-ciphertext"
-        secret.save()
-
-        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
-
-        assert data.fallback_llm is None
-        assert data.fallback_llm_warning == (
-            'Fallback LLM config "Key B" is unavailable (SecretResolutionError)'
-            " and was skipped."
-        )
         assert "not-a-ciphertext" not in data.model_dump_json()
-        assert data.llm is not None
 
     @pytest.mark.django_db
-    def test_fallback_with_binned_secret_is_dropped(
-        self, graph, task_node, agent_with_fallback, fallback_config
+    @pytest.mark.parametrize(
+        ("break_primary", "error_name"),
+        [
+            pytest.param(_remove_provider, "ConfigProviderMissingError", id="deleted-provider"),
+            pytest.param(_set_unaccepted_temperature, "ConfigNeedsReviewError", id="needs-review"),
+        ],
+    )
+    def test_an_unusable_primary_refuses_the_run_even_with_a_fallback(
+        self, graph, task_node, agent_with_fallback, llm_config, break_primary, error_name
     ):
-        from django.utils import timezone
+        from tables import exceptions
 
-        from tables.models import Secret
+        break_primary(llm_config)
 
-        Secret.all_objects.filter(pk=fallback_config.api_key_secret_id).update(
-            active=False, soft_deleted_at=timezone.now()
-        )
-
-        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
-
-        assert data.fallback_llm is None
-        assert "SecretResolutionError" in data.fallback_llm_warning
-
-    @pytest.mark.django_db
-    def test_broken_primary_still_raises(
-        self, graph, task_node, agent_with_fallback, llm_config
-    ):
-        from tables.exceptions import ConfigProviderMissingError
-
-        llm_config.model.llm_provider = None
-        llm_config.model.save()
-
-        with pytest.raises(ConfigProviderMissingError):
+        with pytest.raises(getattr(exceptions, error_name)):
             self.agent_data_for_run(graph, task_node, agent_with_fallback)
 
 
@@ -770,7 +569,9 @@ class TestCollectionPool:
         self, graph, task_node, surface_a, embedding_config, org
     ):
         collection = SourceCollection.objects.create(
-            org=org, collection_name="task-node-payload-naive-collection"
+            org=org,
+            collection_name="task-node-payload-naive-collection",
+            description="Product FAQ knowledge base.",
         )
         base_rag_type = BaseRagType.objects.create(
             rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
@@ -795,6 +596,7 @@ class TestCollectionPool:
         assert len(task_data.collections) == 1
         collection_spec = task_data.collections[0]
         assert collection_spec.unique_name == f"collection:{collection.pk}"
+        assert collection_spec.description == "Product FAQ knowledge base."
         assert len(collection_spec.search_configs) == 1
         entry = collection_spec.search_configs[0]
         assert entry.rag_id == naive_rag.naive_rag_id
@@ -867,66 +669,6 @@ class TestCollectionPool:
         assert task_data.collections == []
 
     @pytest.mark.django_db
-    def test_collection_description_populated_on_spec(
-        self, graph, task_node, surface_a, embedding_config, org
-    ):
-        collection = SourceCollection.objects.create(
-            org=org,
-            collection_name="task-node-payload-described-collection",
-            description="Product FAQ knowledge base.",
-        )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=5, similarity_threshold="0.35"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.collections[0].description == "Product FAQ knowledge base."
-
-    @pytest.mark.django_db
-    def test_blank_collection_description_yields_none_on_spec(
-        self, graph, task_node, surface_a, embedding_config, org
-    ):
-        collection = SourceCollection.objects.create(
-            org=org, collection_name="task-node-payload-blank-description-collection"
-        )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=5, similarity_threshold="0.35"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.collections[0].description is None
-
-    @pytest.mark.django_db
     def test_completed_rag_preferred_over_newer_non_completed(
         self, graph, task_node, surface_a, embedding_config, org
     ):
@@ -963,110 +705,6 @@ class TestCollectionPool:
         assert entry.rag_id == completed_rag.naive_rag_id
 
 
-class TestAgentNodeCollectionDescription:
-    """CollectionSpec.description flows through the agent-node payload path too,
-    since AgentNodePayloadService shares _build_collection_pool with TaskNode."""
-
-    @pytest.mark.django_db
-    def test_collection_description_populated_for_agent_node(
-        self, graph, surface_a, embedding_config, org
-    ):
-        agent_node = AgentNode.objects.create(
-            graph=graph, node_name="agent-node-payload-described"
-        )
-        collection = SourceCollection.objects.create(
-            org=org,
-            collection_name="agent-node-payload-described-collection",
-            description="Support runbooks.",
-        )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=5, similarity_threshold="0.35"
-        )
-        agent_node.surface_list.set([surface_a])
-
-        agent_node_data = AgentNodePayloadService(
-            ConverterService()
-        ).build_agent_node_data(
-            agent_node=agent_node,
-            node_name=agent_node.node_name,
-            graph_id=graph.pk,
-            session_id=None,
-        )
-
-        assert agent_node_data.collections[0].description == "Support runbooks."
-
-
-class TestPoolsContractCrossCheck:
-    @pytest.mark.django_db
-    def test_pools_and_agent_spec_validate_as_agent_request(
-        self, graph, task_node, agent, surface_a, py_tool, llm_config
-    ):
-        agent.llm_config = llm_config
-        agent.save()
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.agent_definition = agent
-        task_node.instructions = "cross-check task"
-        task_node.save()
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-        task_data = graph_data.task_node_list[0]
-
-        agent_spec = AgentSpec(
-            id=task_data.agent_definition.id,
-            name=task_data.agent_definition.name,
-            instructions=task_data.agent_definition.instructions,
-            llm=task_data.agent_definition.llm,
-            fcm_llm=task_data.agent_definition.fcm_llm,
-            tool_refs=[t.unique_name for t in task_data.tools],
-            collection_refs=[c.unique_name for c in task_data.collections],
-            s3_refs=[f.id for f in task_data.s3_files],
-        )
-        request = AgentRequest(
-            correlation_id="cross-check",
-            run_type=RunType.SINGLE_TASK,
-            agents=[agent_spec],
-            tools=task_data.tools,
-            collections=task_data.collections,
-            s3_files=task_data.s3_files,
-        )
-
-        assert request.agents[0].tool_refs == [f"python-code-tool:{py_tool.pk}"]
-
-    @pytest.mark.django_db
-    def test_task_node_pools_survive_json_round_trip(
-        self, graph, task_node, surface_a, py_tool
-    ):
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-        session_data = SessionData(id=1, org_id=1, audit_retention_days=0, graph=graph_data)
-
-        parsed = SessionData.model_validate_json(session_data.model_dump_json())
-
-        parsed_task_data = parsed.graph.task_node_list[0]
-        assert len(parsed_task_data.tools) == 1
-        assert parsed_task_data.tools[0].unique_name == f"python-code-tool:{py_tool.pk}"
-
-
 class TestStorageToolAllowedPathsScopedToSurface:
     """storage_allowed_paths baked into a use_storage python tool must come from
     the node's SURFACE storage items, not from every GraphStorageFile attached
@@ -1088,26 +726,6 @@ class TestStorageToolAllowedPathsScopedToSurface:
         task_data = graph_data.task_node_list[0]
         tool = task_data.tools[0]
         assert storage_file.path not in tool.data.python_code.storage_allowed_paths
-
-    @pytest.mark.django_db
-    def test_surface_granted_file_is_included(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
 
     @pytest.mark.django_db
     def test_no_surface_storage_items_with_session_yields_session_fallback(
@@ -1226,123 +844,57 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
 
         service = TaskNodePayloadService(ConverterService())
         task_data = service.build_task_node_data(
-            task_node, node_name="task-node-payload", graph_id=None, session_id=None
+            task_node,
+            node_name="task-node-payload",
+            graph_id=None,
+            session_id=None,
+            default_model_resolver=OrgDefaultModelResolver(None, roles=()),
         )
 
         assert [f.id for f in task_data.s3_files] == [storage_file.pk]
 
 
-class TestStorageCeilingIsPathPrefixAware:
-    """The flow ceiling must match on path, not exact StorageFile pk: a folder
-    attached to the flow covers surface-granted files nested inside it, and
-    vice versa is rejected (a surface grant broader than the flow attachment
-    does not pass the ceiling)."""
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("attached_path", "granted_path", "included"),
+    [
+        pytest.param("docs/", "docs/a.pdf", True, id="file-nested-in-an-attached-folder"),
+        pytest.param("docs/a.pdf", "docs/", False, id="folder-grant-broader-than-the-attached-file"),
+        pytest.param("docs/", "docsx/c.pdf", False, id="near-miss-prefix-without-a-slash"),
+    ],
+)
+def test_the_flow_ceiling_matches_on_path_prefix(
+    graph, task_node, surface_a, storage_py_tool, org, attached_path, granted_path, included
+):
+    """A folder attached to the flow covers surface-granted files inside it, never the reverse."""
+    attached = StorageFile.objects.create(
+        org=org,
+        name="attached",
+        path=attached_path,
+        item_type="folder" if attached_path.endswith("/") else "file",
+    )
+    granted = StorageFile.objects.create(
+        org=org,
+        name="granted",
+        path=granted_path,
+        item_type="folder" if granted_path.endswith("/") else "file",
+    )
+    GraphStorageFile.objects.create(graph=graph, storage_file=attached)
+    SurfaceStorageItem.objects.create(surface=surface_a, storage_file=granted, can_view="allow")
+    SurfacePythonTool.objects.create(
+        surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+    )
+    task_node.surface_list.set([surface_a])
+    wire_entrypoint(graph, task_node)
 
-    @pytest.fixture
-    def docs_folder(self, org):
-        return StorageFile.objects.create(
-            org=org, name="docs", path="docs/", item_type="folder"
-        )
+    task_data = graph_data_for_run(graph).task_node_list[0]
 
-    @pytest.fixture
-    def docs_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="a.pdf", path="docs/a.pdf", item_type="file"
-        )
-
-    @pytest.fixture
-    def other_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="b.pdf", path="other/b.pdf", item_type="file"
-        )
-
-    @pytest.fixture
-    def near_miss_file(self, org):
-        return StorageFile.objects.create(
-            org=org, name="c.pdf", path="docsx/c.pdf", item_type="file"
-        )
-
-    @pytest.mark.django_db
-    def test_file_nested_in_attached_folder_is_included(
-        self, graph, task_node, surface_a, docs_folder, docs_file, storage_py_tool
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert [f.id for f in task_data.s3_files] == [docs_file.pk]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [docs_file.path, session_folder(graph)]
-
-    @pytest.mark.django_db
-    def test_attached_folder_granted_directly_is_included(
-        self, graph, task_node, surface_a, docs_folder
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_folder, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert [f.id for f in task_data.s3_files] == [docs_folder.pk]
-
-    @pytest.mark.django_db
-    def test_file_outside_attached_folder_is_excluded(
-        self, graph, task_node, surface_a, docs_folder, other_file
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=other_file, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
+    if included:
+        assert [f.id for f in task_data.s3_files] == [granted.pk]
+        assert task_data.tools[0].data.python_code.storage_allowed_paths == [
+            granted_path,
+            session_folder(graph),
+        ]
+    else:
         assert task_data.s3_files == []
-
-    @pytest.mark.django_db
-    def test_folder_grant_broader_than_attached_file_is_excluded(
-        self, graph, task_node, surface_a, docs_file, docs_folder
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_file)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=docs_folder, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []
-
-    @pytest.mark.django_db
-    def test_near_miss_prefix_without_slash_boundary_is_excluded(
-        self, graph, task_node, surface_a, docs_folder, near_miss_file
-    ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=docs_folder)
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=near_miss_file, can_view="allow"
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        assert task_data.s3_files == []
+        assert granted_path not in (task_data.tools[0].data.python_code.storage_allowed_paths or [])

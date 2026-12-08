@@ -100,7 +100,7 @@ describe('LegacyFlowSettingsImportService', () => {
         signIn();
 
         http.expectOne({ method: 'PATCH', url: FLOW_EDITOR_URL }).flush(
-            { detail: 'Server error' },
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
             { status: 500, statusText: 'Server Error' }
         );
 

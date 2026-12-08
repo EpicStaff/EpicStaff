@@ -30,6 +30,7 @@ from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.services.cdt_explain import service as cdt_explain_service
 from tables.services.secrets import secret_service
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 DEADLINE_SECONDS = 0.5
@@ -161,7 +162,7 @@ def test_every_batch_cut_off_fails_the_request_as_timed_out(
 
     assert elapsed < ANSWERED_WITHIN_SECONDS
     assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT, response.content
-    assert response.json()["code"] == "cdt_explain_timed_out"
+    assert error_codes(response.json()) == ["cdt_explain_timed_out"]
 
 
 class StallingProviderStream:
@@ -224,4 +225,4 @@ def test_the_configs_own_timeout_on_every_batch_fails_the_request_as_timed_out(
         response = acme_client.post(_url(cdt_node.id), _body(config.id), format="json")
 
     assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT, response.content
-    assert response.json()["code"] == "cdt_explain_timed_out"
+    assert error_codes(response.json()) == ["cdt_explain_timed_out"]

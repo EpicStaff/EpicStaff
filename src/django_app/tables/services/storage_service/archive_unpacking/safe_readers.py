@@ -29,6 +29,12 @@ _ZIP_END_SIGNATURE = b"PK\x05\x06"
 # Zip64 end record (56 bytes) + its locator (20 bytes) sit before the classic one.
 _ZIP64_END_STRUCTURES_SIZE = 56 + 20
 
+# The zip compression methods an untrusted archive may use. zipfile reads bzip2 and LZMA
+# members through decompressors with no output limit: one read inflates all of the next
+# compressed block before the extraction guard counts a byte, so a few hundred bytes can
+# grow to gigabytes in memory. Deflate inflates only up to the size asked for.
+SUPPORTED_ZIP_COMPRESSION = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
 
 class UnsafeTarHeader(ValueError):  # noqa: N818 (named like ArchiveLimitExceeded)
     """A tar header that would make tarfile buffer or recurse past the bounds above."""

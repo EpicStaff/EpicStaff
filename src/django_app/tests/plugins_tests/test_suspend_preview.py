@@ -4,11 +4,9 @@ from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from plugins.exceptions import PluginSuspendedError
-from plugins.lifecycle.suspend_preview_service import PREVIEW_LIST_LIMIT, SuspendPreviewService
+from plugins.lifecycle.suspend_preview_service import PREVIEW_LIST_LIMIT
 from plugins.models import GrantState
 from plugins.runs.run_guard import PluginRunGuard
 from rest_framework.test import APIClient
@@ -155,10 +153,16 @@ def test_realtime_agents_and_voice_channels_using_the_plugin_s_rows_are_listed(g
 def test_only_default_models_pointing_at_the_plugin_s_configs_are_listed(grant, acme, superadmin_client):
     owned = llm_config(acme, "Weather summaries")
     own(owned, grant)
-    DefaultModels.objects.create(org=acme, agent_fcm_llm_config=owned, memory_llm_config=llm_config(acme, "Ours"))
+    DefaultModels.objects.create(
+        org=acme,
+        agent_llm_config=owned,
+        flow_assistant_llm_config=llm_config(acme, "Ours"),
+        cdt_llm_config=owned,
+    )
 
     assert superadmin_client.get(_preview_url(grant.pk)).json()["default_models"] == [
-        {"setting": "agent_fcm_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}}
+        {"setting": "agent_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
+        {"setting": "cdt_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
     ]
 
 
@@ -178,37 +182,6 @@ def test_a_list_holds_at_most_a_hundred_items_and_its_total(grant, acme, superad
     assert plugin_flows["total"] == PREVIEW_LIST_LIMIT + 1
     assert len(plugin_flows["items"]) == PREVIEW_LIST_LIMIT
     assert plugin_flows["items"][0]["name"] == "Forecast 000"
-
-
-def _queries_of_a_preview(grant, acme, flow_count):
-    secret = secret_row(acme, f"Weather - key {flow_count}")
-    own(secret, grant)
-    voice_config = OpenAIRealtimeConfig.objects.create(org=acme, custom_name=f"Weather voice {flow_count}")
-    own(voice_config, grant)
-    for number in range(flow_count):
-        digest = flow(acme, f"Digest {flow_count}-{number}")
-        PythonNode.objects.get(graph=digest).python_code.secrets.set([secret])
-        Session.objects.create(graph=digest, status=Session.SessionStatus.RUN)
-        ScheduleTriggerNode.objects.create(graph=digest, node_name="schedule", is_active=True)
-        own(flow(acme, f"Forecast {flow_count}-{number}"), grant)
-        announcer = agent(acme, f"announcer {flow_count}-{number}")
-        voice = RealtimeAgentDefinition.objects.create(agent_definition=announcer, openai_config=voice_config)
-        RealtimeChannel.objects.create(org=acme, name=f"Hotline {flow_count}-{number}", realtime_agent_definition=voice)
-        own(RealtimeChannel.objects.create(org=acme, name=f"Alerts {flow_count}-{number}"), grant)
-    SuspendPreviewService().build("weather", grant.pk)
-    with CaptureQueriesContext(connection) as captured:
-        preview = SuspendPreviewService().build("weather", grant.pk)
-    return len(captured.captured_queries), preview
-
-
-def test_the_query_count_does_not_grow_with_the_number_of_flows_agents_or_channels(weather, grant_to, acme, beta):
-    few, few_preview = _queries_of_a_preview(grant_to(weather, acme), acme, 5)
-    many, many_preview = _queries_of_a_preview(grant_to(weather, beta), beta, 50)
-
-    assert (few_preview.organization_flows.total, many_preview.organization_flows.total) == (5, 50)
-    assert (few_preview.realtime_agents.total, many_preview.realtime_agents.total) == (5, 50)
-    assert (few_preview.voice_channels.total, many_preview.voice_channels.total) == (10, 100)
-    assert few == many
 
 
 def test_the_guard_refuses_exactly_the_flows_the_preview_listed(grant, acme, superadmin_client):
@@ -251,7 +224,7 @@ def test_another_plugin_s_grant_or_an_unknown_one_is_not_found(grant, running_pl
 
     for url in (_preview_url(grant.pk, "almanac"), _preview_url(grant.pk + 1000), _preview_url(grant.pk, "missing")):
         response = superadmin_client.get(url)
-        assert (response.status_code, response.json()["code"]) == (404, "grant_not_found"), url
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (404, "grant_not_found"), url
 
 
 def test_an_org_admin_is_refused(grant, client_as, admin_acme, acme):

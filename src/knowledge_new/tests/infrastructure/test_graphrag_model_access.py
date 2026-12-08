@@ -53,6 +53,89 @@ def test_request_access_and_settings_reach_the_litellm_call():
     assert arguments["extra_headers"] == {"X-Gateway-Key": "resolved"}
 
 
+@pytest.mark.parametrize(
+    ("provider", "model", "connection"),
+    [
+        (
+            "bedrock",
+            "amazon.titan-embed-text-v2:0",
+            {
+                "aws_access_key_id": "AKIA-resolved",
+                "aws_secret_access_key": "resolved-secret",
+                "aws_region_name": "eu-west-1",
+            },
+        ),
+        (
+            "vertex_ai",
+            "text-embedding-005",
+            {"vertex_project": "acme-project", "vertex_location": "europe-west4"},
+        ),
+        ("watsonx", "ibm/slate-125m-english-rtrvr", {"project_id": "acme-project"}),
+    ],
+    ids=["bedrock", "vertex_ai", "watsonx"],
+)
+def test_cloud_connection_arguments_reach_the_call_args(provider, model, connection):
+    model_config = _model_config(model_provider=provider, model=model)
+
+    apply_request_access(
+        model_config, api_key=None, extra_headers={}, connection=connection, call_arguments={}
+    )
+
+    assert model_config.model_provider == provider
+    assert model_config.call_args == connection
+
+
+def test_a_main_secret_argument_other_than_api_key_carries_the_secret_in_call_args():
+    model_config = _model_config(model_provider="oci", model="cohere.command-r-plus")
+
+    apply_request_access(
+        model_config,
+        api_key="oci-private-key",
+        extra_headers={},
+        connection={"oci_region": "eu-frankfurt-1", "oci_user": "ocid1.user"},
+        call_arguments={},
+        main_secret_argument="oci_key",
+    )
+
+    assert model_config.api_key is None
+    arguments = _litellm_arguments(model_config)
+    assert arguments["oci_key"] == "oci-private-key"
+    assert arguments["oci_region"] == "eu-frankfurt-1"
+    assert arguments.get("api_key") is None
+
+
+async def test_a_main_secret_argument_other_than_api_key_reaches_the_embedding_call():
+    model_config = _model_config(model_provider="oci", model="cohere.embed-english-v3.0")
+    apply_request_access(
+        model_config,
+        api_key="oci-private-key",
+        extra_headers={},
+        connection={},
+        call_arguments={},
+        main_secret_argument="oci_key",
+    )
+    _, embed_async = lite_llm_embedding._create_base_embeddings(
+        model_config=model_config,
+        drop_unsupported_params=True,
+        azure_cognitive_services_audience="",
+    )
+    litellm_response = {
+        "data": [{"embedding": [0.1], "index": 0, "object": "embedding"}],
+        "model": "m",
+        "object": "list",
+        "usage": {"prompt_tokens": 1, "total_tokens": 1},
+    }
+    mock = AsyncMock(
+        return_value=type("Resp", (), {"model_dump": lambda self: litellm_response})()
+    )
+
+    with patch.object(lite_llm_embedding.litellm, "aembedding", mock):
+        await embed_async(input=["hi"])
+
+    assert mock.await_args.kwargs["oci_key"] == "oci-private-key"
+    assert mock.await_args.kwargs.get("api_key") is None
+
+
 def test_azure_calls_its_deployment_and_never_sends_deployment_id():
     model_config = _model_config(model_provider="azure", model="gpt-4o")
 
@@ -160,3 +243,11 @@ def test_completion_call_arguments_are_the_request_s_settings_graphrag_may_send(
     model_config = _model_config(model_provider=provider)
 
     assert completion_call_arguments(model_config, parameters) == expected
+
+
+def test_completion_call_arguments_leave_out_sampling_settings_the_model_refuses():
+    model_config = _model_config(model_provider="bedrock", model="us.anthropic.claude-sonnet-5-5")
+
+    assert completion_call_arguments(
+        model_config, {"temperature": 0.5, "top_p": 0.9, "max_tokens": 2048}
+    ) == {"max_tokens": 2048}

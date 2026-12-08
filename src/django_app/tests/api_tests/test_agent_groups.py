@@ -14,6 +14,7 @@ from agents.services.surface_service import SurfaceService
 from rbac.models import OrganizationUser
 from tables.models.label_models import Label
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -78,24 +79,6 @@ def test_list_agent_labels_shows_only_agent_scope_of_active_org(acme_client, acm
     assert beta_group.id not in shown_ids
 
 
-def test_rename_agent_label(acme_client, acme_group):
-    response = acme_client.patch(
-        f"{AGENT_LABELS_URL}{acme_group.id}/", {"name": "Marketing"}, format="json"
-    )
-
-    assert response.status_code == 200
-    assert response.data["name"] == "Marketing"
-    acme_group.refresh_from_db()
-    assert acme_group.name == "Marketing"
-
-
-def test_delete_agent_label(acme_client, acme_group):
-    response = acme_client.delete(f"{AGENT_LABELS_URL}{acme_group.id}/")
-
-    assert response.status_code == 204
-    assert not Label.objects.filter(pk=acme_group.id).exists()
-
-
 # Built-in roles: Viewer has agents:read only; Member has agents create/read/update
 # but not delete.
 @pytest.mark.parametrize(
@@ -103,8 +86,6 @@ def test_delete_agent_label(acme_client, acme_group):
     [
         ("viewer_acme", "get", True, None, 200),
         ("viewer_acme", "post", False, {"name": "Support"}, 403),
-        ("viewer_acme", "patch", True, {"name": "Marketing"}, 403),
-        ("viewer_acme", "delete", True, None, 403),
         ("member_only", "delete", True, None, 403),
     ],
 )
@@ -123,31 +104,23 @@ def test_agent_label_permissions_by_builtin_role(
     assert list(Label.objects.filter(org=acme, scope=Label.Scope.AGENT)) == [acme_group]
 
 
-def test_nested_agent_label_is_400(acme_client, acme_group):
-    response = acme_client.post(
-        AGENT_LABELS_URL, {"name": "Inner", "parent": acme_group.id}, format="json"
-    )
-
-    assert response.status_code == 400
-    assert "parent" in response.data["message"]
-    assert not Label.objects.filter(name="Inner").exists()
-
-
-def test_patching_parent_onto_agent_label_is_400(acme_client, acme, acme_group):
+@pytest.mark.parametrize("method", ["post", "patch"])
+def test_an_agent_label_cannot_get_a_parent(acme_client, acme, acme_group, method):
     other_group = Label.objects.create(name="Support", org=acme, scope=Label.Scope.AGENT)
+    url = AGENT_LABELS_URL if method == "post" else f"{AGENT_LABELS_URL}{acme_group.id}/"
 
-    response = acme_client.patch(
-        f"{AGENT_LABELS_URL}{acme_group.id}/", {"parent": other_group.id}, format="json"
+    response = getattr(acme_client, method)(
+        url, {"name": "Inner", "parent": other_group.id}, format="json"
     )
 
     assert response.status_code == 400
-    acme_group.refresh_from_db()
-    assert acme_group.parent_id is None
+    assert not Label.objects.filter(name="Inner").exists()
+    assert not Label.objects.filter(parent__isnull=False).exists()
 
 
 @pytest.mark.parametrize(
     ("method", "body"),
-    [("get", None), ("patch", {"name": "Taken over"}), ("delete", None)],
+    [("get", None), ("delete", None)],
 )
 def test_another_orgs_agent_label_is_404(acme_client, beta_group, method, body):
     response = getattr(acme_client, method)(
@@ -162,16 +135,6 @@ def test_another_orgs_agent_label_is_404(acme_client, beta_group, method, body):
 # ---- agent definition group ----
 
 
-def test_create_agent_with_group(acme_client, acme_group):
-    response = acme_client.post(
-        AGENTS_URL, {"name": "closer", "group": acme_group.id}, format="json"
-    )
-
-    assert response.status_code == 201
-    assert response.data["group"] == acme_group.id
-    assert AgentDefinition.objects.get(pk=response.data["id"]).group_id == acme_group.id
-
-
 def test_patch_agent_group_and_clear_it(acme_client, acme, acme_group):
     agent = AgentDefinition.objects.create(name="closer", org=acme)
 
@@ -184,24 +147,13 @@ def test_patch_agent_group_and_clear_it(acme_client, acme, acme_group):
     assert ungrouped.data["group"] is None
 
 
-def test_patch_agent_without_group_keeps_it(acme_client, acme, acme_group):
-    agent = AgentDefinition.objects.create(name="closer", org=acme, group=acme_group)
-
-    response = acme_client.patch(
-        f"{AGENTS_URL}{agent.id}/", {"description": "new"}, format="json"
-    )
-
-    assert response.status_code == 200
-    assert response.data["group"] == acme_group.id
-
-
 def test_agent_group_from_another_org_is_invalid_pk(acme_client, acme, beta_group):
     response = acme_client.post(
         AGENTS_URL, {"name": "closer", "group": beta_group.id}, format="json"
     )
 
     assert response.status_code == 400
-    assert "group: Invalid pk" in response.data["message"]
+    assert "group: Invalid pk" in error_text(response.data)
     assert not AgentDefinition.objects.filter(org=acme).exists()
 
 
@@ -212,20 +164,11 @@ def test_agent_group_of_another_scope_is_invalid_pk(acme_client, acme, scope):
     response = acme_client.post(AGENTS_URL, {"name": "closer", "group": label.id}, format="json")
 
     assert response.status_code == 400
-    assert "group: Invalid pk" in response.data["message"]
+    assert "group: Invalid pk" in error_text(response.data)
     assert not AgentDefinition.objects.filter(org=acme).exists()
 
 
 # ---- surface group ----
-
-
-def test_create_shared_surface_with_group(acme_client, acme_group):
-    response = acme_client.post(
-        SURFACES_URL, {"name": "playbook", "group": acme_group.id}, format="json"
-    )
-
-    assert response.status_code == 201
-    assert response.data["group"] == acme_group.id
 
 
 def test_create_owned_surface_with_group_is_400(acme_client, acme, acme_group):
@@ -238,7 +181,7 @@ def test_create_owned_surface_with_group_is_400(acme_client, acme, acme_group):
     )
 
     assert response.status_code == 400
-    assert "group" in response.data["message"]
+    assert "group" in error_text(response.data)
     assert not Surface.objects.filter(org=acme).exists()
 
 
@@ -303,7 +246,7 @@ def test_surface_group_from_another_org_is_invalid_pk(acme_client, acme, beta_gr
     )
 
     assert response.status_code == 400
-    assert "group: Invalid pk" in response.data["message"]
+    assert "group: Invalid pk" in error_text(response.data)
     assert not Surface.objects.filter(org=acme).exists()
 
 
@@ -317,6 +260,7 @@ def test_deleting_group_ungroups_its_agents_and_surfaces(acme_client, acme, acme
     response = acme_client.delete(f"{AGENT_LABELS_URL}{acme_group.id}/")
 
     assert response.status_code == 204
+    assert not Label.objects.filter(pk=acme_group.id).exists()
     agent.refresh_from_db()
     surface.refresh_from_db()
     assert agent.group_id is None

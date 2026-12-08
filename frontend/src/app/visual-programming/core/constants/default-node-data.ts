@@ -87,6 +87,9 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
             route_variable_name: 'route_code',
             default_next_node: null,
             next_error_node: null,
+            // `NodeFactoryService` turns on "Use Default" when the organization has a default.
+            default_llm_config: null,
+            use_default_llm_config: false,
         },
     }),
     [NodeType.NOTE]: () => ({

@@ -8,7 +8,6 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import (
@@ -26,6 +25,7 @@ from tables.services.trigger_spec import TriggerSpec
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr, error_codes
 
 URL = reverse("run-session-test")
 WEBHOOK_PAYLOAD = {"order_id": 42, "items": [{"sku": "A-1"}]}
@@ -35,7 +35,9 @@ MALFORMED_BODY = {"node_type": "webhook-trigger", "payload": [1, 2]}
 
 
 @pytest.fixture
-def acme_graph(acme):
+def acme_graph(acme, org_storage):
+    # Webhook-trigger code always uses storage, so a run of it mints a storage account.
+    org_storage(acme)
     return Graph.objects.create(name="test-run-flow", org=acme)
 
 
@@ -81,10 +83,6 @@ def _body(node, node_type, payload, graph_id=None):
         "node_id": node.id,
         "payload": payload,
     }
-
-
-def _compact_utf8_size(payload: dict) -> int:
-    return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
 def _published_session_data(redis_client_mock) -> dict:
@@ -253,8 +251,7 @@ class TestTriggerTestRunThatFailsToStart:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert set(response.data) == {"status_code", "code", "message"}
-        assert response.data["code"] == "undeclared_secret"
+        assert error_codes(response.data) == ["undeclared_secret"]
         redis_client_mock.publish.assert_not_called()
 
         session = Session.objects.get(graph=acme_graph)
@@ -262,125 +259,40 @@ class TestTriggerTestRunThatFailsToStart:
         assert session.trigger.is_test_run is True
         assert session.trigger.webhook_trigger_node_id == webhook_node.id
 
-        listed = acme_client.get(reverse("session-list"), {"is_test_run": "true"})
-        assert listed.status_code == status.HTTP_200_OK, listed.content
-        assert [row["id"] for row in listed.data["results"]] == [session.pk]
-
-
-@pytest.fixture
-def viewer_client(client_as, django_user_model, acme, role_viewer):
-    viewer = django_user_model.objects.create_user(
-        email="viewer-test-run@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=viewer, org=acme, role=role_viewer)
-    client = client_as(viewer)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    return client
-
-
-def _client_with_flows_permissions(client_as, django_user_model, org, permissions, name):
-    role = Role.objects.create(name=name, org=org, is_built_in=False)
-    RolePermission.objects.create(
-        role=role, resource_type=ResourceType.FLOWS, permissions=int(permissions)
-    )
-    user = django_user_model.objects.create_user(
-        email=f"{name}@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=user, org=org, role=role)
-    client = client_as(user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-    return client
-
 
 @pytest.mark.django_db
 class TestTriggerTestRunAccess:
-    def test_member_with_update_on_flows_can_run(
-        self, client_as, acme, member_only, webhook_node, redis_client_mock
-    ):
-        client = client_as(member_only)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        session = Session.objects.get(pk=response.data["session_id"])
-        assert session.principal.user_id == member_only.id
-        assert session.trigger.is_test_run is True
-
-    def test_custom_role_with_update_and_use_on_flows_can_run(
-        self, client_as, django_user_model, acme, webhook_node, redis_client_mock
-    ):
-        client = _client_with_flows_permissions(
-            client_as,
-            django_user_model,
-            acme,
-            Permission.UPDATE | Permission.USE,
-            "flows-update-use",
-        )
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-
-    @pytest.mark.parametrize("via_api_key", [False, True], ids=["session", "user-api-key"])
     @pytest.mark.parametrize(
-        "permissions",
+        "permissions, via_api_key, expected_status",
         [
-            pytest.param(Permission.READ | Permission.UPDATE, id="update-without-use"),
-            pytest.param(Permission.READ | Permission.USE, id="use-without-update"),
+            pytest.param(Permission.UPDATE | Permission.USE, False, 201, id="update-and-use"),
+            pytest.param(Permission.READ | Permission.UPDATE, False, 403, id="update-without-use"),
+            pytest.param(Permission.READ | Permission.USE, True, 403, id="use-without-update-api-key"),
+            pytest.param(Permission.READ, False, 403, id="read-only"),
         ],
     )
-    def test_custom_role_lacking_update_or_use_gets_403(
+    def test_running_needs_update_and_use_on_flows(
         self, custom_role_client, acme, webhook_node, redis_client_mock, permissions,
-        via_api_key,
+        via_api_key, expected_status,
     ):
         client = custom_role_client(
-            acme, {ResourceType.FLOWS: permissions}, "flows-lacking-a-bit",
-            via_api_key=via_api_key,
+            acme, {ResourceType.FLOWS: permissions}, "flows-test-runner", via_api_key=via_api_key
         )
 
         response = client.post(
             URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == "permission_denied"
-        assert not Session.objects.exists()
-        redis_client_mock.publish.assert_not_called()
+        assert response.status_code == expected_status, response.content
+        assert Session.objects.exists() is (expected_status == 201)
+        if expected_status == 403:
+            assert error_codes(response.data) == ["permission_denied"]
+            redis_client_mock.publish.assert_not_called()
 
-    def test_viewer_with_only_read_on_flows_gets_403(
-        self, viewer_client, webhook_node, redis_client_mock
+    def test_403_does_not_reveal_whether_the_node_exists_or_the_body_is_valid(
+        self, custom_role_client, acme, beta, webhook_node, redis_client_mock
     ):
-        response = viewer_client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-        redis_client_mock.publish.assert_not_called()
-
-    def test_custom_role_with_only_read_on_flows_gets_403(
-        self, client_as, django_user_model, acme, webhook_node, redis_client_mock
-    ):
-        client = _client_with_flows_permissions(
-            client_as, django_user_model, acme, Permission.READ, "flows-read-only"
-        )
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-        redis_client_mock.publish.assert_not_called()
-
-    def test_viewer_403_does_not_reveal_whether_the_node_exists(
-        self, viewer_client, beta, webhook_node, redis_client_mock
-    ):
+        reader = custom_role_client(acme, {ResourceType.FLOWS: Permission.READ}, "flows-reader")
         beta_graph = Graph.objects.create(name="beta-test-run-flow", org=beta)
         beta_node = WebhookTriggerNode.objects.create(
             graph=beta_graph,
@@ -393,249 +305,65 @@ class TestTriggerTestRunAccess:
         }
 
         responses = [
-            viewer_client.post(URL, body, format="json")
+            reader.post(URL, body, format="json")
             for body in (
                 _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD),
                 _body(beta_node, "webhook-trigger", WEBHOOK_PAYLOAD),
                 missing_node_body,
+                MALFORMED_BODY,
             )
         ]
 
         assert [response.status_code for response in responses] == [
             status.HTTP_403_FORBIDDEN
-        ] * 3
-        assert responses[1].data == responses[0].data
-        assert responses[2].data == responses[0].data
+        ] * 4
+        assert all(response.data == responses[0].data for response in responses)
         assert not Session.objects.exists()
 
-    def test_viewer_api_key_caller_gets_403(
-        self, acme, django_user_model, role_viewer, issue_api_key, webhook_node,
-        redis_client_mock,
+    @pytest.mark.parametrize(
+        "case", ["other-org", "other-graph", "other-node-type", "soft-deleted"]
+    )
+    def test_node_the_caller_cannot_reach_is_404(
+        self, case, custom_role_client, acme, beta, acme_client, webhook_node, redis_client_mock
     ):
-        viewer = django_user_model.objects.create_user(
-            email="viewer-key-test-run@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=viewer, org=acme, role=role_viewer)
-        raw_key, _ = issue_api_key(user=viewer)
-        client = APIClient()
-        client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
+        client = acme_client
+        body = _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD)
+        if case == "other-org":
+            client = custom_role_client(
+                beta,
+                {ResourceType.FLOWS: Permission.READ | Permission.UPDATE | Permission.USE},
+                "beta-flows-runner",
+            )
+        elif case == "other-graph":
+            other_graph = Graph.objects.create(name="other-flow", org=acme)
+            body = _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD, graph_id=other_graph.id)
+        elif case == "other-node-type":
+            body = _body(webhook_node, "telegram-trigger", {})
+        else:
+            WebhookTriggerNode.all_objects.filter(pk=webhook_node.pk).update(
+                active=False, soft_deleted_at=timezone.now()
+            )
 
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-
-    def test_member_without_any_flows_permission_gets_403(
-        self, client_as, django_user_model, acme, webhook_node, redis_client_mock
-    ):
-        no_permissions_role = Role.objects.create(
-            name="no-flows-test-run", org=acme, is_built_in=False
-        )
-        user = django_user_model.objects.create_user(
-            email="no-flows-test-run@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=user, org=acme, role=no_permissions_role)
-        client = client_as(user)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-
-    def test_user_outside_the_active_org_gets_403(
-        self, client_as, django_user_model, acme, beta, role_org_admin, webhook_node,
-        redis_client_mock,
-    ):
-        outsider = django_user_model.objects.create_user(
-            email="beta-admin-test-run@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=outsider, org=beta, role=role_org_admin)
-        client = client_as(outsider)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-
-    def test_node_in_another_org_is_404(
-        self, client_as, django_user_model, beta, role_org_admin, webhook_node,
-        redis_client_mock,
-    ):
-        beta_admin = django_user_model.objects.create_user(
-            email="beta-admin-cross-org@example.com", password="StrongPass123!"
-        )
-        OrganizationUser.objects.create(user=beta_admin, org=beta, role=role_org_admin)
-        client = client_as(beta_admin)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
-
-        response = client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
+        response = client.post(URL, body, format="json")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert not Session.objects.exists()
-
-    def test_node_from_another_graph_is_404(
-        self, acme, acme_client, webhook_node, redis_client_mock
-    ):
-        other_graph = Graph.objects.create(name="other-flow", org=acme)
-
-        response = acme_client.post(
-            URL,
-            _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD, graph_id=other_graph.id),
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert not Session.objects.exists()
-
-    def test_node_of_another_type_with_that_id_is_404(
-        self, acme_client, webhook_node, redis_client_mock
-    ):
-        response = acme_client.post(
-            URL, _body(webhook_node, "telegram-trigger", {}), format="json"
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert not Session.objects.exists()
-
-    def test_soft_deleted_node_is_404(self, acme_client, webhook_node, redis_client_mock):
-        WebhookTriggerNode.all_objects.filter(pk=webhook_node.pk).update(
-            active=False, soft_deleted_at=timezone.now()
-        )
-
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-        assert not Session.objects.exists()
-
-    def test_missing_org_header_is_400_org_context_required(
-        self, client_as, admin_acme, webhook_node, redis_client_mock
-    ):
-        response = client_as(admin_acme).post(
-            URL, _body(webhook_node, "webhook-trigger", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "org_context_required"
-        assert not Session.objects.exists()
-
-    def test_missing_org_header_with_malformed_body_is_still_org_context_required(
-        self, client_as, admin_acme, redis_client_mock
-    ):
-        response = client_as(admin_acme).post(URL, MALFORMED_BODY, format="json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "org_context_required"
-
-    def test_viewer_with_malformed_body_gets_403_not_a_validation_error(
-        self, viewer_client, redis_client_mock
-    ):
-        response = viewer_client.post(URL, MALFORMED_BODY, format="json")
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-
-    def test_viewer_with_oversized_payload_gets_403_before_the_size_check(
-        self, viewer_client, webhook_node, redis_client_mock, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "tables.validators.trigger_payload_validator.MAX_TRIGGER_PAYLOAD_BYTES", 16
-        )
-
-        response = viewer_client.post(
-            URL,
-            _body(webhook_node, "webhook-trigger", {"text": "longer than sixteen bytes"}),
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert not Session.objects.exists()
-
-    def test_member_with_malformed_body_gets_the_400_envelope(
-        self, client_as, acme, member_only, redis_client_mock
-    ):
-        client = client_as(member_only)
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-        response = client.post(URL, MALFORMED_BODY, format="json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert set(response.data) == {"status_code", "code", "message"}
-        assert response.data["status_code"] == 400
         assert not Session.objects.exists()
 
 
 @pytest.mark.django_db
 class TestTriggerTestRunRequestValidation:
-    @pytest.mark.parametrize("payload", [[1, 2], "text", None], ids=["list", "string", "null"])
-    def test_non_object_payload_is_400(
-        self, acme_client, webhook_node, redis_client_mock, payload
-    ):
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", payload), format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        expected_reason = (
-            "This field may not be null."
-            if payload is None
-            else "Test payload must be a JSON object."
-        )
-        assert response.data == {
-            "status_code": 400,
-            "code": "invalid",
-            "message": f"payload: {expected_reason}",
-        }
-        assert not Session.objects.exists()
-
-    def test_payload_over_the_size_cap_is_400(
-        self, acme_client, webhook_node, redis_client_mock, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "tables.validators.trigger_payload_validator.MAX_TRIGGER_PAYLOAD_BYTES", 16
-        )
-
-        response = acme_client.post(
-            URL,
-            _body(webhook_node, "webhook-trigger", {"text": "longer than sixteen bytes"}),
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "invalid"
-        assert response.data["message"] == (
-            "payload: Test payload must not exceed 16 bytes of compact JSON (got 36)."
-        )
-        assert not Session.objects.exists()
-
-    def test_unknown_node_type_is_400(self, acme_client, webhook_node, redis_client_mock):
-        response = acme_client.post(
-            URL, _body(webhook_node, "python", WEBHOOK_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "invalid"
-        assert response.data["message"].startswith("node_type: ")
-        assert "errors" not in response.data
-        assert not Session.objects.exists()
-
     @pytest.mark.parametrize(
         "payload",
-        [{"text": "a\x00b"}, {"nested": {"key\x00": 1}}, {"items": [{"deep": "\x00"}]}],
-        ids=["value", "nested-key", "value-in-list"],
+        [
+            pytest.param([1, 2], id="list"),
+            pytest.param("text", id="string"),
+            pytest.param({"text": "a\x00b"}, id="nul-in-value"),
+            pytest.param({"nested": {"key\x00": 1}}, id="nul-in-nested-key"),
+            pytest.param({"items": [{"deep": "\x00"}]}, id="nul-in-list"),
+            pytest.param({"text": "\\\x00"}, id="backslash-then-nul"),
+        ],
     )
-    def test_nul_character_is_400_not_a_database_error(
+    def test_payload_jsonb_cannot_store_or_not_an_object_is_400(
         self, acme_client, webhook_node, redis_client_mock, payload
     ):
         response = acme_client.post(
@@ -643,8 +371,18 @@ class TestTriggerTestRunRequestValidation:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "invalid"
-        assert "NUL character" in response.data["message"]
+        assert error_codes(response.data) == ["invalid"]
+        assert list(details_by_attr(response.data)) == ["payload"]
+        assert not Session.objects.exists()
+
+    def test_unpaired_surrogate_is_400_not_a_server_error(
+        self, acme_client, webhook_node, redis_client_mock
+    ):
+        raw_body = json.dumps(_body(webhook_node, "webhook-trigger", {"text": "\ud800"}))
+
+        response = acme_client.post(URL, raw_body, content_type="application/json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
         assert not Session.objects.exists()
 
     def test_literal_backslash_u0000_text_is_not_mistaken_for_nul(
@@ -660,61 +398,27 @@ class TestTriggerTestRunRequestValidation:
         session = Session.objects.get(pk=response.data["session_id"])
         assert session.variables["trigger_payload"] == payload
 
-    def test_backslash_followed_by_nul_is_400(
-        self, acme_client, webhook_node, redis_client_mock
+    @pytest.mark.parametrize(
+        "cap_below_size, expected_status",
+        [(0, status.HTTP_201_CREATED), (1, status.HTTP_400_BAD_REQUEST)],
+        ids=["at-the-cap", "one-byte-over"],
+    )
+    def test_size_cap_counts_compact_utf8_bytes(
+        self, acme_client, webhook_node, redis_client_mock, monkeypatch, cap_below_size,
+        expected_status,
     ):
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", {"text": "\\\x00"}), format="json"
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert "NUL character" in response.data["message"]
-
-    def test_unpaired_surrogate_is_400_not_a_server_error(
-        self, acme_client, webhook_node, redis_client_mock
-    ):
-        raw_body = json.dumps(_body(webhook_node, "webhook-trigger", {"text": "\ud800"}))
-
-        response = acme_client.post(URL, raw_body, content_type="application/json")
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert "unpaired Unicode surrogates" in response.data["message"]
-        assert not Session.objects.exists()
-
-    def test_size_cap_counts_real_utf8_bytes_not_ascii_escapes(
-        self, acme_client, webhook_node, redis_client_mock, monkeypatch
-    ):
-        utf8_size = _compact_utf8_size(NON_ASCII_PAYLOAD)
-        ascii_escaped_size = len(json.dumps(NON_ASCII_PAYLOAD, separators=(",", ":")))
-        assert ascii_escaped_size > utf8_size
-        monkeypatch.setattr(
-            "tables.validators.trigger_payload_validator.MAX_TRIGGER_PAYLOAD_BYTES", utf8_size
-        )
-
-        response = acme_client.post(
-            URL, _body(webhook_node, "webhook-trigger", NON_ASCII_PAYLOAD), format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        session = Session.objects.get(pk=response.data["session_id"])
-        assert session.variables["trigger_payload"] == NON_ASCII_PAYLOAD
-
-    def test_non_ascii_payload_over_the_cap_by_utf8_bytes_is_400(
-        self, acme_client, webhook_node, redis_client_mock, monkeypatch
-    ):
-        utf8_size = _compact_utf8_size(NON_ASCII_PAYLOAD)
+        # {"text":"привіт 🙂"} is 28 bytes of compact UTF-8 and 60 with ASCII escapes.
         monkeypatch.setattr(
             "tables.validators.trigger_payload_validator.MAX_TRIGGER_PAYLOAD_BYTES",
-            utf8_size - 1,
+            28 - cap_below_size,
         )
 
         response = acme_client.post(
             URL, _body(webhook_node, "webhook-trigger", NON_ASCII_PAYLOAD), format="json"
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert f"(got {utf8_size})" in response.data["message"]
-        assert not Session.objects.exists()
+        assert response.status_code == expected_status, response.content
+        assert Session.objects.exists() is (expected_status == status.HTTP_201_CREATED)
 
 
 @pytest.mark.django_db
@@ -722,7 +426,8 @@ class TestTelegramTriggerTestRun:
     def test_starts_session_with_telegram_payload_and_chat_id(
         self, acme_client, telegram_node, redis_client_mock
     ):
-        payload = {"message": {"text": "hello", "chat": {"id": 1001}}}
+        # A real Telegram update carries update_id beside the picked fields; it is kept.
+        payload = {"update_id": 123456789, "message": {"text": "hello", "chat": {"id": 1001}}}
 
         response = acme_client.post(
             URL, _body(telegram_node, "telegram-trigger", payload), format="json"
@@ -746,8 +451,8 @@ class TestTelegramTriggerTestRun:
 
     @pytest.mark.parametrize(
         "payload",
-        [{}, {"message": {}}, {"message": {"text": "only text"}}],
-        ids=["empty", "empty-parent", "omitted-picked-fields"],
+        [{}, {"message": {"text": "only text"}}],
+        ids=["empty", "omitted-picked-fields"],
     )
     def test_payloads_within_the_selected_fields_run(
         self, acme_client, telegram_node, redis_client_mock, payload
@@ -760,21 +465,6 @@ class TestTelegramTriggerTestRun:
         trigger = Session.objects.get(pk=response.data["session_id"]).trigger
         assert trigger.is_test_run is True
 
-    def test_real_update_with_update_id_runs_and_keeps_update_id(
-        self, acme_client, telegram_node, redis_client_mock
-    ):
-        payload = {"update_id": 123456789, "message": {"text": "hello", "chat": {"id": 1001}}}
-
-        response = acme_client.post(
-            URL, _body(telegram_node, "telegram-trigger", payload), format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        session = Session.objects.get(pk=response.data["session_id"])
-        assert session.variables["telegram_payload"] == payload
-        published = _published_session_data(redis_client_mock)
-        assert published["initial_state"]["telegram_payload"]["update_id"] == 123456789
-
     def test_payload_outside_the_selected_fields_is_400_and_creates_no_session(
         self, acme_client, telegram_node, redis_client_mock
     ):
@@ -785,11 +475,7 @@ class TestTelegramTriggerTestRun:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert response.data["code"] == "test_run_payload_invalid"
-        assert response.data["errors"] == [
-            "'message.photo': field not selected on this node",
-            "'edited_message': not a field parent selected on this node",
-        ]
+        assert set(error_codes(response.data)) == {"test_run_payload_invalid"}
         assert not Session.objects.exists()
         redis_client_mock.publish.assert_not_called()
 

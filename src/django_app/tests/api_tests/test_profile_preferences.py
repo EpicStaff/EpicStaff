@@ -128,7 +128,7 @@ def test_patch_rejects_a_default_timezone_in_the_general_section(member_client, 
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "default_timezone" in response.json()["message"]
+    assert [error["attr"] for error in response.json()["errors"]] == ["default_timezone"]
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 
@@ -147,7 +147,7 @@ def test_patch_unknown_section_is_404(member_client, member_only):
     response = member_client.patch(section_url("nope"), {"edge_style": "orthogonal"}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert response.json()["code"] == "preference_section_not_found"
+    assert response.json()["errors"][0]["code"] == "preference_section_not_found"
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 
@@ -390,7 +390,7 @@ def test_stale_org_header_does_not_block_saving_what_needs_no_org(
         ("header_of_an_org_the_member_left", status.HTTP_403_FORBIDDEN, "org_membership_required"),
         ("header_of_a_deactivated_org", status.HTTP_403_FORBIDDEN, "organization_deactivated"),
         ("header_that_is_not_an_id", status.HTTP_400_BAD_REQUEST, "org_context_required"),
-        ("no_org_header", status.HTTP_400_BAD_REQUEST, "invalid"),
+        ("no_org_header", status.HTTP_400_BAD_REQUEST, "organization_required"),
     ],
     ids=["org-left", "org-deactivated", "malformed", "no-header"],
 )
@@ -412,7 +412,7 @@ def test_org_keyed_write_without_a_usable_active_org_is_refused(
     )
 
     assert response.status_code == expected_status
-    assert response.json()["code"] == expected_code
+    assert response.json()["errors"][0]["code"] == expected_code
     member_only.refresh_from_db()
     assert member_only.preferences == {}
 

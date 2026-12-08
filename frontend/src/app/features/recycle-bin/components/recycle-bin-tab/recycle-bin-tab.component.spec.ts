@@ -294,9 +294,13 @@ describe('RecycleBinTabComponent', () => {
         const element = openFlowsWith([entry(5, 'Report')]);
 
         click(element, ROW_RESTORE);
-        httpTesting
-            .expectOne({ method: 'POST', url: `${FLOWS_BIN}restore/` })
-            .flush({ message: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+        httpTesting.expectOne({ method: 'POST', url: `${FLOWS_BIN}restore/` }).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
+            },
+            { status: 404, statusText: 'Not Found' }
+        );
 
         expect(toast.error).toHaveBeenCalledOnce();
         httpTesting.expectOne(FLOWS_LIST).flush(page([]));
@@ -307,9 +311,13 @@ describe('RecycleBinTabComponent', () => {
         const element = openFlowsWith([entry(5, 'Report')]);
 
         click(element, ROW_RESTORE);
-        httpTesting
-            .expectOne({ method: 'POST', url: `${FLOWS_BIN}restore/` })
-            .flush({ message: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
+        httpTesting.expectOne({ method: 'POST', url: `${FLOWS_BIN}restore/` }).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'permission_denied', detail: 'Forbidden', attr: null, context: null }],
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
 
         expect(toast.error).not.toHaveBeenCalled();
         httpTesting.expectNone(FLOWS_LIST);

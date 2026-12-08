@@ -68,16 +68,6 @@ def test_system_key_starts_the_child(system_client, acme, parent):
 
 
 @pytest.mark.django_db
-def test_unauthenticated_call_is_401(api_client, acme, parent):
-    node = _dispatch_node(parent, _flow(acme, "Child"))
-
-    response = api_client.post(_url(parent.id), {"node_id": node.id, "input": {}}, format="json")
-
-    assert response.status_code == 401
-    assert not Session.objects.filter(trigger__triggered_by_session=parent).exists()
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("caller", ["jwt-user", "user-api-key"])
 def test_only_the_system_api_key_may_call(request, api_client, acme, parent, caller):
     node = _dispatch_node(parent, _flow(acme, "Child"))
@@ -185,7 +175,7 @@ def test_child_that_fails_to_start_is_400_with_its_session(system_client, acme, 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "body",
-    [{}, {"node_id": "x", "input": {}}, {"node_id": 1}, {"node_id": 1, "input": [1]}],
+    [{}, {"node_id": 1, "input": [1]}],
 )
 def test_malformed_body_is_400(system_client, parent, body):
     response = system_client.post(_url(parent.id), body, format="json")

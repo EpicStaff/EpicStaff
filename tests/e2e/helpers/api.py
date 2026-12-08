@@ -221,19 +221,24 @@ def page_results(body: object) -> list:
 
 
 def assert_error(response: httpx.Response, status_code: int, code: str) -> dict:
-    """Assert the project's error envelope `{status_code, code, message, errors?}`.
+    """Assert the project's error envelope `{type, errors: [{code, detail, attr, context}]}`
+    and return its first error.
 
-    Asserts on `code`, never on the human-readable `message`.
+    Asserts on `code`, never on the human-readable `detail`.
     """
     assert response.status_code == status_code, (
         f"Expected status {status_code}, got {response.status_code}: "
         f"{describe_response(response)}"
     )
     envelope = response.json()
-    assert envelope.get("code") == code, (
-        f"Expected error code {code!r}, got {envelope.get('code')!r}: "
+    expected_type = "server_error" if status_code >= 500 else "client_error"
+    assert envelope.get("type") == expected_type, describe_response(response)
+    errors = envelope.get("errors")
+    assert isinstance(errors, list) and errors, describe_response(response)
+    error = errors[0]
+    assert error.get("code") == code, (
+        f"Expected error code {code!r}, got {error.get('code')!r}: "
         f"{describe_response(response)}"
     )
-    assert envelope.get("status_code") == status_code, describe_response(response)
-    assert isinstance(envelope.get("message"), str), describe_response(response)
-    return envelope
+    assert isinstance(error.get("detail"), str), describe_response(response)
+    return error
