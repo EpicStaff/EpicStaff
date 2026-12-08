@@ -209,9 +209,15 @@ describe('VersionHistoryPanelComponent', () => {
                         new HttpErrorResponse({
                             status: 403,
                             error: {
-                                status_code: 403,
-                                code: 'flow_with_trigger_nodes_requires_use_permission',
-                                message: 'This flow contains trigger nodes.',
+                                type: 'client_error',
+                                errors: [
+                                    {
+                                        code: 'flow_with_trigger_nodes_requires_use_permission',
+                                        detail: 'This flow contains trigger nodes.',
+                                        attr: null,
+                                        context: null,
+                                    },
+                                ],
                             },
                         })
                 )

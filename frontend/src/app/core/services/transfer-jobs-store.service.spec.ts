@@ -227,7 +227,12 @@ describe('TransferJobsStoreService', () => {
             answerLoad(COMPLETED_EXPORT);
 
             store.download(COMPLETED_EXPORT as ExportTransferJob);
-            httpMock.expectOne(TICKET_URL).flush({ detail }, { status, statusText: 'Refused' });
+            httpMock
+                .expectOne(TICKET_URL)
+                .flush(
+                    { type: 'client_error', errors: [{ code: 'unknown', detail: detail, attr: null, context: null }] },
+                    { status, statusText: 'Refused' }
+                );
 
             expect(errorToasts()).toEqual([shown]);
             answerLoad();
@@ -240,7 +245,13 @@ describe('TransferJobsStoreService', () => {
             TestBed.inject(TransferJobsService)
                 .downloadExport({ id: 'job-1', kind: 'export', orgId: 7 }, 'Orders.zip')
                 .subscribe({ error: () => undefined });
-            httpMock.expectOne(TICKET_URL).flush({ detail: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+            httpMock.expectOne(TICKET_URL).flush(
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'unknown', detail: 'Not found.', attr: null, context: null }],
+                },
+                { status: 404, statusText: 'Not Found' }
+            );
 
             answerLoad();
             expect(store.jobs()).toEqual([]);
@@ -344,9 +355,13 @@ describe('TransferJobsStoreService', () => {
         answerLoad(queued);
 
         store.clearJob(queued);
-        httpMock
-            .expectOne('/api/transfer-jobs/job-1/')
-            .flush({ code: 'job_running', message: 'The job is running.' }, { status: 409, statusText: 'Conflict' });
+        httpMock.expectOne('/api/transfer-jobs/job-1/').flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'job_running', detail: 'The job is running.', attr: null, context: null }],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
 
         expect(store.jobs()).toHaveLength(1);
         expectFullList();
@@ -369,7 +384,13 @@ describe('TransferJobsStoreService', () => {
         store.clearAll();
         httpMock
             .expectOne((request) => request.url === '/api/transfer-jobs/clear/' && request.method === 'POST')
-            .flush({ message: 'The server is busy.' }, { status: 500, statusText: 'Server Error' });
+            .flush(
+                {
+                    type: 'server_error',
+                    errors: [{ code: 'unknown', detail: 'The server is busy.', attr: null, context: null }],
+                },
+                { status: 500, statusText: 'Server Error' }
+            );
 
         expect(store.isClearingAll()).toBe(false);
         answerLoad();

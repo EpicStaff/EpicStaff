@@ -67,7 +67,7 @@ def test_changing_a_venv_that_ticked_code_runs_in_needs_those_boxes(
     allowed = admin_client.patch(f"/api/venvs/{venv.pk}/", {"libs": ["requests"]}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["missing_grants"] == ["read", "write"]
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert upstream.call_count == 1
 
@@ -108,7 +108,7 @@ def test_flipping_where_a_library_comes_from_is_a_change_the_boxes_guard(
         allowed = admin_client.patch(f"/api/venvs/{venv.pk}/", {"libs": flipped}, format="json")
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["missing_grants"] == ["read", "write"]
+    assert refused.data["errors"][0]["context"] == {"missing_grants": ["read", "write"]}
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert upstream.call_count == 1
 

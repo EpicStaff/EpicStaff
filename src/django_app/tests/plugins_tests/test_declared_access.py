@@ -34,7 +34,7 @@ def weather_client_without_use(backend_plugin, service_account_platform, service
 
 def _assert_denied(response, code="permission_denied"):
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == code
+    assert response.json()["errors"][0]["code"] == code
 
 
 # ---- flows ----
@@ -159,4 +159,4 @@ def test_a_non_declarable_resource_type_is_refused_at_upload(installation, super
     with pytest.raises(InvalidPluginError) as raised:
         installation.upload(upload_file(data), len(data), superadmin)
 
-    assert [error["loc"] for error in raised.value.errors] == ["manifest.access[0].resource_type"]
+    assert list(raised.value.detail) == ["manifest.access[0].resource_type"]

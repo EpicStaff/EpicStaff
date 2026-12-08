@@ -12,6 +12,7 @@ from rest_framework import status
 
 from storage_credentials.services.org_credential_store import org_credential_store
 from tables.models import Session
+from tests.error_envelope import error_codes
 from tests.plugins_tests.service_account_helpers import runnable_graph
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -50,7 +51,7 @@ def test_an_org_without_its_storage_credential_gets_the_missing_credential_code(
     response = _run(client, graph)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, response.content
-    assert response.json()["code"] == "org_storage_credential_missing"
+    assert error_codes(response.json()) == ["org_storage_credential_missing"]
     assert Session.objects.get(graph=graph).status == Session.SessionStatus.ERROR
     redis_client_mock.publish.assert_not_called()
 
@@ -63,6 +64,6 @@ def test_a_storage_server_failure_still_gets_the_temporary_issue_code(
     response = _run(client, graph)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, response.content
-    assert response.json()["code"] == "temporary_credential_issue_error"
+    assert error_codes(response.json()) == ["temporary_credential_issue_error"]
     assert Session.objects.get(graph=graph).status == Session.SessionStatus.ERROR
     redis_client_mock.publish.assert_not_called()

@@ -1,5 +1,6 @@
 import { HttpErrorResponse, HttpRequest } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { extractErrorCode, extractServerMessage } from '@shared/utils';
 import { catchError, concatWith, defer, EMPTY, ignoreElements, Observable, of, shareReplay, tap } from 'rxjs';
 
 import { ORGANIZATION_HEADER } from '../../core/interceptors/active-org.interceptor';
@@ -191,16 +192,13 @@ function completion(source$: Observable<unknown>): Observable<never> {
 }
 
 /**
- * The 403's `code` and `message`. `blobErrorInterceptor` runs before this one sees the error, so a download's Blob
- * body is already parsed here.
+ * The 403's error code and message, read from the error envelope. `blobErrorInterceptor` runs before this one sees
+ * the error, so a download's Blob body is already parsed here.
  */
 function forbiddenBody(error: HttpErrorResponse): ForbiddenBody {
-    const body: unknown = error.error;
-    if (typeof body !== 'object' || body === null) return {};
-    const { code, message } = body as Record<string, unknown>;
     return {
-        code: typeof code === 'string' ? code : undefined,
-        message: typeof message === 'string' ? message : undefined,
+        code: extractErrorCode(error) ?? undefined,
+        message: extractServerMessage(error) ?? undefined,
     };
 }
 

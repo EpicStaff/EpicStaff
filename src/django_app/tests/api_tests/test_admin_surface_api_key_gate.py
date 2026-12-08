@@ -8,6 +8,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.models import ApiKey, Organization, OrganizationConfig, OrganizationUser, Role
 
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 ROLES_URL = "/api/admin/roles/"
@@ -64,7 +65,7 @@ def member_membership(member_only, acme):
 
 def _assert_forbidden(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json()) == ["permission_denied"]
 
 
 @pytest.fixture

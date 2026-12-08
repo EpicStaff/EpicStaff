@@ -24,6 +24,7 @@ from tables.models.graph_models import (
 from ai_models.models import LLMConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_codes
 
 
 CDT_URL = "/api/classification-decision-table-node/"
@@ -407,7 +408,7 @@ def test_cdt_condition_group_prompt_other_node_rejected(client_a, org_a):
     )
     # A prompt from another node is not node-local -> rejected, not silently dropped.
     assert resp.status_code == 400, resp.data
-    assert resp.data["code"] == "prompt_not_found"
+    assert error_codes(resp.data) == ["prompt_not_found"]
     assert not ClassificationConditionGroup.objects.filter(
         classification_decision_table_node=node_a
     ).exists()

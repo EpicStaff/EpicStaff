@@ -13,6 +13,7 @@ from tables.serializers.model_serializers.realtime_serializers import (
     OpenAIRealtimeConfigSerializer,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 DEAD_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"
 VALID_MODEL_NAME = "gpt-realtime-1.5"
@@ -93,8 +94,8 @@ def test_foreign_org_custom_model_is_rejected_like_a_nonexistent_one(
 
     assert foreign_resp.status_code == 400, foreign_resp.data
     assert nonexistent_resp.status_code == 400, nonexistent_resp.data
-    foreign_message = foreign_resp.data["message"].replace("secret-model", "<name>")
-    nonexistent_message = nonexistent_resp.data["message"].replace(
+    foreign_message = foreign_resp.data["errors"][0]["detail"].replace("secret-model", "<name>")
+    nonexistent_message = nonexistent_resp.data["errors"][0]["detail"].replace(
         "completely-made-up-model", "<name>"
     )
     # Same answer for both, so the error does not reveal another org's model exists.

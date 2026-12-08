@@ -27,7 +27,7 @@ def validate_creation(request):
 def _refused_fields(validate, body):
     with pytest.raises(FormValidationError) as caught:
         validate(body)
-    return [error["field"] for error in caught.value.errors]
+    return list(caught.value.field_errors)
 
 
 @pytest.mark.parametrize("submitted", ["x" * 256, ["Jane"]], ids=["over-255", "list"])

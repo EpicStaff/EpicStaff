@@ -35,6 +35,7 @@ from tables.services.secrets import secret_service
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PUBLIC_BASE_URL = "https://staff.example.com"
@@ -373,8 +374,8 @@ class TestTelegramOnAnOfflineTrigger:
         )
 
         assert response.status_code == status.HTTP_409_CONFLICT, response.content
-        assert response.json()["code"] == "telegram_registration_blocked"
-        assert response.json()["registration_blocker"]["code"] == "webhook_trigger_offline"
+        assert error_codes(response.json()) == ["telegram_registration_blocked"]
+        assert response.json()["errors"][0]["context"]["registration_blocker"]["code"] == "webhook_trigger_offline"
         assert telegram_api.endpoints == []
 
 

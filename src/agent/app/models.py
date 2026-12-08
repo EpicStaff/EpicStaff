@@ -9,6 +9,5 @@ migrated.  New code must import from ``shared.models.agent_service`` directly.
 from shared.models.agent_service import (  # noqa: F401
     AgentRequest,
     ContextAttachment,
-    LoopResult,
     ToolResult,
 )

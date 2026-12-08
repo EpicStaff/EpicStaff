@@ -14,14 +14,15 @@ import json
 
 from app.constants import FAILURE_STOP_REASONS
 from app.emitters.base import Emitter
-from app.exceptions import AgentServiceError
+from app.exceptions import LoopFailedError
 from app.loop.context import AgentContext
+from app.loop.result import LoopResult
 from app.loop.stop_policy import MaxIterAndNoToolCalls
 from app.output.enforcer import EnforcementResult, StructuredOutputEnforcer
 from app.output.schema import add_usage, as_object_schema, validate_output
 from app.runners.deps import RunnerDependencies
 from app.tools.registry import ToolRegistry
-from shared.models.agent_service import AgentSpec, LoopResult, StopReason, TokenUsage
+from shared.models.agent_service import AgentSpec, StopReason, TokenUsage
 
 
 def _default_max_iter() -> int:
@@ -71,7 +72,7 @@ async def run_task_through_loop(
       calls internally).
     - otherwise run the plain loop first; if it fails (a stop_reason in
       ``FAILURE_STOP_REASONS``) while an ``output_schema`` was requested,
-      raise ``AgentServiceError`` without ever invoking the enforcer.
+      raise ``LoopFailedError`` without ever invoking the enforcer.
     - if an ``output_schema`` was requested and the plain loop succeeded,
       use its final text as-is when it is JSON that already matches the
       schema (unless the loop hit max_iter); otherwise enforce it and fold
@@ -113,7 +114,7 @@ async def run_task_through_loop(
     result = await deps.loop.run(context, tools, emitter, stop)
 
     if output_schema and result.stop_reason in FAILURE_STOP_REASONS:
-        raise AgentServiceError(result.error or f"agent loop failed ({result.stop_reason})")
+        raise LoopFailedError(f"agent loop failed ({result.stop_reason})", result.failure)
 
     if output_schema:
         # A loop cut off by max_iter keeps text written before its last tool results.

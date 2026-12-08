@@ -5,7 +5,7 @@ import { FullEmbeddingConfig, FullLLMConfig, FullRealtimeConfig } from '@shared/
 import { TooltipOnOverflowDirective } from '../../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 
-/** A config any `app-llm-model-selector` kind offers. */
+/** A config the model selector offers, of any of the kinds it can pick from. */
 export type ModelSelectorConfig = FullLLMConfig | FullRealtimeConfig | FullEmbeddingConfig;
 
 /**
@@ -72,6 +72,11 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
                 transition:
                     border-color 0.15s ease,
                     background-color 0.15s ease;
+            }
+
+            /* No fill, the border only; before the hover rule, so hover still highlights it. */
+            .model-item.needs-review {
+                background-color: transparent;
             }
 
             .model-item:is(:hover, :focus-visible) {

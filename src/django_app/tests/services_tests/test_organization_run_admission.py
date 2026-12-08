@@ -17,6 +17,7 @@ from tables.services.run_admission import (
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.services_tests.session_trigger_creation_test import _stub_publish
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.django_db]
 
@@ -55,7 +56,7 @@ def test_a_superadmin_cannot_run_a_flow_of_a_deactivated_organization(
     )
 
     assert response.status_code == 409, response.content
-    assert response.json()["code"] == "organization_inactive"
+    assert error_codes(response.json()) == ["organization_inactive"]
     assert not Session.objects.exists()
 
 

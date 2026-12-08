@@ -3,13 +3,17 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 
 from agents.models import AgentDefaultSurface, AgentDefinition
-from agents.services.prompt_caching import prompt_caching_available
+from agents.services.prompt_caching import agent_prompt_caching_available
 from ai_models.models import LLMConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import Q
 from rbac.authorship import record_last_edits, resolve_author
 
 from tables.import_export.constants import MAX_REUSE_CANDIDATES, OWNED_SURFACE_ENTRIES_KEY
+from tables.import_export.default_model_choices import (
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+    source_default_llm_config_id,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.schemas import ImportSettings
@@ -34,6 +38,7 @@ from tables.import_export.utils import (
 # and immune to serializer/field additions.
 COMPARED_FIELDS = (
     "description",
+    "use_default_llm_config",
     "instruction_list",
     "metadata",
     "max_iter",
@@ -148,8 +153,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         llm_config_ids = set()
         if instance.llm_config_id:
             llm_config_ids.add(instance.llm_config_id)
-        if instance.fcm_llm_config_id:
-            llm_config_ids.add(instance.fcm_llm_config_id)
         if instance.fallback_llm_config_id:
             llm_config_ids.add(instance.fallback_llm_config_id)
         deps[EntityType.LLM_CONFIG] = list(llm_config_ids)
@@ -160,8 +163,26 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
 
         return deps
 
+    def extract_org_scoped_dependencies(self, instance: AgentDefinition, org_id: int) -> dict:
+        deps = self.extract_dependencies_from_instance(instance)
+        carried_id = source_default_llm_config_id(instance, org_id=instance.org_id)
+        if carried_id is not None:
+            deps[EntityType.LLM_CONFIG] = list({*deps[EntityType.LLM_CONFIG], carried_id})
+        return deps
+
     def export_entity(self, instance: AgentDefinition) -> dict:
         return self.serializer_class(instance).data
+
+    def export_entity_org_scoped(self, instance: AgentDefinition, org_id: int) -> dict:
+        """Export the agent with the default config it runs on, for another organization.
+
+        See `tables.import_export.default_model_choices`.
+        """
+        data = self.export_entity(instance)
+        carried_id = source_default_llm_config_id(instance, org_id=instance.org_id)
+        if carried_id is not None:
+            data[SOURCE_DEFAULT_LLM_CONFIG_KEY] = carried_id
+        return data
 
     def import_entity(
         self,
@@ -203,7 +224,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         data.pop("owned_surfaces", None)
         default_surfaces = data.pop("default_surfaces", [])
         old_llm_config_id = data.pop("llm_config", None)
-        old_fcm_llm_config_id = data.pop("fcm_llm_config", None)
         old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
         data.pop("id", None)
         normalize_legacy_agent_entry(data)
@@ -228,7 +248,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         self._assign_llm_configs(
             agent_definition,
             old_llm_config_id,
-            old_fcm_llm_config_id,
             old_fallback_llm_config_id,
             id_mapper,
         )
@@ -264,10 +283,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         )
 
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))
-        new_fcm_llm_config_id = id_mapper.get_or_none(
-            EntityType.LLM_CONFIG, data.get("fcm_llm_config")
-        )
-
         new_fallback_llm_config_id = id_mapper.get_or_none(
             EntityType.LLM_CONFIG, data.get("fallback_llm_config")
         )
@@ -277,23 +292,26 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         else:
             filters["llm_config_id"] = new_llm_config_id
 
-        if new_fcm_llm_config_id is None:
-            null_filters["fcm_llm_config_id__isnull"] = True
-        else:
-            filters["fcm_llm_config_id"] = new_fcm_llm_config_id
-
         if new_fallback_llm_config_id is None:
             null_filters["fallback_llm_config_id__isnull"] = True
         else:
             filters["fallback_llm_config_id"] = new_fallback_llm_config_id
 
         # Compare what create_entity would store for these configs.
-        if filters.get("prompt_caching_enabled") and not prompt_caching_available(
-            *LLMConfig.objects.select_related("model__llm_provider").filter(
-                id__in=[new_llm_config_id, new_fallback_llm_config_id]
+        if filters.get("prompt_caching_enabled"):
+            uses_default = filters["use_default_llm_config"]
+            configs_by_id = LLMConfig.objects.select_related("model__llm_provider").in_bulk(
+                [new_llm_config_id, new_fallback_llm_config_id]
             )
-        ):
-            filters["prompt_caching_enabled"] = False
+            # Only an agent on the default reads the organization it would be created in.
+            organization = resolve_import_organization(org_id) if uses_default else None
+            if not agent_prompt_caching_available(
+                configs_by_id.get(new_llm_config_id),
+                configs_by_id.get(new_fallback_llm_config_id),
+                use_default_llm_config=uses_default,
+                org_id=organization.id if organization else None,
+            ):
+                filters["prompt_caching_enabled"] = False
 
         # SQL narrows on stored columns; whether the owned and default surfaces
         # match is decided in Python.
@@ -426,31 +444,40 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         self,
         agent_definition: AgentDefinition,
         old_llm_config_id,
-        old_fcm_llm_config_id,
         old_fallback_llm_config_id,
         id_mapper: IDMapper,
     ):
-        new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
-        new_fcm_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_fcm_llm_config_id)
+        # The file is untrusted: an agent that uses the organization default keeps no
+        # own config, so the check constraint can never fail the import.
+        new_llm_config_id = (
+            None
+            if agent_definition.use_default_llm_config
+            else id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
+        )
         new_fallback_llm_config_id = id_mapper.get_or_none(
             EntityType.LLM_CONFIG, old_fallback_llm_config_id
         )
         # Two exported configs with identical content can resolve to one existing
         # row. The primary then wins and the fallback is dropped, because a
         # fallback equal to the primary violates the agent's check constraint.
-        # A fallback without a resolved primary is dropped too: the API rejects it.
-        if new_llm_config_id is None or new_fallback_llm_config_id == new_llm_config_id:
+        # A fallback without a primary (a resolved own config or the organization
+        # default) is dropped too: the API rejects it.
+        has_primary = new_llm_config_id is not None or agent_definition.use_default_llm_config
+        if not has_primary or new_fallback_llm_config_id == new_llm_config_id:
             new_fallback_llm_config_id = None
 
         configs_with_models = LLMConfig.objects.select_related("model__llm_provider")
         agent_definition.llm_config = configs_with_models.filter(id=new_llm_config_id).first()
-        agent_definition.fcm_llm_config = LLMConfig.objects.filter(id=new_fcm_llm_config_id).first()
         agent_definition.fallback_llm_config = configs_with_models.filter(
             id=new_fallback_llm_config_id
         ).first()
-        # The configs resolved here may run other models than in the source organization.
-        if not prompt_caching_available(
-            agent_definition.llm_config, agent_definition.fallback_llm_config
+        # The configs resolved here, and the target organization's default, may run other
+        # models than in the source organization.
+        if agent_definition.prompt_caching_enabled and not agent_prompt_caching_available(
+            agent_definition.llm_config,
+            agent_definition.fallback_llm_config,
+            use_default_llm_config=agent_definition.use_default_llm_config,
+            org_id=agent_definition.org_id,
         ):
             agent_definition.prompt_caching_enabled = False
         agent_definition.save()

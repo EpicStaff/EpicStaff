@@ -10,6 +10,7 @@ from tables.models import (
     SubGraphNode,
 )
 from rbac.models import Organization
+from tests.error_envelope import error_codes
 
 
 def _url(session_id: int, table_id: int, operation: str) -> str:
@@ -73,7 +74,7 @@ def test_only_the_system_api_key_may_call(request, api_client, running_session, 
     response = client.post(_url(running_session.id, table.id, "read"), {"keys": ["a"]}, format="json")
 
     assert response.status_code == 403
-    assert response.data["code"] == "permission_denied"
+    assert response.data["errors"][0]["code"] == "permission_denied"
 
 
 @pytest.mark.django_db
@@ -95,7 +96,7 @@ def test_only_an_active_session_may_use_its_tables(
 
     assert response.status_code == expected_status
     if expected_status == 409:
-        assert response.data["code"] == "key_value_session_not_active"
+        assert error_codes(response.data) == ["key_value_session_not_active"]
 
 
 def _foreign_table_used_by_the_flow(session, default_org, table):
@@ -135,7 +136,7 @@ def test_a_session_reaches_only_tables_its_flow_uses_in_its_org(
     response = system_client.post(_url(running_session.id, reached.id, operation), body, format="json")
 
     assert response.status_code == 404
-    assert response.data["code"] == "key_value_table_not_found"
+    assert response.data["errors"][0]["code"] == "key_value_table_not_found"
     assert "table_name" not in response.data
     assert "secret" not in response.content.decode()
     assert sorted(KeyValueTableEntry.objects.values_list("table_id", "key", "value")) == entries_before
@@ -217,7 +218,7 @@ def test_oversized_write_is_400(system_client, running_session, table):
     response = system_client.post(_url(running_session.id, table.id, "write"),
                                   {"entries": {"k": "x" * 262144}}, format="json")
     assert response.status_code == 400
-    assert response.data["code"] == "key_value_entry_value_too_large"
+    assert response.data["errors"][0]["code"] == "key_value_entry_value_too_large"
 
 
 @pytest.mark.django_db
@@ -235,7 +236,7 @@ def test_invalid_resolved_key_is_400(system_client, running_session, table, oper
     response = system_client.post(_url(running_session.id, table.id, operation), body, format="json")
 
     assert response.status_code == 400
-    assert response.data["code"] == "key_value_entry_key_invalid"
+    assert response.data["errors"][0]["code"] == "key_value_entry_key_invalid"
     assert list(KeyValueTableEntry.objects.filter(table=table).values_list("key", "value")) == [
         ("user_4 2", "dev data")
     ]
@@ -249,7 +250,7 @@ def test_delete_with_one_invalid_key_deletes_no_valid_key(system_client, running
                                   {"keys": ["valid", "user_4 2"]}, format="json")
 
     assert response.status_code == 400
-    assert response.data["code"] == "key_value_entry_key_invalid"
+    assert response.data["errors"][0]["code"] == "key_value_entry_key_invalid"
     assert "values" not in response.data
     assert KeyValueTableEntry.objects.filter(table=table, key="valid").exists()
 

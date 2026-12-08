@@ -68,11 +68,10 @@ class AgentDefinitionViewSet(
         # The write serializer's prompt caching rule reads the stored configs' models.
         "llm_config__model__llm_provider",
         "fallback_llm_config__model__llm_provider",
-        "fcm_llm_config",
         "realtime_agent",
     ).prefetch_related("default_surfaces__surface", "owned_surfaces", *authorship_prefetches())
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["llm_config", "fallback_llm_config", "fcm_llm_config"]
+    filterset_fields = ["llm_config", "fallback_llm_config"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

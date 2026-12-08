@@ -8,7 +8,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { EnterSubmitDirective } from '@shared/directives';
 import { LLMModel, LLMProvider } from '@shared/models';
 import { LlmModelsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, getProviderIconPath, isClientError } from '@shared/utils';
+import { getProviderIconPath, isClientError } from '@shared/utils';
 import { finalize } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
@@ -19,6 +19,7 @@ import { ErrorBannerComponent } from '../../error-banner/error-banner.component'
 import { ToggleSwitchComponent } from '../../form-controls';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { TooltipComponent } from '../../tooltip/tooltip.component';
+import { modelSaveErrorMessage } from '../model-save-error-message.util';
 
 export interface CreateLlmModelDialogData {
     provider: LLMProvider;
@@ -105,18 +106,11 @@ export class CreateLlmModelModalComponent implements OnInit {
             error: (error: HttpErrorResponse) => {
                 const fallback = this.isEditMode ? 'Failed to update model.' : 'Failed to create model.';
                 if (isClientError(error)) {
-                    this.errorMessage.set(this.clientErrorMessage(error, fallback));
+                    this.errorMessage.set(modelSaveErrorMessage(error, fallback));
                     return;
                 }
                 this.toastService.error(fallback);
             },
         });
-    }
-
-    private clientErrorMessage(error: HttpErrorResponse, fallback: string): string {
-        if (error.error?.code === 'built_in_model_immutable') {
-            return 'This model is a shared built-in and cannot be edited or deleted.';
-        }
-        return extractHttpErrorMessage(error, fallback);
     }
 }

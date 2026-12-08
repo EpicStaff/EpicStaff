@@ -5,6 +5,7 @@ from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool
 from rbac.models import Organization, OrganizationUser, Role
+from tests.error_envelope import error_text
 
 
 # ---- fixtures ----
@@ -116,7 +117,7 @@ def test_a_label_cannot_be_parented_under_the_other_scope(client_a, org_a, url, 
     resp = client_a.post(url, {"name": "Child", "parent": parent.id}, format="json")
 
     assert resp.status_code == 400
-    assert "parent" in resp.data["message"]
+    assert "parent" in error_text(resp.data)
     assert not Label.objects.filter(org=org_a, name="Child").exists()
 
 

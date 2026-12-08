@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 import pytest
 from litestar import status_codes
 
+from manager.application.ports import errors as port_errors
+from manager.domain import errors
 from manager.domain.enums import VenvStatus
 from tests.builders import make_library, make_venv
 
@@ -108,6 +110,89 @@ def test_retrieve_returns_the_venv(client, venv_repository):
     assert body["name"] == "data"
     assert body["status"] == "completed"
     assert [lib["name"] for lib in body["libs"]] == ["pandas"]
+
+
+GENERIC_FAILURE = "The build failed because of a server error."
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        pytest.param(
+            RuntimeError("[Errno 30] Read-only file system: '/var/lib/sandbox/venv-4711'"),
+            GENERIC_FAILURE,
+            id="unexpected-exception",
+        ),
+        pytest.param(
+            errors.CustomLibraryNameNotFoundError(name="acme-private-lib"),
+            "A custom library the virtual environment names isn't stored in the sandbox.",
+            id="library-not-stored",
+        ),
+        pytest.param(
+            errors.CustomLibraryNotPublishedError(name="acme-private-lib"),
+            "A custom library the virtual environment names has no built version yet.",
+            id="library-not-published",
+        ),
+        pytest.param(
+            errors.WheelNotBuiltError(wheel_id=4711, status="failed"),
+            "This version has no wheel file: it is still being built, or its build failed.",
+            id="id-bearing-domain-error",
+        ),
+        pytest.param(
+            port_errors.PackageVersionNotFoundError(package="pandas", specification=">=99"),
+            "Package 'pandas' has no version matching '>=99'.",
+            id="uv-failure-keeps-its-text",
+        ),
+        pytest.param(
+            port_errors.EnvironmentBuildError(),
+            "The environment couldn't be built.",
+            id="uv-generic-build-failure",
+        ),
+    ],
+)
+def test_retrieve_tells_why_a_build_failed_without_ids_or_internals(
+    client, venv_repository, failure, expected
+):
+    venv = make_venv(name="data")
+    venv.mark_as_failed(failure)
+    stored = venv_repository.seed(venv)[0]
+
+    response = client.get(f"/venvs/{stored.id}")
+
+    body = response.json()
+    assert (body["status"], body["error"]) == ("failed", expected)
+    assert "4711" not in response.text
+    assert "acme-private-lib" not in response.text
+
+
+def test_retrieve_answers_a_failure_code_it_does_not_know_with_the_generic_text(
+    client, venv_repository
+):
+    """A code written by a newer release, or renamed since, still reads as something."""
+    stored = venv_repository.seed(
+        make_venv(status=VenvStatus.FAILED, error_code="code_from_a_newer_release")
+    )[0]
+
+    assert client.get(f"/venvs/{stored.id}").json()["error"] == GENERIC_FAILURE
+
+
+def test_retrieve_of_a_build_failure_without_its_text_reads_as_the_fixed_text(
+    client, venv_repository
+):
+    """Rows the data migration coded from an earlier release's generic text keep no text."""
+    stored = venv_repository.seed(
+        make_venv(status=VenvStatus.FAILED, error_code="build_failed")
+    )[0]
+
+    assert client.get(f"/venvs/{stored.id}").json()["error"] == (
+        "The environment couldn't be built."
+    )
+
+
+def test_retrieve_has_no_error_for_a_venv_that_never_failed(client, venv_repository):
+    stored = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED))[0]
+
+    assert client.get(f"/venvs/{stored.id}").json()["error"] is None
 
 
 def test_create_returns_201_and_stores_the_venv(client, venv_repository):

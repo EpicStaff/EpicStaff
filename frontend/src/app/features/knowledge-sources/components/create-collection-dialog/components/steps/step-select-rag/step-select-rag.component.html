@@ -39,8 +39,9 @@
                 kind="embedding"
                 placeholder="Select embedding model"
                 ariaLabelledby="select-rag-embedder-label"
-                [(ngModel)]="selectedEmbedder"
+                [ngModel]="selectedEmbedder()"
                 [ngModelOptions]="{ standalone: true }"
+                (ngModelChange)="onSelectEmbedder($event)"
             />
         </div>
 

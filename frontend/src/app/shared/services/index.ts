@@ -13,6 +13,8 @@ export * from './execution-timeout-limits/execution-timeout-limits-storage.servi
 export * from './export-options-dialog/export-options-dialog.service';
 export * from './imported-entity-storages.service';
 export * from './labels-store.token';
+export * from './llms/default-models.service';
+export * from './llms/default-models-storage.service';
 export * from './llms/full-llm-config.service';
 export * from './llms/llm-config.service';
 export * from './llms/llm-config-storage.service';

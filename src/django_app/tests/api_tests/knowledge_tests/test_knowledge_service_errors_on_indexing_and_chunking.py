@@ -14,6 +14,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.clients.knowledge import KnowledgeClient
+from tests.error_envelope import error_codes
 
 pytestmark = pytest.mark.django_db
 
@@ -161,6 +162,6 @@ def test_knowledge_service_failure_keeps_its_status_without_the_upstream_body(
     response = endpoint.call(auth_client, naive_rag_document_config)
 
     assert response.status_code == expected_status
-    assert response.json()["code"] == expected_code
+    assert error_codes(response.json()) == [expected_code]
     for fragment in UPSTREAM_FRAGMENTS:
         assert fragment not in response.content.decode()

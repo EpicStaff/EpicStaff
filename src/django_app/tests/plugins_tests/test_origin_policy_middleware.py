@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from tests.error_envelope import error_codes
 from tests.plugins_tests.login_helpers import AUTHORIZE_URL, EPICSTAFF_ORIGIN, TOKEN_URL, WEATHER_ORIGIN, authorize, session_cookie
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("login_platform")]
@@ -35,7 +36,7 @@ def log_messages():
 
 
 def _assert_refused(response):
-    assert (response.status_code, response.json()["code"]) == (403, "plugin_origin_refused")
+    assert (response.status_code, error_codes(response.json())) == (403, ["plugin_origin_refused"])
     assert "Access-Control-Allow-Credentials" not in response.headers
     assert "Access-Control-Allow-Origin" not in response.headers
 
@@ -133,7 +134,7 @@ def flat_template(settings):
 def test_with_a_flat_template_the_plugin_s_own_origin_reaches_the_token_exchange(flat_template):
     response = APIClient().post(TOKEN_URL, {}, format="json", HTTP_ORIGIN="https://weather-app.example.com")
 
-    assert (response.status_code, response.json()["code"]) == (400, "invalid")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (400, "invalid")
     assert response["Access-Control-Allow-Origin"] == "https://weather-app.example.com"
 
 
@@ -158,7 +159,7 @@ def test_with_a_flat_template_the_zone_s_other_hosts_are_not_judged(flat_templat
 def test_the_token_exchange_from_the_exact_plugin_origin_reaches_the_view(plugin_page):
     response = plugin_page.post(TOKEN_URL, {}, format="json")
 
-    assert (response.status_code, response.json()["code"]) == (400, "invalid")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (400, "invalid")
     assert response["Access-Control-Allow-Origin"] == WEATHER_ORIGIN
 
 
@@ -303,7 +304,7 @@ def test_a_null_origin_is_not_refused_on_a_bearer_endpoint(jwt_tokens):
 
     response = client.post("/api/graphs/", {}, format="json")
 
-    assert response.json().get("code") != "plugin_origin_refused"
+    assert "plugin_origin_refused" not in [item["code"] for item in response.json().get("errors", [])]
     assert APIClient().post("/api/graphs/", {}, format="json", HTTP_ORIGIN="null").status_code == 401
 
 

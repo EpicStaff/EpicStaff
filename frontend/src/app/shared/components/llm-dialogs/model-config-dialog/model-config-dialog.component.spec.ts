@@ -252,7 +252,18 @@ function answerSchemasIfAsked(rendered: Rendered, model: string, schemas: ModelS
 
 function refuse(rendered: Rendered, url: string, errors: { field: string; reason: string }[]): void {
     saveButton(rendered.fixture).click();
-    rendered.http.expectOne(url).flush({ errors }, { status: 400, statusText: 'Bad Request' });
+    rendered.http.expectOne(url).flush(
+        {
+            type: 'client_error',
+            errors: errors.map(({ field, reason }) => ({
+                code: 'invalid',
+                detail: reason,
+                attr: field,
+                context: null,
+            })),
+        },
+        { status: 400, statusText: 'Bad Request' }
+    );
     rendered.fixture.detectChanges();
 }
 
@@ -822,7 +833,10 @@ describe('ModelConfigDialogComponent', () => {
             star('gpt-large').click();
             rendered.fixture.detectChanges();
             favoriteRequest(rendered, 'POST').flush(
-                { message: 'Unknown model.' },
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'not_found', detail: 'Unknown model.', attr: null, context: null }],
+                },
                 { status: 404, statusText: 'Not Found' }
             );
             rendered.fixture.detectChanges();

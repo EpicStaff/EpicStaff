@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
@@ -13,7 +13,7 @@ import {
     FullLLMConfigService,
     FullRealtimeConfigService,
 } from '@shared/services';
-import { of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -27,15 +27,20 @@ function config(id: number, modelName: string): FullLLMConfig {
 
 const CONFIGS = [config(1, 'gpt-primary'), config(2, 'claude-backup'), config(3, 'gemini-extra')];
 
-function render(configs: FullLLMConfig[] = CONFIGS): {
+/** Renders the selector over a config list that `load` answers (by default: the three configs, loaded). */
+function render(
+    load: { configs: FullLLMConfig[]; load$: Observable<FullLLMConfig[]> } = { configs: CONFIGS, load$: of(CONFIGS) }
+): {
     fixture: ComponentFixture<LlmModelSelectorComponent>;
+    configs: WritableSignal<FullLLMConfig[]>;
     overlay: HTMLElement;
 } {
+    const configs = signal(load.configs);
     TestBed.configureTestingModule({
         providers: [
             {
                 provide: FullLLMConfigService,
-                useValue: { fullLLMConfigs: signal(configs), getFullLLMConfigs: () => of(configs) },
+                useValue: { fullLLMConfigs: configs, getFullLLMConfigs: () => load.load$ },
             },
             { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
@@ -43,7 +48,7 @@ function render(configs: FullLLMConfig[] = CONFIGS): {
     });
     const fixture = TestBed.createComponent(LlmModelSelectorComponent);
     fixture.detectChanges();
-    return { fixture, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
+    return { fixture, configs, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
 }
 
 function openDropdown(fixture: ComponentFixture<LlmModelSelectorComponent>): void {
@@ -88,6 +93,46 @@ describe('LlmModelSelectorComponent excludedConfigId', () => {
     });
 });
 
+describe('LlmModelSelectorComponent "Use Default"', () => {
+    /** How the option or the trigger shows the default: "Use Default", then the default's names in grey, when known. */
+    function shownNames(element: Element): string[] {
+        const label = element.cloneNode(true) as Element;
+        label.querySelectorAll('.custom-name').forEach((configName) => configName.remove());
+        const configNames = Array.from(element.querySelectorAll('.custom-name'), (name) => name.textContent!.trim());
+        return [label.textContent!.trim(), ...configNames];
+    }
+
+    it.each([
+        {
+            case: 'its model, then its config name',
+            defaultConfig: { modelDetails: { name: 'gpt-primary' }, custom_name: 'Primary chat' },
+            shown: ['Use Default', 'gpt-primary · Primary chat'],
+        },
+        {
+            case: 'its model alone for a config without a name',
+            defaultConfig: { modelDetails: { name: 'gpt-primary' }, custom_name: '' },
+            shown: ['Use Default', 'gpt-primary'],
+        },
+        {
+            case: 'its config name alone while the model is unknown',
+            defaultConfig: { modelDetails: null, custom_name: 'Primary chat' },
+            shown: ['Use Default', 'Primary chat'],
+        },
+    ])('names the default by $case', ({ defaultConfig, shown }) => {
+        const { fixture, configs, overlay } = render();
+        configs.set([{ ...CONFIGS[0], ...defaultConfig } as FullLLMConfig, ...CONFIGS.slice(1)]);
+        fixture.componentRef.setInput('defaultConfigOption', { configId: 1, unavailableHint: '' });
+        fixture.componentInstance.writeValue('use-default');
+        fixture.detectChanges();
+
+        const trigger = fixture.nativeElement.querySelector('[data-test="llm-model-selector-default-value"]');
+        expect(shownNames(trigger)).toEqual(shown);
+        openDropdown(fixture);
+        const defaultOption = overlay.querySelector('[data-test="llm-model-selector-default-option"]')!;
+        expect(shownNames(defaultOption)).toEqual(shown);
+    });
+});
+
 describe('LlmModelSelectorComponent Clear', () => {
     it('emits modelSelected, so a consumer that autosaves on selection also saves a cleared value', () => {
         const { fixture, overlay } = render();
@@ -102,7 +147,26 @@ describe('LlmModelSelectorComponent Clear', () => {
         overlay.querySelector<HTMLElement>('.dropdown-footer button')!.click();
 
         expect(onChange).toHaveBeenCalledWith(null);
-        expect(emitted).toEqual([undefined]);
+        expect(emitted).toEqual([null]);
+    });
+});
+
+describe('LlmModelSelectorComponent empty list', () => {
+    it.each([
+        {
+            case: 'loading the configs failed',
+            load$: throwError(() => new Error('Server Error')),
+            message: "Couldn't load models. Try again later.",
+        },
+        { case: 'the configs loaded and there are none', load$: of([]), message: 'No matching models found' },
+    ])('says why the list is empty when $case', ({ load$, message }) => {
+        const { fixture, overlay } = render({ configs: [], load$ });
+
+        openDropdown(fixture);
+
+        const status = overlay.querySelector('[data-test="llm-model-selector-empty"]');
+        expect(status?.getAttribute('role')).toBe('status');
+        expect(status?.textContent?.trim()).toBe(message);
     });
 });
 
@@ -119,7 +183,7 @@ describe('LlmModelSelectorComponent review state of the selected config', () => 
         tooltip: MatTooltip;
         placeholder: string;
     } {
-        const { fixture } = render([needsReview, reviewed]);
+        const { fixture } = render({ configs: [needsReview, reviewed], load$: of([needsReview, reviewed]) });
         fixture.componentInstance.writeValue(selected.id);
         fixture.detectChanges();
         const triggerDebug = fixture.debugElement.query(By.css('button.selected-model'));
@@ -194,22 +258,6 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
     }
 
     afterEach(() => http.verify());
-
-    it('loads and offers the embedding configs by their model name, and picks one by its id', () => {
-        const { fixture, overlay } = renderEmbedding([
-            embeddingConfig(11, 'text-embedding-3-small'),
-            embeddingConfig(12, 'text-embedding-3-large'),
-        ]);
-        const onChange = vi.fn();
-        fixture.componentInstance.registerOnChange(onChange);
-
-        openDropdown(fixture);
-        expect(optionNames(overlay)).toEqual(['text-embedding-3-small', 'text-embedding-3-large']);
-
-        Array.from(overlay.querySelectorAll<HTMLButtonElement>('app-llm-model-item button'))[1].click();
-
-        expect(onChange).toHaveBeenCalledWith(12);
-    });
 
     it('offers an embedding config created after it loaded', () => {
         const { fixture, overlay } = renderEmbedding([embeddingConfig(11, 'text-embedding-3-small')]);

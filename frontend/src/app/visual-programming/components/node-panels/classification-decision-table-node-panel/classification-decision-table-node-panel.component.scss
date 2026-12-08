@@ -49,7 +49,7 @@
 // Header fields row
 .panel-node-header {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     min-width: 0; /* prevent overflow */
     gap: 1rem;
     padding: 20px 16px;
@@ -71,8 +71,17 @@
     }
 }
 
-// A grid cell of the header: lets the selector inside shrink to the column.
+// The model select has no label of its own: the label above it, as the selects of the row have.
+.default-llm-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+// Laid out like the Default LLM field.
 .fallback-llm-field {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
 }
 

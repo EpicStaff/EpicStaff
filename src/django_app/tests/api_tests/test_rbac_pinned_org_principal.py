@@ -59,6 +59,7 @@ from tables.throttles import NotifyEmailThrottle
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes
 
 pytestmark = pytest.mark.django_db
 
@@ -232,7 +233,7 @@ def test_another_orgs_header_answers_404_organization_not_found(plugin_client, p
     response = plugin_client(principal, org_id=beta.id).get("/api/graphs/")
 
     assert response.status_code == 404, response.content
-    assert response.json()["code"] == "organization_not_found"
+    assert response.json()["errors"][0]["code"] == "organization_not_found"
 
 
 def test_inactive_pinned_org_answers_403(plugin_client, principal, acme):
@@ -242,7 +243,7 @@ def test_inactive_pinned_org_answers_403(plugin_client, principal, acme):
     response = plugin_client(principal).get("/api/graphs/")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "organization_deactivated"
+    assert response.json()["errors"][0]["code"] == "organization_deactivated"
 
 
 # ---- Gates ----
@@ -330,7 +331,7 @@ def test_person_only_surfaces_refuse_a_plugin_credential(plugin_client, principa
     response = getattr(plugin_client(principal), method)(path, {}, format="json")
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json()) == ["permission_denied"]
 
 
 def test_purges_refuse_a_plugin_credential(plugin_client, principal):
@@ -339,7 +340,7 @@ def test_purges_refuse_a_plugin_credential(plugin_client, principal):
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["code"] == "permission_denied"
+    assert error_codes(response.json()) == ["permission_denied"]
 
 
 def test_plugin_credential_creates_a_secret_without_reading_it_back(plugin_client, principal, acme):

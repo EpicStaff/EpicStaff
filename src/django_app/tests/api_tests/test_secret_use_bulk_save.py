@@ -8,6 +8,7 @@ from tables.models.graph_models import Graph, PythonNode, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
+from tests.error_envelope import details_by_attr
 
 NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 
@@ -224,11 +225,9 @@ def test_bulk_save_telegram_bot_key_change_without_use_denied(
     )
 
     assert response.status_code == 400, response.json()
-    errors = response.json()["errors"]
-    assert list(errors) == ["telegram_trigger_node_list"]
-    [item] = errors["telegram_trigger_node_list"]
-    assert item["index"] == 0
-    assert list(item["errors"]) == ["telegram_bot_api_key_secret_id"]
+    assert list(details_by_attr(response.json())) == [
+        "telegram_trigger_node_list.0.telegram_bot_api_key_secret_id"
+    ]
     graph.refresh_from_db()
     telegram_node.refresh_from_db()
     assert graph.save_version == before

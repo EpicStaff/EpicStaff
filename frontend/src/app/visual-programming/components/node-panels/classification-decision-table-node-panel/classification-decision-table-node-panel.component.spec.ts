@@ -1,15 +1,18 @@
+import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, input, output, Provider, signal } from '@angular/core';
+import { ApplicationRef, Component, input, NgZone, NO_ERRORS_SCHEMA, output, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { FFlowModule, FZoomDirective } from '@foblex/flow';
 import {
     ConfirmationDialogService,
     ExecutionTimeoutFieldComponent,
     ExecutionTimeoutFormField,
+    JsonEditorComponent,
 } from '@shared/components';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { ActionCode, GetDefaultModelsResponse, NodeType, ResourceCode } from '@shared/models';
 import { FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of } from 'rxjs';
 
@@ -21,7 +24,11 @@ import {
 } from '../../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { generatePortsForClassificationDecisionTableNode, generatePortsForNode } from '../../../core/helpers/helpers';
-import { CdtExplanation, CdtExplanations } from '../../../core/models/classification-decision-table.model';
+import {
+    CdtExplanation,
+    CdtExplanations,
+    ClassificationDecisionTableData,
+} from '../../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../../core/models/decision-table.model';
 import { FlowModel } from '../../../core/models/flow.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../../../core/models/node.model';
@@ -35,6 +42,8 @@ import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../.
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
+import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
+import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import {
     CdtEnableContinueRequest,
@@ -169,6 +178,22 @@ function configurePanelTestBed({ isPreview = false, providers = [] as Provider[]
         remove: { imports: [ClassificationDecisionTableGridComponent, CodeEditorComponent] },
         add: { imports: [GridStubComponent, CodeEditorStubComponent] },
     });
+}
+
+/** Answers the panel's request for the organization's default models. */
+function answerDefaultModels(models: Partial<GetDefaultModelsResponse>): void {
+    TestBed.inject(HttpTestingController)
+        .expectOne((request) => request.url.endsWith('default-models/'))
+        .flush({
+            id: 1,
+            agent_llm_config: null,
+            flow_assistant_llm_config: null,
+            cdt_llm_config: null,
+            embedding_config: null,
+            voice_llm_config: null,
+            transcription_llm_config: null,
+            ...models,
+        } satisfies GetDefaultModelsResponse);
 }
 
 /** jsdom has no ResizeObserver, which the overflow tooltips rendered here (as in app-select) need. */
@@ -746,6 +771,285 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
     });
 });
 
+describe('ClassificationDecisionTableNodePanelComponent — the Default LLM select', () => {
+    const TRIAGE_MODEL = 3;
+    const ORG_DEFAULT = 6;
+
+    function llmConfig(id: number, name: string): FullLLMConfig {
+        const modelName = name.toLowerCase().replaceAll(' ', '-');
+        return { id, custom_name: name, modelDetails: { name: modelName }, providerDetails: null } as FullLLMConfig;
+    }
+
+    const LLM_CONFIGS = [llmConfig(TRIAGE_MODEL, 'Triage model'), llmConfig(ORG_DEFAULT, 'Org default model')];
+
+    let fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+
+    /**
+     * The live panel on a table with `defaultLlm`, the organization's default table model being `orgDefault`:
+     * `'loading'` leaves the defaults request unanswered, `'failed'` answers it with a server error.
+     */
+    function open(
+        defaultLlm: Partial<ClassificationDecisionTableData>,
+        orgDefault: number | null | 'loading' | 'failed'
+    ): HTMLElement {
+        configurePanelTestBed({
+            providers: [
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal(LLM_CONFIGS), getFullLLMConfigs: () => of(LLM_CONFIGS) },
+                },
+            ],
+        });
+        const node = tableNode();
+        fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, ...defaultLlm } },
+        } as ClassificationDecisionTableNodeModel);
+        fixture.detectChanges();
+        if (orgDefault === 'failed') {
+            TestBed.inject(HttpTestingController)
+                .expectOne((request) => request.url.endsWith('default-models/'))
+                .flush('boom', { status: 500, statusText: 'Server Error' });
+        } else if (orgDefault !== 'loading') {
+            answerDefaultModels({ cdt_llm_config: orgDefault });
+        }
+        fixture.detectChanges();
+        return fixture.nativeElement;
+    }
+
+    const trigger = (root: HTMLElement): HTMLElement =>
+        root.querySelector<HTMLElement>('.default-llm-field app-llm-model-selector .selected-model')!;
+    const overlay = (): HTMLElement => TestBed.inject(OverlayContainer).getContainerElement();
+
+    function openSelect(root: HTMLElement): void {
+        trigger(root).click();
+        fixture.detectChanges();
+    }
+
+    function pick(root: HTMLElement, choice: 'Triage model' | 'Use Default' | 'Clear'): void {
+        openSelect(root);
+        const target =
+            choice === 'Triage model'
+                ? Array.from(overlay().querySelectorAll<HTMLElement>('.model-item')).find((item) =>
+                      item.textContent?.includes(choice)
+                  )
+                : Array.from(overlay().querySelectorAll<HTMLElement>('button')).find((button) =>
+                      button.textContent?.trim().startsWith(choice)
+                  );
+        target!.click();
+        fixture.detectChanges();
+    }
+
+    it.each([
+        {
+            choice: 'Triage model' as const,
+            from: { default_llm_config: null, use_default_llm_config: true },
+            saved: { default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
+        },
+        {
+            choice: 'Use Default' as const,
+            from: { default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
+            saved: { default_llm_config: null, use_default_llm_config: true },
+        },
+        {
+            choice: 'Clear' as const,
+            from: { default_llm_config: null, use_default_llm_config: true },
+            saved: { default_llm_config: null, use_default_llm_config: false },
+        },
+    ])('saves the table with the Default LLM picked: $choice', ({ choice, from, saved }) => {
+        const root = open(from, ORG_DEFAULT);
+
+        pick(root, choice);
+
+        expect(fixture.componentInstance.onSaveSilently()?.data.table).toMatchObject(saved);
+    });
+
+    it("shows a table on the default by the organization's default model", () => {
+        const root = open({ default_llm_config: null, use_default_llm_config: true }, ORG_DEFAULT);
+
+        const shownNames = Array.from(trigger(root).querySelectorAll('.model-name, .custom-name'), (name) =>
+            name.textContent?.trim()
+        );
+        expect(shownNames).toEqual(['Use Default', 'org-default-model · Org default model']);
+    });
+
+    it.each([
+        { when: 'while the defaults are loading', orgDefault: 'loading' as const, disabled: false, hint: null },
+        { when: 'after the defaults failed to load', orgDefault: 'failed' as const, disabled: false, hint: null },
+        {
+            when: 'once loaded while the organization has none',
+            orgDefault: null,
+            disabled: true,
+            hint: 'No default Classification Decision Table LLM is set. Set one in Settings > AI Models.',
+        },
+    ])('offers "Use Default" disabled=$disabled, hint=$hint, $when', ({ orgDefault, disabled, hint }) => {
+        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, orgDefault);
+
+        openSelect(root);
+
+        const option = Array.from(overlay().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+            button.textContent?.trim().startsWith('Use Default')
+        )!;
+        expect(option.textContent?.trim()).toBe('Use Default');
+        expect(option.disabled).toBe(disabled);
+        const hintId = option.getAttribute('aria-describedby');
+        expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);
+        expect(overlay().textContent?.includes('No default')).toBe(hint !== null);
+    });
+
+    it("hands the grid the organization's default once the Default LLM is switched to it, on the next table too", () => {
+        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, ORG_DEFAULT);
+        const gridDefaultLlm = (): unknown =>
+            (
+                fixture.debugElement.query(By.directive(GridStubComponent)).componentInstance as GridStubComponent
+            ).defaultLlmId();
+        expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
+
+        pick(root, 'Use Default');
+        expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
+
+        // The panel switches to another table: it follows that table's Default LLM control, not the first one's.
+        const other = tableNode();
+        fixture.componentRef.setInput('node', {
+            ...other,
+            id: 'table2',
+            data: {
+                ...other.data,
+                table: { ...other.data.table, default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
+            },
+        } as ClassificationDecisionTableNodeModel);
+        fixture.detectChanges();
+        expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
+
+        pick(root, 'Use Default');
+        expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
+    });
+
+    it('names the select by its visible label', () => {
+        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, ORG_DEFAULT);
+
+        const labelId = trigger(root).getAttribute('aria-labelledby')?.split(' ')[0];
+        expect(document.getElementById(labelId!)?.textContent?.trim()).toBe('Default LLM (all prompts)');
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — explaining a rule of a table on the default model', () => {
+    const ORG_DEFAULT = 9;
+    const EXPLAINABLE_ROWS = [
+        rule({ group_name: 'Approve', route_code: 'approve', expression: 'score > 0.8', order: 1 }),
+        rule({ group_name: 'Reject', route_code: 'reject', expression: 'score < 0.2', order: 2 }),
+    ];
+
+    afterEach(() => {
+        TestBed.inject(Dialog).closeAll();
+        document.querySelectorAll('.cdk-overlay-container').forEach((element) => (element.innerHTML = ''));
+    });
+
+    function renderOverlay(): void {
+        TestBed.inject(NgZone).run(() => TestBed.inject(ApplicationRef).tick());
+    }
+
+    it("asks for the explanation on the organization's default model, which the server does not resolve", () => {
+        const explainApi = { explain: vi.fn(() => of({ explanations: [], failures: [] })) };
+        configurePanelTestBed({ providers: [{ provide: CdtExplainApiService, useValue: explainApi }] });
+        TestBed.overrideComponent(CdtDecisionTreeDialogComponent, {
+            remove: { imports: [FFlowModule, FZoomDirective] },
+            add: { schemas: [NO_ERRORS_SCHEMA] },
+        });
+        TestBed.overrideComponent(CdtDecisionTreeBlockComponent, {
+            remove: { imports: [FFlowModule] },
+            add: { schemas: [NO_ERRORS_SCHEMA] },
+        });
+        const node = {
+            ...tableNode(),
+            data: {
+                name: 'Triage',
+                table: {
+                    condition_groups: EXPLAINABLE_ROWS,
+                    prompts: {},
+                    default_llm_config: null,
+                    use_default_llm_config: true,
+                },
+            },
+            ports: generatePortsForClassificationDecisionTableNode(NODE_ID, EXPLAINABLE_ROWS),
+        } as unknown as ClassificationDecisionTableNodeModel;
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        const fixture = renderPanel(node);
+        answerDefaultModels({ cdt_llm_config: ORG_DEFAULT });
+        fixture.detectChanges();
+
+        fixture.componentInstance.openDecisionTree();
+        renderOverlay();
+        const approveBlock = [...document.querySelectorAll<HTMLElement>('app-cdt-decision-tree-block')].find(
+            (block) => block.querySelector('.cdt-tree-block__title')?.textContent?.trim() === 'Approve'
+        )!;
+        approveBlock.querySelector<HTMLElement>('.cdt-tree-block__body')!.click();
+        renderOverlay();
+        document.querySelector<HTMLButtonElement>('app-cdt-decision-tree-detail .cdt-tree-detail__explain')!.click();
+        renderOverlay();
+
+        expect(explainApi.explain).toHaveBeenCalledTimes(1);
+        expect((explainApi.explain.mock.calls[0] as unknown[])[1]).toMatchObject({ llm_config: ORG_DEFAULT });
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — the LLM Override select of a prompt', () => {
+    const llmPrompt = {
+        prompt_text: 'Classify',
+        llm_config: null,
+        output_schema: { type: 'object' },
+        result_variable: 'result',
+        variable_mappings: {},
+    };
+    let fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+
+    beforeEach(() => {
+        configurePanelTestBed();
+        // The JSON editor runs Monaco, which jsdom cannot.
+        TestBed.overrideComponent(ClassificationDecisionTableNodePanelComponent, {
+            remove: { imports: [JsonEditorComponent] },
+            add: { schemas: [NO_ERRORS_SCHEMA] },
+        });
+        const node = tableNode();
+        const prompts = { 'My prompt': { ...llmPrompt }, 'Other prompt': { ...llmPrompt } };
+        fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, prompts } },
+        } as ClassificationDecisionTableNodeModel);
+        fixture.detectChanges();
+        fixture.componentInstance.activeTab.set('prompts');
+        fixture.detectChanges();
+    });
+
+    /** Opens the card of `promptId` and returns the ids its LLM Override select is labelled by. */
+    function labelledByOfOpenedCard(promptId: string): string[] {
+        const card = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.prompt-card')
+        ).find((candidate) => candidate.querySelector('.prompt-id')?.textContent?.trim() === promptId)!;
+        card.querySelector<HTMLElement>('.prompt-id')!.click();
+        fixture.detectChanges();
+        const trigger = card.querySelector<HTMLElement>('app-llm-model-selector .selected-model')!;
+        return trigger.getAttribute('aria-labelledby')!.split(' ');
+    }
+
+    it('is named by its visible label even when the prompt name holds spaces', () => {
+        const ids = labelledByOfOpenedCard('My prompt');
+
+        expect(ids.every((id) => document.getElementById(id) !== null)).toBe(true);
+        expect(document.getElementById(ids[0])?.textContent?.trim()).toBe('LLM Override');
+    });
+
+    it('gets a label of its own on each prompt', () => {
+        const [firstLabelId] = labelledByOfOpenedCard('My prompt');
+        const [secondLabelId] = labelledByOfOpenedCard('Other prompt');
+
+        expect(document.getElementById(secondLabelId)?.textContent?.trim()).toBe('LLM Override');
+        expect(secondLabelId).not.toBe(firstLabelId);
+    });
+});
+
 describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', () => {
     function llmConfig(id: number, modelName: string): FullLLMConfig {
         return {
@@ -782,7 +1086,10 @@ describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', (
             ...node,
             data: { ...node.data, table: { ...node.data.table, fallback_llm_config: fallbackLlmConfig } },
         } as ClassificationDecisionTableNodeModel);
-        const field = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.fallback-llm-mark')!;
+        // The header holds two model selects (Default and Fallback); this is the Fallback one's diff mark.
+        const field = (fixture.nativeElement as HTMLElement)
+            .querySelector('.fallback-llm-field')!
+            .closest<HTMLElement>('app-diff-field-mark')!;
         return { fixture, field };
     }
 
@@ -822,7 +1129,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', (
     it('shows the fallback LLM without a selector to open in a read-only editor', () => {
         const { field } = render({ fallbackLlmConfig: 4, isPreview: true });
 
-        expect(field.querySelector('button')).toBeNull();
+        expect(field.querySelector('app-llm-model-selector button')).toBeNull();
         expect(field.querySelector('.selected-model.readonly')!.textContent).toContain('gpt-primary');
     });
 

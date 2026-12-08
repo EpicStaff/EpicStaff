@@ -122,7 +122,7 @@ def test_quickstart_apply_writes_only_the_active_orgs_default_models(db, django_
     # Both orgs' bundles are named "quickstart_openai"; only org B's configs may be picked.
     default_models = DefaultModels.objects.get(org=org_b)
     assert default_models.agent_llm_config_id == LLMConfig.objects.get(org=org_b).id
-    assert default_models.memory_embedding_config_id == EmbeddingConfig.objects.get(org=org_b).id
+    assert default_models.embedding_config_id == EmbeddingConfig.objects.get(org=org_b).id
     assert not DefaultModels.objects.filter(org=org_a).exists()
 
 
@@ -191,7 +191,7 @@ def _api_key_client(raw_key, org):
 def _assert_denied_without_quickstart_data(response):
     assert response.status_code == 403, response.content
     body = response.json()
-    assert body["code"] == "permission_denied"
+    assert body["errors"][0]["code"] == "permission_denied"
     assert QUICKSTART_STATUS_KEYS.isdisjoint(body)
     content = response.content.decode()
     assert "quickstart_openai" not in content

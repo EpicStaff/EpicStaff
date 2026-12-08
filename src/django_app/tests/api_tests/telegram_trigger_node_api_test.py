@@ -17,6 +17,7 @@ from tables.models.webhook_models import (
 )
 from tables.services.secrets import secret_encryption, secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -682,7 +683,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         response = auth_client.get(_webhook_info_url(node.id))
 
         assert response.status_code == 500, response.content
-        assert response.json()["code"] == "secret_resolution_error"
+        assert response.json()["errors"][0]["code"] == "secret_resolution_error"
         assert BOT_TOKEN not in response.content.decode()
         telegram_api.assert_not_called()
 
@@ -708,7 +709,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         response = auth_client.get(_webhook_info_url(node.id))
 
         assert response.status_code == 502, response.content
-        assert response.json()["code"] == "telegram_webhook_info_unavailable"
+        assert error_codes(response.json()) == ["telegram_webhook_info_unavailable"]
         assert BOT_TOKEN not in response.content.decode()
         assert telegram_api.call_count == 1
         assert not any(BOT_TOKEN in message for message in captured_logs)
@@ -727,7 +728,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         response = auth_client.get(_webhook_info_url(node.id))
 
         assert response.status_code == 422, response.content
-        assert response.json()["code"] == "telegram_bot_key_rejected"
+        assert error_codes(response.json()) == ["telegram_bot_key_rejected"]
         assert telegram_api.call_count == 1
         body = response.content.decode()
         assert BOT_TOKEN not in body
@@ -875,8 +876,9 @@ class TestTelegramTriggerNodeRegisterWebhook:
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 409, response.content
-        assert response.json()["code"] == "telegram_registration_blocked"
-        assert response.json()["registration_blocker"]["code"] == "no_telegram_secret"
+        [error] = response.json()["errors"]
+        assert error["code"] == "telegram_registration_blocked"
+        assert error["context"]["registration_blocker"]["code"] == "no_telegram_secret"
         assert telegram.endpoints == []
 
     def test_node_without_bot_key_returns_400(self, auth_client, default_org, telegram):
@@ -885,7 +887,7 @@ class TestTelegramTriggerNodeRegisterWebhook:
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 400, response.content
-        assert response.json()["code"] == "telegram_bot_key_not_configured"
+        assert response.json()["errors"][0]["code"] == "telegram_bot_key_not_configured"
         assert telegram.endpoints == []
 
     # A single attempt even on a connection error: the user can click again.
@@ -912,7 +914,7 @@ class TestTelegramTriggerNodeRegisterWebhook:
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 502, response.content
-        assert response.json()["code"] == "telegram_registration_failed"
+        assert error_codes(response.json()) == ["telegram_registration_failed"]
         assert telegram.endpoints == ["setWebhook"]
         body = response.content.decode()
         assert BOT_TOKEN not in body
@@ -935,7 +937,7 @@ class TestTelegramTriggerNodeRegisterWebhook:
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 422, response.content
-        assert response.json()["code"] == "telegram_bot_key_rejected"
+        assert error_codes(response.json()) == ["telegram_bot_key_rejected"]
         assert telegram.endpoints == ["setWebhook"]
         body = response.content.decode()
         assert BOT_TOKEN not in body

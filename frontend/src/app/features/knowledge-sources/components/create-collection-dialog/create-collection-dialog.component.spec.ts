@@ -1,13 +1,17 @@
-// Drives the collection wizard through its DOM: the steps are stand-ins, the RAG strategy is a fake, and the
-// collection cache is the real CollectionsStorageService over a faked API.
+// Drives the collection wizard through its DOM: the steps are stand-ins (except where a test renders the real
+// "Select RAG" over HttpTestingController), the RAG strategy is a fake, and the collection cache is the real
+// CollectionsStorageService over a faked API.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, input, model, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
-import { Observable, of, Subject } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { RagType } from '../../models/base-rag.model';
 import { CollectionStatus, CreateCollectionDtoResponse } from '../../models/collection.model';
@@ -142,6 +146,10 @@ class ResizeObserverStub {
 interface RenderOptions {
     created$?: Observable<boolean>;
     confirmationAnswer?: ConfirmationResult;
+    /** Opens the wizard of an existing collection ("Update RAG in Collection"). */
+    isUpdate?: boolean;
+    /** Renders the real "Select RAG" step; its model lists are served by the HttpTestingController. */
+    realSelectRagStep?: boolean;
 }
 
 let fixture: ComponentFixture<CreateCollectionDialogComponent>;
@@ -150,7 +158,12 @@ let startIndexing: Mock<RagCreationStrategy['startIndexing']>;
 let confirmIndexing: Mock<IndexingConfirmationDialogService['confirm']>;
 let closeDialog: Mock<() => void>;
 
-function render({ created$ = of(true), confirmationAnswer = false }: RenderOptions = {}): void {
+function render({
+    created$ = of(true),
+    confirmationAnswer = false,
+    isUpdate = false,
+    realSelectRagStep = false,
+}: RenderOptions = {}): void {
     createRag = vi.fn<RagCreationStrategy['create']>(() => created$);
     startIndexing = vi.fn<RagCreationStrategy['startIndexing']>(() => of(true));
     confirmIndexing = vi.fn<IndexingConfirmationDialogService['confirm']>(() => of(confirmationAnswer));
@@ -169,8 +182,11 @@ function render({ created$ = of(true), confirmationAnswer = false }: RenderOptio
     TestBed.configureTestingModule({
         imports: [CreateCollectionDialogComponent],
         providers: [
-            { provide: DIALOG_DATA, useValue: { collection_id: 1 } },
+            { provide: DIALOG_DATA, useValue: { collection_id: 1, isUpdate } },
             { provide: DialogRef, useValue: { close: closeDialog } },
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             { provide: RagStrategyFactory, useValue: { create: () => strategy } },
             {
                 provide: CollectionsApiService,
@@ -183,10 +199,15 @@ function render({ created$ = of(true), confirmationAnswer = false }: RenderOptio
             { provide: PermissionsService, useValue: { can: () => true } },
         ],
     });
-    TestBed.overrideComponent(CreateCollectionDialogComponent, {
-        remove: { imports: [StepUploadFilesComponent, StepSelectRagComponent] },
-        add: { imports: [StepUploadFilesStubComponent, StepSelectRagStubComponent] },
-    });
+    TestBed.overrideComponent(
+        CreateCollectionDialogComponent,
+        realSelectRagStep
+            ? { remove: { imports: [StepUploadFilesComponent] }, add: { imports: [StepUploadFilesStubComponent] } }
+            : {
+                  remove: { imports: [StepUploadFilesComponent, StepSelectRagComponent] },
+                  add: { imports: [StepUploadFilesStubComponent, StepSelectRagStubComponent] },
+              }
+    );
     // The collection as the wizard found it, before any RAG.
     TestBed.inject(CollectionsStorageService).updateOrCreateCollectionInCache(COLLECTION);
     fixture = TestBed.createComponent(CreateCollectionDialogComponent);
@@ -266,6 +287,23 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
 
         expect(startIndexing).toHaveBeenCalledTimes(startCount);
     });
+
+    it('says in a toast why indexing was refused when the configuration cannot show the error', () => {
+        const refusal = new HttpErrorResponse({
+            status: 400,
+            error: {
+                type: 'validation_error',
+                errors: [{ code: 'invalid', detail: 'Unknown document.', attr: 'document_ids', context: null }],
+            },
+        });
+        render({ confirmationAnswer: true });
+        startIndexing.mockReturnValue(throwError(() => refusal));
+        walkToSelectRag('Naive RAG', true);
+
+        clickButton('Save & run indexing');
+
+        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('document_ids: Unknown document.');
+    });
 });
 
 describe('CreateCollectionDialogComponent an unsaved document edit on the upload step', () => {
@@ -294,5 +332,65 @@ describe('CreateCollectionDialogComponent an unsaved document edit on the upload
 
         expect(host().querySelector('app-step-upload-files')).not.toBeNull();
         expect(host().querySelector('app-step-select-rag')).toBeNull();
+    });
+});
+
+describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
+    const DEFAULT_EMBEDDER_ID = 6;
+
+    afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+    function page<T>(results: T[]): object {
+        return { count: results.length, next: null, previous: null, results };
+    }
+
+    /** Opens "Select RAG", serves its embedding list and every defaults request; returns how many there were. */
+    function openSelectRag(): number {
+        clickButton('Add file');
+        clickButton('Next');
+        const backend = TestBed.inject(HttpTestingController);
+        backend.expectOne({ method: 'GET', url: '/api/embedding-configs/?limit=1000' }).flush(
+            page([
+                { id: 5, custom_name: 'Small embedder', model_name: 'text-embedding-3-small', provider: 'openai' },
+                {
+                    id: DEFAULT_EMBEDDER_ID,
+                    custom_name: 'Large embedder',
+                    model_name: 'text-embedding-3-large',
+                    provider: 'openai',
+                },
+            ])
+        );
+        const defaultsRequests = backend.match({ method: 'GET', url: '/api/default-models/' });
+        for (const request of defaultsRequests) {
+            request.flush({
+                id: 1,
+                agent_llm_config: null,
+                flow_assistant_llm_config: null,
+                cdt_llm_config: null,
+                embedding_config: DEFAULT_EMBEDDER_ID,
+                voice_llm_config: null,
+                transcription_llm_config: null,
+            });
+        }
+        fixture.detectChanges();
+        return defaultsRequests.length;
+    }
+
+    it.each([
+        ['a new collection', false],
+        ['"Update RAG in Collection"', true],
+    ])('the wizard of %s asks for the defaults once and preselects the default embedder', async (_wizard, isUpdate) => {
+        render({ isUpdate, realSelectRagStep: true });
+
+        expect(openSelectRag()).toBe(1);
+        // The Embedder's form control writes its value asynchronously.
+        await vi.runAllTimersAsync();
+        fixture.detectChanges();
+
+        const embedder = host().querySelector('[data-test="create-collection-embedder-select"] button')!;
+        const shownNames = Array.from(embedder.querySelectorAll('.model-name, .custom-name'), (name) =>
+            name.textContent!.trim()
+        );
+        expect(shownNames).toEqual(['text-embedding-3-large', 'Large embedder']);
     });
 });

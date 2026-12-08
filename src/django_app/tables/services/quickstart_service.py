@@ -1,3 +1,4 @@
+from ai_models.default_model_config import DefaultModelRole
 from ai_models.domain.specs import ModelKind
 from ai_models.models import (
     DefaultModels,
@@ -12,7 +13,6 @@ from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.model_access import ModelAccessService
 from django.db import transaction
-from django.forms.models import model_to_dict
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
 from src.shared.models import UserAction
@@ -43,6 +43,14 @@ class QuickstartModelNotAllowedError(QuickstartError):
 
 class QuickstartService(metaclass=SingletonMeta):
     QUICKSTART_TAG = "quickstart:latest"
+    # The DefaultModels roles a quickstart config fills. The voice and transcription
+    # defaults are deliberately left out: quickstart never changes them.
+    QUICKSTART_LLM_DEFAULT_FIELDS = (
+        DefaultModelRole.AGENT,
+        DefaultModelRole.FLOW_ASSISTANT,
+        DefaultModelRole.CLASSIFICATION_DECISION_TABLE,
+    )
+    QUICKSTART_EMBEDDING_DEFAULT_FIELDS = (DefaultModelRole.EMBEDDING,)
 
     # `llm_config` and `embedding_config` hold settings that replace the model's catalog
     # defaults in that provider's quickstart config, each only where the catalog allows it
@@ -242,45 +250,71 @@ class QuickstartService(metaclass=SingletonMeta):
             if new_config:
                 new_config.tags.add(tag)
 
-    def apply_to_default_models(self, config_name: str, *, org_id: int) -> DefaultModels:
-        """
-        Applies the given quickstart config to the organization's DefaultModels row.
-        Sets all relevant FKs based on what configs exist for that config_name.
+    def apply_to_default_models(
+        self, config_name: str, *, org_id: int, overwrite: bool
+    ) -> DefaultModels:
+        """Point the organization's LLM and embedding defaults at the given quickstart config.
 
+        The LLM config goes to every LLM role in `QUICKSTART_LLM_DEFAULT_FIELDS`, the
+        embedding config to `DefaultModelRole.EMBEDDING`. Voice and transcription defaults are never
+        touched.
+
+        Creates the organization's row if it has none, then reads it under a row lock held
+        until the write commits, so the "fill only empty defaults" check cannot act on a
+        value a concurrent update has already replaced. Writes only the fields it changed.
         Records an `updated` user action on the row when this changed it; an apply that
-        changed nothing records nothing, not even the request's fallback record.
+        changed nothing writes nothing and records nothing, not even the request's
+        fallback record.
+
+        Args:
+            overwrite: Replace defaults that are already set. Without it only empty
+                defaults are filled, so a user's own choices survive the automatic first apply.
         """
         llm = LLMConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
         embedding = EmbeddingConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
 
-        dm = DefaultModels.load_for_org(org_id)
-        defaults_before = model_to_dict(dm)
-        if llm:
-            dm.agent_llm_config = llm
-            dm.agent_fcm_llm_config = llm
-            dm.project_manager_llm_config = llm
-            dm.memory_llm_config = llm
-        if embedding:
-            dm.memory_embedding_config = embedding
-        changed = model_to_dict(dm) != defaults_before
-        dm.save()
-        if changed:
-            record_user_action(action=UserAction.UPDATED, org_id=org_id, target=dm)
-        else:
+        # Create first, then lock: SELECT ... FOR UPDATE cannot lock a row that does not exist.
+        created_or_existing = DefaultModels.load_for_org(org_id)
+        with transaction.atomic():
+            default_models = DefaultModels.objects.select_for_update().get(
+                pk=created_or_existing.pk
+            )
+            changed_fields = []
+            for field_names, config in (
+                (self.QUICKSTART_LLM_DEFAULT_FIELDS, llm),
+                (self.QUICKSTART_EMBEDDING_DEFAULT_FIELDS, embedding),
+            ):
+                if config is None:
+                    continue
+                for field_name in field_names:
+                    current_id = getattr(default_models, f"{field_name}_id")
+                    if current_id == config.id or (current_id is not None and not overwrite):
+                        continue
+                    setattr(default_models, field_name, config)
+                    changed_fields.append(field_name)
+            if changed_fields:
+                default_models.save(update_fields=changed_fields)
+                record_user_action(action=UserAction.UPDATED, org_id=org_id, target=default_models)
+        if not changed_fields:
             mark_request_handled()
-        return dm
+        return default_models
 
     def is_synced(self, last_config: dict, *, org_id: int) -> bool:
-        """
-        Returns True if the organization's DefaultModels FKs all point to the configs
-        from the given last_config dict.
+        """Return True if every default quickstart fills points at the configs in last_config.
+
+        Only the config types last_config holds are compared; with neither, it is False.
         """
         dm = DefaultModels.load_for_org(org_id)
         checks = []
-        if last_config.get("llm_config"):
-            checks.append(dm.agent_llm_config_id == last_config["llm_config"].id)
-        if last_config.get("embedding_config"):
-            checks.append(dm.memory_embedding_config_id == last_config["embedding_config"].id)
+        for field_names, config in (
+            (self.QUICKSTART_LLM_DEFAULT_FIELDS, last_config.get("llm_config")),
+            (self.QUICKSTART_EMBEDDING_DEFAULT_FIELDS, last_config.get("embedding_config")),
+        ):
+            if config is None:
+                continue
+            checks.extend(
+                getattr(dm, f"{field_name}_id") == config.id for field_name in field_names
+            )
         return bool(checks) and all(checks)
 
     def _bundle_secret_name(self, *, bundle_name: str) -> str:

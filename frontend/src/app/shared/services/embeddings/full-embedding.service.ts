@@ -17,8 +17,8 @@ export class FullEmbeddingConfigService {
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
 
     /**
-     * Reactive view over embedding configs with their model and provider names, which every config carries itself (the
-     * model list is too long to load for a lookup). Recomputes whenever the stored configs change.
+     * Reactive view over embedding configs with their model and provider names, which every config carries itself, so
+     * no model or provider list has to be loaded for a lookup. Recomputes whenever the stored configs change.
      */
     public readonly fullEmbeddingConfigs: Signal<FullEmbeddingConfig[]> = computed(() =>
         this.embeddingConfigStorage.configs().map((config) => ({
@@ -29,9 +29,8 @@ export class FullEmbeddingConfigService {
     );
 
     /**
-     * Ensures the configs are loaded and returns the combined list.
-     * After the load completes, the `fullEmbeddingConfigs` signal will reflect the same data
-     * and continue to track subsequent storage updates.
+     * Ensures the configs are loaded and returns the combined list. After the load completes, the
+     * `fullEmbeddingConfigs` signal reflects the same data and keeps tracking later storage updates.
      */
     getFullEmbeddingConfigs(): Observable<FullEmbeddingConfig[]> {
         return this.embeddingConfigStorage.getAllConfigs().pipe(map(() => this.fullEmbeddingConfigs()));

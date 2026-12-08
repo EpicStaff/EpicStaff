@@ -5,6 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
+from ai_models.models import DefaultModels
+from rbac.models import Organization
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -12,6 +14,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
     Graph,
 )
+from tests.error_envelope import details_by_attr, error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -202,8 +205,13 @@ def test_bulk_save_group_without_resolvable_prompt_unlinks_it(
 
 def _assert_item_rejected_and_rolled_back(resp, graph, version_before, node, *, index):
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    errors = resp.data["errors"]["classification_decision_table_node_list"]
-    assert [error["index"] for error in errors] == [index]
+    # Only the item at `index` is named: `classification_decision_table_node_list.<index>[.<field>]`.
+    rejected_items = {
+        attr.split(".")[1]
+        for attr in details_by_attr(resp.data)
+        if attr and attr.startswith("classification_decision_table_node_list.")
+    }
+    assert rejected_items == {str(index)}, resp.data
     # The whole save rolls back: the node, its group and the version are untouched.
     node.refresh_from_db()
     assert node.node_name == "cdt_prompt"
@@ -435,7 +443,7 @@ def test_per_node_post_soft_deleted_section_of_another_node_rejected(
     )
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert resp.json()["code"] == "section_id_conflict"
+    assert error_codes(resp.json()) == ["section_id_conflict"]
     assert not ClassificationDecisionTableNode.objects.filter(
         node_name="cdt_section_conflict"
     ).exists()
@@ -474,3 +482,84 @@ def test_bulk_save_writes_and_clears_the_fallback_llm_config(auth_client, graph,
     assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
     stored.refresh_from_db()
     assert stored.fallback_llm_config_id is None
+
+
+# ---------------------------------------------------------------------------
+# The node's Default LLM: its own config or the organization default
+# ---------------------------------------------------------------------------
+
+
+def _cdt_default(org, config):
+    DefaultModels.objects.create(org=org, cdt_llm_config=config)
+
+
+def _agent_default_only(org, config):
+    DefaultModels.objects.create(org=org, agent_llm_config=config)
+
+
+def _another_org_cdt_default(org, config):
+    DefaultModels.objects.create(
+        org=Organization.objects.create(name="cdt-default-other-org"), cdt_llm_config=config
+    )
+
+
+@pytest.mark.parametrize(
+    "defaults, node_fields, expected",
+    [
+        (_cdt_default, {}, (True, None)),
+        (None, {}, (False, None)),
+        (_agent_default_only, {}, (False, None)),
+        (_another_org_cdt_default, {}, (False, None)),
+        # An explicit null is a choice: the node has no Default LLM.
+        (_cdt_default, {"default_llm_config": None}, (False, None)),
+    ],
+    ids=[
+        "org-default-and-nothing-chosen",
+        "no-default",
+        "only-the-agent-default",
+        "only-another-org-has-a-default",
+        "explicit-null-config",
+    ],
+)
+@pytest.mark.django_db
+def test_bulk_save_new_node_uses_the_org_default_when_it_chooses_nothing(
+    auth_client, graph, llm_config, defaults, node_fields, expected
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+
+    resp = _bulk_save(
+        auth_client, graph, {**_make_cdt_node_payload(graph.id, group_name="row"), **node_fields}
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    [saved] = resp.data["classification_decision_table_node_list"]
+    assert (saved["use_default_llm_config"], saved["default_llm_config"]) == expected
+    stored = ClassificationDecisionTableNode.objects.get(id=saved["id"])
+    assert (stored.use_default_llm_config, stored.default_llm_config_id) == expected
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [None, _agent_default_only, _another_org_cdt_default],
+    ids=["no-default", "only-the-agent-default", "only-another-org-has-a-default"],
+)
+@pytest.mark.django_db
+def test_bulk_save_choosing_the_org_default_without_one_is_rejected(
+    auth_client, graph, llm_config, defaults
+):
+    if defaults is not None:
+        defaults(graph.org, llm_config)
+    version_before = graph.save_version
+
+    resp = _bulk_save(
+        auth_client,
+        graph,
+        {**_make_cdt_node_payload(graph.id, group_name="row"), "use_default_llm_config": True},
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert "Your organization has no default model for this." in str(resp.content, "utf-8")
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
+    graph.refresh_from_db()
+    assert graph.save_version == version_before

@@ -10,6 +10,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.import_export.registry import entity_registry
 from tables.import_export.enums import EntityType
 
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 

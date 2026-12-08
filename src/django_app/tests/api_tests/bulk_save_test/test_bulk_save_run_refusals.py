@@ -7,6 +7,7 @@ from rest_framework import status
 from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTablePrompt, TaskNode
 from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
+from tests.error_envelope import details_by_attr
 from tests.fixtures import *  # noqa: F401,F403
 
 # Marks a field that carries an error; the wording is not pinned.
@@ -14,13 +15,21 @@ REFUSED = "refused"
 _PYTHON_CODE = {"code": "def main(): return 1", "entrypoint": "main", "libraries": []}
 
 
-def _refused_fields(errors):
-    """The item's error tree with each field's message list replaced by REFUSED."""
-    if isinstance(errors, dict):
-        return {key: _refused_fields(value) for key, value in errors.items()}
-    if errors and all(isinstance(message, str) for message in errors):
-        return REFUSED
-    return [_refused_fields(item) for item in errors]
+def _refused_attrs(expected_errors, prefix: str) -> set[str]:
+    """The dotted `attr` of each field marked REFUSED in an expected error tree.
+
+    `{"tasks": [{"instructions": REFUSED}, {}]}` under `agent_node_list.0` is
+    `{"agent_node_list.0.tasks.0.instructions"}`: an empty entry is an item without errors.
+    """
+    if expected_errors == REFUSED:
+        return {prefix}
+    if isinstance(expected_errors, dict):
+        entries = expected_errors.items()
+    else:
+        entries = enumerate(expected_errors)
+    return {
+        attr for key, value in entries for attr in _refused_attrs(value, f"{prefix}.{key}")
+    }
 
 
 def _save(client, graph: Graph, **node_lists):
@@ -43,7 +52,7 @@ def _stored_state(graph: Graph) -> tuple:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("list_key", "item", "expected_errors"),
+    ("list_key", "item", "expected_errors_by_field"),
     [
         pytest.param(
             "task_node_list",
@@ -155,16 +164,16 @@ def _stored_state(graph: Graph) -> tuple:
     ],
 )
 def test_a_refused_field_is_a_400_on_its_item_and_nothing_is_written(
-    auth_client, graph, list_key, item, expected_errors
+    auth_client, graph, list_key, item, expected_errors_by_field
 ):
     state_before = _stored_state(graph)
 
     response = _save(auth_client, graph, **{list_key: [{"graph": graph.id, **item}]})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    [item_errors] = response.data["errors"][list_key]
-    assert item_errors["index"] == 0
-    assert _refused_fields(item_errors["errors"]) == expected_errors
+    assert set(details_by_attr(response.data)) == _refused_attrs(
+        expected_errors_by_field, f"{list_key}.0"
+    )
     assert _stored_state(graph) == state_before
 
 
@@ -225,8 +234,7 @@ def test_a_stored_refused_instruction_sent_back_unchanged_is_refused(auth_client
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    [item_errors] = response.data["errors"]["task_node_list"]
-    assert _refused_fields(item_errors["errors"]) == {"instructions": REFUSED}
+    assert set(details_by_attr(response.data)) == {"task_node_list.0.instructions"}
     assert _stored_state(graph) == state_before
     node.refresh_from_db()
     assert node.node_name == "Old"

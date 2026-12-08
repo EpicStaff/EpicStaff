@@ -68,9 +68,15 @@ describe('ConsoleService', () => {
 
         request.flush(
             {
-                status_code: 409,
-                code: 'plugin_suspended',
-                message: 'This run uses resources of the plugin "Weather", which is suspended in this organization.',
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'plugin_suspended',
+                        detail: 'This run uses resources of the plugin "Weather", which is suspended in this organization.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
             },
             { status: 409, statusText: 'Conflict' }
         );

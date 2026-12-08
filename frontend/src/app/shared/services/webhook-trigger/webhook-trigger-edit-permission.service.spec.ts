@@ -60,7 +60,10 @@ describe('WebhookTriggerEditPermissionService', () => {
         const decisions = decide();
         const request = httpMock.expectOne(FLOWS_URL);
         if (typeof response === 'number') {
-            request.flush({ detail: 'failed' }, { status: response, statusText: 'Failed' });
+            request.flush(
+                { type: 'client_error', errors: [{ code: 'not_found', detail: 'failed', attr: null, context: null }] },
+                { status: response, statusText: 'Failed' }
+            );
         } else {
             request.flush(response);
         }
@@ -75,7 +78,12 @@ describe('WebhookTriggerEditPermissionService', () => {
         ['503', 503, 'edit'],
     ])('decides on a failed check with %s', (_case, status, decision) => {
         const decisions = decide();
-        httpMock.expectOne(FLOWS_URL).flush({ detail: 'failed' }, { status, statusText: 'Failed' });
+        httpMock
+            .expectOne(FLOWS_URL)
+            .flush(
+                { type: 'client_error', errors: [{ code: 'unknown', detail: 'failed', attr: null, context: null }] },
+                { status, statusText: 'Failed' }
+            );
 
         expect(decisions).toEqual([decision]);
     });

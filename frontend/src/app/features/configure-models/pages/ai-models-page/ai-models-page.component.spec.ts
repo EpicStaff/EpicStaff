@@ -1,6 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { Component, signal } from '@angular/core';
+import { Component, DebugElement, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { AuthorshipDetailsDialogService, ModelConfigDialogComponent } from '@shared/components';
@@ -9,6 +10,7 @@ import {
     ElevenLabsRealtimeConfig,
     EmbeddingConfig,
     GeminiRealtimeConfig,
+    GetDefaultModelsResponse,
     GetLlmConfigRequest,
     LlmLibraryModel,
     LlmLibraryProviderGroup,
@@ -20,6 +22,7 @@ import {
 } from '@shared/models';
 import {
     BulkDeleteService,
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
@@ -33,8 +36,6 @@ import { DefaultLlmsSectionComponent } from '../../components/default-llms-secti
 import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-library-card.component';
 import { RealtimeConfigDialogComponent } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { SystemOneConfigDialogComponent } from '../../components/system-one-config-dialog/system-one-config-dialog.component';
-import { GetDefaultModelsResponse } from '../../models/default-models.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
@@ -186,12 +187,11 @@ function providerGroup(
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
-    agent_fcm_llm_config: null,
+    flow_assistant_llm_config: null,
+    cdt_llm_config: null,
+    embedding_config: null,
     voice_llm_config: null,
     transcription_llm_config: null,
-    project_manager_llm_config: null,
-    memory_embedding_config: null,
-    memory_llm_config: null,
 };
 
 /** The Default Models body loads and saves on its own; the page only places it. */
@@ -219,11 +219,13 @@ function render(
         queryParams = {},
         voiceConfigs = [],
         systemOneConfigs = [TYPESAFE_CONFIG],
+        defaults = NO_DEFAULTS,
     }: {
         grantedActions?: ActionCode[];
         queryParams?: Record<string, string>;
         voiceConfigs?: VoiceConfig[];
         systemOneConfigs?: SystemOneConfig[];
+        defaults?: GetDefaultModelsResponse;
     } = {}
 ): {
     fixture: ComponentFixture<AiModelsPageComponent>;
@@ -272,9 +274,9 @@ function render(
             {
                 provide: DefaultModelsStorageService,
                 useValue: {
-                    defaultModels: signal(NO_DEFAULTS),
-                    loadDefaultModels: () => of(NO_DEFAULTS),
-                    markDefaultModelsOutdated: vi.fn(),
+                    defaultModels: signal(defaults),
+                    loadDefaultModels: () => of(defaults),
+                    reloadDefaultModels: () => of(defaults),
                 },
             },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
@@ -321,6 +323,25 @@ function tick(fixture: ComponentFixture<AiModelsPageComponent>, model: LlmLibrar
 }
 
 describe('AiModelsPageComponent', () => {
+    it('marks the embedding config the Embedding Model role uses as Default, and not the LLM config sharing its id', () => {
+        const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
+        const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
+        const { fixture } = render([llmModel, embeddingModel], {
+            defaults: { ...NO_DEFAULTS, embedding_config: SHARED_ID },
+        });
+        const defaultBadge = (model: LlmLibraryModel): DebugElement | null =>
+            fixture.debugElement
+                .queryAll(By.directive(LlmLibraryCardComponent))
+                .find((card) => (card.componentInstance as LlmLibraryCardComponent).model() === model)!
+                .query(By.css('.llm-card__badge--default'));
+
+        const marked = defaultBadge(embeddingModel)!;
+
+        expect((marked.nativeElement as HTMLElement).textContent!.trim()).toBe('Default');
+        expect(marked.injector.get(MatTooltip).message).toBe('Embedding Model');
+        expect(defaultBadge(llmModel)).toBeNull();
+    });
+
     it('bulk-deletes only the ticked cards the Capabilities filter still shows, telling the embedding from the LLM sharing its id', () => {
         const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
         const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);

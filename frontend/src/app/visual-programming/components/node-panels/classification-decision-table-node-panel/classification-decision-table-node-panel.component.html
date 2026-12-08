@@ -81,38 +81,48 @@
                             />
                         </app-diff-field-mark>
 
-                        <div class="fallback-llm-field">
-                            <app-tooltip
-                                label="Fallback LLM (all prompts)"
-                                tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
-                                [labelId]="fallbackLlmLabelId"
-                            />
-                            <!-- The selector draws no border of its own when marked: the mark frames it and draws the badge. -->
-                            <app-diff-field-mark
-                                class="fallback-llm-mark"
-                                [diffField]="'fallback_llm_config'"
-                                [diffFormat]="llmFormat"
-                                [diffDrawsBadge]="true"
-                            >
+                        <!-- A group: the model select draws no diff border of its own. -->
+                        <app-diff-field-mark
+                            [diffField]="'default_llm_config'"
+                            [diffFormat]="defaultLlmFormat"
+                            [diffGroup]="true"
+                        >
+                            <div class="default-llm-field">
+                                <app-tooltip
+                                    label="Default LLM (all prompts)"
+                                    [labelId]="defaultLlmLabelId"
+                                    tooltipText="Every LLM prompt without its own LLM runs with it. Use Default follows the organization's default Classification Decision Table LLM."
+                                />
+                                <app-llm-model-selector
+                                    formControlName="default_llm_config"
+                                    placeholder="None"
+                                    [readonly]="isReadOnly()"
+                                    [defaultConfigOption]="defaultLlmOption()"
+                                    [ariaLabelledby]="defaultLlmLabelId"
+                                />
+                            </div>
+                        </app-diff-field-mark>
+
+                        <!-- A group, like the Default LLM: the model select draws no diff border of its own. -->
+                        <app-diff-field-mark
+                            [diffField]="'fallback_llm_config'"
+                            [diffFormat]="llmFormat"
+                            [diffGroup]="true"
+                        >
+                            <div class="fallback-llm-field">
+                                <app-tooltip
+                                    label="Fallback LLM (all prompts)"
+                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                    [labelId]="fallbackLlmLabelId"
+                                />
                                 <app-llm-model-selector
                                     formControlName="fallback_llm_config"
                                     [placeholder]="fallbackLlmPlaceholder()"
                                     [ariaLabelledby]="fallbackLlmLabelId"
                                     [readonly]="isReadOnly()"
                                 />
-                            </app-diff-field-mark>
-                        </div>
-
-                        <!-- Changes tab only, when a restore changes it: the panel has no control for it. -->
-                        @if (defaultLlmChanged()) {
-                            <app-diff-field-mark
-                                class="default-llm-mark"
-                                [diffField]="'default_llm_config'"
-                                [diffFormat]="llmFormat"
-                            >
-                                <p class="default-llm-line">Default LLM: {{ defaultLlmName() }}</p>
-                            </app-diff-field-mark>
-                        }
+                            </div>
+                        </app-diff-field-mark>
                     </div>
 
                     <!-- Tabs row -->
@@ -196,7 +206,7 @@
                             [currentNodeId]="node().id"
                             [storageNodeId]="gridStorageId()"
                             [prompts]="prompts()"
-                            [defaultLlmId]="form.value.default_llm_config || null"
+                            [defaultLlmId]="effectiveDefaultLlmId()"
                             [llmConfigs]="llmConfigOptions()"
                             [preInputMapKeys]="inputMapVariableNames()"
                             [domainKeys]="domainKeys()"
@@ -583,7 +593,9 @@
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
                                                             <label class="field-label"
-                                                                >LLM Override
+                                                                ><span [id]="promptLlmLabelId($index)"
+                                                                    >LLM Override</span
+                                                                >
                                                                 <span class="required-star">*</span></label
                                                             >
                                                             <app-diff-field-mark
@@ -596,6 +608,7 @@
                                                                     [ngModel]="getLlmIdAsNumber(prompt.llm_config)"
                                                                     [ngModelOptions]="{ standalone: true }"
                                                                     [readonly]="isReadOnly()"
+                                                                    [ariaLabelledby]="promptLlmLabelId($index)"
                                                                     (modelSelected)="
                                                                         onPromptLlmChange(prompt.id, $event)
                                                                     "

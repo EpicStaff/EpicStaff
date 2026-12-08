@@ -4,6 +4,7 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import transaction
 from django.db.models import Q
 from loguru import logger
+from rest_framework.exceptions import ValidationError
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models import UserAction
 from tables.clients import KnowledgeClient
@@ -279,7 +280,8 @@ class GraphRagService:
         at most `chunking_rules.max_chunk_overlap(chunk_size)`.
 
         Raises:
-            InvalidChunkParametersException: One error item per broken rule.
+            InvalidChunkParametersException: Its detail lists each broken rule under the
+                field it concerns.
         """
         errors = chunk_size_and_overlap_errors(
             chunk_size,
@@ -288,7 +290,7 @@ class GraphRagService:
             overlap_bounds=(GRAPHRAG_MIN_CHUNK_OVERLAP, GRAPHRAG_MAX_CHUNK_OVERLAP),
         )
         if errors:
-            raise InvalidChunkParametersException(errors=errors)
+            raise InvalidChunkParametersException(errors)
 
     @classmethod
     def validate_merged_chunk_params(cls, index_config, overrides: dict[str, Any]) -> None:
@@ -391,9 +393,13 @@ class GraphRagService:
         found_ids = {d.document_id for d in documents}
         missing_ids = set(document_ids) - found_ids
         if missing_ids:
-            raise GraphRagDocumentNotFoundException(
-                f"Documents not found or don't belong to"
-                f" GraphRag {rag.graph_rag_id}: {sorted(missing_ids)}"
+            message = (
+                f"Documents not found or don't belong to GraphRag {rag.graph_rag_id}:"
+                f" {sorted(missing_ids)}"
+            )
+            raise ValidationError(
+                {"document_ids": [message]},
+                code=GraphRagDocumentNotFoundException.default_code,
             )
 
         completed_document_deleted = documents.filter(

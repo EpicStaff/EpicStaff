@@ -50,21 +50,15 @@ def test_errors_list_each_field_by_dotted_path_without_secret_or_undeclared_valu
             acme.id,
         )
 
-    entries = {entry["field"]: entry for entry in error_info.value.errors}
-    assert set(entries) == {
-        "parameters.max_tokens",
-        "connection.aws_access_key_id",
-        "connection.aws_region_name",
-        "connection.region",
+    detail = error_info.value.detail
+    assert {part: set(fields) for part, fields in detail.items()} == {
+        "parameters": {"max_tokens"},
+        "connection": {"aws_access_key_id", "aws_region_name", "region"},
     }
-    assert entries["parameters.max_tokens"]["value"] == 0
-    assert entries["connection.aws_region_name"]["value"] == ""
-    # A secret field's value, and a field the provider does not declare, are never echoed.
-    assert "value" not in entries["connection.aws_access_key_id"]
-    assert "value" not in entries["connection.region"]
-    # Nor quoted in a message: the validator's own one for a pattern does.
-    assert "AKIAEXAMPLE" not in str(error_info.value.errors)
-    assert "AKIAEXAMPLE" not in str(error_info.value.detail)
+    # No submitted value is echoed: not a secret field's, not an undeclared field's, and
+    # not in a message either (the validator's own one for a pattern would quote it).
+    assert "AKIAEXAMPLE" not in str(detail)
+    assert "sk-pasted" not in str(detail)
 
 
 @pytest.mark.parametrize(

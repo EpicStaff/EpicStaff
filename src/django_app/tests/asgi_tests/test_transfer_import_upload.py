@@ -29,6 +29,7 @@ from tables.views import transfer_import_upload_view
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tests.error_envelope import error_codes
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.django_db(transaction=True)]
 
@@ -217,7 +218,7 @@ async def test_a_refused_archive_leaves_no_job_no_stored_archive_and_no_temp_fil
     response = await _post(path, user, acme, body)
 
     assert response.status_code == 400, response.text
-    assert response.json()["code"] == code, response.json()
+    assert error_codes(response.json()) == [code], response.json()
     assert enqueued == []
     await _no_job_left(backend, temp_files)
 
@@ -231,7 +232,7 @@ async def test_a_declared_size_past_the_cap_is_refused_before_reading(
     response = await _post(FLOWS, user, acme, b"PK\x03\x04" + b"x" * 200)
 
     assert response.status_code == 413
-    assert response.json()["code"] == "archive_too_large"
+    assert error_codes(response.json()) == ["archive_too_large"]
     # Refused before the body was read.
     assert temp_files == []
     await _no_job_left(backend, temp_files)
@@ -253,7 +254,7 @@ async def test_a_streamed_body_past_the_cap_is_refused_while_reading(
     response = await _post(FLOWS, user, acme, chunks())
 
     assert response.status_code == 413
-    assert response.json()["code"] == "archive_too_large"
+    assert error_codes(response.json()) == ["archive_too_large"]
     assert temp_files
     await _no_job_left(backend, temp_files)
 
@@ -366,7 +367,7 @@ async def test_the_job_limit_refuses_before_reading(
     response = await _post(FLOWS, user, acme, b"PK\x03\x04")
 
     assert response.status_code == 429
-    assert response.json()["code"] == "too_many_jobs"
+    assert error_codes(response.json()) == ["too_many_jobs"]
     assert temp_files == []
     assert backend.objects == {}
 
@@ -508,7 +509,7 @@ async def test_an_upload_in_progress_counts_against_the_job_limit(
         response = await _post(FLOWS, user, acme, b"PK\x03\x04")
 
     assert response.status_code == 429
-    assert response.json()["code"] == "too_many_jobs"
+    assert error_codes(response.json()) == ["too_many_jobs"]
     assert temp_files == []
 
 
