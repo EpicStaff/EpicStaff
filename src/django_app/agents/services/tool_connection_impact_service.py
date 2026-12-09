@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tables.models.python_models import normalize_tool_variables
+
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,
     InlineSurfacePythonTool,
@@ -11,7 +13,7 @@ from agents.validators.surface_validator import required_user_inputs
 
 class ToolConnectionImpactService:
     @staticmethod
-    def find_broken_connections(tool, new_variables: list[dict]) -> list[dict]:
+    def find_broken_connections(tool, new_variables: object) -> list[dict]:
         """Return the tool's connections that `new_variables` would leave unable to run.
 
         A connection breaks when the new variables make a user_input required that the
@@ -21,10 +23,13 @@ class ToolConnectionImpactService:
         Each entry names where the connection is: `surface` for a shared or owned
         surface, `flow` and `node` for a node's own surface, plus the `connection`
         name the agent sees and the `missing_settings`.
+
+        `new_variables` is the request's value, unchecked in shape, so it is read like a
+        stored one: a value that is not a list counts as no variables.
         """
-        newly_required = required_user_inputs(new_variables) - required_user_inputs(
-            tool.variables or []
-        )
+        newly_required = required_user_inputs(
+            normalize_tool_variables(new_variables)
+        ) - required_user_inputs(tool.declared_variables)
         if not newly_required:
             return []
 

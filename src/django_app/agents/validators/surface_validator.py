@@ -42,7 +42,7 @@ def _connection_errors(item: dict) -> dict[str, list[str]]:
     errors: dict[str, list[str]] = {}
     user_variables = {
         variable["name"]: variable
-        for variable in item["python_tool"].variables or []
+        for variable in item["python_tool"].declared_variables
         if variable.get("input_type") in _USER_SET_INPUT_TYPES
     }
     unknown = sorted(set(settings) - user_variables.keys())
@@ -50,7 +50,7 @@ def _connection_errors(item: dict) -> dict[str, list[str]]:
         errors.setdefault("settings", []).append(f"Not user-set variables of the tool: {unknown}.")
     missing = sorted(
         name
-        for name in required_user_inputs(item["python_tool"].variables or [])
+        for name in required_user_inputs(item["python_tool"].declared_variables)
         if settings.get(name) in (None, "")
     )
     if missing:
