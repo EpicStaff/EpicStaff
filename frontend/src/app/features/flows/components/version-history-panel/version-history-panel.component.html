@@ -1,4 +1,7 @@
-<div class="dialog-wrapper">
+<div
+    class="dialog-wrapper"
+    data-test="version-history-panel"
+>
     <div class="panel-header">
         <p class="panel-header__title">Version History</p>
         <div class="panel-header__actions">
@@ -45,6 +48,7 @@
         @for (version of versionsList; track version.id) {
             <div
                 class="version-card"
+                data-test="version-history-card"
                 [attr.tabindex]="selectMode() ? null : 0"
                 [attr.role]="selectMode() ? null : 'button'"
                 [attr.aria-pressed]="selectMode() ? null : isCardSelected(version.id)"
@@ -127,6 +131,7 @@
                             icon="dots-vertical"
                             size="1.5rem"
                             ariaLabel="Version options"
+                            data-test="version-history-card-menu-button"
                             tooltip="Version options"
                             (onClick)="toggleMenu(version.id)"
                         ></app-icon-button>
@@ -200,6 +205,7 @@
                                         type="button"
                                         class="action-dropdown-panel__item"
                                         role="menuitem"
+                                        data-test="version-history-delete-menu-item"
                                         (click)="deleteVersion(version, $event)"
                                     >
                                         Delete
