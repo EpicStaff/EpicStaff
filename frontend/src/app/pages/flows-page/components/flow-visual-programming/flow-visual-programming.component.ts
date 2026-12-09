@@ -723,7 +723,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         return this.flowStorageService.bulkDelete([subgraphId]).pipe(
                             map((response) => {
                                 const gone = [...response.deleted_ids, ...response.not_found_ids].includes(subgraphId);
-                                if (!gone) {
+                                if (gone) {
+                                    this.availableFlowLights.update((flows) =>
+                                        flows.filter((flow) => flow.id !== subgraphId)
+                                    );
+                                } else {
                                     const reason = response.skipped.find((entry) => entry.id === subgraphId)?.reason;
                                     this.toastService.warning(
                                         reason === 'in_use_restricted'

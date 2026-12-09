@@ -2700,6 +2700,39 @@ describe('FlowVisualProgrammingComponent', () => {
                 // The inner flow numbered it #31; in the parent it takes the next number after #22.
                 expect(inlined?.nodeNumber).toBe(23);
             });
+
+            it.each<[string, Partial<BulkDeleteResponse>, number[]]>([
+                ['drops the subflow once the delete removes it', { deleted_count: 1, deleted_ids: [9] }, [1, 7]],
+                ['drops the subflow the delete finds already gone', { not_found_ids: [9] }, [1, 7]],
+                ['keeps the subflow the delete keeps', { skipped: [{ id: 9, reason: 'protected' }] }, [1, 7, 9]],
+            ])('the flow list of the node menu %s, and keeps the other flows', (_case, deleteAnswer, listedFlowIds) => {
+                // The server's flows: the subflow is still among them when the parent's save re-reads the list.
+                let serverFlowIds = [1, 7, 9];
+                flowsApi['getGraphsLight'].mockImplementation(() =>
+                    of(serverFlowIds.map((id) => ({ id, uuid: `flow-${id}`, name: `Flow ${id}`, description: '' })))
+                );
+                flowsStorage.bulkDelete.mockImplementation(() => {
+                    const answer: BulkDeleteResponse = {
+                        dry_run: false,
+                        deleted_count: 0,
+                        deleted_ids: [],
+                        deletable_ids: [],
+                        not_found_ids: [],
+                        skipped: [],
+                        usage: {},
+                        ...deleteAnswer,
+                    };
+                    const gone = [...answer.deleted_ids, ...answer.not_found_ids];
+                    serverFlowIds = serverFlowIds.filter((id) => !gone.includes(id));
+                    return of(answer);
+                });
+
+                component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
+                fixture.detectChanges();
+
+                const flowsInNodeMenu = liveCanvas()!.availableFlows();
+                expect(flowsInNodeMenu.map((flow) => flow.id)).toEqual(listedFlowIds);
+            });
         });
 
         it('resolves a single-node save’s references to neighbours by backend id, never a temp id', () => {
