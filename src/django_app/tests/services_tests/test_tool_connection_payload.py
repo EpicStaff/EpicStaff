@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.models import AgentDefaultSurface, AgentDefinition, Surface, SurfacePlace
 from rbac.models import Organization
 from src.shared.models import CombinedSurfacePythonToolData
@@ -138,7 +139,11 @@ def test_flow_node_gets_one_payload_per_connection(
     task_node.surface_list.set([two_connection_surface])
 
     task_data = TaskNodePayloadService(ConverterService()).build_task_node_data(
-        task_node, node_name="connection-payload-node", graph_id=graph.pk, session_id=None
+        task_node,
+        node_name="connection-payload-node",
+        graph_id=graph.pk,
+        session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert {

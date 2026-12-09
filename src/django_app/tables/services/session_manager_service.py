@@ -1,7 +1,9 @@
 from collections.abc import Callable
 from dataclasses import replace
 
+from agents.models import AgentDefinition
 from agents.services.node_surface_service import NodeSurfaceService
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
@@ -259,7 +261,11 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         unique_subgraphs: dict[int, SubGraphData] = {}
         graph_data = self._build_graph_data(
-            session.graph, unique_subgraphs, session, start_node=start_node
+            session.graph,
+            unique_subgraphs,
+            session,
+            start_node=start_node,
+            default_model_resolver=self._default_model_resolver(session.graph.org_id),
         )
 
         org_id = session.graph.org_id
@@ -552,6 +558,17 @@ class SessionManagerService(metaclass=SingletonMeta):
         else:
             raise ValueError(f"Unsupported message_type: {data['message_data']['message_type']}")
 
+    @staticmethod
+    def _default_model_resolver(org_id: int | None) -> OrgDefaultModelResolver:
+        """Return a resolver of the defaults a flow of organization `org_id` can run on."""
+        return OrgDefaultModelResolver(
+            org_id,
+            roles=(
+                AgentDefinition.default_model_role,
+                ClassificationDecisionTableNode.default_model_role,
+            ),
+        )
+
     def _get_actual_variables(self, variables: dict) -> dict:
         actual_variables = variables.get(DOMAIN_VARIABLES_KEY)
         output = actual_variables if actual_variables else variables
@@ -566,6 +583,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         start_node: StartNode | None,
         visiting_graph_ids: set[int] | None = None,
         subflow_node: SubGraphNode | None = None,
+        default_model_resolver: OrgDefaultModelResolver,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -579,6 +597,10 @@ class SessionManagerService(metaclass=SingletonMeta):
             subflow_node: The Subflow node that uses this graph, named if the re-entry
                 guard below fires; None for the flow that was run. Run errors about this
                 graph name it as a subflow when this is set.
+            default_model_resolver: The session's resolver of the graph organization's
+                defaults. Agents and Classification Decision Tables that use the
+                organization default resolve their LLM from it; it reads the defaults only
+                when one of them does.
         """
         if visiting_graph_ids is None:
             visiting_graph_ids = set()
@@ -661,9 +683,6 @@ class SessionManagerService(metaclass=SingletonMeta):
                 "agent_definition__llm_config",
                 "agent_definition__llm_config__model",
                 "agent_definition__llm_config__model__llm_provider",
-                "agent_definition__fcm_llm_config",
-                "agent_definition__fcm_llm_config__model",
-                "agent_definition__fcm_llm_config__model__llm_provider",
                 "agent_definition__fallback_llm_config",
                 "agent_definition__fallback_llm_config__model",
                 "agent_definition__fallback_llm_config__model__llm_provider",
@@ -695,9 +714,6 @@ class SessionManagerService(metaclass=SingletonMeta):
                 "agent_definition__llm_config",
                 "agent_definition__llm_config__model",
                 "agent_definition__llm_config__model__llm_provider",
-                "agent_definition__fcm_llm_config",
-                "agent_definition__fcm_llm_config__model",
-                "agent_definition__fcm_llm_config__model__llm_provider",
                 "agent_definition__fallback_llm_config",
                 "agent_definition__fallback_llm_config__model",
                 "agent_definition__fallback_llm_config__model__llm_provider",
@@ -876,6 +892,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                default_model_resolver=default_model_resolver,
             )
             for item in task_node_list
         ]
@@ -888,6 +905,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                default_model_resolver=default_model_resolver,
             )
             for item in agent_node_list
         ]
@@ -932,6 +950,13 @@ class SessionManagerService(metaclass=SingletonMeta):
                     start_node=subgraph_start_node,
                     visiting_graph_ids=visiting_graph_ids_for_recursion,
                     subflow_node=item,
+                    # A subflow is in its parent's organization; were it not, it gets a
+                    # resolver of its own organization's defaults.
+                    default_model_resolver=(
+                        default_model_resolver
+                        if subgraph.org_id == graph.org_id
+                        else self._default_model_resolver(subgraph.org_id)
+                    ),
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -957,6 +982,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     session_id=session.pk if session else None,
                     org_id=org_id,
                     attached_storage_paths=attached_storage_paths,
+                    default_model_resolver=default_model_resolver,
                 )
             )
 

@@ -91,6 +91,7 @@ export function mapClassificationDecisionTableNodeToModel(
                 post_output_variable_path: n.post_output_variable_path,
                 prompts,
                 default_llm_config: n.default_llm_config ?? null,
+                use_default_llm_config: n.use_default_llm_config ?? false,
                 fallback_llm_config: n.fallback_llm_config ?? null,
                 default_next_node: null, // resolved in ref-resolvers/classification-decision-table-refs.ts
                 next_error_node: null, // resolved in ref-resolvers/classification-decision-table-refs.ts

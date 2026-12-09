@@ -318,10 +318,13 @@ def test_the_assistant_s_reply_is_refused_once_the_plugin_is_suspended(
 def test_an_assistant_without_a_config_is_refused_when_the_org_default_llm_is_the_plugin_s(
     grant, acme, admin_acme, olga, llm_client
 ):
-    # The reply falls back to the organization's default agent LLM, so that config is admitted.
+    # The reply falls back to the organization's Flow Assistant default, so that config is
+    # admitted.
     default_config = _llm_config(acme, "Weather default")
     own(default_config, grant)
-    DefaultModels.objects.update_or_create(org=acme, defaults={"agent_llm_config": default_config})
+    DefaultModels.objects.update_or_create(
+        org=acme, defaults={"flow_assistant_llm_config": default_config}
+    )
     conversation = _conversation(admin_acme, acme, llm_config=None)
 
     sent = _send(olga, conversation)
@@ -340,7 +343,7 @@ def test_an_assistant_without_a_config_is_asked_when_the_org_default_llm_is_the_
     # The suspended plugin owns a config of the organization that the default is not.
     own(_llm_config(acme, "Weather assistant"), grant)
     DefaultModels.objects.update_or_create(
-        org=acme, defaults={"agent_llm_config": _llm_config(acme, "Acme default")}
+        org=acme, defaults={"flow_assistant_llm_config": _llm_config(acme, "Acme default")}
     )
     conversation = _conversation(admin_acme, acme, llm_config=None)
 

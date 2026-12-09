@@ -48,7 +48,7 @@ both services):
   `agents: [AgentSpec]`, resource pools `tools: [BaseToolData]`,
   `collections: [CollectionSpec]`, `s3_files: [S3FileSpec]`, free-form
   `payload: dict`.
-- **`AgentSpec`** — `id`, `name`, `instructions`, `llm`, `fcm_llm`, `max_iter`,
+- **`AgentSpec`** — `id`, `name`, `instructions`, `llm`, `fallback_llm`, `max_iter`,
   `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`,
   `prompt_caching_enabled`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
   lists `tool_refs` / `collection_refs` / `s3_refs` into the pools. A node runs

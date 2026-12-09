@@ -31,13 +31,6 @@
     </div>
 
     <div class="scrollable-content">
-        <app-general-tab
-            class="tab-content"
-            [class.visible-tab]="activeTab() === TabId.GENERAL"
-            [form]="form"
-            [combinedLLMs]="combinedLLMs()"
-            [loadingLLMs]="loadingLLMs()"
-        />
         <app-execution-tab
             class="tab-content"
             [class.visible-tab]="activeTab() === TabId.EXECUTION"

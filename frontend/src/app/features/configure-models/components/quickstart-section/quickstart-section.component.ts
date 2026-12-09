@@ -15,6 +15,7 @@ import {
 } from '@shared/components';
 import { LLMProvider, ModelTypes } from '@shared/models';
 import {
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LlmProvidersStorageService,
@@ -22,7 +23,7 @@ import {
     TranscriptionConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage, getProviderIconPath, isClientError } from '@shared/utils';
-import { EMPTY, filter, finalize, forkJoin, of } from 'rxjs';
+import { EMPTY, filter, finalize, forkJoin, Observable, of } from 'rxjs';
 import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
 import { AI_MODELS_DEFAULTS_FRAGMENT, SETTINGS_AI_MODELS_URL } from '../../../../core/guards/settings.guard';
@@ -30,7 +31,6 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ToastService } from '../../../../services/notifications';
 import { QUICK_START_TOUR_ANCHORS, QuickStartResultStatus } from '../../../quick-start-tour/quick-start-tour-anchors';
 import { CreateQuickstartRequest } from '../../models/quickstart.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
@@ -124,10 +124,15 @@ export class QuickstartSectionComponent implements OnInit {
      */
     protected readonly hasActivatedInThisVisit = signal(false);
     protected readonly tourAnchors = QUICK_START_TOUR_ANCHORS;
-    /** The tour's status attribute on the result card; only the two states a successful Activate leads to. */
+    /**
+     * The tour's status attribute on the result card, set only after a successful Activate. A repeated activation
+     * that left every default synced reads to the tour as 'activated': nothing is left to apply.
+     */
     protected readonly tourResultStatus = computed<QuickStartResultStatus | null>(() => {
+        if (!this.hasActivatedInThisVisit()) return null;
         const status = this.quickstartStatus();
-        return this.hasActivatedInThisVisit() && (status === 'activated' || status === 'updated') ? status : null;
+        if (status === 'synced') return 'activated';
+        return status;
     });
 
     protected readonly canRunActiveCardAction = computed<boolean>(() => {
@@ -185,33 +190,35 @@ export class QuickstartSectionComponent implements OnInit {
 
         this.isSaving.set(true);
         this.errorMessage.set(null);
+        const isFirstActivation = this.quickstartStatus() === null;
+        let isQuickstartCreated = false;
 
         this.quickstartService
             .createQuickstart(data)
             .pipe(
-                switchMap(() => {
-                    if (this.quickstartStatus() === null) {
-                        return this.quickstartService.applyQuickstart();
-                    }
-                    this.quickstartStatus.set('updated');
-                    this.hasActivatedInThisVisit.set(true);
-                    this.toast.success('Quickstart updated.');
+                tap(() => (isQuickstartCreated = true)),
+                // Every activation fills only the defaults nobody has chosen yet; replacing the chosen ones is left
+                // to "Update default models".
+                switchMap(() => this.quickstartService.applyQuickstart({ overwrite: false })),
+                tap((models) => this.defaultModelsStorageService.updateModelsInStorage(models)),
+                switchMap(() => this.loadResultAfterActivation(isFirstActivation)),
+                tap((status) => {
                     this.onReset();
-                    return EMPTY;
-                }),
-                tap(() => {
-                    this.onReset();
-                    this.quickstartStatus.set('activated');
+                    this.quickstartStatus.set(status);
                     this.hasActivatedInThisVisit.set(true);
-                    this.toast.success('Quickstart created successfully.');
+                    this.toast.success(isFirstActivation ? 'Quickstart created successfully.' : 'Quickstart updated.');
                 }),
                 catchError((error: HttpErrorResponse) => {
                     console.error(error);
+                    // The configs may have been created even though the apply failed; read the defaults again.
+                    this.defaultModelsStorageService.markDefaultModelsOutdated();
+                    // The server now keeps the new provider as its quickstart, so an earlier result card would describe
+                    // the previous one; offer to apply the new one instead, as the tab shows it on its next visit.
+                    if (isQuickstartCreated) this.quickstartStatus.set('updated');
                     this.showError(error, 'Failed to create/apply quickstart.');
                     return EMPTY;
                 }),
                 finalize(() => {
-                    this.defaultModelsStorageService.markDefaultModelsOutdated();
                     this.llmConfigStorageService
                         .getAllConfigs(true)
                         .pipe(takeUntilDestroyed(this.destroyRef))
@@ -271,7 +278,7 @@ export class QuickstartSectionComponent implements OnInit {
                 takeUntilDestroyed(this.destroyRef),
                 filter((result) => result === true),
                 tap(() => this.errorMessage.set(null)),
-                switchMap(() => this.quickstartService.applyQuickstart()),
+                switchMap(() => this.quickstartService.applyQuickstart({ overwrite: true })),
                 tap((models) => {
                     this.defaultModelsStorageService.updateModelsInStorage(models);
                     this.quickstartStatus.set('synced');
@@ -284,6 +291,25 @@ export class QuickstartSectionComponent implements OnInit {
                 })
             )
             .subscribe();
+    }
+
+    /**
+     * The result card after an activation filled the empty defaults, read from the server: when every default the
+     * quickstart fills now uses its configs, 'activated' on the first activation and 'synced' on a later one;
+     * otherwise 'updated', which offers to replace the rest. If the server cannot be asked, 'updated' still offers the
+     * replacement, which is harmless when everything is already synced.
+     */
+    private loadResultAfterActivation(isFirstActivation: boolean): Observable<'activated' | 'synced' | 'updated'> {
+        return this.quickstartService.getQuickstart().pipe(
+            map((config): 'activated' | 'synced' | 'updated' => {
+                if (!config.is_synced) return 'updated';
+                return isFirstActivation ? 'activated' : 'synced';
+            }),
+            catchError((error: unknown) => {
+                console.error('[Quickstart] Error reading the sync state:', error);
+                return of('updated' as const);
+            })
+        );
     }
 
     /** A refusal of the request (4xx) goes to the banner in the server's words; anything else keeps a generic toast. */

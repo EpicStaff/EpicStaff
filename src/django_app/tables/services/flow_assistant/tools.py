@@ -948,6 +948,10 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
     No field here carries credential data: llm_config_summary
     (_resolve_llm_config_summary) deliberately excludes the API key at the
     source, so there is nothing left in this shape to redact.
+
+    `use_default_llm_config` is True for an agent that runs on its organization's
+    default agent model. Its `llm_config_summary` is then None: the default is
+    resolved when a run starts and may change before then, so no model is named.
     """
     if agent_definition is None:
         return None
@@ -957,6 +961,7 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
         "name": agent_definition.name,
         "description": agent_definition.description,
         "instructions": agent_definition.instructions,
+        "use_default_llm_config": agent_definition.use_default_llm_config,
         "llm_config_summary": _resolve_llm_config_summary(agent_definition.llm_config),
     }
 
@@ -1184,7 +1189,9 @@ TOOL_SPECS: list[ToolSpec] = [
             "includes `decision_rules` with the full branching logic; classification "
             "decision tables also include their prompt entries (`prompt_entries`). "
             "For agent and task nodes, the response includes `agent_definition` "
-            "(role/instructions/llm_config_summary of the assigned agent), `tools` "
+            "(name/instructions/llm_config_summary of the assigned agent; when its "
+            "`use_default_llm_config` is true, the agent runs on the organization's "
+            "default agent model and `llm_config_summary` is null), `tools` "
             "(python/mcp tools the node can actually call at runtime, resolved with "
             "the same allow/deny precedence flow execution uses — denied tools are "
             "omitted), and `knowledge_sources` (attached knowledge collections — "

@@ -10,7 +10,7 @@ have no API surface and no execution path — do not build on them.
 ## How the pieces fit
 
 An **`AgentDefinition`** holds an agent's core config: identity, LLM
-references (`llm_config` / `fcm_llm_config`), and execution-tuning limits
+references (`llm_config` / `fallback_llm_config`), and execution-tuning limits
 (`max_iter`, `max_rpm`, `max_execution_time`, `max_tool_calls`, etc). It
 carries no capabilities of its own.
 
