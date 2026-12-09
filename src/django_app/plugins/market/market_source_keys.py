@@ -13,9 +13,9 @@ from dataclasses import dataclass
 
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import MARKET_FILES, MarketDocument, MarketFileKind
-from epicstaff_plugin.market_signing import MarketFileError
-from epicstaff_plugin.signing import PublicKey
+from epicstaff_store.contracts.market import MARKET_FILES, MarketDocument, MarketFileKind
+from epicstaff_store.market_signing import MarketFileError
+from epicstaff_store.signing import PublicKey
 
 from plugins.audit import log_market_key_proposed
 from plugins.exceptions import MarketError, source_not_found

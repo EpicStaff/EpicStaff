@@ -2,10 +2,10 @@ import base64
 
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
-from epicstaff_plugin.contracts.versions import is_newer
-from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
+from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_store.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
+from epicstaff_store.contracts.versions import is_newer
+from epicstaff_store.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework import serializers
 
 from plugins.development.development_mode import development_mode_on

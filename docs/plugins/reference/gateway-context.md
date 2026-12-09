@@ -6,7 +6,7 @@ plugin verifies it with EpicStaff's public keys. It can read the context but nev
 and neither can anyone else, including other plugins on the same node.
 
 This page describes version 1 of the context (`platform.gateway_context: 1` in the manifest). The
-[Python SDK](python-sdk.md) verifies it for you; `epicstaff_plugin.serve` refuses every request
+[Python SDK](python-sdk.md) verifies it for you; `epicstaff_store.serve` refuses every request
 without a valid context before it reaches your app.
 
 ## How a request reaches the plugin
@@ -149,7 +149,7 @@ and of a public context
 Each `mode` comes only with its own shape: a context that breaks it is refused
 (`invalid_claims`).
 
-The models are `epicstaff_plugin.contracts.gateway_context.GatewayContext` and its parts. A
+The models are `epicstaff_store.contracts.gateway_context.GatewayContext` and its parts. A
 newer EpicStaff may add claims; ignore claims you do not know.
 
 ## Verification
@@ -188,7 +188,7 @@ for 10 minutes, so a retired key does not stay trusted.
 
 ## When a context is refused
 
-`epicstaff_plugin.serve` answers a request without a valid context with
+`epicstaff_store.serve` answers a request without a valid context with
 
 ```
 HTTP/1.1 401 Unauthorized
@@ -224,7 +224,7 @@ public address changed, or someone calling the plugin's port directly.
 ## Using the context in your app
 
 ```python
-from epicstaff_plugin.gateway import context_from_scope
+from epicstaff_store.gateway import context_from_scope
 from fastapi import FastAPI, HTTPException, Request
 
 app = FastAPI()
@@ -250,5 +250,5 @@ async def delete_place(place_id: int, request: Request) -> None:
 
 `context_from_scope` takes any ASGI scope (`request.scope`, `websocket.scope`). Scope everything a
 person reads or changes to `context.org.id`: the same person may use the plugin in several
-organizations. In tests, sign contexts with `epicstaff_plugin.testing.ContextSigner`; see the
+organizations. In tests, sign contexts with `epicstaff_store.testing.ContextSigner`; see the
 [Python SDK](python-sdk.md#testing).

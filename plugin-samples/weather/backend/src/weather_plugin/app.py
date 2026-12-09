@@ -1,6 +1,6 @@
 """The Weather backend: a FastAPI app the EpicStaff node serves behind its gateway.
 
-The node runs it with `python -m epicstaff_plugin.serve`, which checks the gateway context
+The node runs it with `python -m epicstaff_store.serve`, which checks the gateway context
 of every request before it reaches a route here; `context_from_scope` returns that context.
 Public paths (see the manifest) get a public context; every other route is reached only by a
 person logged in to EpicStaff, with a user context. Importing this module also registers the
@@ -36,12 +36,12 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from epicstaff_plugin.client import EpicStaffApiError, EpicStaffClient, ServiceAccountUnavailable
-from epicstaff_plugin.contracts.gateway_context import GatewayContext
-from epicstaff_plugin.contracts.hook_api import HookRequest
-from epicstaff_plugin.gateway import context_from_scope
-from epicstaff_plugin.hooks import hook_registry
-from epicstaff_plugin.runtime import runtime_config
+from epicstaff_store.client import EpicStaffApiError, EpicStaffClient, ServiceAccountUnavailable
+from epicstaff_store.contracts.gateway_context import GatewayContext
+from epicstaff_store.contracts.hook_api import HookRequest
+from epicstaff_store.gateway import context_from_scope
+from epicstaff_store.hooks import hook_registry
+from epicstaff_store.runtime import runtime_config
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError

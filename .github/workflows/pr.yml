@@ -1046,35 +1046,35 @@ jobs:
       - name: Install plugin_sdk dependencies
         run: make uv-sync svc=plugin_sdk
 
-      # `uv run`, not .venv/bin/epicstaff-plugin: make uv-sync installs only the
+      # `uv run`, not .venv/bin/epicstaff-store: make uv-sync installs only the
       # dependencies (--no-install-project), and the CLI's script appears once
       # uv run has installed the package itself. The working directory stays
       # the repository root.
       - name: Validate the sample plugin
         run: >-
           uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin validate plugin-samples/weather
+          epicstaff-store validate plugin-samples/weather
           --spa-dir plugin-samples/weather/spa/dist
 
-      # epicstaff-plugin is on no index yet: the packed lock pins this build of it.
+      # epicstaff-store is on no index yet: the packed lock pins this build of it.
       - name: Build the SDK wheel
-        run: uv build --project src/plugin_sdk --wheel -o "$RUNNER_TEMP/epicstaff-plugin-dist"
+        run: uv build --project src/plugin_sdk --wheel -o "$RUNNER_TEMP/epicstaff-store-dist"
 
       # --download-wheels fetches every lock entry as a binary wheel for both
       # Linux architectures (network; pip comes from the SDK's dev group).
       - name: Pack the sample plugin with its backend's wheels
         run: >-
           uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin pack plugin-samples/weather
+          epicstaff-store pack plugin-samples/weather
           --spa-dir plugin-samples/weather/spa/dist
           --download-wheels
-          --local-wheel "$(ls "$RUNNER_TEMP"/epicstaff-plugin-dist/epicstaff_plugin-*.whl)"
+          --local-wheel "$(ls "$RUNNER_TEMP"/epicstaff-store-dist/epicstaff_store-*.whl)"
           --out "$RUNNER_TEMP/weather.esplugin"
 
       - name: Validate the packed sample plugin
         run: >-
           uv run --frozen --project src/plugin_sdk
-          epicstaff-plugin validate "$RUNNER_TEMP/weather.esplugin"
+          epicstaff-store validate "$RUNNER_TEMP/weather.esplugin"
 
   # nginx's configuration as the epicstaff-nginx container renders it, in the
   # image pinned in src/docker-compose.yaml: `nginx -t` on every combination of

@@ -8,10 +8,10 @@ import httpx
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from epicstaff_plugin.cli.main import main as plugin_cli
-from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
+from epicstaff_store.cli.main import main as plugin_cli
+from epicstaff_store.signing import SecretKey, generate_secret_key, sign
 from django.utils import timezone
-from epicstaff_plugin.market_signing import index_trusted_comment, market_trusted_comment
+from epicstaff_store.market_signing import index_trusted_comment, market_trusted_comment
 from plugins.exceptions import MarketError
 from plugins.models import MarketFailureCode, MarketListing, MarketSource, MarketSourceKey, Plugin
 from rest_framework.test import APIClient

@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.db.models.functions import Lower
-from epicstaff_plugin.contracts.manifest import READ_ACTION
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.contracts.manifest import READ_ACTION
+from epicstaff_store.problems import Problem
 from rbac.access.bitmask import actions_to_bitmask
 from rbac.access.cross_org_resolver import OrgScope
 from rbac.access.effective import EffectivePermissions

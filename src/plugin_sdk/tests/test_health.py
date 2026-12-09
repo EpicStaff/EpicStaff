@@ -1,8 +1,8 @@
 import pytest
 
 from asgi_client import request
-from epicstaff_plugin.health import HealthCheckMiddleware
-from epicstaff_plugin.serve import build_app
+from epicstaff_store.health import HealthCheckMiddleware
+from epicstaff_store.serve import build_app
 
 
 async def plugin_app(scope, receive, send):

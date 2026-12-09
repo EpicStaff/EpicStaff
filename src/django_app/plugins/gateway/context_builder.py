@@ -1,7 +1,7 @@
 import secrets
 import time
 
-from epicstaff_plugin.contracts.gateway_context import (
+from epicstaff_store.contracts.gateway_context import (
     CONTEXT_LIFETIME_SECONDS,
     ContextOrganization,
     ContextRequest,

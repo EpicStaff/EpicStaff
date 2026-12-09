@@ -26,7 +26,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 
-from epicstaff_plugin.contracts.manifest import PluginManifest, PublicPath
+from epicstaff_store.contracts.manifest import PluginManifest, PublicPath
 
 from plugins.configuration.setting_values import NeededSetting, settings_needed
 from plugins.lifecycle.open_upgrades import latest_approved_package, open_upgrade_of

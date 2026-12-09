@@ -1,8 +1,8 @@
 import pytest
 
 from asgi_client import lifespan, request, websocket
-from epicstaff_plugin.contracts.gateway_context import CONTEXT_HEADER
-from epicstaff_plugin.gateway import (
+from epicstaff_store.contracts.gateway_context import CONTEXT_HEADER
+from epicstaff_store.gateway import (
     ContextUnavailableError,
     ContextVerifier,
     EpicStaffContextMiddleware,
@@ -85,7 +85,7 @@ def test_the_header_name_is_matched_without_regard_to_case(protected, signer):
 
 
 def test_the_underscore_spelling_of_the_header_is_not_a_context(protected, plugin_app, signer):
-    headers = [("x_epicstaff_plugin_context", signer.issue("GET", "/api/ping"))]
+    headers = [("x_epicstaff_store_context", signer.issue("GET", "/api/ping"))]
 
     assert request(protected, "GET", "/api/ping", headers).status == 401
     assert plugin_app.calls == 0
@@ -136,7 +136,7 @@ def test_the_middleware_uses_the_process_runtime_file_by_default(monkeypatch, ru
 
 
 def test_reading_the_context_of_an_unprotected_request_fails_loudly():
-    with pytest.raises(ContextUnavailableError, match="epicstaff_plugin.serve"):
+    with pytest.raises(ContextUnavailableError, match="epicstaff_store.serve"):
         context_from_scope({"type": "http", "path": "/api/ping"})
 
 

@@ -7,7 +7,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv==0.13.8 aiohttp==3.14.5
 COPY ./plugin_sdk/pyproject.toml ./plugin_sdk/uv.lock /opt/plugin_sdk/
-COPY ./plugin_sdk/epicstaff_plugin /opt/plugin_sdk/epicstaff_plugin
+COPY ./plugin_sdk/epicstaff_store /opt/plugin_sdk/epicstaff_store
 RUN pip install --no-cache-dir /opt/plugin_sdk
 COPY ./es_plugins/lab /lab
 WORKDIR /lab

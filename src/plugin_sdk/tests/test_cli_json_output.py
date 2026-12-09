@@ -1,4 +1,4 @@
-"""`--json` and `EPICSTAFF_PLUGIN_OUTPUT=json`: a command prints exactly one JSON document on
+"""`--json` and `EPICSTAFF_STORE_OUTPUT=json`: a command prints exactly one JSON document on
 standard output, its result or its failure with a stable code, and the exit code it has without.
 
 The commands' own families pin their `data` beside their other tests (keygen, sign and verify,
@@ -11,13 +11,13 @@ import re
 import pytest
 
 from conftest import REPO_ROOT
-from epicstaff_plugin.cli import validate as validate_command
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.output import ERROR_CODES
-from epicstaff_plugin.testing import service_account_key
+from epicstaff_store.cli import validate as validate_command
+from epicstaff_store.cli.main import main
+from epicstaff_store.cli.output import ERROR_CODES
+from epicstaff_store.testing import service_account_key
 from package_helpers import assert_declared_data
 
-OUTPUT_VARIABLE = "EPICSTAFF_PLUGIN_OUTPUT"
+OUTPUT_VARIABLE = "EPICSTAFF_STORE_OUTPUT"
 
 
 @pytest.mark.parametrize("asked_by", ["option", "environment"])
@@ -69,7 +69,7 @@ def test_a_command_line_the_parser_refuses_is_the_usage_document(monkeypatch, ca
     document = json.loads(captured.out)
     assert exited.value.code == document["exit_code"] == 2
     assert document["error"]["code"] == "usage"
-    assert document["error"]["details"]["usage"].startswith(f"usage: epicstaff-plugin {command_line[0]}")
+    assert document["error"]["details"]["usage"].startswith(f"usage: epicstaff-store {command_line[0]}")
     assert captured.err == ""
 
 

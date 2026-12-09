@@ -9,7 +9,7 @@ HEALTH_TIMEOUT_SECONDS = 3.0
 class HealthChecker:
     """Asks a plugin process `GET /_epicstaff/health` on the node's loopback.
 
-    `epicstaff_plugin.serve` answers it without a gateway context, ahead of the plugin's own
+    `epicstaff_store.serve` answers it without a gateway context, ahead of the plugin's own
     app; nginx refuses `/_epicstaff/` from outside, so only the node reaches it.
 
     Only the status line counts, and the body is never read: a plugin that answers with an

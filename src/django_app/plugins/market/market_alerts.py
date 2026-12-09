@@ -16,7 +16,7 @@ from django.core.mail import EmailMessage, get_connection
 from django.db.models import F, Q
 from django.template.loader import render_to_string
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import format_timestamp
+from epicstaff_store.contracts.market import format_timestamp
 from rbac.identity.passwords.failure_description import describe_failure
 from rbac.identity.passwords.smtp_config import SmtpConfigService
 from utils.logger import logger

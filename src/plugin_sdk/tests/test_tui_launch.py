@@ -1,5 +1,5 @@
-"""The bare `epicstaff-plugin` opens the terminal UI only for a person at a terminal: never with
-a word on the command line, `EPICSTAFF_PLUGIN_OUTPUT=json`, `CI`, `TERM=dumb`, or a standard stream
+"""The bare `epicstaff-store` opens the terminal UI only for a person at a terminal: never with
+a word on the command line, `EPICSTAFF_STORE_OUTPUT=json`, `CI`, `TERM=dumb`, or a standard stream
 that is not a terminal. Where it does not open, it exits 2 with the usage at once, in a
 pseudo-terminal too; without Textual it names the extra to install. Importing the SDK or the
 command line never loads Textual."""
@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from epicstaff_plugin.tui.launch import terminal_ui_wanted
+from epicstaff_store.tui.launch import terminal_ui_wanted
 
 TIMEOUT_SECONDS = 30
 
@@ -37,7 +37,7 @@ PERSON = {"TERM": "xterm-256color"}
         (["--json"], PERSON, (True, True, True), False),
         (["--no-input"], PERSON, (True, True, True), False),
         (["validate", "."], PERSON, (True, True, True), False),
-        ([], {**PERSON, "EPICSTAFF_PLUGIN_OUTPUT": "json"}, (True, True, True), False),
+        ([], {**PERSON, "EPICSTAFF_STORE_OUTPUT": "json"}, (True, True, True), False),
         ([], {**PERSON, "CI": "true"}, (True, True, True), False),
         ([], {"TERM": "dumb"}, (True, True, True), False),
         ([], PERSON, (False, True, True), False),
@@ -107,12 +107,12 @@ def _environment(**extra: str) -> dict[str, str]:
     environment = {
         name: value
         for name, value in os.environ.items()
-        if name not in {"CI", "EPICSTAFF_PLUGIN_OUTPUT", "TERM"}
+        if name not in {"CI", "EPICSTAFF_STORE_OUTPUT", "TERM"}
     }
     return {**environment, "TERM": "xterm-256color", **extra}
 
 
-BARE_COMMAND = "import sys\nfrom epicstaff_plugin.cli.main import main\nsys.exit(main([]))\n"
+BARE_COMMAND = "import sys\nfrom epicstaff_store.cli.main import main\nsys.exit(main([]))\n"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a pseudo-terminal is POSIX only")
@@ -120,7 +120,7 @@ def test_in_a_pseudo_terminal_with_ci_set_the_bare_command_exits_with_its_usage(
     exit_code, output = _run_in_pseudo_terminal(BARE_COMMAND, _environment(CI="true"))
 
     assert exit_code == 2
-    assert "usage: epicstaff-plugin" in output
+    assert "usage: epicstaff-store" in output
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a pseudo-terminal is POSIX only")
@@ -130,16 +130,16 @@ def test_without_textual_the_bare_command_names_the_extra_and_prints_its_usage()
     exit_code, output = _run_in_pseudo_terminal(code, _environment())
 
     assert exit_code == 2
-    assert "epicstaff-plugin[tui]" in output
-    assert "usage: epicstaff-plugin" in output
+    assert "epicstaff-store[tui]" in output
+    assert "usage: epicstaff-store" in output
 
 
 def test_the_sdk_and_the_command_line_never_import_textual():
     code = (
         "import sys\n"
-        "import epicstaff_plugin.asgi, epicstaff_plugin.gateway, epicstaff_plugin.hooks\n"
-        "import epicstaff_plugin.client, epicstaff_plugin.database, epicstaff_plugin.serve\n"
-        "from epicstaff_plugin.cli.main import main\n"
+        "import epicstaff_store.asgi, epicstaff_store.gateway, epicstaff_store.hooks\n"
+        "import epicstaff_store.client, epicstaff_store.database, epicstaff_store.serve\n"
+        "from epicstaff_store.cli.main import main\n"
         "main(['describe', '--json'])\n"
         "loaded = [name for name in sys.modules if name.split('.')[0] == 'textual']\n"
         "sys.exit(f'textual was imported: {loaded}' if loaded else 0)\n"
@@ -152,14 +152,14 @@ def test_the_sdk_and_the_command_line_never_import_textual():
     assert completed.returncode == 0, completed.stderr
 
 
-# `epicstaff-plugin --insecure` opens the UI with TLS checks off, as EPICSTAFF_PLUGIN_INSECURE does:
+# `epicstaff-store --insecure` opens the UI with TLS checks off, as EPICSTAFF_STORE_INSECURE does:
 # its market connections are unverified and its header says so.
 def test_the_bare_insecure_option_opens_the_ui_with_certificate_checks_off(monkeypatch):
-    from epicstaff_plugin.cli.main import main
-    from epicstaff_plugin.cli.market_service import tls
-    from epicstaff_plugin.tui import app as app_module, launch
+    from epicstaff_store.cli.main import main
+    from epicstaff_store.cli.market_service import tls
+    from epicstaff_store.tui import app as app_module, launch
 
-    for name in ("CI", "EPICSTAFF_PLUGIN_OUTPUT", "EPICSTAFF_PLUGIN_INSECURE"):
+    for name in ("CI", "EPICSTAFF_STORE_OUTPUT", "EPICSTAFF_STORE_INSECURE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setattr(launch, "_is_terminal", lambda stream: True)

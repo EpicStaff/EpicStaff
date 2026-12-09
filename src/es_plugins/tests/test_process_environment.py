@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from epicstaff_plugin.contracts import runtime as runtime_contract
-from epicstaff_plugin.contracts.runtime import RuntimeFile
+from epicstaff_store.contracts import runtime as runtime_contract
+from epicstaff_store.contracts.runtime import RuntimeFile
 
 from es_plugins.packages.venv_builder import build_venv
 from es_plugins.packages.wheel_tag_check import supported_tags

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from conftest import ICON_SVG, SAMPLE_MANIFEST
-from epicstaff_plugin.package_layout import PackageFile, build_contents
+from epicstaff_store.package_layout import PackageFile, build_contents
 
 INDEX_HTML = b"<!doctype html><title>Weather</title>"
 MENU_ICON_SVG = (
@@ -93,9 +93,9 @@ def problem_text(capsys) -> str:
 def assert_declared_data(command: str, data: dict) -> None:
     """`data`'s fields are among those `describe` declares for `command` (such as `pack` or
     `market init`): what an agent reads of the description holds for what the command prints."""
-    from epicstaff_plugin.cli.command_info import info_of
-    from epicstaff_plugin.cli.describe import commands_of
-    from epicstaff_plugin.cli.main import build_parser
+    from epicstaff_store.cli.command_info import info_of
+    from epicstaff_store.cli.describe import commands_of
+    from epicstaff_store.cli.main import build_parser
 
     parsers = {path: parser for path, _, parser in commands_of(build_parser())}
     declared = set(info_of(parsers[command]).data)

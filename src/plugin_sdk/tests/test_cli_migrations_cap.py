@@ -11,9 +11,9 @@ import pytest
 from pydantic import StringConstraints, TypeAdapter, ValidationError
 
 from conftest import REPO_ROOT
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.contracts.manifest import parse_manifest
-from epicstaff_plugin.package_layout import (
+from epicstaff_store.cli.main import main
+from epicstaff_store.contracts.manifest import parse_manifest
+from epicstaff_store.package_layout import (
     MAX_MIGRATION_NAME_LENGTH,
     MAX_MIGRATIONS_TOTAL_BYTES,
     MIGRATION_NAME_PATTERN,
@@ -22,7 +22,7 @@ from epicstaff_plugin.package_layout import (
     PackageFile,
     layout_problems,
 )
-from epicstaff_plugin.package_source import collect_source
+from epicstaff_store.package_source import collect_source
 from package_helpers import contents_for, write_archive, problem_text
 
 SAMPLE = REPO_ROOT / "plugin-samples" / "weather"
@@ -39,7 +39,7 @@ def database_source(tmp_path):
     shutil.copytree(SAMPLE, source, ignore=shutil.ignore_patterns("spa", "README.md", "__pycache__"))
     lock = source / "backend" / "requirements.lock"
     # Packing without --local-wheel needs the lock to pin the SDK itself.
-    lock.write_text(lock.read_text() + f"epicstaff-plugin==0.1.0 --hash=sha256:{'0' * 64}\n")
+    lock.write_text(lock.read_text() + f"epicstaff-store==0.1.0 --hash=sha256:{'0' * 64}\n")
     spa = tmp_path / "dist"
     spa.mkdir()
     (spa / "index.html").write_text("<!doctype html><title>Weather</title>")

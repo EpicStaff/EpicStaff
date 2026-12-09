@@ -15,8 +15,8 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Lower
-from epicstaff_plugin.contracts.manifest import SEMVER_PATTERN
-from epicstaff_plugin.contracts.market import (
+from epicstaff_store.contracts.manifest import SEMVER_PATTERN
+from epicstaff_store.contracts.market import (
     ALL_VERSIONS,
     MEDIA_KINDS,
     MarketIndex,
@@ -24,8 +24,8 @@ from epicstaff_plugin.contracts.market import (
     SkippedIndexEntry,
     format_timestamp,
 )
-from epicstaff_plugin.contracts.versions import version_key
-from epicstaff_plugin.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
+from epicstaff_store.contracts.versions import version_key
+from epicstaff_store.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
 
 from plugins.models.enums import (
     MarketFailureCode,
@@ -66,7 +66,7 @@ def may_install_automatically(version: str, channel: str) -> bool:
     SemVer release, whatever the channel says. A market built by hand can label `1.2.0-rc.1`
     `stable`; a pre-release is always a person's choice."""
     match = _SEMVER.fullmatch(version)
-    # The fourth group is the pre-release part (`epicstaff_plugin.contracts.versions`).
+    # The fourth group is the pre-release part (`epicstaff_store.contracts.versions`).
     return channel == "stable" and match is not None and match.group(4) is None
 
 

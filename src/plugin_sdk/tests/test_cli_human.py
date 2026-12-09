@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from epicstaff_plugin.cli.human import problem_lines, style_for
-from epicstaff_plugin.cli.market_service.columns import moment_text
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.cli.human import problem_lines, style_for
+from epicstaff_store.cli.market_service.columns import moment_text
+from epicstaff_store.problems import Problem
 
 ESCAPE = "\x1b"
 

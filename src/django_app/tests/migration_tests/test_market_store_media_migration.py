@@ -9,7 +9,7 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_store.contracts.market import IndexPlugin
 
 BEFORE = [("plugins", "0014_market_install_provenance")]
 AFTER = [("plugins", "0015_market_store_media")]

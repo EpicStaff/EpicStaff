@@ -141,7 +141,7 @@ wheels = [
 ]
 
 [[package]]
-name = "epicstaff-plugin"
+name = "epicstaff-store"
 version = "0.1.0"
 source = { editable = "../plugin_sdk" }
 dependencies = [
@@ -203,7 +203,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "bcrypt" },
-    { name = "epicstaff-plugin" },
+    { name = "epicstaff-store" },
     { name = "httpx" },
     { name = "loguru" },
     { name = "packaging" },
@@ -227,7 +227,7 @@ transitive-pins = [
 [package.metadata]
 requires-dist = [
     { name = "bcrypt", specifier = "==5.0.0" },
-    { name = "epicstaff-plugin", editable = "../plugin_sdk" },
+    { name = "epicstaff-store", editable = "../plugin_sdk" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "packaging", specifier = "==26.3" },

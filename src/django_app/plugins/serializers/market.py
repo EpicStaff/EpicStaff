@@ -2,15 +2,15 @@
 them.
 
 A key's fingerprint is always computed from the key through the SDK, never stored, so the
-fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
+fingerprint EpicStaff shows is the one `epicstaff-store` prints.
 """
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_plugin.contracts.manifest import Identifier, Version
-from epicstaff_plugin.contracts.market import PUBLIC_KEY_PATTERN
-from epicstaff_plugin.market_signing import MAX_PROBLEMS_PER_ENTRY
-from epicstaff_plugin.signing import PublicKey, SignatureFormatError
+from epicstaff_store.contracts.manifest import Identifier, Version
+from epicstaff_store.contracts.market import PUBLIC_KEY_PATTERN
+from epicstaff_store.market_signing import MAX_PROBLEMS_PER_ENTRY
+from epicstaff_store.signing import PublicKey, SignatureFormatError
 from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 

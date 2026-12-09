@@ -5,9 +5,9 @@ import json
 import jwt
 import pytest
 from django.core.cache import cache
-from epicstaff_plugin.contracts.gateway_context import ContextOrganization, ContextUser
-from epicstaff_plugin.gateway.context_verifier import ContextRejected, ContextVerifier
-from epicstaff_plugin.runtime.runtime_config import RuntimeConfig
+from epicstaff_store.contracts.gateway_context import ContextOrganization, ContextUser
+from epicstaff_store.gateway.context_verifier import ContextRejected, ContextVerifier
+from epicstaff_store.runtime.runtime_config import RuntimeConfig
 from plugins.gateway import public_rate_limiter
 from plugins.gateway.person_cache import PERSON_SHAPE_TAG
 from plugins.identity.plugin_login_tokens import issue_plugin_login_token, password_fingerprint, signing_key

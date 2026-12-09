@@ -1,4 +1,4 @@
-"""A market replacing its signing key, as `epicstaff-plugin market rotate-key` and `market
+"""A market replacing its signing key, as `epicstaff-store market rotate-key` and `market
 finish-rotation` do it: the new key is only proposed until a Superadmin confirms it, never
 trusted by itself; a confirmed key takes over and retires the old one; a replayed older
 market.json can neither strip a confirmed key nor make one trusted."""
@@ -9,8 +9,8 @@ from datetime import UTC
 import pytest
 from django.core import mail
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import MarketDocument
-from epicstaff_plugin.signing import generate_secret_key
+from epicstaff_store.contracts.market import MarketDocument
+from epicstaff_store.signing import generate_secret_key
 from plugins.market.market_source_keys import MarketSourceKeys
 from plugins.market.market_sync_job import MarketSyncJob
 from plugins.market.market_sync_service import MarketSyncService

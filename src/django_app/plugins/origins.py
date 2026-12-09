@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
+from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN
 
 from plugins.configuration.host_template import InvalidHostTemplateError, PluginHostTemplate
 

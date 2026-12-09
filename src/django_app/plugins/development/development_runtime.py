@@ -1,4 +1,4 @@
-"""The development runtime file: what `epicstaff-plugin dev` runs a plugin's backend with.
+"""The development runtime file: what `epicstaff-store dev` runs a plugin's backend with.
 
 It is the runtime file the plugin node gets for the plugin's placement, built by the same
 `RuntimeFileBuilder`, except two fields: `service_accounts` holds development keys, for this
@@ -8,7 +8,7 @@ stored or logged; only the number of organizations it holds keys for is recorded
 """
 
 from django.db import transaction
-from epicstaff_plugin.contracts.runtime import RuntimeFile
+from epicstaff_store.contracts.runtime import RuntimeFile
 
 from plugins.activity.recorder import ActivityRecorder
 from plugins.audit import log_development_runtime_file_issued

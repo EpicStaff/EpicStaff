@@ -9,7 +9,7 @@ another, so it is refused before any other rule.
 import unicodedata
 from urllib.parse import unquote, unquote_to_bytes
 
-from epicstaff_plugin.contracts.manifest import PublicPath
+from epicstaff_store.contracts.manifest import PublicPath
 
 PLATFORM_PATH_MARKER = "/_epicstaff"
 

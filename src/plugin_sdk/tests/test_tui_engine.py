@@ -4,9 +4,9 @@ again, outlasts a market that says try later, and ends when the build leaves the
 
 from types import SimpleNamespace
 
-from epicstaff_plugin.cli.invoke import CommandResult, invoke
-from epicstaff_plugin.tui import engine as engine_module
-from epicstaff_plugin.tui.engine import BUILD_CHECK, pack_and_verify, watch
+from epicstaff_store.cli.invoke import CommandResult, invoke
+from epicstaff_store.tui import engine as engine_module
+from epicstaff_store.tui.engine import BUILD_CHECK, pack_and_verify, watch
 
 
 def _pack_command(plugin_source, tmp_path, key):

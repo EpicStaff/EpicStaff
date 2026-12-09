@@ -7,7 +7,7 @@ requires-python = "==3.12.10"
 dependencies = [
     # Hashes the egress proxy's per-plugin passwords for Squid's basic_ncsa_auth.
     "bcrypt==5.0.0",
-    "epicstaff-plugin",
+    "epicstaff-store",
     "httpx==0.28.1",
     "loguru==0.7.3",
     "packaging==26.3",
@@ -38,7 +38,7 @@ package = false
 [tool.uv.sources]
 # Package format, signature checks and the node and runtime-file contracts, shared with
 # django_app and with plugin authors' tooling.
-epicstaff-plugin = { path = "../plugin_sdk", editable = true }
+epicstaff-store = { path = "../plugin_sdk", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

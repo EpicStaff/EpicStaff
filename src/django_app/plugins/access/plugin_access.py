@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from django.contrib.auth import get_user_model
 from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Lower
-from epicstaff_plugin.contracts.manifest import READ_ACTION
+from epicstaff_store.contracts.manifest import READ_ACTION
 from rbac.models import Organization, OrganizationUser, Role
 
 from plugins.access.plugin_permissions import (

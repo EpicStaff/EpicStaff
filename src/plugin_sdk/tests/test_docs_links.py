@@ -207,7 +207,7 @@ def test_no_page_uses_internal_wording(page):
 
 
 def test_anchors_follow_githubs_rules():
-    assert heading_anchor("`epicstaff_plugin.database`") == "epicstaff_plugindatabase"
+    assert heading_anchor("`epicstaff_store.database`") == "epicstaff_storedatabase"
     assert heading_anchor("Sign-in and EpicStaff's login cookie") == "sign-in-and-epicstaffs-login-cookie"
     assert heading_anchor("11. Change the schema in a new version") == "11-change-the-schema-in-a-new-version"
     assert heading_anchor("Preparing 0.7.1 — offline") == "preparing-071--offline"

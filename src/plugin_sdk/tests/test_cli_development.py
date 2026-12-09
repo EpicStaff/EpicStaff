@@ -1,4 +1,4 @@
-"""`epicstaff-plugin dev`: its checks, the backend's environment, the uvicorn call and what it prints.
+"""`epicstaff-store dev`: its checks, the backend's environment, the uvicorn call and what it prints.
 
 uvicorn.run is replaced by a recorder, which keeps the process environment and import path as
 the backend would start with them. The Weather sample is the source, with a lock this test
@@ -18,12 +18,12 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from epicstaff_plugin.cli import development, development_database
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin import serve
-from epicstaff_plugin.contracts import runtime as runtime_contract
-from epicstaff_plugin.contracts.runtime import LISTEN_FD_ENVIRONMENT_VARIABLE, PORT_ENVIRONMENT_VARIABLE
-from epicstaff_plugin.testing import ContextSigner, service_account_key, write_runtime_file
+from epicstaff_store.cli import development, development_database
+from epicstaff_store.cli.main import main
+from epicstaff_store import serve
+from epicstaff_store.contracts import runtime as runtime_contract
+from epicstaff_store.contracts.runtime import LISTEN_FD_ENVIRONMENT_VARIABLE, PORT_ENVIRONMENT_VARIABLE
+from epicstaff_store.testing import ContextSigner, service_account_key, write_runtime_file
 from fake_postgres import FakeConnection
 from package_helpers import assert_declared_data
 
@@ -322,7 +322,7 @@ def test_the_backend_is_served_by_the_nodes_app_factory_with_reload(source, runt
     assert _dev(source, runtime_file) == 0
 
     (call,) = served
-    assert call["app"] == "epicstaff_plugin.serve:create_app"
+    assert call["app"] == "epicstaff_store.serve:create_app"
     assert call["settings"] == {
         "factory": True,
         "host": "127.0.0.1",

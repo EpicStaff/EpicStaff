@@ -7,7 +7,7 @@ plugin login token at `plugin-token`. See docs/plugins/reference/token-exchange.
 """
 
 from django.http import HttpResponseRedirect
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.problems import Problem
 from rbac.identity.refresh_cookie import get_refresh_from_cookie
 from rest_framework.exceptions import ParseError, UnsupportedMediaType
 from rest_framework.parsers import JSONParser

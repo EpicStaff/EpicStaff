@@ -3,10 +3,10 @@ import random
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-import epicstaff_plugin.versions
-from epicstaff_plugin.contracts import versions
-from epicstaff_plugin.contracts.manifest import Version
-from epicstaff_plugin.contracts.versions import compare_versions, is_newer, version_key
+import epicstaff_store.versions
+from epicstaff_store.contracts import versions
+from epicstaff_store.contracts.manifest import Version
+from epicstaff_store.contracts.versions import compare_versions, is_newer, version_key
 
 # SemVer 2.0, section 11, oldest first.
 SEMVER_EXAMPLES = [
@@ -159,8 +159,8 @@ def test_the_order_takes_exactly_the_versions_a_manifest_takes():
                 manifest_version.validate_python(text)
 
 
-def test_plugins_import_the_same_functions_from_epicstaff_plugin_versions():
-    assert epicstaff_plugin.versions.version_key is versions.version_key
-    assert epicstaff_plugin.versions.compare_versions is versions.compare_versions
-    assert epicstaff_plugin.versions.is_newer is versions.is_newer
-    assert set(epicstaff_plugin.versions.__all__) == {"VersionKey", "compare_versions", "is_newer", "version_key"}
+def test_plugins_import_the_same_functions_from_epicstaff_store_versions():
+    assert epicstaff_store.versions.version_key is versions.version_key
+    assert epicstaff_store.versions.compare_versions is versions.compare_versions
+    assert epicstaff_store.versions.is_newer is versions.is_newer
+    assert set(epicstaff_store.versions.__all__) == {"VersionKey", "compare_versions", "is_newer", "version_key"}

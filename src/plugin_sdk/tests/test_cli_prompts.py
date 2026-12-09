@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 from conftest import WEATHER_SAMPLE
-import epicstaff_plugin
-from epicstaff_plugin.cli import prompts
-from epicstaff_plugin.cli.main import main
+import epicstaff_store
+from epicstaff_store.cli import prompts
+from epicstaff_store.cli.main import main
 
 
 class TypedAnswers(io.StringIO):
@@ -40,7 +40,7 @@ class TypedAnswers(io.StringIO):
 def person(monkeypatch, tmp_path):
     """A person at a terminal in an empty folder, with no CI and no JSON output variable."""
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("EPICSTAFF_PLUGIN_OUTPUT", raising=False)
+    monkeypatch.delenv("EPICSTAFF_STORE_OUTPUT", raising=False)
     monkeypatch.chdir(tmp_path)
 
     def typing(text: str = "", *, terminal: bool = True) -> TypedAnswers:
@@ -64,7 +64,7 @@ def _secret_key(tmp_path, capsys):
     [
         (["--no-input"], {}, True),
         (["--json"], {}, True),
-        ([], {"EPICSTAFF_PLUGIN_OUTPUT": "json"}, True),
+        ([], {"EPICSTAFF_STORE_OUTPUT": "json"}, True),
         ([], {"CI": "true"}, True),
         ([], {}, False),
     ],
@@ -82,7 +82,7 @@ def test_nothing_is_asked_where_nobody_can_answer(person, monkeypatch, options, 
     assert answers.reads == 0
     captured = capsys.readouterr()
     assert "Package path" not in captured.err
-    if "--json" in options or environment.get("EPICSTAFF_PLUGIN_OUTPUT"):
+    if "--json" in options or environment.get("EPICSTAFF_STORE_OUTPUT"):
         assert json.loads(captured.out)["error"]["code"] == "usage"
 
 
@@ -227,7 +227,7 @@ def test_a_command_with_standard_input_from_a_pipe_fails_at_once_instead_of_wait
     environment = _environment()
 
     finished = subprocess.run(
-        [sys.executable, "-c", "from epicstaff_plugin.cli.main import run; run()", "validate"],
+        [sys.executable, "-c", "from epicstaff_store.cli.main import run; run()", "validate"],
         input="\n",
         capture_output=True,
         text=True,
@@ -263,7 +263,7 @@ def test_at_a_terminal_with_standard_output_redirected_the_question_is_asked_and
                 os.write(controller, f"{WEATHER_SAMPLE}\n".encode())
 
     process = subprocess.Popen(
-        [sys.executable, "-c", "from epicstaff_plugin.cli.main import run; run()", "validate"],
+        [sys.executable, "-c", "from epicstaff_store.cli.main import run; run()", "validate"],
         stdin=terminal,
         stdout=subprocess.PIPE,
         stderr=terminal,
@@ -289,7 +289,7 @@ def _environment():
     """This environment for a child Python started in another folder: without `CI` and the JSON
     switch, and with the SDK importable even when the project is not installed in the venv (CI
     syncs with --no-install-project)."""
-    environment = {key: value for key, value in os.environ.items() if key not in ("CI", "EPICSTAFF_PLUGIN_OUTPUT")}
-    sdk_root = str(Path(epicstaff_plugin.__file__).resolve().parents[1])
+    environment = {key: value for key, value in os.environ.items() if key not in ("CI", "EPICSTAFF_STORE_OUTPUT")}
+    sdk_root = str(Path(epicstaff_store.__file__).resolve().parents[1])
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, (sdk_root, environment.get("PYTHONPATH"))))
     return environment

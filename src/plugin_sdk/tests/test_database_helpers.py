@@ -3,9 +3,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from epicstaff_plugin import database
-from epicstaff_plugin.contracts import runtime
-from epicstaff_plugin.database import (
+from epicstaff_store import database
+from epicstaff_store.contracts import runtime
+from epicstaff_store.database import (
     ORG_ID_SETTING,
     ConnectionInTransactionError,
     DatabaseUnavailable,

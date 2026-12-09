@@ -1,6 +1,6 @@
 """A stand-in for a psycopg connection to a local development database.
 
-It answers exactly the statements `epicstaff_plugin.cli.development_database` sends, keeps a
+It answers exactly the statements `epicstaff_store.cli.development_database` sends, keeps a
 ledger and the migration texts each committed transaction ran, and plays a server for the error
 cases: a failing statement, and a migration that commits by itself.
 """
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import psycopg
 
-from epicstaff_plugin.cli.development_database import (
+from epicstaff_store.cli.development_database import (
     CREATE_LEDGER,
     CURRENT_TRANSACTION,
     EXEMPT_TABLES_QUERY,

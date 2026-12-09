@@ -1,6 +1,6 @@
 """The node lab's probe plugin: reports what its own process is, and tries to reach another plugin.
 
-A plain ASGI app. `epicstaff_plugin.serve` runs it behind the health endpoint, the hook
+A plain ASGI app. `epicstaff_store.serve` runs it behind the health endpoint, the hook
 dispatch and the context check, so every route here needs a valid gateway context, which the
 lab's control service mints. Every attempt that must fail reports `DENIED ...`; positive
 controls report `OK ...`. Its install hook leaves a mark in its HOME for each job it ran.
@@ -21,7 +21,7 @@ import threading
 import time
 from urllib.parse import parse_qs
 
-from epicstaff_plugin.hooks import hook_registry
+from epicstaff_store.hooks import hook_registry
 
 DATA_ROOT = "/var/lib/es_plugins"
 RUN_ROOT = "/run/es_plugins"

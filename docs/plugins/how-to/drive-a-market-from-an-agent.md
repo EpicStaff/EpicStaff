@@ -1,6 +1,6 @@
 # Drive a market from an agent or CI
 
-Everything a market service's console does, `epicstaff-plugin market account|dev|admin ...`
+Everything a market service's console does, `epicstaff-store market account|dev|admin ...`
 does too ([reference](../reference/cli.md#market-service-commands)), so a CI job or an agent such
 as Claude Code can upload builds, read review queues and prepare decisions. What stays a person's:
 publishing, withdrawing and restricting (every administrator decision, a plugin's listed switch,
@@ -28,21 +28,21 @@ prepares a human-only action for you to approve. Give the fewest.
 A developer's CI that uploads builds of one plugin and submits its versions:
 
 ```bash
-epicstaff-plugin market dev tokens create --label ci-weather --days 90 --scope builds:write --scope plugins:read --plugin weather
+epicstaff-store market dev tokens create --label ci-weather --days 90 --scope builds:write --scope plugins:read --plugin weather
 ```
 
 An agent that drafts Store pages and may ask to list or deprecate, kept on this machine as the
 profile `agent`, so the secret is never printed:
 
 ```bash
-epicstaff-plugin market dev tokens create --label claude --days 7 --scope listing:request --scope listing:write --save-as agent
+epicstaff-store market dev tokens create --label claude --days 7 --scope listing:request --scope listing:write --save-as agent
 ```
 
 An administrator's review assistant that reads everything a review needs and may ask for
 approvals and rejections:
 
 ```bash
-epicstaff-plugin market admin tokens create --label review-assistant --days 30 --scope reviews:request --scope developers:read --scope governance:read --save-as reviewer
+epicstaff-store market admin tokens create --label review-assistant --days 30 --scope reviews:request --scope developers:read --scope governance:read --save-as reviewer
 ```
 
 Creating a token asks for your password and code at the terminal; no token can create another.
@@ -54,7 +54,7 @@ cannot register a new id.
 Every command takes `--json` and prints exactly one document:
 `{"ok": true, "data": ...}` with the market's answer unchanged, or
 `{"ok": false, "error": {"code", "message", "status", "retry_after", "details"}, "exit_code": n}`.
-Set `EPICSTAFF_PLUGIN_OUTPUT=json` in the agent's environment to get it from every command,
+Set `EPICSTAFF_STORE_OUTPUT=json` in the agent's environment to get it from every command,
 `validate`, `pack` and the other local commands included, without adding `--json` to each
 ([JSON output](../reference/cli.md#json-output)). `market whoami --json` lists the credential's
 `capabilities`, which is what the agent may call.
@@ -62,8 +62,8 @@ Set `EPICSTAFF_PLUGIN_OUTPUT=json` in the agent's environment to get it from eve
 Let the agent learn the tool from the tool itself, so what it knows matches the version it runs:
 
 ```bash
-epicstaff-plugin describe --guide
-epicstaff-plugin describe --json
+epicstaff-store describe --guide
+epicstaff-store describe --json
 ```
 
 `describe --guide` prints the guide for agents shipped with the tool: always `--json --no-input`,
@@ -71,7 +71,7 @@ what each exit code asks of it, and what only a person may do. Put it in the age
 instructions, or have the agent run it first. `describe --json` lists every command with its
 arguments (required or not, kind, choices, default), whether it uses the network or may need a
 person, the fields of its `data`, and every exit code, error code and event
-([`describe`](../reference/cli.md#epicstaff-plugin-describe)).
+([`describe`](../reference/cli.md#epicstaff-store-describe)).
 
 While a long command works, standard error carries its progress as one JSON object per line,
 such as `{"event":"build_state","release_id":"...","state":"checking","failure_code":null}`:
@@ -91,7 +91,7 @@ document; skip standard error lines that are not such objects.
 | `7` | Retry after `error.retry_after` seconds, or later |
 
 Pass `--no-input` too. At a terminal the tool asks for a required value left out; with
-`--no-input`, `--json`, `EPICSTAFF_PLUGIN_OUTPUT=json`, a non-empty `CI` or a standard input that
+`--no-input`, `--json`, `EPICSTAFF_STORE_OUTPUT=json`, a non-empty `CI` or a standard input that
 is not a terminal it never asks and nothing waits: a value left out is exit `2` at once, and a
 password or code only a person gives is exit `6`
 ([Asking for a value left out](../reference/cli.md#asking-for-a-value-left-out)).
@@ -102,15 +102,15 @@ With a token that holds the area's `request` scope, a human-only command answers
 action, exit `0`:
 
 ```bash
-epicstaff-plugin market admin releases approve 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --profile reviewer --json --no-input
+epicstaff-store market admin releases approve 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f --profile reviewer --json --no-input
 ```
 
 You see it in the console's **Pending actions** page, or:
 
 ```bash
-epicstaff-plugin market account pending list
-epicstaff-plugin market account pending show <id>
-epicstaff-plugin market account pending approve <id>
+epicstaff-store market account pending list
+epicstaff-store market account pending show <id>
+epicstaff-store market account pending approve <id>
 ```
 
 Approving asks for your password and a current two-factor code at the terminal, then runs the
@@ -139,15 +139,15 @@ project's `.claude/settings.json`:
 {
   "permissions": {
     "allow": [
-      "Bash(epicstaff-plugin market *)",
+      "Bash(epicstaff-store market *)",
       "Edit(./review/**)"
     ],
     "deny": [
-      "Bash(epicstaff-plugin market login*)",
-      "Bash(epicstaff-plugin market account *)",
-      "Bash(epicstaff-plugin market dev tokens create*)",
-      "Bash(epicstaff-plugin market admin tokens create*)",
-      "Read(~/.config/epicstaff-plugin/**)",
+      "Bash(epicstaff-store market login*)",
+      "Bash(epicstaff-store market account *)",
+      "Bash(epicstaff-store market dev tokens create*)",
+      "Bash(epicstaff-store market admin tokens create*)",
+      "Read(~/.config/epicstaff-store/**)",
       "Edit(~/.config/**)"
     ]
   }

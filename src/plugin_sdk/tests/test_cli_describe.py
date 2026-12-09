@@ -1,4 +1,4 @@
-"""`epicstaff-plugin describe`: every command of the parser is described once, and what only a
+"""`epicstaff-store describe`: every command of the parser is described once, and what only a
 person can do says so."""
 
 import argparse
@@ -8,9 +8,9 @@ import json
 
 import pytest
 
-from epicstaff_plugin.cli.command_info import ALWAYS, NEVER
-from epicstaff_plugin.cli.describe import commands_of
-from epicstaff_plugin.cli.main import build_parser, main
+from epicstaff_store.cli.command_info import ALWAYS, NEVER
+from epicstaff_store.cli.describe import commands_of
+from epicstaff_store.cli.main import build_parser, main
 
 
 @pytest.fixture(scope="module")

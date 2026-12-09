@@ -7,10 +7,10 @@ import zipfile
 import pytest
 
 from conftest import ICON_SVG
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.contracts.manifest import parse_manifest
-from epicstaff_plugin.package_layout import PackageFile, layout_problems, path_set_problems
-from epicstaff_plugin.testing import service_account_key, write_runtime_file
+from epicstaff_store.cli.main import main
+from epicstaff_store.contracts.manifest import parse_manifest
+from epicstaff_store.package_layout import PackageFile, layout_problems, path_set_problems
+from epicstaff_store.testing import service_account_key, write_runtime_file
 from package_helpers import (
     problem_text,
     MENU_ICON_PNG,

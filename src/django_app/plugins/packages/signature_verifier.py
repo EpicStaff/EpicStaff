@@ -2,8 +2,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from django.conf import settings
-from epicstaff_plugin.package_layout import PackageArchive
-from epicstaff_plugin.signing import (
+from epicstaff_store.package_layout import PackageArchive
+from epicstaff_store.signing import (
     InvalidPackageSignatureError,
     SignatureVerdict,
     TrustedKey,

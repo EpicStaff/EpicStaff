@@ -246,7 +246,7 @@ async def test_a_new_placement_is_installed_configured_and_started(node, layout)
     venv = layout.plugin_venv("weather", "0.2.0")
     assert venv_builder.requests[0].source_path == layout.plugin_source("weather", "0.2.0")
     spawned = launcher.spawned[0]
-    assert spawned["argv"] == [str(venv / "bin" / "python"), "-I", "-m", "epicstaff_plugin.serve"]
+    assert spawned["argv"] == [str(venv / "bin" / "python"), "-I", "-m", "epicstaff_store.serve"]
     assert spawned["nice"] == 0
     assert spawned["environment"] == {
         "PORT": spawned["environment"]["PORT"],

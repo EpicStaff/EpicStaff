@@ -14,10 +14,10 @@ again after 1 and after 5 minutes, then waits for a SuperAdmin's Retry. Every st
 an earlier attempt made first, so running it twice is harmless.
 """
 
-from epicstaff_plugin.client import OrgClient
-from epicstaff_plugin.contracts.hook_api import HookRequest
-from epicstaff_plugin.hooks import hook_registry
-from epicstaff_plugin.versions import is_newer
+from epicstaff_store.client import OrgClient
+from epicstaff_store.contracts.hook_api import HookRequest
+from epicstaff_store.hooks import hook_registry
+from epicstaff_store.versions import is_newer
 
 from weather_plugin.forecast_flow import FLOW_VERSION, ensure_forecast_flow
 from weather_plugin.install_hook import ensure_readme

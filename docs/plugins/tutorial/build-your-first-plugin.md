@@ -293,8 +293,8 @@ it from a wheel you build):
 
 ```
 uv build --project src/plugin_sdk --wheel -o dist
-uv run --frozen --project src/plugin_sdk epicstaff-plugin pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --out weather-0.7.0.esplugin
-uv run --frozen --project src/plugin_sdk epicstaff-plugin validate weather-0.7.0.esplugin
+uv run --frozen --project src/plugin_sdk epicstaff-store pack plugin-samples/weather --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_store-0.1.0-py3-none-any.whl --out weather-0.7.0.esplugin
+uv run --frozen --project src/plugin_sdk epicstaff-store validate weather-0.7.0.esplugin
 ```
 
 [Sign and package a plugin](../how-to/sign-and-package.md) adds a signature. Then, as the
@@ -716,7 +716,7 @@ async def upgrade(request: HookRequest, epicstaff: OrgClient) -> None:
 now also brings a flow that is already there to this version: its description with a `PATCH`,
 and its fetch node's code with a bulk save that names the node by its `id`. Running the hook
 twice changes nothing the second time. `previous_version` may be several versions back, so the
-hook never assumes 0.6.0, and it compares versions with `epicstaff_plugin.versions`.
+hook never assumes 0.6.0, and it compares versions with `epicstaff_store.versions`.
 
 ### 6. Test it
 
@@ -740,7 +740,7 @@ rm -rf /tmp/weather-0.7.1 && mkdir /tmp/weather-0.7.1
 cp -R plugin-samples/weather/manifest.json plugin-samples/weather/icon.svg plugin-samples/weather/backend plugin-samples/weather/database /tmp/weather-0.7.1/
 python3 -c 'import json,pathlib; p=pathlib.Path("/tmp/weather-0.7.1/manifest.json"); m=json.loads(p.read_text()); m["version"]="0.7.1"; p.write_text(json.dumps(m, indent=4)+"\n")'
 printf 'ALTER TABLE weather.saved_places ADD COLUMN note text;\n' > /tmp/weather-0.7.1/database/migrations/004_place_notes.sql
-uv run --frozen --project src/plugin_sdk epicstaff-plugin pack /tmp/weather-0.7.1 --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_plugin-0.1.0-py3-none-any.whl --out weather-0.7.1.esplugin
+uv run --frozen --project src/plugin_sdk epicstaff-store pack /tmp/weather-0.7.1 --spa-dir plugin-samples/weather/spa/dist --download-wheels --local-wheel dist/epicstaff_store-0.1.0-py3-none-any.whl --out weather-0.7.1.esplugin
 ```
 
 As the SuperAdmin, choose "Upload plugin" on the Plugins list (not on Weather's page) and pick
@@ -772,7 +772,7 @@ until you tick "I approve the new access".
 
 Packing and upgrading for every change is slow. On a local EpicStaff in plugin development mode,
 a SuperAdmin points the installed Weather at a backend you run from `plugin-samples/weather/`
-with `epicstaff-plugin dev`, and at the page's development server, `npm run dev`: a saved change
+with `epicstaff-store dev`, and at the page's development server, `npm run dev`: a saved change
 then shows up in Weather within seconds. [Local development](../how-to/local-development.md)
 walks through it, and the [architecture](../explanation/architecture.md) and the
 [security model](../explanation/security-model.md) explain what you built on.

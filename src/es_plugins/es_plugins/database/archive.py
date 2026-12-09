@@ -13,7 +13,7 @@ lines of at most `MAX_LINE_BYTES`, and only entries `is_reportable_ledger_entry`
 
 from pathlib import Path
 
-from epicstaff_plugin.contracts.database import MIGRATIONS_LEDGER_SCHEMA, MIGRATIONS_LEDGER_TABLE
+from epicstaff_store.contracts.database import MIGRATIONS_LEDGER_SCHEMA, MIGRATIONS_LEDGER_TABLE
 from src.shared.models.plugin_nodes import (
     MAX_APPLIED_MIGRATIONS,
     LedgerEntry,

@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from epicstaff_plugin.signing import generate_secret_key, sign_package
+from epicstaff_store.signing import generate_secret_key, sign_package
 from plugins.exceptions import MarketError
 from plugins.market.market_install_service import MarketInstallService
 from plugins.market.market_sync_service import MarketSyncService

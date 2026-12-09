@@ -44,7 +44,7 @@ PY
     probe-evil) set -- --platform "manylinux_2_28_$architecture" \
       --local-wheel "$work/evil/evil-1.0-py3-none-any.whl" --local-wheel "$work/evil/evil_pip-1.0-py3-none-any.whl" ;;
   esac
-  epicstaff-plugin pack "$source" --spa-dir /lab/probe_spa --download-wheels "$@" \
+  epicstaff-store pack "$source" --spa-dir /lab/probe_spa --download-wheels "$@" \
     --local-wheel "$work"/sdk/*.whl --out "/packages/$identifier.esplugin" > /dev/null
   echo "packed $identifier: $(wc -c < "/packages/$identifier.esplugin") bytes"
 done

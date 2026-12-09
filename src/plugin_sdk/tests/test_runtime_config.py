@@ -4,9 +4,9 @@ import logging
 import pytest
 from pydantic import ValidationError
 
-from epicstaff_plugin.contracts.runtime import RuntimeFile
-from epicstaff_plugin.runtime import RuntimeConfig, RuntimeConfigError, runtime_config
-from epicstaff_plugin.testing import service_account_key, write_runtime_file
+from epicstaff_store.contracts.runtime import RuntimeFile
+from epicstaff_store.runtime import RuntimeConfig, RuntimeConfigError, runtime_config
+from epicstaff_store.testing import service_account_key, write_runtime_file
 
 PUBLIC_PING = {"path": "/api/ping", "match": "exact", "methods": ["GET"], "rate_limit_per_minute": 60, "max_body_kb": 0}
 

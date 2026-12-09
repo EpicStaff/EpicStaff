@@ -1,4 +1,4 @@
-"""`epicstaff-plugin market login|logout|whoami` against a fake market: which addresses are a
+"""`epicstaff-store market login|logout|whoami` against a fake market: which addresses are a
 market, where a credential is kept and who may read it, which credential is sent where, and that
 no secret is ever printed or logged."""
 
@@ -11,8 +11,8 @@ import stat
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.market_service.profiles import Secret, market_origin, read_profiles
+from epicstaff_store.cli.main import main
+from epicstaff_store.cli.market_service.profiles import Secret, market_origin, read_profiles
 from fake_market import (
     ACCOUNT,
     CODE,
@@ -450,7 +450,7 @@ def test_a_refusal_is_the_same_document_with_json_or_the_output_variable(fake, m
 
     assert _whoami("--json") == 5
     with_option = capsys.readouterr().out
-    monkeypatch.setenv("EPICSTAFF_PLUGIN_OUTPUT", "json")
+    monkeypatch.setenv("EPICSTAFF_STORE_OUTPUT", "json")
     assert _whoami() == 5
     with_variable = capsys.readouterr().out
 

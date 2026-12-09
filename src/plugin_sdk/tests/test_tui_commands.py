@@ -8,8 +8,8 @@ import pytest
 
 pytest.importorskip("textual")
 
-from epicstaff_plugin.tui import views  # noqa: E402
-from epicstaff_plugin.tui.catalog import Catalog  # noqa: E402
+from epicstaff_store.tui import views  # noqa: E402
+from epicstaff_store.tui.catalog import Catalog  # noqa: E402
 
 TUI = Path(views.__file__).parent
 CATALOG = Catalog.load()

@@ -7,8 +7,8 @@ are worked out once per package id in each process.
 
 import threading
 
-from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.problems import MANIFEST_LOC, Problem
+from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_store.problems import MANIFEST_LOC, Problem
 from rbac.access.bitmask import actions_to_bitmask
 from rbac.access.catalog import applicable_actions_for, grantable_bits_for
 from rbac.models.enums import ResourceType

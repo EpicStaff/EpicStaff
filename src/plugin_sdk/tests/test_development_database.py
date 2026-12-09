@@ -1,4 +1,4 @@
-"""The local database of `epicstaff-plugin dev`: its role check and the migrations applied to it.
+"""The local database of `epicstaff-store dev`: its role check and the migrations applied to it.
 
 Most tests run against a fake connection (`fake_postgres`). The `postgres` ones run the same code
 against a real PostgreSQL (`src/plugins_db/lab/run.sh` starts one), with the Weather sample's
@@ -18,8 +18,8 @@ import pytest
 from psycopg import sql
 
 from conftest import WEATHER_SAMPLE
-from epicstaff_plugin.cli import development_database
-from epicstaff_plugin.cli.development_database import (
+from epicstaff_store.cli import development_database
+from epicstaff_store.cli.development_database import (
     DatabaseRoles,
     DatabaseUrl,
     DevelopmentDatabaseError,
@@ -31,9 +31,9 @@ from epicstaff_plugin.cli.development_database import (
     source_migrations,
     tables_exempt_from_their_policies,
 )
-from epicstaff_plugin.contracts.database import MIGRATION_PLACEHOLDERS
-from epicstaff_plugin.database import job_transaction, org_transaction
-from epicstaff_plugin.package_source import collect_source
+from epicstaff_store.contracts.database import MIGRATION_PLACEHOLDERS
+from epicstaff_store.database import job_transaction, org_transaction
+from epicstaff_store.package_source import collect_source
 from fake_postgres import FAILING_STATEMENT, FakeConnection
 
 ROLES = DatabaseRoles(login_role="weather_app", job_role="weather_job")

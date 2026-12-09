@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from epicstaff_plugin.database import (
+from epicstaff_store.database import (
     connection_limit,
     database_url,
     job_transaction,

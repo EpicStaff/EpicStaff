@@ -25,8 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from aiohttp import web
-from epicstaff_plugin.contracts.hook_api import HOOK_HEADER
-from epicstaff_plugin.testing import ContextSigner, HookSigner
+from epicstaff_store.contracts.hook_api import HOOK_HEADER
+from epicstaff_store.testing import ContextSigner, HookSigner
 
 NODE_KEY = os.environ["PLUGINS_NODE_KEY"]
 PACKAGES = Path("/packages")

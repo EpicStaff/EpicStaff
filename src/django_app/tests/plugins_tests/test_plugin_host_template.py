@@ -4,7 +4,7 @@ import itertools
 import re
 
 import pytest
-from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
+from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN
 from plugins.configuration.host_template import InvalidHostTemplateError, PluginHostTemplate
 
 # Only whether a character is a letter, a digit or a hyphen decides whether a label has hyphens

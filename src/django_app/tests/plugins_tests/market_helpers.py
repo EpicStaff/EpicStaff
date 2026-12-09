@@ -1,6 +1,6 @@
 """A really signed market folder, built with the SDK's `market_folder`, served by `httpx.MockTransport`.
 
-The folder is what `epicstaff-plugin market init` and `market add` write, so a sync that accepts
+The folder is what `epicstaff-store market init` and `market add` write, so a sync that accepts
 it accepts what a market operator publishes. Only `sign_index_by_hand` (and
 `republish_unreadable_index`, which uses it) signs by hand: the SDK refuses to sign an index this
 EpicStaff cannot read, as a market's own tools must.
@@ -19,11 +19,11 @@ import httpx
 import pytest
 from django.core.mail.backends.base import BaseEmailBackend
 from django.utils import timezone
-from epicstaff_plugin import market_folder
-from epicstaff_plugin.contracts.market import MARKET_FILES, MarketFileKind
-from epicstaff_plugin.market_folder import ListingDetails, ListingOptions, MarketMetadata, Screenshot
-from epicstaff_plugin.market_signing import index_trusted_comment, sign_market_file
-from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
+from epicstaff_store import market_folder
+from epicstaff_store.contracts.market import MARKET_FILES, MarketFileKind
+from epicstaff_store.market_folder import ListingDetails, ListingOptions, MarketMetadata, Screenshot
+from epicstaff_store.market_signing import index_trusted_comment, sign_market_file
+from epicstaff_store.signing import SecretKey, generate_secret_key, sign
 from plugins.market.market_sync_job import MarketSyncJob
 from plugins.models import MarketSource
 from tables.services.redis_service import RedisService

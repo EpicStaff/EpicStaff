@@ -21,13 +21,13 @@ RUN mkdir -p /opt/postgresql-client/17/bin /opt/postgresql-client/17/lib \
 # --- Builder: the agent's venv ---
 FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db AS builder
 
-# Wheels only (UV_NO_BUILD=1): no sdist build backend runs. epicstaff-plugin (src/plugin_sdk) is
+# Wheels only (UV_NO_BUILD=1): no sdist build backend runs. epicstaff-store (src/plugin_sdk) is
 # the first-party path dependency without a wheel, the one audited exception, as in
 # django_app's image. UV_PYTHON_DOWNLOADS=never keeps the digest-pinned interpreter in use.
 RUN pip install --no-cache-dir uv==0.13.8
 
 ENV UV_NO_BUILD=1 \
-    UV_NO_BINARY_PACKAGE=epicstaff-plugin \
+    UV_NO_BINARY_PACKAGE=epicstaff-store \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
@@ -42,7 +42,7 @@ WORKDIR /app/src/es_plugins
 # resolves to /app/src/plugin_sdk; it is installed editable, so the runtime stage keeps it.
 COPY ./es_plugins/pyproject.toml ./es_plugins/uv.lock ./
 COPY ./plugin_sdk/pyproject.toml ./plugin_sdk/uv.lock /app/src/plugin_sdk/
-COPY ./plugin_sdk/epicstaff_plugin /app/src/plugin_sdk/epicstaff_plugin
+COPY ./plugin_sdk/epicstaff_store /app/src/plugin_sdk/epicstaff_store
 
 RUN uv sync --frozen --no-install-project --all-groups --no-group dev
 

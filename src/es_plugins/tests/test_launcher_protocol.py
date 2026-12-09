@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from epicstaff_plugin.contracts.runtime import LISTEN_FD_ENVIRONMENT_VARIABLE
+from epicstaff_store.contracts.runtime import LISTEN_FD_ENVIRONMENT_VARIABLE
 from loguru import logger
 from pydantic import ValidationError
 

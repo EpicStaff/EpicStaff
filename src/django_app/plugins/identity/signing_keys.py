@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
-from epicstaff_plugin.contracts.gateway_context import Jwk, Jwks
+from epicstaff_store.contracts.gateway_context import Jwk, Jwks
 from tables.services.secrets import secret_encryption
 
 from plugins.audit import log_signing_key_rotation

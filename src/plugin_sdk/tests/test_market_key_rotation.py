@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 from conftest import ICON_SVG, SAMPLE_MANIFEST
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.contracts.market import MAX_SIGNING_KEYS
-from epicstaff_plugin.market_folder import (
+from epicstaff_store.cli.main import main
+from epicstaff_store.contracts.market import MAX_SIGNING_KEYS
+from epicstaff_store.market_folder import (
     FinishedRotation,
     KeyRotation,
     ListingDetails,
@@ -29,10 +29,10 @@ from epicstaff_plugin.market_folder import (
     set_access,
     set_listing,
 )
-from epicstaff_plugin.market_signing import MarketFileError, read_market_file, sign_market_file
-from epicstaff_plugin.package_layout import read_package_file
-from epicstaff_plugin.package_writer import write_signed_copy
-from epicstaff_plugin.signing import (
+from epicstaff_store.market_signing import MarketFileError, read_market_file, sign_market_file
+from epicstaff_store.package_layout import read_package_file
+from epicstaff_store.package_writer import write_signed_copy
+from epicstaff_store.signing import (
     SecretKey,
     TrustedKey,
     evaluate_package_signature,
@@ -509,7 +509,7 @@ def test_cli_rotate_key_prints_both_keys_and_the_next_step(market, old_key, old_
         f"new fingerprint: {new.fingerprint}",
         "Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this market, through "
         "a channel other than the market. Keep publishing with the retiring key; when they have confirmed it, run "
-        f"`epicstaff-plugin market finish-rotation {market} --key <new secret key>`.",
+        f"`epicstaff-store market finish-rotation {market} --key <new secret key>`.",
     ]
 
 

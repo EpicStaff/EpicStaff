@@ -5,15 +5,15 @@ import os
 
 import pytest
 
-from epicstaff_plugin.package_layout import (
+from epicstaff_store.package_layout import (
     SECRET_PROBLEM,
     SECRET_SCAN_BYTES,
     read_package_file,
     secret_problem,
 )
-from epicstaff_plugin.package_source import collect_source
-from epicstaff_plugin.problems import PackageProblemsError
-from epicstaff_plugin.testing import service_account_key, write_runtime_file
+from epicstaff_store.package_source import collect_source
+from epicstaff_store.problems import PackageProblemsError
+from epicstaff_store.testing import service_account_key, write_runtime_file
 from package_helpers import sample_files, write_archive
 
 

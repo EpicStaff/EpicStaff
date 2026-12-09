@@ -1,14 +1,14 @@
 """Certificate checks on market connections: on unless this run turns them off (`--insecure` or
-`EPICSTAFF_PLUGIN_INSECURE`), and a run that turns them off says so once."""
+`EPICSTAFF_STORE_INSECURE`), and a run that turns them off says so once."""
 
 import json
 
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.market_service import client as client_module
-from epicstaff_plugin.cli.market_service import tls
+from epicstaff_store.cli.main import main
+from epicstaff_store.cli.market_service import client as client_module
+from epicstaff_store.cli.market_service import tls
 from fake_market import DEVELOPER_TOKEN, ORIGIN, clean_user, install, whoami
 
 WARNING = "warning: TLS certificate checks are off"
@@ -19,7 +19,7 @@ WHOAMI = ["market", "whoami", "--market", ORIGIN]
 def verified(tmp_path, monkeypatch):
     """The `verify` each market client was built with."""
     clean_user(tmp_path, monkeypatch)
-    monkeypatch.delenv("EPICSTAFF_PLUGIN_INSECURE", raising=False)
+    monkeypatch.delenv("EPICSTAFF_STORE_INSECURE", raising=False)
     monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
     market, _terminal, _clock = install(monkeypatch)
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
@@ -47,7 +47,7 @@ def verified(tmp_path, monkeypatch):
 )
 def test_certificates_are_checked_unless_this_run_turns_the_checks_off(verified, monkeypatch, options, environment, verify):
     if environment is not None:
-        monkeypatch.setenv("EPICSTAFF_PLUGIN_INSECURE", environment)
+        monkeypatch.setenv("EPICSTAFF_STORE_INSECURE", environment)
 
     assert main([*WHOAMI, *options]) == 0
 
@@ -74,7 +74,7 @@ def test_with_json_the_warning_is_a_note_and_the_result_stays_clean(verified, ca
 
 # A run may open more than one client (a sign-in, then the command): the warning is said once.
 def test_the_warning_is_said_once_per_run_however_many_clients_it_opens(monkeypatch):
-    monkeypatch.delenv("EPICSTAFF_PLUGIN_INSECURE", raising=False)
+    monkeypatch.delenv("EPICSTAFF_STORE_INSECURE", raising=False)
     said = []
 
     with tls.run(asked=True, say=said.append):

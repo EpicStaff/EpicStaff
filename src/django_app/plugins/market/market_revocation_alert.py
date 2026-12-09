@@ -2,7 +2,7 @@
 
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_plugin.contracts.versions import is_newer
+from epicstaff_store.contracts.versions import is_newer
 from utils.logger import logger
 
 from plugins.audit import log_market_revocation_alert

@@ -1,4 +1,4 @@
-"""`epicstaff-plugin market`: keygen, init and add build a signed market folder that is valid
+"""`epicstaff-store market`: keygen, init and add build a signed market folder that is valid
 against the published schemas and that `market check` accepts as EpicStaff would; a refused
 add leaves the folder as it was."""
 
@@ -12,10 +12,10 @@ import pytest
 
 from conftest import ICON_SVG, REPO_ROOT
 from package_helpers import problem_text
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.market_signing import index_trusted_comment, revocations_trusted_comment, sign_market_file
-from epicstaff_plugin.package_layout import read_package_file
-from epicstaff_plugin.signing import PublicKey, SecretKey, TrustedKey, evaluate_package_signature, sign
+from epicstaff_store.cli.main import main
+from epicstaff_store.market_signing import index_trusted_comment, revocations_trusted_comment, sign_market_file
+from epicstaff_store.package_layout import read_package_file
+from epicstaff_store.signing import PublicKey, SecretKey, TrustedKey, evaluate_package_signature, sign
 
 SCHEMA_DIRECTORY = REPO_ROOT / "docs" / "plugins" / "reference" / "market"
 SIGNED_FILES = {
@@ -460,7 +460,7 @@ def backend_source(tmp_path):
     shutil.copytree(REPO_ROOT / "plugin-samples" / "weather", source, ignore=shutil.ignore_patterns("spa", "__pycache__"))
     lock = source / "backend" / "requirements.lock"
     # Packing without --local-wheel needs the lock to pin the SDK itself.
-    lock.write_text(lock.read_text() + f"epicstaff-plugin==0.1.0 --hash=sha256:{'0' * 64}\n")
+    lock.write_text(lock.read_text() + f"epicstaff-store==0.1.0 --hash=sha256:{'0' * 64}\n")
     spa = tmp_path / "backend-dist"
     spa.mkdir()
     (spa / "index.html").write_text("<!doctype html><title>Weather</title>")

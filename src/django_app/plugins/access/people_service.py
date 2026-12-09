@@ -10,7 +10,7 @@ use it.
 from dataclasses import dataclass
 
 from django.db.models import prefetch_related_objects
-from epicstaff_plugin.contracts.service_account_api import MAX_USER_ID
+from epicstaff_store.contracts.service_account_api import MAX_USER_ID
 from rbac.access.effective import EffectivePermissions
 from rbac.models import OrganizationUser, Role
 from rbac.models.enums import BuiltInRole

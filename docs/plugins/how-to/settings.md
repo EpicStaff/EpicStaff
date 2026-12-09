@@ -60,7 +60,7 @@ default (an optional one with neither is left out), and the secrets that are set
 [Python SDK](../reference/python-sdk.md):
 
 ```python
-from epicstaff_plugin.runtime import runtime_config
+from epicstaff_store.runtime import runtime_config
 
 units = runtime_config().setting("units")  # value or manifest default
 token = runtime_config().secret_setting("forecast_api_token")  # None when not set

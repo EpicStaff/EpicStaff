@@ -2,14 +2,14 @@ import struct
 import zipfile
 from typing import BinaryIO
 
-from epicstaff_plugin.package_layout import (
+from epicstaff_store.package_layout import (
     MAX_ENTRIES,
     MAX_UNCOMPRESSED_BYTES,
     MIGRATION_PATTERN,
     PackageArchive,
     read_package_file,
 )
-from epicstaff_plugin.problems import PACKAGE_LOC, PackageProblemsError, Problem
+from epicstaff_store.problems import PACKAGE_LOC, PackageProblemsError, Problem
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
 )

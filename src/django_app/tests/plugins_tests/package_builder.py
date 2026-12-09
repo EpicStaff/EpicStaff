@@ -6,8 +6,8 @@ import io
 import json
 import zipfile
 
-from epicstaff_plugin.package_layout import PackageFile, build_contents
-from epicstaff_plugin.signing import SecretKey, sign_package
+from epicstaff_store.package_layout import PackageFile, build_contents
+from epicstaff_store.signing import SecretKey, sign_package
 
 ICON_SVG = (
     b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
@@ -72,7 +72,7 @@ BACKEND = {"python": "3.12", "entrypoint": "plugin.app:app"}
 # Every backend's lock pins the SDK and uvicorn, each with a sha256.
 BACKEND_LOCK = (
     "uvicorn==0.52.3 --hash=sha256:" + "a" * 64 + "\n"
-    "epicstaff-plugin==0.1.0 --hash=sha256:" + "b" * 64 + "\n"
+    "epicstaff-store==0.1.0 --hash=sha256:" + "b" * 64 + "\n"
 ).encode("utf-8")
 BACKEND_FILES = {"backend/requirements.lock": BACKEND_LOCK, "backend/src/plugin/app.py": b"app = None\n"}
 # The migration every package with a database carries unless a test gives its own files.

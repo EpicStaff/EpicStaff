@@ -1,7 +1,7 @@
 """Check a downloaded package before anything of it is unpacked.
 
 The download's sha256 has already matched the desired state. On top of that the node
-applies the same package rules EpicStaff applied at upload (`epicstaff_plugin.package_layout`:
+applies the same package rules EpicStaff applied at upload (`epicstaff_store.package_layout`:
 every file listed in `CONTENTS.json` with its size and sha256, nothing unlisted, the fixed
 layout), checks that the manifest is the one the desired state describes, and, for a
 Trusted package, verifies the signature against the key named in the desired state.
@@ -9,9 +9,9 @@ Trusted package, verifies the signature against the key named in the desired sta
 
 from pathlib import Path
 
-from epicstaff_plugin.package_layout import PackageArchive, read_package_file
-from epicstaff_plugin.problems import PackageProblemsError
-from epicstaff_plugin.signing import (
+from epicstaff_store.package_layout import PackageArchive, read_package_file
+from epicstaff_store.problems import PackageProblemsError
+from epicstaff_store.signing import (
     InvalidPackageSignatureError,
     PublicKey,
     SignatureFormatError,

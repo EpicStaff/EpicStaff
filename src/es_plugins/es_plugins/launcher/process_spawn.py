@@ -36,7 +36,7 @@ from es_plugins.launcher.plugin_seccomp import install_filter
 
 PR_SET_NO_NEW_PRIVS = 38
 CHILD_FAILURE_EXIT_CODE = 127
-# The plugin's listening socket is handed to it here; epicstaff_plugin.serve reads this fd.
+# The plugin's listening socket is handed to it here; epicstaff_store.serve reads this fd.
 LISTEN_FD = 3
 # Python ignores these; an ignored signal stays ignored across execve.
 _SIGNALS_TO_RESTORE = (signal.SIGPIPE, signal.SIGXFSZ)

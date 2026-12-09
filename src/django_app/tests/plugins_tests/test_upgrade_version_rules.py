@@ -1,7 +1,7 @@
 """What a new version of an installed plugin must be, and what it may not change."""
 
 import pytest
-from epicstaff_plugin.contracts.versions import compare_versions, is_newer
+from epicstaff_store.contracts.versions import compare_versions, is_newer
 from plugins.models import Plugin, PluginDatabase, PluginPackage, PluginState, ReviewState
 
 from tests.plugins_tests.conftest import upload_file

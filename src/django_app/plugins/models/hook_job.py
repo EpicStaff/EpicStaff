@@ -1,6 +1,6 @@
 from django.db import models
 from django.db.models import Q
-from epicstaff_plugin.contracts.hook_api import MAX_HOOK_ERROR_MESSAGE_LENGTH
+from epicstaff_store.contracts.hook_api import MAX_HOOK_ERROR_MESSAGE_LENGTH
 
 from plugins.models.grant import PluginGrant
 from plugins.models.plugin import Plugin, PluginPackage
@@ -12,7 +12,7 @@ ONE_OPEN_ORG_REMOVED_JOB_CONSTRAINT = "plugins_hook_job_one_open_org_removed"
 
 
 class HookJobKind(models.TextChoices):
-    """The lifecycle hooks of `epicstaff_plugin.contracts.hook_api.HookKind`."""
+    """The lifecycle hooks of `epicstaff_store.contracts.hook_api.HookKind`."""
 
     INSTALL = "install"
     UPGRADE = "upgrade"

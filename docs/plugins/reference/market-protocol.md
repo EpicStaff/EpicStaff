@@ -7,7 +7,7 @@ Any HTTPS host that serves files exactly as they are works: a web server, a buck
 hosting service's raw files.
 
 This page is the contract between a market and EpicStaff, version 1. The models are in the
-Python SDK, `epicstaff_plugin.contracts.market`, and published as JSON Schema:
+Python SDK, `epicstaff_store.contracts.market`, and published as JSON Schema:
 [`market.schema.json`](market/market.schema.json), [`index.schema.json`](market/index.schema.json)
 and [`revocations.schema.json`](market/revocations.schema.json). To build a market, see [Publish
 a market](../how-to/publish-a-market.md); to add one to EpicStaff, see [Add a market
@@ -28,7 +28,7 @@ source](../operator/add-a-market-source.md).
 The market address is an `https://` URL without user name, password, query or fragment, at most
 2048 characters. EpicStaff reads the three JSON files and their signatures from that address
 with these fixed names; every other path (packages, icons, screenshots) comes from `index.json`
-and is relative to the address. The `packages/` layout above is what `epicstaff-plugin market`
+and is relative to the address. The `packages/` layout above is what `epicstaff-store market`
 writes; a market may put packages and images at any path the index names.
 
 | File | At most | What it holds |
@@ -188,7 +188,7 @@ secret key. The proof is bound to one market, one account and one challenge:
 | Trusted comment | The challenge line itself, without the line feed |
 | The market's `challenge` field | The trusted comment followed by `\n`: the exact bytes to sign. A file holding them signs the same with `minisign -S -m <file> -t "<challenge line>"` |
 
-`epicstaff-plugin market dev keys register` makes such a proof and registers the key in one step, and `market dev keys proof` makes one to paste into the console ([CLI](cli.md#epicstaff-plugin-market-dev-keys-register)).
+`epicstaff-store market dev keys register` makes such a proof and registers the key in one step, and `market dev keys proof` makes one to paste into the console ([CLI](cli.md#epicstaff-store-market-dev-keys-register)).
 
 ## `revocations.json`
 
@@ -221,7 +221,7 @@ path instead of a reference, a caption on two lines) is left out by EpicStaff, a
 listed without that image: an image says nothing about what a plugin may do, so a later version
 of the protocol may add a format or raise a cap without hiding the plugin from older
 deployments. Only the first 10 screenshots are read; the rest are left out too. A sync does not
-report a left-out image as a skipped entry. `epicstaff-plugin market listing`, `market check`
+report a left-out image as a skipped entry. `epicstaff-store market listing`, `market check`
 and signing a market file refuse such a reference, so a market built with the SDK never
 publishes one.
 
@@ -303,7 +303,7 @@ market's name, every key it lists with its status, and the key that signed it: i
 **fingerprint**,
 `SHA256:` followed by the unpadded base64 of the SHA-256 of the decoded public key (the 42 bytes
 of `"Ed"`, the key id and the Ed25519 key). The key id is chosen at random, not derived from the
-key, so only the fingerprint identifies the key; `epicstaff-plugin keygen`, `market init`,
+key, so only the fingerprint identifies the key; `epicstaff-store keygen`, `market init`,
 `market add` and `market check` print both. Once the SuperAdmin confirms, EpicStaff pins that
 key (any other key `market.json` lists is recorded as proposed, see [Key
 rotation](#key-rotation)), reads `index.json` and `revocations.json` with their signatures, checks them as a sync does,
@@ -414,7 +414,7 @@ A file of another protocol (its `protocol` another whole number, or `market.json
 protocol are not this one's: `market_protocol_unsupported`, with a message such as `index.json
 uses market protocol 2; this reader supports protocol 1 only.` EpicStaff adds that it must be
 updated to read the market. A sync keeps the last good listing; adding the source saves nothing.
-`epicstaff-plugin market check` reports it as the problem `index.protocol: is 2; this reader
+`epicstaff-store market check` reports it as the problem `index.protocol: is 2; this reader
 supports protocol 1 only`. On a sync and when a source is added, a file whose signature does not
 verify with a pinned key is refused for that first, so only the market's key holder can make
 EpicStaff report another protocol. Checking a market before adding it trusts no key yet, and
@@ -454,7 +454,7 @@ with its first 10 problems, and how many entries were skipped in all; for a refu
 first 50 problems. The rest is counted in a last problem, `and <n> more`. An entry that breaks
 more than 1000 rules is reported as `breaks <n> rules, too many to list`.
 
-`epicstaff-plugin market add`, `market listing` and `market check` are stricter than EpicStaff: an
+`epicstaff-store market add`, `market listing` and `market check` are stricter than EpicStaff: an
 entry or an image reference the SDK they run with cannot read is a problem. Check a market with an SDK that knows every entry you publish;
 deployments on an older EpicStaff skip what they cannot read.
 
@@ -494,7 +494,7 @@ deployment last accepted, so that it does not learn of a newer one. The index's 
 that: once it passes, nothing is installed from the source until a fresh index arrives, and the
 SuperAdmins are told. Since a deployment syncs on a schedule, `expires_at` should be many times
 its sync interval, so that a market that publishes on time is never seen stale. The default of
-`epicstaff-plugin market add`, `market listing` and `market revoke`, 30 days, is.
+`epicstaff-store market add`, `market listing` and `market revoke`, 30 days, is.
 
 ## Fetching
 
@@ -554,7 +554,7 @@ A read token is 16 to 1024 characters of letters, digits and `-._~+/`, optionall
 
 - **must** ask for the token for `market.json`, `index.json`, `revocations.json`, their
   `.minisig` files and every package;
-- **may** serve images without it. `epicstaff-plugin market listing` names each image by its
+- **may** serve images without it. `epicstaff-store market listing` names each image by its
   SHA-256 (`packages/<id>/media/<sha256>.<extension>`), so nobody finds one without the index.
   EpicStaff serves its own copies of the images by hash, without signing in, as for a public
   market ([Store images are reachable by their

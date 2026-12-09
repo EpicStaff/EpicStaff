@@ -21,10 +21,10 @@ Scripts that wheels put in the environment's `bin/` start the environment's own 
 that fails leaves no environment behind. The node puts `backend/src` on the environment's import path, and starts:
 
 ```
-<venv>/bin/python -I -m epicstaff_plugin.serve
+<venv>/bin/python -I -m epicstaff_store.serve
 ```
 
-`epicstaff_plugin.serve` reads the runtime file, imports the ASGI app the manifest's
+`epicstaff_store.serve` reads the runtime file, imports the ASGI app the manifest's
 `backend.entrypoint` names, and serves it with uvicorn: one worker, no `Server` header, proxy
 headers ignored, lifespan events on (an app that does not handle them fails to start). Importing
 the entrypoint module registers your [hook](hook-api.md) handlers. In front of your app it puts
@@ -73,7 +73,7 @@ made through a 32-bit ABI. So do `unshare`, `setns`, `keyctl`, `add_key`, `reque
 `memfd_create` and `memfd_secret` answer `ENOSYS` too, as on a kernel without them: put such data
 in a file under your TMPDIR, where it counts against your disk cap.
 
-So your lock must pin `uvicorn` and `epicstaff-plugin` (upload refuses a lock without them), and
+So your lock must pin `uvicorn` and `epicstaff-store` (upload refuses a lock without them), and
 your app must be an ASGI app: FastAPI, Starlette, Litestar, Django's ASGI handler and so on.
 uvicorn is installed as your lock pins it; WebSockets need a WebSocket library in the lock
 (`websockets` or `wsproto`), as uvicorn's own documentation describes.
@@ -119,7 +119,7 @@ child process gets all of it unless you start it with a smaller one.
 ## Runtime file
 
 A JSON document at `EPICSTAFF_PLUGIN_RUNTIME_FILE`, readable only by the plugin's user (mode
-0400). Its model is `epicstaff_plugin.contracts.runtime.RuntimeFile`.
+0400). Its model is `epicstaff_store.contracts.runtime.RuntimeFile`.
 
 ```json
 {
@@ -237,7 +237,7 @@ Hence two rules:
   the password on one). Pass secrets in environment variables of the child or in files under
   `HOME`.
 - **Trust a request only through its gateway context or hook assertion.** Another plugin can
-  call your port directly, but it can forge neither: `epicstaff_plugin.serve` refuses every
+  call your port directly, but it can forge neither: `epicstaff_store.serve` refuses every
   request without a valid one, which is why it cannot be turned off.
 
 ## Limits
@@ -252,15 +252,15 @@ including by how much the memory cap can be overshot.
 ## A development backend
 
 On a deployment in plugin development mode, which runs only on a developer's own machine, a
-SuperAdmin can point an installed plugin at a backend that `epicstaff-plugin dev` runs from the
+SuperAdmin can point an installed plugin at a backend that `epicstaff-store dev` runs from the
 plugin's source ([Local development](../how-to/local-development.md#develop-the-backend-on-your-machine),
-[`epicstaff-plugin dev`](cli.md#epicstaff-plugin-dev)). EpicStaff's gateway then sends the
+[`epicstaff-store dev`](cli.md#epicstaff-store-dev)). EpicStaff's gateway then sends the
 plugin's backend requests there, with the same checks and the same gateway contexts. What
 differs from the plugin node:
 
 | | On the plugin node | A development backend |
 |---|---|---|
-| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-plugin dev`, which composes the same app |
+| Started by | The node: `python -I -m epicstaff_store.serve` | You: `epicstaff-store dev`, which composes the same app |
 | Listens on | The socket the node hands it on `PORT` | `--host` and `--port`, which it binds itself (`127.0.0.1:8001` by default); EpicStaff reaches it at `host.docker.internal:<port>` |
 | Requests | Every request to the plugin's `/api/` | The same, while the backend port is set on the plugin's Development tab |
 | Hooks | Run here | Still run on the installed version on the node, which keeps running |
@@ -274,5 +274,5 @@ differs from the plugin node:
 
 The development runtime file is a runtime file like the node's, of the same format, holding the
 plugin's secret settings and keys that act for it in every organization it is granted to. Keep
-it outside your plugin's source, readable by you only: `epicstaff-plugin dev` refuses one inside
+it outside your plugin's source, readable by you only: `epicstaff-store dev` refuses one inside
 the source, and `pack`, `validate` and EpicStaff's upload refuse a package that holds one.

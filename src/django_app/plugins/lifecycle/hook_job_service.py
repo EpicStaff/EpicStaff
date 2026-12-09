@@ -37,8 +37,8 @@ from django.db import transaction
 from django.db.models import F, Q, QuerySet, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
-from epicstaff_plugin.contracts.gateway_context import ContextOrganization, PluginIdentity
-from epicstaff_plugin.contracts.hook_api import (
+from epicstaff_store.contracts.gateway_context import ContextOrganization, PluginIdentity
+from epicstaff_store.contracts.hook_api import (
     HOOK_ASSERTION_GRACE_SECONDS,
     ORG_REMOVED_RETRY_WINDOW_SECONDS,
     HookAssertionClaims,
@@ -49,7 +49,7 @@ from epicstaff_plugin.contracts.hook_api import (
     org_removed_retry_delay,
     upgrade_retry_delay,
 )
-from epicstaff_plugin.problems import Problem, format_loc
+from epicstaff_store.problems import Problem, format_loc
 from pydantic import ValidationError
 from src.shared.models.plugin_nodes import (
     MAX_PENDING_HOOK_JOBS,

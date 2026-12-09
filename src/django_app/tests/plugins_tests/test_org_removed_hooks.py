@@ -7,11 +7,11 @@ from datetime import timezone as dt_timezone
 import pytest
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from epicstaff_plugin.contracts.hook_api import (
+from epicstaff_store.contracts.hook_api import (
     ORG_REMOVED_RETRY_WINDOW_SECONDS,
     HookRequest,
 )
-from epicstaff_plugin.hooks import verify_hook_assertion
+from epicstaff_store.hooks import verify_hook_assertion
 from plugins.identity.signing_keys import PluginSigningKeyService
 from plugins.lifecycle.hook_job_service import HookJobService
 from plugins.lifecycle.org_removed_hooks import OrgRemovedHookService, allowed_org_removed_job_actions

@@ -4,7 +4,7 @@ import pytest
 
 from pydantic import ValidationError
 
-from epicstaff_plugin.contracts.manifest import (
+from epicstaff_store.contracts.manifest import (
     ACTIONS,
     MAX_NAVIGATION_ITEMS,
     MAX_NAVIGATION_LABEL_LENGTH,
@@ -18,7 +18,7 @@ from epicstaff_plugin.contracts.manifest import (
     render_manifest_json_schema,
     validate_manifest,
 )
-from epicstaff_plugin.problems import PackageProblemsError
+from epicstaff_store.problems import PackageProblemsError
 
 BACKEND = {"python": "3.12", "entrypoint": "plugin.app:app"}
 

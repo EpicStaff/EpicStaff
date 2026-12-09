@@ -54,7 +54,7 @@ row-level security (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSR
 |---|---|---|
 | Owner (`<id_>_owner`) | Only to run your migrations or a restore: the node gives it a one-time password valid for 10 minutes and one connection, and afterwards, whether that succeeded or not, sets it back to `NOLOGIN` and ends every session it still has | Owns the database, so it owns everything your migrations create. Your migrations and restores run with it as the session user |
 | App (`<id_>_app`) | Yes, through `DATABASE_URL`, with at most the plugin's connection limit | Only what your migrations grant it. It is a member of the job role with `SET` but without `INHERIT`: it may `SET ROLE` to the job role, and has none of the job role's privileges otherwise |
-| Job (`<id_>_job`) | Never | Only what your migrations grant it. For work your backend does across organizations, with other privileges than a request has: the Python SDK's `job_transaction(connection)` switches to it for one transaction ([Python SDK](python-sdk.md#epicstaff_plugindatabase)), and [Write database migrations](../how-to/database-migrations.md#10-work-across-organizations-with-the-job-role) shows its use. In migrations, `${job_role}` names it |
+| Job (`<id_>_job`) | Never | Only what your migrations grant it. For work your backend does across organizations, with other privileges than a request has: the Python SDK's `job_transaction(connection)` switches to it for one transaction ([Python SDK](python-sdk.md#epicstaff_storedatabase)), and [Write database migrations](../how-to/database-migrations.md#10-work-across-organizations-with-the-job-role) shows its use. In migrations, `${job_role}` names it |
 
 The plugin node holds the owner role with `SET` but without `INHERIT`. It uses it to set up the
 database and to give the owner its one-time password; it never connects to your database.
@@ -80,8 +80,8 @@ The backend's process gets these, on top of the [runtime environment](runtime.md
 | `DATABASE_URL` | `postgresql://<id_>_app:<password>@<host>:<port>/plugin_<id_>?application_name=<id>`. It holds the app role's password: never log it, show it, or put it on a command line |
 | `EPICSTAFF_PLUGIN_DB_CONNECTIONS` | The app role's connection limit, a positive integer. Size your connection pool to it |
 
-The Python SDK reads both: `epicstaff_plugin.database.database_url()` and `connection_limit()`
-([Python SDK](python-sdk.md#epicstaff_plugindatabase)).
+The Python SDK reads both: `epicstaff_store.database.database_url()` and `connection_limit()`
+([Python SDK](python-sdk.md#epicstaff_storedatabase)).
 
 ## Limits
 
@@ -102,11 +102,11 @@ role's statement timeout still takes precedence.
 
 - Files `database/migrations/NNN_<name>.sql` in the package: `NNN` three digits, `<name>`
   lower-case letters, digits and `_`, each number once, and the file name at most 255
-  characters (`epicstaff_plugin.package_layout.MAX_MIGRATION_NAME_LENGTH`). They run in name
-  order. `epicstaff-plugin validate` and `pack`, and EpicStaff's upload, refuse a longer name
+  characters (`epicstaff_store.package_layout.MAX_MIGRATION_NAME_LENGTH`). They run in name
+  order. `epicstaff-store validate` and `pack`, and EpicStaff's upload, refuse a longer name
   with `package.database/migrations/<file>: has a file name longer than 255 characters`.
-- At most 64 MiB of migrations in total (`epicstaff_plugin.package_layout.MAX_MIGRATIONS_TOTAL_BYTES`):
-  the node holds them in memory while it runs them. `epicstaff-plugin validate` and `pack`, and
+- At most 64 MiB of migrations in total (`epicstaff_store.package_layout.MAX_MIGRATIONS_TOTAL_BYTES`):
+  the node holds them in memory while it runs them. `epicstaff-store validate` and `pack`, and
   EpicStaff's upload, refuse more at `package.database`.
 - Each file runs once, whole, in its own transaction, with the owner as the session user, with
   a statement timeout of 15 minutes and a lock timeout of 60 seconds. A file that fails is rolled

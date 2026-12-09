@@ -5,9 +5,9 @@ import zipfile
 import pytest
 
 from conftest import MINISIGN_FIXTURES
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.package_layout import read_package_file
-from epicstaff_plugin.signing import PublicKey
+from epicstaff_store.cli.main import main
+from epicstaff_store.package_layout import read_package_file
+from epicstaff_store.signing import PublicKey
 from package_helpers import assert_declared_data
 
 

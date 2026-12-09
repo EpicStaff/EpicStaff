@@ -1,4 +1,4 @@
-"""The live display and the verdict of `epicstaff-plugin market dev upload`: when the terminal gets
+"""The live display and the verdict of `epicstaff-store market dev upload`: when the terminal gets
 the live line and in which style, how the market's states map onto the build's timeline, the
 frames drawn, that the cursor always comes back, that counting the upload leaves its bytes as
 they were, and the verdict a decided build ends with."""
@@ -8,8 +8,8 @@ import io
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.market_service import progress
-from epicstaff_plugin.cli.market_service.progress import (
+from epicstaff_store.cli.market_service import progress
+from epicstaff_store.cli.market_service.progress import (
     ASCII_SYMBOLS,
     SHOW_CURSOR,
     UNICODE_SYMBOLS,
@@ -22,7 +22,7 @@ from epicstaff_plugin.cli.market_service.progress import (
     timeline_frame,
     upload_frame,
 )
-from epicstaff_plugin.cli.market_service.verdict import verdict_lines
+from epicstaff_store.cli.market_service.verdict import verdict_lines
 from fake_market import ORIGIN, multipart_parts
 
 RELEASE_ID = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f"
@@ -202,7 +202,7 @@ ALL_REPORT_ONLY = [
                 "  Checks reduced: all 6 steps report only",
                 "  Findings: 0 blocking · 583 reported  (static analysis 412 · hidden code 165 · secrets 6)",
                 "  A person reviews it: first release · code-running access · uploaded package",
-                f"  Next: epicstaff-plugin market dev versions create weather 2.1.0 --build {RELEASE_ID}",
+                f"  Next: epicstaff-store market dev versions create weather 2.1.0 --build {RELEASE_ID}",
                 f"  Details: {BUILD_PAGE}?tab=checks",
             ],
         ),
@@ -222,7 +222,7 @@ ALL_REPORT_ONLY = [
             [
                 "✓ Ready for a version · checks passed under check policy v1",
                 "  Findings: 0 blocking · 2 reported  (lockfiles 2)",
-                f"  Next: epicstaff-plugin market dev versions create weather <version> --build {RELEASE_ID}",
+                f"  Next: epicstaff-store market dev versions create weather <version> --build {RELEASE_ID}",
                 f"  Details: {BUILD_PAGE}?tab=checks",
             ],
         ),

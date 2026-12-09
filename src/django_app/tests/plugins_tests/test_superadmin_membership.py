@@ -8,7 +8,7 @@ of an organization may use no plugin there.
 import jwt
 import pytest
 from django.core.cache import cache
-from epicstaff_plugin.contracts.service_account_api import PluginPerson
+from epicstaff_store.contracts.service_account_api import PluginPerson
 from plugins.access.available_plugins import plugins_available_to
 from plugins.access.plugin_access import resolve_person_plugin_access
 from plugins.identity.plugin_login_tokens import issue_plugin_login_token

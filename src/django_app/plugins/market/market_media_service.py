@@ -15,13 +15,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.db import DatabaseError
 from django.db.models import CharField, F, Func
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import (
+from epicstaff_store.contracts.market import (
     IconReference,
     MediaKind,
     MediaReference,
     ScreenshotReference,
 )
-from epicstaff_plugin.market_media import media_problem, media_type_of
+from epicstaff_store.market_media import media_problem, media_type_of
 from pydantic import TypeAdapter, ValidationError
 from utils.logger import logger
 

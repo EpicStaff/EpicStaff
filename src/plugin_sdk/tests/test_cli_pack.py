@@ -4,10 +4,10 @@ import zipfile
 
 import pytest
 
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.package_layout import icon_media_type_of, read_package_file
-from epicstaff_plugin.signing import SecretKey, SignatureFile
-from epicstaff_plugin.testing import service_account_key, write_runtime_file
+from epicstaff_store.cli.main import main
+from epicstaff_store.package_layout import icon_media_type_of, read_package_file
+from epicstaff_store.signing import SecretKey, SignatureFile
+from epicstaff_store.testing import service_account_key, write_runtime_file
 from package_helpers import MENU_ICON_PNG, MENU_ICON_SVG, add_menu, problem_text
 
 

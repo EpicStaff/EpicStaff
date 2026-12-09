@@ -144,7 +144,7 @@ wheels = [
 ]
 
 [[package]]
-name = "epicstaff-plugin"
+name = "epicstaff-store"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

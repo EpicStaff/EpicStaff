@@ -1,4 +1,4 @@
-"""`market_folder.revoke` and `epicstaff-plugin market revoke`: a revocation is appended to
+"""`market_folder.revoke` and `epicstaff-store market revoke`: a revocation is appended to
 `revocations.json`, both lists are republished as a pair EpicStaff accepts (revocations first,
 then the index naming them), and every refusal leaves the folder byte for byte as it was."""
 
@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 import pytest
 
 from conftest import ICON_SVG, SAMPLE_MANIFEST
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.market_folder import MarketFolderError, RevocationRequest, check, revoke
-from epicstaff_plugin.market_signing import read_market_file, sign_market_file
-from epicstaff_plugin.signing import PublicKey, SecretKey
+from epicstaff_store.cli.main import main
+from epicstaff_store.market_folder import MarketFolderError, RevocationRequest, check, revoke
+from epicstaff_store.market_signing import read_market_file, sign_market_file
+from epicstaff_store.signing import PublicKey, SecretKey
 
 REASON = "Sends forecasts to an unlisted host."
 UNLISTED_NOTE = "is not listed in the index; revoked all the same, for the deployments that installed it before it was removed"

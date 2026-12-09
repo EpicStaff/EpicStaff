@@ -12,8 +12,8 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_store.problems import Problem
 
 from plugins.activity.recorder import ActivityRecorder
 from plugins.audit import log_limit_overrides

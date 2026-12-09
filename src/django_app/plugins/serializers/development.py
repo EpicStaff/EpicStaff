@@ -1,4 +1,4 @@
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.problems import Problem
 from rest_framework import serializers
 
 from plugins.development.development_host import DevelopmentHost

@@ -12,18 +12,18 @@ import pytest
 import uvicorn
 
 from asgi_client import request
-import epicstaff_plugin.hooks
-from epicstaff_plugin import serve
-from epicstaff_plugin.contracts.gateway_context import CONTEXT_HEADER
-from epicstaff_plugin.hooks import HookRegistry
-from epicstaff_plugin.testing import HookSigner
+import epicstaff_store.hooks
+from epicstaff_store import serve
+from epicstaff_store.contracts.gateway_context import CONTEXT_HEADER
+from epicstaff_store.hooks import HookRegistry
+from epicstaff_store.testing import HookSigner
 
 SDK_ROOT = Path(__file__).resolve().parents[1]
 
 # Registers its hook on the process-wide registry, as a real plugin does at import.
 APP_MODULE = '''
-from epicstaff_plugin.gateway import context_from_scope
-from epicstaff_plugin.hooks import hook_registry
+from epicstaff_store.gateway import context_from_scope
+from epicstaff_store.hooks import hook_registry
 
 
 @hook_registry.on_org_removed
@@ -57,7 +57,7 @@ def plugin_module(tmp_path, monkeypatch):
     (source / "app.py").write_text(APP_MODULE)
     monkeypatch.syspath_prepend(str(tmp_path / "src"))
     registry = HookRegistry()
-    monkeypatch.setattr(epicstaff_plugin.hooks, "hook_registry", registry)
+    monkeypatch.setattr(epicstaff_store.hooks, "hook_registry", registry)
     monkeypatch.setattr(serve, "hook_registry", registry)
     for module in ("sample_backend.app", "sample_backend"):
         monkeypatch.delitem(sys.modules, module, raising=False)
@@ -306,7 +306,7 @@ def _get(url, headers=None):
 
 
 class PluginProcess:
-    """A real `python -m epicstaff_plugin.serve` process, stopped when the block ends."""
+    """A real `python -m epicstaff_store.serve` process, stopped when the block ends."""
 
     def __init__(self, plugin_module, runtime_file, log_path, *, port, listen_fd=None):
         # The node also passes -I and finds the plugin's code through a .pth file in its
@@ -324,7 +324,7 @@ class PluginProcess:
         self.log_path = log_path
         self._log = log_path.open("w")
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "epicstaff_plugin.serve"],
+            [sys.executable, "-m", "epicstaff_store.serve"],
             env=environment,
             stdout=self._log,
             stderr=subprocess.STDOUT,

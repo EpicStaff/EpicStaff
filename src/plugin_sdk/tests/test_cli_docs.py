@@ -1,10 +1,10 @@
 """The command-line reference and every command the docs show agree with the parser.
 
-`docs/plugins/reference/cli.md` has one `## \\`epicstaff-plugin <command>\\`` section per command
-(`## \\`epicstaff-plugin market dev builds status\\`` for each command of a group, at any depth),
-naming each of its options and arguments in backticks. Every `epicstaff-plugin ...` line in a
+`docs/plugins/reference/cli.md` has one `## \\`epicstaff-store <command>\\`` section per command
+(`## \\`epicstaff-store market dev builds status\\`` for each command of a group, at any depth),
+naming each of its options and arguments in backticks. Every `epicstaff-store ...` line in a
 code block of the plugin docs or the sample's README must parse: lines ending in a backslash are
-joined, the command runs from the first `epicstaff-plugin` word up to `|`, `&&`, `;`, `>` or `#`,
+joined, the command runs from the first `epicstaff-store` word up to `|`, `&&`, `;`, `>` or `#`,
 each `<...>` is a placeholder, and `--help` is valid.
 """
 
@@ -18,15 +18,15 @@ from pathlib import Path
 import pytest
 
 from conftest import REPO_ROOT, WEATHER_SAMPLE
-from epicstaff_plugin.cli.main import build_parser
+from epicstaff_store.cli.main import build_parser
 
 DOCS = REPO_ROOT / "docs" / "plugins"
 CLI_REFERENCE = DOCS / "reference" / "cli.md"
-COMMAND_HEADING = re.compile(r"^## `epicstaff-plugin ([a-z-]+(?: [a-z-]+)*)`\s*$", re.MULTILINE)
+COMMAND_HEADING = re.compile(r"^## `epicstaff-store ([a-z-]+(?: [a-z-]+)*)`\s*$", re.MULTILINE)
 SECTION_END = re.compile(r"^## ", re.MULTILINE)
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"^\s*(```|~~~)")
-COMMAND_WORD = re.compile(r"(?:^|\s)epicstaff-plugin(?=\s|$)")
+COMMAND_WORD = re.compile(r"(?:^|\s)epicstaff-store(?=\s|$)")
 PLACEHOLDER = re.compile(r"<[^<>\n]*>")
 SHELL_END = re.compile(r"\||&&|;|>|#")
 PLACEHOLDER_TOKEN = "PLACEHOLDER"
@@ -147,10 +147,10 @@ def test_the_reference_names_every_option_and_argument_of_a_command(command):
         if not any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", span) for span in spans)
     ]
 
-    assert missing == [], f"epicstaff-plugin {command}: not in backticks in its section of cli.md"
+    assert missing == [], f"epicstaff-store {command}: not in backticks in its section of cli.md"
 
 
-def test_the_docs_show_epicstaff_plugin_commands():
+def test_the_docs_show_epicstaff_store_commands():
     # The scan below proves nothing if it finds no command at all.
     assert len(DOCUMENTED_COMMANDS) > 5
 
@@ -167,7 +167,7 @@ def test_every_command_the_docs_show_parses(location, command_text):
             build_parser().parse_args(arguments)
         except SystemExit as exited:
             # `--help` prints and exits 0.
-            assert exited.code == 0, f"{location}: epicstaff-plugin {' '.join(arguments)}\n{errors.getvalue()}"
+            assert exited.code == 0, f"{location}: epicstaff-store {' '.join(arguments)}\n{errors.getvalue()}"
 
 
 @pytest.mark.parametrize(

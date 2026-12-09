@@ -15,7 +15,7 @@ From an EpicStaff checkout, install the tool with the `tui` extra:
 uv tool install './src/plugin_sdk[tui]'
 ```
 
-Then go to your plugin's folder, the one holding `manifest.json`, and run `epicstaff-plugin`
+Then go to your plugin's folder, the one holding `manifest.json`, and run `epicstaff-store`
 with nothing after it. Started elsewhere, the UI opens on Folder: press `o` to open a plugin
 folder, or `n` to make a new plugin from the weather sample.
 
@@ -35,7 +35,7 @@ The password and code are masked, and they are never logged or kept. `esc` conti
 signing in. Press `S` later to sign in.
 
 A market you run behind a private certificate authority fails with `CERTIFICATE_VERIFY_FAILED`.
-Start the UI with `epicstaff-plugin --insecure` (or `EPICSTAFF_PLUGIN_INSECURE=1`) to turn
+Start the UI with `epicstaff-store --insecure` (or `EPICSTAFF_STORE_INSECURE=1`) to turn
 certificate checks off for that run; the header says `TLS CHECKS OFF` while they are off. Anyone between you and the market can then read and
 change the traffic, so use it only against a market you run
 ([Certificate checks off](../reference/cli.md#certificate-checks-off)).
@@ -123,7 +123,7 @@ it. If someone
 changed the page since you opened it, the market refuses the change: press `r` and try again.
 
 The UI does not remove plugins. Remove one in the console, or with
-[`epicstaff-plugin market dev plugins remove`](../reference/cli.md#epicstaff-plugin-market-dev-plugins-remove)
+[`epicstaff-store market dev plugins remove`](../reference/cli.md#epicstaff-store-market-dev-plugins-remove)
 at a terminal, signed in as yourself: it asks for the plugin id again, your password and a
 two-factor code, and a token never may.
 
@@ -165,7 +165,7 @@ there.
 ## When the UI does not open
 
 The UI opens only for a person at a terminal. With `--json`, `--no-input`,
-`EPICSTAFF_PLUGIN_OUTPUT=json` or `CI` set, or with any stream redirected, the bare command
-prints its usage instead. Without the extra, it also says to install `epicstaff-plugin[tui]`
+`EPICSTAFF_STORE_OUTPUT=json` or `CI` set, or with any stream redirected, the bare command
+prints its usage instead. Without the extra, it also says to install `epicstaff-store[tui]`
 ([The terminal UI](../reference/cli.md#the-terminal-ui)). The UI also needs a terminal of at
 least 80 × 24 cells.

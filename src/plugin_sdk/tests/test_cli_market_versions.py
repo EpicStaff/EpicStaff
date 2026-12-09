@@ -11,7 +11,7 @@ import json
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.main import main
+from epicstaff_store.cli.main import main
 from fake_market import CODE, DEVELOPER_TOKEN, ORIGIN, PASSWORD, SESSION, clean_user, error, install
 
 PLUGIN_PATH = "/developer/plugins/weather"
@@ -111,7 +111,7 @@ def test_a_token_never_removes_a_plugin_and_nothing_is_asked_or_sent(fake, monke
     failure = json.loads(capsys.readouterr().out)["error"]
     assert failure["code"] == "personal_sign_in_required"
     assert "a token can never remove a plugin" in failure["message"]
-    assert failure["details"]["command"] == f"epicstaff-plugin market dev plugins remove weather --market {ORIGIN}"
+    assert failure["details"]["command"] == f"epicstaff-store market dev plugins remove weather --market {ORIGIN}"
     assert terminal.prompts == [] and market.requests == []
 
 

@@ -33,8 +33,8 @@ from datetime import datetime
 
 from django.db.models import Q
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import IndexPlugin
-from epicstaff_plugin.contracts.versions import is_newer, version_key
+from epicstaff_store.contracts.market import IndexPlugin
+from epicstaff_store.contracts.versions import is_newer, version_key
 from pydantic import ValidationError
 from utils.logger import logger
 

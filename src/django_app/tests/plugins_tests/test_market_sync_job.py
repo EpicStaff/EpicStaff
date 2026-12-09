@@ -11,7 +11,7 @@ import pytest
 import redis
 from django.core.management import call_command
 from django.utils import timezone
-from epicstaff_plugin.signing import generate_secret_key
+from epicstaff_store.signing import generate_secret_key
 from plugins.exceptions import MarketError
 from plugins.market.market_sync_consumer import MarketSyncConsumer
 from plugins.market.market_sync_job import MarketSyncJob

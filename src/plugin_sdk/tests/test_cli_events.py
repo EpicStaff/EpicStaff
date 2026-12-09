@@ -3,8 +3,8 @@ carries one JSON object per line, each a known event with its declared fields.""
 
 import json
 
-from epicstaff_plugin.cli.events import KINDS
-from epicstaff_plugin.cli.main import main
+from epicstaff_store.cli.events import KINDS
+from epicstaff_store.cli.main import main
 from package_helpers import assert_declared_data
 
 

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from epicstaff_plugin.runtime import RuntimeConfig
-from epicstaff_plugin.testing import ContextSigner, write_runtime_file
+from epicstaff_store.runtime import RuntimeConfig
+from epicstaff_store.testing import ContextSigner, write_runtime_file
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MINISIGN_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "minisign"

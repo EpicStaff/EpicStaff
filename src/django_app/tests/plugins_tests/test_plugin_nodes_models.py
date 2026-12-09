@@ -5,8 +5,8 @@ import json
 import typing
 
 import pytest
-from epicstaff_plugin.contracts.manifest import MAX_OUTBOUND_HOSTS
-from epicstaff_plugin.package_layout import MAX_MIGRATION_NAME_LENGTH, MIGRATION_NAME_PATTERN
+from epicstaff_store.contracts.manifest import MAX_OUTBOUND_HOSTS
+from epicstaff_store.package_layout import MAX_MIGRATION_NAME_LENGTH, MIGRATION_NAME_PATTERN
 from pydantic import StringConstraints, ValidationError
 
 from src.shared.models.plugin_nodes import (

@@ -21,7 +21,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from epicstaff_plugin.client import OrgClient
+from epicstaff_store.client import OrgClient
 
 FLOW_NAME = "Weather forecast"
 FLOW_NAME_WHEN_TAKEN = "Weather forecast (Weather plugin)"

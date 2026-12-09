@@ -10,7 +10,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_store.contracts.market import IndexPlugin
 from plugins.identity.plugin_login_tokens import issue_plugin_login_token
 from plugins.market.market_updates import update_offered
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication

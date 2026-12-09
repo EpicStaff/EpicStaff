@@ -9,7 +9,7 @@ icons, and reveal nothing beyond what the public SPA shows.
 
 from django.db.models import F
 from django.http import HttpResponse
-from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
+from epicstaff_store.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView

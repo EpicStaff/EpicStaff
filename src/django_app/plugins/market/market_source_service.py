@@ -6,9 +6,9 @@ from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import MARKET_FILES, MarketDocument
-from epicstaff_plugin.market_signing import MarketFileError, read_market_self_signed
-from epicstaff_plugin.signing import PublicKey
+from epicstaff_store.contracts.market import MARKET_FILES, MarketDocument
+from epicstaff_store.market_signing import MarketFileError, read_market_self_signed
+from epicstaff_store.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import (

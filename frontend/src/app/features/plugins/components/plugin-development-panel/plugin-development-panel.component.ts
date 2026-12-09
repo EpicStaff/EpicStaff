@@ -25,7 +25,7 @@ export const PLUGIN_DEVELOPMENT_PORT_MIN = 1024;
 /** The highest port a development target may use. */
 export const PLUGIN_DEVELOPMENT_PORT_MAX = 65535;
 
-/** The port `epicstaff-plugin dev` listens on unless told otherwise. */
+/** The port `epicstaff-store dev` listens on unless told otherwise. */
 export const PLUGIN_DEVELOPMENT_BACKEND_DEFAULT_PORT = 8001;
 
 /** Said when `host.docker.internal` does not resolve inside EpicStaff. */
@@ -161,7 +161,7 @@ export class PluginDevelopmentPanelComponent {
     });
     protected readonly command = computed(() => {
         const port = this.development()?.target?.backend_port ?? PLUGIN_DEVELOPMENT_BACKEND_DEFAULT_PORT;
-        return `epicstaff-plugin dev <your plugin directory> --runtime-file <downloaded file> --port ${port}`;
+        return `epicstaff-store dev <your plugin directory> --runtime-file <downloaded file> --port ${port}`;
     });
     /** Problems of a refused save that belong to no port. */
     protected readonly otherErrorItems = computed<PluginErrorItem[]>(

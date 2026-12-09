@@ -30,17 +30,17 @@ import pytest
 
 pytest.importorskip("textual")
 
-from epicstaff_plugin.cli.invoke import CommandResult, invoke  # noqa: E402
-from epicstaff_plugin.cli.main import main  # noqa: E402
-from epicstaff_plugin.tui import engine as engine_module  # noqa: E402
-from epicstaff_plugin.tui.app import PluginApp  # noqa: E402
-from epicstaff_plugin.tui.main import MainScreen, Menu  # noqa: E402
-from epicstaff_plugin.tui.session import Session  # noqa: E402
-from epicstaff_plugin.cli.market_service.profiles import list_profiles  # noqa: E402
-from epicstaff_plugin.tui.state import StateFile, state_path  # noqa: E402
-from epicstaff_plugin.tui.views import PluginsView  # noqa: E402
-from epicstaff_plugin.tui.popup import PickMany, Popup  # noqa: E402
-from epicstaff_plugin.tui.widgets import KeyBar, Table  # noqa: E402
+from epicstaff_store.cli.invoke import CommandResult, invoke  # noqa: E402
+from epicstaff_store.cli.main import main  # noqa: E402
+from epicstaff_store.tui import engine as engine_module  # noqa: E402
+from epicstaff_store.tui.app import PluginApp  # noqa: E402
+from epicstaff_store.tui.main import MainScreen, Menu  # noqa: E402
+from epicstaff_store.tui.session import Session  # noqa: E402
+from epicstaff_store.cli.market_service.profiles import list_profiles  # noqa: E402
+from epicstaff_store.tui.state import StateFile, state_path  # noqa: E402
+from epicstaff_store.tui.views import PluginsView  # noqa: E402
+from epicstaff_store.tui.popup import PickMany, Popup  # noqa: E402
+from epicstaff_store.tui.widgets import KeyBar, Table  # noqa: E402
 from textual.widgets import Input  # noqa: E402
 from fake_market import (  # noqa: E402
     ACCOUNT,

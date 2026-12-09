@@ -10,9 +10,9 @@ market's listing, nor for a package uploaded by hand.
 from dataclasses import dataclass
 from enum import StrEnum
 
-from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import BuildOrigin, Channel, DeclaredSource, SourceVisibility
-from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
+from epicstaff_store.contracts.manifest import PluginManifest
+from epicstaff_store.contracts.market import BuildOrigin, Channel, DeclaredSource, SourceVisibility
+from epicstaff_store.signing import PublicKey, SignatureVerdict, TrustedKey
 
 from plugins.exceptions import (
     AutomaticUpdateSkippedError,

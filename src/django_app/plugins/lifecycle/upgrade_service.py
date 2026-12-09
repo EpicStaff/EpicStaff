@@ -26,7 +26,7 @@ from functools import partial
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from epicstaff_plugin.problems import Problem, format_loc
+from epicstaff_store.problems import Problem, format_loc
 from pydantic import ValidationError
 from src.shared.models.plugin_nodes import PlacementReport, UpgradeAdvance
 from utils.logger import logger

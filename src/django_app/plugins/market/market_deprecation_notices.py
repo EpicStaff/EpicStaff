@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db.models import Q
-from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_store.contracts.market import IndexPlugin
 from pydantic import ValidationError
 from utils.logger import logger
 

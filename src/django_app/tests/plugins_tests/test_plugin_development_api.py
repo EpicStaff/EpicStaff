@@ -5,7 +5,7 @@ import json
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from epicstaff_plugin.contracts.runtime import RuntimeFile
+from epicstaff_store.contracts.runtime import RuntimeFile
 from plugins.identity.service_account_keys import ServiceAccountKeyService
 from plugins.lifecycle.suspension_service import PluginSuspensionService
 from plugins.models import (

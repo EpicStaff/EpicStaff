@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from epicstaff_plugin.tui.session import Account, Session, new_plugin, profile_name_for
-from epicstaff_plugin.tui.state import StateFile
+from epicstaff_store.tui.session import Account, Session, new_plugin, profile_name_for
+from epicstaff_store.tui.state import StateFile
 
 
 def _kept(*accounts):
@@ -62,7 +62,7 @@ def test_a_new_plugin_is_the_sample_with_its_own_id_and_a_first_version(plugin_s
 
 
 def test_the_state_file_keeps_only_what_it_lists_never_a_secret_and_only_for_its_owner(tmp_path):
-    from epicstaff_plugin.tui.state import StateFile
+    from epicstaff_store.tui.state import StateFile
 
     path = tmp_path / "tui.json"
     state = StateFile(path)

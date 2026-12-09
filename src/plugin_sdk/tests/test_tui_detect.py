@@ -6,15 +6,15 @@ import json
 
 import pytest
 
-from epicstaff_plugin.requirements_lock import lock_line
-from epicstaff_plugin.tui.detect import needs_sdk_wheel, plugin_folder, sdk_wheel, spa_build
+from epicstaff_store.requirements_lock import lock_line
+from epicstaff_store.tui.detect import needs_sdk_wheel, plugin_folder, sdk_wheel, spa_build
 
 SDK_DIGEST = "0" * 64
 
 
 def _wheel(directory, version):
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"epicstaff_plugin-{version}-py3-none-any.whl"
+    path = directory / f"epicstaff_store-{version}-py3-none-any.whl"
     path.write_bytes(b"wheel")
     return path
 
@@ -61,7 +61,7 @@ def test_the_newest_sdk_wheel_is_found_for_a_backend_whose_lock_does_not_pin_the
 
 def test_no_sdk_wheel_is_offered_when_the_lock_pins_the_sdk(weather_source, tmp_path):
     lock = weather_source / "backend" / "requirements.lock"
-    lock.write_text(lock.read_text() + lock_line("epicstaff-plugin", "0.1.0", SDK_DIGEST) + "\n")
+    lock.write_text(lock.read_text() + lock_line("epicstaff-store", "0.1.0", SDK_DIGEST) + "\n")
     _wheel(tmp_path / "dist", "0.2.0")
 
     assert needs_sdk_wheel(plugin_folder(weather_source)) is False

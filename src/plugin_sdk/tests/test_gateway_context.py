@@ -7,10 +7,10 @@ import jwt
 import pytest
 from pydantic import ValidationError
 
-from epicstaff_plugin.contracts.gateway_context import CONTEXT_TYPE, GatewayContext, Jwk, Jwks
-from epicstaff_plugin.gateway import ContextRejected, ContextVerifier
-from epicstaff_plugin.runtime import RuntimeConfig
-from epicstaff_plugin.testing import ContextSigner, write_runtime_file
+from epicstaff_store.contracts.gateway_context import CONTEXT_TYPE, GatewayContext, Jwk, Jwks
+from epicstaff_store.gateway import ContextRejected, ContextVerifier
+from epicstaff_store.runtime import RuntimeConfig
+from epicstaff_store.testing import ContextSigner, write_runtime_file
 
 USER = {"id": 7, "email": "ada@example.com", "name": "Ada"}
 ORG = {"id": 3, "name": "Acme"}

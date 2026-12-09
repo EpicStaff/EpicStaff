@@ -18,7 +18,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
-from epicstaff_plugin.contracts.service_account_api import MAX_USER_ID
+from epicstaff_store.contracts.service_account_api import MAX_USER_ID
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission
 

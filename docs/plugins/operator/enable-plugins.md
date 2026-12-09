@@ -543,7 +543,7 @@ EpicStaff. That is why no secret is ever put on a command line.
 
 A plugin cannot take another plugin's port either, nor one a plugin installed later will get.
 When it starts, the node binds every port of its range (20001–20999) and keeps them all; it hands
-each plugin's process the listening socket of that plugin's port, and `epicstaff-plugin` serves
+each plugin's process the listening socket of that plugin's port, and `epicstaff-store` serves
 on it. No plugin can bind an inet socket at all, TCP or UDP: `bind()` answers "Operation not
 permitted" to every plugin user id.
 
@@ -1062,12 +1062,12 @@ memory, the last error and, for a failed plugin, the end of its log.
 | You see | Cause and fix |
 |---|---|
 | The plugin stays `provisioning`, the node is not online | The node is not running or cannot authenticate: `docker compose ps es_plugins`, `docker compose logs es_plugins`. `PLUGINS_NODE_KEY` must be the same for django_app and es_plugins; recreate django_app after changing it. |
-| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-plugin pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
+| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-store pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
 | `failed` after repeated restarts | The backend kept stopping: it was restarted ten times in a row without once staying healthy for a minute in between (the node waits 1 s before the first restart, doubling up to 5 minutes, so this takes at least 13.5 minutes). Read the log on the Runtime tab, fix the cause (often a setting), then press Restart. |
 | `it listened on TCP port … of its own; …` | The backend opened a server socket of its own. A plugin serves only on the socket the node hands it, so the node stopped it. The publisher must fix the backend; then press Restart. |
 | `it held a TCP connection on the node's port …, which is not its own; …` | The backend accepted a connection from another plugin's listening socket, which that plugin passed to it. The node stopped it; review both plugins before you press Restart. |
 | `it held … network sockets, more than the 1280 a plugin may; …` | The backend kept too many sockets open, often connections it never closes, so the node stopped it. Ask the publisher to reuse connections; press Restart to start it again. |
-| The backend exits at once with `Operation not permitted` or `Address already in use` in its log | It opens a server socket itself instead of serving on the socket the node hands it (`EPICSTAFF_PLUGIN_LISTEN_FD`, which `epicstaff-plugin` uses); no plugin may bind a socket, and every port of the node's range is the node's. The publisher must fix the backend. |
+| The backend exits at once with `Operation not permitted` or `Address already in use` in its log | It opens a server socket itself instead of serving on the socket the node hands it (`EPICSTAFF_PLUGIN_LISTEN_FD`, which `epicstaff-store` uses); no plugin may bind a socket, and every port of the node's range is the node's. The publisher must fix the backend. |
 | `port … is still in use by placement …` | The plugin got a port another plugin on the node is just giving up (EpicStaff moved them). The node tries again every 30 s; it passes once the other is stopped. |
 | `port … cannot listen: another socket listens on it, …` or `port … could not be bound again: …` | The plugin that had this port before passed its listening socket to another plugin on the node, which listens on it now. Nothing is routed to the port meanwhile, and the node stops a plugin that accepts a connection on it. The node tries again every 30 s. If it stays, restart the node (`docker compose restart es_plugins`): that ends every plugin process, and the copy with them. Review the plugin that had the port before: only its own process could pass the socket on. |
 | `port … is not one of this node's ports` | The node and django_app disagree about the port range: they are of different versions. Run the same version of both. |

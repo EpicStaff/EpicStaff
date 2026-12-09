@@ -50,7 +50,7 @@ Most clients use them with no code:
 | `urllib.request` | Nothing: it reads the environment by default |
 | aiohttp | `aiohttp.ClientSession(trust_env=True)` |
 | curl, in a subprocess | Nothing: it reads the lower-case `https_proxy` |
-| Anything that takes a proxy as an argument | `epicstaff_plugin.egress.proxy_url()` returns `HTTPS_PROXY` ([Python SDK](../reference/python-sdk.md#epicstaff_pluginegress)) |
+| Anything that takes a proxy as an argument | `epicstaff_store.egress.proxy_url()` returns `HTTPS_PROXY` ([Python SDK](../reference/python-sdk.md#epicstaff_storeegress)) |
 
 The proxy URL holds your plugin's proxy password: never log it, show it, or put it on a command
 line. The SDK's EpicStaff client never uses the proxy, whatever the environment says.

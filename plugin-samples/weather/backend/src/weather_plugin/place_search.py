@@ -4,7 +4,7 @@ The backend reaches the internet only through the node's egress proxy, and only 
 manifest lists under `outbound_hosts`: here `geocoding-api.open-meteo.com`. The node names the
 proxy, with Weather's own credentials, in `HTTPS_PROXY` and keeps EpicStaff's API direct in
 `NO_PROXY`; httpx reads both from the environment by default, so this client needs no proxy
-setting of its own. (EpicStaff's client, `epicstaff_plugin.client`, never uses the proxy.)
+setting of its own. (EpicStaff's client, `epicstaff_store.client`, never uses the proxy.)
 
 The forecast itself is fetched by the flow's Python node inside EpicStaff, not by this backend.
 """

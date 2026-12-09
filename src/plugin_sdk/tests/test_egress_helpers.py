@@ -1,9 +1,9 @@
 import pytest
 
-from epicstaff_plugin import egress
-from epicstaff_plugin.contracts import runtime
-from epicstaff_plugin.contracts.runtime import HTTPS_PROXY_ENVIRONMENT_VARIABLE
-from epicstaff_plugin.egress import EgressProxyUnavailable, proxy_url
+from epicstaff_store import egress
+from epicstaff_store.contracts import runtime
+from epicstaff_store.contracts.runtime import HTTPS_PROXY_ENVIRONMENT_VARIABLE
+from epicstaff_store.egress import EgressProxyUnavailable, proxy_url
 
 PROXY = "http://weather:proxy-password@plugins_egress:3128"
 

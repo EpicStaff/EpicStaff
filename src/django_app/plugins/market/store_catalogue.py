@@ -14,8 +14,8 @@ from typing import Protocol
 from django.db.models import BooleanField, Count, Value
 from django.db.models.functions import Lower
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import MEDIA_KINDS, IndexPlugin, IndexVersion, MediaReference
-from epicstaff_plugin.contracts.versions import version_key
+from epicstaff_store.contracts.market import MEDIA_KINDS, IndexPlugin, IndexVersion, MediaReference
+from epicstaff_store.contracts.versions import version_key
 from pydantic import ValidationError
 from rbac.access.resolver import PermissionResolver
 from utils.logger import logger

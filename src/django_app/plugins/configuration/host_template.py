@@ -17,7 +17,7 @@ the same rules; a change here belongs in both.
 import re
 from dataclasses import dataclass
 
-from epicstaff_plugin.contracts.manifest import IDENTIFIER_PATTERN
+from epicstaff_store.contracts.manifest import IDENTIFIER_PATTERN
 
 IDENTIFIER_PLACEHOLDER = "{id}"
 # The longest identifier the manifest allows: IDENTIFIER_PATTERN is a letter, up to n more

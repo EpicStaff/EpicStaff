@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from conftest import REPO_ROOT
-from epicstaff_plugin.contracts.manifest import MAX_NAVIGATION_PATH_LENGTH, NavigationItem
+from epicstaff_store.contracts.manifest import MAX_NAVIGATION_PATH_LENGTH, NavigationItem
 
 FRAME_PROTOCOL = json.loads((REPO_ROOT / "plugin-sdk" / "contracts" / "frame-protocol.json").read_text(encoding="utf-8"))
 NAV_PATH_PATTERN = re.compile(FRAME_PROTOCOL["nav_path_pattern"])

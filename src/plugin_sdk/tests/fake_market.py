@@ -1,5 +1,5 @@
 """A market service's CLI API (`/api/cli/*`) in memory, and the person at the terminal, for the
-`epicstaff-plugin market ...` tests.
+`epicstaff-store market ...` tests.
 
 `FakeMarket` serves an `httpx.MockTransport` put in place of the client's transport. It records
 every request, refuses a bearer it did not issue (401 `token_invalid`) on every route but sign-in,
@@ -17,10 +17,10 @@ from types import SimpleNamespace
 
 import httpx
 
-from epicstaff_plugin.cli import prompts as prompts_module
-from epicstaff_plugin.cli.market_service import call as call_module
-from epicstaff_plugin.cli.market_service import client as client_module
-from epicstaff_plugin.cli.market_service import uploads as uploads_module
+from epicstaff_store.cli import prompts as prompts_module
+from epicstaff_store.cli.market_service import call as call_module
+from epicstaff_store.cli.market_service import client as client_module
+from epicstaff_store.cli.market_service import uploads as uploads_module
 
 ORIGIN = "https://market.example.com"
 SESSION = "esm_cs_" + "S" * 43
@@ -138,4 +138,4 @@ def clean_user(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     for name in ("EPICSTAFF_MARKET_TOKEN", "EPICSTAFF_MARKET_URL", "EPICSTAFF_MARKET_PROFILE"):
         monkeypatch.delenv(name, raising=False)
-    return tmp_path / "config" / "epicstaff-plugin" / "market-credentials.json"
+    return tmp_path / "config" / "epicstaff-store" / "market-credentials.json"

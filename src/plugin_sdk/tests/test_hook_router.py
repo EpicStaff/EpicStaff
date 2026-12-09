@@ -7,9 +7,9 @@ import pytest
 
 from asgi_client import request
 from conftest import ISSUER
-from epicstaff_plugin.client import EpicStaffClient
-from epicstaff_plugin.contracts.gateway_context import CONTEXT_HEADER
-from epicstaff_plugin.contracts.hook_api import (
+from epicstaff_store.client import EpicStaffClient
+from epicstaff_store.contracts.gateway_context import CONTEXT_HEADER
+from epicstaff_store.contracts.hook_api import (
     HOOK_ASSERTION_GRACE_SECONDS,
     HOOK_HEADER,
     HOOK_KINDS,
@@ -19,15 +19,15 @@ from epicstaff_plugin.contracts.hook_api import (
     encode_hook_body,
     hook_body_sha256,
 )
-from epicstaff_plugin.hooks import (
+from epicstaff_store.hooks import (
     HookAssertionVerifier,
     HookDispatchMiddleware,
     HookRegistry,
 )
-from epicstaff_plugin.runtime import RuntimeConfig
-from epicstaff_plugin.runtime.signing_keys import SigningKeys
-from epicstaff_plugin.serve import build_app
-from epicstaff_plugin.testing import ContextSigner, HookSigner, write_runtime_file
+from epicstaff_store.runtime import RuntimeConfig
+from epicstaff_store.runtime.signing_keys import SigningKeys
+from epicstaff_store.serve import build_app
+from epicstaff_store.testing import ContextSigner, HookSigner, write_runtime_file
 
 ACME = {"id": 3, "name": "Acme"}
 

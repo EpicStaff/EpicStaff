@@ -167,12 +167,12 @@ Weather keeps its data in a database, and its backend does not start without one
 
 ```bash
 source plugin-samples/weather/.venv/bin/activate
-epicstaff-plugin dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --port 8001 --database-url postgresql://weather_app:choose-a-password@127.0.0.1:5433/weather_development --apply-migrations
+epicstaff-store dev plugin-samples/weather --runtime-file ~/weather-dev/weather-development-runtime.json --port 8001 --database-url postgresql://weather_app:choose-a-password@127.0.0.1:5433/weather_development --apply-migrations
 ```
 
 A plugin without a database needs only `--runtime-file` and `--port`. `dev` prints the backend's address, the
 organizations the file holds keys for, and what to do in EpicStaff, and restarts the backend whenever you save a file
-under `backend/src`. [`epicstaff-plugin dev`](../reference/cli.md#epicstaff-plugin-dev) lists every option.
+under `backend/src`. [`epicstaff-store dev`](../reference/cli.md#epicstaff-store-dev) lists every option.
 
 ### 4. Point the plugin at it
 
@@ -251,7 +251,7 @@ later instead, set up the way the plugin node sets one up, with two roles:
 - a role `<name>_job` that cannot log in, granted to the login role `WITH INHERIT FALSE, SET TRUE`, which the SDK's
   `job_transaction` switches to.
 
-Neither may be a superuser or bypass row-level security: `epicstaff-plugin dev` refuses those, and a setup of other
+Neither may be a superuser or bypass row-level security: `epicstaff-store dev` refuses those, and a setup of other
 roles, and prints the SQL that creates the right ones.
 
 Without a PostgreSQL of your own, start a throwaway one in Docker and open `psql` as its superuser:
@@ -271,12 +271,12 @@ CREATE DATABASE weather_development OWNER weather_app;
 ```
 
 Then pass `--database-url postgresql://weather_app:choose-a-password@127.0.0.1:5433/weather_development` and
-`--apply-migrations` to `epicstaff-plugin dev`, as in [Run the backend](#3-run-the-backend). The URL may leave the
+`--apply-migrations` to `epicstaff-store dev`, as in [Run the backend](#3-run-the-backend). The URL may leave the
 password out, `postgresql://weather_app@127.0.0.1:5433/weather_development`: libpq then reads it from `PGPASSWORD` or
 `~/.pgpass`, which keeps it out of `ps` and your shell history.
 
 `--apply-migrations` applies the files of `database/migrations/` the database's ledger does not list yet, as the node
-does ([`epicstaff-plugin dev`](../reference/cli.md#a-local-database)). Unlike on the node, the login role owns the
+does ([`epicstaff-store dev`](../reference/cli.md#a-local-database)). Unlike on the node, the login role owns the
 tables, so it can do what only the owner can there: test your grants against the node's three roles before you ship
 ([Write database migrations](database-migrations.md#test-your-migrations-before-you-upload)). The data is yours alone:
 the development backend does not see the installed plugin's rows, and the installed plugin does not see yours.

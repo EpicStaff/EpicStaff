@@ -23,8 +23,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from epicstaff_plugin.contracts.market import MARKET_FILE_KINDS, MARKET_FILES
-from epicstaff_plugin.signing import PublicKey
+from epicstaff_store.contracts.market import MARKET_FILE_KINDS, MARKET_FILES
+from epicstaff_store.signing import PublicKey
 from utils.logger import logger
 
 from plugins.exceptions import MarketError

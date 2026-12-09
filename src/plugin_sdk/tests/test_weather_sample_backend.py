@@ -16,13 +16,13 @@ from packaging.requirements import Requirement
 
 from asgi_client import request
 from conftest import REPO_ROOT
-from epicstaff_plugin.client import EpicStaffClient
-from epicstaff_plugin.package_source import collect_source
-from epicstaff_plugin.requirements_lock import parse_requirements_lock
-from epicstaff_plugin.runtime import RuntimeConfig
-from epicstaff_plugin.serve import build_app
-from epicstaff_plugin.testing import HookSigner, service_account_key, write_runtime_file
-from epicstaff_plugin.versions import is_newer
+from epicstaff_store.client import EpicStaffClient
+from epicstaff_store.package_source import collect_source
+from epicstaff_store.requirements_lock import parse_requirements_lock
+from epicstaff_store.runtime import RuntimeConfig
+from epicstaff_store.serve import build_app
+from epicstaff_store.testing import HookSigner, service_account_key, write_runtime_file
+from epicstaff_store.versions import is_newer
 from fake_epicstaff import FakeEpicStaff
 from fake_weather_stores import FakeForecastRuns, FakePopupRelay, FakeSavedPlaces, RecordingConnection, RecordingPool
 from local_servers import EmptyApi, RefusingProxy, serving

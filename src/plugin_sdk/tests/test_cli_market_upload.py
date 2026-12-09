@@ -1,4 +1,4 @@
-"""`epicstaff-plugin market dev upload`, `market dev builds status` and `market dev keys proof`
+"""`epicstaff-store market dev upload`, `market dev builds status` and `market dev keys proof`
 against a fake market: what an upload sends (the signed package, with its SPA lock inside it, and
 an optional declared source), what is refused before anything is sent, how `--wait` follows the
 build to its exit code and the verdict it ends with, what a terminal is shown live, and how a
@@ -12,17 +12,17 @@ import httpx
 import pytest
 
 from conftest import MINISIGN_FIXTURES
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.market_service import progress
-from epicstaff_plugin.cli.market_service.progress import SHOW_CURSOR, UNICODE_SYMBOLS, LiveTerminal
-from epicstaff_plugin.signing import PublicKey, SignatureFile
+from epicstaff_store.cli.main import main
+from epicstaff_store.cli.market_service import progress
+from epicstaff_store.cli.market_service.progress import SHOW_CURSOR, UNICODE_SYMBOLS, LiveTerminal
+from epicstaff_store.signing import PublicKey, SignatureFile
 from fake_market import DEVELOPER_TOKEN, ORIGIN, clean_user, error, install, multipart_parts
 
 RELEASE_ID = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f"
 DECLARED_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
 STATUS_PATH = f"/uploads/{RELEASE_ID}"
 ACCEPTED = {"release_id": RELEASE_ID, "state": "verifying", "status_url": f"{ORIGIN}/api/cli{STATUS_PATH}"}
-FOLLOW_UP = f"see where it is with: epicstaff-plugin market dev builds status {RELEASE_ID} --market {ORIGIN}"
+FOLLOW_UP = f"see where it is with: epicstaff-store market dev builds status {RELEASE_ID} --market {ORIGIN}"
 
 
 def _status(state, **fields):
@@ -227,7 +227,7 @@ def test_a_market_that_cannot_be_reached_is_exit_7_without_the_token(fake, packa
         raise httpx.ConnectError("[Errno 61] Connection refused", request=request)
 
     monkeypatch.setattr(
-        "epicstaff_plugin.cli.market_service.client._create_transport", lambda: httpx.MockTransport(unreachable)
+        "epicstaff_store.cli.market_service.client._create_transport", lambda: httpx.MockTransport(unreachable)
     )
 
     assert _upload(package) == 7
@@ -244,7 +244,7 @@ def test_market_text_is_shown_without_control_characters(fake, package, capsys):
 
     line = capsys.readouterr().err.splitlines()[-1]
     assert "\x1b" not in line and "\x07" not in line and "\r" not in line
-    assert line.startswith("epicstaff-plugin: package_invalid [2J: Bad ]0;owned  package")
+    assert line.startswith("epicstaff-store: package_invalid [2J: Bad ]0;owned  package")
 
 
 # --- --wait ------------------------------------------------------------------------------------------------
@@ -403,7 +403,7 @@ def test_stopping_the_wait_shows_how_to_follow_the_upload_on_its_market(fake, pa
     assert _upload(package, "--wait", market="http://localhost:8080") == 3
 
     assert (
-        "see where it is with: epicstaff-plugin market dev builds status "
+        "see where it is with: epicstaff-store market dev builds status "
         f"{RELEASE_ID} --market http://localhost:8080"
     ) in capsys.readouterr().err.splitlines()
 
@@ -433,7 +433,7 @@ DETAIL = {"release_id": RELEASE_ID, "checks": {"policy_version": 2, "reduced": [
 VERDICT = [
     "✓ Ready for a version · checks passed under check policy v2",
     "  Findings: 0 blocking · 4 reported  (static analysis 4)",
-    f"  Next: epicstaff-plugin market dev versions create weather 0.1.0 --build {RELEASE_ID}",
+    f"  Next: epicstaff-store market dev versions create weather 0.1.0 --build {RELEASE_ID}",
     f"  Details: {BUILD_PAGE}?tab=checks",
 ]
 
@@ -541,7 +541,7 @@ def test_a_status_for_another_release_is_refused_and_not_printed(fake, answered,
 
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err == "epicstaff-plugin: answer_invalid: the market answered with the status of another release\n"
+    assert output.err == "epicstaff-store: answer_invalid: the market answered with the status of another release\n"
 
 
 def test_builds_status_of_an_upload_that_is_not_yours_is_refused(fake, capsys):
@@ -549,7 +549,7 @@ def test_builds_status_of_an_upload_that_is_not_yours_is_refused(fake, capsys):
 
     assert _build_status() == 1
 
-    assert capsys.readouterr().err == "epicstaff-plugin: not_found: No such upload.\n"
+    assert capsys.readouterr().err == "epicstaff-store: not_found: No such upload.\n"
 
 
 @pytest.mark.parametrize("release_id", ["../whoami", "a/b", "", "x" * 65, "_x", "a b"])

@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 
 from django.db import transaction
 from django.db.models import F
-from epicstaff_plugin.contracts.manifest import PluginManifest, Setting
-from epicstaff_plugin.problems import Problem
+from epicstaff_store.contracts.manifest import PluginManifest, Setting
+from epicstaff_store.problems import Problem
 from tables.services.secrets import MAX_TEXT_BYTES, secret_encryption
 
 from plugins.activity.recorder import ActivityRecorder

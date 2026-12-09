@@ -467,7 +467,7 @@ dependencies = [
     { name = "djangorestframework" },
     { name = "djangorestframework-simplejwt" },
     { name = "drf-spectacular" },
-    { name = "epicstaff-plugin" },
+    { name = "epicstaff-store" },
     { name = "filelock" },
     { name = "foundation", extra = ["cryptographer", "s3-storage"] },
     { name = "gunicorn" },
@@ -527,7 +527,7 @@ requires-dist = [
     { name = "djangorestframework", specifier = "==3.17.2" },
     { name = "djangorestframework-simplejwt", specifier = "==5.4.0" },
     { name = "drf-spectacular", specifier = "==0.29.0" },
-    { name = "epicstaff-plugin", editable = "../plugin_sdk" },
+    { name = "epicstaff-store", editable = "../plugin_sdk" },
     { name = "filelock", specifier = "==3.32.5" },
     { name = "foundation", extras = ["cryptographer", "s3-storage"], editable = "../foundation" },
     { name = "gunicorn", specifier = "==23.0.0" },
@@ -723,7 +723,7 @@ wheels = [
 ]
 
 [[package]]
-name = "epicstaff-plugin"
+name = "epicstaff-store"
 version = "0.1.0"
 source = { editable = "../plugin_sdk" }
 dependencies = [

@@ -8,10 +8,10 @@ import jsonschema
 import pytest
 
 from conftest import REPO_ROOT
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.market_folder import MarketFolderError, MarketMetadata, initialise, rotate_key, set_access
-from epicstaff_plugin.market_signing import read_market_file
-from epicstaff_plugin.signing import generate_secret_key
+from epicstaff_store.cli.main import main
+from epicstaff_store.market_folder import MarketFolderError, MarketMetadata, initialise, rotate_key, set_access
+from epicstaff_store.market_signing import read_market_file
+from epicstaff_store.signing import generate_secret_key
 
 MARKET_SCHEMA = REPO_ROOT / "docs" / "plugins" / "reference" / "market" / "market.schema.json"
 

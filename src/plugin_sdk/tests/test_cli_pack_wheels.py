@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from epicstaff_plugin.cli import backend_wheels
-from epicstaff_plugin.cli.invoke import invoke
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.package_layout import read_package_file
+from epicstaff_store.cli import backend_wheels
+from epicstaff_store.cli.invoke import invoke
+from epicstaff_store.cli.main import main
+from epicstaff_store.package_layout import read_package_file
 from package_helpers import problem_text
 
 def _wheel_file_name(name, version, platform):
@@ -101,13 +101,13 @@ def fake_pip(monkeypatch):
 
 
 def _sdk_wheel(directory: Path, requires=("pyjwt>=2.10,<3", 'pytest ; extra == "test"')) -> Path:
-    path = directory / "epicstaff_plugin-0.2.0-py3-none-any.whl"
-    metadata = "Metadata-Version: 2.4\nName: epicstaff-plugin\nVersion: 0.2.0\n" + "".join(
+    path = directory / "epicstaff_store-0.2.0-py3-none-any.whl"
+    metadata = "Metadata-Version: 2.4\nName: epicstaff-store\nVersion: 0.2.0\n" + "".join(
         f"Requires-Dist: {requirement}\n" for requirement in requires
     )
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("epicstaff_plugin/__init__.py", "")
-        archive.writestr("epicstaff_plugin-0.2.0.dist-info/METADATA", metadata)
+        archive.writestr("epicstaff_store/__init__.py", "")
+        archive.writestr("epicstaff_store-0.2.0.dist-info/METADATA", metadata)
     return path
 
 
@@ -140,7 +140,7 @@ def test_packing_with_wheels_adds_them_and_pins_the_local_one(backend_source, fa
     wheels = sorted(file.path for file in package.files if file.path.startswith("backend/wheels/"))
     assert wheels == [
         "backend/wheels/arm_helper-1.0.0-py3-none-any.whl",
-        "backend/wheels/epicstaff_plugin-0.2.0-py3-none-any.whl",
+        "backend/wheels/epicstaff_store-0.2.0-py3-none-any.whl",
         "backend/wheels/pydantic_core-2.46.4-cp313-cp313-manylinux_2_28_aarch64.whl",
         "backend/wheels/pydantic_core-2.46.4-cp313-cp313-manylinux_2_28_x86_64.whl",
         "backend/wheels/pyjwt-2.13.0-py3-none-any.whl",
@@ -150,8 +150,8 @@ def test_packing_with_wheels_adds_them_and_pins_the_local_one(backend_source, fa
         packaged_lock = archive.read("backend/requirements.lock").decode()
     assert packaged_lock == (
         _lock_text()
-        + "# Added by epicstaff-plugin pack --local-wheel.\n"
-        + f"epicstaff-plugin==0.2.0 --hash=sha256:{_sha256(sdk_wheel.read_bytes())}\n"
+        + "# Added by epicstaff-store pack --local-wheel.\n"
+        + f"epicstaff-store==0.2.0 --hash=sha256:{_sha256(sdk_wheel.read_bytes())}\n"
     )
 
 
@@ -221,7 +221,7 @@ def test_a_local_wheel_alone_is_added_without_downloading(backend_source, fake_p
 
     assert fake_pip.commands == []
     assert [file.path for file in read_package_file(output).files if "wheels/" in file.path] == [
-        "backend/wheels/epicstaff_plugin-0.2.0-py3-none-any.whl"
+        "backend/wheels/epicstaff_store-0.2.0-py3-none-any.whl"
     ]
 
 
@@ -230,7 +230,7 @@ def test_a_lock_without_the_sdk_cannot_be_packed_without_its_wheel(backend_sourc
     output = tmp_path / "weather.esplugin"
 
     assert _pack(source, spa, output, "--download-wheels") == 1
-    assert "does not pin epicstaff-plugin, which every plugin backend needs" in capsys.readouterr().out
+    assert "does not pin epicstaff-store, which every plugin backend needs" in capsys.readouterr().out
     assert not output.exists()
 
 
@@ -255,7 +255,7 @@ def test_a_local_wheel_whose_requirements_the_lock_misses_is_refused(backend_sou
     assert _pack(source, spa, tmp_path / "weather.esplugin", "--download-wheels", "--local-wheel", str(sdk_wheel)) == 1
 
     out = capsys.readouterr().out
-    assert "does not pin pyjwt>=3, which epicstaff_plugin-0.2.0-py3-none-any.whl requires" in out
+    assert "does not pin pyjwt>=3, which epicstaff_store-0.2.0-py3-none-any.whl requires" in out
     assert "does not pin cryptography>=50" in out
     assert "pywin32" not in out
     assert fake_pip.commands == []

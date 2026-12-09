@@ -8,7 +8,7 @@ details. What the platform does not protect against is in [Accepted risks](accep
 
 > Plugins are meant to be open code, and EpicStaff does not check that they are. Anyone who can reach a deployment can download a plugin's frontend files. Every administrator of every deployment that installs a plugin can read the whole package, including its backend code. EpicStaff is not responsible for that exposure.
 
-So a package holds nothing its publisher would not publish. `epicstaff-plugin pack`, `validate` and EpicStaff's upload
+So a package holds nothing its publisher would not publish. `epicstaff-store pack`, `validate` and EpicStaff's upload
 refuse a package with an EpicStaff key or a runtime file in it ([Keep secrets out of a
 package](../how-to/sign-and-package.md#keep-secrets-out-of-a-package)).
 

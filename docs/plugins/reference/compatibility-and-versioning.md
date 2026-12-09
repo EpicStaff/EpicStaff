@@ -13,7 +13,7 @@ ordered by SemVer precedence:
   `1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-beta < 1.0.0-rc.1 < 1.0.0`;
 - build metadata is ignored: `0.7.0+2` is the same version as `0.7.0`.
 
-The Python SDK compares versions the same way, in `epicstaff_plugin.versions` (`version_key`,
+The Python SDK compares versions the same way, in `epicstaff_store.versions` (`version_key`,
 `compare_versions`, `is_newer`), for example in an upgrade hook
 ([Python SDK](python-sdk.md)).
 

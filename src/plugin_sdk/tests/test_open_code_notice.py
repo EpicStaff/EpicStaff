@@ -1,8 +1,8 @@
 import pytest
 
 from conftest import REPO_ROOT
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.notices import OPEN_CODE_NOTICE
+from epicstaff_store.cli.main import main
+from epicstaff_store.notices import OPEN_CODE_NOTICE
 
 
 def test_pack_prints_the_open_code_notice_once(plugin_source, tmp_path, capsys):

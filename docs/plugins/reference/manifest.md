@@ -6,8 +6,8 @@ reference for both. [Sign and package a plugin](../how-to/sign-and-package.md) s
 one; [Trust and signing](../explanation/trust-and-signing.md) explains the signature.
 
 EpicStaff checks every rule below when a SuperAdmin uploads a package, and
-`epicstaff-plugin validate` checks the same rules on your machine: both use the one definition in
-the Python SDK (`epicstaff_plugin.contracts.manifest`). The machine-readable form is
+`epicstaff-store validate` checks the same rules on your machine: both use the one definition in
+the Python SDK (`epicstaff_store.contracts.manifest`). The machine-readable form is
 [`manifest.schema.json`](manifest.schema.json) (JSON Schema 2020-12, generated from that
 definition). The schema cannot express the rules that tie two fields together, such as "`access`
 needs `backend`"; those are marked *cross-field* below.
@@ -127,7 +127,7 @@ A manifest with every section filled in:
 |---|---|---|---|
 | `manifest_version` | `1` | yes | Only `1`. |
 | `id` | string | yes | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$` (2–32 characters). Reserved: `www`, `api`, `admin`, `plugins`, `epicstaff`, `static`, `postgres`, `public`, `packages`, and anything starting with `pg`. The plugin's address is built from it and the deployment's `PLUGINS_HOST_TEMPLATE` (`{id}-app.example.com` gives `weather-app.example.com`), so the id never changes between versions. |
-| `version` | string | yes | [SemVer 2.0](https://semver.org/) with ASCII digits, at most 64 characters: `1.2.3`, `1.0.0-beta.1`, `1.0.0+build.5`. For an installed plugin, it must be newer than the latest approved version, in SemVer order: build metadata does not count, so `1.0.0+build.6` is not newer than `1.0.0+build.5`. Otherwise the upload is refused with 409 `plugin_version_not_newer`; there are no downgrades. `epicstaff_plugin.versions` compares versions the same way. |
+| `version` | string | yes | [SemVer 2.0](https://semver.org/) with ASCII digits, at most 64 characters: `1.2.3`, `1.0.0-beta.1`, `1.0.0+build.5`. For an installed plugin, it must be newer than the latest approved version, in SemVer order: build metadata does not count, so `1.0.0+build.6` is not newer than `1.0.0+build.5`. Otherwise the upload is refused with 409 `plugin_version_not_newer`; there are no downgrades. `epicstaff_store.versions` compares versions the same way. |
 | `name` | string | yes | 1–64 characters. Shown in the Apps list and in the app switcher. |
 | `description` | string | yes | 1–500 characters. |
 | `publisher` | object | yes | `name` (1–64 characters, required) and `url` (optional, `https://` only, no credentials). Shown as *claimed* unless the package is Trusted. |
@@ -153,7 +153,7 @@ backend needs, in the same terms as the Roles page:
   or `secrets`. One entry per type.
 - `actions`: at least one, distinct, from `read create update delete export use`; each must be an
   action that resource type has and that a role can be given. The catalog differs between
-  EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-plugin validate` checks only
+  EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-store validate` checks only
   the form). `GET /api/permissions/catalog/` on an EpicStaff lists its resource types and their
   actions.
 - `reason`: 1–200 characters, shown to the SuperAdmin who approves the plugin, and to the Org
@@ -286,7 +286,7 @@ gradients and fills are lost. Draw an icon that reads as one shape, on a transpa
 
 #### App menu errors
 
-An upload or an approval of a package with a bad menu is answered `400 invalid_plugin`, and `epicstaff-plugin
+An upload or an approval of a package with a bad menu is answered `400 invalid_plugin`, and `epicstaff-store
 validate`, `pack`, `sign` and `verify` print the same problems, grouped by file (with `--json`,
 with the same `loc`):
 
@@ -318,7 +318,7 @@ leaves out, or a backend without `limits`, gets the platform default, capped by 
 | `public_paths[].rate_limit_per_minute` | `PLUGINS_MAX_PUBLIC_REQUESTS_PER_MINUTE` | 120 | — |
 | `public_paths[].max_body_kb` | `PLUGINS_MAX_REQUEST_BODY_MB` × 1024 | 20480 | — |
 
-`epicstaff-plugin validate` checks only the schema bounds; the deployment's maximums are checked
+`epicstaff-store validate` checks only the schema bounds; the deployment's maximums are checked
 at upload. [Limits](limits.md) says which limits this version enforces and how.
 
 ## Package layout
@@ -349,7 +349,7 @@ their manifest section. Under `locks/`, only `locks/spa/package-lock.json` is al
 The single-page app's `package-lock.json`, as npm wrote it. A package holds the built app, not
 its dependencies, so a market checks them against this lock; it is listed in `CONTENTS.json`,
 so the package's signature covers it. `pack` adds it
-([`pack --spa-lock`](cli.md#epicstaff-plugin-pack)). EpicStaff accepts a package with an app
+([`pack --spa-lock`](cli.md#epicstaff-store-pack)). EpicStaff accepts a package with an app
 without it, and never serves it: only `spa/` is published as the app. It does not count against
 the SPA caps.
 
@@ -364,7 +364,7 @@ So the lock is a pip requirements file that holds nothing but exact pins with ha
   (`; sys_platform == 'win32'`), and has at least one `--hash=sha256:<64 hex digits>`;
 - no other option (`--index-url`, `-e`, `-r`, `--find-links`, ...) and no URL or path
   requirement;
-- it pins `uvicorn` and `epicstaff-plugin`, which run every backend
+- it pins `uvicorn` and `epicstaff-store`, which run every backend
   ([Runtime](runtime.md#how-the-backend-is-started));
 - it does not pin `pip`: the node installs a backend with its own pip, never one from the package.
   The error reads `line N: pip may not be pinned: the plugin node installs a backend with its own
@@ -475,7 +475,7 @@ covers the whole package:
   `json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` encoded as
   UTF-8 gives, without a trailing newline.
 
-`epicstaff-plugin pack` writes it for you.
+`epicstaff-store pack` writes it for you.
 
 ### CONTENTS.json.minisig
 
@@ -491,7 +491,7 @@ plugin=<id> version=<version> contents_sha256=<SHA-256 of CONTENTS.json, lower-c
 ## Errors
 
 An upload that breaks a rule is answered `400` with code `invalid_plugin` and one entry per
-problem in `errors`. `epicstaff-plugin validate --json` answers with the same problems, each
+problem in `errors`. `epicstaff-store validate --json` answers with the same problems, each
 with its `loc`; without `--json` it prints them grouped by file.
 
 ```json

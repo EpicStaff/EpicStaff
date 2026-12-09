@@ -9,9 +9,9 @@ import ssl
 import httpx
 import pytest
 
-from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.cli.market_service import client as client_module
-from epicstaff_plugin.cli.market_service.render import exit_code_for
+from epicstaff_store.cli.main import main
+from epicstaff_store.cli.market_service import client as client_module
+from epicstaff_store.cli.market_service.render import exit_code_for
 from fake_market import ADMIN_TOKEN, CODE, DEVELOPER_TOKEN, ORIGIN, PASSWORD, SESSION, clean_user, error, install
 
 APPROVE = ["market", "admin", "releases", "approve", "rel-1", "--market", ORIGIN]
@@ -73,7 +73,7 @@ def test_a_decision_nobody_can_confirm_is_exit_6_with_the_command_and_sends_noth
 
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["error"]["code"] == "human_confirmation_required"
-    assert envelope["error"]["details"]["command"] == "epicstaff-plugin " + " ".join(APPROVE)
+    assert envelope["error"]["details"]["command"] == "epicstaff-store " + " ".join(APPROVE)
     assert market.requests == []
     assert terminal.prompts == []
 
@@ -156,7 +156,7 @@ def test_a_token_never_confirms_and_without_the_request_scope_is_exit_6(fake, mo
     assert market.requests[0].read() == b""
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["error"]["code"] == "human_decision_required"
-    assert envelope["error"]["details"]["command"] == "epicstaff-plugin " + " ".join(APPROVE)
+    assert envelope["error"]["details"]["command"] == "epicstaff-store " + " ".join(APPROVE)
 
 
 def test_a_token_s_request_becomes_a_pending_action_and_exits_0_without_wait(fake, monkeypatch, capsys):

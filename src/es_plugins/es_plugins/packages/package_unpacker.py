@@ -3,13 +3,13 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from epicstaff_plugin.package_layout import (
+from epicstaff_store.package_layout import (
     BACKEND_DIRECTORY,
     MAX_MIGRATIONS_TOTAL_BYTES,
     MIGRATION_PATTERN,
     PackageArchive,
 )
-from epicstaff_plugin.paths import path_problem
+from epicstaff_store.paths import path_problem
 
 from es_plugins.database.migration_runner import Migration
 from es_plugins.packages.package_verifier import PackageVerificationError

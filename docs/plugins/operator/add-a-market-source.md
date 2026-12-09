@@ -25,7 +25,7 @@ over HTTPS, a signed e-mail, in person):
 
 The fingerprint is what proves the key: the key id is chosen at random, so anyone can make a key
 with the same id, but not one with the same fingerprint. A market operator gets both from
-`epicstaff-plugin keygen` or `epicstaff-plugin market check`.
+`epicstaff-store keygen` or `epicstaff-store market check`.
 
 ## Add it
 

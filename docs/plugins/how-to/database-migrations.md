@@ -36,7 +36,7 @@ database/migrations/002_place_notes.sql
   earlier version shipped ([section 9](#9-never-change-a-file-that-ran),
   [section 11](#11-change-the-schema-in-a-new-version)).
 - All of them together hold at most 64 MiB.
-- `epicstaff-plugin validate` and `pack` check the names and the size. `pack` copies `database/`
+- `epicstaff-store validate` and `pack` check the names and the size. `pack` copies `database/`
   into the package as it is.
 
 ## 3. One transaction per file, and nothing that leaves it
@@ -112,7 +112,7 @@ In your backend, run every query inside `org_transaction` from the Python SDK, w
 organization of the request's [gateway context](../reference/gateway-context.md):
 
 ```python
-from epicstaff_plugin.database import connection_limit, database_url, org_transaction
+from epicstaff_store.database import connection_limit, database_url, org_transaction
 from psycopg_pool import AsyncConnectionPool
 
 # In the app's lifespan:
@@ -227,7 +227,7 @@ In your backend, run the work in `job_transaction` from the Python SDK. It switc
 transaction to the job role, and works for no organization:
 
 ```python
-from epicstaff_plugin.database import job_transaction
+from epicstaff_store.database import job_transaction
 
 async with pool.connection() as connection, job_transaction(connection):
     await connection.execute(
@@ -316,7 +316,7 @@ then run the new files. The Weather sample's tests do both, in
 `src/plugin_sdk/tests/test_weather_sample_database.py` in the EpicStaff repository, and then run
 the backend's stores against the result, as the app role.
 
-`epicstaff-plugin dev --apply-migrations` also applies your migrations, to a local database for a
+`epicstaff-store dev --apply-migrations` also applies your migrations, to a local database for a
 development backend ([A database for the development
 backend](local-development.md#a-database-for-the-development-backend)). There the login role owns
 the database and everything in it, so a grant your app role lacks on the node can go unnoticed:

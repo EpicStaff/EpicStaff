@@ -15,7 +15,7 @@ from plugins.packages.upgrade_review import (
     access_growth,
     automatic_update_blockers,
 )
-from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_store.contracts.manifest import PluginManifest
 
 from tests.plugins_tests.conftest import WEATHER_ACCESS
 from tests.plugins_tests.package_builder import PING_PATH, TOKEN_SETTING, UNITS_SETTING, sample_files

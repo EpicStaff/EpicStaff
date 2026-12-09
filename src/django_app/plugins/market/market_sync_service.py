@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from django.db import transaction
 from django.utils import timezone
-from epicstaff_plugin.contracts.market import (
+from epicstaff_store.contracts.market import (
     MARKET_FILES,
     MarketDocument,
     MarketFileKind,
@@ -16,9 +16,9 @@ from epicstaff_plugin.contracts.market import (
     RevocationList,
     SkippedIndexEntry,
 )
-from epicstaff_plugin.market_signing import MarketFileError, Verified, read_market_file
-from epicstaff_plugin.problems import Problem
-from epicstaff_plugin.signing import PublicKey
+from epicstaff_store.market_signing import MarketFileError, Verified, read_market_file
+from epicstaff_store.problems import Problem
+from epicstaff_store.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import (
