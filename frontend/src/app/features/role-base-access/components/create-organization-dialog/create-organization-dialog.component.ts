@@ -341,6 +341,7 @@ export class CreateOrganizationDialogComponent implements OnInit {
     // A failure stops the chain before the members are committed and keeps the dialog open, like a failed
     // organization update; saving again re-sends the same name, so it is safe to retry. Field errors are shown
     // inline only, like the other ServerErrorsDirective forms; the toast would repeat the raw backend message.
+    // The days and timezone errors share retentionErrorsRef; each directive shows the errors of its own controls.
     private saveRetention(
         organizationId: number,
         update: OrganizationRetentionUpdate | null
@@ -375,8 +376,9 @@ export class CreateOrganizationDialogComponent implements OnInit {
         );
     }
 
-    // Emits whether the save failed. The organization already exists, so a failed timezone must not keep the dialog open: saving again would
-    // create a second organization. The members are still committed and the dialog closes with the error toast.
+    // Emits whether the save failed. The organization already exists, so a failed timezone must not keep
+    // the dialog open: saving again would create a second organization. The members are still committed
+    // and the dialog closes with the error toast.
     private saveNewOrganizationRetention(
         organizationId: number,
         update: OrganizationRetentionUpdate | null

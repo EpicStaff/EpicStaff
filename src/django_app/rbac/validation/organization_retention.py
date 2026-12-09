@@ -21,6 +21,8 @@ REQUEST_FIELD_BY_DATA_TYPE: dict[DataType, str] = {
     DataType.AUDIT: "audit_days",
 }
 TIMEZONE_FIELD = "timezone"
+DASHBOARD_SCHEDULE_FIELDS = ("dashboard_refresh_minutes", "dashboard_refresh_daily_at")
+DAILY_AT_PATTERN = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 @cache
@@ -37,10 +39,6 @@ class ValidatedRetention:
     timezone: str | None
     timezone_sent: bool
     dashboard_schedule: dict[str, int | time | None]
-
-
-DASHBOARD_SCHEDULE_FIELDS = ("dashboard_refresh_minutes", "dashboard_refresh_daily_at")
-DAILY_AT_PATTERN = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 class OrganizationRetentionValidationService(BaseRBACValidator):

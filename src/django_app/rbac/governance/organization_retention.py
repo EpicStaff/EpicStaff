@@ -75,8 +75,8 @@ class OrganizationRetentionService(CrossOrgResourceService):
         Raises:
             OrganizationNotFoundError: The organization does not exist or has no config.
             FormValidationError: A days value is neither null, allowed by the policy, nor the
-                stored one; the timezone is not null or an IANA zone name; or no retention
-                field was sent.
+                stored one; the timezone is not null or an IANA zone name; the dashboard
+                schedule is invalid; or no updatable field was sent.
         """
         effective = self.resolve_for_write(actor, org_id, action=Permission.UPDATE)
         self.assert_can(effective, Permission.UPDATE)

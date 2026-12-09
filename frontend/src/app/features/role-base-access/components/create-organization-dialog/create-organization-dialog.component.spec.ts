@@ -377,7 +377,49 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expect(dialogRef.close).toHaveBeenCalledWith(true);
     });
 
-    it('shows a dashboard schedule error inline, without a toast', () => {
+    it('sends days, timezone and dashboard schedule changed together in one retention request', () => {
+        chooseRetention('Sessions', '1 year');
+        chooseTimezone('Europe/Kyiv');
+        chooseScheduleMode('Every N minutes');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        request.flush({ ...RETENTION, sessions_days: 365, timezone: 'Europe/Kyiv', dashboard_refresh_minutes: 60 });
+        settle();
+
+        expect(request.request.body).toEqual({
+            sessions_days: 365,
+            timezone: 'Europe/Kyiv',
+            dashboard_refresh_minutes: 60,
+            dashboard_refresh_daily_at: null,
+        });
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('asks to confirm a lowering once and then sends the timezone in the same single request', () => {
+        chooseRetention('Sessions', '30 days');
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        http.verify();
+
+        confirmation.next(true);
+        confirmation.complete();
+        settle();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        request.flush({ ...RETENTION, sessions_days: 30, timezone: 'Europe/Kyiv' });
+        settle();
+
+        expect(request.request.body).toEqual({ sessions_days: 30, timezone: 'Europe/Kyiv' });
+        http.verify();
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('shows each rejected field inline under its own field, without a toast, and keeps the dialog open', () => {
+        chooseTimezone('Europe/Kyiv');
         chooseScheduleMode('Every N minutes');
 
         clickSave();
@@ -386,6 +428,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
             {
                 type: 'validation_error',
                 errors: [
+                    { code: 'invalid', detail: 'Zone rejected by server', attr: 'timezone', context: null },
                     {
                         code: 'invalid',
                         detail: 'Must be a whole number from 15 to 1440, or null for the default.',
@@ -398,8 +441,34 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         );
         settle();
 
-        expect(element.textContent).toContain('Must be a whole number from 15 to 1440');
+        const timezoneField = element.querySelector('.data-retention__timezone')!;
+        expect(timezoneField.textContent).toContain('Zone rejected by server');
+        expect(timezoneField.textContent).not.toContain('Must be a whole number');
+        const schedule = element.querySelector('.dashboard-schedule__mode')!.closest('.control')!;
+        expect(schedule.textContent).toContain('Must be a whole number from 15 to 1440');
+        expect(schedule.textContent).not.toContain('Zone rejected by server');
         expect(toast.error).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it('shows an error toast when a 400 also carries an error that belongs to no field', () => {
+        chooseTimezone('Europe/Kyiv');
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
+            {
+                type: 'validation_error',
+                errors: [
+                    { code: 'invalid', detail: 'Zone rejected by server', attr: 'timezone', context: null },
+                    { code: 'invalid', detail: 'Whole request rejected', attr: null, context: null },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+        settle();
+
+        expect(toast.error).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });
