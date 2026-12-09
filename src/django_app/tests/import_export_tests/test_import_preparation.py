@@ -402,14 +402,14 @@ class TestToolEntries:
         entry = {
             **_python_code(entrypoint="run-tool"),
             "id": 50,
-            "name": "est5209_bad_entrypoint",
+            "name": "bad_entrypoint_tool",
         }
 
         with pytest.raises(ValidationError) as exc:
             prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
 
         [message] = exc.value.detail["detail"]
-        assert "'est5209_bad_entrypoint'" in message
+        assert "'bad_entrypoint_tool'" in message
         assert "entrypoint" in message
         assert "PythonCodeTool 50" not in message
 
