@@ -302,10 +302,14 @@ export class VersionHistoryPanelComponent implements OnInit {
                     this.versionUpdated.emit(updated);
                     this.toastService.success(field === 'name' ? 'Version was renamed' : 'Description was updated');
                     this.cancelEdit();
+                    // The flow editor around this panel is OnPush: plain fields set after a response show
+                    // only once the view is marked.
+                    this.cdr.markForCheck();
                 },
                 error: () => {
                     this.toastService.error('Failed to update version');
                     this.isSaving = false;
+                    this.cdr.markForCheck();
                 },
                 complete: () => {
                     this.isSaving = false;
@@ -366,10 +370,12 @@ export class VersionHistoryPanelComponent implements OnInit {
                 next: (result) => {
                     this.versionsList = result;
                     this.isLoading = false;
+                    this.cdr.markForCheck();
                 },
                 error: (err) => {
                     console.error('Failed to load graph versions', err);
                     this.isLoading = false;
+                    this.cdr.markForCheck();
                 },
             });
     }
