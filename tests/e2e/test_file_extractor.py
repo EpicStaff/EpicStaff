@@ -160,7 +160,8 @@ def test_a_file_not_attached_to_the_flow_cannot_be_read(
     [python_message] = messages_of_type(messages, "python", node_name)
     execution = python_message["message_data"]["python_code_execution_data"]
     assert execution["returncode"] != 0
-    assert "allowed files" in execution["stderr"]
+    # Refused by storage permission, not missing: the file exists in the organization's storage.
+    assert '"unattached.txt": this flow has no access to it' in execution["stderr"], execution
     assert messages_of_type(messages, "finish", node_name) == []
 
 

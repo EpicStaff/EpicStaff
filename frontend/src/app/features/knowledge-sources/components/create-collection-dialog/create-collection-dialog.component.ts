@@ -34,6 +34,7 @@ import { CreateCollectionStep } from '../../models/collection.model';
 import { DisplayedListDocument } from '../../models/document.model';
 import { IndexingDocumentInfo, RagConfiguration } from '../../models/rag-configuration';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
+import { DocumentsStorageService } from '../../services/documents-storage.service';
 import { IndexingConfirmationDialogService } from '../../services/indexing-confirmation-dialog.service';
 import { RagDeleteRegistryService } from '../../services/rag-delete-registry.service';
 import { GraphRagTab, GraphRagTabbedViewComponent } from '../graph-rag-tabbed-view/graph-rag-tabbed-view.component';
@@ -72,6 +73,7 @@ export class CreateCollectionDialogComponent {
     private dialogRef = inject(DialogRef);
     private factory = inject(RagStrategyFactory);
     private collectionsStorageService = inject(CollectionsStorageService);
+    private documentsStorageService = inject(DocumentsStorageService);
     private toastService = inject(ToastService);
     private confirmation = inject(ConfirmationDialogService);
     private indexingConfirmation = inject(IndexingConfirmationDialogService);
@@ -97,6 +99,13 @@ export class CreateCollectionDialogComponent {
 
     isIndexing = computed(() => this.strategy()?.isIndexing() ?? false);
 
+    /** A RAG created while files are still uploading would start without them, so the upload step waits for them. */
+    hasUploadsInProgress = computed(() =>
+        this.documentsStorageService
+            .uploadingDocuments()
+            .some((document) => document.source_collection === this.data.collection_id)
+    );
+
     canProceedSelectRag = computed(() => {
         const type = this.selectedRagType();
         if (!type || !this.selectedEmbedder()) return false;
@@ -111,6 +120,7 @@ export class CreateCollectionDialogComponent {
             proceedLabel: 'Next',
             onProceed: () => this.confirmLeavingUpload(),
             canProceed: () =>
+                !this.hasUploadsInProgress() &&
                 this.selectedDocuments().length > 0 &&
                 this.selectedDocuments().every((d) => d.isValidType && d.isValidSize),
             hideProceed: () => false,

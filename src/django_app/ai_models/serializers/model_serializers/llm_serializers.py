@@ -113,6 +113,7 @@ class LLMModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=LLMModel.objects.all(),
                 fields=["name", "llm_provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]

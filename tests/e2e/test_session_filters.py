@@ -14,7 +14,7 @@ same organization, so a filter that does not name the dataset's flows is checked
 import pytest
 
 from fixtures.sessions import SUCCESS_INPUTS, SessionDataset
-from helpers.api import ApiClient, assert_error
+from helpers.api import ApiClient, assert_error, assert_field_error
 from helpers.bootstrap import unique_suffix
 from helpers.flows import CreatedFlow, create_flow, run_flow_and_wait, start_session
 from helpers.payloads import start_end_flow_save_payload
@@ -187,11 +187,15 @@ def test_bulk_delete_leaves_another_orgs_session_alone(
     other_org_superadmin_client.get(f"/api/sessions/{foreign_id}/", expect=200)
 
 
-@pytest.mark.parametrize("body", [{}, {"ids": []}, {"ids": ["1"]}, {"ids": [0]}])
-def test_bulk_delete_refuses_a_bad_body(user_client: ApiClient, body: dict) -> None:
-    response = user_client.post("/api/sessions/bulk_delete/", json=body, expect=400)
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [({}, "required"), ({"ids": []}, "empty"), ({"ids": ["1"]}, "invalid_item"), ({"ids": [0]}, "invalid_item")],
+    ids=["missing", "empty", "string-id", "zero-id"],
+)
+def test_bulk_delete_refuses_a_bad_body(user_client: ApiClient, body: dict, code: str) -> None:
+    response = user_client.post("/api/sessions/bulk_delete/", json=body, expect=None)
 
-    assert "ids" in response.json()["detail"]
+    assert_field_error(response, 400, "ids", code)
 
 
 def test_reader_may_read_but_not_delete(

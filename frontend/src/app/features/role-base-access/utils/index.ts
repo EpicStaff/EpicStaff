@@ -1,6 +1,7 @@
 export * from './aggregate-users.util';
 export * from './api-key-confirmation.util';
 export * from './api-key-display.util';
+export * from './dashboard-schedule.util';
 export * from './delete-impact-message.util';
 export * from './membership-diff.util';
 export * from './permission-groups.util';

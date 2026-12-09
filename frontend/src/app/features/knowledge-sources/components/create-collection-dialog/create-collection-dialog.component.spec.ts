@@ -19,6 +19,7 @@ import { DisplayedListDocument } from '../../models/document.model';
 import { CollectionDetailsNaiveRag } from '../../models/naive-rag.model';
 import { CollectionsApiService } from '../../services/collections-api.service';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
+import { DocumentsStorageService } from '../../services/documents-storage.service';
 import { IndexingConfirmationDialogService } from '../../services/indexing-confirmation-dialog.service';
 import { RagDeleteRegistryService } from '../../services/rag-delete-registry.service';
 import { StepSelectRagComponent } from './components/steps/step-select-rag/step-select-rag.component';
@@ -192,7 +193,7 @@ function render({
                 provide: CollectionsApiService,
                 useValue: { getCollectionById: () => of({ ...COLLECTION, rag_configurations: [NAIVE_RAG] }) },
             },
-            { provide: ToastService, useValue: { error: vi.fn() } },
+            { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn() } },
             { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
             { provide: IndexingConfirmationDialogService, useValue: { confirm: confirmIndexing } },
             { provide: RagDeleteRegistryService, useValue: {} },
@@ -392,5 +393,52 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
             name.textContent!.trim()
         );
         expect(shownNames).toEqual(['text-embedding-3-large', 'Large embedder']);
+    });
+});
+
+describe('CreateCollectionDialogComponent a file still uploading on the upload step', () => {
+    afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+    /** Starts uploading "a.pdf" into a collection the way the upload step does; returns the pending request. */
+    function startUpload(collectionId: number) {
+        const placeholder: DisplayedListDocument = {
+            ...VALID_DOCUMENT,
+            document_id: undefined,
+            source_collection: collectionId,
+        };
+        TestBed.inject(DocumentsStorageService)
+            .uploadDocuments(collectionId, [new File(['x'], 'a.pdf')], [placeholder])
+            .subscribe();
+        fixture.detectChanges();
+        return TestBed.inject(HttpTestingController).expectOne({
+            method: 'POST',
+            url: `/api/documents/source-collection/${collectionId}/upload/`,
+        });
+    }
+
+    it('keeps Next disabled until the upload into this collection ends', () => {
+        render();
+        clickButton('Add file');
+
+        const upload = startUpload(COLLECTION.collection_id);
+
+        expect(buttonLabelled('Next').disabled).toBe(true);
+
+        upload.flush({
+            message: 'ok',
+            documents: [{ document_id: 1, file_name: 'a.pdf', file_size: 10, file_type: 'pdf', source_collection: 1 }],
+        });
+        fixture.detectChanges();
+        expect(buttonLabelled('Next').disabled).toBe(false);
+    });
+
+    it('does not hold Next back for an upload into another collection', () => {
+        render();
+        clickButton('Add file');
+
+        const upload = startUpload(2);
+
+        expect(buttonLabelled('Next').disabled).toBe(false);
+        upload.flush({ message: 'ok', documents: [] });
     });
 });

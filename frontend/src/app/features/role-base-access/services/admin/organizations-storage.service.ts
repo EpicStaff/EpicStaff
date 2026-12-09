@@ -38,8 +38,7 @@ export class OrganizationsStorageService implements StorageService {
         if (this.organizationsLoaded() && !forceRefresh) {
             return of(this.organizationsSignal());
         }
-        return this.apiService.list().pipe(
-            map((response) => response.results),
+        return this.apiService.listAll().pipe(
             tap((organizations) => {
                 this.organizationsSignal.set(organizations);
                 this.organizationsLoaded.set(true);

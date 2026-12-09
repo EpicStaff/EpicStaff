@@ -3,7 +3,7 @@ import { StorageService } from '@shared/services';
 import { catchError, delay, Observable, of, Subject, tap, throwError } from 'rxjs';
 import { shareReplay } from 'rxjs/operators';
 
-import { IndexingUsage, RagStatus, RagType } from '../models/base-rag.model';
+import { RagStatus, RagType } from '../models/base-rag.model';
 import {
     CreateCollectionDtoResponse,
     DeleteCollectionResponse,
@@ -68,12 +68,18 @@ export class CollectionsStorageService implements StorageService {
         return null;
     }
 
-    getRagIndexingUsage(ragId: number, ragType: RagType): IndexingUsage | null {
-        for (const c of this.fullCollectionsSignal()) {
-            const found = c.rag_configurations.find((r) => r.rag_id === ragId && r.rag_type === ragType);
-            if (found) return found.indexing_usage;
+    /**
+     * Whether a cached graph RAG has index data, built here or imported. Matched on id and type (naive and graph
+     * ids can collide, see `getRagStatus`); false when the RAG isn't cached.
+     */
+    isGraphRagIndexed(ragId: number): boolean {
+        for (const collection of this.fullCollectionsSignal()) {
+            const rag = collection.rag_configurations.find(
+                (configuration) => configuration.rag_id === ragId && configuration.rag_type === 'graph'
+            );
+            if (rag) return 'indexed_at' in rag && rag.indexed_at != null;
         }
-        return null;
+        return false;
     }
 
     /**
