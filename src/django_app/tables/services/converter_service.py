@@ -585,7 +585,7 @@ class ConverterService(metaclass=SingletonMeta):
         if org_id is None and graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
@@ -657,7 +657,7 @@ class ConverterService(metaclass=SingletonMeta):
         if graph_id is not None:
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
-        variables = python_code_tool.variables or []
+        variables = python_code_tool.declared_variables
         user_defaults = self._get_user_input_defaults(variables)
         global_kwargs = {**user_defaults, **python_configuration}
 

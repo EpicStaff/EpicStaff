@@ -12,7 +12,7 @@ test polls what arrived.
 
 import pytest
 
-from helpers.api import BASE_URL, ApiClient
+from helpers.api import BASE_URL, ApiClient, assert_error
 from helpers.bootstrap import unique_suffix
 from helpers.chat import (
     OPERATOR_API,
@@ -20,7 +20,6 @@ from helpers.chat import (
     REPLY_TIMEOUT_SECONDS,
     Desk,
     InboxWatcher,
-    assert_chat_error,
     send_visitor_message,
     start_conversation,
 )
@@ -96,8 +95,8 @@ def test_inbox_stream_refuses_a_missing_or_unknown_ticket(chat_enabled: None) ->
     anonymous = ApiClient.anonymous(BASE_URL)
     try:
         refused = anonymous.get(f"{OPERATOR_API}/inbox/stream", expect=None)
-        assert_chat_error(refused, 401, "invalid_token")
+        assert_error(refused, 401, "invalid_token")
         refused = anonymous.get(f"{OPERATOR_API}/inbox/stream", params={"ticket": "not-a-ticket"}, expect=None)
-        assert_chat_error(refused, 401, "invalid_token")
+        assert_error(refused, 401, "invalid_token")
     finally:
         anonymous.close()

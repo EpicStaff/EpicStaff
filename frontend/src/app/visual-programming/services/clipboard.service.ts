@@ -4,18 +4,13 @@ import { NodeType } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { resetAgentTaskIds } from '../core/helpers/agent-task-ids.util';
 import { generatePortsForNode, parsePortId } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { capNodeStorageGrants } from '../core/helpers/storage-grants.util';
-import { AgentNodeTaskUi } from '../core/models/agent-node.model';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
-import {
-    AgentNodeModel,
-    ClassificationDecisionTableNodeModel,
-    DecisionTableNodeModel,
-    NodeModel,
-} from '../core/models/node.model';
+import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../core/models/node.model';
 import { CustomPortId, ViewPort } from '../core/models/port.model';
 import { FlowService } from './flow.service';
 
@@ -148,9 +143,7 @@ export class ClipboardService {
             // CDT sections must get fresh ids on paste so they don't collide with the
             // copied node's sections within the same graph.
             this.regenerateCdtSectionIds(oldNode.type, newData);
-            // Task ids belong to the source node's rows: sent with the copy, a task's context would link
-            // to the source's tasks, and the save would never give the copy's tasks their own ids.
-            this.resetAgentTaskIds(oldNode.type, newData);
+            resetAgentTaskIds(oldNode.type, newData);
 
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
@@ -253,31 +246,6 @@ export class ClipboardService {
                 group.next_node = null;
             }
         }
-    }
-
-    private resetAgentTaskIds(type: NodeType, data: NodeModel['data'] | null): void {
-        if (type !== NodeType.AGENT || !data) return;
-
-        const agentData = data as AgentNodeModel['data'];
-        if (!Array.isArray(agentData.tasks)) return;
-
-        const newTempIdByOldId = new Map<number, string>();
-        const newTempIdByOldTempId = new Map<string, string>();
-        const tasks: AgentNodeTaskUi[] = agentData.tasks.map((task) => {
-            const tempId = generateUuid();
-            if (task.id != null) newTempIdByOldId.set(task.id, tempId);
-            newTempIdByOldTempId.set(task.tempId, tempId);
-            return { ...task, id: undefined, tempId };
-        });
-
-        agentData.tasks = tasks.map((task) => ({
-            ...task,
-            contextRefs: (task.contextRefs ?? [])
-                .map((ref) => ({
-                    tempId: ref.id != null ? newTempIdByOldId.get(ref.id) : newTempIdByOldTempId.get(ref.tempId ?? ''),
-                }))
-                .filter((ref) => ref.tempId != null),
-        }));
     }
 
     private regenerateCdtSectionIds(type: NodeType, data: NodeModel['data'] | null): void {

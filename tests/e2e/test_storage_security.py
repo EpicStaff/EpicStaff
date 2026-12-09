@@ -8,7 +8,8 @@ Paths. Every storage path is sanitised the same way (`sanitize_storage_path`, sh
 serializers and the upload stream): backslashes count as slashes, a leading slash is stripped
 (a path is always relative to the organization's root), `.` and `//` are normalised away, and a
 path that still climbs out (`..`), contains a null byte or names the reserved `.recycle-bin`
-folder is refused with 400 `invalid`. Percent-encoded forms are decoded once by the server, so
+folder is refused with 400 `invalid` (a null byte in a request field with DRF's own
+`null_characters_not_allowed`, before the path is sanitised). Percent-encoded forms are decoded once by the server, so
 `%2e%2e%2f` is a `../` and is refused too; a double-encoded form stays literal text, a harmless
 name. After the refused attempts the organization's root must hold nothing the attempts named
 and the other organization nothing either.
@@ -23,29 +24,33 @@ from helpers.storage_files import delete, download, listing, upload
 SECRET = b"never leave the organization\n"
 CONTENT = b"inside the root\n"
 
-# Refused wherever a storage path is accepted.
+INVALID = "invalid"
+# DRF's CharField refuses a null character itself, before the storage path is sanitised.
+NULL_CHARACTERS = "null_characters_not_allowed"
+
+# Refused wherever a storage path is accepted: (path, the code a request field refuses it with).
 UNSAFE_PATHS = {
-    "parent": "..",
-    "parent-then-name": "../escaped",
-    "climbs-out-after-descending": "a/../../escaped",
-    "ends-at-parent": "a/b/../../..",
-    "backslash-parent": "..\\escaped",
-    "leading-slash-parent": "/../escaped",
-    "null-byte": "a\x00b",
-    "null-byte-after-parent": "../a\x00",
-    "reserved-bin-folder": ".recycle-bin",
-    "inside-reserved-bin-folder": ".recycle-bin/escaped",
+    "parent": ("..", INVALID),
+    "parent-then-name": ("../escaped", INVALID),
+    "climbs-out-after-descending": ("a/../../escaped", INVALID),
+    "ends-at-parent": ("a/b/../../..", INVALID),
+    "backslash-parent": ("..\\escaped", INVALID),
+    "leading-slash-parent": ("/../escaped", INVALID),
+    "null-byte": ("a\x00b", NULL_CHARACTERS),
+    "null-byte-after-parent": ("../a\x00", NULL_CHARACTERS),
+    "reserved-bin-folder": (".recycle-bin", INVALID),
+    "inside-reserved-bin-folder": (".recycle-bin/escaped", INVALID),
 }
-unsafe_paths = pytest.mark.parametrize("unsafe", UNSAFE_PATHS.values(), ids=UNSAFE_PATHS.keys())
+unsafe_paths = pytest.mark.parametrize(("unsafe", "code"), UNSAFE_PATHS.values(), ids=UNSAFE_PATHS.keys())
 
 # The query string as an attacker sends it: the server decodes it once.
 ENCODED_TRAVERSALS = {
-    "dot-dot-slash": "%2e%2e%2fescaped",
-    "dot-dot-encoded-slash": "..%2fescaped",
-    "dot-dot-then-slash": "%2e%2e/escaped",
-    "upper-case": "%2E%2E%2Fescaped",
-    "backslash": "%2e%2e%5cescaped",
-    "null-byte": "a%00b",
+    "dot-dot-slash": ("%2e%2e%2fescaped", INVALID),
+    "dot-dot-encoded-slash": ("..%2fescaped", INVALID),
+    "dot-dot-then-slash": ("%2e%2e/escaped", INVALID),
+    "upper-case": ("%2E%2E%2Fescaped", INVALID),
+    "backslash": ("%2e%2e%5cescaped", INVALID),
+    "null-byte": ("a%00b", NULL_CHARACTERS),
 }
 
 
@@ -96,17 +101,17 @@ def test_role_with_export_downloads(user_client: ApiClient, secret_file: str) ->
 
 
 @unsafe_paths
-def test_unsafe_path_is_refused_by_list_info_and_download(user_client: ApiClient, unsafe: str) -> None:
+def test_unsafe_path_is_refused_by_list_info_and_download(user_client: ApiClient, unsafe: str, code: str) -> None:
     for endpoint in ("list", "info", "download"):
         response = user_client.get(f"/api/storage/{endpoint}/", params={"path": unsafe}, expect=None)
-        assert_error(response, 400, "invalid")
+        assert_error(response, 400, code)
 
 
-@pytest.mark.parametrize("encoded", ENCODED_TRAVERSALS.values(), ids=ENCODED_TRAVERSALS.keys())
-def test_percent_encoded_traversal_is_refused(user_client: ApiClient, encoded: str) -> None:
+@pytest.mark.parametrize(("encoded", "code"), ENCODED_TRAVERSALS.values(), ids=ENCODED_TRAVERSALS.keys())
+def test_percent_encoded_traversal_is_refused(user_client: ApiClient, encoded: str, code: str) -> None:
     for endpoint in ("list", "info", "download"):
         response = user_client.get(f"/api/storage/{endpoint}/?path={encoded}", expect=None)
-        assert_error(response, 400, "invalid")
+        assert_error(response, 400, code)
 
 
 def test_double_encoded_traversal_stays_a_literal_name(user_client: ApiClient) -> None:
@@ -116,38 +121,37 @@ def test_double_encoded_traversal_stays_a_literal_name(user_client: ApiClient) -
 
 
 @unsafe_paths
-def test_unsafe_path_is_refused_by_mkdir(user_client: ApiClient, unsafe: str) -> None:
+def test_unsafe_path_is_refused_by_mkdir(user_client: ApiClient, unsafe: str, code: str) -> None:
     response = user_client.post("/api/storage/mkdir/", json={"path": unsafe}, expect=None)
-    assert_error(response, 400, "invalid")
+    assert_error(response, 400, code)
 
 
 @unsafe_paths
 def test_unsafe_path_is_refused_by_move_and_rename(
-    user_client: ApiClient, unsafe: str, secret_file: str
+    user_client: ApiClient, unsafe: str, code: str, secret_file: str
 ) -> None:
     for operation in ("move", "rename"):
         from_unsafe = user_client.post(
             f"/api/storage/{operation}/", json={"from_path": unsafe, "to_path": "e2e-security-target"}, expect=None
         )
-        assert_error(from_unsafe, 400, "invalid")
         # Refused for the path itself, not for a malformed request.
-        assert "required" not in from_unsafe.text, from_unsafe.text
+        assert assert_error(from_unsafe, 400, code)["attr"] == "from_path"
         to_unsafe = user_client.post(
             f"/api/storage/{operation}/", json={"from_path": secret_file, "to_path": unsafe}, expect=None
         )
-        assert_error(to_unsafe, 400, "invalid")
-        assert "required" not in to_unsafe.text, to_unsafe.text
+        assert assert_error(to_unsafe, 400, code)["attr"] == "to_path"
     assert download(user_client, secret_file) == SECRET
 
 
 @unsafe_paths
-def test_unsafe_path_is_refused_by_delete(user_client: ApiClient, unsafe: str, secret_file: str) -> None:
+def test_unsafe_path_is_refused_by_delete(user_client: ApiClient, unsafe: str, code: str, secret_file: str) -> None:
     response = user_client.delete("/api/storage/delete/", json={"paths": [secret_file, unsafe]}, expect=None)
-    assert_error(response, 400, "invalid")
+    assert_error(response, 400, code)
     assert download(user_client, secret_file) == SECRET
 
 
-@unsafe_paths
+# The upload stream sanitises the folder itself: no request field refuses a null byte first.
+@pytest.mark.parametrize("unsafe", [path for path, _ in UNSAFE_PATHS.values()], ids=UNSAFE_PATHS.keys())
 def test_unsafe_folder_is_refused_by_upload(user_client: ApiClient, unsafe: str) -> None:
     response = upload(user_client, unsafe, "escaped.txt", CONTENT, expect=None)
     assert_error(response, 400, "invalid")

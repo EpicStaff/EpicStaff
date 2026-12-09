@@ -1,8 +1,7 @@
-from types import SimpleNamespace
-
 import pytest
 
 from tables.exceptions import PythonCodeToolConfigSerializerError
+from tables.models.python_models import PythonCodeTool
 from tables.validators.python_code_tool_config_validator import (
     PythonCodeToolConfigValidator,
 )
@@ -31,7 +30,7 @@ DEEP_CONFIG = variable(
 
 
 def validate(variables, configuration, **options):
-    tool = SimpleNamespace(variables=variables)
+    tool = PythonCodeTool(variables=variables)
     return PythonCodeToolConfigValidator(**options).validate("tool", tool, configuration)
 
 
@@ -45,10 +44,12 @@ def validate(variables, configuration, **options):
         ([variable("field", "string")], {"field": 123}, {"field": "123"}),
         ([variable("field", "boolean")], {"field": False}, {"field": False}),
         ([DEEP_CONFIG], {"config": {"db": {"port": "5432"}}}, {"config": {"db": {"port": 5432}}}),
+        # An args JSON schema stored instead of a list declares no variables.
+        ({"properties": {"text": {"type": "string"}}, "required": ["text"]}, {"text": "x"}, {}),
     ],
     ids=[
         "extra-field-dropped", "mixed-input", "integer-from-string", "number-from-string",
-        "string-from-int", "false-kept", "nested-object-cast",
+        "string-from-int", "false-kept", "nested-object-cast", "variables-not-a-list",
     ],
 )
 def test_a_valid_configuration_is_cast_to_the_declared_types(variables, configuration, expected):
