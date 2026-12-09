@@ -308,6 +308,8 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
             if target_slot:
                 rag.slot = target_slot
+            # build_index succeeded, so the RAG's slot now holds an index it can show.
+            rag.indexed_at = utcnow()
 
             await self.uow.graph_rag_repo.update_rag(rag=rag)
             await self.uow.commit()

@@ -246,6 +246,8 @@ def test_graph_index_is_restored_with_the_new_graph_document_ids(
     graph = GraphRag.objects.get(base_rag_type__source_collection=imported)
     assert id_mapper.get("GraphRag", source_graph.graph_rag_id) == graph.graph_rag_id
     assert (graph.slot, graph.rag_status) == (GraphRag.Slot.A, GraphRag.GraphRagStatus.COMPLETED)
+    # The index came over in the file, so the RAG has a graph to show before any run.
+    assert graph.indexed_at is not None
     assert LLMConfig.objects.get(pk=graph.llm_id).org_id == target_org.id
     assert graph.index_config.chunk_size == 800
     new_links = {
@@ -289,6 +291,7 @@ def test_graph_without_index_data_starts_over_and_never_calls_the_service(
         base_rag_type__source_collection=_imported(id_mapper, collection)
     )
     assert imported_graph.rag_status == GraphRag.GraphRagStatus.NEW
+    assert imported_graph.indexed_at is None
     assert list(
         GraphRagDocument.objects.filter(graph_rag=imported_graph).values_list("status", flat=True)
     ) == [GraphRagDocument.Status.NEW]
