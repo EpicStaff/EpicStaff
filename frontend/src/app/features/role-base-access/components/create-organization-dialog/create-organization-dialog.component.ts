@@ -354,8 +354,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
                 if (isShownInline) {
                     this.retentionErrorsRef.setErrors(retentionErrors);
                     this.scheduleErrorsRef.setErrors(scheduleErrors);
-                    // the retention errors sit under the retention selects, which the user may have collapsed
-                    if (retentionErrors.length > 0) this.isAdditionalSettingsExpanded.set(true);
+                    // the errors sit in Additional settings, which the user may have collapsed
+                    this.isAdditionalSettingsExpanded.set(true);
                     return EMPTY;
                 }
                 return throwError(() => err);
