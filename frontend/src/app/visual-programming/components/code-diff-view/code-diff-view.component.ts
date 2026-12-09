@@ -11,7 +11,7 @@ export type CodeDiffLanguage = 'python' | 'json';
  * Inline (one column, removed lines above added ones): a side-by-side view has no room in a node panel. Both sides
  * read-only. Every whitespace difference is shown, as indentation is meaning in Python and the field mark counts it
  * too (JSON is indented the same on both sides, so it shows none of its own). Unchanged blocks are folded ("N hidden
- * lines", opened on click). The theme is the code editor's; so are the font size, word wrap and minimap, which the
+ * lines", opened on click). The theme, word wrap and minimap are the code editor's; so is the font size, which the
  * user's preferences set on each built editor, as they do on the code editor this view stands in for.
  */
 const DIFF_EDITOR_OPTIONS: MonacoEditor.IStandaloneDiffEditorConstructionOptions = {

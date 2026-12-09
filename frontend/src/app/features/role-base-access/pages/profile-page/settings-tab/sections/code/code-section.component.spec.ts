@@ -31,7 +31,6 @@ const FONT_SIZE = 'Font size';
 const NO_CODE_PREFERENCES: CodePreferences = {
     python_template: null,
     editor_font_size: null,
-    editor_word_wrap: true,
 };
 
 // jsdom has no ResizeObserver; the header button's collapse-on-overflow only needs it to exist.
@@ -111,13 +110,6 @@ describe('CodeSectionComponent', () => {
         input.value = text;
         input.dispatchEvent(new Event('input'));
         fixture.detectChanges();
-    }
-
-    function wordWrapToggle(): HTMLInputElement {
-        const row = Array.from(element().querySelectorAll<HTMLElement>('app-settings-row')).find(
-            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === 'Word wrap'
-        )!;
-        return row.querySelector<HTMLInputElement>('app-toggle-switch input')!;
     }
 
     function resetButton(label: string): HTMLButtonElement {
@@ -234,25 +226,16 @@ describe('CodeSectionComponent', () => {
 
             expect(savedBody()).toEqual({ editor_font_size: null });
         });
-
-        it('switching Word wrap off saves it', () => {
-            render();
-
-            wordWrapToggle().click();
-            fixture.detectChanges();
-
-            expect(savedBody()).toEqual({ editor_word_wrap: false });
-        });
     });
 
     describe('"Reset to defaults"', () => {
         it('clears every setting in one save', () => {
-            render({ python_template: 'def main(): pass', editor_font_size: 16, editor_word_wrap: false });
+            render({ python_template: 'def main(): pass', editor_font_size: 16 });
 
             headerReset().click();
             fixture.detectChanges();
 
-            expect(savedBody()).toEqual({ python_template: null, editor_font_size: null, editor_word_wrap: true });
+            expect(savedBody()).toEqual({ python_template: null, editor_font_size: null });
             expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
         });
 

@@ -124,13 +124,13 @@ describe('CodeEditorComponent', () => {
 
         afterEach(() => vi.unstubAllGlobals());
 
-        it('opens with my font size and word wrap over its own, and goes back to the default size on a reset', () => {
-            currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18, editor_word_wrap: false } } });
+        it('opens with my font size over its own, and goes back to the default size on a reset', () => {
+            currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18 } } });
 
             const options = startEditor();
-            expect(options).toMatchObject({ fontSize: 18, wordWrap: 'off' });
+            expect(options).toMatchObject({ fontSize: 18 });
 
-            currentUser.set({ id: 1, preferences: { code: { editor_font_size: null, editor_word_wrap: false } } });
+            currentUser.set({ id: 1, preferences: { code: { editor_font_size: null } } });
             fixture.detectChanges();
 
             expect(options).toHaveProperty('fontSize', undefined);

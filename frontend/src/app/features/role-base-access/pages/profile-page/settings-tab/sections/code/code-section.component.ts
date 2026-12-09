@@ -16,7 +16,6 @@ import {
     ColumnResizeDividerComponent,
     ConfirmationDialogService,
     createColumnWidthState,
-    ToggleSwitchComponent,
 } from '@shared/components';
 import {
     DEFAULT_PYTHON_NODE_CODE,
@@ -25,7 +24,6 @@ import {
     MONACO_DEFAULT_FONT_SIZE,
     MONACO_DEFAULT_FONT_SIZE_MAC,
 } from '@shared/constants';
-import { DEFAULT_USER_PREFERENCES } from '@shared/models';
 
 import { UserPreferencesService } from '../../../../../../../services/auth/user-preferences.service';
 import { CodeEditorComponent } from '../../../../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
@@ -45,16 +43,6 @@ const TEMPLATE_EXPANDED_STORAGE_KEY = 'settings-code-template-expanded';
 
 let nextCodeSectionId = 0;
 
-type EditorToggleKey = 'editor_word_wrap';
-
-interface EditorToggle {
-    readonly key: EditorToggleKey;
-    readonly label: string;
-    readonly hint: string;
-}
-
-const CODE_DEFAULTS = DEFAULT_USER_PREFERENCES.code;
-
 /** Monaco's default size differs by OS, so an empty field names it instead of showing a number; the hint gives it. */
 const EDITOR_FONT_SIZE: NumberPreference<'editor_font_size'> = {
     key: 'editor_font_size',
@@ -65,14 +53,6 @@ const EDITOR_FONT_SIZE: NumberPreference<'editor_font_size'> = {
     min: MIN_EDITOR_FONT_SIZE,
     max: MAX_EDITOR_FONT_SIZE,
 };
-
-const EDITOR_TOGGLES: readonly EditorToggle[] = [
-    {
-        key: 'editor_word_wrap',
-        label: 'Word wrap',
-        hint: 'Wrap long lines instead of scrolling sideways',
-    },
-];
 
 /**
  * Settings → Code: the code new Python nodes start with and how code editors show code. Its preferences are stored in
@@ -95,7 +75,6 @@ const EDITOR_TOGGLES: readonly EditorToggle[] = [
         SettingsNumberInputComponent,
         SettingsRowComponent,
         SettingsSectionComponent,
-        ToggleSwitchComponent,
     ],
 })
 export class CodeSectionComponent {
@@ -121,11 +100,7 @@ export class CodeSectionComponent {
     protected readonly isTemplateExpanded = signal(readTemplateExpanded());
     protected readonly hasOverrides = computed(() => {
         const code = this.code();
-        return (
-            code.python_template !== null ||
-            code.editor_font_size !== null ||
-            code.editor_word_wrap !== CODE_DEFAULTS.editor_word_wrap
-        );
+        return code.python_template !== null || code.editor_font_size !== null;
     });
 
     /**
@@ -151,7 +126,6 @@ export class CodeSectionComponent {
     protected readonly templateLengthError = `Enter at most ${PYTHON_TEMPLATE_MAX_LENGTH} characters`;
     protected readonly templateEditorHeight = TEMPLATE_EDITOR_HEIGHT;
     protected readonly editorFontSize = EDITOR_FONT_SIZE;
-    protected readonly editorToggles = EDITOR_TOGGLES;
 
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
@@ -198,14 +172,10 @@ export class CodeSectionComponent {
         this.preferencesService.patchSection('code', { editor_font_size: value });
     }
 
-    protected setEditorToggle(key: EditorToggleKey, checked: boolean): void {
-        this.preferencesService.patchSection('code', { [key]: checked });
-    }
-
     protected confirmReset(): void {
         confirmResetToDefaults(
             this.confirmationDialog,
-            'New Python nodes start with the app default code again, and code editors show code as the app sets it.'
+            'New Python nodes start with the app default code again, and code editors go back to their default font size.'
         )
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.resetToDefaults());
@@ -217,7 +187,6 @@ export class CodeSectionComponent {
         this.preferencesService.patchSection('code', {
             python_template: null,
             editor_font_size: null,
-            editor_word_wrap: CODE_DEFAULTS.editor_word_wrap,
         });
         // "Reset to defaults" hides now; without this the focus would drop to the top of the page.
         this.templateEditor().focus();

@@ -112,20 +112,6 @@
                     (valueChange)="saveEditorFontSize($event)"
                 />
             </app-settings-row>
-
-            @for (toggle of editorToggles; track toggle.key) {
-                <app-settings-row
-                    [label]="toggle.label"
-                    [hint]="toggle.hint"
-                    [labelsControl]="false"
-                >
-                    <app-toggle-switch
-                        [ariaLabel]="toggle.label"
-                        [checked]="code()[toggle.key]"
-                        (checkedChange)="setEditorToggle(toggle.key, $event)"
-                    />
-                </app-settings-row>
-            }
         </div>
     </div>
 </app-settings-section>

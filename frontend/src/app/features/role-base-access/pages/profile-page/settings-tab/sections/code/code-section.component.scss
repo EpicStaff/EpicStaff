@@ -51,8 +51,8 @@
     }
 
     // The left half is narrow: a field with its reset button takes less room, so its label keeps a readable width.
-    // A toggle keeps its own. Deep, as the rows draw their own layout.
-    .code-section__rows ::ng-deep .settings-row__control:not(:has(> app-toggle-switch)) {
+    // Deep, as the rows draw their own layout.
+    .code-section__rows ::ng-deep .settings-row__control {
         flex-basis: 240px;
     }
 

@@ -83,8 +83,8 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     @Input() public exampleHint: string = '';
     @Input() public editorOptions: MonacoEditor.IStandaloneEditorConstructionOptions = JSON_EDITOR_OPTIONS;
     /**
-     * Takes the user's code editor font size, word wrap and minimap over `editorOptions`, kept in step with their
-     * preferences. Opt-in: a JSON field sized into a compact layout keeps its own look.
+     * Takes the user's code editor font size over `editorOptions`, kept in step with their preferences. Opt-in: a JSON
+     * field sized into a compact layout keeps its own look.
      */
     public readonly followsEditorPreferences = input(false);
 

@@ -33,7 +33,6 @@ export interface CodePreferences {
     readonly python_template: string | null;
     /** Font size of code editors (12–18); `null` keeps the editor's default. */
     readonly editor_font_size: number | null;
-    readonly editor_word_wrap: boolean;
 }
 
 /** How lists open for the user. `null` means "use the app default". */
@@ -75,7 +74,6 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     code: {
         python_template: null,
         editor_font_size: null,
-        editor_word_wrap: true,
     },
     lists: {
         page_size: null,

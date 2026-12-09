@@ -55,7 +55,6 @@ class CodePreferencesSerializer(PreferenceSectionSerializer):
         max_value=MAX_EDITOR_FONT_SIZE,
         help_text="Font size of code editors, in pixels. Null uses the app default.",
     )
-    editor_word_wrap = serializers.BooleanField(default=True)
 
     def validate_python_template(self, value: str | None) -> str | None:
         if value is not None and not value.strip():

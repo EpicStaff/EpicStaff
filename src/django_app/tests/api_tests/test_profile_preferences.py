@@ -47,7 +47,6 @@ FLOW_EDITOR_DEFAULTS = {
 CODE_DEFAULTS = {
     "python_template": None,
     "editor_font_size": None,
-    "editor_word_wrap": True,
 }
 
 LISTS_DEFAULTS = {
@@ -121,6 +120,7 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
             "mcp_timeout": 30,
             "mcp_init_timeout": 10,
             "editor_font_size": 14,
+            "editor_word_wrap": False,
         },
     }
     member_only.save(update_fields=["preferences"])
@@ -129,7 +129,7 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
     general_save = member_client.patch(
         section_url("general"), {"display_timezone": "Europe/Kyiv"}, format="json"
     )
-    code_save = member_client.patch(section_url("code"), {"editor_word_wrap": False}, format="json")
+    code_save = member_client.patch(section_url("code"), {"editor_font_size": 16}, format="json")
 
     preferences = read.json()["preferences"]
     assert list(preferences) == SECTION_ORDER
@@ -144,8 +144,7 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
     assert code_save.status_code == status.HTTP_200_OK
     assert code_save.json() == {
         "python_template": "def main():\n    return 1\n",
-        "editor_font_size": 14,
-        "editor_word_wrap": False,
+        "editor_font_size": 16,
     }
 
 
@@ -191,6 +190,7 @@ def test_patch_rejects_unknown_key_and_bad_value(member_client, member_only, bod
         ("general", "default_timezone", "Asia/Tokyo"),
         ("code", "mcp_timeout", 30),
         ("code", "mcp_init_timeout", 10),
+        ("code", "editor_word_wrap", False),
     ],
 )
 def test_patch_rejects_a_removed_preference(member_client, member_only, section, key, value):
@@ -658,7 +658,6 @@ def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, bet
         ("editor_font_size", None, True),
         ("editor_font_size", 11, False),
         ("editor_font_size", 19, False),
-        ("editor_word_wrap", False, True),
     ],
     ids=[
         "template-kept-as-written",
@@ -672,7 +671,6 @@ def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, bet
         "font-null",
         "font-below-min",
         "font-over-max",
-        "word-wrap-off",
     ],
 )
 def test_code_preference_values(member_client, member_only, key, value, accepted):
