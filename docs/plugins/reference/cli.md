@@ -132,7 +132,9 @@ as typed.
 - **Header.** One line with the market, your e-mail, role and profile, and the plugin folder you
   work on: `epicstaff-store │ <market> · <email> (<role>) · <profile> │ <plugin id> <version>
   <folder>`. On the
-  right, a spinner with the command that is running, or the number of builds being watched.
+  right, a spinner while any request to the market is in flight, with the command that is
+  running or the number of builds being watched, and `market: wait <n>s` while the market has
+  asked to be left alone ([What it finds and remembers](#what-it-finds-and-remembers)).
 - **Panes.** The menu on the left and the work pane on the right. The focused pane's border is
   the accent colour. The work pane's title is its path, for example
   `[2] Plugins › weather › Builds`. The selected row is a full-width accent bar.
@@ -173,12 +175,13 @@ as typed.
 | | `enter` | Open the selected row, or drill into it |
 | | `esc` | Go back up a level, close help or command output; in a popup, go back a step or cancel |
 | | `/` | Filter the focused list |
-| | `ctrl+r` | Refresh: read again from the market what the view shows (`r` too, in Folder and Plugins) |
+| | `ctrl+r` | Refresh: read again from the market what the view shows (`r` too, in Folder and Plugins). A second press within 2 seconds of the last reload that read the market reads nothing and says "just reloaded"; Folder reads nothing from a market and always refreshes |
 | | `?` | Show this key map in the work pane |
 | | `:` | Command line: run any command; `tab` completes its words |
 | | `L` | Show or hide the log of the last commands |
 | | `S` | Your kept sign-ins: switch account or market, or sign in to another ([Accounts](#accounts)) |
-| | `[` `]` | On the menu: turn the tabs of the item it is on (Plugins with a plugin open, Account, a release in Review) |
+| | `←` `→`, `[` `]` | Previous or next tab, from the work pane or the menu (Plugins with a plugin open, Account, a release in Review). Only a text field keeps `←` `→`, to move its cursor |
+| | `shift+←` `shift+→` | Scroll a pane wider than the screen sideways |
 | | `q`, `ctrl+c` | Quit |
 | Folder | `enter` | Work on the selected folder |
 | | `o` | Open another folder by its path |
@@ -188,9 +191,12 @@ as typed.
 | | `u` | Upload the last package, then open its build in Plugins and watch it |
 | | `a` | Choose the built app (a folder holding `index.html`) and its `package-lock.json`; remembered for this folder. Without them, `v` and `p` ask for them first |
 | | `w` | Choose the SDK wheel to add while the backend's lock does not pin the SDK; remembered for this folder |
+| | `c` | Forget a path remembered for the selected folder: the built app, its lock, the SDK wheel, the signing key (no longer offered in any folder) or the last package. Pick it, then confirm |
+| | `x` | Forget the selected folder: it leaves the list with everything remembered for it. Asks first |
+| | | Forgetting changes only `terminal-ui.json`: no folder or file is touched |
 | | | A validate or pack that fails, or passes with warnings, lists every problem or warning in the work pane; `esc` closes it |
 | Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Diff, Files, Log |
-| | `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
+| | `←` `→`, `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
 | Plugins › Builds | | Each upload of a version, with its `NUMBER` and the version that chose it (`USED BY`); submitting is on Versions |
 | Plugins › Listing | `e` | Edit the Store page draft in `$VISUAL` or `$EDITOR`. An unchanged draft is not saved |
 | | `m` / `x` | Add an image / delete the selected image |
@@ -209,7 +215,7 @@ as typed.
 | | `x` | Revoke the selected key on the market. It leaves the list at once |
 | | `R` | Show the revoked keys too, or hide them again. They are hidden by default, and hidden again when you leave Keys; the key bar says how many are hidden |
 | | `enter` | The uploads signed with the selected key |
-| Account | `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
+| Account | `←` `→`, `[` `]` | Profile, Two-factor, Sessions, Pending, Tokens |
 | Account › Profile | `e` / `P` | Change the display name / the password |
 | Account › Two-factor | `e` / `d` | Turn two-factor sign-in on / off |
 | Account › Sessions | `x` | End the selected session |
@@ -218,13 +224,13 @@ as typed.
 | | `x` | Revoke the selected token. It leaves the list at once |
 | | `R` | Show the revoked and expired tokens too, or hide them again. They are hidden by default, and hidden again when you leave the tab; the key bar says how many are hidden |
 | Account | `O` | Sign out of the current account; other kept accounts stay |
-| Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
+| Review (administrators only) | `enter` | A release's details: What ships, Findings, Permissions, Diff, Files, Log (`←` `→`, `[` `]`) |
 | | `a` | Approve (asks `y`/`n`) |
 | | `r` | Reject with a reason |
 | | | Approve and reject, from a release's details only, name the submission those details were read with (`--submission`); a queue that showed another, or a build submitted again since (`submission_changed`), decides nothing and the queue is read again |
 | | `d` | Download the package to a path you give |
 
-Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
+Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict` and sends the page as it is now, which the pane shows at once: try again. An edit you made in your editor (the draft, a version's What's new) is not lost: it stays in its file, and the TUI offers to open it again on top of what is there now, sent with the new revision.
 
 The command line (`:`) runs every command except `dev`. It refuses the options that wait or read
 standard input (`--wait`, `--wait-timeout`, `--follow`, `--token-stdin`). Its output appears in
@@ -248,17 +254,28 @@ the work pane, and `esc` closes it.
   When you reopen the UI and the build you uploaded from this folder is still being checked, it
   is watched again. Once that build is ready, failed, rejected or submitted, it is not. Quitting
   stops every watch at once.
-- **Read once, then kept.** What the market lists (plugins, builds, versions, keys, tokens,
-  sessions, the review queue) is read when a view or tab first shows it, and kept for 60
-  seconds: switching views and tabs within them reads nothing again. A release opened in
-  Review is the exception: it, and each of its tabs the first time it is shown, are read each
-  time it opens, since a decision names what they show. After `ctrl+r`, a change
-  you make (create, revoke, submit, approve, and the refusals that say the list changed), a
-  build that finishes its market check, or another account, every view reads again when it is
-  next shown. A list is never asked for twice at the same time. When the
-  market refuses with `too_many_requests`, the key bar says how long it asks to wait, and the
-  list is read once more after that wait, not again. A change you make is never repeated by
-  itself: you try it again after the wait.
+- **One read per screen.** Each pane, and a plugin's or a release's details, is drawn from one
+  [view](#epicstaff-store-market-view) of the market, every tab of it from the same copy. The
+  copy is kept for 15 seconds, for the account and market it was read as: opening a pane or a
+  tab within them draws it at once and reads nothing; after them it is read again when shown.
+  A screen asked for again while it is being read waits for that read. A build's or a release's
+  findings, permissions, diff, files and log are read when their tab is first shown, and kept as
+  long. `ctrl+r` reads the screen again, at most once every 2 seconds. Signing in or out
+  (`S`, `: market login`, `: market logout`) forgets what was read for that profile. A plugin's
+  view lists the first page of its builds; when it has more, `b` reads them all before asking.
+- **One request per change.** A change asks everything in its popup first (your password and
+  code too), then sends one request that asks the market to answer with the screen's view; the
+  pane is drawn from that answer, with no read of its own. When the market refuses with a
+  conflict (`revision_conflict`, `submission_changed`, ...), its answer carries the screen as
+  it is now, and the pane shows it. Only turning two-factor sign-in on (the market sends the
+  secret before you type a code) and registering a key (the market sends a challenge to sign)
+  take two requests. A market older than views does not answer with them: the screen is read
+  once more after the change, from that market's own lists. Such a market is asked again at
+  most once a minute whether it serves views, so an upgrade is noticed without restarting.
+- **Reads and the market's limit.** A market answers too many requests with
+  `too_many_requests` and how long to wait (`Retry-After`). Until then the header counts down,
+  and no read of that market is sent or retried: a pane shows the refusal, and `ctrl+r` reads
+  it once the wait is over. A change you make is never repeated by itself.
 - **A person, not exit `6`.** A command that needs a person asks you in a popup, so it does not
   end with exit `6`.
 
@@ -1217,6 +1234,40 @@ Also takes [common options](#common-options) `--market`, `--insecure`, `--profil
 **Who:** Any credential: a CLI session or a token. **Calls:** `GET /api/cli/whoami`.
 
 Prints the account, the credential (kind, label, scopes, plugin restriction, expiry), the capabilities it holds, two-factor state and the market. An agent reads `capabilities` to know what it may do; a name starting with `human_only:` or `decision:` is a [pending action](#pending-actions) for a token.
+
+## `epicstaff-store market view`
+
+Usage: `epicstaff-store market view <NAME> [<ID>] [common options]`
+
+Read one screen of the market in one request: what the [terminal UI](#the-terminal-ui) shows in a
+pane or a tab.
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | `account`, `keys`, `plugins` or `review` |
+| `ID` | With `plugins`: one plugin's id. With `review`: one release's id. The others take none |
+
+Also takes [common options](#common-options) `--market`, `--insecure`, `--profile`, `--json`, `--no-input`.
+
+**Who:** Any credential; each part needs what its own command needs. **Calls:** `GET /api/cli/views/<NAME>[/<ID>]`.
+
+Prints `{"view", "generated_at", ...parts}`. Each part is exactly what its own command prints as
+JSON for the same credential:
+
+| View | Parts |
+|---|---|
+| `account` | `profile` ([`market whoami`](#epicstaff-store-market-whoami)), `two_factor`, `sessions`, `pending_actions`, `tokens` (the developer's, or an administrator's own) |
+| `keys` | `keys` |
+| `plugins` | `plugins`, `plugin_ids` |
+| `plugins <ID>` | `plugin` (with its `versions` and `attention`), `builds` (their first page), `listing` |
+| `review` | `releases` awaiting review (their first page), `page_reviews` |
+| `review <ID>` | `release` |
+
+A part the credential may not read (a token without that scope) is left out. The first part is
+the view's subject: when it is refused, so is the view, with its code (`market view plugins
+<unknown>` is `not_found`, `market view review` for a developer is `forbidden`). A market older
+than views answers `/views/account` with `404 not_found`; the command then reads each part from its
+own endpoint and prints the same document.
 
 ## `epicstaff-store market profiles`
 

@@ -5,12 +5,16 @@ in a popup over the panes (`popup`).
 The menu lists things (Folder, Plugins, Keys, Account, and Review for an administrator); the work
 pane shows the selected one (`views`). Everything is done with keys: the key bar lists the ones
 that work where the focus is, `?` shows them all.
+
+What the market shows comes from one view per screen (`market_service.views`), kept for 15 seconds
+in the client layer: a screen whose copy is fresh is drawn from it at once, an older one is read
+again. A write sends one request, asking the market to answer with the screen's view
+(`return_view`), and the screen is drawn from that answer.
 """
 
 import contextlib
 import shlex
 import threading
-import time
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any, TypeVar
 
@@ -20,24 +24,29 @@ from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
-from textual.widgets import OptionList, RichLog, Static
+from textual.widgets import Input, OptionList, RichLog, Static, TextArea
 from textual.widgets.option_list import Option
 
 from epicstaff_store.cli.human import shown_text
 from epicstaff_store.cli.invoke import CommandResult
 from epicstaff_store.cli.market_service import tls
-from epicstaff_store.cli.market_service.client import retry_after_seconds
+from epicstaff_store.cli.market_service import views as market_views
+from epicstaff_store.cli.market_service.call import FRESH, KEPT
+from epicstaff_store.cli.market_service.client import (
+    NETWORK,
+    TOO_MANY_REQUESTS,
+    retry_after_seconds,
+)
 from epicstaff_store.cli.market_service.profiles import (
     TOKEN_ENVIRONMENT_VARIABLE,
     CredentialsError,
 )
 from epicstaff_store.tui import presenting
-from epicstaff_store.tui.engine import still_checked
+from epicstaff_store.tui.engine import Debounce, still_checked
 from epicstaff_store.tui.popup import Ask, Confirm, Popup, Show, Step, Values
 from epicstaff_store.tui.screens import BASE_CSS, StartScreen, too_small
 from epicstaff_store.tui.session import FROM_ENVIRONMENT, Account, Session, account_of
 from epicstaff_store.tui.views import (
-    KEPT_SECONDS,
     AccountView,
     EditorError,
     FolderView,
@@ -75,8 +84,14 @@ SPIN_SECONDS = 0.12
 NEW_ACCOUNT = "+new"
 """The accounts row that signs in to an account not kept yet."""
 
-TOO_MANY_REQUESTS = "too_many_requests"
-WHOAMI = ("market", "whoami")
+RELOAD_SECONDS = 2.0
+"""ctrl+r within this long of the last reload does nothing."""
+
+
+def kept_as(account: Account) -> tuple[str, str | None]:
+    """The market and profile an account's reads are kept under, as its commands find its
+    credential: `EPICSTAFF_MARKET_TOKEN`'s has no profile."""
+    return account.market, None if account.from_environment else account.profile
 
 
 def retry_wait(result: CommandResult) -> int | None:
@@ -97,9 +112,10 @@ KEY_MAP = (
     ("↑ ↓, j / k", "move"),
     ("enter", "open, drill in"),
     ("esc", "back, up a level; in a popup, a step back or cancel"),
-    ("[ ]", "switch tabs, from the work pane or the menu"),
+    ("← → [ ]", "switch tabs, from the work pane or the menu (a text box keeps ← →)"),
+    ("shift+← →", "scroll a wide pane sideways"),
     ("/", "filter the focused list"),
-    ("^r", "refresh (r too in Folder and Plugins)"),
+    ("^r", "read the screen again from the market; once in 2 s (r too in Folder and Plugins)"),
     ("?", "this help"),
     (":", "run any command, Tab completes its words"),
     ("L", "show or hide the log of the last commands"),
@@ -110,8 +126,10 @@ KEY_MAP = (
     ("o / n", "open another folder / make a new plugin from the sample"),
     ("v / p / u", "validate / pack (and verify) / upload the last package"),
     ("a / w", "choose the built app and its lock / the SDK wheel; remembered for the folder"),
+    ("c", "forget a remembered path of the folder: app, lock, SDK wheel, key, package"),
+    ("x", "forget the selected folder; nothing on disk changes"),
     ("Plugins", ""),
-    ("[ ]", "previous / next tab: Builds │ Listing │ Versions, or a build's tabs"),
+    ("← → [ ]", "previous / next tab: Builds │ Listing │ Versions, or a build's tabs"),
     ("Builds", "enter details: each upload of a version, by its number"),
     (
         "Listing",
@@ -132,7 +150,7 @@ KEY_MAP = (
     ("n / r / x", "new key / register it / revoke it; enter lists its uploads"),
     ("R", "show or hide the revoked keys"),
     ("Account", ""),
-    ("[ ]", "Profile │ Two-factor │ Sessions │ Pending │ Tokens"),
+    ("← → [ ]", "Profile │ Two-factor │ Sessions │ Pending │ Tokens"),
     ("Profile", "e display name, P password"),
     ("Two-factor", "e enable, d disable"),
     ("Sessions", "x end"),
@@ -140,7 +158,7 @@ KEY_MAP = (
     ("Tokens", "n new CI token (shown once), x revoke, R show or hide revoked and expired"),
     ("O", "sign out of this account (its profile only)"),
     ("Review (administrators)", ""),
-    ("enter", "details: [ ] Findings │ Permissions │ Diff │ Files │ Log"),
+    ("enter", "details: ← → What ships │ Findings │ Permissions │ Diff │ Files │ Log"),
     ("a / r / d", "approve / reject with a reason / download"),
 )
 
@@ -188,8 +206,12 @@ class MainScreen(Screen[None]):
         Binding("colon", "command", "command", key_display=":"),
         Binding("L", "log", "log", show=False),
         Binding("S", "accounts", "accounts", show=False),
-        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="← → [ ]"),
         Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
+        # Before the focused widget's own ← → (a pane that scrolls sideways takes shift+← →);
+        # a text input keeps them (`check_action`).
+        Binding("right", "arrow_tab(1)", "tabs", show=False, priority=True),
+        Binding("left", "arrow_tab(-1)", "tabs", show=False, priority=True),
         Binding("q", "quit", "quit"),
         Binding("ctrl+c", "quit", "quit", show=False, priority=True),
     ]
@@ -216,10 +238,10 @@ class MainScreen(Screen[None]):
         are added to it, and it closes when the command ends."""
         self._started = 0
         """How many commands began: a popup sees whether its answers started one."""
-        self._kept: dict[tuple[str, ...], tuple[float, CommandResult]] = {}
-        """What the market answered to a read (`load`), with when, for this account."""
-        self._loading: set[tuple[str, ...]] = set()
-        """The reads asked now or waiting to be retried: asking one again is dropped."""
+        self._reloads = Debounce(RELOAD_SECONDS)
+        self._reads_started = 0
+        self._held = 0
+        """The seconds the market asked to wait, as last shown in the header."""
 
     @property
     def closing(self) -> threading.Event:
@@ -260,7 +282,6 @@ class MainScreen(Screen[None]):
         self._resized(self.app.size.width, self.app.size.height)
         self.set_interval(SPIN_SECONDS, self._tick)
         self._header()
-        self._keep_check()
         self.action_focus_work()
         self._resume_watch()
 
@@ -360,13 +381,24 @@ class MainScreen(Screen[None]):
         self.query_one("#header-left", Static).update(line)
 
     def _tick(self) -> None:
+        """The header's right end: a spinner while a request is in flight, what runs, and how
+        long the market asked to wait (reads of it are held until then)."""
         right = self.query_one("#header-right", Static)
+        account = self.session.account
+        held = NETWORK.held_seconds(account.market) if account is not None else 0
+        if self._held and not held:
+            self.say("the market may be read again: ctrl+r reads this screen", ORANGE)
+        self._held = held
         activity = self.busy or (f"watching {len(self.watches)} build(s)" if self.watches else None)
-        if activity is None:
-            right.update(plain(""))
-            return
-        self._spin = (self._spin + 1) % len(SPINNER)
-        right.update(plain(f" {SPINNER[self._spin]} {activity}", style=ORANGE))
+        line = Text()
+        if NETWORK.in_flight or self.busy is not None:
+            self._spin = (self._spin + 1) % len(SPINNER)
+            line.append(f" {SPINNER[self._spin]}", style=ORANGE)
+        if activity is not None:
+            line.append(f" {activity}", style=ORANGE)
+        if held:
+            line.append(f" · market: wait {held}s", style=f"bold {RED}")
+        right.update(line)
 
     # --- focus and keys ---------------------------------------------------------------------------
 
@@ -393,6 +425,12 @@ class MainScreen(Screen[None]):
             return int(parameters[0]) < len(self._menu_items())  # type: ignore[call-overload]
         if action == "filter":
             return self._filter_target() is not None
+        if action == "arrow_tab":
+            return (
+                not isinstance(self.focused, (Input, TextArea))
+                and self.current is not None
+                and self.current.has_tabs()
+            )
         if action == "tab":
             # On the menu, [ and ] turn the tabs of the item it is on; in the work pane the
             # view's own binding does, so both places share one action.
@@ -407,6 +445,9 @@ class MainScreen(Screen[None]):
         if self.current is not None and self.current.has_tabs():
             self.current.action_tab(by)  # type: ignore[attr-defined]
             self.retitle()
+
+    def action_arrow_tab(self, by: int) -> None:
+        self.action_tab(by)
 
     def action_menu(self, index: int) -> None:
         menu = self.query_one(Menu)
@@ -438,11 +479,18 @@ class MainScreen(Screen[None]):
             self.action_focus_menu()
 
     def action_reload(self) -> None:
-        """ctrl+r: read again from the market what the view shows."""
-        self.forget_reads()
-        if self.current is not None:
-            self.current.loaded = True
-            self.current.reload()
+        """ctrl+r: read again from the market what the view shows; within `RELOAD_SECONDS` of
+        the last reload that read something, nothing is read."""
+        if self.current is None:
+            return
+        if not self._reloads.ready():
+            self.say("just reloaded", DIM)
+            return
+        before = self._reads_started
+        self.current.loaded = True
+        self.current.reload(fresh=True)
+        if self._reads_started != before:
+            self._reloads.started()
 
     def _filter_target(self):
         if self.current is None or self.overlay_open or not self.work_has_focus():
@@ -590,13 +638,16 @@ class MainScreen(Screen[None]):
         consequence: str = "",
         destructive: bool = False,
         expect: int = 0,
+        runs: bool = True,
     ) -> None:
-        """Yes or no, naming the object (`question`) and what happens (`consequence`)."""
+        """Yes or no, naming the object (`question`) and what happens (`consequence`); `runs`
+        and `expect` as `popup` takes them."""
         self.popup(
             title,
             [Confirm(question, consequence, destructive)],
             lambda _values: on_yes(),
             expect=expect,
+            runs=runs,
         )
 
     def _question_popup(self) -> Popup:
@@ -647,7 +698,7 @@ class MainScreen(Screen[None]):
         self.say(prefix + lines[0], RED)
         wait = retry_wait(result)
         if wait is not None:
-            self.say(f"{prefix}the market asks to wait {wait}s; try again then", ORANGE)
+            self.say(f"{prefix}the market asks to wait {wait}s; nothing is read until then", ORANGE)
         for line in lines:
             self.log_line(f"  {line}")
         if self.session.needs_sign_in(result) and self.session.account is not None:
@@ -734,34 +785,58 @@ class MainScreen(Screen[None]):
         *,
         busy: str,
         done: Callable[[CommandResult], None],
-        changes: bool = True,
-        reads: bool = False,
+        view: str | None = None,
+        reads: str | None = None,
     ) -> bool:
         """Run a command, with the signed-in market for a market command; False when another
-        command runs, and this one does not. `changes`: it may change what the market lists,
-        so what was read (`load`) is read again once it ends, whatever its outcome (a refusal
-        such as `revision_conflict` says the lists are stale)."""
+        command runs, and this one does not. `view`: the view each of its writes asks the
+        market to answer with (`return_view`), which then holds the screen's copy, so the screen
+        is drawn again with no read of its own. `reads`: `KEPT` or `FRESH`, its reads go through
+        the view cache (a read started by a work's outcome keeps the message said then)."""
         if self.refused_while_busy():
             return False
         words = self.session.with_market(command)
         self.log_line(f"$ epicstaff-store {self.shown_command(words)}")
         runner = self.session.runner
-
-        def finished(result: CommandResult) -> None:
-            if changes:
-                self.forget_reads()
-            done(result)
-
         return self.run_work(
-            lambda person, listener: runner(words, person=person, listener=listener),
+            lambda person, listener: runner(
+                words, person=person, listener=listener, return_view=view, reads=reads
+            ),
             busy=busy,
-            done=finished,
-            keeps_message=reads,
+            done=done,
+            keeps_message=reads is not None,
         )
 
     # --- reading from the market -----------------------------------------------------------------
 
-    def load(
+    def view_key(self, path: str) -> market_views.Key | None:
+        """Where the signed-in account's copy of the view at `path` is kept; None signed out."""
+        account = self.session.account
+        return None if account is None else (*kept_as(account), path)
+
+    def view(
+        self,
+        path: str,
+        *,
+        busy: str,
+        done: Callable[[CommandResult], None],
+        fresh: bool = False,
+    ) -> bool:
+        """Show the view at `path` (`/views/...`): the kept copy at once while it is fresh, with
+        no request; else read it (`market view`), and `done` gets it once it is read. `fresh`:
+        read it whatever is kept (ctrl+r). False when it must be read and another command runs:
+        nothing is read."""
+        key = self.view_key(path)
+        if key is None:
+            return False
+        kept = None if fresh else market_views.CACHE.peek(key)
+        words = ["market", "view", *path.removeprefix("/views/").split("/")]
+        if kept is not None:
+            done(CommandResult(tuple(words), 0, data=kept))
+            return True
+        return self.read(words, busy=busy, done=done, fresh=fresh)
+
+    def read(
         self,
         command: Sequence[str],
         *,
@@ -769,90 +844,26 @@ class MainScreen(Screen[None]):
         done: Callable[[CommandResult], None],
         fresh: bool = False,
     ) -> bool:
-        """Read what the market lists. Within `KEPT_SECONDS` of the last read for this account,
-        `done` gets that answer and the market is not asked, unless `fresh` (what a decision is
-        taken on: the market is asked, and its answer kept). A read already asked (or waiting to
-        be retried) is not asked twice: this one is dropped, and the one asked shows the answer.
-        A market that refuses for too many requests is asked once more after the wait it names.
-        False when another command runs, and nothing is read."""
-        key = tuple(command)
-        self._prune()
-        kept = None if fresh else self._kept.get(key)
-        if kept is not None:
-            done(kept[1])
-            return True
-        if key in self._loading:
-            self.say(f"already {busy}; wait", ORANGE)
-            return True
-        return self._read(key, busy=busy, done=done, retried=False)
-
-    def _read(
-        self,
-        key: tuple[str, ...],
-        *,
-        busy: str,
-        done: Callable[[CommandResult], None],
-        retried: bool,
-    ) -> bool:
+        """Run a reading command whose reads are kept like views (a build's findings, its log):
+        a kept answer is not asked again within its 15 seconds, unless `fresh`. What it brings
+        back for an account switched away from meanwhile is dropped."""
         generation = self.account_generation
 
         def finished(result: CommandResult) -> None:
-            self._loading.discard(key)
-            if generation != self.account_generation:
-                return  # read for the account before: not shown, not kept
-            wait = retry_wait(result)
-            if wait is not None and not retried:
-                self._loading.add(key)
-                self.say(f"the market asks to wait {wait}s; reading again then", ORANGE)
-                self.set_timer(wait, lambda: self._retry(key, busy, done, generation))
-                return
-            if result.ok:
-                self._prune()
-                self._kept[key] = (time.monotonic(), result)
-            done(result)
+            if generation == self.account_generation:
+                done(result)
 
-        started = self.run(key, busy=busy, done=finished, changes=False, reads=True)
+        started = self.run(command, busy=busy, done=finished, reads=FRESH if fresh else KEPT)
         if started:
-            self._loading.add(key)
+            self._reads_started += 1
         return started
 
-    def _retry(
-        self,
-        key: tuple[str, ...],
-        busy: str,
-        done: Callable[[CommandResult], None],
-        generation: int,
-    ) -> None:
-        if generation != self.account_generation:
-            # Another account since: its own read of the same list may be waiting under the
-            # same key, and is not touched.
-            return
-        self._loading.discard(key)
-        if not self._read(key, busy=busy, done=done, retried=True):
-            self.say("not read again: another command is running; ctrl+r reads it", ORANGE)
-
-    def _prune(self) -> None:
-        """Drop the reads older than `KEPT_SECONDS`: what is kept stays small."""
-        now = time.monotonic()
-        for key in [key for key, (at, _result) in self._kept.items() if now - at >= KEPT_SECONDS]:
-            del self._kept[key]
-
-    def forget_reads(self) -> None:
-        """What was read is read again when next shown (a change, ctrl+r, another account)."""
-        self._kept.clear()
-
-    def _keep_check(self) -> None:
-        """The start's `market whoami` of this account is the Account view's first read; it is
-        taken once, so a later account change never takes it as fresh."""
-        checked, account = self.session.checked, self.session.account
-        self.session.checked = None
-        if (
-            checked is not None
-            and account is not None
-            and checked[1].ok
-            and (checked[0].market, checked[0].profile) == (account.market, account.profile)
-        ):
-            self._kept[WHOAMI] = (time.monotonic(), checked[1])
+    def expire_views(self, *paths: str) -> None:
+        """The account's kept copies of `paths` (and what is below them) are read again when next
+        shown: something the market changed by itself (a build that left its check)."""
+        account = self.session.account
+        if account is not None:
+            market_views.CACHE.expire(*kept_as(account), paths)
 
     def shown_command(self, words: Sequence[str]) -> str:
         """A command line as it may be shown: a command that takes a secret (a setup link's
@@ -1031,6 +1042,7 @@ class MainScreen(Screen[None]):
         self.app.push_screen(StartScreen(self.session, signing_in=True, prefill=prefill), signed_in)
 
     def sign_out(self) -> None:
+        # `market logout` forgets what was read for the profile it signs out.
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.failed(result)
@@ -1043,8 +1055,6 @@ class MainScreen(Screen[None]):
 
     def account_changed(self) -> None:
         self.account_generation += 1
-        self.forget_reads()
-        self._loading.clear()
         self._header()
         for view in self.views.values():
             view.account_changed()

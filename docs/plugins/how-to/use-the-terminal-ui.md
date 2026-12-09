@@ -57,9 +57,19 @@ bottom adds one. `O` in **Account** signs out of the current account only.
 
 The menu on the left lists Folder, Plugins, Keys, Account and, for an administrator, Review.
 Press its number to jump there. `tab` moves between the menu and the work pane, `enter` opens
-the selected row, and `esc` goes back. `[` and `]` switch tabs, from the work pane or from the
-menu. The bottom line lists the keys that work where you are, and the last message on its right.
-`?` shows them all, and `:` runs any command by name, with `tab` completing it.
+the selected row, and `esc` goes back. `←` and `→` (or `[` and `]`) switch tabs, from the work
+pane or from the menu; only a text field keeps them, to move its cursor. A pane wider than the
+screen scrolls sideways with `shift+←` and `shift+→`. The bottom line lists the
+keys that work where you are, and the last message on its right. `?` shows them all, and `:`
+runs any command by name, with `tab` completing it.
+
+Each pane is read from the market in one request and kept for 15 seconds, so moving between
+panes and tabs is instant and costs the market nothing. A pane older than that is read again
+when you open it; `ctrl+r` reads it at once (a second press within 2 seconds does nothing). A
+change you make is sent in one request, and the market answers with the pane as it is after the
+change. The spinner on the right of the header turns while a request is in flight. If the market
+says you sent too many requests, the header counts down the wait it asks for; nothing is read
+from it until then, and `ctrl+r` reads the pane again afterwards.
 
 Every question opens a popup over the panes. In a popup, `enter` accepts, `esc` goes back a step
 or cancels, and `tab` completes a path. In a list of choices, `space` ticks one. A yes/no question
@@ -120,7 +130,8 @@ pane says where the draft is: waiting for your next version, or in review with o
 older than that, `s` here submits the draft on its own. On
 **Versions** (`]` again), `D` deprecates a released version with a message and `U` undeprecates
 it. If someone
-changed the page since you opened it, the market refuses the change: press `r` and try again.
+changed the page since you opened it, the market refuses the change and sends the page as it is
+now, which the pane shows: try again.
 
 The UI does not remove plugins. Remove one in the console, or with
 [`epicstaff-store market dev plugins remove`](../reference/cli.md#epicstaff-store-market-dev-plugins-remove)
@@ -129,8 +140,8 @@ two-factor code, and a token never may.
 
 ## Review releases
 
-In **Review** (`5`, administrators only), `enter` opens a release's details, read from the market
-each time, never kept; their first line names the submission you read. They open on **What
+In **Review** (`5`, administrators only), `enter` opens a release's details; their first line
+names the submission you read. They open on **What
 ships**, what an approval publishes: the version and its What's new in full, and the Store page
 change that goes with it, field by field (summary, description, categories, tags, homepage,
 support, privacy, data disclosure, icon, screenshots). A changed field shows the published value
@@ -141,7 +152,7 @@ reason, from the details only, and either names that submission; the approval sa
 covers, such as "Approves build … and its What's new, and Store page #4". If the queue
 showed another submission than the release you opened, nothing is decided and the queue is read
 again. If the developer withdrew the build and submitted it again since you read it, the market
-refuses, and the queue is read again: open the release and read it again before you decide. The Store page change that went with the
+refuses and sends the queue as it is now: open the release and read it again before you decide. The Store page change that went with the
 version is decided with it.
 
 ## Your account
@@ -161,6 +172,12 @@ app, its lock and the SDK wheel you chose, the last package and the build you up
 e-mail), the folders you opened and the key files you used. All of it is kept in
 `terminal-ui.json` beside your kept sign-ins. Passwords, codes, tokens and keys are never kept
 there.
+
+To forget something, go to **Folder** (`1`) and select the folder. `c` lists the paths
+remembered for it (the built app, its lock, the SDK wheel, the signing key, the last package):
+pick one and confirm, and it is forgotten. A forgotten signing key is no longer offered in any
+folder. `x` forgets the whole folder with everything remembered for it. Forgetting only changes
+`terminal-ui.json`: the folder and its files stay where they are, and `o` opens it again.
 
 ## When the UI does not open
 

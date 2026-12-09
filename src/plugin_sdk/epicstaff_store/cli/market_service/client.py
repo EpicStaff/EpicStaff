@@ -15,9 +15,15 @@ Every path a command gives is below `/api/cli`. How the credential is kept to it
 Answers are read up to `MAX_ANSWER_BYTES`; a download up to `MAX_DOWNLOAD_BYTES`, into a
 temporary file beside the one asked for, renamed over it only at the end. A download never takes
 the server's file name, is never unpacked, and is never run.
+
+What this process has asked of each market is counted in `NETWORK`: the requests in flight (the
+terminal UI's spinner), and the wait a market asked for with a 429. Until that wait has passed,
+a read (`GET`) of that market is refused here, with the 429 and the seconds still to wait, and
+never sent; it is not retried either. A write is still sent: a person asked for it.
 """
 
 import contextlib
+import email.utils
 import json
 import logging
 import math
@@ -25,8 +31,11 @@ import os
 import re
 import secrets
 import ssl
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from typing import Any, BinaryIO, Self
@@ -47,6 +56,11 @@ _TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
 _BEARER_TEXT = re.compile(r"esm_(?:cs|dt|at|rt)_[A-Za-z0-9_-]+")
 _HTTP_LOGGERS = ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2")
 _RETRY_AFTER_SECONDS = re.compile(r"^[0-9]{1,9}$")
+TOO_MANY_REQUESTS = "too_many_requests"
+DEFAULT_HOLD_SECONDS = 60
+"""How long reads wait after a 429 without a usable `Retry-After` (the market's own answer
+names 60)."""
+MAX_HOLD_SECONDS = 3600
 
 
 def retry_after_seconds(value: Any) -> int | None:
@@ -71,8 +85,12 @@ class MarketError(CommandError):
         retry_after: str | None = None,
         details: Any = None,
         unreachable: bool = False,
+        document: dict[str, Any] | None = None,
     ):
         self.unreachable = unreachable
+        self.document = document or {}
+        """The refusal's JSON object as the market sent it (a 409 to a write that named
+        `return_view` carries the fresh `view`); empty when it was not one."""
         super().__init__(
             message,
             code=code,
@@ -91,6 +109,77 @@ class MarketError(CommandError):
     def retry_after_seconds(self) -> int | None:
         """`Retry-After` when it is a number of seconds; None for a date or nothing."""
         return retry_after_seconds(self.retry_after)
+
+
+class Network:
+    """What this process asks of the markets now: the requests in flight, and the markets that
+    asked to be left alone for a while (429). Shared by every client in the process: the terminal
+    UI runs its commands here, one client each."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._held_until: dict[str, float] = {}
+
+    @property
+    def in_flight(self) -> int:
+        return self._in_flight
+
+    @contextlib.contextmanager
+    def request(self) -> Iterator[None]:
+        with self._lock:
+            self._in_flight += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._in_flight -= 1
+
+    def hold(self, origin: str, retry_after: Any) -> None:
+        """Hold reads of `origin` for its `Retry-After`: a number of seconds, or until an HTTP
+        date; `DEFAULT_HOLD_SECONDS` without either; never past `MAX_HOLD_SECONDS`."""
+        seconds = retry_after_seconds(retry_after)
+        if seconds is None:
+            seconds = _seconds_until(retry_after)
+        seconds = DEFAULT_HOLD_SECONDS if seconds is None else min(seconds, MAX_HOLD_SECONDS)
+        if seconds <= 0:
+            return
+        with self._lock:
+            until = time.monotonic() + seconds
+            self._held_until[origin] = max(until, self._held_until.get(origin, 0.0))
+
+    def held_seconds(self, origin: str) -> int:
+        """Whole seconds still to wait before reading `origin`; 0 when nothing is held."""
+        with self._lock:
+            until = self._held_until.get(origin)
+            if until is None:
+                return 0
+            left = until - time.monotonic()
+            if left <= 0:
+                del self._held_until[origin]
+                return 0
+            return math.ceil(left)
+
+    def reset(self) -> None:
+        """Forget every hold (tests start from a quiet network)."""
+        with self._lock:
+            self._held_until.clear()
+
+
+def _seconds_until(value: Any) -> int | None:
+    """Whole seconds from now to an HTTP date (`Retry-After`), 0 once past; None for no date."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        return None
+    return max(0, math.ceil((moment - datetime.now(UTC)).total_seconds()))
+
+
+NETWORK = Network()
 
 
 @dataclass(frozen=True)
@@ -242,10 +331,14 @@ class MarketClient:
         renamed over it (without `force`, a file that appeared meanwhile is not replaced).
         """
         _check_download_target(out, force=force)
+        self._refuse_while_held("GET")
         temporary = out.parent / f".{out.name}.{secrets.token_hex(4)}.part"
         written = 0
         try:
-            with self._client.stream("GET", self.url(path), params=_params(params)) as response:
+            with (
+                NETWORK.request(),
+                self._client.stream("GET", self.url(path), params=_params(params)) as response,
+            ):
                 if not response.is_success or 300 <= response.status_code < 400:
                     body = _read_capped(response, MAX_ANSWER_BYTES)
                     raise self._refusal(response, body)
@@ -276,8 +369,12 @@ class MarketClient:
         return written
 
     def _exchange(self, method: str, path: str, options: dict[str, Any]) -> Answer:
+        self._refuse_while_held(method)
         try:
-            with self._client.stream(method, self.url(path), **options) as response:
+            with (
+                NETWORK.request(),
+                self._client.stream(method, self.url(path), **options) as response,
+            ):
                 body = _read_capped(response, MAX_ANSWER_BYTES)
         except httpx.HTTPError as error:
             raise _unreachable(self._origin, error) from None
@@ -295,7 +392,23 @@ class MarketClient:
             ) from None
         return Answer(response.status_code, document)
 
+    def _refuse_while_held(self, method: str) -> None:
+        """A read of a market that asked to wait is refused here, never sent."""
+        if method != "GET":
+            return
+        seconds = NETWORK.held_seconds(self._origin)
+        if seconds:
+            raise MarketError(
+                f"the market asked to wait; reading again is possible in {seconds}s",
+                code=TOO_MANY_REQUESTS,
+                status=429,
+                retry_after=str(seconds),
+                details={"held": True},
+            )
+
     def _refusal(self, response: httpx.Response, body: bytes) -> MarketError:
+        if response.status_code == 429:
+            NETWORK.hold(self._origin, response.headers.get("retry-after"))
         if 300 <= response.status_code < 400:
             location = shown(response.headers.get("location", ""))
             error = MarketError(
@@ -322,6 +435,7 @@ class MarketClient:
             status=response.status_code,
             retry_after=shown(response.headers.get("retry-after", "")) or None,
             details=details if isinstance(details, dict | list) else None,
+            document=document,
         )
 
 

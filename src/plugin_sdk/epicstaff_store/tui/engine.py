@@ -12,6 +12,7 @@ command's.
   fails ends it. A person leaving (`stopped`) is noticed within a second.
 - `pack_and_verify` packs, then verifies the package as EpicStaff would install it: a package
   whose verification fails is a failed pack, never one to upload.
+- `Debounce` lets a repeated key (ctrl+r) act once in a while.
 """
 
 import time
@@ -34,6 +35,8 @@ class Runner(Protocol):
         *,
         person: Person | None = None,
         listener: Listener | None = None,
+        return_view: str | None = None,
+        reads: str | None = None,
     ) -> CommandResult: ...
 
 
@@ -131,6 +134,22 @@ def pack_and_verify(
     if not isinstance(path, str):
         return Packed(packed, None)
     return Packed(packed, runner(["verify", path], person=person, listener=listener))
+
+
+class Debounce:
+    """One start per `seconds`: `ready` is False within `seconds` of the last `started`. Asking
+    does not start the window; only what actually started (a read sent) does."""
+
+    def __init__(self, seconds: float, clock: Callable[[], float] = time.monotonic):
+        self._seconds = seconds
+        self._clock = clock
+        self._last: float | None = None
+
+    def ready(self) -> bool:
+        return self._last is None or self._clock() - self._last >= self._seconds
+
+    def started(self) -> None:
+        self._last = self._clock()
 
 
 def lookup(data: Any, path: str) -> Any:

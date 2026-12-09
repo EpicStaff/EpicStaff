@@ -147,7 +147,7 @@ def upload(call: Call) -> Any:
         if shown_progress is not None:
             package_file = files.enter_context(shown_progress).reader(package_file)
         parts.append(("package", (package_path.name, package_file, "application/octet-stream")))
-        answer = call.client.upload_multipart(UPLOADS_PATH, parts).data
+        answer = call.upload_multipart(UPLOADS_PATH, parts).data
     identifier = answer.get("release_id") if isinstance(answer, dict) else None
     if not isinstance(identifier, str) or not RELEASE_ID_PATTERN.match(identifier):
         raise MarketError(

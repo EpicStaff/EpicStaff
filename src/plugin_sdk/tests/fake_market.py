@@ -8,7 +8,11 @@ and answers each route with the responses a test queued for it, in order (the la
 `FakeTerminal` stands in for `/dev/tty`: it hands out the answers a test gives it and records
 each prompt; with no answers left, or `present=False`, there is no terminal.
 
-`FakeClock` stands in for the `time` module of the polling code: a pause moves the clock.
+`FakeClock` stands in for the `time` module of the polling code and of the client's 429 holds: a
+pause moves the clock.
+
+The view cache, what is known of each market's views and every 429 hold live for the process:
+`install` starts each test without them.
 """
 
 from email import policy
@@ -21,6 +25,7 @@ from epicstaff_store.cli import prompts as prompts_module
 from epicstaff_store.cli.market_service import call as call_module
 from epicstaff_store.cli.market_service import client as client_module
 from epicstaff_store.cli.market_service import uploads as uploads_module
+from epicstaff_store.cli.market_service import views as views_module
 
 ORIGIN = "https://market.example.com"
 SESSION = "esm_cs_" + "S" * 43
@@ -128,6 +133,9 @@ def install(monkeypatch):
     fake_time = SimpleNamespace(sleep=lambda seconds: clock.sleep(seconds), monotonic=lambda: clock.monotonic())
     monkeypatch.setattr(call_module, "time", fake_time)
     monkeypatch.setattr(uploads_module, "time", fake_time)
+    monkeypatch.setattr(client_module, "time", fake_time)
+    views_module.reset()
+    client_module.NETWORK.reset()
     return market, terminal, clock
 
 

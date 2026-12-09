@@ -21,6 +21,7 @@ import asyncio
 import threading
 import contextlib
 import json
+import tempfile
 import shutil
 import time
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ from epicstaff_store.cli.invoke import CommandResult, invoke  # noqa: E402
 from epicstaff_store.cli.main import main  # noqa: E402
 from epicstaff_store.tui import engine as engine_module  # noqa: E402
 from epicstaff_store.tui.app import PluginApp  # noqa: E402
+from epicstaff_store.tui import main as main_module  # noqa: E402
 from epicstaff_store.tui.main import MainScreen, Menu  # noqa: E402
 from epicstaff_store.tui.session import Session  # noqa: E402
 from epicstaff_store.cli.market_service.profiles import list_profiles  # noqa: E402
@@ -124,6 +126,15 @@ def market(tmp_path, monkeypatch):
     fake, _terminal, _clock = install(monkeypatch)
     monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: None))
     return fake
+
+
+@pytest.fixture
+def clocked_market(tmp_path, monkeypatch):
+    """The fake market, and the clock its 429 waits are counted on."""
+    clean_user(tmp_path, monkeypatch)
+    fake, _terminal, clock = install(monkeypatch)
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(sleep=lambda seconds: None))
+    return fake, clock
 
 
 def _app(folder, runner=invoke):
@@ -233,9 +244,12 @@ def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
         httpx.Response(200, json={"results": [_build("checking")]}),
         httpx.Response(200, json={"results": [_build("ready")]}),
     )
+    # The plugin's view is read when it opens, again once its build left the check, then after the
+    # version is made and after it is submitted (a market older than views answers with none).
     market.answer(
         "GET",
         "/developer/plugins/weather",
+        httpx.Response(200, json={"id": "weather", "versions": []}),
         httpx.Response(200, json={"id": "weather", "versions": []}),
         httpx.Response(200, json={"id": "weather", "versions": [_version("0.1.0", "draft", submit=True, rename=True, delete=True)]}),
         httpx.Response(200, json={"id": "weather", "versions": [_version("0.1.0", "in_review", 2, withdraw=True)]}),
@@ -601,6 +615,62 @@ def test_a_draft_edited_in_the_editor_is_saved_against_the_revision_the_person_s
     assert not list(tmp_path.glob("**/epicstaff-*.json"))
 
 
+# A draft refused because the page changed meanwhile is not lost: it stays in its file, and `y`
+# opens it again on top of the page as it is now, sent with the new revision.
+def test_a_draft_refused_for_a_newer_page_is_kept_and_opened_again_on_top_of_it(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather", "name": "Weather"}]}))
+    market.answer(
+        "GET",
+        "/developer/plugins/weather/listing",
+        httpx.Response(200, json=_listing(SEEN_REVISION)),
+        httpx.Response(200, json=_listing(SEEN_REVISION + 1)),
+    )
+    market.answer(
+        "PUT",
+        "/developer/plugins/weather/listing/draft",
+        error(409, "revision_conflict", "The page changed."),
+        httpx.Response(200, json=_listing(SEEN_REVISION + 2)),
+    )
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    script = tmp_path / "editor.sh"
+    # The first edit writes "Mine"; opened again, the editor finds it there and adds to it.
+    script.write_text('#!/bin/sh\nif grep -q Mine "$1"; then printf \'{"name": "Mine again"}\\n\' > "$1"; else printf \'{"name": "Mine"}\\n\' > "$1"; fi\n')
+    script.chmod(0o755)
+    monkeypatch.setenv("VISUAL", str(script))
+    monkeypatch.setattr(PluginApp, "suspend", lambda self: contextlib.nullcontext())
+    edits = tmp_path / "edits"
+    edits.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(edits))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await _press_through(pilot, app, ["2"])
+            await _idle(pilot, app)
+            await _press_through(pilot, app, ["enter"])
+            await _idle(pilot, app)
+            await _press_through(pilot, app, ["right_square_bracket", "e"])
+            await _until(pilot, lambda: _popup(app) is not None, "the offer to edit again")
+            kept = [path.read_text() for path in edits.iterdir()]
+            await _idle(pilot, app)
+            await pilot.press("y")
+            await _until(pilot, lambda: len([request for request in market.requests if request.method == "PUT"]) == 2, "the second save")
+            await _idle(pilot, app)
+            return kept
+
+    kept = asyncio.run(scenario())
+
+    puts = [json.loads(request.content) for request in market.requests if request.method == "PUT"]
+    assert puts == [
+        {"revision": SEEN_REVISION, "content": {"name": "Mine"}},
+        {"revision": SEEN_REVISION + 1, "content": {"name": "Mine again"}},
+    ]
+    assert kept == ['{"name": "Mine"}\n']
+    assert list(edits.iterdir()) == []
+
+
 # A current market sends a Store page draft with the next version (`listing submit` is refused);
 # one without versions sends it on its own, so only there is `s` offered.
 @pytest.mark.parametrize(("plugin", "offered"), [({"id": "weather", "versions": []}, False), ({"id": "weather"}, True)], ids=["a current market", "a market without versions"])
@@ -690,13 +760,8 @@ def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_le
     ]
     # As an administrator's token reads: no state, only a past expiry.
     admin_shaped = {"id": "tok-4", "label": "old-admin", "scopes": [], "expires_at": "2026-01-01T00:00:00Z", "revoked": None}
-    second_page = [admin_shaped, _token("tok-5", "deploy")]
-    market.answer(
-        "GET",
-        "/developer/tokens",
-        httpx.Response(200, json={"count": 5, "results": first_page}),
-        httpx.Response(200, json={"count": 5, "results": second_page}),
-    )
+    tokens = [*first_page, admin_shaped, _token("tok-5", "deploy")]
+    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 5, "results": tokens}))
     _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     app = _app(tmp_path)
 
@@ -723,8 +788,51 @@ def test_revoked_and_expired_tokens_are_hidden_until_r_and_hidden_again_after_le
     assert "3 revoked/expired hidden" in seen["bar"]
     assert seen["shown"] == ["tok-1", "tok-2", "tok-3", "tok-4", "tok-5"]
     assert seen["again"] == ["tok-1", "tok-5"]
-    # Every page is read (`--all`): the hidden rows do not take the places of shown ones.
-    assert any(request.url.params.get("page") == "2" for request in market.requests if request.url.path.endswith("/developer/tokens"))
+
+
+# --- forgetting what Folder remembers ------------------------------------------------------------
+
+
+# `c` forgets one remembered path of the folder and `x` the folder itself, each after a yes; only
+# the memory file changes, never a folder or a file on disk.
+def test_folder_forgets_a_remembered_path_then_the_folder_and_leaves_the_disk_alone(plugin_source, market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    source, _spa = plugin_source
+    folder = str(source.resolve())
+    lock, key = tmp_path / "package-lock.json", tmp_path / "signing.key"
+    lock.write_text("{}")
+    key.write_text("secret")
+    state = StateFile(state_path())
+    state.remember_folder(folder)
+    state.remember(folder, {"spa_lock": str(lock), "key": str(key)})
+    state.remember_key_file(str(key))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("1", "c")
+            await _until(pilot, lambda: _popup(app) is not None, "the paths")
+            offered = [choice.value for choice in _popup(app).steps[0].choices]
+            await pilot.press("enter")
+            await _until(pilot, lambda: (_question(app) or "").startswith("Forget the app's lock"), "the confirmation")
+            await pilot.press("y")
+            await pilot.pause()
+            after_path = StateFile(state_path()).values(folder)
+            await pilot.press("x")
+            await _until(pilot, lambda: _popup(app) is not None, "the folder's confirmation")
+            await pilot.press("y")
+            await pilot.pause()
+            return offered, after_path
+
+    offered, after_path = asyncio.run(scenario())
+
+    assert offered == ["the app's lock", "the signing key"]
+    assert "spa_lock" not in after_path and after_path["key"] == str(key)
+    kept = json.loads(state_path().read_text())
+    assert folder not in kept["folders"] and folder not in kept.get("folder_history", [])
+    assert lock.read_text() == "{}" and key.read_text() == "secret" and (source / "manifest.json").is_file()
 
 
 # --- popups ------------------------------------------------------------------------------------
@@ -900,68 +1008,108 @@ def _gets(market, path, since=0):
     return [request for request in market.requests[since:] if request.method == "GET" and request.url.path == f"/api/cli{path}"]
 
 
-def test_lists_shown_again_are_not_read_again_until_ctrl_r_or_a_change(market, tmp_path, monkeypatch, capsys):
+def _account_view(*tokens):
+    return {
+        "view": "account",
+        "generated_at": "2026-12-09T10:00:00Z",
+        "profile": whoami("developer", "cli_session"),
+        "two_factor": {"enabled": True},
+        "sessions": {"results": []},
+        "pending_actions": {"results": []},
+        "tokens": {"count": len(tokens), "results": list(tokens)},
+    }
+
+
+# Every pane and tab of it is one view, kept 15 seconds: moving around reads nothing again; ctrl+r
+# reads it once however often it is pressed within 2 seconds; a change is one request whose
+# answer holds the pane, drawn with no read of its own.
+def test_a_pane_is_one_view_read_once_and_a_change_is_one_request_answered_with_it(market, tmp_path, monkeypatch, capsys):
     _as_session(market, monkeypatch, capsys)
-    market.answer("GET", "/developer/tokens", httpx.Response(200, json={"count": 1, "results": [_token("tok-1", "ci")]}))
-    market.answer("GET", "/developer/keys", httpx.Response(200, json={"count": 0, "results": []}))
-    market.answer("POST", "/developer/tokens/tok-1/revoke", httpx.Response(200, json=_token("tok-1", "ci", state="revoked")))
+    after = _account_view(_token("tok-1", "ci", state="revoked"), _token("tok-2", "deploy"))
+    market.answer("GET", "/views/account", httpx.Response(200, json=_account_view(_token("tok-1", "ci"))))
+    market.answer("GET", "/views/keys", httpx.Response(200, json={"view": "keys", "generated_at": "now", "keys": {"count": 0, "results": []}}))
+    market.answer("POST", "/developer/tokens/tok-1/revoke", httpx.Response(200, json={**_token("tok-1", "ci", state="revoked"), "view": after}))
     app = _app(tmp_path)
 
     async def scenario():
-        counts = {}
+        seen = {}
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
             started = len(market.requests)
             await _tokens_tab(pilot, app)
             for _round in range(3):
                 # Around the five Account tabs back to Tokens, then to Keys and back.
-                await _press_through(pilot, app, ["right_square_bracket"] * 5)
+                await _press_through(pilot, app, ["right"] * 5)
                 await _idle(pilot, app)
                 await _press_through(pilot, app, ["3"])
                 await _idle(pilot, app)
                 await _press_through(pilot, app, ["4"])
                 await _idle(pilot, app)
-            counts["shown"] = (len(_gets(market, "/developer/tokens", started)), len(_gets(market, "/developer/keys", started)), len(_gets(market, "/whoami", started)))
+            seen["shown"] = (len(_gets(market, "/views/account", started)), len(_gets(market, "/views/keys", started)), len(market.requests) - started)
+            # Folder reads no market: its ctrl+r does not start the 2 s wait of the next one.
+            await _press_through(pilot, app, ["1", "ctrl+r", "4"])
+            await _idle(pilot, app)
             await _press_through(pilot, app, ["ctrl+r"])
             await _idle(pilot, app)
-            counts["ctrl+r"] = len(_gets(market, "/developer/tokens", started))
-            await _press_through(pilot, app, ["x", "y"])
-            await _until(pilot, lambda: len(_gets(market, "/developer/tokens", started)) == 3, "the list read after the revoke")
+            await _press_through(pilot, app, ["ctrl+r"])
             await _idle(pilot, app)
-            counts["revoked"] = len(_gets(market, "/developer/tokens", started))
-            return counts
+            seen["ctrl+r"] = len(_gets(market, "/views/account", started)), _message(app)
+            before = len(market.requests)
+            await _press_through(pilot, app, ["x", "y"])
+            await _until(pilot, lambda: len(market.requests) > before, "the revoke")
+            await _idle(pilot, app)
+            seen["change"] = market.requests[before:], [row.key for row in _screen(app).current.query_one("#account-rows", Table).all_rows]
+            return seen
 
-    counts = asyncio.run(scenario())
+    seen = asyncio.run(scenario())
 
-    # The start's whoami is the Profile tab's: the market is not asked it again.
-    assert counts["shown"] == (1, 1, 0)
-    assert counts["ctrl+r"] == 2
-    assert counts["revoked"] == 3
+    assert seen["shown"] == (1, 1, 2)
+    assert seen["ctrl+r"] == (2, "just reloaded")
+    sent, listed = seen["change"]
+    assert [(request.method, request.url.path, request.url.params.get("return_view")) for request in sent] == [
+        ("POST", "/api/cli/developer/tokens/tok-1/revoke", "/views/account")
+    ]
+    assert listed == ["tok-2"]
 
 
-def test_a_list_refused_for_too_many_requests_is_read_once_more_after_the_wait_and_no_more(market, tmp_path, monkeypatch, capsys):
+# A 429 holds every read of the market until its Retry-After: a pane asked meanwhile sends nothing,
+# the header counts down, and nothing is read again by itself once the wait is over.
+def test_a_429_holds_the_market_s_reads_until_its_wait_ends_and_nothing_retries_by_itself(clocked_market, tmp_path, monkeypatch, capsys):
+    market, clock = clocked_market
+    monkeypatch.setattr(main_module, "RELOAD_SECONDS", 0)
     _as_session(market, monkeypatch, capsys)
-    market.answer("GET", "/developer/keys", error(429, "too_many_requests", "Too many requests from this address.", headers={"Retry-After": "2"}))
+    market.answer(
+        "GET",
+        "/developer/keys",
+        error(429, "too_many_requests", "Too many requests from this address.", headers={"Retry-After": "30"}),
+        httpx.Response(200, json={"count": 0, "results": []}),
+    )
     app = _app(tmp_path)
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            started = len(market.requests)
             await pilot.press("3")
-            await _until(pilot, lambda: "wait 2s" in _message(app), "the wait")
-            waiting = _message(app), len(_gets(market, "/developer/keys", started))
-            await pilot.press("ctrl+r")  # asked again while it waits: dropped
-            await pilot.pause()
-            await _until(pilot, lambda: len(_gets(market, "/developer/keys", started)) == 2, "the retry", timeout=6)
+            await _until(pilot, lambda: "wait 30s" in _message(app), "the wait")
             await _idle(pilot, app)
-            await pilot.pause(2.5)
-            return waiting, len(_gets(market, "/developer/keys", started)), _message(app)
+            reads = [len(_gets(market, "/developer/keys"))]
+            await pilot.press("ctrl+r")
+            await _idle(pilot, app)
+            reads.append(len(_gets(market, "/developer/keys")))
+            await pilot.pause(0.3)
+            header = str(_screen(app).query_one("#header-right").render())
+            clock.now += 31
+            await pilot.pause(0.5)
+            reads.append(len(_gets(market, "/developer/keys")))
+            await pilot.press("ctrl+r")
+            await _idle(pilot, app)
+            reads.append(len(_gets(market, "/developer/keys")))
+            return reads, header
 
-    (message, before), after, last = asyncio.run(scenario())
+    reads, header = asyncio.run(scenario())
 
-    assert "the market asks to wait 2s" in message and before == 1
-    assert after == 2 and "wait 2s" in last
+    assert reads == [1, 1, 1, 2]
+    assert "market: wait 30s" in header
 
 
 def test_another_account_never_sees_the_lists_read_for_the_one_before(market, tmp_path, monkeypatch, capsys):
@@ -1001,51 +1149,6 @@ def test_another_account_never_sees_the_lists_read_for_the_one_before(market, tm
     first, then = asyncio.run(scenario())
 
     assert first == ["FIRST"] and then == ["OTHER"]
-
-
-def test_a_wait_begun_for_one_account_neither_reads_for_nor_unblocks_the_next(market, tmp_path, monkeypatch, capsys):
-    other = "esm_dt_" + "E" * 43
-    market.secrets.add(other)
-    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
-    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
-    _keep_token(monkeypatch, other, capsys, profile="other")
-    asked = {"first": [], "other": []}
-
-    def keys(request):
-        whose = "other" if request.headers["authorization"].endswith(other) else "first"
-        asked[whose].append(time.monotonic())
-        if whose == "first":
-            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "2"})
-        if len(asked["other"]) == 1:
-            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "4"})
-        return httpx.Response(200, json={"count": 1, "results": [{"id": "key-2", "key_id": "OTHER", "label": "k", "purpose": "production", "state": "active"}]})
-
-    market.answer("GET", "/developer/keys", keys)
-    app = _app(tmp_path)
-
-    async def scenario():
-        async with app.run_test(size=SIZE) as pilot:
-            await _main(pilot, app)
-            await pilot.press("3")
-            await _until(pilot, lambda: asked["first"] and "wait 2s" in _message(app), "the first account's wait")
-            await pilot.press("S")
-            await pilot.pause()
-            accounts = _screen(app).query_one("#accounts", Table).all_rows
-            index = next(position for position, row in enumerate(accounts) if "other" in row.cells)
-            await _press_through(pilot, app, ["home", *["down"] * index, "enter"])
-            await _until(pilot, lambda: asked["other"] and "wait 4s" in _message(app), "the other account's wait")
-            # The first account's timer has fired; the other account's read still waits.
-            await _until(pilot, lambda: time.monotonic() > asked["first"][0] + 2.5, "the first wait to end", timeout=5)
-            await pilot.press("ctrl+r")
-            await _until(pilot, lambda: time.monotonic() > asked["other"][0] + 4.5, "the other account's retry time", timeout=8)
-            await _idle(pilot, app)
-            await pilot.pause(0.3)
-            return [row.key for row in _screen(app).views["Keys"].query_one(Table).all_rows]
-
-    listed = asyncio.run(scenario())
-
-    assert len(asked["first"]) == 1 and len(asked["other"]) == 2
-    assert listed == ["OTHER"]
 
 
 def _draft(name, revision):
@@ -1095,40 +1198,100 @@ def test_a_build_that_finishes_its_check_is_offered_by_b_at_once(plugin_source, 
     assert offered is not None and "0.1.0 (1)" in offered
 
 
-def test_b_sets_the_build_of_the_version_selected_when_it_was_pressed(market, tmp_path, monkeypatch, capsys):
+# `b` asks with the builds shown, reading nothing, and its answer is one request for the version
+# selected when it was pressed, with the revision shown.
+def test_b_asks_from_the_builds_shown_and_sends_one_request(market, tmp_path, monkeypatch, capsys):
     market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
     _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
     market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather"}]}))
-    reads = []
-
-    def builds(request):
-        reads.append(request)
-        if len(reads) == 2:  # `b`'s read, refused once
-            return error(429, "too_many_requests", "Too many requests.", headers={"Retry-After": "1"})
-        return httpx.Response(200, json={"results": [_ready_build("2.1.0", 3, "rel-21"), _ready_build("2.0.0", 2, "rel-20")]})
-
-    market.answer("GET", "/developer/plugins/weather/builds", builds)
+    market.answer("GET", "/developer/plugins/weather/builds", httpx.Response(200, json={"results": [_ready_build("2.1.0", 3, "rel-21"), _ready_build("2.0.0", 2, "rel-20")]}))
     market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": [_draft("2.1.0", 5), _draft("2.0.0", 9)]}))
     market.answer("PUT", "/developer/plugins/weather/versions/2.1.0", httpx.Response(200, json=_draft("2.1.0", 6)))
-    market.answer("PUT", "/developer/plugins/weather/versions/2.0.0", httpx.Response(200, json=_draft("2.0.0", 10)))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_versions(pilot, app)
+            before = len(market.requests)
+            await pilot.press("b")
+            await _until(pilot, lambda: _popup(app) is not None, "the build popup", timeout=5)
+            asked = market.requests[before:]
+            await pilot.press("enter")
+            await _until(pilot, lambda: any(request.method == "PUT" for request in market.requests), "the change")
+            await _idle(pilot, app)
+            return asked
+
+    asked = asyncio.run(scenario())
+
+    assert asked == []
+    (put,) = [request for request in market.requests if request.method == "PUT"]
+    assert put.url.path == "/api/cli/developer/plugins/weather/versions/2.1.0"
+    assert json.loads(put.content) == {"revision": 5, "release_id": "rel-21"}
+
+
+# A change refused because the version changed meanwhile brings the plugin as it is now: Versions
+# shows it at once, read from the refusal, not from another request.
+def test_a_conflict_that_carries_the_view_shows_it_with_no_read_of_its_own(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    market.answer("GET", "/views/account", httpx.Response(200, json={"view": "account", "generated_at": "now", "profile": whoami("developer", "developer_token")}))
+    market.answer("GET", "/views/plugins", httpx.Response(200, json={"view": "plugins", "generated_at": "now", "plugins": {"results": [{"id": "weather"}]}}))
+    shown = {"view": "plugin", "generated_at": "now", "plugin": {"id": "weather", "versions": [_draft("2.1.0", 5)]}, "builds": {"results": []}}
+    now = {**shown, "plugin": {"id": "weather", "versions": [{**_draft("2.1.0", 6), "state": "in_review", "can": {"withdraw": True}}]}}
+    market.answer("GET", "/views/plugins/weather", httpx.Response(200, json=shown))
+    market.answer(
+        "POST",
+        "/developer/plugins/weather/versions/2.1.0/submit",
+        httpx.Response(409, json={"code": "revision_conflict", "message": "The version changed.", "view": now}),
+    )
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_versions(pilot, app)
+            await pilot.press("s")
+            await _until(pilot, lambda: _popup(app) is not None, "the confirmation")
+            await pilot.press("y")
+            await _until(pilot, lambda: any(request.method == "POST" for request in market.requests), "the submit")
+            await _idle(pilot, app)
+            rows = _screen(app).current.query_one("#versions", Table).all_rows
+            return [row.data["state"] for row in rows], _message(app)
+
+    states, said = asyncio.run(scenario())
+
+    assert states == ["in_review"]
+    assert "changed meanwhile" in said
+    assert len(_gets(market, "/views/plugins/weather")) == 1
+    (post,) = [request for request in market.requests if request.method == "POST"]
+    assert post.url.params["return_view"] == "/views/plugins/weather"
+
+
+# The plugin's view holds the first page of its builds: `b` reads every build when there are more,
+# so an older one can still be chosen.
+def test_b_reads_every_build_when_the_view_holds_only_the_first_page(market, tmp_path, monkeypatch, capsys):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather"}]}))
+    first = [_ready_build("2.1.0", 3, "rel-21"), _ready_build("2.0.0", 2, "rel-20")]
+
+    def builds(request):
+        page = request.url.params.get("page")
+        return httpx.Response(200, json={"count": 3, "results": [_ready_build("1.0.0", 1, "rel-10")] if page == "2" else first})
+
+    market.answer("GET", "/developer/plugins/weather/builds", builds)
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": [_draft("1.0.0", 5)]}))
     app = _app(tmp_path)
 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _open_versions(pilot, app)
             await pilot.press("b")
-            await _until(pilot, lambda: "wait 1s" in _message(app), "the wait")
-            await pilot.press("down")  # 2.0.0 selected while b's read waits
             await _until(pilot, lambda: _popup(app) is not None, "the build popup", timeout=5)
-            await pilot.press("enter")
-            await _until(pilot, lambda: any(request.method == "PUT" for request in market.requests), "the change")
-            await _idle(pilot, app)
+            return [choice.value for choice in _popup(app).steps[0].choices]
 
-    asyncio.run(scenario())
+    offered = asyncio.run(scenario())
 
-    put = next(request for request in market.requests if request.method == "PUT")
-    assert put.url.path == "/api/cli/developer/plugins/weather/versions/2.1.0"
-    assert json.loads(put.content) == {"revision": 5, "release_id": "rel-21"}
+    assert any(value.startswith("1.0.0") for value in offered)
 
 
 # --- several accounts --------------------------------------------------------------------------
@@ -1460,25 +1623,6 @@ def test_the_approval_names_the_store_page_that_goes_with_the_release(market, tm
     note = asyncio.run(scenario())
 
     assert f"Approves build {RELEASE_ID} of weather 0.1.0 and its What's new, and Store page #4." in note
-
-
-# A decision names what the details show, so they are read each time a release opens, never
-# taken from the answer kept from the last opening.
-def test_opening_a_release_in_review_reads_it_again_though_it_was_read_moments_ago(market, tmp_path, monkeypatch, capsys):
-    _review(market, monkeypatch, capsys, 1, 1)
-    app = _app(tmp_path)
-
-    async def scenario():
-        async with app.run_test(size=SIZE) as pilot:
-            await _open_review(pilot, app)
-            await pilot.press("escape")
-            await _idle(pilot, app)
-            await pilot.press("enter")
-            await _idle(pilot, app)
-
-    asyncio.run(scenario())
-
-    assert sum(request.url.path == f"/api/cli/releases/{RELEASE_ID}" for request in market.requests) == 2
 
 
 # The queue was read before the developer submitted again; the release shown is newer. Nothing is

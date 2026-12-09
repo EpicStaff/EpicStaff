@@ -75,9 +75,6 @@ class Session:
         self.account: Account | None = None
         self.problem: str | None = None
         """Why the kept sign-ins cannot be read, when they cannot."""
-        self.checked: tuple[Account, CommandResult] | None = None
-        """The start's `market whoami` of a kept sign-in (`check`), and whose it was, until the
-        main screen takes it."""
         self.folder = detect.plugin_folder(current)
         if self.folder is not None:
             state.remember_folder(str(self.folder.path))
@@ -139,11 +136,8 @@ class Session:
         return profile_name_for(email, [row for row in kept if row["market"] == market])
 
     def check(self, account: Account) -> CommandResult:
-        """Ask the market who the kept sign-in is (`market whoami`); the answer is kept in
-        `checked` for the main screen, which then does not ask again."""
-        result = self.runner(["market", "whoami", *_market_options(account)])
-        self.checked = (account, result)
-        return result
+        """Ask the market who the kept sign-in is (`market whoami`)."""
+        return self.runner(["market", "whoami", *_market_options(account)])
 
     def signed_in(self, account: Account) -> None:
         """Work as `account` from now on, here and, next time, in this folder."""
@@ -213,6 +207,21 @@ class Session:
         """What is remembered for a folder (the current one by default)."""
         chosen = folder or self.folder
         return self.state.values(str(chosen.path)) if chosen is not None else {}
+
+    def forget_folder(self, folder: detect.PluginFolder) -> None:
+        """Forget a plugin folder and what was remembered for it; the files stay. Forgetting
+        the one worked on moves to the next one remembered, if any."""
+        self.state.forget_folder(str(folder.path))
+        if self.folder == folder:
+            self.folder = next(iter(self.folders()), None)
+
+    def forget(self, folder: detect.PluginFolder, name: str) -> None:
+        """Forget one value remembered for `folder` (`state.REMEMBERED`). A signing key is
+        forgotten as a key file too, so it is not offered again; its file stays."""
+        value = self.values(folder).get(name)
+        self.state.remember(str(folder.path), {name: None})
+        if name == "key" and value:
+            self.state.forget_key_file(value)
 
     def remember(self, values: Mapping[str, Any]) -> None:
         """Keep values for the current folder (`state.REMEMBERED`)."""

@@ -13,16 +13,26 @@ Human-only actions (an admin's decisions; a developer's listed switch and deprec
   token's owner to approve (202). The command prints it and exits 0, or with `--wait` follows it:
   0 approved and done, 1 rejected, failed, cancelled or expired, 3 still pending at the timeout;
 - with a token without it, the market answers `human_decision_required`: exit 6.
+
+Two things only the terminal UI sets, on the parsed arguments (`cli.invoke`), never an option:
+
+- `return_view`: the view (`views`) every write of the command asks the market to answer with,
+  sent only to a market known to serve views. Whatever a write answers, `views.written` keeps the
+  view cache true.
+- `reads`: `KEPT` keeps the command's reads in the view cache, `FRESH` reads them again and keeps
+  them; without it a read is never kept.
 """
 
 import argparse
+import builtins
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, BinaryIO
+from urllib.parse import urlencode
 
 from epicstaff_store.cli import prompts
 from epicstaff_store.cli.command_info import MARKET_ANSWER, NEVER, SOMETIMES, describe_as
-from epicstaff_store.cli.market_service import tls
+from epicstaff_store.cli.market_service import tls, views
 from epicstaff_store.cli.market_service.client import Answer, MarketClient, MarketError, segment
 from epicstaff_store.cli.market_service.columns import Column
 from epicstaff_store.cli.market_service.confirm import Terminal
@@ -58,6 +68,10 @@ MAX_UNREACHABLE_READS = 10
 PENDING = "pending"
 PENDING_REFUSED = frozenset({"rejected", "failed", "cancelled", "expired"})
 HANDLER_DEFAULT = "market_service_handler"
+RETURN_VIEW = "return_view"
+READS = "reads"
+KEPT = "kept"
+FRESH = "fresh"
 
 
 class Done(Exception):  # noqa: N818 - a result that ends the command early, not an error
@@ -288,6 +302,8 @@ class Call:
         self._origin: str | None = None
         self._credential: FoundCredential | None = None
         self._client: MarketClient | None = None
+        self.return_view: str | None = getattr(arguments, RETURN_VIEW, None)
+        self.reads: str | None = getattr(arguments, READS, None)
 
     def close(self) -> None:
         if self._client is not None:
@@ -350,8 +366,18 @@ class Call:
             self._client = MarketClient(self.origin, self.credential.secret)
         return self._client
 
+    @property
+    def profile(self) -> str | None:
+        """The kept profile the credential is, None for `EPICSTAFF_MARKET_TOKEN`'s: with the
+        origin, whose reads a kept one is."""
+        profile = self.credential.profile
+        return profile.name if profile is not None else None
+
     def get(self, path: str, params: dict[str, str | None] | None = None) -> Any:
-        return self.client.request_json("GET", path, params=_clean(params)).data
+        query = _clean(params)
+        return self._kept_read(
+            path, query, lambda: self.client.request_json("GET", path, params=query).data
+        )
 
     def list(self, path: str, params: dict[str, str | None] | None = None) -> Any:
         """GET a list, as `--page` and `--all` ask."""
@@ -359,7 +385,23 @@ class Call:
         page = getattr(self.arguments, "page", None)
         if page is not None:
             query["page"] = str(page)
-        return self.client.paged(path, query, every_page=getattr(self.arguments, "all", False))
+        every_page = getattr(self.arguments, "all", False)
+        return self._kept_read(
+            path,
+            {**query, "all": "1"} if every_page else query,
+            lambda: self.client.paged(path, query, every_page=every_page),
+        )
+
+    def view(self, path: str) -> Any:
+        """The view at `path` (`views`), kept for this process; read again for `FRESH`."""
+        return views.read(self.client, self.profile, path, fresh=self.reads == FRESH)
+
+    def _kept_read(self, path: str, query: dict[str, str] | None, read: Callable[[], Any]) -> Any:
+        if self.reads is None:
+            return read()
+        kept = f"{path}?{urlencode(sorted(query.items()))}" if query else path
+        key = (self.origin, self.profile, kept)
+        return views.CACHE.read(key, read, fresh=self.reads == FRESH)
 
     def send(
         self, method: str, path: str, body: Any = None, *, params: dict[str, str] | None = None
@@ -407,8 +449,11 @@ class Call:
     def _send(
         self, method: str, path: str, body: Any, *, params: dict[str, str] | None = None
     ) -> Answer:
+        query = self._with_return_view(params)
         try:
-            return self.client.request_json(method, path, params=params, json_body=body)
+            return self._written(
+                path, lambda: self.client.request_json(method, path, params=query, json_body=body)
+            )
         except MarketError as error:
             # A route the market confirms that this tool did not know to: ask once and retry.
             if (
@@ -419,9 +464,47 @@ class Call:
                 raise
             why = "the market asks for your password and code"
             confirm = self.terminal.confirmation(code_required=False, why=why)
-            return self.client.request_json(
-                method, path, params=params, json_body={**(body or {}), "confirm": confirm}
+            return self._written(
+                path,
+                lambda: self.client.request_json(
+                    method, path, params=query, json_body={**(body or {}), "confirm": confirm}
+                ),
             )
+
+    def upload_raw(
+        self, path: str, file: BinaryIO, content_type: str, params: dict[str, str]
+    ) -> Answer:
+        """A write whose body is a file (an image): with `return_view`, as every write."""
+        query = self._with_return_view(params) or {}
+        return self._written(path, lambda: self.client.upload_raw(path, file, content_type, query))
+
+    def upload_multipart(self, path: str, parts: builtins.list[tuple[str, Any]]) -> Answer:
+        """A multipart write (a package upload). Never with `return_view`: the market refuses it
+        on the upload."""
+        return self._written(
+            path, lambda: self.client.upload_multipart(path, parts), asks_view=False
+        )
+
+    def _with_return_view(self, params: dict[str, str] | None) -> dict[str, str] | None:
+        """`params` with the `return_view` asked, for a market known to serve views only."""
+        if self.return_view is None or views.supports(self.origin) is not True:
+            return params
+        return {**(params or {}), views.RETURN_VIEW: self.return_view}
+
+    def _written(self, path: str, write: Callable[[], Answer], *, asks_view: bool = True) -> Answer:
+        """Run a write and keep the view cache true after it (`views.written`): the view it
+        answered with, a 409's included, is kept."""
+        asked = self.return_view if asks_view else None
+        try:
+            answer = write()
+        except MarketError as error:
+            # A refusal changed nothing, but a 409 says what was shown is stale, and no answer
+            # or a server error leaves the outcome unknown.
+            if error.status == 409 or error.transient:
+                views.written(self.origin, self.profile, path, asked, error.document)
+            raise
+        views.written(self.origin, self.profile, path, asked, answer.data)
+        return answer
 
     def require_session(self, why: str) -> None:
         """Exit 5 for a token. `why` is what the command does ("changing your password") or why

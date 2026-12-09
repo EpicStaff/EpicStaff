@@ -49,6 +49,9 @@ only ever the document on standard output.
 - Give a market credential with `EPICSTAFF_MARKET_TOKEN` (a scoped developer or admin token) and
   the market with `EPICSTAFF_MARKET_URL` or `--market`. Never read or copy the credentials file.
 - `market whoami --json` lists the credential's `capabilities`: what it may call.
+- The market limits how often one address calls it. To see a whole account, your keys, your
+  plugins or one plugin, read `market view NAME [ID] --json`: one request instead of several
+  lists. After exit `7`, wait `error.retry_after` seconds once; never retry in a loop.
 - Never add `--insecure` or `EPICSTAFF_STORE_INSECURE` yourself: it turns TLS certificate checks
   off, for a market a person runs behind a private CA. When a person set it, a `note` event
   says so once per run; `CERTIFICATE_VERIFY_FAILED` is theirs to decide, not a retry.

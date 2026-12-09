@@ -90,6 +90,11 @@ document; skip standard error lines that are not such objects.
 | `6` | Hand `error.details.command` to you: a person runs it at a terminal |
 | `7` | Retry after `error.retry_after` seconds, or later |
 
+The market limits how often one address calls it. To read a whole screen (the account, the
+keys, the plugins, one plugin, the review queue), use
+[`market view`](../reference/cli.md#epicstaff-store-market-view): one request instead of
+several lists.
+
 Pass `--no-input` too. At a terminal the tool asks for a required value left out; with
 `--no-input`, `--json`, `EPICSTAFF_STORE_OUTPUT=json`, a non-empty `CI` or a standard input that
 is not a terminal it never asks and nothing waits: a value left out is exit `2` at once, and a

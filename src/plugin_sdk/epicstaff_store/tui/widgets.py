@@ -196,6 +196,9 @@ class TextPane(VerticalScroll):
     BINDINGS = [
         Binding("j", "scroll_down", "Down", show=False),
         Binding("k", "scroll_up", "Up", show=False),
+        # ← → switch tabs: a pane wider than the screen scrolls with shift.
+        Binding("shift+left", "scroll_left", "Left", show=False),
+        Binding("shift+right", "scroll_right", "Right", show=False),
     ]
     DEFAULT_CSS = f"""
     TextPane {{ height: 1fr; padding: 0 1; color: {BODY}; background: {BACKGROUND}; }}

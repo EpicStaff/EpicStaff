@@ -13,6 +13,10 @@ ends with exit 6, as with `--no-input`.
 
 One command runs at a time: a command changes process-wide state (standard input, the
 credentials file) for as long as it runs.
+
+Two things only a caller in this process can ask of a market command, never its command line:
+`return_view`, the view each of its writes asks the market to answer with, and `reads`, whether
+its reads are kept in the view cache (`market_service.call`).
 """
 
 import io
@@ -27,7 +31,7 @@ from typing import Any
 from epicstaff_store.cli import market_service
 from epicstaff_store.cli.events import Events, Listener
 from epicstaff_store.cli.main import CommandLineRefusedError, build_parser, local_handler
-from epicstaff_store.cli.market_service.call import Call, Done, execute
+from epicstaff_store.cli.market_service.call import READS, RETURN_VIEW, Call, Done, execute
 from epicstaff_store.cli.market_service.confirm import Person
 from epicstaff_store.cli.output import (
     EXIT_OK,
@@ -69,9 +73,11 @@ def invoke(
     *,
     person: Person | None = None,
     listener: Listener | None = None,
+    return_view: str | None = None,
+    reads: str | None = None,
 ) -> CommandResult:
     """Run `epicstaff-store <command_line>` here and return how it ended. Never raises for
-    anything the command does."""
+    anything the command does. `return_view` and `reads`: as `market_service.call` takes them."""
     words = tuple(command_line)
     with _ONE_AT_A_TIME, _empty_standard_input():
         try:
@@ -92,6 +98,8 @@ def invoke(
             )
         arguments.command_line = list(words)
         arguments.person = person
+        setattr(arguments, RETURN_VIEW, return_view)
+        setattr(arguments, READS, reads)
         events = Events(json_mode=True, listener=listener or _ignored)
         output = Output(json_mode=True, events=events)
         with _child_output_as_notes(output):

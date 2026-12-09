@@ -1,4 +1,4 @@
-"""`epicstaff-store market login|logout|whoami|profiles|account|dev|admin`: everything the
+"""`epicstaff-store market login|logout|whoami|profiles|view|account|dev|admin`: everything the
 market service's console does, from the command line, for a person or an agent.
 
 The commands call the market's CLI API (`/api/cli/*`) with a CLI session or a scoped API token
@@ -15,18 +15,20 @@ from epicstaff_store.cli.market_service import (
     admin_commands,
     dev_commands,
     session_commands,
+    view_commands,
 )
 from epicstaff_store.cli.market_service.call import is_market_service_command
 from epicstaff_store.cli.market_service.call import run as run_command
 from epicstaff_store.cli.output import Output, json_output_requested
 from epicstaff_store.cli.output import run_command as run_local_command
 
-COMMANDS = frozenset({"login", "logout", "whoami", "profiles", "account", "dev", "admin"})
+COMMANDS = frozenset({"login", "logout", "whoami", "profiles", "view", "account", "dev", "admin"})
 
 
 def register(market_commands: argparse._SubParsersAction) -> None:
     """Add the market service commands to `epicstaff-store market`."""
     session_commands.register(market_commands)
+    view_commands.register(market_commands)
     account_commands.register(market_commands)
     dev_commands.register(market_commands)
     admin_commands.register(market_commands)

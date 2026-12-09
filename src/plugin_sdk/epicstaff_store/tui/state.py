@@ -12,6 +12,9 @@
 Nothing else is written: never a password, a code, a token or a key's content, only the names in
 `REMEMBERED` and the histories, and never a value that looks like a market credential.
 
+Forgetting (`forget_folder`, `forget_key_file`, a None value in `remember`) changes this file
+only: the folder, the key or the file a path names stays on disk.
+
 The file is `terminal-ui.json` beside the market credentials (`$XDG_CONFIG_HOME/epicstaff-store/`,
 `%APPDATA%\\epicstaff-store\\` on Windows), never in the plugin folder, where it could be packed
 or committed. It is written `0600` through a temporary file renamed over it. A file that cannot be
@@ -128,12 +131,25 @@ class StateFile:
     def remember_folder(self, path: str) -> None:
         self._remember_path(FOLDERS, path)
 
+    def forget_folder(self, path: str) -> None:
+        """Forget a plugin folder: out of the history, and what was remembered for it."""
+        document = self._load()
+        document[FOLDERS] = [item for item in self._paths(FOLDERS) if item != path]
+        document["folders"].pop(path, None)
+        self._save(document)
+
     def key_files(self) -> list[str]:
         """The secret key files used or made here, newest first."""
         return self._paths(KEYS)
 
     def remember_key_file(self, path: str) -> None:
         self._remember_path(KEYS, path)
+
+    def forget_key_file(self, path: str) -> None:
+        """Forget a key file: it is no longer offered."""
+        document = self._load()
+        document[KEYS] = [item for item in self._paths(KEYS) if item != path]
+        self._save(document)
 
     # --- inside -----------------------------------------------------------------------------------
 

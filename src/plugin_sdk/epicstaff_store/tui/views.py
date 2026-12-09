@@ -5,6 +5,12 @@ main screen (`MainScreen.run`), which runs them in a worker thread, shows progre
 and the log strip, and asks the person in popups. A view's keys are bindings whose
 `check_action` says where they work, so the key bar lists only the keys that work now.
 
+A market screen (a view, or a plugin's or a release's details) is drawn from one view of the
+market (`MainScreen.view`): every tab of it from the same copy. Its writes ask the market to
+answer with that view (`MainScreen.run(view=...)`) and draw it again from the answer. A build's
+or a release's heavy tabs (findings, permissions, diff, files, log) are read when shown, and kept
+as long (`MainScreen.read`).
+
 Every value from the market, a file or a package passes `presenting.text` and reaches a widget
 through `plain` (`widgets`).
 """
@@ -16,6 +22,7 @@ import shlex
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +37,7 @@ from textual.widgets import OptionList
 from epicstaff_store.cli.human import shown_text
 from epicstaff_store.cli.invoke import CommandResult
 from epicstaff_store.cli.keys import read_secret_key
+from epicstaff_store.cli.market_service import views as market_views
 from epicstaff_store.cli.market_service.columns import moment_text
 from epicstaff_store.cli.market_service.profiles import expired
 from epicstaff_store.cli.output import UsageError
@@ -70,13 +78,25 @@ def paths(text: str) -> list[str]:
     return found
 
 
-KEPT_SECONDS = 60.0
-"""How long what the market listed is shown again without asking it again: switching views and
-tabs reads nothing within it. ctrl+r, a change you make and an account switch read at once."""
-
-
 def _expanded(path: str) -> Path:
     return Path(os.path.expanduser(path.strip()))
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """One text edited in $EDITOR and sent in one request (`PluginsView._edit_and_save`)."""
+
+    suffix: str
+    prefix: str
+    instead: str
+    problem: Callable[[str], str | None]
+    """Why the edited text is not sent (not JSON, unchanged); None to send it."""
+    command: Callable[[str], list[str]]
+    """The command that sends the file it is written to."""
+    busy: str
+    then: Callable[[CommandResult], None]
+    again: Callable[[str], None]
+    """Edit again, starting from the kept file."""
 
 
 def results(data: Any) -> list[dict[str, Any]]:
@@ -196,6 +216,13 @@ def build_choices(
     return found
 
 
+def part_lines(view: dict[str, Any], part: str) -> Text:
+    """A part of a view to read as it is; a part the credential may not read is said so."""
+    if part not in view:
+        return plain("not readable with this credential", style=DIM)
+    return result_lines(CommandResult((), 0, data=view[part]))
+
+
 def result_lines(result: CommandResult) -> Text:
     """A command's result to read: why it failed, or its data; a list as aligned columns."""
     if not result.ok:
@@ -265,9 +292,8 @@ class View(Vertical):
         return False
 
     def shown(self) -> None:
-        """The view is now the work pane's: read what it shows, through the main screen's kept
-        reads (`MainScreen.load`), so the market is asked only for what is older than
-        `KEPT_SECONDS` or was changed since."""
+        """The view is now the work pane's: draw what it shows, from the kept copy of the
+        market's view while fresh, else read again (`MainScreen.view`)."""
         if self._loads_itself:
             self._loads_itself = False
             return
@@ -282,8 +308,9 @@ class View(Vertical):
         self.loaded = True
         self._loads_itself = True
 
-    def reload(self) -> None:
-        """Ask again for what the view shows."""
+    def reload(self, fresh: bool = False) -> None:
+        """Draw what the view shows, reading what is not kept; `fresh`: read it whatever is
+        kept (ctrl+r)."""
 
     def back(self) -> bool:
         """esc: up one level; False at the top."""
@@ -399,6 +426,15 @@ def revoked_or_expired_token(token: dict[str, Any]) -> bool:
 
 # --- Folder ---------------------------------------------------------------------------------------
 
+REMEMBERED_PATHS = (
+    ("spa_dir", "the built app"),
+    ("spa_lock", "the app's lock"),
+    ("sdk_wheel", "the SDK wheel"),
+    ("key", "the signing key"),
+    ("package_built", "the last package"),
+)
+"""The paths a folder remembers, as `c` offers to forget them."""
+
 
 class FolderView(View):
     NAME = "Folder"
@@ -415,6 +451,8 @@ class FolderView(View):
         Binding("n", "new", "new plugin"),
         Binding("a", "app", "app folder"),
         Binding("w", "wheel", "SDK wheel"),
+        Binding("c", "forget_path", "forget a path"),
+        Binding("x", "forget_folder", "forget folder"),
         Binding("r", "reload", "refresh"),
     ]
 
@@ -427,7 +465,7 @@ class FolderView(View):
     def enter_hint(self) -> str | None:
         return "switch folder"
 
-    def reload(self) -> None:
+    def reload(self, fresh: bool = False) -> None:
         table = self.query_one(Table)
         current = self.session.folder
         folders = self.session.folders()
@@ -509,6 +547,8 @@ class FolderView(View):
                 OK if wheel else FAILED,
                 f"{cell(wheel.path)} ({wheel.origin})" if wheel else "none in dist/: w chooses it",
             )
+        key = values.get("key")
+        line("key", OK if key else NONE, cell(key) if key else "none remembered: p asks for it")
         validated = values.get("validated")
         line(
             "validate",
@@ -544,6 +584,11 @@ class FolderView(View):
             return self.session.folder is not None and self.session.folder.has_backend
         if action == "upload":
             return self._package() is not None
+        if action == "forget_folder":
+            return self._selected() is not None
+        if action == "forget_path":
+            selected = self._selected()
+            return selected is not None and bool(self._remembered_paths(selected))
         return True
 
     def _package(self) -> str | None:
@@ -551,7 +596,76 @@ class FolderView(View):
         return package if package and Path(package).is_file() else None
 
     def action_reload(self) -> None:
-        self.main.action_reload()
+        # Nothing here is read from a market: never held back by ctrl+r's wait.
+        self.reload()
+
+    # --- forgetting what is remembered ------------------------------------------------------------
+
+    def _remembered_paths(self, folder: detect.PluginFolder) -> list[tuple[str, str, str]]:
+        """(name, what it is, path) of each path remembered for `folder`."""
+        values = self.session.values(folder)
+        return [(name, what, values[name]) for name, what in REMEMBERED_PATHS if values.get(name)]
+
+    def action_forget_folder(self) -> None:
+        folder = self._selected()
+        if folder is None:
+            return
+
+        def forget() -> None:
+            self.session.forget_folder(folder)
+            self.main.say(f"✓ forgot {cell(folder.path)}; nothing on disk changed", GREEN)
+            self.main.folder_changed()
+
+        self.main.confirm(
+            "Forget a plugin folder",
+            f"Forget {cell(folder.plugin_id)} at {cell(folder.path)}?",
+            forget,
+            consequence="It leaves this list with everything remembered for it (app, lock, "
+            "wheel, key, package, build). Only the memory changes: the folder and its files stay. "
+            "o opens it again.",
+            runs=False,
+        )
+
+    def action_forget_path(self) -> None:
+        folder = self._selected()
+        if folder is None:
+            return
+        remembered = {what: (name, path) for name, what, path in self._remembered_paths(folder)}
+        if not remembered:
+            self.main.say("nothing remembered for this folder")
+            return
+
+        def forget(what: str) -> None:
+            name, path = remembered[what]
+
+            def forgotten() -> None:
+                self.session.forget(folder, name)
+                self.main.say(f"✓ forgot {what}; {cell(path)} stays on disk", GREEN)
+                self.reload()
+                self.refresh_bindings_soon()
+
+            self.main.confirm(
+                "Forget a remembered path",
+                f"Forget {what} {cell(path)} for {cell(folder.plugin_id)}?",
+                forgotten,
+                consequence="Only the memory changes: the file stays. The next command finds "
+                "it again or asks."
+                + (" The key is no longer offered in any folder." if name == "key" else ""),
+                runs=False,
+            )
+
+        self.main.popup(
+            f"Forget a path of {folder.plugin_id}",
+            [
+                Pick(
+                    "what",
+                    "Which remembered path to forget:",
+                    [Choice(what, cell(path)) for what, (_name, path) in remembered.items()],
+                )
+            ],
+            lambda values: forget(values["what"]),
+            runs=False,
+        )
 
     def action_open(self) -> None:
         self.main.ask(
@@ -781,7 +895,7 @@ class FolderView(View):
                 self._show_problems(f"validate {folder.plugin_id}: failed", result)
             self.reload()
 
-        self.main.run(command, busy="validating", done=done, changes=False)
+        self.main.run(command, busy="validating", done=done)
 
     def action_pack(self) -> None:
         folder = self.session.folder
@@ -900,7 +1014,7 @@ LIST, PLUGIN, BUILD = "list", "plugin", "build"
 class PluginsView(MarketView):
     NAME = "Plugins"
     BINDINGS = [
-        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="← → [ ]"),
         Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
         Binding("n", "new_version", "new version"),
         Binding("b", "choose_build", "build"),
@@ -926,6 +1040,8 @@ class PluginsView(MarketView):
         self.plugin: str | None = None
         self.build: Row | None = None
         self.listing: dict[str, Any] = {}
+        # The builds the market has for the plugin, which may be more than its view's first page.
+        self.builds_count = 0
         self.market_has_versions: bool | None = None
         """Whether the market keeps versions (`market dev plugins show` lists them); False for an
         older one, whose Versions tab shows the Store page's published versions; None before the
@@ -1044,21 +1160,21 @@ class PluginsView(MarketView):
 
     # --- loading -------------------------------------------------------------------------------
 
-    def reload(self) -> None:
+    def reload(self, fresh: bool = False) -> None:
         if not self.signed_in():
             self.not_signed_in(self.query_one("#plugin-list", Table))
             return
         if self.level == LIST:
-            self._load_plugins()
+            self._load_plugins(fresh=fresh)
         elif self.level == PLUGIN:
-            self._load_tab()
+            self._load_plugin(fresh=fresh)
         else:
-            self._load_build_tab()
+            self._load_build_tab(fresh=fresh)
 
     def action_reload(self) -> None:
         self.main.action_reload()
 
-    def _load_plugins(self) -> None:
+    def _load_plugins(self, *, fresh: bool = False) -> None:
         def done(result: CommandResult) -> None:
             table = self.query_one("#plugin-list", Table)
             if not result.ok:
@@ -1079,47 +1195,90 @@ class PluginsView(MarketView):
                         ),
                         data=row,
                     )
-                    for row in results(result.data)
+                    for row in results(lookup(result.data, "plugins"))
                 ]
             )
 
-        self.main.load(["market", "dev", "plugins", "list"], busy="loading plugins", done=done)
+        self.main.view(market_views.PLUGINS, busy="loading plugins", done=done, fresh=fresh)
 
-    def _load_tab(self) -> None:
-        tab = self._tab()
-        if tab == "Builds":
-            self._load_builds()
-        elif tab == "Versions":
-            self._load_versions(announce=True)
-        else:
-            self._load_listing()
+    def _view_path(self) -> str:
+        """The open plugin's view: every tab of it, and what its writes answer with."""
+        assert self.plugin is not None
+        return market_views.plugin_view(self.plugin)
 
-    def _load_builds(self) -> None:
+    def _load_plugin(
+        self, *, fresh: bool = False, select: str | None = None, announce: bool = False
+    ) -> None:
+        """Draw the open plugin's Builds, Listing and Versions from its one view. `select`: the
+        version to select. `announce`: say the plugin's `attention` too (when the person opens
+        Versions, not after their own change, whose outcome it would hide)."""
         plugin = self.plugin
         assert plugin is not None
 
         def done(result: CommandResult) -> None:
-            if self.plugin != plugin:
-                return
-            table = self.query_one("#builds", Table)
-            if not result.ok:
-                table.set_rows([])
-                table.set_empty(presenting.failure_lines(result)[0])
-                self.main.failed(result)
-                return
-            table.set_empty("no builds: upload one from Folder")
-            table.set_rows(
-                [self._build_row(row) for row in results(result.data)], select=self._pending_select
-            )
-            self._pending_select = None
-            for row in table.all_rows:
-                if still_checked(row.data.get("state")):
-                    self.watch_build(row.key)
-            self.refresh_bindings_soon()
+            if self.plugin == plugin:
+                self._draw_plugin(result, select=select, announce=announce)
 
-        self.main.load(
-            ["market", "dev", "builds", "list", plugin], busy="loading builds", done=done
-        )
+        if not self.main.view(self._view_path(), busy="loading the plugin", done=done, fresh=fresh):
+            table = self.query_one("#builds", Table)
+            if not table.all_rows:
+                table.set_empty("not loaded: another command is running; ctrl+r loads it")
+
+    def _draw_plugin(
+        self, result: CommandResult, *, select: str | None = None, announce: bool = False
+    ) -> None:
+        builds = self.query_one("#builds", Table)
+        versions = self.query_one("#versions", Table)
+        if not result.ok:
+            failure = presenting.failure_lines(result)[0]
+            for table in (builds, versions, self.query_one("#media", Table)):
+                table.set_rows([])
+                table.set_empty(failure)
+            self.query_one("#listing-text", TextPane).show(result_lines(result))
+            self.main.failed(result)
+            return
+        view = result.data if isinstance(result.data, dict) else {}
+        listing = view.get("listing")
+        self.listing = listing if isinstance(listing, dict) else {}
+        listed_versions = lookup(view, "plugin.versions")
+        self.market_has_versions = isinstance(listed_versions, list)
+        self.versions = results(listed_versions) if self.market_has_versions else []
+        self._draw_builds(view)
+        self._draw_listing("listing" in view)
+        if self.market_has_versions:
+            versions.set_empty("no versions: n makes one")
+            versions.set_rows(
+                [self._version_row(version) for version in self.versions], select=select
+            )
+        else:
+            # A market older than versions: the Store page's published versions.
+            versions.set_empty("no published versions")
+            versions.set_rows(
+                [self._version_row(version) for version in results(self.listing.get("versions"))],
+                select=select,
+            )
+        attention = lookup(view, "plugin.attention")
+        if announce and isinstance(attention, dict) and attention.get("message"):
+            red = attention.get("kind") in ATTENTION_RED
+            self.main.say(cell(attention.get("message")), RED if red else ORANGE)
+        self.refresh_bindings_soon()
+
+    def _draw_builds(self, view: dict[str, Any]) -> None:
+        table = self.query_one("#builds", Table)
+        if "builds" not in view:
+            self.builds_count = 0
+            table.set_rows([])
+            table.set_empty("this credential cannot read the plugin's builds")
+            return
+        table.set_empty("no builds: upload one from Folder")
+        rows = results(view.get("builds"))
+        count = lookup(view, "builds.count")
+        self.builds_count = count if isinstance(count, int) else len(rows)
+        table.set_rows([self._build_row(row) for row in rows], select=self._pending_select)
+        self._pending_select = None
+        for row in table.all_rows:
+            if still_checked(row.data.get("state")):
+                self.watch_build(row.key)
 
     def _build_row(self, row: dict[str, Any]) -> Row:
         state = row.get("state")
@@ -1138,90 +1297,28 @@ class PluginsView(MarketView):
             data=dict(row),
         )
 
-    def _load_listing(self, then: Callable[[], None] | None = None) -> None:
-        """Read the Store page; `then` runs once it is read, if it was."""
-        plugin = self.plugin
-        assert plugin is not None
-
-        def done(result: CommandResult) -> None:
-            if self.plugin != plugin:
-                return
-            if not result.ok:
-                self.listing = {}
-                self.query_one("#listing-text", TextPane).show(result_lines(result))
-                self.main.failed(result)
-                return
-            self.listing = result.data if isinstance(result.data, dict) else {}
-            self.query_one("#listing-text", TextPane).show(self._listing_text())
-            self.query_one("#media", Table).set_rows(
-                [
-                    Row(
-                        cell(media.get("sha256")),
-                        (
-                            cell(media.get("sha256")),
-                            cell(media.get("media_type")),
-                            cell(media.get("size")),
-                            ", ".join(cell(fit) for fit in media.get("fits") or []),
-                        ),
-                        data=media,
-                    )
-                    for media in results(self.listing.get("media"))
-                ]
-            )
-            if self.market_has_versions is False:
-                # A market older than versions: the Store page's published versions.
-                self.query_one("#versions", Table).set_rows(
-                    [
-                        self._version_row(version)
-                        for version in results(self.listing.get("versions"))
-                    ]
+    def _draw_listing(self, readable: bool) -> None:
+        pane = self.query_one("#listing-text", TextPane)
+        media = self.query_one("#media", Table)
+        if not readable:
+            pane.show("this credential cannot read the Store page", style=DIM)
+            media.set_rows([])
+            return
+        pane.show(self._listing_text())
+        media.set_rows(
+            [
+                Row(
+                    cell(item.get("sha256")),
+                    (
+                        cell(item.get("sha256")),
+                        cell(item.get("media_type")),
+                        cell(item.get("size")),
+                        ", ".join(cell(fit) for fit in item.get("fits") or []),
+                    ),
+                    data=item,
                 )
-            self.refresh_bindings_soon()
-            if self.market_has_versions is None:
-                # Whether the page goes with a version depends on it: read the versions too.
-                self._load_versions()
-            if then is not None:
-                then()
-
-        self.main.load(
-            ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
-        )
-
-    def _load_versions(self, *, select: str | None = None, announce: bool = False) -> None:
-        """Read the plugin's versions. `announce`: say the plugin's `attention` too (when the
-        person opens the tab, not after their own change, whose outcome it would hide)."""
-        plugin = self.plugin
-        assert plugin is not None
-
-        def done(result: CommandResult) -> None:
-            if self.plugin != plugin:
-                return
-            table = self.query_one("#versions", Table)
-            if not result.ok:
-                table.set_rows([])
-                table.set_empty(presenting.failure_lines(result)[0])
-                self.main.failed(result)
-                return
-            versions = lookup(result.data, "versions")
-            if not isinstance(versions, list):
-                self.market_has_versions = False
-                table.set_empty("no published versions")
-                self._load_listing()
-                return
-            self.market_has_versions = True
-            self.versions = results(versions)
-            table.set_empty("no versions: n makes one")
-            table.set_rows([self._version_row(version) for version in self.versions], select=select)
-            if self.query_one("#listing").display:
-                self.query_one("#listing-text", TextPane).show(self._listing_text())
-            attention = lookup(result.data, "attention")
-            if announce and isinstance(attention, dict) and attention.get("message"):
-                red = attention.get("kind") in ATTENTION_RED
-                self.main.say(cell(attention.get("message")), RED if red else ORANGE)
-            self.refresh_bindings_soon()
-
-        self.main.load(
-            ["market", "dev", "plugins", "show", plugin], busy="loading versions", done=done
+                for item in results(self.listing.get("media"))
+            ]
         )
 
     def _version_row(self, version: dict[str, Any]) -> Row:
@@ -1332,13 +1429,14 @@ class PluginsView(MarketView):
         self.query_one("#plugin-tabs", Tabs).show_tab("Builds")
         self.query_one("#builds", Table).set_rows([], select=None)
         self._show_level()
-        self._load_tab()
+        self._load_plugin()
 
     def action_tab(self, by: int) -> None:
         if self.level == PLUGIN:
             self.query_one("#plugin-tabs", Tabs).step(by)
             self._show_level()
-            self._load_tab()
+            # One view holds every tab: drawn again from the kept copy, or read once it is old.
+            self._load_plugin(announce=self._tab() == "Versions")
         elif self.level == BUILD:
             self.query_one("#build-tabs", Tabs).step(by)
             self.refresh_bindings_soon()
@@ -1358,7 +1456,7 @@ class PluginsView(MarketView):
         self._show_level()
         return True
 
-    def _load_build_tab(self) -> None:
+    def _load_build_tab(self, *, fresh: bool = False) -> None:
         build = self.build
         assert build is not None
         tabs = self.query_one("#build-tabs", Tabs)
@@ -1371,7 +1469,7 @@ class PluginsView(MarketView):
 
         pane.show("loading...", style=DIM)
         command = ["market", "dev", "builds", tab.lower(), build.key]
-        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
+        if not self.main.read(command, busy=f"loading {tab.lower()}", done=done, fresh=fresh):
             self.not_loaded(pane)
 
     # --- watching -------------------------------------------------------------------------------
@@ -1435,8 +1533,9 @@ class PluginsView(MarketView):
         if rows:
             table.set_rows(rows)
         if not still_checked(state):
-            # The market check ended: the build lists read while it ran are out of date.
-            self.main.forget_reads()
+            # The market check ended: the plugin views read while it ran are out of date. The
+            # row above already shows its state, so `b` offers it at once.
+            self.main.expire_views(market_views.PLUGINS)
             colour = GREEN if state == "ready" else RED
             self.main.say(f"build {cell(release)} is {state}", colour)
         self.refresh_bindings_soon()
@@ -1444,15 +1543,31 @@ class PluginsView(MarketView):
     # --- reloading ------------------------------------------------------------------------------
 
     def _then_reload(self, what: str) -> Callable[[CommandResult], None]:
+        """After a change: say its outcome, then draw the plugin again from the view the
+        change answered with (read again only when it brought none)."""
+
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
+                if result.code in CHANGED_MEANWHILE:
+                    self.main.say(
+                        f"{presenting.text(result.code)}: it changed meanwhile: shown again, "
+                        "try again",
+                        RED,
+                    )
+                    self._load_plugin()
                 return
             pending = presenting.pending_action_line(result.data)
             self.main.say(pending or f"✓ {what}", GREEN)
-            self._load_tab()
+            self._load_plugin()
 
         return done
+
+    def _write(
+        self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
+    ) -> bool:
+        """One request for a change of the open plugin, answered with its view."""
+        return self.main.run(command, busy=busy, done=done, view=self._view_path())
 
     # --- listing ------------------------------------------------------------------------------
 
@@ -1466,48 +1581,111 @@ class PluginsView(MarketView):
         return []
 
     def action_edit_draft(self) -> None:
+        self._edit_draft(None)
+
+    def _edit_draft(self, kept: str | None) -> None:
+        """Edit the Store page draft in $EDITOR and save it, with the revision shown. `kept`: the
+        file holding an edit refused because the page changed meanwhile, opened instead."""
         plugin = self.plugin
         assert plugin is not None
         if self.main.refused_while_busy():
+            self._say_kept(kept)
             return
         revision = self._revision()
         content = (
             lookup(self.listing, "open.content") or lookup(self.listing, "published.content") or {}
         )
-        edited = self.main.edit_text(
-            json.dumps(content, indent=2, ensure_ascii=False) + "\n", ".json"
-        )
-        if edited is None:
-            return
-        try:
-            draft = json.loads(edited)
-        except json.JSONDecodeError as error:
-            self.main.say(f"not saved: the draft is not JSON: {cell(error)}", RED)
-            return
-        if draft == content:
-            self.main.say("the draft is unchanged: nothing saved")
-            return
-        try:
-            handle, name = tempfile.mkstemp(suffix=".json", prefix="epicstaff-draft-")
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(edited)
-        except OSError as error:
-            self.main.say(f"not saved: cannot write the draft: {cell(error)}", RED)
-            return
+
+        def problem(edited: str) -> str | None:
+            try:
+                draft = json.loads(edited)
+            except json.JSONDecodeError as error:
+                return f"not saved: the draft is not JSON: {cell(error)}"
+            return "the draft is unchanged: nothing saved" if draft == content else None
 
         saved = (
             "draft saved: it goes to review with your next version"
             if self.market_has_versions is True
             else "draft saved"
         )
+        self._edit_and_save(
+            json.dumps(content, indent=2, ensure_ascii=False) + "\n",
+            kept,
+            _Edit(
+                suffix=".json",
+                prefix="epicstaff-draft-",
+                instead="`:market dev listing draft`",
+                problem=problem,
+                command=lambda name: [
+                    *("market", "dev", "listing", "draft", plugin, "--file", name),
+                    *revision,
+                ],
+                busy="saving the draft",
+                then=self._then_reload(saved),
+                again=self._edit_draft,
+            ),
+        )
+
+    def _edit_and_save(self, before: str, kept: str | None, edit: "_Edit") -> None:
+        """Open `before` (or the kept edit) in $EDITOR, write the edit to a file and send it in
+        one request. Refused because it changed meanwhile, the edit stays in its file and the
+        person is offered to open it again on top of what is there now."""
+        start = before
+        if kept is not None:
+            try:
+                start = Path(kept).read_text(encoding="utf-8")
+            except OSError as error:
+                self.main.say(f"cannot read your edit back from {kept}: {cell(error)}", RED)
+                return
+        edited = self.main.edit_text(start, edit.suffix, instead=edit.instead)
+        if edited is None:
+            self._say_kept(kept)
+            return
+        problem = edit.problem(edited)
+        if problem is not None:
+            unsendable = problem.startswith("not saved")
+            self.main.say(problem, RED if unsendable else DIM)
+            if kept is not None and unsendable:
+                Path(kept).write_text(edited, encoding="utf-8")
+                self._say_kept(kept)
+            elif kept is not None:
+                Path(kept).unlink(missing_ok=True)
+            return
+        try:
+            if kept is None:
+                handle, name = tempfile.mkstemp(suffix=edit.suffix, prefix=edit.prefix)
+                os.close(handle)
+            else:
+                name = kept
+            Path(name).write_text(edited, encoding="utf-8")
+        except OSError as error:
+            self.main.say(f"not saved: cannot write the edit: {cell(error)}", RED)
+            return
 
         def done(result: CommandResult) -> None:
-            Path(name).unlink(missing_ok=True)
-            self._then_reload(saved)(result)
+            edit.then(result)
+            if not result.ok and result.code in CHANGED_MEANWHILE:
+                self._offer_edit_again(name, edit.again)
+            else:
+                Path(name).unlink(missing_ok=True)
 
-        command = ["market", "dev", "listing", "draft", plugin, "--file", name, *revision]
-        if not self.main.run(command, busy="saving the draft", done=done):
-            Path(name).unlink(missing_ok=True)
+        if not self._write(edit.command(name), busy=edit.busy, done=done):
+            self._say_kept(name if kept is not None else None)
+            if kept is None:
+                Path(name).unlink(missing_ok=True)
+
+    def _offer_edit_again(self, name: str, again: Callable[[str], None]) -> None:
+        self.main.confirm(
+            "Changed meanwhile",
+            "Open your edit again, on top of what is there now?",
+            lambda: again(name),
+            consequence=f"Your edit is kept in {name}; it is sent with the current revision.",
+            runs=False,
+        )
+
+    def _say_kept(self, kept: str | None) -> None:
+        if kept is not None:
+            self.main.say(f"your edit is kept in {kept}", ORANGE)
 
     def action_add_media(self) -> None:
         plugin = self.plugin
@@ -1527,9 +1705,7 @@ class PluginsView(MarketView):
                 "--kind",
                 values["kind"],
             ]
-            self.main.run(
-                command, busy="uploading the image", done=self._then_reload("image added")
-            )
+            self._write(command, busy="uploading the image", done=self._then_reload("image added"))
 
         self.main.popup(
             "Add an image",
@@ -1553,7 +1729,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Delete an image",
             f"Delete image {row.key[:12]}… from the Store page of {cell(plugin)}?",
-            lambda: self.main.run(
+            lambda: self._write(
                 ["market", "dev", "listing", "media", "delete", plugin, row.key],
                 busy="deleting the image",
                 done=self._then_reload("image deleted"),
@@ -1568,7 +1744,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Submit the Store page",
             f"Submit the Store page draft of {cell(plugin)} for review?",
-            lambda: self.main.run(
+            lambda: self._write(
                 ["market", "dev", "listing", "submit", plugin, *self._revision()],
                 busy="submitting the draft",
                 done=self._then_reload("draft submitted"),
@@ -1582,7 +1758,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Discard the draft",
             f"Discard the Store page draft of {cell(plugin)}?",
-            lambda: self.main.run(
+            lambda: self._write(
                 ["market", "dev", "listing", "discard", plugin, *self._revision()],
                 busy="discarding the draft",
                 done=self._then_reload("draft discarded"),
@@ -1608,18 +1784,20 @@ class PluginsView(MarketView):
     def _then_versions(
         self, what: str | Callable[[CommandResult], str], select: str | None = None
     ) -> Callable[[CommandResult], None]:
-        """After a version change: say its outcome (`what`, or `what(result)`), then read the
-        versions again; the message is said first so it outlives the read."""
+        """After a version change: say its outcome (`what`, or `what(result)`), then draw the
+        versions again from the view it answered with; a change refused because the version
+        changed meanwhile draws the fresh view the refusal brought."""
 
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
                 if result.code in CHANGED_MEANWHILE:
                     self.main.say(
-                        f"{presenting.text(result.code)}: it changed meanwhile: reloaded, try again",
+                        f"{presenting.text(result.code)}: it changed meanwhile: shown again, "
+                        "try again",
                         RED,
                     )
-                    self._load_versions(select=select)
+                    self._load_plugin(select=select)
                 return
             said = what(result) if callable(what) else what
             if lookup(result.data, "build_cleared") is True:
@@ -1627,12 +1805,18 @@ class PluginsView(MarketView):
             else:
                 what_now = said
             self.main.say(f"✓ {what_now}", GREEN)
-            self._load_versions(select=select)
+            self._load_plugin(select=select)
 
         return done
 
     def _with_builds(self, then: Callable[[list[dict[str, Any]]], None]) -> None:
-        """Read every build of the plugin, then ask the person about them."""
+        """Ask the person about the plugin's builds as shown: the plugin's view, with the states
+        the builds being watched reached since. When the view holds only the first page of more,
+        every build is read (`builds list --all`, kept like a view), the shown states on top."""
+        shown = [row.data for row in self.query_one("#builds", Table).all_rows]
+        if self.builds_count <= len(shown):
+            then(shown)
+            return
         plugin = self.plugin
         assert plugin is not None
 
@@ -1640,11 +1824,16 @@ class PluginsView(MarketView):
             if not result.ok:
                 self.main.failed(result)
                 return
-            if self.plugin == plugin:
-                then(results(result.data))
+            if self.plugin != plugin:
+                return
+            watched = {cell(build.get("release_id")): build for build in shown}
+            every = results(result.data)
+            then([watched.get(cell(build.get("release_id")), build) for build in every])
 
-        self.main.load(
-            ["market", "dev", "builds", "list", plugin, "--all"], busy="loading builds", done=done
+        self.main.read(
+            ["market", "dev", "builds", "list", plugin, "--all"],
+            busy="reading every build",
+            done=done,
         )
 
     def _build_choice_list(self, ready: dict[str, dict[str, Any]], none_help: str) -> list[Choice]:
@@ -1675,7 +1864,7 @@ class PluginsView(MarketView):
                     command += ["--build", cell(build.get("release_id"))]
                 if values["whats_new"].strip():
                     command += ["--whats-new", values["whats_new"].strip()]
-                self.main.run(
+                self._write(
                     command,
                     busy="creating the version",
                     done=self._then_versions(f"{cell(plugin)} {cell(name)} created", name),
@@ -1718,7 +1907,7 @@ class PluginsView(MarketView):
             def choose(values: dict[str, Any]) -> None:
                 build = ready.get(values["build"])
                 words = ["--build", cell(build.get("release_id"))] if build else ["--no-build"]
-                self.main.run(
+                self._write(
                     self._version_command(plugin, version, "set", *words),
                     busy="choosing the build",
                     done=self._then_versions(f"{name}: build chosen", name),
@@ -1744,38 +1933,36 @@ class PluginsView(MarketView):
         self._with_builds(ask)
 
     def action_edit_whats_new(self) -> None:
+        self._edit_whats_new(None)
+
+    def _edit_whats_new(self, kept: str | None) -> None:
+        """Edit the selected version's What's new in $EDITOR and save it, with the revision
+        shown. `kept`: the file holding an edit refused because the version changed meanwhile."""
         version = self._version()
         plugin = self.plugin
         if version is None or plugin is None or self.main.refused_while_busy():
+            self._say_kept(kept)
             return
         name = version["name"]
         before = version.get("whats_new") if isinstance(version.get("whats_new"), str) else ""
-        edited = self.main.edit_text(
+        self._edit_and_save(
             before,
-            ".md",
-            instead=f"`:market dev versions set {cell(self.plugin)} {name} --whats-new-file`",
+            kept,
+            _Edit(
+                suffix=".md",
+                prefix="epicstaff-whats-new-",
+                instead=f"`:market dev versions set {cell(plugin)} {name} --whats-new-file`",
+                problem=lambda edited: (
+                    "What's new is unchanged: nothing saved" if edited == before else None
+                ),
+                command=lambda file_name: self._version_command(
+                    plugin, version, "set", "--whats-new-file", file_name
+                ),
+                busy="saving What's new",
+                then=self._then_versions(f"{name}: What's new saved", name),
+                again=self._edit_whats_new,
+            ),
         )
-        if edited is None:
-            return
-        if edited == before:
-            self.main.say("What's new is unchanged: nothing saved")
-            return
-        try:
-            handle, file_name = tempfile.mkstemp(suffix=".md", prefix="epicstaff-whats-new-")
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(edited)
-        except OSError as error:
-            self.main.say(f"not saved: cannot write What's new: {cell(error)}", RED)
-            return
-        saved = self._then_versions(f"{name}: What's new saved", name)
-
-        def done(result: CommandResult) -> None:
-            Path(file_name).unlink(missing_ok=True)
-            saved(result)
-
-        command = self._version_command(plugin, version, "set", "--whats-new-file", file_name)
-        if not self.main.run(command, busy="saving What's new", done=done):
-            Path(file_name).unlink(missing_ok=True)
 
     def action_rename_version(self) -> None:
         version = self._version()
@@ -1786,7 +1973,7 @@ class PluginsView(MarketView):
 
         def rename(new_name: str) -> None:
             new_name = new_name.strip()
-            self.main.run(
+            self._write(
                 self._version_command(plugin, version, "rename", new_name),
                 busy="renaming",
                 done=self._then_versions(f"{name} renamed {cell(new_name)}", new_name),
@@ -1816,26 +2003,19 @@ class PluginsView(MarketView):
 
         submitted = self._then_versions(outcome, name)
 
-        def ask(page: dict[str, Any] | None) -> None:
-            self.main.confirm(
-                "Submit for review",
-                f"Submit {cell(plugin)} {name}{with_build} for review?",
-                lambda: self.main.run(
-                    self._version_command(plugin, version, "submit"),
-                    busy="submitting",
-                    done=submitted,
-                ),
-                consequence=f"{store_page_going(page)} An administrator reviews them together; "
-                "the version is published once approved.",
-            )
-
-        def read(result: CommandResult) -> None:
-            if self.plugin == plugin:
-                ask(result.data if result.ok and isinstance(result.data, dict) else None)
-
-        # What of the Store page goes with it, as the page is now.
-        self.main.load(
-            ["market", "dev", "listing", "show", plugin], busy="reading the Store page", done=read
+        # What of the Store page goes with it, as the plugin's view shows the page; none read
+        # (a token without `listing:read`): it is not known.
+        page = self.listing if self.listing else None
+        self.main.confirm(
+            "Submit for review",
+            f"Submit {cell(plugin)} {name}{with_build} for review?",
+            lambda: self._write(
+                self._version_command(plugin, version, "submit"),
+                busy="submitting",
+                done=submitted,
+            ),
+            consequence=f"{store_page_going(page)} An administrator reviews them together; "
+            "the version is published once approved.",
         )
 
     def action_withdraw_version(self) -> None:
@@ -1847,7 +2027,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Withdraw from review",
             f"Take {cell(self.plugin)} {name} out of review?",
-            lambda: self.main.run(
+            lambda: self._write(
                 self._version_command(plugin, version, "withdraw"),
                 busy="withdrawing",
                 done=self._then_versions(f"{name} withdrawn from review", name),
@@ -1864,7 +2044,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Delete a version",
             f"Delete the draft version {cell(self.plugin)} {name}?",
-            lambda: self.main.run(
+            lambda: self._write(
                 self._version_command(plugin, version, "delete"),
                 busy="deleting the version",
                 done=self._then_versions(f"{name} deleted"),
@@ -1874,21 +2054,9 @@ class PluginsView(MarketView):
         )
 
     def _then_deprecation(self, what: str) -> Callable[[CommandResult], None]:
-        """After a deprecation changes the Store page: read the page again, for the revision the
-        next one sends, then the versions."""
-
-        def done(result: CommandResult) -> None:
-            if not result.ok:
-                self.main.failed(result)
-                return
-            pending = presenting.pending_action_line(result.data)
-            self.main.say(pending or f"✓ {what}", GREEN)
-            if self.market_has_versions:
-                self._load_listing(then=self._load_versions)
-            else:
-                self._load_listing()
-
-        return done
+        """After a deprecation changes the Store page: the plugin drawn again from the view it
+        answered with, which holds the page's revision the next change sends."""
+        return self._then_reload(what)
 
     def action_deprecate(self) -> None:
         version = self._version()
@@ -1899,7 +2067,7 @@ class PluginsView(MarketView):
         self.main.ask(
             "Deprecate a version",
             f"Deprecate {cell(plugin)} {name}. The message its users see:",
-            lambda message: self.main.run(
+            lambda message: self._write(
                 [
                     "market",
                     "dev",
@@ -1925,7 +2093,7 @@ class PluginsView(MarketView):
         self.main.confirm(
             "Undeprecate a version",
             f"Withdraw the deprecation of {cell(plugin)} {name}?",
-            lambda: self.main.run(
+            lambda: self._write(
                 ["market", "dev", "versions", "undeprecate", plugin, name, *self._revision()],
                 busy="withdrawing the deprecation",
                 done=self._then_deprecation(f"{name} no longer deprecated"),
@@ -2005,7 +2173,7 @@ class KeysView(MarketView):
         }
         return rules.get(action, True)
 
-    def reload(self) -> None:
+    def reload(self, fresh: bool = False) -> None:
         local = self._local_keys()
         if not self.signed_in():
             self._show(local, [])
@@ -2014,9 +2182,9 @@ class KeysView(MarketView):
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
-            self._show(local, results(result.data) if result.ok else [])
+            self._show(local, results(lookup(result.data, "keys")) if result.ok else [])
 
-        self.main.load(["market", "dev", "keys", "list", "--all"], busy="loading keys", done=done)
+        self.main.view(market_views.KEYS, busy="loading keys", done=done, fresh=fresh)
 
     def _local_keys(self) -> dict[str, str]:
         """key id -> secret key file, for the key files known here."""
@@ -2084,7 +2252,7 @@ class KeysView(MarketView):
             if self.uploads and current is not None and current.key == row.key:
                 pane.show(result_lines(result))
 
-        if not self.main.load(
+        if not self.main.read(
             ["market", "dev", "keys", "uploads", row.key], busy="loading uploads", done=done
         ):
             self.not_loaded(pane)
@@ -2166,7 +2334,7 @@ class KeysView(MarketView):
                 self.main.say(f"✓ registered {row.key}", GREEN)
                 self.reload()
 
-            self.main.run(command, busy="registering the key", done=done)
+            self.main.run(command, busy="registering the key", done=done, view=market_views.KEYS)
 
         self.main.popup(
             f"Register key {row.key}",
@@ -2205,6 +2373,7 @@ class KeysView(MarketView):
                 ["market", "dev", "keys", "revoke", identifier],
                 busy="revoking the key",
                 done=revoked,
+                view=market_views.KEYS,
             ),
             consequence="The market refuses every build it signs from now on. "
             "This cannot be undone.",
@@ -2215,12 +2384,13 @@ class KeysView(MarketView):
 # --- Account ------------------------------------------------------------------------------------
 
 ACCOUNT_TABS = ("Profile", "Two-factor", "Sessions", "Pending", "Tokens")
+LISTED_ACCOUNT_TABS = ("Sessions", "Pending", "Tokens")
 
 
 class AccountView(MarketView):
     NAME = "Account"
     BINDINGS = [
-        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="← → [ ]"),
         Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
         Binding("e", "name", "display name"),
         Binding("P", "password", "password"),
@@ -2344,39 +2514,48 @@ class AccountView(MarketView):
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         self.refresh_bindings_soon()
 
-    def reload(self) -> None:
+    def reload(self, fresh: bool = False) -> None:
         text = self.query_one("#account-text", TextPane)
         table = self.query_one("#account-rows", Table)
         if not self.signed_in():
             text.show("not signed in — press S to sign in", style=DIM)
             self.not_signed_in(table)
             return
+
+        def done(result: CommandResult) -> None:
+            self._draw(result)
+
+        if not self.main.view(
+            market_views.ACCOUNT, busy="loading the account", done=done, fresh=fresh
+        ):
+            if self._tab() in LISTED_ACCOUNT_TABS:
+                table.set_rows([])
+                table.set_empty("not loaded: another command is running; ctrl+r loads it")
+            else:
+                self.not_loaded(text)
+
+    def _draw(self, result: CommandResult) -> None:
+        """Draw the tab shown from the account's one view."""
+        text = self.query_one("#account-text", TextPane)
+        table = self.query_one("#account-rows", Table)
         tab = self._tab()
+        if not result.ok:
+            text.show(result_lines(result))
+            table.set_rows([])
+            table.set_empty(presenting.failure_lines(result)[0])
+            self.main.failed(result)
+            return
+        view = result.data if isinstance(result.data, dict) else {}
+        enabled = lookup(view, "two_factor.enabled")
+        self._two_factor_enabled = enabled if isinstance(enabled, bool) else None
         if tab == "Profile":
-
-            def profile(result: CommandResult) -> None:
-                if self._tab() == tab:
-                    text.show(result_lines(result))
-
-            if not self.main.load(["market", "whoami"], busy="loading the account", done=profile):
-                self.not_loaded(text)
+            text.show(part_lines(view, "profile"))
         elif tab == "Two-factor":
-
-            def shown(result: CommandResult) -> None:
-                if self._tab() != tab:
-                    return
-                enabled = lookup(result.data, "enabled") if result.ok else None
-                self._two_factor_enabled = enabled if isinstance(enabled, bool) else None
-                text.show(result_lines(result))
-                self.refresh_bindings_soon()
-
-            if not self.main.load(
-                ["market", "account", "two-factor", "status"], busy="loading two-factor", done=shown
-            ):
-                self.not_loaded(text)
+            text.show(part_lines(view, "two_factor"))
         elif tab == "Sessions":
             self._rows(
-                ["market", "account", "sessions", "list"],
+                view,
+                "sessions",
                 ["LABEL", "CREATED", "LAST SEEN", "EXPIRES", "ID"],
                 lambda row: (
                     cell(row.get("label")) + (" (this one)" if row.get("current") else ""),
@@ -2388,7 +2567,8 @@ class AccountView(MarketView):
             )
         elif tab == "Pending":
             self._rows(
-                ["market", "account", "pending", "list", "--status", "pending"],
+                view,
+                "pending_actions",
                 ["STATUS", "SUMMARY", "TOKEN", "EXPIRES", "ID"],
                 lambda row: (
                     cell(row.get("status")),
@@ -2399,10 +2579,9 @@ class AccountView(MarketView):
                 ),
             )
         else:
-            command = self._tokens()
             self._rows(
-                # --all: the hidden revoked and expired tokens must not take a page's places.
-                [*command, "list", *(["--all"] if command[1] == "dev" else [])],
+                view,
+                "tokens",
                 ["LABEL", "SCOPES", "EXPIRES", "LAST USED", "ID"],
                 lambda row: (
                     cell(row.get("label")),
@@ -2412,6 +2591,7 @@ class AccountView(MarketView):
                     cell(row.get("id")),
                 ),
             )
+        self.refresh_bindings_soon()
 
     def _tokens(self) -> list[str]:
         account = self.session.account
@@ -2419,35 +2599,27 @@ class AccountView(MarketView):
 
     def _rows(
         self,
-        command: list[str],
+        view: dict[str, Any],
+        part: str,
         headers: list[str],
         cells: Callable[[dict[str, Any]], tuple[str, ...]],
     ) -> None:
         table = self.query_one("#account-rows", Table)
         table.set_headers(headers)
-        tab = self._tab()
-
-        def done(result: CommandResult) -> None:
-            if self._tab() != tab:
-                return
-            if not result.ok:
-                table.set_rows([])
-                table.set_empty(presenting.failure_lines(result)[0])
-                self.main.failed(result)
-                return
-            table.set_empty("(none)")
-            rows = [Row(cell(row.get("id")), cells(row), data=row) for row in results(result.data)]
-            if tab == "Tokens" and self.revoked is not None:
-                self.revoked.set_rows(rows)
-            else:
-                table.set_rows(rows)
-            self.refresh_bindings_soon()
-
-        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
+        if part not in view:
             table.set_rows([])
-            table.set_empty("not loaded: another command is running; ctrl+r loads it")
+            table.set_empty("not readable with this credential")
+            return
+        table.set_empty("(none)")
+        rows = [Row(cell(row.get("id")), cells(row), data=row) for row in results(view[part])]
+        if part == "tokens" and self.revoked is not None:
+            self.revoked.set_rows(rows)
+        else:
+            table.set_rows(rows)
 
     def _act(self, command: list[str], busy: str, what: str) -> None:
+        """One request, answered with the account's view, which the tab is drawn from."""
+
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
@@ -2455,7 +2627,7 @@ class AccountView(MarketView):
                 self.main.say(presenting.pending_action_line(result.data) or f"✓ {what}", GREEN)
             self.reload()
 
-        self.main.run(command, busy=busy, done=done)
+        self.main.run(command, busy=busy, done=done, view=market_views.ACCOUNT)
 
     def action_name(self) -> None:
         self.main.ask(
@@ -2573,7 +2745,12 @@ class AccountView(MarketView):
                 words += ["--scope", scope]
             if values["days"].strip():
                 words += ["--days", values["days"].strip()]
-            self.main.run(words, busy="creating the token", done=self._token_created)
+            self.main.run(
+                words,
+                busy="creating the token",
+                done=self._token_created,
+                view=market_views.ACCOUNT,
+            )
 
         self.main.popup(
             "New CI token",
@@ -2625,7 +2802,10 @@ class AccountView(MarketView):
             "Revoke a CI token",
             f"Revoke token {row.cells[0]}?",
             lambda: self.main.run(
-                [*self._tokens(), "revoke", row.key], busy="revoking the token", done=revoked
+                [*self._tokens(), "revoke", row.key],
+                busy="revoking the token",
+                done=revoked,
+                view=market_views.ACCOUNT,
             ),
             consequence="Whatever uses it stops working at once. This cannot be undone.",
             destructive=True,
@@ -2810,7 +2990,7 @@ def submission_line(release: Any) -> str:
 class ReviewView(MarketView):
     NAME = "Review"
     BINDINGS = [
-        Binding("right_square_bracket", "tab(1)", "tabs", key_display="[ ]"),
+        Binding("right_square_bracket", "tab(1)", "tabs", key_display="← → [ ]"),
         Binding("left_square_bracket", "tab(-1)", "tabs", show=False),
         Binding("a", "approve", "approve"),
         Binding("r", "reject", "reject"),
@@ -2822,10 +3002,9 @@ class ReviewView(MarketView):
         super().__init__(main)
         self.release: Row | None = None
         self.read_release: dict[str, Any] | None = None
-        """The release, as read with `releases show` when its details opened and shown at their
-        top: a decision names its submission, never the queue's, which may be older."""
-        self.unread_tabs: set[str] = set()
-        """The tabs not read yet since the release opened: their first read is fresh."""
+        """The release, as its view (`/views/review/<id>`) showed it, at the details' top: a
+        decision names its submission, never the queue's, which may be older. A submission
+        changed since is refused by the market (`submission_changed`), never decided."""
 
     def compose(self) -> ComposeResult:
         yield Table(
@@ -2873,10 +3052,13 @@ class ReviewView(MarketView):
         }
         return rules.get(action, True) and self.signed_in()
 
-    def reload(self) -> None:
+    def reload(self, fresh: bool = False) -> None:
         table = self.query_one("#queue", Table)
         if not self.signed_in():
             self.not_signed_in(table)
+            return
+        if self.release is not None:
+            self._load_release(self.release, fresh=fresh)
             return
 
         def done(result: CommandResult) -> None:
@@ -2899,16 +3081,12 @@ class ReviewView(MarketView):
                         ),
                         data=row,
                     )
-                    for row in results(result.data)
+                    for row in results(lookup(result.data, "releases"))
                 ]
             )
             self.refresh_bindings_soon()
 
-        self.main.load(
-            ["market", "admin", "releases", "list", "--state", "in_review"],
-            busy="loading the queue",
-            done=done,
-        )
+        self.main.view(market_views.REVIEW, busy="loading the queue", done=done, fresh=fresh)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         row = self.query_one("#queue", Table).current
@@ -2916,7 +3094,6 @@ class ReviewView(MarketView):
             return
         self.release = row
         self.read_release = None
-        self.unread_tabs = set(RELEASE_TABS)
         self.query_one("#review-tabs", Tabs).show_tab(WHAT_SHIPS)
         self.query_one("#queue").display = False
         self.query_one("#release").display = True
@@ -2924,9 +3101,8 @@ class ReviewView(MarketView):
         self.refresh_bindings_soon()
         self._load_release(row)
 
-    def _load_release(self, release: Row) -> None:
-        """Read the release fresh, never kept, then its tab: what the reviewer reads is what a
-        decision names."""
+    def _load_release(self, release: Row, *, fresh: bool = False) -> None:
+        """The release's view, then its tab: a reviewer reads what a decision names."""
         pane = self.query_one("#review-text", TextPane)
 
         def done(result: CommandResult) -> None:
@@ -2936,12 +3112,13 @@ class ReviewView(MarketView):
                 pane.show(result_lines(result))
                 self.main.failed(result)
                 return
-            self.read_release = result.data if isinstance(result.data, dict) else {}
-            self._load_tab()
+            read = lookup(result.data, "release")
+            self.read_release = read if isinstance(read, dict) else {}
+            self._load_tab(fresh=fresh)
 
         pane.show("loading...", style=DIM)
-        command = ["market", "admin", "releases", "show", release.key]
-        if not self.main.load(command, busy="loading the release", done=done, fresh=True):
+        path = market_views.release_view(release.key)
+        if not self.main.view(path, busy="loading the release", done=done, fresh=fresh):
             self.not_loaded(pane)
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -2952,7 +3129,7 @@ class ReviewView(MarketView):
         self.refresh_bindings_soon()
         self._load_tab()
 
-    def _load_tab(self) -> None:
+    def _load_tab(self, *, fresh: bool = False) -> None:
         release = self.release
         assert release is not None
         if self.read_release is None:
@@ -2971,9 +3148,7 @@ class ReviewView(MarketView):
 
         pane.show("loading...", style=DIM)
         command = ["market", "admin", "releases", tab.lower(), release.key]
-        fresh = tab in self.unread_tabs
-        self.unread_tabs.discard(tab)
-        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done, fresh=fresh):
+        if not self.main.read(command, busy=f"loading {tab.lower()}", done=done, fresh=fresh):
             self.not_loaded(pane)
 
     def action_back(self) -> None:
@@ -2991,13 +3166,16 @@ class ReviewView(MarketView):
         return True
 
     def _decided(self, what: str) -> Callable[[CommandResult], None]:
+        """After a decision: back to the queue, drawn from the view the decision answered with
+        (a refusal for `submission_changed` brings the fresh queue too)."""
+
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
                 if result.code == "submission_changed":
                     self.main.say(
-                        "it was submitted again since the queue was read: reloaded, read it again "
-                        "before deciding",
+                        "it was submitted again since the queue was read: shown again, read it "
+                        "again before deciding",
                         RED,
                     )
                     self.back()
@@ -3025,7 +3203,8 @@ class ReviewView(MarketView):
                 RED,
             )
             self.back()
-            self.main.forget_reads()  # the queue is read again, not taken from what is kept
+            # The queue is read again, not taken from what is kept.
+            self.main.expire_views(market_views.REVIEW)
             with self.main.keeping_message():
                 self.reload()
             return None
@@ -3042,6 +3221,7 @@ class ReviewView(MarketView):
                     ["market", "admin", "releases", "approve", row.key, *submission],
                     busy="approving",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} approved"),
+                    view=market_views.REVIEW,
                 ),
                 consequence=f"{approval_covers(row, self.read_release)} It is published: every "
                 "EpicStaff that uses this market can install it.",
@@ -3068,6 +3248,7 @@ class ReviewView(MarketView):
                     ],
                     busy="rejecting",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} rejected"),
+                    view=market_views.REVIEW,
                 ),
                 expect=2,
             )
@@ -3094,7 +3275,6 @@ class ReviewView(MarketView):
                         if not result.ok
                         else self.main.say(f"✓ saved {cell(path)}", GREEN)
                     ),
-                    changes=False,
                 )
 
             self.main.ask(

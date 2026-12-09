@@ -12,6 +12,7 @@ import socket
 import sys
 from typing import Any
 
+from epicstaff_store.cli.market_service import views
 from epicstaff_store.cli.market_service.call import Call, Done, leaf
 from epicstaff_store.cli.market_service.client import MarketClient, MarketError
 from epicstaff_store.cli.market_service.confirm import CODE_PROMPT, PASSWORD_PROMPT
@@ -117,6 +118,8 @@ def login(call: Call) -> Any:
         path = store_profile(origin, profile, make_default=arguments.default)
     except CredentialsError as error:
         raise UsageError(str(error)) from None
+    # The profile may have held another account: none of its reads may show for this one.
+    views.forget(origin, name)
     call.output.note(
         f"signed in to {origin} as {shown(profile.email)} ({shown(profile.role)}), "
         f"profile {name}, {profile.kind.replace('_', ' ')}"
@@ -236,6 +239,7 @@ def logout(call: Call) -> Any:
             forget_profile(origin, profile.name)
         except CredentialsError as error:
             raise UsageError(str(error)) from None
+        views.forget(origin, profile.name)
         results.append({"profile": profile.name, "kind": profile.kind, "ended_on_market": ended})
         if profile.is_session:
             call.output.note(f"signed out: the CLI session of profile {profile.name} ended")

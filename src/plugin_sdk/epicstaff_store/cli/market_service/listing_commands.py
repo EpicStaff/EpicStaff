@@ -246,7 +246,7 @@ def add_media(call: Call) -> Any:
         raise UsageError(f"{path} is not a PNG, JPEG, WebP or SVG image (by its extension)")
     try:
         with path.open("rb") as file:
-            return call.client.upload_raw(
+            return call.upload_raw(
                 f"{_base(call)}/media", file, media_type, {"kind": call.arguments.kind}
             ).data
     except OSError as error:
