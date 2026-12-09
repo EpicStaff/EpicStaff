@@ -72,8 +72,7 @@ describe('FlowCardComponent subflow rows', () => {
             { ...PARENT, id: PAYROLL_ID, name: 'Payroll', entity_actions_allowed: [ActionCode.Read] },
         ]);
 
-        // "Who has access" needs only View on the subflow (and Roles Read, which the role grants).
-        expect(openSubflowMenu()).toEqual(['View sessions', 'Copy', 'View details', 'Who has access']);
+        expect(openSubflowMenu()).toEqual(['View sessions', 'Copy', 'View details']);
     });
 
     it("hands the subflow's own actions on to what its menu opens (its sessions dialog)", () => {

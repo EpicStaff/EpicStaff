@@ -25,9 +25,7 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     EditButtonComponent,
-    EntityAccessDialogService,
     FetchErrorStateComponent,
-    IconButtonComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
@@ -90,7 +88,6 @@ const KEPT_LINKS_NOTE =
         AppSvgIconComponent,
         DeleteButtonComponent,
         EditButtonComponent,
-        IconButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
         MatTooltip,
@@ -110,7 +107,6 @@ export class SecretsSectionComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly permissionsService = inject(PermissionsService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
-    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly usedByFilterSelect = viewChild.required<SelectComponent>('usedByFilterSelect');
     private readonly addSecretButton = viewChild('addSecretButton', { read: ButtonComponent });
     private readonly injector = inject(Injector);
@@ -143,16 +139,6 @@ export class SecretsSectionComponent implements OnInit {
                     .map((secret) => secret.id)
             )
     );
-    /** The secrets whose "Who has access" the user may open: View on the secret and Read on roles. */
-    private readonly accessViewableSecretIds = computed(() => {
-        if (!this.permissionsService.can(ResourceCode.Roles, ActionCode.Read)) return new Set<number>();
-        return new Set(
-            this.secretsStorageService
-                .secrets()
-                .filter((secret) => canOnEntity(secret, ActionCode.Read, this.permissionsService, ResourceCode.Secrets))
-                .map((secret) => secret.id)
-        );
-    });
 
     public readonly searchTerm = linkedSignal(() => this.search() ?? '');
     public readonly usedByFilterItems = USED_BY_FILTER_ITEMS;
@@ -216,10 +202,8 @@ export class SecretsSectionComponent implements OnInit {
             headerBadgeCount: this.usedByFilter() !== null ? this.secrets().length : 0,
         },
         { key: 'updated', label: 'UPDATED', width: '128px' },
-        ...(this.canDeleteSecrets() ||
-        this.valueChangeableSecretIds().size > 0 ||
-        this.accessViewableSecretIds().size > 0
-            ? [{ key: 'actions', label: 'ACTIONS', width: 'max-content', align: 'end' as const }]
+        ...(this.canDeleteSecrets() || this.valueChangeableSecretIds().size > 0
+            ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
             : []),
     ]);
 
@@ -259,18 +243,6 @@ export class SecretsSectionComponent implements OnInit {
 
     protected canChangeValueOfRow(row: TableRow): boolean {
         return this.valueChangeableSecretIds().has(row['id'] as number);
-    }
-
-    protected canViewAccessOfRow(row: TableRow): boolean {
-        return this.accessViewableSecretIds().has(row['id'] as number);
-    }
-
-    protected onWhoHasAccess(row: TableRow): void {
-        this.entityAccessDialog.open({
-            entityKind: 'secret',
-            entityId: row['id'] as number,
-            itemName: row['name'] as string,
-        });
     }
 
     public onChangeSecretValue(row: TableRow): void {

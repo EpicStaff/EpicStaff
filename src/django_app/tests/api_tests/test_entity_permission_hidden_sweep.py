@@ -502,7 +502,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     ),
     "graphs-recycle-bin-contents": _detail("flow", binned=True),
     "graphs-restore": _detail("flow", binned=True),
-    "graphs-role-access": _detail("flow"),
     "graphs-save-flow": _detail("flow", bodies={"post": {"save_version": 0}}),
     "graphs-subflow-usage": _detail("flow"),
     "graphs-storage-access-summary": _detail("flow"),
@@ -613,7 +612,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "agentdefinition-copy": _detail("agent", bodies={"post": {}}),
     "agentdefinition-recycle-bin-contents": _detail("agent", binned=True),
     "agentdefinition-restore": _detail("agent", binned=True),
-    "agentdefinition-role-access": _detail("agent"),
     "agentdefinition-bulk-restore": _body("agent", _ids, binned=True),
     "agentdefinition-export-jobs": _body("agent", _ids, masks=(_JOB_ID,)),
     "realtimeagentdefinition-detail": _detail("agent", names=_realtime_part),
@@ -680,7 +678,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "pythoncodetool-favorite": _detail("python_tool", bodies={"post": {}}),
     "pythoncodetool-recycle-bin-contents": _detail("python_tool", binned=True),
     "pythoncodetool-restore": _detail("python_tool", binned=True),
-    "pythoncodetool-role-access": _detail("python_tool"),
     "pythoncodetool-usage-detail": _detail("python_tool"),
     "pythoncodetool-usage": _body("python_tool", _ids),
     "pythoncodetool-bulk-delete": _body("python_tool", _ids),
@@ -701,7 +698,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "mcptool-favorite": _detail("mcp_tool", bodies={"post": {}}),
     "mcptool-recycle-bin-contents": _detail("mcp_tool", binned=True),
     "mcptool-restore": _detail("mcp_tool", binned=True),
-    "mcptool-role-access": _detail("mcp_tool"),
     "mcptool-usage-detail": _detail("mcp_tool"),
     "mcptool-usage": _body("mcp_tool", _ids),
     "mcptool-bulk-delete": _body("mcp_tool", _ids),
@@ -716,7 +712,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "sourcecollection-copy": _detail("knowledge_source", bodies={"post": {}}),
     "sourcecollection-recycle-bin-contents": _detail("knowledge_source", binned=True),
     "sourcecollection-restore": _detail("knowledge_source", binned=True),
-    "sourcecollection-role-access": _detail("knowledge_source"),
     "sourcecollection-bulk-delete": _body(
         "knowledge_source", lambda collection: {"collection_ids": [collection]}
     ),
@@ -830,7 +825,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "secret-detail": _detail("secret"),
     "secret-recycle-bin-contents": _detail("secret", binned=True),
     "secret-restore": _detail("secret", binned=True),
-    "secret-role-access": _detail("secret"),
     "secret-usage": _detail("secret"),
     "secret-value": _detail("secret", bodies={"put": {}}),
     "secret-bulk-restore": _body("secret", _ids, binned=True),
@@ -838,7 +832,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "storage-info": _body("file", lambda path: {"path": path}, names=_file),
     "storage-preview": _body("file", lambda path: {"path": path}, names=_file),
     "storage-download": _body("file", lambda path: {"path": path}, names=_file),
-    "storage-role-access": _body("file", lambda path: {"path": path}, names=_file),
     "storage-list-files": _body("file", lambda path: {"path": path}, names=_folder),
     "storage-tree": _body("file", lambda path: {"path": path}, names=_folder),
     "storage-search": _body("file", lambda path: {"q": "report", "path": path}, names=_folder),
@@ -1316,7 +1309,6 @@ def test_no_routed_list_filters_by_an_item_through_a_choice_of_items():
     ("route", "folder_status"),
     [
         ("storage-info", 200),
-        ("storage-role-access", 200),
         ("storage-list-files", 200),
         ("storage-tree", 200),
         # A folder has no content to serve: the file of its name is never served instead.
@@ -1367,7 +1359,7 @@ _EITHER_FORM_HIDDEN = pytest.mark.parametrize(
 
 @_EITHER_FORM_HIDDEN
 @pytest.mark.parametrize(
-    "route", ["storage-info", "storage-role-access", "storage-list-files", "storage-tree"]
+    "route", ["storage-info", "storage-list-files", "storage-tree"]
 )
 def test_a_path_without_a_slash_answers_for_the_form_the_caller_can_view(
     world, storage, route, hidden_form

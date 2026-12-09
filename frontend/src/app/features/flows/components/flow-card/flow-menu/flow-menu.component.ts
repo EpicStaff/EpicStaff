@@ -25,15 +25,7 @@ import { GetGraphLightRequest } from '../../../models/graph.model';
 import { FlowMenuItemComponent } from './flow-menu-item/flow-menu-item.component';
 
 /** What each ⋮ menu item stands for; the template passes these literals, so a typo fails the build. */
-export type FlowMenuAction =
-    | 'viewSessions'
-    | 'run'
-    | 'rename'
-    | 'copy'
-    | 'export'
-    | 'viewDetails'
-    | 'whoHasAccess'
-    | 'delete';
+export type FlowMenuAction = 'viewSessions' | 'run' | 'rename' | 'copy' | 'export' | 'viewDetails' | 'delete';
 
 /** A menu item was chosen; `trigger` is the ⋮ button a dialog opened from it should close back to. */
 export interface FlowMenuSelection {
@@ -72,9 +64,9 @@ export class FlowMenuComponent implements OnDestroy {
     public readonly isMenuOpen = signal<boolean>(false);
     public readonly openUpwards = signal<boolean>(false);
     private closeTimeout: ReturnType<typeof setTimeout> | null = null;
-    // Approximate menu height (8 items * ~36px + paddings/divider). Used before the menu is rendered
+    // Approximate menu height (7 items * ~36px + paddings/divider). Used before the menu is rendered
     // so we can decide the open direction without a flash of mis-positioned content.
-    private static readonly ESTIMATED_MENU_HEIGHT = 312;
+    private static readonly ESTIMATED_MENU_HEIGHT = 276;
 
     constructor() {
         effect(() => {

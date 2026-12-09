@@ -117,11 +117,11 @@ describe('CollectionBasicsComponent permissions', () => {
 
         expect(guidance(rendered.host)).toBeNull();
         expect(rendered.host.querySelector('input#col-name')).toBeNull();
-        expect(menuLabels(rendered)).toEqual(['View details', 'Who has access']);
+        expect(menuLabels(rendered)).toEqual(['View details']);
     });
 
     it('offers Delete to a user who may delete', () => {
-        expect(menuLabels(render(EDITOR))).toEqual(['View details', 'Who has access', 'Delete']);
+        expect(menuLabels(render(EDITOR))).toEqual(['View details', 'Delete']);
     });
 
     it.each([
@@ -129,13 +129,13 @@ describe('CollectionBasicsComponent permissions', () => {
             case: 'without Edit or Delete: read-only name, no Delete',
             actions: [ActionCode.Read],
             edit: false,
-            menu: ['View details', 'Who has access'],
+            menu: ['View details'],
         },
         {
             case: 'with Edit and Delete: editable name, Delete offered',
             actions: [ActionCode.Read, ActionCode.Update, ActionCode.Delete],
             edit: true,
-            menu: ['View details', 'Who has access', 'Delete'],
+            menu: ['View details', 'Delete'],
         },
     ])('judges a collection $case, whatever the role grants', ({ actions, edit, menu }) => {
         const rendered = render(Object.values(ActionCode), undefined, { entity_actions_allowed: actions });

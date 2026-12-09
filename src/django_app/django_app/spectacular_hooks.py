@@ -8,9 +8,6 @@ from tables.views.transfer_import_upload_view import (
 from django_app.spectacular_schema import ORG_HEADER_SCHEME
 
 TAG_MAP = [
-    # "Who has access" sits under each item's route and reports on roles: first, so the
-    # item's own group does not take it.
-    ("/role-access/", "Organizations & Admin"),
     ("api/auth/", "Auth & Profile"),
     ("api/profile", "Auth & Profile"),
     ("api/agent-definitions", "Agents"),

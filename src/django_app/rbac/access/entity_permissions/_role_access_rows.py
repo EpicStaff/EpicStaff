@@ -108,9 +108,7 @@ class _RoleAccessRows:
                 _RoleItemRow(
                     entity_id=item.pk,
                     name=getattr(item, kind.name_field),
-                    actions=_action_codes(
-                        kind, item, default_mask if own_rule is None else own_rule
-                    ),
+                    actions=self._codes(kind, item, default_mask if own_rule is None else own_rule),
                     source=_DEFAULT_ACTIONS if own_rule is None else _OWN,
                     editable_actions=self._editable(kind, item),
                 )
@@ -174,8 +172,8 @@ class _RoleAccessRows:
             name=item.name,
             path=item.path,
             item_type=item.item_type,
-            actions=_action_codes(kind, item, mask),
-            source=_rule_source(own_rule, folder_rule),
+            actions=self._codes(kind, item, mask),
+            source=_file_source(own_rule, folder_rule),
             inherited_from=None if folder_rule is None else folder_rule.path,
             items_inside_differ=is_folder
             and role_rules.differs_inside(
@@ -212,16 +210,16 @@ class _RoleAccessRows:
         if self._role_with_rules is None:
             return []
         # The caller's own actions on the row, as the caller's resolver put them there.
-        return _action_codes(kind, item, getattr(item, _MASK_ANNOTATION))
+        return self._codes(kind, item, getattr(item, _MASK_ANNOTATION))
+
+    @staticmethod
+    def _codes(kind: EntityPermissionKind, item: Model, mask: int) -> list[str]:
+        """Return the codes of the actions in `mask` a rule on `item` may hold, in catalog order."""
+        holdable = mask & int(kind._rule_actions_on(item))
+        return bitmask_to_actions(holdable, applicable=applicable_actions_for(kind.resource_type))
 
 
-def _action_codes(kind: EntityPermissionKind, item: Model, mask: int) -> list[str]:
-    """Return the codes of the actions in `mask` a rule on `item` may hold, in catalog order."""
-    holdable = mask & int(kind._rule_actions_on(item))
-    return bitmask_to_actions(holdable, applicable=applicable_actions_for(kind.resource_type))
-
-
-def _rule_source(own_rule: object | None, folder_rule: object | None) -> str:
+def _file_source(own_rule: object | None, folder_rule: object | None) -> str:
     if own_rule is not None:
         return _OWN
     return _DEFAULT_ACTIONS if folder_rule is None else _INHERITED

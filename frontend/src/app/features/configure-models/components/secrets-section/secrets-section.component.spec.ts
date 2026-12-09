@@ -156,32 +156,6 @@ describe('SecretsSectionComponent row actions by the actions on each secret', ()
     });
 });
 
-describe('SecretsSectionComponent "Who has access" row action', () => {
-    it.each([
-        {
-            case: 'on each secret the user can view, to a user who can read roles',
-            readsRoles: true,
-            shown: [true, false],
-        },
-        { case: 'to nobody who cannot read roles', readsRoles: false, shown: [false, false] },
-    ])('is offered $case, with no secret to delete', ({ readsRoles, shown }) => {
-        const { fixture, http } = render(
-            (resource, action) => action !== ActionCode.Delete && (readsRoles || resource !== ResourceCode.Roles)
-        );
-        fixture.detectChanges();
-        answerListLoad(http, [
-            { ...OPENAI, entity_actions_allowed: [ActionCode.Read] },
-            { ...ANTHROPIC, entity_actions_allowed: [] },
-        ]);
-        fixture.detectChanges();
-
-        const offered = Array.from(host(fixture).querySelectorAll('.table-row')).map(
-            (row) => row.querySelector('app-icon-button[icon="shield"]') !== null
-        );
-        expect(offered).toEqual(shown);
-    });
-});
-
 describe('SecretsSectionComponent bulk delete', () => {
     it('deletes the rest when one secret was already deleted elsewhere, then shows the fresh list with nothing ticked', () => {
         const { fixture, http, toasts } = render();

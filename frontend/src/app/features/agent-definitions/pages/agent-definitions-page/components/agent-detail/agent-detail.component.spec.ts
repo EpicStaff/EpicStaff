@@ -1,18 +1,13 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import {
-    AppSvgIconComponent,
-    EntityAccessPanelComponent,
-    HelpTooltipComponent,
-    LlmModelSelectorComponent,
-} from '@shared/components';
+import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
@@ -341,66 +336,6 @@ class LlmModelSelectorStubComponent implements ControlValueAccessor {
 
     registerOnTouched(): void {}
 }
-
-describe('AgentDetailComponent "Who has access" section', () => {
-    function render(can: (resource: ResourceCode, action: ActionCode) => boolean): {
-        fixture: ComponentFixture<AgentDetailComponent>;
-        http: HttpTestingController;
-    } {
-        TestBed.configureTestingModule({
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                provideRouter([]),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                {
-                    provide: PermissionsService,
-                    useValue: { can, canAny: () => true, loadCatalog: () => of({ actions: [], resource_types: [] }) },
-                },
-            ],
-        });
-        // Only the access panel is real; the instructions list and the Surfaces panel stay unrendered.
-        TestBed.overrideComponent(AgentDetailComponent, {
-            set: {
-                imports: [
-                    ReactiveFormsModule,
-                    EnterBlurDirective,
-                    HasPermissionDirective,
-                    LlmModelSelectorStubComponent,
-                    AppSvgIconComponent,
-                    EntityAccessPanelComponent,
-                ],
-                schemas: [CUSTOM_ELEMENTS_SCHEMA],
-            },
-        });
-        const fixture = TestBed.createComponent(AgentDetailComponent);
-        fixture.componentRef.setInput('agent', AGENT);
-        fixture.detectChanges();
-        return { fixture, http: TestBed.inject(HttpTestingController) };
-    }
-
-    function accessSection(fixture: ComponentFixture<AgentDetailComponent>): HTMLElement | null {
-        return (fixture.nativeElement as HTMLElement).querySelector('#agent-section-access');
-    }
-
-    it('is not offered to a user who cannot read roles', () => {
-        const { fixture } = render((resource) => resource !== ResourceCode.Roles);
-
-        expect(accessSection(fixture)).toBeNull();
-    });
-
-    it('asks nothing until it is opened, then asks who has access to the agent', () => {
-        const { fixture, http } = render(() => true);
-        TestBed.tick();
-        http.expectNone('/api/agent-definitions/3/role-access/');
-
-        accessSection(fixture)!.querySelector<HTMLButtonElement>('.section__header')!.click();
-        fixture.detectChanges();
-        TestBed.tick();
-
-        http.expectOne('/api/agent-definitions/3/role-access/');
-    });
-});
 
 describe('AgentDetailComponent Additional Settings', () => {
     /** The role reads the LLM and voice configs the dialog lists; `roleCanEditAgents` is its Agents:Update. */

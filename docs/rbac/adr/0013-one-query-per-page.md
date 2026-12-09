@@ -35,7 +35,7 @@ Chosen: **option 1**.
   - a single item: one more indexed query;
   - a list: one query per page, whatever the page size;
   - a refusal over many items: one query, plus one to name and count when something is refused (ADR-0005);
-  - escalation ceiling and "Who has access": one query per resource type;
+  - escalation ceiling: one query per resource type;
   - references, copy and version restore: one query per target kind; the file-list ceiling: one query for all restored rows;
   - editing a python tool's code or libraries: a fixed number of queries, whatever the number of agents using it; not run for other edits or for lists;
   - role audit lines come from the diff the save already computes.

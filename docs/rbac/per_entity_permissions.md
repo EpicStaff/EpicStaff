@@ -20,9 +20,8 @@ For the API, see [roles_and_permissions.md](roles_and_permissions.md). For the d
 11. [Changing a secret or a trigger key](#11-changing-a-secret-or-a-trigger-key)
 12. [Copy, import, restore, recycle bin and versions](#12-copy-import-restore-recycle-bin-and-versions)
 13. [Editing a role](#13-editing-a-role)
-14. [Who has access](#14-who-has-access)
-15. [Limits](#15-limits)
-16. [What changed after the upgrade](#16-what-changed-after-the-upgrade)
+14. [Limits](#14-limits)
+15. [What changed after the upgrade](#15-what-changed-after-the-upgrade)
 
 ---
 
@@ -355,18 +354,7 @@ A cell you cannot turn on is greyed.
 
 **Duplicate role.** In the same organization the copy keeps the Default Actions, the settings and every item rule. In another organization it keeps only the Default Actions and the settings: "Per-item rules are not copied to another organization."
 
-## 14. Who has access
-
-Every flow, agent, tool, knowledge source, secret, file and folder has a **Who has access** view. It lists every role of the organization, its actions on the item, and where they come from:
-
-- **Built-in role**
-- **Default Actions**
-- **Inherited from** a folder
-- **Own rule**
-
-You need View on the item and View on roles. It is read-only; change access in the role editor.
-
-## 15. Limits
+## 14. Limits
 
 | Limit | Value |
 |---|---|
@@ -378,7 +366,7 @@ You need View on the item and View on roles. It is read-only; change access in t
 
 If an agent node combines several lists that are each fine but too long together, the run is refused when it starts, with the same message.
 
-## 16. What changed after the upgrade
+## 15. What changed after the upgrade
 
 **No role lost access.** After the upgrade everything works as before, until an admin adds an item rule.
 

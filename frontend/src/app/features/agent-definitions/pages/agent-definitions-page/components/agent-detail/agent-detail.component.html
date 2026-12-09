@@ -226,38 +226,4 @@
             </div>
         }
     </section>
-
-    @if (!isCreating() && agent(); as shownAgent) {
-        @if (canViewAccess()) {
-            <section
-                id="agent-section-access"
-                class="section"
-            >
-                <button
-                    type="button"
-                    class="section__header"
-                    [attr.aria-expanded]="isAccessOpen()"
-                    (click)="isAccessOpen.set(!isAccessOpen())"
-                >
-                    <app-svg-icon
-                        class="section__chevron"
-                        [class.section__chevron--open]="isAccessOpen()"
-                        icon="chevron-down-filled"
-                        size="8px"
-                    />
-                    <span class="section__title">Who has access</span>
-                </button>
-
-                <!-- Loaded only when opened: most visits to an agent never ask. -->
-                @if (isAccessOpen()) {
-                    <div class="section__body">
-                        <app-entity-access-panel
-                            entityKind="agent"
-                            [entityId]="shownAgent.id"
-                        />
-                    </div>
-                }
-            </section>
-        }
-    }
 </form>

@@ -107,17 +107,6 @@ export interface RoleFileEntityPermissionRow extends RoleEntityPermissionRow {
     own_rules_inside: number;
 }
 
-/** One role in the "who has access" report of an item. */
-export interface EntityRoleAccessRow {
-    role_id: number;
-    role_name: string;
-    is_built_in: boolean;
-    actions: ActionCode[];
-    source: 'built_in_role' | 'default_actions' | 'inherited' | 'own';
-    /** The folder whose rule gives `actions`, when `source` is inherited. */
-    inherited_from: string | null;
-}
-
 export interface AffectedUser {
     user_id: number;
     email: string;

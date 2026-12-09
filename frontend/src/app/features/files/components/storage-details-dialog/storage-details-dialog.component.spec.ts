@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -67,26 +67,5 @@ describe('StorageDetailsDialogComponent used in flows', () => {
             (chip) => chip.querySelector(`[aria-label="You don't have access to this flow"]`) !== null
         );
         expect(locked).toEqual([false, true]);
-    });
-});
-
-describe('StorageDetailsDialogComponent who has access', () => {
-    it.each([
-        {
-            case: 'a user who cannot read roles',
-            item: FILE,
-            can: (resource: ResourceCode): boolean => resource !== ResourceCode.Roles,
-        },
-        {
-            case: 'an item the user cannot view',
-            item: { ...FILE, entity_actions_allowed: [ActionCode.Update] },
-            can: ALL_PERMISSIONS,
-        },
-    ])('is not shown to $case, and nothing is asked', ({ item, can }) => {
-        const host = mount(item, can);
-
-        expect(host.textContent).not.toContain('WHO HAS ACCESS');
-        TestBed.tick();
-        TestBed.inject(HttpTestingController).verify();
     });
 });

@@ -8,7 +8,6 @@ export * from './embeddings/embedding-configs.service';
 export * from './embeddings/embedding-models-storage.service';
 export * from './embeddings/embeddings.service';
 export * from './embeddings/full-embedding.service';
-export * from './entity-role-access/entity-role-access-api.service';
 export * from './execution-timeout-limits/execution-timeout-limits-api.service';
 export * from './execution-timeout-limits/execution-timeout-limits-storage.service';
 export * from './export-options-dialog/export-options-dialog.service';
