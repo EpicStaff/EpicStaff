@@ -528,7 +528,7 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
     errors = []
     for entity_type, (serializer_class, field_names) in _LOOKUP_FIELDS.items():
         for entry in export_data.get(entity_type, []):
-            label = f"{entity_type} {entry.get('id')}"
+            label = _lookup_entry_label(entity_type, entry)
             if not _is_int(entry.get("id")):
                 errors.append(f"{label}: id must be an integer.")
             looked_up_entry = entry
@@ -546,6 +546,14 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
                 if not python_code.is_valid():
                     errors.append(f"{label} python_code: {_field_messages(python_code.errors)}")
     return errors
+
+
+def _lookup_entry_label(entity_type: EntityType, entry: dict) -> str:
+    """Name the entry by its name, which the user knows; its id is only the export file's."""
+    name = entry.get("name")
+    if isinstance(name, str) and name.strip():
+        return f"{entity_type} '{name.strip()}'"
+    return f"{entity_type} {entry.get('id')}"
 
 
 def _field_messages(errors_by_field: dict) -> str:
