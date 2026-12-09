@@ -22,6 +22,17 @@ function Install-EpicStaff {
     if (Test-Path EpicStaff) {
         throw '.\EpicStaff already exists. Run this command from another folder, or remove it.'
     }
+    # A new src/.env gets new database passwords, which the database of an earlier install rejects.
+    $existingVolume = docker volume ls --filter 'name=^crew_pgdata$' --format '{{.Name}}'
+    if ($existingVolume) {
+        throw @'
+The Docker volume crew_pgdata already exists: EpicStaff was installed on this computer before.
+A new install makes new database passwords, and that database does not accept them.
+- To keep the data, start the earlier install with its own src/.env (cd <folder>\src; docker compose up -d).
+- To start from zero, delete the old data first. This cannot be undone:
+  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data
+'@
+    }
 
     Invoke-Checked { git clone -b main https://github.com/EpicStaff/EpicStaff.git }
     Push-Location EpicStaff

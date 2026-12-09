@@ -18,6 +18,17 @@ install_epicstaff() {
         echo "./EpicStaff already exists. Run this command from another folder, or remove it." >&2
         exit 1
     fi
+    # A new src/.env gets new database passwords, which the database of an earlier install rejects.
+    if docker volume inspect crew_pgdata >/dev/null 2>&1; then
+        cat >&2 <<'MESSAGE'
+The Docker volume crew_pgdata already exists: EpicStaff was installed on this computer before.
+A new install makes new database passwords, and that database does not accept them.
+- To keep the data, start the earlier install with its own src/.env (cd <folder>/src && docker compose up -d).
+- To start from zero, delete the old data first. This cannot be undone:
+  docker volume rm crew_pgdata sandbox_venvs media_data opensearch_data
+MESSAGE
+        exit 1
+    fi
 
     git clone -b main https://github.com/EpicStaff/EpicStaff.git
     cd EpicStaff
