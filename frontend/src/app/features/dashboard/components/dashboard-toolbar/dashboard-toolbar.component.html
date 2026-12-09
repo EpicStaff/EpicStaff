@@ -1,0 +1,47 @@
+<app-icon-button
+    icon="refresh"
+    size="1.75rem"
+    ariaLabel="Refresh data"
+    tooltip="Refresh data"
+    (onClick)="filtersService.refresh()"
+/>
+<span
+    class="dashboard-toolbar__divider"
+    aria-hidden="true"
+></span>
+
+<div
+    class="dashboard-toolbar__period"
+    role="group"
+    aria-label="Period"
+>
+    <span class="dashboard-toolbar__label">Date</span>
+    <app-date-picker
+        class="dashboard-toolbar__date"
+        [allowPastDates]="true"
+        [dropdownMinWidth]="calendarMinWidth"
+        [ngModel]="toPickerDate(filters().from)"
+        (ngModelChange)="onFromChange($event)"
+    />
+    <span class="dashboard-toolbar__label">—</span>
+    <app-date-picker
+        class="dashboard-toolbar__date"
+        [allowPastDates]="true"
+        [dropdownMinWidth]="calendarMinWidth"
+        [ngModel]="toPickerDate(filters().to)"
+        (ngModelChange)="onToChange($event)"
+    />
+</div>
+
+<span
+    class="dashboard-toolbar__divider"
+    aria-hidden="true"
+></span>
+<app-button
+    type="outline-primary"
+    leftIcon="download"
+    [disabled]="!exportService.canExport()"
+    (click)="exportService.export()"
+>
+    Export
+</app-button>

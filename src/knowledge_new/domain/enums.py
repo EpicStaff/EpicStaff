@@ -45,6 +45,7 @@ class KnowledgeErrorCode(StrEnum):
     FILE_TEXT_EXTRACTION_FAILED = "file_text_extraction_failed"
     CHUNKING_FAILED = "chunking_failed"
     EMBEDDING_FAILED = "embedding_failed"
+    EMBEDDER_RATE_LIMIT = "embedder_rate_limit"
     SECRET_DECRYPT_FAILED = "secret_decrypt_failed"
     REPOSITORY_FAILED = "repository_failed"
     NO_CHUNKS_PRODUCED = "no_chunks_produced"

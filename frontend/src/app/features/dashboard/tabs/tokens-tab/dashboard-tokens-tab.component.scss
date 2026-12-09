@@ -1,0 +1,29 @@
+@use '../../../../../styles/header-layout' as header;
+
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    padding: 1.5rem header.$page-inset-left;
+}
+
+.tokens-tab__kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+
+    @media (max-width: 1280px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.tokens-tab__row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+
+    @media (max-width: 1280px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
