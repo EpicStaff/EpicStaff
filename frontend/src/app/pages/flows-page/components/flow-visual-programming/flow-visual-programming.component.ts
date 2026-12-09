@@ -679,34 +679,34 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                             );
                             return EMPTY;
                         }),
-                        // Step 4: If used elsewhere, show a confirmation dialog; otherwise skip it.
+                        // Step 4: Ask before unpacking. The subflow is deleted only when the user ticks the box.
                         switchMap(({ parent_flow_ids }) => {
                             const currentGraphId = this.graph!.id;
                             const otherFlowIds = parent_flow_ids.filter((id) => id !== currentGraphId);
-                            if (otherFlowIds.length > 0) {
-                                return this.confirmationDialogService
-                                    .confirmWithOptions({
-                                        title: 'Unpack Subflow',
-                                        message:
-                                            `This subflow is used in ${otherFlowIds.length} other flow(s). ` +
-                                            `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`,
-                                        confirmText: 'Unpack',
-                                        cancelText: 'Cancel',
-                                        type: 'warning',
-                                        checkbox: {
-                                            label: 'Also delete the subflow (will break other flows that use it)',
-                                        },
-                                    })
-                                    .pipe(
-                                        filter(
-                                            (result): result is Exclude<typeof result, 'close'> =>
-                                                result !== 'close' && result.confirmed
-                                        ),
-                                        map((dialogResult) => dialogResult.checked)
-                                    );
-                            }
-                            // Not used elsewhere — skip dialog, auto-delete after unpack.
-                            return of(true);
+                            const usedElsewhere = otherFlowIds.length > 0;
+                            const unpackQuestion = `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`;
+                            return this.confirmationDialogService
+                                .confirmWithOptions({
+                                    title: 'Unpack Subflow',
+                                    message: usedElsewhere
+                                        ? `This subflow is used in ${otherFlowIds.length} other flow(s). ${unpackQuestion}`
+                                        : unpackQuestion,
+                                    confirmText: 'Unpack',
+                                    cancelText: 'Cancel',
+                                    type: usedElsewhere ? 'warning' : 'info',
+                                    checkbox: {
+                                        label: usedElsewhere
+                                            ? 'Also delete the subflow (will break other flows that use it)'
+                                            : 'Also move the subflow to the Recycle Bin',
+                                    },
+                                })
+                                .pipe(
+                                    filter(
+                                        (result): result is Exclude<typeof result, 'close'> =>
+                                            result !== 'close' && result.confirmed
+                                    ),
+                                    map((dialogResult) => dialogResult.checked)
+                                );
                         }),
                         map((deleteSubflow) => ({ subflowFlowModel, deleteSubflow }))
                     )

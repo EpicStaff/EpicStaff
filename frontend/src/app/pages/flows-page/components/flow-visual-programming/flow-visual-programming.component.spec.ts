@@ -8,8 +8,10 @@ import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import {
     AppSvgIconComponent,
+    ConfirmationDialogData,
     ConfirmationDialogService,
     ConfirmationResult,
+    ConfirmationResultWithOptions,
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -1524,7 +1526,8 @@ describe('FlowVisualProgrammingComponent', () => {
 
             beforeEach(() => {
                 openFlow(parentGraph);
-                // Used by this flow only, so an allowed unpack asks nothing and deletes the subflow.
+                // Used by this flow only. An allowed unpack still asks whether to also move the subflow to the
+                // Recycle Bin; unless a test answers otherwise, the user unpacks and leaves that box clear.
                 flowsApi['getSubflowUsage'] = vi.fn().mockReturnValue(of({ parent_flow_ids: [1] }));
                 const dialogs = TestBed.inject(ConfirmationDialogService);
                 refusal = vi.spyOn(dialogs, 'confirm').mockReturnValue(of<ConfirmationResult>('close'));
@@ -1541,7 +1544,9 @@ describe('FlowVisualProgrammingComponent', () => {
                 component.onUnpackSubflow(nodeOfType(NodeType.SUBGRAPH).id);
             }
 
-            it('brings in the trigger nodes and deletes the unused subflow for a user who can run flows', () => {
+            it('brings in the trigger nodes for a user who can run flows, and deletes the unused subflow when told to', () => {
+                confirmWithOptions.mockReturnValue(of({ confirmed: true, checked: true }));
+
                 unpack(subflowWithTrigger);
 
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
@@ -1568,6 +1573,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
             it('unpacks a subflow without trigger nodes for a user without Use', () => {
                 canRunFlows.set(false);
+                confirmWithOptions.mockReturnValue(of({ confirmed: true, checked: true }));
 
                 unpack(subflowWithoutTriggers);
 
@@ -1584,6 +1590,9 @@ describe('FlowVisualProgrammingComponent', () => {
                 unpack(subflowWithTrigger);
 
                 expect(confirmWithOptions).toHaveBeenCalledOnce();
+                const [{ checkbox }] = confirmWithOptions.mock.calls[0] as [ConfirmationDialogData];
+                expect(checkbox?.label).toBe('Also delete the subflow (will break other flows that use it)');
+                expect(checkbox?.checked).toBeFalsy();
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
                 expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
             });
@@ -2662,6 +2671,8 @@ describe('FlowVisualProgrammingComponent', () => {
                 classification_decision_table_node_list: [cdtDto(31, 'Inner', 'inner')],
             });
 
+            let confirmWithOptions: ReturnType<typeof vi.spyOn>;
+
             function subgraphNodeOnCanvas(): NodeModel | undefined {
                 return flowService.nodes().find((node) => node.backendId === SUBGRAPH_NODE.id);
             }
@@ -2670,8 +2681,61 @@ describe('FlowVisualProgrammingComponent', () => {
                 flowsApi['getGraphById'].mockReturnValue(of({ ...CDT_GRAPH, subgraph_node_list: [SUBGRAPH_NODE] }));
                 component.refreshCurrentFlow();
                 flowsApi['getGraphById'].mockReturnValue(of(INNER_FLOW));
+                // Used by this flow only. Unless a test answers otherwise, the user unpacks and ticks the box that
+                // also moves the subflow to the Recycle Bin.
                 flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1] }));
+                confirmWithOptions = vi
+                    .spyOn(TestBed.inject(ConfirmationDialogService), 'confirmWithOptions')
+                    .mockReturnValue(of({ confirmed: true, checked: true }));
+                // Only toasts of the unpack count, not the one of the refresh above.
+                toast['success'].mockClear();
             });
+
+            it('asks before unpacking a subflow no other flow uses, and keeps the subflow when the Recycle Bin box is left clear', () => {
+                confirmWithOptions.mockReturnValue(of({ confirmed: true, checked: false }));
+
+                component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
+
+                expect(confirmWithOptions).toHaveBeenCalledOnce();
+                const [{ checkbox }] = confirmWithOptions.mock.calls[0] as [ConfirmationDialogData];
+                expect(checkbox?.label).toBe('Also move the subflow to the Recycle Bin');
+                expect(checkbox?.checked).toBeFalsy();
+                expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledExactlyOnceWith(
+                    1,
+                    expect.objectContaining({
+                        classification_decision_table_node_list: expect.arrayContaining([
+                            expect.objectContaining({ node_name: 'Inner' }),
+                        ]),
+                    })
+                );
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                expect(toast['success']).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Inner flow'));
+                expect(toast['success']).not.toHaveBeenCalledWith(expect.stringMatching(/delet|recycle/i));
+            });
+
+            it('moves a subflow no other flow uses to the Recycle Bin when the box is ticked', () => {
+                confirmWithOptions.mockReturnValue(of({ confirmed: true, checked: true }));
+
+                component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
+
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledExactlyOnceWith([9]);
+            });
+
+            it.each<[string, ConfirmationResultWithOptions | 'close']>([
+                ['cancelled', { confirmed: false, checked: false }],
+                ['closed', 'close'],
+            ])(
+                'saves and deletes nothing when the question about a subflow no other flow uses is %s',
+                (_case, answer) => {
+                    confirmWithOptions.mockReturnValue(of(answer));
+
+                    component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
+
+                    expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                    expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                    expect(subgraphNodeOnCanvas()).toBeDefined();
+                }
+            );
 
             it('changes the canvas only once an explanation save in flight has answered, then saves with its version', () => {
                 const explanationSave = explanationSaveInFlight();
