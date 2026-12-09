@@ -14,6 +14,7 @@ class OrganizationRetentionUpdateRequestSerializer(serializers.Serializer):
     sessions_days = serializers.IntegerField(required=False, allow_null=True)
     conversations_days = serializers.IntegerField(required=False, allow_null=True)
     audit_days = serializers.IntegerField(required=False, allow_null=True)
+    timezone = serializers.CharField(required=False, allow_null=True)
     dashboard_refresh_minutes = serializers.IntegerField(required=False, allow_null=True)
     dashboard_refresh_daily_at = serializers.TimeField(
         required=False, allow_null=True, format="%H:%M", help_text="UTC time as HH:MM."
@@ -41,7 +42,9 @@ class RetentionPolicySerializer(serializers.Serializer):
 
 class OrganizationRetentionResponseSerializer(serializers.Serializer):
     """An organization's retention: each type's chosen value (null = instance default),
-    the days actually applied, and the instance policy that bounds the choices.
+    the days actually applied, and the instance policy that bounds the choices. Also the
+    timezone of the nightly purge (`timezone`, null = instance default), the zone actually
+    used, and the instance default.
 
     Serializes an OrganizationConfig. `updated_at` and `updated_by` are null until the
     organization first changes its retention.
@@ -67,6 +70,8 @@ class OrganizationRetentionResponseSerializer(serializers.Serializer):
         source="retention_updated_by", read_only=True, allow_null=True
     )
     retention_policy = serializers.SerializerMethodField()
+    timezone = serializers.CharField(source="retention_timezone", read_only=True, allow_null=True)
+    default_timezone = serializers.SerializerMethodField()
     dashboard_refresh_minutes = serializers.IntegerField(read_only=True, allow_null=True)
     dashboard_refresh_daily_at = serializers.TimeField(
         read_only=True, allow_null=True, format="%H:%M"
@@ -80,6 +85,10 @@ class OrganizationRetentionResponseSerializer(serializers.Serializer):
             "min_minutes": settings.DASHBOARD_REFRESH_MINUTES_MIN,
             "max_minutes": settings.DASHBOARD_REFRESH_MINUTES_MAX,
         }
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_default_timezone(self, config: OrganizationConfig) -> str:
+        return settings.TIME_ZONE
 
     @extend_schema_field(OpenApiTypes.INT)
     def get_sessions_effective_days(self, config: OrganizationConfig) -> int:

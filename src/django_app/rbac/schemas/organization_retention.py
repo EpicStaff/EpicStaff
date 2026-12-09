@@ -23,11 +23,13 @@ ORGANIZATION_RETENTION_GET = {
     "description": (
         "Per data type: the organization's chosen days (`null` = instance default), the "
         "days actually applied (`*_effective_days`, 0 = keep forever), and the instance "
-        "`retention_policy` bounding the choices. An organization that never changed its "
-        "retention returns nulls and null `updated_at` / `updated_by`. Also the dashboard "
-        "update schedule: `dashboard_refresh_minutes` or `dashboard_refresh_daily_at` (UTC "
-        "HH:MM), both null for the instance default, and `dashboard_refresh_policy` with the "
-        "default, minimum and maximum interval."
+        "`retention_policy` bounding the choices, plus the purge `timezone` (`null` = "
+        "instance default) and the instance `default_timezone`. An organization that never "
+        "changed its retention returns nulls and null `updated_at` / `updated_by`. Also the "
+        "dashboard update schedule: "
+        "`dashboard_refresh_minutes` or `dashboard_refresh_daily_at` (UTC HH:MM), both null "
+        "for the instance default, and `dashboard_refresh_policy` with the default, minimum "
+        "and maximum interval."
     ),
     "responses": {
         200: OrganizationRetentionResponseSerializer,
@@ -40,9 +42,11 @@ ORGANIZATION_RETENTION_GET = {
 ORGANIZATION_RETENTION_PATCH = {
     "summary": "Change an organization's data retention (ORGANIZATIONS.UPDATE or superadmin)",
     "description": (
-        "Send any subset of `sessions_days`, `conversations_days`, `audit_days`; at least "
-        "one is required. Each must be one of `retention_policy.<type>.allowed`, `null` "
-        "to fall back to the instance default, or the value already stored (so a form "
+        "Send any subset of `sessions_days`, `conversations_days`, `audit_days`, `timezone`; "
+        "at least one is required. `timezone` is an IANA zone name such as `Europe/Kyiv`, or "
+        "`null` for the instance default. Each days value must be one of "
+        "`retention_policy.<type>.allowed`, `null` to fall back to the instance default, "
+        "or the value already stored (so a form "
         "stays savable after a cap is lowered or a floor raised). `allowed` leaves out "
         "values above `max_days` and below `min_days`. Unsent types are left unchanged. "
         "The dashboard schedule may be sent too, alone or with retention: "

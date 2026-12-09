@@ -20,7 +20,8 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { nextListIndex } from '../../utils/list-navigation.util';
 
 interface TimezoneOption {
-    iana: string;
+    /** Null for the default entry. */
+    iana: string | null;
     offsetLabel: string;
     displayLabel: string;
     searchText: string;
@@ -107,6 +108,10 @@ let nextSelectorId = 0;
 export class TimezoneSelectorComponent implements ControlValueAccessor {
     /** Readonly mode: renders the current timezone as plain text (no dropdown). */
     readonly = input<boolean>(false);
+    /** When set, the list starts with an entry of this label whose value is null. */
+    /** Id of the element that labels the trigger button. */
+    readonly ariaLabelledby = input<string | null>(null);
+    readonly defaultOptionLabel = input<string | null>(null);
 
     open = signal(false);
     isDisabled = signal(false);
@@ -116,15 +121,22 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     readonly activeIndex = signal(-1);
     protected readonly listId = `tz-selector-list-${nextSelectorId++}`;
 
-    readonly allOptions = ALL_TIMEZONE_OPTIONS;
+    readonly allOptions = computed<TimezoneOption[]>(() => {
+        const label = this.defaultOptionLabel();
+        if (!label) return ALL_TIMEZONE_OPTIONS;
+        return [
+            { iana: null, offsetLabel: '', displayLabel: label, searchText: label.toLowerCase() },
+            ...ALL_TIMEZONE_OPTIONS,
+        ];
+    });
 
     filteredOptions = computed(() => {
         const q = this.searchQuery().toLowerCase().trim();
-        if (!q) return this.allOptions;
-        return this.allOptions.filter((tz) => tz.searchText.includes(q));
+        if (!q) return this.allOptions();
+        return this.allOptions().filter((tz) => tz.searchText.includes(q));
     });
 
-    selectedOption = computed(() => this.allOptions.find((tz) => tz.iana === this.selectedValue()) ?? null);
+    selectedOption = computed(() => this.allOptions().find((tz) => tz.iana === this.selectedValue()) ?? null);
 
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
@@ -136,7 +148,7 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     private readonly vcr = inject(ViewContainerRef);
     private readonly destroyRef = inject(DestroyRef);
 
-    private onChange: (value: string) => void = () => {};
+    private onChange: (value: string | null) => void = () => {};
     private onTouched: () => void = () => {};
 
     toggle(): void {
@@ -254,11 +266,11 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
         this.close();
     }
 
-    writeValue(value: string): void {
+    writeValue(value: string | null): void {
         this.selectedValue.set(value ?? null);
     }
 
-    registerOnChange(fn: (value: string) => void): void {
+    registerOnChange(fn: (value: string | null) => void): void {
         this.onChange = fn;
     }
 
