@@ -36,8 +36,6 @@ export interface OrganizationRetention {
     audit_effective_days: number;
     /** The organization's chosen IANA zone for the nightly purge; null means the instance default. */
     timezone: string | null;
-    /** The zone the purge actually uses. */
-    effective_timezone: string;
     /** The instance timezone. */
     default_timezone: string;
     /** Null while the organization has never changed its retention. */

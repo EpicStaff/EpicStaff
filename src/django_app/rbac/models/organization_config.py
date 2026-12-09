@@ -74,12 +74,6 @@ class OrganizationConfig(models.Model):
     def __str__(self) -> str:
         return f"{self.org_id}:config"
 
-    def effective_retention_timezone(self) -> str:
-        """Return the zone the nightly purge uses: the chosen one, or the instance timezone."""
-        if self.retention_timezone is None:
-            return settings.TIME_ZONE
-        return self.retention_timezone
-
     def chosen_retention_days(self, data_type: DataType) -> int | None:
         return getattr(self, self.RETENTION_FIELD_BY_DATA_TYPE[data_type])
 

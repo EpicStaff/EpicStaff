@@ -12,7 +12,6 @@ function retention(overrides: Partial<OrganizationRetention> = {}): Organization
         audit_days: null,
         audit_effective_days: 0,
         timezone: null,
-        effective_timezone: 'UTC',
         default_timezone: 'UTC',
         updated_at: null,
         updated_by: null,

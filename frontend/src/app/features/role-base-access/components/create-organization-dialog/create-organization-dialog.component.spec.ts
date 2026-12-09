@@ -59,7 +59,6 @@ const RETENTION: OrganizationRetention = {
     audit_days: null,
     audit_effective_days: 90,
     timezone: null,
-    effective_timezone: 'UTC',
     default_timezone: 'UTC',
     updated_at: null,
     updated_by: null,
@@ -306,7 +305,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         clickSave();
         flushOrganizationUpdate();
         const retentionRequest = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
-        retentionRequest.flush({ ...RETENTION, timezone: 'Europe/Kyiv', effective_timezone: 'Europe/Kyiv' });
+        retentionRequest.flush({ ...RETENTION, timezone: 'Europe/Kyiv' });
         settle();
 
         expect(retentionRequest.request.body).toEqual({ timezone: 'Europe/Kyiv' });
@@ -324,7 +323,6 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.expectOne({ method: 'GET', url: RETENTION_URL }).flush({
             ...RETENTION,
             timezone: 'Europe/Kyiv',
-            effective_timezone: 'Europe/Kyiv',
         });
         settle();
 

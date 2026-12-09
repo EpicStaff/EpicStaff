@@ -399,7 +399,6 @@ def test_get_without_a_chosen_timezone_follows_the_instance_default(
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
     assert body["timezone"] is None
-    assert body["effective_timezone"] == settings.TIME_ZONE
     assert body["default_timezone"] == settings.TIME_ZONE
 
 
@@ -412,7 +411,6 @@ def test_patch_sets_the_timezone(client_as, admin_acme, acme):
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
     assert body["timezone"] == "Europe/Kyiv"
-    assert body["effective_timezone"] == "Europe/Kyiv"
     assert body["updated_by"]["id"] == admin_acme.id
     assert stored_timezone(acme) == "Europe/Kyiv"
     assert OrganizationConfig.objects.get(org=acme).retention_updated_by_id == admin_acme.id
@@ -429,7 +427,6 @@ def test_patch_null_resets_the_timezone_to_the_instance_default(client_as, admin
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
     assert body["timezone"] is None
-    assert body["effective_timezone"] == body["default_timezone"]
     assert stored_timezone(acme) is None
 
 
