@@ -2480,6 +2480,30 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(component.isSaving()).toBe(false);
                 expectOtherFlowShownUntouched();
             });
+
+            // The parent save may have succeeded on the server: the new flow is what its Flow node leads to.
+            it('keeps the new flow and leaves the other flow’s canvas alone when it loads while an extraction saves the parent', () => {
+                const subflow = graphDto({ id: 5, uuid: 'subflow-uuid', name: 'Spam handling', save_version: 1 });
+                vi.spyOn(TestBed.inject(CdkDialog), 'open').mockReturnValue({
+                    closed: of(subflow),
+                } as unknown as DialogRef<unknown, unknown>);
+                const parentSave = new Subject<GraphDto>();
+                let parentSaves = 0;
+                flowsApi['bulkSaveGraph'].mockImplementation((graphId: number) => {
+                    if (graphId === subflow.id) return of({ ...subflow, save_version: 2 });
+                    parentSaves++;
+                    return parentSaves === 1 ? of({ ...CDT_GRAPH, save_version: 2 }) : parentSave;
+                });
+                component.onExtractToSubflow(new Set([table(21).id]));
+
+                openOtherFlow();
+                parentSave.next({ ...CDT_GRAPH, save_version: 3 });
+                parentSave.complete();
+
+                expect(flowsApi['bulkSaveGraph'].mock.calls.map(([graphId]) => graphId)).toEqual([1, subflow.id, 1]);
+                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                expectOtherFlowShownUntouched();
+            });
         });
 
         describe('extract to subflow', () => {
@@ -2550,6 +2574,71 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 expect(flowService.nodes().some((node) => node.backendId === 21)).toBe(false);
                 expect(explanationsApi.saveExplanations).not.toHaveBeenCalled();
+            });
+
+            it('deletes the new flow when its nodes are refused, and the parent keeps them', () => {
+                component.onExtractToSubflow(new Set([table(21).id]));
+
+                subflowSave.error(
+                    new HttpErrorResponse({
+                        status: 400,
+                        error: {
+                            type: 'validation_error',
+                            errors: [
+                                {
+                                    code: 'invalid',
+                                    detail: 'Unknown task id(s) for this agent node: [900]',
+                                    attr: 'agent_node_list.0.tasks',
+                                },
+                            ],
+                        },
+                    })
+                );
+
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledExactlyOnceWith([SUBFLOW.id]);
+                expect(flowService.nodes().some((node) => node.backendId === 21)).toBe(true);
+                expect(toast['error']).toHaveBeenCalledExactlyOnceWith(
+                    expect.stringContaining('Unknown task id(s) for this agent node: [900]')
+                );
+            });
+
+            // The server's parent still has the selection: a canvas left showing the Flow node, and the new flow,
+            // would make it an orphan in the flows list after a refresh.
+            it('puts the selection back on the canvas and deletes the new flow when it saved and the parent save fails', () => {
+                // Only toasts of the extraction count, not the one of the refresh in `beforeEach`.
+                toast['success'].mockClear();
+                component.onExtractToSubflow(new Set([table(21).id]));
+                flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+
+                answerSubflowSave();
+
+                expect(flowsApi['bulkSaveGraph'].mock.calls.map(([graphId]) => graphId)).toEqual([1, SUBFLOW.id, 1]);
+                expect(flowService.nodes().some((node) => node.backendId === 21)).toBe(true);
+                expect(flowService.nodes().some((node) => node.type === NodeType.SUBGRAPH)).toBe(false);
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledExactlyOnceWith([SUBFLOW.id]);
+                expect(toast['success']).not.toHaveBeenCalled();
+            });
+
+            it('warns, naming the new flow, when deleting it after its nodes were refused does not remove it', () => {
+                flowsStorage.bulkDelete.mockReturnValue(
+                    of<BulkDeleteResponse>({
+                        dry_run: false,
+                        deleted_count: 0,
+                        deleted_ids: [],
+                        deletable_ids: [],
+                        not_found_ids: [],
+                        skipped: [{ id: SUBFLOW.id, reason: 'protected' }],
+                        usage: {},
+                    })
+                );
+                component.onExtractToSubflow(new Set([table(21).id]));
+
+                subflowSave.error(new HttpErrorResponse({ status: 500 }));
+
+                expect(flowsStorage.bulkDelete).toHaveBeenCalledExactlyOnceWith([SUBFLOW.id]);
+                expect(toast['warning'].mock.calls.map(([message]) => message)).toEqual([
+                    expect.stringContaining('Spam handling'),
+                ]);
             });
         });
 

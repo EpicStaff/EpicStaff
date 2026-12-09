@@ -52,6 +52,7 @@ import {
 } from '@shared/utils';
 import {
     catchError,
+    concat,
     debounceTime,
     defaultIfEmpty,
     defer,
@@ -60,6 +61,7 @@ import {
     finalize,
     forkJoin,
     groupBy,
+    ignoreElements,
     map,
     mergeMap,
     Observable,
@@ -67,6 +69,7 @@ import {
     Subject,
     switchMap,
     tap,
+    throwError,
 } from 'rxjs';
 import { GraphCollaborationWsService } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
@@ -793,8 +796,9 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
         // Step 3: Run the extraction utility.
+        const flowBeforeExtraction = this.currentFlowState();
         const { subflowModel, parentModel } = extractToSubflow(
-            this.currentFlowState(),
+            flowBeforeExtraction,
             selectedNodeIds,
             generateUuid(),
             newGraphDto.id,
@@ -815,8 +819,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             newGraphDto.save_version
         );
 
-        // Step 5: Bulk-save the subflow nodes to the server.
+        // Step 5: Bulk-save the subflow nodes to the server. If this save or the parent's fails, the new flow is
+        // deleted, or it would be left unused in the flows list. A parent save that ends silently after another flow
+        // loaded may have succeeded, so then nothing is undone.
         return this.flowApiService.bulkSaveGraph(newGraphDto.id, subflowPayload).pipe(
+            catchError((saveError: unknown) =>
+                concat(
+                    this.deleteExtractedFlow(newGraphDto),
+                    throwError(() => saveError)
+                )
+            ),
             // Step 6: Update the parent flow with the extraction result and save it.
             switchMap(() => {
                 // Another flow opened while the subflow saved: its canvas is not the parent's to
@@ -847,8 +859,32 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 };
 
                 this.flowService.setFlow(normalizeFlowPorts(namedParentModel));
-                return this.sendFlowState(graphId, false).pipe(map(() => newGraphDto.name));
+                return this.sendFlowState(graphId, false).pipe(
+                    map(() => true),
+                    defaultIfEmpty(false),
+                    switchMap((parentSaved) => {
+                        if (parentSaved) return of(newGraphDto.name);
+                        if (!this.isCurrentGraph(graphId)) return EMPTY;
+                        this.flowService.setFlow(flowBeforeExtraction);
+                        return this.deleteExtractedFlow(newGraphDto);
+                    })
+                );
             })
+        );
+    }
+
+    private deleteExtractedFlow(newGraphDto: GraphDto): Observable<never> {
+        const keptMessage = `The new flow "${newGraphDto.name}" could not be deleted, so it was kept`;
+        return this.flowStorageService.bulkDelete([newGraphDto.id]).pipe(
+            tap((response) => {
+                const gone = [...response.deleted_ids, ...response.not_found_ids].includes(newGraphDto.id);
+                if (!gone) this.toastService.warning(keptMessage);
+            }),
+            catchError(() => {
+                this.toastService.warning(keptMessage);
+                return EMPTY;
+            }),
+            ignoreElements()
         );
     }
 
