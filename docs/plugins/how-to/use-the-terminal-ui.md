@@ -34,6 +34,12 @@ screen. Otherwise the sign-in fields appear:
 The password and code are masked, and they are never logged or kept. `esc` continues without
 signing in. Press `S` later to sign in.
 
+A market you run behind a private certificate authority fails with `CERTIFICATE_VERIFY_FAILED`.
+Start the UI with `epicstaff-plugin --insecure` (or `EPICSTAFF_PLUGIN_INSECURE=1`) to turn
+certificate checks off for that run; the header says `TLS CHECKS OFF` while they are off. Anyone between you and the market can then read and
+change the traffic, so use it only against a market you run
+([Certificate checks off](../reference/cli.md#certificate-checks-off)).
+
 ## Work with several accounts
 
 Each account you sign in with is kept separately, so an administrator account and a developer

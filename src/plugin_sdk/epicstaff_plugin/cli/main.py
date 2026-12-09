@@ -47,6 +47,7 @@ from epicstaff_plugin.cli.market import (
     screenshots,
     valid_for_days,
 )
+from epicstaff_plugin.cli.market_service import tls
 from epicstaff_plugin.cli.output import (
     EXIT_USAGE,
     INTERRUPTED,
@@ -148,6 +149,15 @@ def build_parser(
             "Validate, package and sign EpicStaff plugins, run a backend for development, "
             "and publish plugins in a market."
         ),
+    )
+    # Before a command, as on each market command: `epicstaff-plugin --insecure` alone opens the
+    # terminal UI with the checks off (`launch`).
+    parser.add_argument(
+        tls.INSECURE_OPTION,
+        dest="insecure_before_command",
+        action="store_true",
+        help="skip TLS certificate checks for market connections, for a market you run behind a "
+        "private CA; alone, opens the terminal UI so",
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
@@ -918,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     command_line = list(sys.argv[1:] if argv is None else argv)
     if launch.terminal_ui_wanted(command_line):
-        exit_code = launch.open_terminal_ui()
+        exit_code = launch.open_terminal_ui(command_line)
         if exit_code is not None:
             return exit_code
     parser = build_parser(json_errors=json_output_requested(_json_option_given(command_line)))
@@ -936,6 +946,9 @@ def main(argv: list[str] | None = None) -> int:
     # What a person runs to repeat this command (a market service command that needs one).
     arguments.command_line = command_line
     if arguments.command == "market" and market_service.handles(arguments):
+        arguments.insecure = getattr(arguments, "insecure", False) or getattr(
+            arguments, "insecure_before_command", False
+        )
         return market_service.run(arguments)
     return run_command(
         local_handler(arguments), json_mode=json_output_requested(getattr(arguments, "json", False))

@@ -22,6 +22,7 @@ from typing import Any
 
 from epicstaff_plugin.cli import prompts
 from epicstaff_plugin.cli.command_info import MARKET_ANSWER, NEVER, SOMETIMES, describe_as
+from epicstaff_plugin.cli.market_service import tls
 from epicstaff_plugin.cli.market_service.client import Answer, MarketClient, MarketError, segment
 from epicstaff_plugin.cli.market_service.columns import Column
 from epicstaff_plugin.cli.market_service.confirm import Terminal
@@ -163,6 +164,13 @@ def leaf(
             "EPICSTAFF_MARKET_URL, then the default market of `market login`)",
         )
         parser.add_argument(
+            tls.INSECURE_OPTION,
+            action="store_true",
+            help="skip TLS certificate checks, for a market you run behind a private CA; anyone "
+            "between you and it can read and change the traffic (also "
+            f"{tls.INSECURE_ENVIRONMENT_VARIABLE}=1); never kept",
+        )
+        parser.add_argument(
             "--profile",
             type=profile_argument,
             metavar="NAME",
@@ -222,7 +230,10 @@ def run(arguments: argparse.Namespace) -> int:
         print_human(data, listing, output.style)
 
     try:
-        with output.standard_output_reserved():
+        with (
+            output.standard_output_reserved(),
+            tls.run(asked=getattr(arguments, "insecure", False), say=output.note),
+        ):
             data = execute(call)
     except Done as done:
         if done.exit_code == EXIT_OK or not output.json_mode:

@@ -150,3 +150,31 @@ def test_the_sdk_and_the_command_line_never_import_textual():
     )
 
     assert completed.returncode == 0, completed.stderr
+
+
+# `epicstaff-plugin --insecure` opens the UI with TLS checks off, as EPICSTAFF_PLUGIN_INSECURE does:
+# its market connections are unverified and its header says so.
+def test_the_bare_insecure_option_opens_the_ui_with_certificate_checks_off(monkeypatch):
+    from epicstaff_plugin.cli.main import main
+    from epicstaff_plugin.cli.market_service import tls
+    from epicstaff_plugin.tui import app as app_module, launch
+
+    for name in ("CI", "EPICSTAFF_PLUGIN_OUTPUT", "EPICSTAFF_PLUGIN_INSECURE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(launch, "_is_terminal", lambda stream: True)
+    monkeypatch.setattr(tls, "_launched_insecure", False)
+    opened = []
+
+    def run_app():
+        said = []
+        with tls.run(asked=False, say=said.append):
+            opened.append((tls.verify("https://market.example.com"), tls.insecure(), len(said)))
+        return 0
+
+    monkeypatch.setattr(app_module, "run_app", run_app)
+
+    assert main(["--insecure"]) == 0
+
+    # verify off, the header's badge on, the warning said
+    assert opened == [(False, True, 1)]

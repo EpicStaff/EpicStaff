@@ -34,6 +34,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from epicstaff_plugin.cli.market_service import tls
 from epicstaff_plugin.cli.market_service.profiles import LOCAL_HOSTS, Secret
 from epicstaff_plugin.cli.market_service.render import MARKET_NOT_HTTPS, exit_code_for, shown
 from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_TRY_LATER, EXIT_USAGE, CommandError
@@ -161,6 +162,8 @@ class MarketClient:
             follow_redirects=False,
             timeout=_TIMEOUT,
             transport=_create_transport(),
+            # Off only for a run that asked (`tls`): a market behind a private CA.
+            verify=tls.verify(origin),
             # No cookie is ever stored, so none is sent back.
             cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
             headers={"Accept": "application/json", "User-Agent": "epicstaff-plugin"},

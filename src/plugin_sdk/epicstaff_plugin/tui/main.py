@@ -25,6 +25,7 @@ from textual.widgets.option_list import Option
 
 from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
+from epicstaff_plugin.cli.market_service import tls
 from epicstaff_plugin.cli.market_service.client import retry_after_seconds
 from epicstaff_plugin.cli.market_service.profiles import (
     TOKEN_ENVIRONMENT_VARIABLE,
@@ -344,6 +345,9 @@ class MainScreen(Screen[None]):
                 line.append(f" · {FROM_ENVIRONMENT}", style=ORANGE)
             elif account.profile:
                 line.append(f" · {presenting.text(account.profile)}", style=DIM)
+        if tls.insecure():
+            # EPICSTAFF_PLUGIN_INSECURE: every market connection of this UI is unchecked.
+            line.append(" · TLS CHECKS OFF", style=f"bold {RED}")
         line.append(" │ ", style=BORDER)
         folder = self.session.folder
         if folder is None:

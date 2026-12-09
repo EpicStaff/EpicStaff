@@ -49,6 +49,9 @@ only ever the document on standard output.
 - Give a market credential with `EPICSTAFF_MARKET_TOKEN` (a scoped developer or admin token) and
   the market with `EPICSTAFF_MARKET_URL` or `--market`. Never read or copy the credentials file.
 - `market whoami --json` lists the credential's `capabilities`: what it may call.
+- Never add `--insecure` or `EPICSTAFF_PLUGIN_INSECURE` yourself: it turns TLS certificate checks
+  off, for a market a person runs behind a private CA. When a person set it, a `note` event
+  says so once per run; `CERTIFICATE_VERIFY_FAILED` is theirs to decide, not a retry.
 - A token with an area's `request` scope turns a human-only action into a pending action for its
   owner (exit `0`, `data.pending_action`); `--wait` follows it.
 

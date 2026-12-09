@@ -1,6 +1,7 @@
 """When the bare `epicstaff-plugin` opens the terminal UI, and what it prints when it cannot.
 
-The UI opens only for a person: no word on the command line at all, standard input, output and
+The UI opens only for a person: no word on the command line at all (but `--insecure`, which turns
+TLS certificate checks off for its market connections), standard input, output and
 error all terminals (Textual draws on standard error), and none of `EPICSTAFF_PLUGIN_OUTPUT=json`,
 a non-empty `CI`, or `TERM=dumb`. `--json` and `--no-input` are words on the command line, so
 they keep it closed too. Anywhere else, an agent's pseudo-terminal included as long as one of
@@ -14,6 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import TextIO
 
+from epicstaff_plugin.cli.market_service import tls
 from epicstaff_plugin.cli.output import OUTPUT_ENVIRONMENT_VARIABLE
 
 CI_ENVIRONMENT_VARIABLE = "CI"
@@ -31,7 +33,7 @@ def terminal_ui_wanted(
     streams: Sequence[TextIO] | None = None,
 ) -> bool:
     """Whether this run of `epicstaff-plugin` opens the terminal UI."""
-    if command_line:
+    if list(command_line) not in ([], [tls.INSECURE_OPTION]):
         return False
     environment = os.environ if environment is None else environment
     if environment.get(OUTPUT_ENVIRONMENT_VARIABLE, "").strip().lower() == "json":
@@ -44,9 +46,11 @@ def terminal_ui_wanted(
     return all(_is_terminal(stream) for stream in streams)
 
 
-def open_terminal_ui() -> int | None:
+def open_terminal_ui(command_line: Sequence[str] = ()) -> int | None:
     """Run the terminal UI and return its exit code; None, after the line naming the extra,
-    when Textual is not installed."""
+    when Textual is not installed. `--insecure` turns TLS certificate checks off for it."""
+    if tls.INSECURE_OPTION in command_line:
+        tls.launch_insecure()
     try:
         from epicstaff_plugin.tui.app import run_app
     except ImportError as error:
