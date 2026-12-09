@@ -4,7 +4,12 @@ this machine.
 
 A token reaches what its scopes name (`plugins`, `builds`, `listing`, each `read` or `write`;
 `listing:request` asks for the listed switch and deprecations). Keys and tokens are your personal
-sign-in's only, and so is removing a plugin.
+sign-in's only, and so is removing a plugin: a decision the market takes from the CLI only with
+your password and a two-factor code, and never from a token (no token may even ask for it).
+
+A developer's Store page is reviewed with the plugin's next version (`version_commands`); the
+plugin ids you hold, removed ones too, count toward the market's limit (`plugin-ids list` says
+how many).
 
 A version (`2.1.0`) is what the Store shows; a build is one upload of it, numbered by the market
 (`version_commands`). `builds submit` and `builds withdraw` are kept as a shortcut to
@@ -45,6 +50,7 @@ from epicstaff_plugin.cli.market_service.profiles import (
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.output import (
     EXIT_INVALID,
+    EXIT_NOT_PERMITTED,
     CommandError,
     Output,
     UsageError,
@@ -77,12 +83,17 @@ MAX_TOKEN_DAYS = 365
 MAX_RESTRICTED_PLUGINS = 25
 WHY_KEY = "registering a signing key needs your password and a code"
 WHY_TOKEN = "creating a token needs your password and a code"
-WHY_REMOVE = "removing a plugin needs your password and a code"
+WHY_REMOVE = "removing a plugin needs your password and a two-factor code"
 REMOVAL_REFUSALS = {
     "version_in_review": "a version of it is in review: withdraw it first with "
     "`market dev versions withdraw`, or wait for the review",
     "page_in_review": "a change of its Store page is in review: wait for the review first",
     "already_removed": "it is removed already",
+    "two_factor_required_for_cli_decisions": "removing a plugin from the CLI needs two-factor "
+    "sign-in on your account: turn it on with `market account two-factor enable`, or remove it "
+    "in the console",
+    "confirmation_failed": "the password or the code was not accepted",
+    "plugin_id_mismatch": "the market did not accept the id typed",
 }
 RELEASES = "/developer/releases"
 
@@ -104,7 +115,8 @@ def register(market_commands: argparse._SubParsersAction) -> None:
             plugins,
             "remove",
             "remove a plugin from the market: you type its id again, then your password and "
-            "code; installed copies keep working, the id stays yours",
+            "two-factor code; never with a token. Installed copies keep working; the id stays "
+            "yours and counts toward your limit of plugin ids",
             plugin_remove,
             person=ALWAYS,
             data=("id", "removed_at"),
@@ -112,7 +124,14 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     )
 
     plugin_ids = group(dev, "plugin-ids", "your registered plugin ids", dest="plugin_ids_command")
-    leaf(plugin_ids, "list", "list the plugin ids registered to you", plugin_ids_list)
+    leaf(
+        plugin_ids,
+        "list",
+        "list the plugin ids registered to you, and how many of the market's limit you hold "
+        "(removed ids count)",
+        plugin_ids_list,
+        data=("results: {id, registered_at, current_version}", "held", "limit"),
+    )
     register_id = leaf(plugin_ids, "register", "register a plugin id to you", plugin_ids_register)
     register_id.add_argument("plugin", metavar="ID", help="the manifest's id")
 
@@ -353,11 +372,46 @@ def plugin_show(call: Call) -> Any:
 
 
 def plugin_ids_list(call: Call) -> Any:
-    return call.get("/developer/plugin-ids")
+    answer = call.get("/developer/plugin-ids")
+    note = held_ids_note(answer)
+    if note is not None:
+        call.output.note(note)
+    return answer
+
+
+def held_ids_note(answer: Any) -> str | None:
+    """`you hold 3 of 25 plugin ids (removed ones count)`, from the market's `held` and `limit`.
+    A market older than counting removed ids sends no `held`: the ids listed are what it counts,
+    and the note does not speak of removed ones. None without a `limit`."""
+    if not isinstance(answer, dict):
+        return None
+    limit = answer.get("limit")
+    if not _is_count(limit):
+        return None
+    held = answer.get("held")
+    if _is_count(held):
+        return f"you hold {held} of {limit} plugin ids (removed ones count)"
+    listed = answer.get("results")
+    if not isinstance(listed, list):
+        return None
+    return f"you hold {len(listed)} of {limit} plugin ids"
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def plugin_ids_register(call: Call) -> Any:
-    return call.send("POST", "/developer/plugin-ids", {"id": call.arguments.plugin})
+    try:
+        return call.send("POST", "/developer/plugin-ids", {"id": call.arguments.plugin})
+    except MarketError as error:
+        if error.code == "too_many_plugin_ids":
+            message = (
+                f"{error}: every id you hold counts, removed ones too; see them with `market dev "
+                "plugin-ids list`"
+            )
+            error.args = (message,)
+        raise
 
 
 def releases_list_command(call: Call) -> Any:
@@ -373,9 +427,17 @@ def builds_list_command(call: Call) -> Any:
 
 def plugin_remove(call: Call) -> Any:
     """Remove a plugin: a person types its id again, refused here when it differs, then confirms
-    with their password and code. Only a CLI session may; a token never."""
+    with their password and a two-factor code, as for an administrator's decision. Only a CLI
+    session may; a token never, so it is refused before anything is asked or sent."""
     plugin = call.arguments.plugin
-    call.require_session(WHY_REMOVE)
+    if not call.credential.is_session:
+        raise CommandError(
+            "a token can never remove a plugin: a person signed in with `epicstaff-plugin market "
+            "login` runs this command",
+            code="personal_sign_in_required",
+            exit_code=EXIT_NOT_PERMITTED,
+            details={"command": call.terminal.command_line(for_another_credential=True)},
+        )
     typed = call.terminal.text(f"Type the plugin id ({plugin}) to remove it: ", why=WHY_REMOVE)
     if typed.strip() != plugin:
         raise CommandError(
@@ -385,7 +447,7 @@ def plugin_remove(call: Call) -> Any:
         )
     path = f"/developer/plugins/{segment(plugin)}/removal"
     try:
-        return call.confirmed("POST", path, {"plugin_id": plugin}, why=WHY_REMOVE)
+        return call.decide("POST", path, {"plugin_id": plugin}, confirm=True, why=WHY_REMOVE)
     except MarketError as error:
         reason = REMOVAL_REFUSALS.get(error.code)
         if reason is not None:
@@ -400,7 +462,11 @@ def build_action(call: Call) -> Any:
         "<plugin> <version>`"
     )
     release = segment(call.arguments.release_id)
-    answer = call.send("POST", f"{RELEASES}/{release}/{action}")
+    try:
+        answer = call.send("POST", f"{RELEASES}/{release}/{action}")
+    except MarketError as error:
+        version_commands.explain_unreleased_version(error, None)
+        raise
     if action == "submit":
         call.output.hint(
             uploads.market_command(call, f"market dev builds status {call.arguments.release_id}")

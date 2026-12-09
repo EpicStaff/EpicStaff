@@ -186,20 +186,24 @@ as typed.
 | | `v` | [`validate`](#epicstaff-plugin-validate) the folder |
 | | `p` | Ask for the secret key (filled with the one this folder used last; `tab` completes the path), [`pack`](#epicstaff-plugin-pack), then [`verify`](#epicstaff-plugin-verify) the package. A package that fails verification counts as a failed pack and is not kept |
 | | `u` | Upload the last package, then open its build in Plugins and watch it |
+| | `a` | Choose the built app (a folder holding `index.html`) and its `package-lock.json`; remembered for this folder. Without them, `v` and `p` ask for them first |
+| | `w` | Choose the SDK wheel to add while the backend's lock does not pin the SDK; remembered for this folder |
+| | | A validate or pack that fails, or passes with warnings, lists every problem or warning in the work pane; `esc` closes it |
 | Plugins | `enter` | Open a plugin; on a build, its details: Findings, Permissions, Diff, Files, Log |
 | | `[` `]` | Previous or next tab: Builds, Listing, Versions, or a build's tabs |
 | Plugins › Builds | | Each upload of a version, with its `NUMBER` and the version that chose it (`USED BY`); submitting is on Versions |
 | Plugins › Listing | `e` | Edit the Store page draft in `$VISUAL` or `$EDITOR`. An unchanged draft is not saved |
 | | `m` / `x` | Add an image / delete the selected image |
-| | `s` / `d` | Submit the draft / discard it |
-| Plugins › Versions | `n` | New version: pick a ready build no other version chose (or none yet), its name (filled with the build's version), and What's new |
+| | `d` | Discard the draft |
+| | | A saved draft goes to review with your next version's submit (`s` on Versions); the pane says where it is. Only on a market older than that does `s` submit the draft on its own |
+| Plugins › Versions | `n` | New version: pick a ready build no other version chose (or none yet), its name (filled with the build's version), and What's new. Offered only when the plugin has no unreleased version: every version is released, revoked or `cannot_be_published` |
 | | `b` | Choose the selected draft's build among the ready builds of its version, or clear it |
 | | `e` | Edit the selected draft's What's new in `$VISUAL` or `$EDITOR`. An unchanged text is not saved |
 | | `c` | Rename the selected draft. A build of the old name is no build of the new one, so its choice is cleared |
-| | `s` / `w` | Submit the selected draft for review / withdraw it from review (asks `y`/`n`) |
+| | `s` / `w` | Submit the selected draft for review, with the Store page draft (the question says whether one goes) / withdraw it from review (asks `y`/`n`) |
 | | `x` | Delete the selected draft version; its builds stay |
 | | `D` / `U` | Deprecate the selected version with a message / undeprecate it |
-| | | A key shows only when the market lets you do it to the selected version now (its `can`). From a market older than versions, Versions lists the published versions and only `D` / `U` work |
+| | | A key shows only when the market lets you do it to the selected version now (its `can`). `STORE PAGE` names the page revision that went to review with a version. `revoked` and `cannot_be_published` versions are final and marked `✗`; a state the tool does not know is shown as the market sends it. Opening the tab says what needs you now (the plugin's `attention`). From a market older than versions, Versions lists the published versions and only `D` / `U` work |
 | Keys | `n` | Create a signing key ([`keygen`](#epicstaff-plugin-keygen)) |
 | | `r` | Register the selected key with the market |
 | | `x` | Revoke the selected key on the market. It leaves the list at once |
@@ -217,6 +221,7 @@ as typed.
 | Review (administrators only) | `enter` | A release's details: Findings, Permissions, Diff, Files, Log |
 | | `a` | Approve (asks `y`/`n`) |
 | | `r` | Reject with a reason |
+| | | Approve and reject, from a release's details only, name the submission those details were read with (`--submission`); a queue that showed another, or a build submitted again since (`submission_changed`), decides nothing and the queue is read again |
 | | `d` | Download the package to a path you give |
 
 Every Store page change (draft, submit, discard, deprecate, undeprecate) names the page revision you saw. When the page changed since, the market refuses it with `revision_conflict`: refresh with `r` and try again.
@@ -245,7 +250,9 @@ the work pane, and `esc` closes it.
   stops every watch at once.
 - **Read once, then kept.** What the market lists (plugins, builds, versions, keys, tokens,
   sessions, the review queue) is read when a view or tab first shows it, and kept for 60
-  seconds: switching views and tabs within them reads nothing again. After `ctrl+r`, a change
+  seconds: switching views and tabs within them reads nothing again. A release opened in
+  Review is the exception: it, and each of its tabs the first time it is shown, are read each
+  time it opens, since a decision names what they show. After `ctrl+r`, a change
   you make (create, revoke, submit, approve, and the refusals that say the list changed), a
   build that finishes its market check, or another account, every view reads again when it is
   next shown. A list is never asked for twice at the same time. When the
@@ -1404,13 +1411,13 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`.
 
-A market that keeps versions adds `versions` (as [`versions list`](#epicstaff-plugin-market-dev-versions-list) lists them) and `attention`: the one thing that needs you now, or null.
+A market that keeps versions adds `versions` (as [`versions list`](#epicstaff-plugin-market-dev-versions-list) lists them) and `attention`: the one thing that needs you now, or null. Its `kind` is one of `blocked`, `build_failed`, `version_rejected`, `version_cannot_be_published`, `page_changes_requested`, `draft_without_build` and `version_in_review`, and a newer market may add kinds: read its `message`.
 
 ## `epicstaff-plugin market dev plugins remove`
 
 Usage: `epicstaff-plugin market dev plugins remove <PLUGIN> [common options]`
 
-Remove a plugin from the market: you type its id again, then your password and code; installed copies keep working, the id stays yours.
+Remove a plugin from the market: you type its id again, then your password and two-factor code; never with a token. Installed copies keep working; the id stays yours and counts toward your limit of plugin ids.
 
 | Argument | Meaning |
 |---|---|
@@ -1418,21 +1425,23 @@ Remove a plugin from the market: you type its id again, then your password and c
 
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
-**Who:** Your personal sign-in only, never a token (`personal_sign_in_required`, exit `5`). Asks at the terminal for the plugin id typed again, then your password and, when two-factor sign-in is on, a code; with no terminal, `--json` or `--no-input` it exits `6`. **Calls:** `POST /api/cli/developer/plugins/{id}/removal` with `plugin_id` and `confirm`. **Data:** `id`, `removed_at`.
+**Who:** Your personal sign-in only. A token can never remove a plugin, nor ask for it as a pending action: `personal_sign_in_required`, exit `5`, before anything is asked or sent, with `details.command` for a person to run. Asks at the terminal for the plugin id typed again, then your password and a two-factor code: the market takes this decision from the CLI only with two-factor sign-in on (`two_factor_required_for_cli_decisions`, exit `5`: turn it on with [`market account two-factor enable`](#epicstaff-plugin-market-account-two-factor-enable), or remove the plugin in the console). With no terminal, `--json` or `--no-input` it exits `6`. **Calls:** `POST /api/cli/developer/plugins/{id}/removal` with `plugin_id` and `confirm`. **Data:** `id`, `removed_at`.
 
-An id typed otherwise is refused here, before your password is asked or anything is sent: `plugin_id_mismatch`, exit `1`. The plugin leaves the market's index as a blocked plugin does: EpicStaff deployments that installed it keep their version, get no update offers, and still get its revocations. It is gone from the Store and from your plugins, every read of it answers `404`, and the market refuses uploads to its id, which stays yours; only a market administrator restores it. An unsent Store page draft is discarded.
+An id typed otherwise is refused here, before your password is asked or anything is sent: `plugin_id_mismatch`, exit `1`. The plugin leaves the market's index as a blocked plugin does: EpicStaff deployments that installed it keep their version, get no update offers, and still get its revocations. It is gone from the Store and from your plugins, every read of it answers `404`, and the market refuses uploads to its id, which stays yours and still counts toward your [limit of plugin ids](#epicstaff-plugin-market-dev-plugin-ids-list); only a market administrator restores it, or frees the id of a plugin that was never published. An unsent Store page draft is discarded.
 
-The market's refusals (`409`, exit `1`), each printed with what to do: `version_in_review` (a version is in review: withdraw it first), `page_in_review` (a Store page change is in review), `already_removed`.
+The market's refusals, each printed with what to do: `version_in_review` (`409`: a version is in review, withdraw it first), `page_in_review` (`409`: a Store page change is in review), `already_removed` (`409`), `confirmation_failed` (`403`, exit `1`: the password or the code was not accepted), `two_factor_required_for_cli_decisions` (above).
 
 ## `epicstaff-plugin market dev plugin-ids list`
 
 Usage: `epicstaff-plugin market dev plugin-ids list [common options]`
 
-List the plugin ids registered to you.
+List the plugin ids registered to you, and how many of the market's limit you hold (removed ids count).
 
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
-**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugin-ids`.
+**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugin-ids`. **Data:** `results` (`id`, `registered_at`, `current_version`), `held` and `limit`.
+
+A market caps how many plugin ids a developer holds (`limit`, 25 by default). `held` counts every id you hold, those of plugins you removed too, which `results` does not list; a note says `you hold 3 of 25 plugin ids (removed ones count)`. A market older than counting removed ids sends no `held`: the note then counts the ids listed.
 
 ## `epicstaff-plugin market dev plugin-ids register`
 
@@ -1447,6 +1456,8 @@ Register a plugin id to you.
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `plugins:write` (or a higher level of that area). A token restricted to named plugins may not register an id (`plugin_not_in_token`). **Calls:** `POST /api/cli/developer/plugin-ids`.
+
+At the limit the market answers `too_many_plugin_ids` (`409`, exit `1`); the message adds that removed ids count, and [`plugin-ids list`](#epicstaff-plugin-market-dev-plugin-ids-list) shows them.
 
 ## `epicstaff-plugin market dev releases list`
 
@@ -1823,6 +1834,8 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 The file holds the draft's `content` as JSON, as `listing show` prints it. Every listing write sends the listing's `revision`, read first unless `--revision`; a page changed meanwhile is `revision_conflict`, exit `1`.
 
+The draft waits for the plugin's next version: [`versions submit`](#epicstaff-plugin-market-dev-versions-submit) sends it to review with the version, and the reviewer decides both together. The `Next:` line names that command.
+
 ## `epicstaff-plugin market dev listing discard`
 
 Usage: `epicstaff-plugin market dev listing discard <PLUGIN> [--revision <n>] [common options]`
@@ -1842,7 +1855,7 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 Usage: `epicstaff-plugin market dev listing submit <PLUGIN> [--revision <n>] [common options]`
 
-Submit the draft for review.
+Submit the draft for review on its own; a plugin you registered sends its page with `versions submit` instead.
 
 | Argument | Meaning |
 |---|---|
@@ -1852,6 +1865,8 @@ Submit the draft for review.
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `listing:write` (or a higher level of that area). **Calls:** `POST /api/cli/developer/plugins/{id}/listing/draft/submit`.
+
+A plugin id you registered has its Store page reviewed with its next version, never on its own: the market answers `page_goes_with_version` (`409`, exit `1`), and the message says what to do instead: keep the draft ([`listing draft`](#epicstaff-plugin-market-dev-listing-draft)) and submit a version ([`versions submit`](#epicstaff-plugin-market-dev-versions-submit)), which sends it too. A market older than that still takes the page on its own here.
 
 ## `epicstaff-plugin market dev listing listed`
 
@@ -1936,7 +1951,7 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 **Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** `count` and `results`, the versions.
 
-A **version**, such as `2.1.0`, is what EpicStaff users see in the Store and install; a **build** is one upload of its package, numbered by the market per version. The columns are `VERSION`, `STATE`, `BUILD` (the build it chose, by number, and that build's state), `CHANNEL`, `PUBLISHED` and `NOTE` (a rejection's reason, a revocation's or a deprecation's message). The states are `draft`, `in_review`, `approved` (being published), `released` and `rejected` (a draft again). A market that keeps no versions answers without them, and its router answers the version routes `404 not_found` or `405`: `versions_unsupported`, exit `1`, for this command and every one below, with or without `--revision`; [`builds submit`](#epicstaff-plugin-market-dev-builds-submit) still submits there.
+A **version**, such as `2.1.0`, is what EpicStaff users see in the Store and install; a **build** is one upload of its package, numbered by the market per version. The columns are `VERSION`, `STATE`, `BUILD` (the build it chose, by number, and that build's state), `CHANNEL`, `PUBLISHED`, `STORE PAGE` (the Store page revision that went to review with it, `#3 in_review`) and `NOTE` (a rejection's reason, a revocation's or a deprecation's message). The states are `draft`, `in_review`, `approved` (being published), `released`, `rejected` (a draft again), `revoked` (approved, then revoked before it was published) and `cannot_be_published` (approved, but the key that signed its build was revoked since). The last two are final: such a version is never released and no longer the plugin's unreleased version. A newer market may add states: a state this tool does not know is shown as it comes. A market that keeps no versions answers without them, and its router answers the version routes `404 not_found` or `405`: `versions_unsupported`, exit `1`, for this command and every one below, with or without `--revision`; [`builds submit`](#epicstaff-plugin-market-dev-builds-submit) still submits there.
 
 ## `epicstaff-plugin market dev versions show`
 
@@ -1951,15 +1966,15 @@ Show a version: its state, build and What's new.
 
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
-**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** the version: `id`, `name`, `state`, `channel`, `whats_new`, `revision`, `build` (`release_id`, `number`, `state`, or null), `created_at`, `submitted_at`, `approved_at`, `published_at`, `rejection`, `deprecated`, `revoked`, `permissions`, and `can` (`submit`, `rename`, `delete`, `withdraw`, `deprecate`, `undeprecate`: what the market lets you do now).
+**Who:** A CLI session, or a token with `plugins:read` (or a higher level of that area). **Calls:** `GET /api/cli/developer/plugins/{id}`. **Data:** the version: `id`, `name`, `state`, `channel`, `whats_new`, `revision`, `build` (`release_id`, `number`, `state`, or null), `created_at`, `submitted_at`, `page` (the Store page revision that went to review with it: `number`, `state`, or null), `approved_at`, `published_at`, `rejection`, `deprecated`, `revoked`, `permissions`, and `can` (`submit`, `rename`, `delete`, `withdraw`, `deprecate`, `undeprecate`: what the market lets you do now).
 
-A version the plugin does not have is `version_not_found`, exit `1`.
+A version the plugin does not have is `version_not_found`, exit `1`. A `Store page:` note says which Store page change goes, or went, to review with the version. For a draft or rejected version that needs a read of the Store page (`GET /api/cli/developer/plugins/{id}/listing`, `listing:read`); without that scope the note is left out. A market older than pages going with versions sends no `page`, and no note is printed.
 
 ## `epicstaff-plugin market dev versions create`
 
 Usage: `epicstaff-plugin market dev versions create <PLUGIN> <VERSION> [--build <id>] [--whats-new <text> | --whats-new-file <file>] [common options]`
 
-Create a draft version, newer than every approved or released one; optionally with its build and What's new.
+Create a draft version, newer than every approved or released one; optionally with its build and What's new. A plugin has one unreleased version at a time.
 
 | Argument | Meaning |
 |---|---|
@@ -1975,7 +1990,7 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 With `--build`, a version that exists already is `version_exists`, and the message adds the command that chooses the build for it instead: ``it exists already: `market dev versions set <plugin> <version> --build <id>` ``.
 
-The build must be the plugin's, `ready`, a build of this version (`2.1.0+linux` is a build of `2.1.0`), and not chosen by another version in progress. What's new is at most 20000 characters (a usage error, exit `2`, before anything is sent); it ships in the Store as the version's changelog, as it was when the version was submitted. The market's refusals (`409`, exit `1`): `version_exists`, `version_not_newer`, `build_not_matching`, `build_not_ready`, `build_in_use`.
+The build must be the plugin's, `ready`, a build of this version (`2.1.0+linux` is a build of `2.1.0`), and not chosen by another version in progress. What's new is at most 20000 characters (a usage error, exit `2`, before anything is sent); it ships in the Store as the version's changelog, as it was when the version was submitted. The market's refusals (`409`, exit `1`): `version_exists`, `version_not_newer`, `build_not_matching`, `build_not_ready`, `build_in_use`, and `unreleased_version_exists`: the plugin has a version that is not released yet (a draft, in review, approved or rejected), and a plugin has one at a time. Its `details.version` names it, and the message names the commands to see, submit or delete it. A revoked version, or one that cannot be published, does not count.
 
 ## `epicstaff-plugin market dev versions set`
 
@@ -2032,13 +2047,13 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `DELETE /api/cli/developer/plugins/{id}/versions/{version}?revision={n}`.
 
-A version in review, approved or released is `version_locked` (`409`, exit `1`).
+It prints `deleted version <version> of <plugin>; its builds stay` and the `Next:` command that creates a version; with `--json`, `data` is `null`. A version in review, approved or released is `version_locked` (`409`, exit `1`).
 
 ## `epicstaff-plugin market dev versions submit`
 
 Usage: `epicstaff-plugin market dev versions submit <PLUGIN> <VERSION> [--revision <n>] [common options]`
 
-Submit a draft version, with its chosen build, for review.
+Submit a draft version, with its chosen build and the Store page's unsent draft, for review.
 
 | Argument | Meaning |
 |---|---|
@@ -2050,7 +2065,7 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area), and `plugins:read` unless `--revision` is given. **Calls:** `GET /api/cli/developer/plugins/{id}` for the revision unless `--revision` is given, then `POST /api/cli/developer/plugins/{id}/versions/{version}/submit` with `revision`. **Data:** the version.
 
-A version without a build is `no_build` (`409`, exit `1`); the market refuses a submission for the same reasons as before versions, such as another version of the plugin in review. A person at the market reviews the build with its What's new; an approved version is published. A rejected one shows the reviewer's reason and is a draft again: choose a fixed build and submit it again.
+A version without a build is `no_build` (`409`, exit `1`); the market refuses a submission for the same reasons as before versions, such as another version of the plugin in review. A person at the market reviews the build with its What's new, and the Store page's unsent draft, if there is one, with them: the version's `page` names it, and a `Store page:` note says whether a page change went. An approved version is published, and its page change with it. A rejected one shows the reviewer's reason and is a draft again, and so is its page change: fix them and submit the version again. [Withdrawing](#epicstaff-plugin-market-dev-versions-withdraw) puts the page change back to a draft too.
 
 ## `epicstaff-plugin market dev versions withdraw`
 
@@ -2132,6 +2147,8 @@ Show a release: state, checks, review.
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`.
 
 **Who:** A CLI session, or a token with `reviews:read` (or a higher level of that area). **Calls:** `GET /api/cli/releases/{id}`.
+
+A release in review ends with the command that decides it, its submission number included: `Next: epicstaff-plugin market admin releases approve <id> --submission <n>` for a person, a `note` event `next: …` with `--json`. Without a number (a release from a repository) the command has no `--submission`; a withdrawn submission has no command.
 
 ## `epicstaff-plugin market admin releases log`
 
@@ -2253,10 +2270,13 @@ Approve a release: it is published.
 |---|---|
 | `<ID>` | The release id |
 | `--allow-similar <name>` | A look-alike plugin id the checks flagged that you allow; repeat for more (repeat for more) |
+| `--submission <n>` | The number of the uploaded build's submission you read and decide, as [`releases show`](#epicstaff-plugin-market-admin-releases-show) prints it; required for an upload, none for a release from a repository |
 
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/approve`.
+
+An uploaded build's decision names the submission you read: `--submission <n>`, the release's `submission.number`, which [`releases show`](#epicstaff-plugin-market-admin-releases-show) prints in its `Next:` command. It is never read at decision time, which would decide a build submitted since, unseen. Without it the market refuses an upload: `submission_required`, exit `2`, naming `releases show`. One its developer withdrew and submitted again since is `submission_changed` (`409`, exit `1`): read the release again before deciding. A release with no submission (from a repository), or a market older than numbered submissions, takes none. The Store page change that went to review with the build's version is decided with it.
 
 ## `epicstaff-plugin market admin releases reject`
 
@@ -2268,10 +2288,13 @@ Reject a release; final.
 |---|---|
 | `<ID>` | The release id |
 | `--reason <reason>` | Required. Why, shown to the developer |
+| `--submission <n>` | The number of the uploaded build's submission you read and decide, as [`releases show`](#epicstaff-plugin-market-admin-releases-show) prints it; required for an upload, none for a release from a repository |
 
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/releases/{id}/reject`.
+
+The submission is bound as for [`releases approve`](#epicstaff-plugin-market-admin-releases-approve).
 
 ## `epicstaff-plugin market admin releases retry-checks`
 
@@ -2786,7 +2809,7 @@ Also takes [common options](#common-options) `--market`, `--profile`, `--json`, 
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/approve`.
 
-`<N>` is the revision number the queue shows; the body carries the listing's `revision`, read first unless `--revision`.
+`<N>` is the revision number the queue shows; the body carries the listing's `revision`, read first unless `--revision`. A page revision that went to review with a version is decided with that version's release ([`releases approve`](#epicstaff-plugin-market-admin-releases-approve) or `reject`), not here: `page_goes_with_version` (`409`, exit `1`). The queue no longer lists such revisions.
 
 ## `epicstaff-plugin market admin pages reject`
 
@@ -2804,6 +2827,8 @@ Reject a page revision.
 Also takes [common options](#common-options) `--market`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `reviews:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/plugins/{id}/listing/revisions/{number}/reject`.
+
+A page revision that went to review with a version is rejected with that version's release, as for [`pages approve`](#epicstaff-plugin-market-admin-pages-approve): `page_goes_with_version`.
 
 ## `epicstaff-plugin market admin pages draft`
 

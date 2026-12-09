@@ -1,7 +1,10 @@
 """`market dev versions` and `market dev plugins remove` against a fake market: a version change
 names the version's revision (read first when not given), an older market without versions is
 refused before anything is sent, creating a version that exists names the command that chooses its
-build instead, and removing a plugin needs its id typed again and the password and code."""
+build instead, the market's refusals of one unreleased version at a time and of a Store page sent
+on its own say how to go on, submitting says whether a Store page change went with the version
+(nothing from a market older than that), and removing a plugin needs its id typed again and the
+password and a two-factor code, and never works with a token."""
 
 import json
 
@@ -9,7 +12,7 @@ import httpx
 import pytest
 
 from epicstaff_plugin.cli.main import main
-from fake_market import CODE, ORIGIN, PASSWORD, SESSION, clean_user, error, install
+from fake_market import CODE, DEVELOPER_TOKEN, ORIGIN, PASSWORD, SESSION, clean_user, error, install
 
 PLUGIN_PATH = "/developer/plugins/weather"
 SUBMIT_PATH = f"{PLUGIN_PATH}/versions/2.1.0/submit"
@@ -52,6 +55,16 @@ def test_versions_submit_posts_the_version_s_revision_to_the_version_path(fake, 
     assert sum(request.method == "GET" for request in market.requests) == reads
 
 
+# A market older than pages going with versions sends no `page`: nothing is said of the Store page.
+def test_versions_submit_on_an_older_market_says_nothing_of_the_store_page(fake, capsys):
+    market, _ = fake
+    market.answer("POST", SUBMIT_PATH, httpx.Response(200, json=_version(state="in_review", revision=5)))
+
+    assert main(["market", "dev", "versions", "submit", "weather", "2.1.0", "--revision", "4", "--market", ORIGIN]) == 0
+
+    assert "Store page:" not in capsys.readouterr().err
+
+
 def test_a_market_without_versions_is_refused_and_nothing_is_sent(fake, capsys):
     market, _ = fake
     market.answer("GET", PLUGIN_PATH, httpx.Response(200, json={"id": "weather", "builds": []}))
@@ -76,26 +89,48 @@ def test_removing_a_plugin_refuses_an_id_typed_otherwise_before_asking_or_sendin
     assert terminal.prompts == ["Type the plugin id (weather) to remove it: "]
 
 
-def test_removing_a_plugin_sends_its_id_with_the_password_and_code(fake, capsys):
+def test_removing_a_plugin_sends_its_id_with_the_password_and_a_required_code(fake, capsys):
     market, terminal = fake
     terminal.answers = ["weather", PASSWORD, CODE]
     market.answer("POST", REMOVAL_PATH, httpx.Response(200, json={"id": "weather", "removed_at": "2099-01-01T00:00:00Z"}))
 
     assert main(["market", "dev", "plugins", "remove", "weather", "--market", ORIGIN]) == 0
 
+    assert terminal.prompts[1:] == ["Password: ", "Code from your authenticator app: "]
     assert _posted(market, REMOVAL_PATH) == [{"plugin_id": "weather", "confirm": {"password": PASSWORD, "code": CODE}}]
     assert PASSWORD not in capsys.readouterr().out
 
 
-def test_a_plugin_with_a_version_in_review_is_not_removed_and_the_refusal_says_what_to_do(fake, capsys):
+def test_a_token_never_removes_a_plugin_and_nothing_is_asked_or_sent(fake, monkeypatch, capsys):
+    market, terminal = fake
+    monkeypatch.setenv("EPICSTAFF_MARKET_TOKEN", DEVELOPER_TOKEN)
+    terminal.answers = ["weather", PASSWORD, CODE]
+
+    assert main(["market", "dev", "plugins", "remove", "weather", "--market", ORIGIN, "--json"]) == 5
+
+    failure = json.loads(capsys.readouterr().out)["error"]
+    assert failure["code"] == "personal_sign_in_required"
+    assert "a token can never remove a plugin" in failure["message"]
+    assert failure["details"]["command"] == f"epicstaff-plugin market dev plugins remove weather --market {ORIGIN}"
+    assert terminal.prompts == [] and market.requests == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "exit_code", "advice"),
+    [
+        (409, "version_in_review", 1, "versions withdraw"),
+        (403, "two_factor_required_for_cli_decisions", 5, "market account two-factor enable"),
+    ],
+)
+def test_a_removal_the_market_refuses_says_what_to_do(fake, status, code, exit_code, advice, capsys):
     market, terminal = fake
     terminal.answers = ["weather", PASSWORD, CODE]
-    market.answer("POST", REMOVAL_PATH, error(409, "version_in_review", "A version is in review."))
+    market.answer("POST", REMOVAL_PATH, error(status, code, "Refused."))
 
-    assert main(["market", "dev", "plugins", "remove", "weather", "--market", ORIGIN]) == 1
+    assert main(["market", "dev", "plugins", "remove", "weather", "--market", ORIGIN]) == exit_code
 
     refusal = capsys.readouterr().err
-    assert "version_in_review" in refusal and "versions withdraw" in refusal
+    assert code in refusal and "weather was not removed" in refusal and advice in refusal
 
 
 # --- versions create -------------------------------------------------------------------------
@@ -110,3 +145,48 @@ def test_creating_a_version_that_exists_with_a_build_names_the_command_that_choo
     refusal = capsys.readouterr().err
     assert "version_exists" in refusal
     assert f"it exists already: `market dev versions set weather 2.1.0 --build {RELEASE_ID}`" in refusal
+
+
+@pytest.mark.parametrize(
+    ("command", "method", "path", "code", "details", "advice"),
+    [
+        (
+            ["versions", "create", "weather", "2.2.0"],
+            "POST",
+            f"{PLUGIN_PATH}/versions",
+            "unreleased_version_exists",
+            {"version": "2.1.0"},
+            "`market dev versions delete weather 2.1.0`",
+        ),
+        (
+            ["listing", "submit", "weather", "--revision", "7"],
+            "POST",
+            f"{PLUGIN_PATH}/listing/draft/submit",
+            "page_goes_with_version",
+            None,
+            "`market dev versions submit weather <version>`",
+        ),
+    ],
+    ids=["one unreleased version at a time", "the Store page goes with a version"],
+)
+def test_a_refusal_of_the_version_rules_keeps_its_code_and_details_and_says_how_to_go_on(
+    fake, command, method, path, code, details, advice, capsys
+):
+    market, _ = fake
+    market.answer(method, path, error(409, code, "Refused.", details=details))
+
+    assert main(["market", "dev", *command, "--market", ORIGIN, "--json"]) == 1
+
+    failure = json.loads(capsys.readouterr().out)["error"]
+    assert (failure["code"], failure["details"]) == (code, details)
+    assert advice in failure["message"]
+
+
+# An agent reads the market's answer, as before: the confirmation is for a person only.
+def test_versions_delete_keeps_the_market_s_json_data(fake, capsys):
+    market, _ = fake
+    market.answer("DELETE", f"{PLUGIN_PATH}/versions/2.1.0", httpx.Response(204))
+
+    assert main(["market", "dev", "versions", "delete", "weather", "2.1.0", "--revision", "4", "--market", ORIGIN, "--json"]) == 0
+
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": None}

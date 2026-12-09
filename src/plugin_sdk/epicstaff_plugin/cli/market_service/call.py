@@ -413,9 +413,13 @@ class Call:
             )
 
     def require_session(self, why: str) -> None:
+        """Exit 5 for a token. `why` is what the command does ("changing your password") or why
+        it needs a person ("creating a token needs your password and a code"): the message reads
+        right with either, as its own clause."""
         if not self.credential.is_session:
             raise CommandError(
-                f"{why} needs your personal sign-in (`epicstaff-plugin market login`), not a token",
+                f"{why}: only your personal sign-in may do this, never a token "
+                "(`epicstaff-plugin market login`)",
                 code="personal_sign_in_required",
                 exit_code=EXIT_NOT_PERMITTED,
             )

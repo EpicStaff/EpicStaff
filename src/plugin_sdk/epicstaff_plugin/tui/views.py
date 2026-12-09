@@ -9,6 +9,7 @@ Every value from the market, a file or a package passes `presenting.text` and re
 through `plain` (`widgets`).
 """
 
+import difflib
 import json
 import os
 import shlex
@@ -26,6 +27,7 @@ from textual.containers import Vertical
 from textual.widget import Widget
 from textual.widgets import OptionList
 
+from epicstaff_plugin.cli.human import shown_text
 from epicstaff_plugin.cli.invoke import CommandResult
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.market_service.columns import moment_text
@@ -45,6 +47,7 @@ from epicstaff_plugin.tui.widgets import (
     GREEN,
     NONE,
     OK,
+    ORANGE,
     RED,
     Row,
     Table,
@@ -93,7 +96,7 @@ def when(value: Any) -> str:
 def state_mark(state: Any) -> str:
     if state in BUILD_CHECK.waiting:
         return BUSY
-    if state in BUILD_CHECK.refused or state in ("revoked", "withdrawn"):
+    if state in BUILD_CHECK.refused or state in ("revoked", "withdrawn", "cannot_be_published"):
         return FAILED
     if state in ("ready", "in_review", "submitted", "approved", "published", "released", "active"):
         return OK
@@ -102,7 +105,16 @@ def state_mark(state: Any) -> str:
 
 EDITABLE_VERSION_STATES = frozenset({"draft", "rejected"})
 """A version whose build, What's new and name may change: a draft, or a rejected one (a draft
-again). In review, approved and released versions are locked."""
+again). In review, approved, released, revoked and `cannot_be_published` versions are locked, and
+so is a state this tool does not know."""
+SETTLED_VERSION_STATES = frozenset({"released", "revoked", "cannot_be_published"})
+"""The states of a version that is not the plugin's unreleased one: a plugin has at most one
+version in any other state (draft, in review, approved, rejected, or one this tool does not
+know), and a new version is offered only when it has none, as the market allows."""
+ATTENTION_RED = frozenset(
+    {"blocked", "build_failed", "version_rejected", "version_cannot_be_published"}
+)
+"""The kinds of a plugin's `attention` that say something went wrong; the others are news."""
 NO_BUILD = "no build"
 CHANGED_MEANWHILE = frozenset({"revision_conflict", "version_locked"})
 """Refusals of a version change because the version changed since it was shown."""
@@ -120,6 +132,38 @@ def version_allows(version: dict[str, Any], action: str) -> bool:
         return can.get(action) is True
     deprecated = bool(version.get("deprecated"))
     return {"deprecate": not deprecated, "undeprecate": deprecated}.get(action, False)
+
+
+def unreleased_version(versions: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """The plugin's one version that is not released yet, if any."""
+    return next(
+        (version for version in versions if version.get("state") not in SETTLED_VERSION_STATES),
+        None,
+    )
+
+
+UNSENT_PAGE_STATES = frozenset({"draft", "rejected"})
+"""The states of a Store page's open revision that are not in review: a version's submit sends
+it with the version (on a market older than that, `listing submit` sends it on its own)."""
+
+
+def unsent_page(listing: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The Store page's open revision that is not in review, if there is one."""
+    opened = listing.get("open") if isinstance(listing, dict) else None
+    if isinstance(opened, dict) and opened.get("state") in UNSENT_PAGE_STATES:
+        return opened
+    return None
+
+
+def store_page_going(listing: dict[str, Any] | None) -> str:
+    """What a version's submit sends of the Store page, read from the page: its unsent draft, or
+    nothing. None read (a token without `listing:read`): it is not known."""
+    if listing is None:
+        return "Its Store page draft, if there is one, goes to review with it."
+    unsent = unsent_page(listing)
+    if unsent is None:
+        return "No Store page changes go with it."
+    return f"The Store page draft #{cell(unsent.get('number'))} goes to review with it."
 
 
 def version_core(version: Any) -> str:
@@ -369,6 +413,8 @@ class FolderView(View):
         Binding("u", "upload", "upload"),
         Binding("o", "open", "open path"),
         Binding("n", "new", "new plugin"),
+        Binding("a", "app", "app folder"),
+        Binding("w", "wheel", "SDK wheel"),
         Binding("r", "reload", "refresh"),
     ]
 
@@ -434,12 +480,22 @@ class FolderView(View):
         line("id", None, cell(folder.plugin_id))
         line("version", None, cell(folder.version))
         line("path", None, cell(folder.path))
+        app = self._app(folder, values)
         if not folder.has_spa:
             line("app", None, "no single-page app")
-        elif detect.spa_build(folder) is not None:
-            line("app", OK, "spa/dist built")
+        elif app is not None:
+            line("app", OK, f"{cell(app.path)} ({app.origin})")
         else:
-            line("app", FAILED, "spa/dist not built: build the app first")
+            line("app", FAILED, "not built in spa/dist: a chooses the built app")
+        if folder.has_spa:
+            lock = self._lock(folder, values, app)
+            line(
+                "app lock",
+                OK if lock else NONE,
+                f"{cell(lock.path)} ({lock.origin})"
+                if lock
+                else "none found: pack goes without one, which a market blocks; a chooses it",
+            )
         if not detect.needs_sdk_wheel(folder):
             line(
                 "SDK wheel",
@@ -447,8 +503,12 @@ class FolderView(View):
                 "pinned in the lock" if folder.has_backend else "no backend",
             )
         else:
-            wheel = detect.sdk_wheel(folder, self.session.current)
-            line("SDK wheel", OK if wheel else FAILED, cell(wheel) if wheel else "none in dist/")
+            wheel = self._wheel(folder, values)
+            line(
+                "SDK wheel",
+                OK if wheel else FAILED,
+                f"{cell(wheel.path)} ({wheel.origin})" if wheel else "none in dist/: w chooses it",
+            )
         validated = values.get("validated")
         line(
             "validate",
@@ -478,6 +538,10 @@ class FolderView(View):
             return True
         if action in ("validate", "pack"):
             return self.session.folder is not None
+        if action == "app":
+            return self.session.folder is not None and self.session.folder.has_spa
+        if action == "wheel":
+            return self.session.folder is not None and self.session.folder.has_backend
         if action == "upload":
             return self._package() is not None
         return True
@@ -547,38 +611,202 @@ class FolderView(View):
         self.main.say(f"made {cell(folder.path)} from the sample: rename what still says weather")
         self.main.folder_changed()
 
+    # --- the built app, its lock and the SDK wheel ---------------------------------------------
+
+    def _app(self, folder: detect.PluginFolder, values: dict[str, str]) -> detect.InUse | None:
+        return detect.app_in_use(folder, values.get("spa_dir"))
+
+    def _lock(
+        self, folder: detect.PluginFolder, values: dict[str, str], app: detect.InUse | None
+    ) -> detect.InUse | None:
+        return detect.lock_in_use(folder, app.path if app else None, values.get("spa_lock"))
+
+    def _wheel(self, folder: detect.PluginFolder, values: dict[str, str]) -> detect.InUse | None:
+        return detect.wheel_in_use(folder, self.session.current, values.get("sdk_wheel"))
+
+    def _app_step(self, folder: detect.PluginFolder) -> Ask:
+        app = self._app(folder, self.session.values())
+        return Ask(
+            "spa_dir",
+            "The built app: the folder its build writes, holding index.html:",
+            value=str(app.path) if app else str(folder.path) + os.sep,
+            complete=paths,
+            check=detect.app_problem,
+        )
+
+    def _lock_step(self, folder: detect.PluginFolder) -> Ask:
+        values = self.session.values()
+
+        def guess(answers: dict[str, Any]) -> str:
+            answered = answers.get("spa_dir")
+            if isinstance(answered, str) and answered.strip():
+                app: Path | None = _expanded(answered)
+            else:
+                in_use = self._app(folder, values)
+                app = in_use.path if in_use else None
+            lock = detect.lock_in_use(folder, app, values.get("spa_lock"))
+            if lock is not None:
+                return str(lock.path)
+            near = detect.lock_near(app) if app is not None else None
+            return str(near) if near else ""
+
+        return Ask(
+            "spa_lock",
+            "The app's package-lock.json; leave empty to pack without a lock (a market blocks "
+            "an app without one):",
+            value=guess,
+            complete=paths,
+            check=detect.lock_problem,
+            optional=True,
+        )
+
+    def _wheel_step(self, folder: detect.PluginFolder) -> Ask:
+        wheel = self._wheel(folder, self.session.values())
+        return Ask(
+            "sdk_wheel",
+            "The SDK wheel to add (epicstaff_plugin-<version>-py3-none-any.whl):",
+            value=str(wheel.path) if wheel else str(folder.path) + os.sep,
+            complete=paths,
+            check=detect.wheel_problem,
+        )
+
+    def _missing(self, folder: detect.PluginFolder, *, packing: bool) -> list[Step]:
+        """The questions for what a command needs and is not known, so it is never run knowing
+        it fails for want of them; and, for a pack, the app's lock, which it may go without (a
+        warning; a market blocks the app)."""
+        values = self.session.values()
+        app = self._app(folder, values)
+        steps: list[Step] = []
+        if folder.has_spa and app is None:
+            steps.append(self._app_step(folder))
+        if packing and folder.has_spa and (app is None or self._lock(folder, values, app) is None):
+            steps.append(self._lock_step(folder))
+        if packing and detect.needs_sdk_wheel(folder) and self._wheel(folder, values) is None:
+            steps.append(self._wheel_step(folder))
+        return steps
+
+    def _remember_paths(self, answers: dict[str, Any]) -> None:
+        chosen = {
+            name: str(_expanded(answers[name]).resolve())
+            for name in ("spa_dir", "spa_lock", "sdk_wheel")
+            if isinstance(answers.get(name), str) and answers[name].strip()
+        }
+        if chosen:
+            self.session.remember(chosen)
+
+    def action_app(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
+
+        def chosen(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self.main.say(
+                f"✓ the app of {cell(folder.plugin_id)} and its lock are remembered", GREEN
+            )
+            self.reload()
+
+        self.main.popup(
+            f"App of {folder.plugin_id}",
+            [self._app_step(folder), self._lock_step(folder)],
+            chosen,
+            runs=False,
+        )
+
+    def action_wheel(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
+
+        def chosen(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self.main.say(f"✓ the SDK wheel of {cell(folder.plugin_id)} is remembered", GREEN)
+            self.reload()
+
+        self.main.popup(
+            f"SDK wheel of {folder.plugin_id}", [self._wheel_step(folder)], chosen, runs=False
+        )
+
+    def _show_problems(self, title: str, result: CommandResult) -> None:
+        """Every problem a failed validate or pack found, in the work pane: the key bar holds
+        only the first line."""
+        lines = presenting.failure_lines(result)
+        if len(lines) > 1:
+            self.main.show_output(title, lines)
+
+    def _show_warnings(self, title: str, *results: CommandResult | None) -> list[str]:
+        warnings = [
+            line
+            for result in results
+            if result is not None
+            for line in presenting.warning_lines(result.data)
+        ]
+        for warning in warnings:
+            self.main.log_line(f"  {warning}")
+        if warnings:
+            self.main.show_output(title, warnings)
+        return warnings
+
+    # --- validate, pack, upload -----------------------------------------------------------------
+
     def action_validate(self) -> None:
         folder = self.session.folder
         assert folder is not None
+        missing = self._missing(folder, packing=False)
+        if missing:
+
+            def answered(answers: dict[str, Any]) -> None:
+                self._remember_paths(answers)
+                self._validate(folder)
+
+            self.main.popup("Validate", missing, answered)
+            return
+        self._validate(folder)
+
+    def _validate(self, folder: detect.PluginFolder) -> None:
         command = ["validate", str(folder.path)]
-        spa = detect.spa_build(folder)
-        if spa is not None:
-            command += ["--spa-dir", str(spa)]
+        app = self._app(folder, self.session.values())
+        if app is not None:
+            command += ["--spa-dir", str(app.path)]
 
         def done(result: CommandResult) -> None:
             self.session.remember({"validated": "passed" if result.ok else "failed"})
             if result.ok:
-                self.main.say(f"✓ {cell(folder.plugin_id)} {cell(folder.version)} is valid", GREEN)
+                warned = self._show_warnings(f"validate {folder.plugin_id}: warnings", result)
+                self.main.say(
+                    f"✓ {cell(folder.plugin_id)} {cell(folder.version)} is valid"
+                    + (f", with {len(warned)} warning(s)" if warned else ""),
+                    ORANGE if warned else GREEN,
+                )
             else:
                 self.main.failed(result)
+                self._show_problems(f"validate {folder.plugin_id}: failed", result)
             self.reload()
 
         self.main.run(command, busy="validating", done=done, changes=False)
 
     def action_pack(self) -> None:
+        folder = self.session.folder
+        assert folder is not None
         keys = self.session.key_files()
         remembered = self.session.values().get("key") or (keys[0] if keys else None)
-        self.main.ask(
-            "Pack and verify",
+        key_step = Ask(
+            "key",
             "The secret key to sign the package with (.key):",
-            lambda path: self._pack(os.path.expanduser(path.strip())),
             value=remembered or self.session.key_prefix() + ".key",
             complete=paths,
+        )
+
+        def answered(answers: dict[str, Any]) -> None:
+            self._remember_paths(answers)
+            self._pack(os.path.expanduser(answers["key"].strip()))
+
+        self.main.popup(
+            "Pack and verify", [*self._missing(folder, packing=True), key_step], answered
         )
 
     def _pack(self, key: str) -> None:
         folder = self.session.folder
         assert folder is not None
+        values = self.session.values()
         command = [
             "pack",
             str(folder.path),
@@ -587,15 +815,17 @@ class FolderView(View):
             "--out",
             str(detect.package_path(folder)),
         ]
-        spa = detect.spa_build(folder)
-        if spa is not None:
-            command += ["--spa-dir", str(spa)]
+        app = self._app(folder, values)
+        if app is not None:
+            command += ["--spa-dir", str(app.path)]
+        lock = self._lock(folder, values, app)
+        if lock is not None:
+            command += ["--spa-lock", str(lock.path)]
         if detect.downloads_wheels(folder):
             command.append("--download-wheels")
-        if detect.needs_sdk_wheel(folder):
-            wheel = detect.sdk_wheel(folder, self.session.current)
-            if wheel is not None:
-                command += ["--local-wheel", str(wheel)]
+        wheel = self._wheel(folder, values)
+        if wheel is not None:
+            command += ["--local-wheel", str(wheel.path)]
         self.main.log_line(f"$ epicstaff-plugin {shlex.join(command)}")
 
         def work(person, listener) -> engine.Packed:
@@ -607,13 +837,21 @@ class FolderView(View):
             if packed.ok:
                 self.session.remember({"package_built": packed.path, "key": key})
                 self.session.state.remember_key_file(key)
-                self.main.say(f"✓ packed and verified {cell(packed.path)}", GREEN)
+                warned = self._show_warnings(
+                    f"pack {folder.plugin_id}: warnings", packed.pack, packed.verify
+                )
+                self.main.say(
+                    f"✓ packed and verified {cell(packed.path)}"
+                    + (f", with {len(warned)} warning(s)" if warned else ""),
+                    ORANGE if warned else GREEN,
+                )
             else:
                 self.session.remember({"package_built": None})
                 failure = packed.failure
                 if failure is not None:
                     what = "verify" if failure is packed.verify else "pack"
                     self.main.failed(failure, prefix=f"{what} failed: ")
+                    self._show_problems(f"{what} {folder.plugin_id}: failed", failure)
             self.reload()
             self.refresh_bindings_soon()
 
@@ -692,6 +930,8 @@ class PluginsView(MarketView):
         """Whether the market keeps versions (`market dev plugins show` lists them); False for an
         older one, whose Versions tab shows the Store page's published versions; None before the
         plugin's versions are read."""
+        self.versions: list[dict[str, Any]] = []
+        """The plugin's versions as last read (a market that keeps them)."""
         self._watching: set[tuple[str, int]] = set()
         """(release, account generation) of each build followed: a switch of account begins
         new watches while the old ones end."""
@@ -707,7 +947,9 @@ class PluginsView(MarketView):
             with Vertical(id="listing"):
                 yield TextPane(id="listing-text", can_focus=False)
                 yield Table(["IMAGE SHA256", "TYPE", "SIZE", "FITS"], id="media", empty="no images")
-            yield Table(["VERSION", "STATE", "BUILD", "PUBLISHED", "NOTE"], id="versions")
+            yield Table(
+                ["VERSION", "STATE", "BUILD", "PUBLISHED", "STORE PAGE", "NOTE"], id="versions"
+            )
         with Vertical(id="build"):
             yield Tabs(RELEASE_TABS, id="build-tabs")
             yield TextPane(id="build-text")
@@ -775,7 +1017,9 @@ class PluginsView(MarketView):
 
         rules = {
             "tab": self.has_tabs(),
-            "new_version": on_versions and self.market_has_versions is True,
+            "new_version": on_versions
+            and self.market_has_versions is True
+            and unreleased_version(self.versions) is None,
             "choose_build": allows("edit"),
             "edit_whats_new": allows("edit"),
             "rename_version": allows("rename"),
@@ -785,7 +1029,11 @@ class PluginsView(MarketView):
             "edit_draft": on_listing,
             "add_media": on_listing,
             "delete_media": on_listing and self.query_one("#media", Table).current is not None,
-            "submit_listing": on_listing and bool(self.listing.get("open")),
+            # Only a market older than pages going with versions takes a page on its own; on
+            # a current one the page's draft goes with the next version's submit.
+            "submit_listing": on_listing
+            and self.market_has_versions is False
+            and unsent_page(self.listing) is not None,
             "discard": on_listing and bool(self.listing.get("open")),
             "deprecate": allows("deprecate"),
             "undeprecate": allows("undeprecate"),
@@ -842,7 +1090,7 @@ class PluginsView(MarketView):
         if tab == "Builds":
             self._load_builds()
         elif tab == "Versions":
-            self._load_versions()
+            self._load_versions(announce=True)
         else:
             self._load_listing()
 
@@ -929,6 +1177,9 @@ class PluginsView(MarketView):
                     ]
                 )
             self.refresh_bindings_soon()
+            if self.market_has_versions is None:
+                # Whether the page goes with a version depends on it: read the versions too.
+                self._load_versions()
             if then is not None:
                 then()
 
@@ -936,7 +1187,9 @@ class PluginsView(MarketView):
             ["market", "dev", "listing", "show", plugin], busy="loading the Store page", done=done
         )
 
-    def _load_versions(self, *, select: str | None = None) -> None:
+    def _load_versions(self, *, select: str | None = None, announce: bool = False) -> None:
+        """Read the plugin's versions. `announce`: say the plugin's `attention` too (when the
+        person opens the tab, not after their own change, whose outcome it would hide)."""
         plugin = self.plugin
         assert plugin is not None
 
@@ -956,10 +1209,15 @@ class PluginsView(MarketView):
                 self._load_listing()
                 return
             self.market_has_versions = True
+            self.versions = results(versions)
             table.set_empty("no versions: n makes one")
-            table.set_rows(
-                [self._version_row(version) for version in results(versions)], select=select
-            )
+            table.set_rows([self._version_row(version) for version in self.versions], select=select)
+            if self.query_one("#listing").display:
+                self.query_one("#listing-text", TextPane).show(self._listing_text())
+            attention = lookup(result.data, "attention")
+            if announce and isinstance(attention, dict) and attention.get("message"):
+                red = attention.get("kind") in ATTENTION_RED
+                self.main.say(cell(attention.get("message")), RED if red else ORANGE)
             self.refresh_bindings_soon()
 
         self.main.load(
@@ -979,6 +1237,14 @@ class PluginsView(MarketView):
             or lookup(version, "deprecated.message")
             or lookup(version, "deprecation.message")
         )
+        if not note and state == "cannot_be_published":
+            note = "never published: the key that signed its build was revoked"
+        page = version.get("page")
+        page_text = (
+            f"#{cell(page.get('number'))} {cell(page.get('state'))}"
+            if isinstance(page, dict)
+            else "-"
+        )
         return Row(
             name,
             (
@@ -986,6 +1252,7 @@ class PluginsView(MarketView):
                 cell(state) + (" · deprecated" if deprecated else ""),
                 build_label({**build, "version": name}) if isinstance(build, dict) else "-",
                 when(version.get("published_at")),
+                page_text,
                 cell(note) if note else "",
             ),
             mark=FAILED if deprecated or state == "rejected" else state_mark(state),
@@ -1009,9 +1276,25 @@ class PluginsView(MarketView):
                 f"#{cell(draft.get('number'))} {cell(draft.get('state'))}, edited {when(draft.get('edited_at'))}\n",
                 style=BODY,
             )
+            if self.market_has_versions is True:
+                text.append("           ", style=DIM)
+                text.append(self._draft_goes(draft) + "\n", style=BODY)
         else:
             text.append("none: e starts one\n", style=BODY)
         return text
+
+    def _draft_goes(self, draft: dict[str, Any]) -> str:
+        """Where the page's draft goes, on a market where a page is reviewed with a version."""
+        number = draft.get("number")
+        if draft.get("state") == "in_review":
+            going = next(
+                (version for version in self.versions if lookup(version, "page.number") == number),
+                None,
+            )
+            if going is not None:
+                return f"in review with version {cell(going.get('name'))}"
+            return "in review"
+        return "goes to review with your next version: s on Versions submits it"
 
     def _version(self) -> dict[str, Any] | None:
         row = self.query_one("#versions", Table).current
@@ -1041,6 +1324,7 @@ class PluginsView(MarketView):
     def open_plugin(self, plugin: str, *, select: str | None = None) -> None:
         self.plugin = plugin
         self.market_has_versions = None
+        self.versions = []
         # The Store page read during this visit only: another plugin's revision is never sent.
         self.listing = {}
         self.level = PLUGIN
@@ -1211,9 +1495,15 @@ class PluginsView(MarketView):
             self.main.say(f"not saved: cannot write the draft: {cell(error)}", RED)
             return
 
+        saved = (
+            "draft saved: it goes to review with your next version"
+            if self.market_has_versions is True
+            else "draft saved"
+        )
+
         def done(result: CommandResult) -> None:
             Path(name).unlink(missing_ok=True)
-            self._then_reload("draft saved")(result)
+            self._then_reload(saved)(result)
 
         command = ["market", "dev", "listing", "draft", plugin, "--file", name, *revision]
         if not self.main.run(command, busy="saving the draft", done=done):
@@ -1316,8 +1606,11 @@ class PluginsView(MarketView):
         return command
 
     def _then_versions(
-        self, what: str, select: str | None = None
+        self, what: str | Callable[[CommandResult], str], select: str | None = None
     ) -> Callable[[CommandResult], None]:
+        """After a version change: say its outcome (`what`, or `what(result)`), then read the
+        versions again; the message is said first so it outlives the read."""
+
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
@@ -1328,10 +1621,11 @@ class PluginsView(MarketView):
                     )
                     self._load_versions(select=select)
                 return
+            said = what(result) if callable(what) else what
             if lookup(result.data, "build_cleared") is True:
-                what_now = f"{what}; its build was of another version: b chooses one"
+                what_now = f"{said}; its build was of another version: b chooses one"
             else:
-                what_now = what
+                what_now = said
             self.main.say(f"✓ {what_now}", GREEN)
             self._load_versions(select=select)
 
@@ -1510,15 +1804,38 @@ class PluginsView(MarketView):
         name = version["name"]
         number = lookup(version, "build.number")
         with_build = f" with build ({cell(number)})" if number is not None else ""
-        self.main.confirm(
-            "Submit for review",
-            f"Submit {cell(self.plugin)} {name}{with_build} for review?",
-            lambda: self.main.run(
-                self._version_command(plugin, version, "submit"),
-                busy="submitting",
-                done=self._then_versions(f"{cell(self.plugin)} {name} submitted for review", name),
-            ),
-            consequence="An administrator reviews its build; it is published once approved.",
+
+        def outcome(result: CommandResult) -> str:
+            what = f"{cell(plugin)} {name} submitted for review"
+            if not isinstance(result.data, dict) or "page" not in result.data:
+                return what  # a market older than pages going with versions
+            page = result.data.get("page")
+            if isinstance(page, dict):
+                return f"{what}; Store page draft #{cell(page.get('number'))} went with it"
+            return f"{what}; no Store page changes went with it"
+
+        submitted = self._then_versions(outcome, name)
+
+        def ask(page: dict[str, Any] | None) -> None:
+            self.main.confirm(
+                "Submit for review",
+                f"Submit {cell(plugin)} {name}{with_build} for review?",
+                lambda: self.main.run(
+                    self._version_command(plugin, version, "submit"),
+                    busy="submitting",
+                    done=submitted,
+                ),
+                consequence=f"{store_page_going(page)} An administrator reviews them together; "
+                "the version is published once approved.",
+            )
+
+        def read(result: CommandResult) -> None:
+            if self.plugin == plugin:
+                ask(result.data if result.ok and isinstance(result.data, dict) else None)
+
+        # What of the Store page goes with it, as the page is now.
+        self.main.load(
+            ["market", "dev", "listing", "show", plugin], busy="reading the Store page", done=read
         )
 
     def action_withdraw_version(self) -> None:
@@ -2328,6 +2645,168 @@ class AccountView(MarketView):
 # --- Review -------------------------------------------------------------------------------------
 
 
+def _number(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def shown_submission(release: Any) -> int | None:
+    """The number of the submission in a release read with `releases show`; None for a release
+    with none (from a repository, or a market older than numbered submissions)."""
+    return _number(lookup(release, "submission.number"))
+
+
+WHAT_SHIPS = "What ships"
+REVIEW_TABS = (WHAT_SHIPS, *RELEASE_TABS)
+"""A release's details for a reviewer: what an approval publishes first, then the build's."""
+
+PAGE_FIELDS = (
+    ("summary", "summary"),
+    ("description", "description"),
+    ("categories", "categories"),
+    ("tags", "tags"),
+    ("homepage", "homepage"),
+    ("support", "support_url"),
+    ("privacy", "privacy_policy_url"),
+    ("data disclosure", "data_disclosure"),
+    ("icon", "icon"),
+    ("screenshots", "screenshots"),
+)
+"""A Store page's fields, as a reviewer reads them, and their keys in the market's content."""
+IMAGE_FIELDS = frozenset({"icon", "screenshots"})
+LONG_FIELDS = frozenset(
+    {"description", "data_disclosure", "homepage", "support_url", "privacy_policy_url"}
+)
+"""Page fields shown in full, line breaks kept, never cut: what is approved is read whole."""
+DIFF_CONTEXT_LINES = 2
+FIELD_WIDTH = 17
+
+
+def _field_value(key: str, value: Any) -> str:
+    """A page field's value as plain text; images by their ids, which a terminal cannot show."""
+    if key == "icon":
+        return f"image {cell(value)}" if value else "none"
+    if key == "screenshots":
+        shots = value if isinstance(value, list) else []
+        if not shots:
+            return "none"
+        return "\n".join(
+            f"image {cell(lookup(shot, 'media'))}"
+            + (f" “{cell(lookup(shot, 'caption'))}”" if lookup(shot, "caption") else "")
+            for shot in shots
+        )
+    if key in LONG_FIELDS:
+        return shown_text(value) if isinstance(value, str) and value else "none"
+    if isinstance(value, list):
+        return ", ".join(cell(item) for item in value) or "none"
+    return cell(value) if value not in (None, "") else "none"
+
+
+def _diff(before: str, after: str) -> Text:
+    """A changed long field as a line diff, a few lines of context around each change, so a
+    change deep in the text shows: `-` the published line, `+` the submitted one."""
+    text = Text()
+    lines = difflib.unified_diff(
+        before.splitlines(), after.splitlines(), lineterm="", n=DIFF_CONTEXT_LINES
+    )
+    for line in list(lines)[2:]:  # past the `---` and `+++` file lines
+        if line.startswith("@@"):
+            text.append("  …\n", style=DIM)
+        elif line.startswith("-"):
+            text.append(f"  - {line[1:]}\n", style=RED)
+        elif line.startswith("+"):
+            text.append(f"  + {line[1:]}\n", style=GREEN)
+        else:
+            text.append(f"    {line[1:]}\n", style=BODY)
+    return text
+
+
+def _indented(value: str) -> str:
+    return "\n".join("  " + line for line in value.splitlines() or [""])
+
+
+def what_ships_text(release: Any) -> Text:
+    """What an approval of `release` publishes, from `releases show`: its version and What's new,
+    and the Store page change that goes with it, field by field (published against submitted)."""
+    text = Text()
+    if not isinstance(release, dict) or not {"page", "whats_new", "version_name"} & release.keys():
+        text.append(
+            "this market does not say what an approval ships: check it in the console\n",
+            style=ORANGE,
+        )
+        return text
+    text.append("version".ljust(FIELD_WIDTH), style=DIM)
+    text.append(f"{cell(release.get('version_name') or release.get('version'))}\n", style=BODY)
+    whats_new = release.get("whats_new")
+    if isinstance(whats_new, str) and whats_new.strip():
+        text.append("What's new\n", style=DIM)
+        text.append(_indented(shown_text(whats_new)) + "\n", style=BODY)
+    else:
+        text.append("no What's new\n", style=BODY)
+    text.append("\n")
+    page = release.get("page")
+    if not isinstance(page, dict):
+        text.append("no Store page changes go with this release\n", style=BODY)
+        return text
+    submitted = page.get("content") if isinstance(page.get("content"), dict) else {}
+    published = page.get("published_content")
+    first = not isinstance(published, dict)
+    text.append(
+        f"Store page #{cell(page.get('number'))}"
+        + (": a first page, every field\n" if first else ": against the published page\n"),
+        style=BODY,
+    )
+    images_changed: list[str] = []
+    for label, key in PAGE_FIELDS:
+        value = _field_value(key, submitted.get(key))
+        text.append(label.ljust(FIELD_WIDTH), style=DIM)
+        if first:
+            changed = submitted.get(key) not in (None, "", [])
+            text.append(
+                (value if "\n" not in value else "\n" + _indented(value)) + "\n", style=BODY
+            )
+        else:
+            before = _field_value(key, published.get(key))
+            changed = published.get(key) != submitted.get(key)
+            if not changed:
+                text.append("unchanged\n", style=DIM)
+                continue
+            text.append("changed\n", style=ORANGE)
+            if key in LONG_FIELDS:
+                text.append_text(_diff(before, value))
+                continue
+            text.append("  published\n", style=DIM)
+            text.append(_indented(_indented(before)) + "\n", style=BODY)
+            text.append("  submitted\n", style=DIM)
+            text.append(_indented(_indented(value)) + "\n", style=BODY)
+        if changed and key in IMAGE_FIELDS:
+            images_changed.append(label)
+    if images_changed:
+        text.append(
+            f"\ncheck images in the console: the {' and '.join(images_changed)} changed, "
+            "and a terminal cannot show them\n",
+            style=ORANGE,
+        )
+    return text
+
+
+def approval_covers(row: Row, release: Any) -> str:
+    """What `a` approves, as the details showed it: the build, its What's new, and the Store
+    page change that goes with it."""
+    covers = f"Approves build {row.key} of {row.cells[0]} {row.cells[1]} and its What's new"
+    number = lookup(release, "page.number")
+    if number is not None:
+        covers += f", and Store page #{cell(number)}"
+    return covers + "."
+
+
+def submission_line(release: Any) -> str:
+    """The submission a reviewer decides, at the top of the release's details."""
+    number = shown_submission(release)
+    if number is None:
+        return "no submission: a release from a repository"
+    return f"submission #{number}, submitted {when(lookup(release, 'submission.submitted_at'))}"
+
+
 class ReviewView(MarketView):
     NAME = "Review"
     BINDINGS = [
@@ -2342,6 +2821,11 @@ class ReviewView(MarketView):
     def __init__(self, main: "MainScreen"):
         super().__init__(main)
         self.release: Row | None = None
+        self.read_release: dict[str, Any] | None = None
+        """The release, as read with `releases show` when its details opened and shown at their
+        top: a decision names its submission, never the queue's, which may be older."""
+        self.unread_tabs: set[str] = set()
+        """The tabs not read yet since the release opened: their first read is fresh."""
 
     def compose(self) -> ComposeResult:
         yield Table(
@@ -2350,7 +2834,7 @@ class ReviewView(MarketView):
             empty="nothing waits for review",
         )
         with Vertical(id="release"):
-            yield Tabs(RELEASE_TABS, id="review-tabs")
+            yield Tabs(REVIEW_TABS, id="review-tabs")
             yield TextPane(id="review-text")
 
     def on_mount(self) -> None:
@@ -2431,11 +2915,34 @@ class ReviewView(MarketView):
         if row is None:
             return
         self.release = row
+        self.read_release = None
+        self.unread_tabs = set(RELEASE_TABS)
+        self.query_one("#review-tabs", Tabs).show_tab(WHAT_SHIPS)
         self.query_one("#queue").display = False
         self.query_one("#release").display = True
         self.query_one("#review-text").focus()
         self.refresh_bindings_soon()
-        self._load_tab()
+        self._load_release(row)
+
+    def _load_release(self, release: Row) -> None:
+        """Read the release fresh, never kept, then its tab: what the reviewer reads is what a
+        decision names."""
+        pane = self.query_one("#review-text", TextPane)
+
+        def done(result: CommandResult) -> None:
+            if self.release is not release:
+                return
+            if not result.ok:
+                pane.show(result_lines(result))
+                self.main.failed(result)
+                return
+            self.read_release = result.data if isinstance(result.data, dict) else {}
+            self._load_tab()
+
+        pane.show("loading...", style=DIM)
+        command = ["market", "admin", "releases", "show", release.key]
+        if not self.main.load(command, busy="loading the release", done=done, fresh=True):
+            self.not_loaded(pane)
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         self.refresh_bindings_soon()
@@ -2448,17 +2955,25 @@ class ReviewView(MarketView):
     def _load_tab(self) -> None:
         release = self.release
         assert release is not None
+        if self.read_release is None:
+            return  # the release is read first; its tab follows
         tabs = self.query_one("#review-tabs", Tabs)
         tab = tabs.current
         pane = self.query_one("#review-text", TextPane)
+        header = submission_line(self.read_release)
+        if tab == WHAT_SHIPS:  # from the release read when it opened: nothing more to read
+            pane.show(Text.assemble(header, "\n\n", what_ships_text(self.read_release)))
+            return
 
         def done(result: CommandResult) -> None:
             if self.release is release and tabs.current == tab:
-                pane.show(result_lines(result))
+                pane.show(Text.assemble(header, "\n\n", result_lines(result)))
 
         pane.show("loading...", style=DIM)
         command = ["market", "admin", "releases", tab.lower(), release.key]
-        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done):
+        fresh = tab in self.unread_tabs
+        self.unread_tabs.discard(tab)
+        if not self.main.load(command, busy=f"loading {tab.lower()}", done=done, fresh=fresh):
             self.not_loaded(pane)
 
     def action_back(self) -> None:
@@ -2468,6 +2983,7 @@ class ReviewView(MarketView):
         if self.release is None:
             return False
         self.release = None
+        self.read_release = None
         self.query_one("#release").display = False
         self.query_one("#queue").display = True
         self.query_one("#queue", Table).rows.focus()
@@ -2478,6 +2994,14 @@ class ReviewView(MarketView):
         def done(result: CommandResult) -> None:
             if not result.ok:
                 self.main.failed(result)
+                if result.code == "submission_changed":
+                    self.main.say(
+                        "it was submitted again since the queue was read: reloaded, read it again "
+                        "before deciding",
+                        RED,
+                    )
+                    self.back()
+                    self.reload()
                 return
             self.main.say(presenting.pending_action_line(result.data) or f"✓ {what}", GREEN)
             self.back()
@@ -2485,30 +3009,63 @@ class ReviewView(MarketView):
 
         return done
 
+    def _submission(self) -> list[str] | None:
+        """`--submission <n>` of the release shown (nothing for one without a submission), or
+        None, said why, when there is nothing to decide on: the details not read yet, or a queue
+        that showed another submission than the release read since (both are read again)."""
+        if self.release is None or self.read_release is None:
+            self.main.say("open the release first: enter reads it", RED)
+            return None
+        shown = shown_submission(self.read_release)
+        queued = _number(lookup(self.release.data, "submission_number"))
+        if queued is not None and queued != shown:
+            self.main.say(
+                f"it was submitted again since the queue was read (#{queued}, now "
+                f"#{cell(shown)}): reloaded, read it again before deciding",
+                RED,
+            )
+            self.back()
+            self.main.forget_reads()  # the queue is read again, not taken from what is kept
+            with self.main.keeping_message():
+                self.reload()
+            return None
+        return [] if shown is None else ["--submission", str(shown)]
+
     def action_approve(self) -> None:
         row = self._selected()
-        if row is not None:
+        submission = self._submission() if row is not None else None
+        if row is not None and submission is not None:
             self.main.confirm(
                 "Approve a release",
                 f"Approve {row.cells[0]} {row.cells[1]}?",
                 lambda: self.main.run(
-                    ["market", "admin", "releases", "approve", row.key],
+                    ["market", "admin", "releases", "approve", row.key, *submission],
                     busy="approving",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} approved"),
                 ),
-                consequence="It is published: every EpicStaff that uses this market can "
-                "install it.",
+                consequence=f"{approval_covers(row, self.read_release)} It is published: every "
+                "EpicStaff that uses this market can install it.",
                 expect=2,
             )
 
     def action_reject(self) -> None:
         row = self._selected()
-        if row is not None:
+        submission = self._submission() if row is not None else None
+        if row is not None and submission is not None:
             self.main.ask(
                 "Reject a release",
                 f"Reject {row.cells[0]} {row.cells[1]}. The reason its developer reads:",
                 lambda reason: self.main.run(
-                    ["market", "admin", "releases", "reject", row.key, "--reason", reason],
+                    [
+                        "market",
+                        "admin",
+                        "releases",
+                        "reject",
+                        row.key,
+                        "--reason",
+                        reason,
+                        *submission,
+                    ],
                     busy="rejecting",
                     done=self._decided(f"{row.cells[0]} {row.cells[1]} rejected"),
                 ),

@@ -6,6 +6,15 @@ reject, revoke, block, ban, lift, invite, renames, setup links, resets, administ
 check exceptions, the review policy, page decisions, market access, read tokens) is human-only:
 from a CLI session it asks for your password and a code (two-factor sign-in must be on), and a
 token with the area's `request` scope makes a pending action for you to approve.
+
+Approving or rejecting an uploaded build names the submission you read and decide:
+`--submission N`, the `submission.number` that `releases show` printed. It is never read at
+decision time, which would decide whatever was submitted last, unseen. One its developer withdrew
+and submitted again since is the market's 409 `submission_changed`. Whether a release is an
+upload is not known here without a read, so the flag is optional: without it, the market refuses
+an upload (`submission_required`, shown as exit 2 naming `releases show`) and decides a release
+from a repository, which has no submission. A Store page change that went to review with a version is decided with
+that version's release, not on its own (409 `page_goes_with_version`).
 """
 
 import argparse
@@ -25,7 +34,7 @@ from epicstaff_plugin.cli.market_service.call import (
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.dev_commands import add_token_options, create_token
 from epicstaff_plugin.cli.market_service.release_views import add_out_options
-from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.output import EXIT_USAGE, CommandError, UsageError
 from epicstaff_plugin.cli.prompts import FILE, prompted
 
 ADMIN_SCOPES = (
@@ -47,6 +56,7 @@ MAX_ADMIN_TOKEN_DAYS = 90
 MAX_POLICY_BYTES = 256 * 1024
 WHY_DECISION = "an administrator's decision needs your password and a two-factor code"
 WHY_TOKEN = "creating an admin token needs your password and a code"
+SUBMISSION_REQUIRED = "submission_required"
 
 
 def register(market_commands: argparse._SubParsersAction) -> None:
@@ -91,13 +101,61 @@ def decide(call: Call) -> Any:
             if isinstance(value, str | int)
         }
     )
-    return call.decide(
-        arguments.decision_method,
-        path,
-        arguments.decision_body(call),
-        confirm=True,
-        why=WHY_DECISION,
+    try:
+        return call.decide(
+            arguments.decision_method,
+            path,
+            arguments.decision_body(call),
+            confirm=True,
+            why=WHY_DECISION,
+        )
+    except MarketError as error:
+        if error.code == SUBMISSION_REQUIRED:
+            raise _submission_required(call) from None
+        if error.code == "page_goes_with_version":
+            message = (
+                "this Store page change went to review with a version: decide it with that "
+                "version's release, `market admin releases approve <release id>` or `reject` "
+                "(`market admin releases list --state in_review` lists them)"
+            )
+            error.args = (message,)
+        elif error.code == "submission_changed":
+            release = getattr(arguments, "release_id", "<release id>")
+            message = (
+                f"{error}: read it again with `market admin releases show {release}` before "
+                "deciding"
+            )
+            error.args = (message,)
+        raise
+
+
+def _submission_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--submission",
+        type=positive_number,
+        metavar="N",
+        help="the number of the uploaded build's submission you read and decide, as "
+        "`releases show` prints it; required for an upload, none for a release from a "
+        "repository",
     )
+
+
+def _submission_required(call: Call) -> CommandError:
+    release = getattr(call.arguments, "release_id", "<release id>")
+    return CommandError(
+        f"say which submission you decide: read it with `market admin releases show {release}`, "
+        "then pass the submission number it shows (`--submission <n>`)",
+        code=SUBMISSION_REQUIRED,
+        exit_code=EXIT_USAGE,
+        details={"command": f"epicstaff-plugin market admin releases show {release}"},
+    )
+
+
+def _submission_body(call: Call) -> dict[str, Any]:
+    """`{submission: n}` as `--submission` gives it, else nothing. Never read from the market:
+    the number is the one the reviewer read."""
+    number = call.arguments.submission
+    return {} if number is None else {"submission": number}
 
 
 def _reason_body(call: Call) -> dict[str, Any]:
@@ -175,11 +233,15 @@ def _releases(admin: argparse._SubParsersAction) -> None:
         metavar="NAME",
         help="a look-alike plugin id the checks flagged that you allow; repeat for more",
     )
+    _submission_option(approve)
     approve.set_defaults(
         decision_body=lambda call: (
-            {"allow_similar_ids": call.arguments.allow_similar}
-            if call.arguments.allow_similar
-            else {}
+            (
+                {"allow_similar_ids": call.arguments.allow_similar}
+                if call.arguments.allow_similar
+                else {}
+            )
+            | _submission_body(call)
         )
     )
 
@@ -188,7 +250,10 @@ def _releases(admin: argparse._SubParsersAction) -> None:
     )
     reject.add_argument("release_id", metavar="ID", help="the release id")
     _required_reason(reject, "why, shown to the developer")
-    reject.set_defaults(decision_body=lambda call: {"reason": call.arguments.reason})
+    _submission_option(reject)
+    reject.set_defaults(
+        decision_body=lambda call: {"reason": call.arguments.reason} | _submission_body(call)
+    )
 
     for name, suffix, help_text in (
         ("retry-checks", "checks/retry", "run a release's checks again"),

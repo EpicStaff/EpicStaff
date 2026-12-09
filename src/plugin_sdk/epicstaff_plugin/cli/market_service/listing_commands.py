@@ -7,6 +7,11 @@ Every write names the listing's current `revision`, which the command reads firs
 
 The listed switch and deprecations are human-only for a developer: their personal sign-in does
 them, and a token with `listing:request` makes a pending action for them to approve.
+
+A developer's page is reviewed with the plugin's next version: they save the draft, and `market
+dev versions submit` sends it to review with the version. Its standalone submit is the market's
+409 `page_goes_with_version` (a market older than that still takes it); a market-owned plugin's
+page is still submitted on its own (`market admin pages submit`).
 """
 
 import argparse
@@ -18,6 +23,7 @@ from typing import Any
 from epicstaff_plugin.cli.market_service.call import Call, group, leaf, read_text_file
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.release_views import add_out_options
+from epicstaff_plugin.cli.market_service.uploads import market_command
 from epicstaff_plugin.cli.output import UsageError
 from epicstaff_plugin.cli.prompts import FILE, prompted
 
@@ -32,6 +38,8 @@ MEDIA_TYPES = {
 MAX_DRAFT_BYTES = 256 * 1024
 WHY_LISTED = "showing or hiding a plugin in the Store is a person's decision"
 WHY_DEPRECATE = "deprecating a version is a person's decision"
+DEVELOPER_BASE = "/developer/plugins"
+PAGE_GOES_WITH_VERSION = "page_goes_with_version"
 
 
 def register(
@@ -78,7 +86,18 @@ def register(
         FILE,
     )
     revisioned(leaf(listing, "discard", "discard the page's draft", discard))
-    revisioned(leaf(listing, "submit", "submit the draft for review", submit))
+    developer = base == DEVELOPER_BASE
+    revisioned(
+        leaf(
+            listing,
+            "submit",
+            "submit the draft for review on its own; a plugin you registered sends its page with "
+            "`versions submit` instead"
+            if developer
+            else "submit the draft for review",
+            submit,
+        )
+    )
     listed = revisioned(
         leaf(
             listing,
@@ -161,15 +180,24 @@ def history(call: Call) -> Any:
     return call.list(f"{_base(call)}/listing/history")
 
 
+def _developer(call: Call) -> bool:
+    return call.arguments.listing_base == DEVELOPER_BASE
+
+
 def save_draft(call: Call) -> Any:
     text = read_text_file(call.arguments.file, "the draft", limit=MAX_DRAFT_BYTES)
     try:
         content = json.loads(text)
     except json.JSONDecodeError as error:
         raise UsageError(f"the draft {call.arguments.file} is not JSON: {error}") from None
-    return call.send(
+    answer = call.send(
         "PUT", f"{_base(call)}/listing/draft", {"revision": _revision(call), "content": content}
     )
+    if _developer(call):
+        call.output.hint(
+            market_command(call, f"market dev versions submit {call.arguments.plugin} <version>")
+        )
+    return answer
 
 
 def discard(call: Call) -> Any:
@@ -177,7 +205,20 @@ def discard(call: Call) -> Any:
 
 
 def submit(call: Call) -> Any:
-    return call.send("POST", f"{_base(call)}/listing/draft/submit", {"revision": _revision(call)})
+    try:
+        return call.send(
+            "POST", f"{_base(call)}/listing/draft/submit", {"revision": _revision(call)}
+        )
+    except MarketError as error:
+        if error.code == PAGE_GOES_WITH_VERSION and _developer(call):
+            plugin = call.arguments.plugin
+            message = (
+                f"{plugin}'s Store page is reviewed with its next version, not on its own: keep "
+                f"the draft (`market dev listing draft {plugin} --file <file>`) and submit a "
+                f"version, which sends it too: `market dev versions submit {plugin} <version>`"
+            )
+            error.args = (message,)
+        raise
 
 
 def set_listed(call: Call) -> Any:

@@ -17,6 +17,7 @@ from epicstaff_plugin.cli.market_service import columns
 from epicstaff_plugin.cli.market_service.call import Call, Done, leaf
 from epicstaff_plugin.cli.market_service.client import segment
 from epicstaff_plugin.cli.market_service.render import shown, shown_text
+from epicstaff_plugin.cli.market_service.uploads import market_command
 from epicstaff_plugin.cli.output import EXIT_OK, UsageError
 
 FINDING_KINDS = (
@@ -92,8 +93,42 @@ def _path(call: Call, suffix: str = "") -> str:
     return f"{call.arguments.release_prefix}/{segment(call.arguments.release_id)}{suffix}"
 
 
+ADMIN_RELEASES = "/releases"
+IN_REVIEW = frozenset({"awaiting_review", "in_review"})
+"""A release waiting for a reviewer's decision, as the market names its state."""
+
+
 def show(call: Call) -> Any:
-    return call.get(_path(call))
+    """A release. For a reviewer (`market admin releases show`), the command that decides the
+    submission shown, with its number: `Next:` for a person, a `note` event with `--json`."""
+    answer = call.get(_path(call))
+    if call.arguments.release_prefix == ADMIN_RELEASES:
+        command = decision_command(call.arguments.release_id, answer)
+        if command is not None:
+            command = market_command(call, command)
+            if call.output.json_mode:
+                call.output.note(f"next: {command}")
+            else:
+                call.output.hint(command)
+    return answer
+
+
+def decision_command(release: str, answer: Any) -> str | None:
+    """`market admin releases approve <id> --submission <n>` for the submission in review, as the
+    release shows it; without the flag for a release with no submission (from a repository, or a
+    market older than numbered submissions). None when nothing is in review to decide."""
+    if not isinstance(answer, dict) or answer.get("state") not in IN_REVIEW:
+        return None
+    command = f"market admin releases approve {release}"
+    submission = answer.get("submission")
+    if not isinstance(submission, dict):
+        return command
+    number = submission.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        return command
+    if submission.get("withdrawn_at"):
+        return None
+    return f"{command} --submission {number}"
 
 
 def findings(call: Call) -> Any:

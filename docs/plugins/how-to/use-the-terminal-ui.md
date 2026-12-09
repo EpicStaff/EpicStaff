@@ -69,6 +69,11 @@ quits. The full key map is in
    `r` to register it with the market as a production key. The market confirms it with your
    password and a code.
 2. In **Folder** (`1`), press `v` to validate the source and the built app in `spa/dist`.
+   An app built elsewhere: press `a` to choose its folder and its `package-lock.json`. `p` asks
+   for a lock it cannot find; leave it empty to pack without one, which only warns (a market
+   blocks an app without its lock). A backend whose lock does not pin the SDK yet: `w` chooses
+   the SDK wheel. Both are remembered for the folder, and `v` and `p` ask for what they still
+   need. A failed validate or pack, or one with warnings, lists them all in the work pane.
 3. Press `p` to pack. A popup asks for your secret key, filled with the one you used
    last in this folder; press `enter`. The UI signs the plugin, then verifies the package as EpicStaff would
    install it. For a backend, it downloads the wheels the lock pins. Before your lock pins the
@@ -79,14 +84,21 @@ quits. The full key map is in
    when the build is ready, or to `✗` when it is not.
 5. Press `[` for **Versions**, then `n` to make the version: pick the ready build, accept the
    name (filled with the build's version, such as `0.2.0`), and type What's new if you like.
-6. With the version selected, press `s`, then `y`, to submit it for review.
+   A plugin has one unreleased version at a time, so `n` shows only when every version is
+   released, revoked or can no longer be published; otherwise finish, or `x` delete, the one
+   there is.
+6. With the version selected, press `s`, then `y`, to submit it for review. The question says
+   whether your Store page draft goes with it.
 
 A **version**, such as `0.2.0`, is what users see in the Store and install; a **build** is one
 upload of its package. The market numbers each version's builds, `0.2.0 (1)`, `0.2.0 (2)`, and a
 build that fails its checks costs nothing: upload a fixed one and press `b` on the version to
 choose it. On a draft version, `e` edits What's new in your `$EDITOR`, `c` renames it, and `x`
 deletes it; `w` withdraws a version from review. A rejected version shows the reviewer's reason
-and is a draft again. The keys shown are only those the market allows for the selected version.
+and is a draft again. A version revoked before it was published, or one that can no longer be
+published because the key that signed its build was revoked, is final and marked `✗`. The keys
+shown are only those the market allows for the selected version. Opening **Versions** says what
+needs you now, such as a failed build or a rejected version.
 
 `enter` on a build shows its findings, permissions, diff, files and log; switch between them with
 `[` and `]`. You can leave while the market check runs, or quit. The next time you open the UI in
@@ -95,11 +107,36 @@ this folder, a build that is still being checked is watched again.
 ## Edit your Store page
 
 In **Plugins**, open your plugin and press `]` for **Listing**. Press `e` to edit the draft in
-your `$EDITOR`; a draft you leave unchanged is not saved. Press `m` to add an image, `x` to
-delete the selected one, and `s` to submit the draft for review. `d` discards it. On
+your `$EDITOR`; a draft you leave unchanged is not saved. Press `m` to add an image and `x` to
+delete the selected one; `d` discards the draft. A saved draft is not sent on its own: it goes to
+review with your next version (`s` on **Versions**), and the reviewer decides both together. The
+pane says where the draft is: waiting for your next version, or in review with one. On a market
+older than that, `s` here submits the draft on its own. On
 **Versions** (`]` again), `D` deprecates a released version with a message and `U` undeprecates
 it. If someone
 changed the page since you opened it, the market refuses the change: press `r` and try again.
+
+The UI does not remove plugins. Remove one in the console, or with
+[`epicstaff-plugin market dev plugins remove`](../reference/cli.md#epicstaff-plugin-market-dev-plugins-remove)
+at a terminal, signed in as yourself: it asks for the plugin id again, your password and a
+two-factor code, and a token never may.
+
+## Review releases
+
+In **Review** (`5`, administrators only), `enter` opens a release's details, read from the market
+each time, never kept; their first line names the submission you read. They open on **What
+ships**, what an approval publishes: the version and its What's new in full, and the Store page
+change that goes with it, field by field (summary, description, categories, tags, homepage,
+support, privacy, data disclosure, icon, screenshots). A changed field shows the published value
+and the submitted one; the others say unchanged; a first page shows every field. Images are named
+by their ids: when the icon or screenshots changed, check them in the console. The other tabs are
+the build's findings, permissions, diff, files and log. `a` approves and `r` rejects with a
+reason, from the details only, and either names that submission; the approval says what it
+covers, such as "Approves build … and its What's new, and Store page #4". If the queue
+showed another submission than the release you opened, nothing is decided and the queue is read
+again. If the developer withdrew the build and submitted it again since you read it, the market
+refuses, and the queue is read again: open the release and read it again before you decide. The Store page change that went with the
+version is decided with it.
 
 ## Your account
 
@@ -113,8 +150,8 @@ lists only the sessions that have not ended. `O` signs out.
 
 ## What it remembers
 
-For each plugin folder, the UI remembers the market and profile, the key's path, the last
-package and the build you uploaded. It also keeps the markets you signed in to (address and
+For each plugin folder, the UI remembers the market and profile, the key's path, the built
+app, its lock and the SDK wheel you chose, the last package and the build you uploaded. It also keeps the markets you signed in to (address and
 e-mail), the folders you opened and the key files you used. All of it is kept in
 `terminal-ui.json` beside your kept sign-ins. Passwords, codes, tokens and keys are never kept
 there.

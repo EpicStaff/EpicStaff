@@ -76,7 +76,18 @@ A typical developer flow, each step with `--json --no-input`:
 Steps 4 and 5 need a token with `builds:write` and `plugins:read` (`plugins:read` reads the
 version's revision; give `--revision` to skip that read).
 
-A version (`2.1.0`) is what the Store shows; a build is one upload of it. `market dev builds
-submit` is deprecated. A market older than versions answers `versions_unsupported`: submit the
-build with `market dev builds submit <release id>` there. Removing a plugin
-(`market dev plugins remove`) is a person's: with a token it exits `5`, with `--json` `6`.
+A version (`2.1.0`) is what the Store shows; a build is one upload of it. A plugin has one
+unreleased version at a time: `unreleased_version_exists` names it in `error.details.version`;
+submit or delete that one first. The Store page draft (`market dev listing draft`) goes to review
+with the next `versions submit`; `listing submit` answers `page_goes_with_version`. `market dev
+builds submit` is deprecated. A market older than versions answers `versions_unsupported`: submit
+the build with `market dev builds submit <release id>` there. Removing a plugin
+(`market dev plugins remove`) is a person's, with a two-factor code: a token never may (exit `5`,
+`personal_sign_in_required`), and with `--json` a session exits `6`.
+
+A reviewer's `market admin releases approve` or `reject` of an uploaded build names the
+submission read: `--submission <n>`, the `submission.number` of `market admin releases show
+<id>` (its `note` event `next: …` is the whole command). It is never read at decision time.
+Without it the market refuses an upload with `submission_required` (exit `2`, `error.details.command`
+is the `releases show` to read); `submission_changed` (exit `1`) means the developer submitted
+again since: read the release again. A release from a repository has no submission and takes none.

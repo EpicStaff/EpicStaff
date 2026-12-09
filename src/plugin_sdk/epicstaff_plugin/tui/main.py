@@ -11,7 +11,7 @@ import contextlib
 import shlex
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, TypeVar
 
 from rich.text import Text
@@ -108,15 +108,23 @@ KEY_MAP = (
     ("enter", "work on the selected folder"),
     ("o / n", "open another folder / make a new plugin from the sample"),
     ("v / p / u", "validate / pack (and verify) / upload the last package"),
+    ("a / w", "choose the built app and its lock / the SDK wheel; remembered for the folder"),
     ("Plugins", ""),
     ("[ ]", "previous / next tab: Builds │ Listing │ Versions, or a build's tabs"),
     ("Builds", "enter details: each upload of a version, by its number"),
-    ("Listing", "e edit the draft in $EDITOR, m add media, x delete media, s submit, d discard"),
+    (
+        "Listing",
+        (
+            "e edit the draft in $EDITOR (it goes with your next version), m add media, "
+            "x delete media, d discard"
+        ),
+    ),
     (
         "Versions",
         (
-            "n new, b choose its build, e What's new in $EDITOR, c rename, s submit, w withdraw, "
-            "x delete, D deprecate, U undeprecate"
+            "n new (with no unreleased version), b choose its build, e What's new in $EDITOR, "
+            "c rename, s submit (with the Store page draft), w withdraw, x delete, D deprecate, "
+            "U undeprecate"
         ),
     ),
     ("Keys", ""),
@@ -189,6 +197,10 @@ class MainScreen(Screen[None]):
         super().__init__()
         self.session = session
         self.busy: str | None = None
+        self._message_after: Text | None = None
+        """The message to show again once the running read ends (`run_work`)."""
+        self._in_outcome = False
+        """Whether a finished work's `done` runs now: what it starts follows from its outcome."""
         self.watches: set[str] = set()
         self._spin = 0
         self.views: dict[str, View] = {}
@@ -488,6 +500,11 @@ class MainScreen(Screen[None]):
         overlay.focus()
         self.retitle()
 
+    def show_output(self, title: str, lines: Sequence[str]) -> None:
+        """Lines for the person to read in the work pane (a command's problems or warnings);
+        `esc` closes them."""
+        self._open_overlay(title, plain(lines, style=BODY))
+
     def _close_overlay(self) -> None:
         if not self.overlay_open:
             return
@@ -642,11 +659,18 @@ class MainScreen(Screen[None]):
         *,
         busy: str,
         done: Callable[[Outcome], None],
+        keeps_message: bool = False,
     ) -> bool:
         """Run `work(person, listener)` in a worker thread; `done` gets its outcome here.
-        False when another command runs: one runs at a time, and this one does not run."""
+        False when another command runs: one runs at a time, and this one does not run.
+        `keeps_message`: a read started by the outcome of another work (the list read again
+        after a change), or under `keeping_message`, shows the message said then again once it
+        ends, instead of clearing it. Any other work clears the message when it ends, so an old
+        one never lingers."""
         if self.refused_while_busy():
             return False
+        keeps = keeps_message and self._in_outcome
+        self._message_after = self.query_one(KeyBar).said if keeps else None
         self.busy = busy
         self._started += 1
         self.say(f"{busy}...", ORANGE)
@@ -663,6 +687,16 @@ class MainScreen(Screen[None]):
         self.run_worker(thread, thread=True, group="work", exit_on_error=False)
         return True
 
+    @contextlib.contextmanager
+    def keeping_message(self) -> Iterator[None]:
+        """Reads started inside keep the message just said, as a work's outcome does: a refusal
+        that reads the lists again stays readable."""
+        outer, self._in_outcome = self._in_outcome, True
+        try:
+            yield
+        finally:
+            self._in_outcome = outer
+
     def refused_while_busy(self) -> bool:
         """Whether a command runs now; the person is told to wait when one does."""
         if self.busy is None:
@@ -672,14 +706,22 @@ class MainScreen(Screen[None]):
 
     def _work_done(self, outcome: Any, done: Callable[[Any], None]) -> None:
         self.busy = None
-        self.say("")
+        after, self._message_after = self._message_after, None
+        if after is None:
+            self.say("")
+        else:
+            self.query_one(KeyBar).say_again(after)
         box, self._command_popup = self._command_popup, None
         if box is not None:
             box.close()
         if isinstance(outcome, Exception):
             self.say(f"internal error: {presenting.text(outcome)}", RED)
             return
-        done(outcome)
+        self._in_outcome = True
+        try:
+            done(outcome)
+        finally:
+            self._in_outcome = False
         self.screen.refresh_bindings()
 
     def run(
@@ -689,6 +731,7 @@ class MainScreen(Screen[None]):
         busy: str,
         done: Callable[[CommandResult], None],
         changes: bool = True,
+        reads: bool = False,
     ) -> bool:
         """Run a command, with the signed-in market for a market command; False when another
         command runs, and this one does not. `changes`: it may change what the market lists,
@@ -709,21 +752,28 @@ class MainScreen(Screen[None]):
             lambda person, listener: runner(words, person=person, listener=listener),
             busy=busy,
             done=finished,
+            keeps_message=reads,
         )
 
     # --- reading from the market -----------------------------------------------------------------
 
     def load(
-        self, command: Sequence[str], *, busy: str, done: Callable[[CommandResult], None]
+        self,
+        command: Sequence[str],
+        *,
+        busy: str,
+        done: Callable[[CommandResult], None],
+        fresh: bool = False,
     ) -> bool:
         """Read what the market lists. Within `KEPT_SECONDS` of the last read for this account,
-        `done` gets that answer and the market is not asked. A read already asked (or waiting to
+        `done` gets that answer and the market is not asked, unless `fresh` (what a decision is
+        taken on: the market is asked, and its answer kept). A read already asked (or waiting to
         be retried) is not asked twice: this one is dropped, and the one asked shows the answer.
         A market that refuses for too many requests is asked once more after the wait it names.
         False when another command runs, and nothing is read."""
         key = tuple(command)
         self._prune()
-        kept = self._kept.get(key)
+        kept = None if fresh else self._kept.get(key)
         if kept is not None:
             done(kept[1])
             return True
@@ -757,7 +807,7 @@ class MainScreen(Screen[None]):
                 self._kept[key] = (time.monotonic(), result)
             done(result)
 
-        started = self.run(key, busy=busy, done=finished, changes=False)
+        started = self.run(key, busy=busy, done=finished, changes=False, reads=True)
         if started:
             self._loading.add(key)
         return started

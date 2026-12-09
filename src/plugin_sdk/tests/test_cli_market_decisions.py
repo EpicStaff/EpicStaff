@@ -78,6 +78,30 @@ def test_a_decision_nobody_can_confirm_is_exit_6_with_the_command_and_sends_noth
     assert terminal.prompts == []
 
 
+# The number is the one the reviewer read: never read again at decision time, which would decide a
+# build submitted since, unseen.
+def test_approving_an_upload_sends_the_submission_as_given_and_reads_nothing(fake, monkeypatch, capsys):
+    market, terminal, _ = fake
+    _as(monkeypatch, SESSION)
+    terminal.answers = [PASSWORD, CODE]
+
+    assert main([*APPROVE, "--submission", "3"]) == 0
+
+    assert [request.method for request in market.requests] == ["POST"]
+    assert json.loads(market.requests[0].read()) == {"submission": 3, "confirm": {"password": PASSWORD, "code": CODE}}
+
+
+def test_approving_an_upload_without_its_submission_says_where_to_read_it(fake, monkeypatch, capsys):
+    market, terminal, _ = fake
+    _as(monkeypatch, SESSION)
+    terminal.answers = [PASSWORD, CODE]
+    market.answer("POST", APPROVE_PATH, error(400, "submission_required", "Name the submission."))
+
+    assert main(APPROVE) == 2
+
+    assert "market admin releases show rel-1" in capsys.readouterr().err
+
+
 def test_a_route_the_market_confirms_asks_once_and_sends_again(fake, monkeypatch, capsys):
     market, terminal, _ = fake
     _as(monkeypatch, SESSION)
@@ -97,16 +121,21 @@ def test_a_route_the_market_confirms_asks_once_and_sends_again(fake, monkeypatch
     ]
 
 
-def test_a_token_cannot_do_what_needs_a_personal_sign_in(fake, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["dev", "tokens", "create", "--label", "ci", "--scope", "builds:read"],
+        ["account", "pending", "approve", PENDING_ID],
+    ],
+    ids=["dev tokens create", "account pending approve"],
+)
+def test_a_token_cannot_do_what_needs_a_personal_sign_in(fake, monkeypatch, command, capsys):
     market, terminal, _ = fake
     _as(monkeypatch, DEVELOPER_TOKEN)
     terminal.answers = [PASSWORD, CODE]
 
-    exit_code = main(
-        ["market", "dev", "tokens", "create", "--label", "ci", "--scope", "builds:read", "--market", ORIGIN, "--json"]
-    )
+    assert main(["market", *command, "--market", ORIGIN, "--json"]) == 5
 
-    assert exit_code == 5
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "personal_sign_in_required"
     assert terminal.prompts == []
     assert market.requests == []

@@ -241,7 +241,8 @@ def publishing(plugin_source, market, tmp_path, monkeypatch, capsys):
         httpx.Response(200, json={"id": "weather", "versions": [_version("0.1.0", "in_review", 2, withdraw=True)]}),
     )
     market.answer("POST", "/developer/plugins/weather/versions", httpx.Response(201, json=_version("0.1.0", "draft")))
-    market.answer("POST", "/developer/plugins/weather/versions/0.1.0/submit", httpx.Response(200, json=_version("0.1.0", "in_review", 2)))
+    submitted = _version("0.1.0", "in_review", 2) | {"page": {"number": 1, "state": "in_review"}}
+    market.answer("POST", "/developer/plugins/weather/versions/0.1.0/submit", httpx.Response(200, json=submitted))
     return source
 
 
@@ -262,10 +263,15 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_whose_ver
             validated = _message(app)
             await pilot.press("p")
             await pilot.pause()
+            # The app has no lock: pack may go without one (it warns), so the question takes empty.
+            lock_question = _question(app), _field(app)
+            await pilot.press("enter")
+            await pilot.pause()
             key_question = _question(app), _field(app)
             await pilot.press("enter")
             await _idle(pilot, app)
             packed = _message(app)
+            await pilot.press("escape")  # the pack's warnings: no lock
             await pilot.press("u")
             await _until(pilot, lambda: _screen(app).current.NAME == PluginsView.NAME, "the Plugins pane")
             plugins = _screen(app).current
@@ -290,11 +296,14 @@ def test_folder_validates_packs_uploads_and_lands_on_the_watched_build_whose_ver
             await pilot.press("y")
             await _until(pilot, lambda: any(request.url.path.endswith("/submit") for request in market.requests), "the submit")
             await _idle(pilot, app)
-            return validated, key_question, packed, selected, build_keys, name, question
+            return validated, lock_question, key_question, packed, selected, build_keys, name, question, _message(app)
 
-    validated, key_question, packed, selected, build_keys, name, question = asyncio.run(scenario())
+    validated, lock_question, key_question, packed, selected, build_keys, name, question, submitted = asyncio.run(scenario())
 
-    assert "is valid" in validated and "packed and verified" in packed
+    assert "is valid" in validated and "packed and verified" in packed and "warning" in packed
+    # What went with the version outlives the versions read again after it.
+    assert submitted.endswith("submitted for review; Store page draft #1 went with it")
+    assert "leave empty to pack without a lock" in lock_question[0] and lock_question[1] == ""
     assert key_question[0].startswith("The secret key to sign the package with") and key_question[1].endswith("signing.key")
     paths = [request.url.path for request in market.requests]
     assert "/api/cli/uploads" in paths and f"/api/cli/uploads/{RELEASE_ID}" in paths
@@ -320,7 +329,7 @@ def test_a_package_that_fails_its_verification_is_not_offered_for_upload(publish
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("1", "p", "enter")
+            await pilot.press("1", "p", "enter", "enter")
             await _idle(pilot, app)
             message = _message(app)
             await pilot.press("u")
@@ -342,9 +351,9 @@ def test_a_failed_build_status_read_leaves_what_is_remembered_of_the_build(publi
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("1", "p", "enter")
+            await pilot.press("1", "p", "enter", "enter")
             await _idle(pilot, app)
-            await pilot.press("u")
+            await pilot.press("escape", "u")  # past the pack's warnings: no lock
             await _until(pilot, lambda: any(request.url.path == f"/api/cli/uploads/{RELEASE_ID}" for request in market.requests), "the status read")
             await _until(pilot, lambda: not _screen(app).watches, "the watch to end")
             await _idle(pilot, app)
@@ -401,23 +410,43 @@ def _key_bars_per_row(market, tmp_path, monkeypatch, capsys, rows):
 def test_the_versions_keys_are_what_the_market_lets_the_person_do_to_the_selected_version(market, tmp_path, monkeypatch, capsys):
     versions = [
         _version("2.1.0", "draft", submit=True, rename=True, delete=True),
-        _version("2.0.2", "rejected", submit=True, rename=True, delete=True),
         _version("2.0.1", "in_review", withdraw=True),
         _version("2.0.0", "released", deprecate=True),
         _version("1.0.0", "released", undeprecate=True),
+        _version("0.9.0", "revoked"),
+        _version("0.8.0", "cannot_be_published"),
     ]
     market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": versions}))
 
     keys = _key_bars_per_row(market, tmp_path, monkeypatch, capsys, len(versions))
 
-    editable = {"new version", "build", "what's new", "rename", "submit", "delete"}
+    # A draft exists, so no new version is offered: a plugin has one unreleased version at a time.
     assert keys == [
-        editable,
-        editable,
-        {"new version", "withdraw"},
-        {"new version", "deprecate"},
-        {"new version", "undeprecate"},
+        {"build", "what's new", "rename", "submit", "delete"},
+        {"withdraw"},
+        {"deprecate"},
+        {"undeprecate"},
+        set(),
+        set(),
     ]
+
+
+@pytest.mark.parametrize(
+    ("states", "offered"),
+    [
+        (["released", "revoked", "cannot_be_published"], True),
+        (["released", "approved"], False),
+        (["released", "a_state_from_a_newer_market"], False),
+    ],
+    ids=["only settled versions", "one being published", "an unknown state"],
+)
+def test_a_new_version_is_offered_only_when_the_plugin_has_no_unreleased_one(market, tmp_path, monkeypatch, capsys, states, offered):
+    versions = [_version(f"1.{index}.0", state) for index, state in enumerate(states)]
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json={"id": "weather", "versions": versions}))
+
+    keys = _key_bars_per_row(market, tmp_path, monkeypatch, capsys, 1)
+
+    assert ("new version" in keys[0]) is offered
 
 
 def test_a_market_without_versions_lists_the_published_ones_and_only_their_deprecation_changes(market, tmp_path, monkeypatch, capsys):
@@ -570,6 +599,31 @@ def test_a_draft_edited_in_the_editor_is_saved_against_the_revision_the_person_s
         assert puts == []
         assert message == "the draft is unchanged: nothing saved"
     assert not list(tmp_path.glob("**/epicstaff-*.json"))
+
+
+# A current market sends a Store page draft with the next version (`listing submit` is refused);
+# one without versions sends it on its own, so only there is `s` offered.
+@pytest.mark.parametrize(("plugin", "offered"), [({"id": "weather", "versions": []}, False), ({"id": "weather"}, True)], ids=["a current market", "a market without versions"])
+def test_the_store_page_is_submitted_on_its_own_only_on_a_market_without_versions(market, tmp_path, monkeypatch, capsys, plugin, offered):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("developer", "developer_token")))
+    market.answer("GET", "/developer/plugins", httpx.Response(200, json={"results": [{"id": "weather", "name": "Weather"}]}))
+    market.answer("GET", "/developer/plugins/weather", httpx.Response(200, json=plugin))
+    market.answer("GET", "/developer/plugins/weather/listing", httpx.Response(200, json=_listing(SEEN_REVISION)))
+    _keep_token(monkeypatch, DEVELOPER_TOKEN, capsys)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _main(pilot, app)
+            await pilot.press("2")
+            await _idle(pilot, app)
+            await pilot.press("enter")
+            await _idle(pilot, app)
+            await pilot.press("right_square_bracket")
+            await _idle(pilot, app)
+            return _key_bar(app)
+
+    assert ("submit listing" in asyncio.run(scenario())) is offered
 
 
 # --- the menu, the command line, the market's text ---------------------------------------------
@@ -1190,7 +1244,7 @@ def test_a_pack_running_when_s_is_pressed_still_records_its_package(publishing, 
     async def scenario():
         async with app.run_test(size=SIZE) as pilot:
             await _main(pilot, app)
-            await pilot.press("1", "p", "enter")
+            await pilot.press("1", "p", "enter", "enter")
             await _until(pilot, lambda: _screen(app).busy is not None, "the pack")
             await pilot.press("S")
             await pilot.pause()
@@ -1256,3 +1310,192 @@ def test_with_a_token_in_the_environment_the_header_shows_whose_it_is_and_s_says
     assert "(admin) · account from EPICSTAFF_MARKET_TOKEN" in header
     assert "Review" in menu
     assert message.startswith("EPICSTAFF_MARKET_TOKEN is set") and not listed
+
+
+# --- review -----------------------------------------------------------------------------------
+
+
+def _review(market, monkeypatch, capsys, queued_submission, shown_submission, approval=None, ships=None):
+    market.answer("GET", "/whoami", httpx.Response(200, json=whoami("admin", "admin_token")))
+    _keep_token(monkeypatch, ADMIN_TOKEN, capsys)
+    queued = {"id": RELEASE_ID, "plugin_id": "weather", "version": "0.1.0", "state": "in_review"}
+    if queued_submission is not None:
+        queued["submission_number"] = queued_submission
+    shown = {"id": RELEASE_ID, "state": "awaiting_review", "submission": {"number": shown_submission, "submitted_at": "2099-01-01T00:00:00Z"}}
+    shown |= ships or {}
+    market.answer("GET", "/releases", httpx.Response(200, json={"count": 1, "results": [queued]}))
+    market.answer("GET", f"/releases/{RELEASE_ID}", httpx.Response(200, json=shown))
+    market.answer("GET", f"/releases/{RELEASE_ID}/findings", httpx.Response(200, json={"count": 0, "results": []}))
+    if approval is not None:
+        market.answer("POST", f"/releases/{RELEASE_ID}/approve", approval)
+
+
+async def _open_review(pilot, app):
+    await _main(pilot, app)
+    await pilot.press("5")
+    await _idle(pilot, app)
+    await pilot.press("enter")
+    await _idle(pilot, app)
+
+
+def _approvals(market):
+    return [json.loads(request.content) for request in market.requests if request.url.path.endswith("/approve")]
+
+
+def _queue_reads(market):
+    return sum(request.url.path == "/api/cli/releases" for request in market.requests)
+
+
+# The number sent is the one of the release read when its details opened and shown at their top,
+# never the queue's (its row here names none) and never one read again at the key.
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (httpx.Response(200, json={"state": "approved"}), "✓ weather 0.1.0 approved"),
+        (error(409, "submission_changed", "Submitted again."), "it was submitted again"),
+    ],
+    ids=["decided", "submitted again since"],
+)
+def test_approving_from_review_names_the_submission_of_the_release_shown(market, tmp_path, monkeypatch, capsys, answer, message):
+    _review(market, monkeypatch, capsys, None, 3, approval=answer)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            details = _screen(app).current.query_one("#review-text").text
+            await pilot.press("a")
+            await _until(pilot, lambda: _popup(app) is not None, "the confirmation")
+            await pilot.press("y")
+            await _until(pilot, lambda: _approvals(market), "the approval")
+            await _idle(pilot, app)
+            return details, _message(app)
+
+    details, said = asyncio.run(scenario())
+
+    assert details.startswith("submission #3")
+    assert _approvals(market) == [{"submission": 3}]
+    assert sum(request.url.path == f"/api/cli/releases/{RELEASE_ID}" for request in market.requests) == 1
+    assert said.startswith(message)
+    # The queue is read again after the decision, refused or not.
+    assert _queue_reads(market) == 2
+
+
+PUBLISHED_PAGE = {"summary": "Weather where you are", "description": "Forecasts.", "categories": ["weather"], "tags": [], "icon": "a" * 64, "screenshots": [], "homepage": None, "support_url": None, "privacy_policy_url": None, "data_disclosure": None}
+SHIPS = {
+    "version_name": "0.1.0",
+    "whats_new": "Hourly forecasts.",
+    "page": {"number": 4, "content": PUBLISHED_PAGE | {"summary": "Weather anywhere", "icon": "b" * 64}, "published_content": PUBLISHED_PAGE},
+}
+
+
+# An approval publishes the What's new and the Store page change with the build: the reviewer reads
+# them first, a changed field published against submitted, and is sent to the console for images.
+def test_what_ships_shows_a_changed_store_page_field_and_sends_images_to_the_console(market, tmp_path, monkeypatch, capsys):
+    _review(market, monkeypatch, capsys, 1, 1, ships=SHIPS)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            return _screen(app).current.query_one("#review-text").text
+
+    details = asyncio.run(scenario())
+
+    lines = [line.strip() for line in details.splitlines()]
+    summary = lines.index("summary          changed")
+    assert lines[summary + 1 : summary + 5] == ["published", "Weather where you are", "submitted", "Weather anywhere"]
+    assert "description      unchanged" in lines
+    assert "Hourly forecasts." in lines
+    assert any(line.startswith("check images in the console: the icon changed") for line in lines)
+
+
+def _what_ships(market, tmp_path, monkeypatch, capsys, page):
+    _review(market, monkeypatch, capsys, 1, 1, ships={"version_name": "0.1.0", "whats_new": "", "page": page})
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            return _screen(app).current.query_one("#review-text").text
+
+    return asyncio.run(scenario())
+
+
+# Long page text is read whole: a change past the first 500 characters shows as the changed line.
+def test_a_change_deep_in_a_long_description_shows_as_a_line_diff(market, tmp_path, monkeypatch, capsys):
+    lines = [f"line {number:02d} " + "x" * 52 for number in range(20)]  # 1,200 characters
+    published = "\n".join(lines)
+    submitted = published[:900] + "CHANGED" + published[907:]
+    page = {"number": 4, "content": PUBLISHED_PAGE | {"description": submitted}, "published_content": PUBLISHED_PAGE | {"description": published}}
+
+    details = _what_ships(market, tmp_path, monkeypatch, capsys, page)
+
+    changed = next(line for line in lines if published.index(line) <= 900 < published.index(line) + len(line))
+    shown = [line.strip() for line in details.splitlines()]
+    assert f"- {changed}" in shown
+    assert f"+ {changed[: 900 - published.index(changed)]}CHANGED{changed[907 - published.index(changed) :]}" in shown
+
+
+def test_a_long_data_disclosure_is_shown_whole(market, tmp_path, monkeypatch, capsys):
+    disclosure = "Sends your city to the forecast service. " * 20 + "THE END"
+    page = {"number": 4, "content": PUBLISHED_PAGE | {"data_disclosure": disclosure}, "published_content": None}
+
+    details = _what_ships(market, tmp_path, monkeypatch, capsys, page)
+
+    assert "THE END" in details
+
+
+def test_the_approval_names_the_store_page_that_goes_with_the_release(market, tmp_path, monkeypatch, capsys):
+    _review(market, monkeypatch, capsys, 1, 1, ships=SHIPS)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            await pilot.press("a")
+            await _until(pilot, lambda: _popup(app) is not None, "the confirmation")
+            return str(_popup(app).query_one("#popup-note").render())
+
+    note = asyncio.run(scenario())
+
+    assert f"Approves build {RELEASE_ID} of weather 0.1.0 and its What's new, and Store page #4." in note
+
+
+# A decision names what the details show, so they are read each time a release opens, never
+# taken from the answer kept from the last opening.
+def test_opening_a_release_in_review_reads_it_again_though_it_was_read_moments_ago(market, tmp_path, monkeypatch, capsys):
+    _review(market, monkeypatch, capsys, 1, 1)
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            await pilot.press("escape")
+            await _idle(pilot, app)
+            await pilot.press("enter")
+            await _idle(pilot, app)
+
+    asyncio.run(scenario())
+
+    assert sum(request.url.path == f"/api/cli/releases/{RELEASE_ID}" for request in market.requests) == 2
+
+
+# The queue was read before the developer submitted again; the release shown is newer. Nothing is
+# decided on either: both are read again.
+def test_a_queue_that_names_another_submission_than_the_release_shown_decides_nothing(market, tmp_path, monkeypatch, capsys):
+    _review(market, monkeypatch, capsys, 2, 1, approval=httpx.Response(200, json={"state": "approved"}))
+    app = _app(tmp_path)
+
+    async def scenario():
+        async with app.run_test(size=SIZE) as pilot:
+            await _open_review(pilot, app)
+            await pilot.press("a")
+            await _idle(pilot, app)
+            return _popup(app), _screen(app).current.release, _message(app)
+
+    popup, release, said = asyncio.run(scenario())
+
+    assert popup is None and _approvals(market) == []
+    assert said.startswith("it was submitted again since the queue was read")
+    assert release is None and _queue_reads(market) == 2

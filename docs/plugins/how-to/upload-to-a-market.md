@@ -288,14 +288,29 @@ published already. A draft version can change until you submit it:
 `--revision` to refuse the change when the version changed since you looked
 (`revision_conflict`).
 
+A plugin has one unreleased version at a time: a draft, a version in review, an approved one
+being published, or a rejected one. Creating another is `unreleased_version_exists`, and the
+message names the version there is: submit it, or delete it, first. A version revoked before it
+was published, or one that can never be published (`cannot_be_published`: the key that signed
+its build was revoked since), is final and does not count.
+
+**The Store page goes with the version.** Edit your plugin's Store page and save it as a draft
+(`market dev listing draft weather --file page.json`, or the console's **Store page** tab):
+`versions submit` sends the draft to review with the version, and the reviewer decides both
+together. A version may go with no page change; a page draft with no version waits for the next
+one, and a change to a released plugin's page needs a new version. `listing submit` no longer
+sends a page on its own (`page_goes_with_version`). `versions submit` and `versions show` say in
+a `Store page:` note which page change goes, or went, with the version.
+
 What happens to a submitted version:
 
 - One version per plugin can be in review at a time. `versions withdraw weather 0.7.0` takes it
   out of review before a decision: it is a draft again.
-- **Approved** versions are published automatically; released versions can no longer change,
-  except for their [deprecation](../reference/cli.md#epicstaff-plugin-market-dev-versions-deprecate).
-- **Rejected** versions show the reviewer's reason and are drafts again: upload a fixed build,
-  choose it, and submit the same version again.
+- **Approved** versions are published automatically, with their Store page change; released
+  versions can no longer change, except for their
+  [deprecation](../reference/cli.md#epicstaff-plugin-market-dev-versions-deprecate).
+- **Rejected** versions show the reviewer's reason and are drafts again, and so is their Store
+  page change: fix the build or the page, choose the build, and submit the same version again.
 
 Your CLI session does all this, and so does a token with `builds:write` and `plugins:read`
 (the commands read the version's revision, and `versions list` the versions, with
@@ -330,11 +345,13 @@ CI](drive-a-market-from-an-agent.md) for scopes, `--json` and exit codes.
 epicstaff-plugin market dev plugins remove weather
 ```
 
-You type the plugin's id again, then your password and code; a token can never remove a
-plugin. The plugin leaves the Store at once, as a blocked plugin does: EpicStaff deployments that
+You type the plugin's id again, then your password and a two-factor code: removing a plugin
+from the CLI needs two-factor sign-in on (`market account two-factor enable`), and a token can
+never remove a plugin, nor ask for it. The plugin leaves the Store at once, as a blocked plugin does: EpicStaff deployments that
 installed it keep the version they have, get no more updates of it, and still get its
 revocations. You no longer see it, and the market takes no more uploads to its id, which stays
-yours. The market keeps everything; only a market administrator can restore the plugin.
+yours and still counts toward your limit of plugin ids (`market dev plugin-ids list` says how
+many you hold). The market keeps everything; only a market administrator can restore the plugin.
 
 The market refuses while a version is in review (`version_in_review`: withdraw it first) or a
 change of the Store page is (`page_in_review`: wait for the review). An unsent Store page draft

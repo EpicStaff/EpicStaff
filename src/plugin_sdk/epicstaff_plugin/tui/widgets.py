@@ -312,6 +312,15 @@ class KeyBar(Static):
         self._message = plain(text, style=style)
         self._draw()
 
+    @property
+    def said(self) -> Text:
+        """The message shown now, with its style, to show again later (`say_again`)."""
+        return self._message.copy()
+
+    def say_again(self, message: Text) -> None:
+        self._message = message.copy()
+        self._draw()
+
     def refresh_keys(self) -> None:
         screen = self.screen
         entries: list[tuple[str, str]] = []

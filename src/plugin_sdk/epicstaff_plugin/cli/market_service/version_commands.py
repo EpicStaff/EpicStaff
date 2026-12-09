@@ -18,10 +18,20 @@ Every change names the version's `revision`, which the command reads first unles
 is given; a version changed meanwhile is 409 `revision_conflict`, exit 1. (The deprecation
 commands of the same group, `listing_commands`, name the Store page's revision instead.)
 
+A plugin has at most one version that is not released yet (a draft, in review, approved or
+rejected): creating another is the market's 409 `unreleased_version_exists`, whose `details.version`
+names the one there is; the message says how to go on with it. A revoked version, or one that
+can never be published (`cannot_be_published`), is final and does not count.
+
+A developer's Store page is reviewed with the plugin's next version: submitting a version sends
+the page's unsent draft too, and the version's `page` names that page revision (`{number, state}`,
+null when none went with it). `show` and `submit` say so in a note.
+
 A market older than versions answers the plugin without `versions`, and its router answers the
 version routes `404 not_found` or `405`: these commands then end with `versions_unsupported`, and
 `market dev builds submit` still submits a build. A version the plugin lacks is the market's own
-`404 version_not_found`.
+`404 version_not_found`. A market older than pages going with versions answers a version without
+`page`: no note is printed about it.
 """
 
 import argparse
@@ -29,24 +39,38 @@ from pathlib import Path
 from typing import Any
 
 from epicstaff_plugin.cli.market_service import columns
-from epicstaff_plugin.cli.market_service.call import Call, leaf, positive_number, read_text_file
+from epicstaff_plugin.cli.market_service.call import (
+    Call,
+    Done,
+    leaf,
+    positive_number,
+    read_text_file,
+)
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
 from epicstaff_plugin.cli.market_service.render import shown
 from epicstaff_plugin.cli.market_service.uploads import market_command, release_id
-from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.cli.output import EXIT_OK, UsageError
 from epicstaff_plugin.contracts.market import MAX_CHANGELOG_LENGTH
 
 PLUGINS = "/developer/plugins"
 VERSIONS_UNSUPPORTED = "versions_unsupported"
+UNRELEASED_VERSION_EXISTS = "unreleased_version_exists"
+EDITABLE_STATES = frozenset({"draft", "rejected"})
+"""The states of a version that is not submitted: its next submission sends the Store page's
+unsent draft with it."""
 VERSION_DATA = (
     "id",
     "name",
-    "state: draft, in_review, approved, released or rejected",
+    (
+        "state: draft, in_review, approved, released, rejected, revoked or cannot_be_published "
+        "(a newer market may add states)"
+    ),
     "channel",
     "whats_new",
     "revision",
     "build: {release_id, number, state} or null",
     "created_at, submitted_at, approved_at, published_at",
+    "page: the Store page revision that went to review with it, {number, state}, or null",
     "rejection, deprecated, revoked",
     "permissions",
     "can: {submit, rename, delete, withdraw, deprecate, undeprecate}",
@@ -82,7 +106,7 @@ def register(versions: argparse._SubParsersAction) -> None:
             versions,
             "create",
             "create a draft version, newer than every approved or released one; optionally "
-            "with its build and What's new",
+            "with its build and What's new. A plugin has one unreleased version at a time",
             create_version,
             data=VERSION_DATA,
         ),
@@ -139,7 +163,8 @@ def register(versions: argparse._SubParsersAction) -> None:
             leaf(
                 versions,
                 "submit",
-                "submit a draft version, with its chosen build, for review",
+                "submit a draft version, with its chosen build and the Store page's unsent draft, "
+                "for review",
                 submit,
                 data=VERSION_DATA,
             )
@@ -273,7 +298,9 @@ def list_versions(call: Call) -> Any:
 
 
 def show(call: Call) -> Any:
-    return _named_version(call)
+    version = _named_version(call)
+    _note_page(call, version, submitted=False)
+    return version
 
 
 def create_version(call: Call) -> Any:
@@ -290,6 +317,7 @@ def create_version(call: Call) -> Any:
         if error.code == "version_exists" and call.arguments.build is not None:
             command = f"market dev versions set {named} --build {call.arguments.build}"
             error.args = (f"{error}; it exists already: `{command}`",)
+        explain_unreleased_version(error, call.arguments.plugin)
         raise
     if call.arguments.build is None:
         call.output.hint(
@@ -328,12 +356,89 @@ def rename_version(call: Call) -> Any:
 
 
 def delete(call: Call) -> Any:
-    return _send(call, "DELETE", _version_path(call), params={"revision": str(_revision(call))})
+    """Delete a draft version. With `--json` the data is the market's answer, as it was (`null`
+    for its 204); a person reads a line saying what was deleted, then the next step."""
+    answer = _send(call, "DELETE", _version_path(call), params={"revision": str(_revision(call))})
+    plugin, version = call.arguments.plugin, call.arguments.version
+    call.output.hint(market_command(call, f"market dev versions create {plugin} <version>"))
+    if call.output.json_mode:
+        return answer
+    call.output.line(f"deleted version {shown(version)} of {shown(plugin)}; its builds stay")
+    raise Done(answer, EXIT_OK, printed=True)
 
 
 def submit(call: Call) -> Any:
-    return _send(call, "POST", f"{_version_path(call)}/submit", {"revision": _revision(call)})
+    answer = _send(call, "POST", f"{_version_path(call)}/submit", {"revision": _revision(call)})
+    if isinstance(answer, dict):
+        _note_page(call, answer, submitted=True)
+    return answer
 
 
 def withdraw(call: Call) -> Any:
     return _send(call, "POST", f"{_version_path(call)}/withdraw", {"revision": _revision(call)})
+
+
+def explain_unreleased_version(error: MarketError, plugin: str | None) -> None:
+    """Say how to go on when the plugin has a version that is not released yet: the market allows
+    one at a time. `plugin` None (the build shortcut knows only the build) shows `<plugin>` in the
+    commands. The code and the market's details stay as they are."""
+    if error.code != UNRELEASED_VERSION_EXISTS:
+        return
+    details = error.details if isinstance(error.details, dict) else {}
+    version = details.get("version")
+    subject = plugin or "the plugin"
+    plugin = plugin or "<plugin>"
+    if not isinstance(version, str) or not version:
+        message = (
+            f"{subject} has a version that is not released yet, and a plugin has one at a time: "
+            f"find it with `market dev versions list {plugin}`"
+        )
+        error.args = (message,)
+        return
+    named = f"{plugin} {shown(version)}"
+    message = (
+        f"{subject} has version {shown(version)} not released yet, and a plugin has one at a "
+        f"time: see it with `market dev versions show {named}`, then submit it (`market dev "
+        f"versions submit {named}`) or delete it (`market dev versions delete {named}`)"
+    )
+    error.args = (message,)
+
+
+def _note_page(call: Call, version: dict[str, Any], *, submitted: bool) -> None:
+    """A note on the Store page change that goes, or went, to review with `version`. Nothing for
+    a market that answers versions without `page` (older than pages going with versions)."""
+    if "page" not in version:
+        return
+    page = version.get("page")
+    if isinstance(page, dict):
+        call.output.note(
+            f"Store page: revision {shown(str(page.get('number')))} went to review with this version "
+            f"({shown(page.get('state'))})"
+        )
+        return
+    if submitted:
+        call.output.note("Store page: no changes went to review with this version")
+        return
+    if version.get("state") not in EDITABLE_STATES:
+        return
+    listing = _readable_listing(call)
+    if listing is None:
+        return
+    opened = listing.get("open")
+    if not isinstance(opened, dict) or opened.get("state") == "in_review":
+        call.output.note("Store page: no unsent changes go with this version")
+        return
+    call.output.note(
+        f"Store page: its draft (revision {shown(str(opened.get('number')))}) goes to review with "
+        "this version when you submit it"
+    )
+
+
+def _readable_listing(call: Call) -> dict[str, Any] | None:
+    """The plugin's Store page, or None when it cannot be read (a token without `listing:read`):
+    the note about it is then left out and the command goes on."""
+    try:
+        listing = call.get(f"{_plugin_path(call)}/listing")
+    except MarketError:
+        return None
+    return listing if isinstance(listing, dict) else None

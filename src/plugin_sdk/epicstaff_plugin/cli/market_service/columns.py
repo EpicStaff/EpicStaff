@@ -126,12 +126,25 @@ def _version_build(row: Row, style: Style, now: datetime) -> str:
     return f"{text} {cell(state)}" if state else text
 
 
+def _version_page(row: Row, style: Style, now: datetime) -> str:
+    """The Store page revision that went to review with a version, `#3 in_review`."""
+    page = _value(row, "page")
+    if not isinstance(page, Mapping):
+        return "-"
+    number, state = page.get("number"), page.get("state")
+    text = f"#{cell(number)}" if number is not None else "-"
+    return f"{text} {cell(state)}" if state else text
+
+
 def _version_note(row: Row, style: Style, now: datetime) -> str:
-    """Why a version needs a look: its rejection, revocation or deprecation."""
+    """Why a version needs a look: its rejection, revocation or deprecation, or that it can never
+    be published."""
     for path in ("rejection.reason", "revoked.reason", "deprecated.message"):
         text = _value(row, path)
         if text:
             return cell(text)
+    if _value(row, "state") == "cannot_be_published":
+        return "never published: the key that signed its build was revoked"
     return ""
 
 
@@ -153,6 +166,7 @@ VERSIONS = (
     Column("BUILD", _version_build),
     field("CHANNEL", "channel"),
     moment("PUBLISHED", "published_at"),
+    Column("STORE PAGE", _version_page),
     Column("NOTE", _version_note, free=True),
 )
 UPLOADS = (
