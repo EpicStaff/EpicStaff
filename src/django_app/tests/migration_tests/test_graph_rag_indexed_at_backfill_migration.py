@@ -1,4 +1,4 @@
-"""tables 0315 marks every graph RAG that already holds index data as indexed.
+"""tables 0316 marks every graph RAG that already holds index data as indexed.
 
 `indexed_at` tells the client the RAG has an index to show. Invariants: a graph RAG
 without it gets its `updated_at` when one of its documents is completed or outdated, or
@@ -18,8 +18,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-BEFORE = ("tables", "0314_merge_20261204_1052")
-AFTER = ("tables", "0315_backfill_graph_rag_indexed_at")
+BEFORE = ("tables", "0315_cdt_node_use_default_llm_config")
+AFTER = ("tables", "0316_backfill_graph_rag_indexed_at")
 
 UPDATED_AT = datetime(2026, 11, 2, 10, 30, tzinfo=UTC)
 EARLIER_INDEX = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)

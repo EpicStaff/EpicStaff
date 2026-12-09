@@ -42,7 +42,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ("tables", "0314_merge_20261204_1052"),
+        ("tables", "0315_cdt_node_use_default_llm_config"),
     ]
 
     operations = [
