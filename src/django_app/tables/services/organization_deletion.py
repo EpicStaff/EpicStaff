@@ -63,10 +63,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
     "tables.ToolFilterPreset": "tool_filter_presets",
-    # A binding is the organization's only record of a sandbox venv or custom library,
-    # the row its lists show.
-    "proxies.SandboxVenvBinding": "venvs",
-    "proxies.SandboxCustomLibraryBinding": "custom_libraries",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
