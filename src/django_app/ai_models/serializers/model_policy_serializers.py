@@ -3,7 +3,6 @@ from rbac.authorship.user_summary import UserSummarySerializer
 from rest_framework import serializers
 
 from ai_models.domain.specs import ModelKind
-from ai_models.services.model_policy_service import ENABLED_TIER, GRANTED_TIER
 
 
 class ModelPolicyEntrySerializer(serializers.Serializer):
@@ -27,29 +26,21 @@ class ModelKindCountsSerializer(serializers.Serializer):
 class OrganizationModelPolicyUpdateRequestSerializer(serializers.Serializer):
     """Schema-only; real validation in OrganizationModelPolicyService."""
 
-    granted_llm_models = _entry_list("Superadmin only. Null = every catalog LLM model.")
-    granted_embedding_models = _entry_list("Superadmin only. Null = every catalog embedding model.")
-    enabled_llm_models = _entry_list(
-        "Null = every granted LLM model. Must be within the granted list."
+    enabled_llm_models = _entry_list("Null = every catalog LLM model; [] = none.")
+    enabled_embedding_models = _entry_list("Null = every catalog embedding model; [] = none.")
+    custom_models_allowed = serializers.BooleanField(
+        required=False, help_text="Whether the organization may use custom models."
     )
-    enabled_embedding_models = _entry_list(
-        "Null = every granted embedding model. Must be within the granted list."
-    )
-    custom_models_allowed = serializers.BooleanField(required=False, help_text="Superadmin only.")
 
 
 class OrganizationModelPolicyResponseSerializer(serializers.Serializer):
     """An organization's model allowlist.
 
     Serializes an OrganizationModelPolicy, saved or the unsaved default of an organization
-    without one. A null list is unrestricted; an empty one allows no catalog model of its
-    kind. `updated_at` and `updated_by` are null until the policy is first changed.
+    without one. A null list allows every catalog model of its kind; an empty one allows
+    none. `updated_at` and `updated_by` are null until the policy is first changed.
     """
 
-    granted_llm_models = ModelPolicyEntrySerializer(many=True, read_only=True, allow_null=True)
-    granted_embedding_models = ModelPolicyEntrySerializer(
-        many=True, read_only=True, allow_null=True
-    )
     enabled_llm_models = ModelPolicyEntrySerializer(many=True, read_only=True, allow_null=True)
     enabled_embedding_models = ModelPolicyEntrySerializer(
         many=True, read_only=True, allow_null=True
@@ -64,19 +55,8 @@ class OrganizationModelPolicyResponseSerializer(serializers.Serializer):
         return self.context["catalog_counts"]
 
 
-class OrganizationModelPolicyUpdateResponseSerializer(OrganizationModelPolicyResponseSerializer):
-    pruned = serializers.SerializerMethodField(
-        help_text="Enabled entries dropped per kind because this change shrank the granted list."
-    )
-
-    @extend_schema_field(ModelKindCountsSerializer)
-    def get_pruned(self, policy) -> dict[str, int]:
-        return self.context["pruned"]
-
-
 class ModelPolicyModelsQuerySerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=[str(ModelKind.LLM), str(ModelKind.EMBEDDING)])
-    tier = serializers.ChoiceField(choices=[GRANTED_TIER, ENABLED_TIER])
 
 
 class ModelPolicyProviderModelsSerializer(serializers.Serializer):

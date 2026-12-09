@@ -244,9 +244,8 @@ def _providers(client, kind="llm"):
     return {provider["name"]: provider for provider in client.get(PROVIDERS, {"kind": kind}).json()}
 
 
-@pytest.mark.parametrize("field", ["granted_llm_models", "enabled_llm_models"])
-def test_models_lists_only_allowed(viewer_client, acme, field):
-    OrganizationModelPolicy.objects.create(org=acme, **{field: [CLAUDE_OPUS, GEMINI_FLASH]})
+def test_models_lists_only_allowed(viewer_client, acme):
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[CLAUDE_OPUS, GEMINI_FLASH])
 
     assert _names(viewer_client, "llm", "anthropic") == ["claude-opus-5-5"]
     # Asked for under the provider's alias, the canonical entry still matches.

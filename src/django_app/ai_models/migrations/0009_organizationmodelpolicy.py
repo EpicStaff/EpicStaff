@@ -24,8 +24,6 @@ class Migration(migrations.Migration):
             name='OrganizationModelPolicy',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('granted_llm_models', models.JSONField(blank=True, default=None, null=True)),
-                ('granted_embedding_models', models.JSONField(blank=True, default=None, null=True)),
                 ('enabled_llm_models', models.JSONField(blank=True, default=None, null=True)),
                 ('enabled_embedding_models', models.JSONField(blank=True, default=None, null=True)),
                 ('custom_models_allowed', models.BooleanField(default=True)),

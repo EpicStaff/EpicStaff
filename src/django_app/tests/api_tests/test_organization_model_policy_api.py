@@ -3,8 +3,9 @@ from unittest.mock import MagicMock
 
 import pytest
 from ai_models.domain.specs import ModelKind
-from ai_models.models import OrganizationModelPolicy
+from ai_models.models import LLMConfig, OrganizationModelPolicy, Provider
 from ai_models.repository import CatalogRepository
+from ai_models.services.model_access import CUSTOM_MODELS_NOT_ALLOWED
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rbac.access.gates import RestrictApiKeyToUserKeyReads
@@ -15,27 +16,23 @@ from rest_framework.test import APIClient
 from src.shared.models import UserAction
 from user_audit import recorder
 
-from tests.error_envelope import attr_details, error_codes
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import attr_details, error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 GPT_41 = {"provider": "openai", "model": "gpt-4.1"}
 GPT_41_MINI = {"provider": "openai", "model": "gpt-4.1-mini"}
 GEMINI_FLASH = {"provider": "gemini", "model": "gemini/gemini-2.5-flash"}
 EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
-LIST_FIELDS = (
-    "granted_llm_models",
-    "granted_embedding_models",
-    "enabled_llm_models",
-    "enabled_embedding_models",
-)
+LIST_FIELDS = ("enabled_llm_models", "enabled_embedding_models")
 
 
 def policy_url(org_id):
     return f"/api/admin/organizations/{org_id}/model-policy/"
 
 
-def models_url(org_id, kind, tier):
-    return f"/api/admin/organizations/{org_id}/model-policy/models/?kind={kind}&tier={tier}"
+def models_url(org_id, kind):
+    return f"/api/admin/organizations/{org_id}/model-policy/models/?kind={kind}"
 
 
 def stored_policy(org):
@@ -83,14 +80,13 @@ def test_get_defaults_without_row(client_as, admin_acme, acme):
 @pytest.mark.django_db
 def test_get_returns_the_stored_policy(client_as, admin_acme, acme):
     OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[GPT_41], enabled_llm_models=[], custom_models_allowed=False
+        org=acme, enabled_llm_models=[GPT_41], enabled_embedding_models=[], custom_models_allowed=False
     )
 
     body = client_as(admin_acme).get(policy_url(acme.id)).json()
 
-    assert body["granted_llm_models"] == [GPT_41]
-    assert body["enabled_llm_models"] == []
-    assert body["granted_embedding_models"] is None
+    assert body["enabled_llm_models"] == [GPT_41]
+    assert body["enabled_embedding_models"] == []
     assert body["custom_models_allowed"] is False
 
 
@@ -98,88 +94,77 @@ def test_get_returns_the_stored_policy(client_as, admin_acme, acme):
 
 
 @pytest.mark.django_db
-def test_superadmin_sets_granted_and_switch(client_as, superadmin, acme):
-    response = client_as(superadmin).patch(
-        policy_url(acme.id),
-        {
-            "granted_llm_models": [GPT_41, GPT_41_MINI],
-            "granted_embedding_models": [],
-            "custom_models_allowed": False,
-        },
-        format="json",
-    )
+def test_org_editor_sets_both_enabled_lists_and_the_switch(
+    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client_as(admin_acme).patch(
+            policy_url(acme.id),
+            {
+                "enabled_llm_models": [GPT_41, GPT_41_MINI],
+                "enabled_embedding_models": [EMBEDDING_SMALL],
+                "custom_models_allowed": False,
+            },
+            format="json",
+        )
 
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
-    assert body["granted_llm_models"] == [GPT_41, GPT_41_MINI]
-    assert body["granted_embedding_models"] == []
+    assert body["enabled_llm_models"] == [GPT_41, GPT_41_MINI]
+    assert body["enabled_embedding_models"] == [EMBEDDING_SMALL]
     assert body["custom_models_allowed"] is False
-    assert body["pruned"] == {"llm": 0, "embedding": 0}
-    assert body["updated_by"]["id"] == superadmin.id
-    assert body["updated_at"] is not None
+    assert "pruned" not in body
+    assert body["updated_by"]["id"] == admin_acme.id
     policy = stored_policy(acme)
-    assert policy.granted_llm_models == [GPT_41, GPT_41_MINI]
-    assert policy.granted_embedding_models == []
+    assert policy.enabled_llm_models == [GPT_41, GPT_41_MINI]
+    assert policy.enabled_embedding_models == [EMBEDDING_SMALL]
     assert policy.custom_models_allowed is False
-    assert policy.updated_by_id == superadmin.id
-    assert policy.updated_at is not None
-    assert policy.created_by_id == superadmin.id
+    assert policy.updated_by_id == admin_acme.id
+    assert policy.created_by_id == admin_acme.id
+    assert [(event.action, event.org_id, event.target_type, event.target_name) for event in sent_events] == [
+        (UserAction.UPDATED, acme.id, "organization", acme.name)
+    ]
 
 
 @pytest.mark.django_db
-def test_superadmin_may_also_set_enabled(client_as, superadmin, acme):
+def test_superadmin_outside_the_org_may_write(client_as, superadmin, acme):
     response = client_as(superadmin).patch(
         policy_url(acme.id),
-        {"granted_llm_models": [GPT_41, GPT_41_MINI], "enabled_llm_models": [GPT_41]},
+        {"enabled_llm_models": [GPT_41], "custom_models_allowed": False},
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert stored_policy(acme).enabled_llm_models == [GPT_41]
-
-
-@pytest.mark.django_db
-def test_org_admin_sets_enabled_within_granted(client_as, admin_acme, acme):
-    OrganizationModelPolicy.objects.create(org=acme, granted_llm_models=[GPT_41, GPT_41_MINI])
-
-    response = client_as(admin_acme).patch(
-        policy_url(acme.id),
-        {"enabled_llm_models": [GPT_41_MINI], "enabled_embedding_models": [EMBEDDING_SMALL]},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["enabled_llm_models"] == [GPT_41_MINI]
     policy = stored_policy(acme)
-    assert policy.enabled_llm_models == [GPT_41_MINI]
-    # Granted embedding list is null: everything is granted.
-    assert policy.enabled_embedding_models == [EMBEDDING_SMALL]
-    assert policy.updated_by_id == admin_acme.id
+    assert (policy.enabled_llm_models, policy.custom_models_allowed) == ([GPT_41], False)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"granted_llm_models": [GPT_41]},
-        {"granted_embedding_models": None},
-        {"custom_models_allowed": False},
-        {"enabled_llm_models": [GPT_41], "custom_models_allowed": True},
-    ],
-)
-def test_org_admin_cannot_set_granted_or_switch(client_as, admin_acme, acme, body):
-    response = client_as(admin_acme).patch(policy_url(acme.id), body, format="json")
+def test_switching_custom_models_off_refuses_a_custom_model_config(
+    client_as, org_client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    Provider.objects.get_or_create(name="openai")
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert error_codes(response.json()) == ["permission_denied"]
-    assert stored_policy(acme) is None
-
-
-@pytest.mark.django_db
-def test_null_enabled_list_means_everything_granted(client_as, admin_acme, acme):
-    OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[GPT_41], enabled_llm_models=[GPT_41]
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client_as(admin_acme).patch(
+            policy_url(acme.id), {"custom_models_allowed": False}, format="json"
+        )
+    config_response = org_client_as(admin_acme, acme).post(
+        "/api/llm-configs/",
+        {"custom_name": "config", "provider": "openai", "model_name": "my-fine-tune"},
+        format="json",
     )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [(event.action, event.org_id) for event in sent_events] == [(UserAction.UPDATED, acme.id)]
+    assert config_response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_text(config_response.json()) == f"model: {CUSTOM_MODELS_NOT_ALLOWED}"
+    assert not LLMConfig.objects.filter(org=acme).exists()
+
+
+@pytest.mark.django_db
+def test_null_enabled_list_resets_to_every_catalog_model(client_as, admin_acme, acme):
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[GPT_41])
 
     response = client_as(admin_acme).patch(
         policy_url(acme.id), {"enabled_llm_models": None}, format="json"
@@ -190,37 +175,6 @@ def test_null_enabled_list_means_everything_granted(client_as, admin_acme, acme)
 
 
 # ---- PATCH: validation ----
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("stored_granted", "body", "refused_entry"),
-    [
-        ([GPT_41], {"enabled_llm_models": [GPT_41_MINI]}, GPT_41_MINI),
-        ([], {"enabled_llm_models": [GPT_41]}, GPT_41),
-        # The same request shrinks granted and asks for an entry it no longer grants.
-        (
-            [GPT_41, GPT_41_MINI],
-            {"granted_llm_models": [GPT_41], "enabled_llm_models": [GPT_41_MINI]},
-            GPT_41_MINI,
-        ),
-    ],
-)
-def test_enabled_outside_granted_is_refused(
-    client_as, superadmin, acme, stored_granted, body, refused_entry
-):
-    OrganizationModelPolicy.objects.create(org=acme, granted_llm_models=stored_granted)
-
-    response = client_as(superadmin).patch(policy_url(acme.id), body, format="json")
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    (error,) = response.json()["errors"]
-    assert (error["attr"], error["detail"]) == ("enabled_llm_models", "Not in the granted models.")
-    # The refused entry is not echoed back.
-    assert refused_entry["model"] not in response.content.decode()
-    policy = stored_policy(acme)
-    assert policy.granted_llm_models == stored_granted
-    assert policy.enabled_llm_models is None
 
 
 @pytest.mark.django_db
@@ -295,7 +249,10 @@ def test_custom_models_switch_must_be_a_boolean(client_as, superadmin, acme, val
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("body", [{}, {"name": "renamed"}])
+# An old client still sending the removed granted lists sends no policy field.
+@pytest.mark.parametrize(
+    "body", [{}, {"name": "renamed"}, {"granted_llm_models": [GPT_41]}, {"granted_embedding_models": None}]
+)
 def test_body_without_a_policy_field_is_refused(client_as, admin_acme, acme, body):
     response = client_as(admin_acme).patch(policy_url(acme.id), body, format="json")
 
@@ -307,23 +264,23 @@ def test_body_without_a_policy_field_is_refused(client_as, admin_acme, acme, bod
 
 
 @pytest.mark.django_db
-def test_alias_provider_is_stored_canonical(client_as, superadmin, acme):
-    response = client_as(superadmin).patch(
+def test_alias_provider_is_stored_canonical(client_as, admin_acme, acme):
+    response = client_as(admin_acme).patch(
         policy_url(acme.id),
-        {"granted_llm_models": [{"provider": "google_ai", "model": "gemini-2.5-flash"}]},
+        {"enabled_llm_models": [{"provider": "google_ai", "model": "gemini-2.5-flash"}]},
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert stored_policy(acme).granted_llm_models == [GEMINI_FLASH]
+    assert stored_policy(acme).enabled_llm_models == [GEMINI_FLASH]
 
 
 @pytest.mark.django_db
-def test_duplicate_entries_are_stored_once(client_as, superadmin, acme):
-    response = client_as(superadmin).patch(
+def test_duplicate_entries_are_stored_once(client_as, admin_acme, acme):
+    response = client_as(admin_acme).patch(
         policy_url(acme.id),
         {
-            "granted_llm_models": [
+            "enabled_llm_models": [
                 GPT_41,
                 GEMINI_FLASH,
                 GPT_41,
@@ -334,64 +291,7 @@ def test_duplicate_entries_are_stored_once(client_as, superadmin, acme):
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert stored_policy(acme).granted_llm_models == [GPT_41, GEMINI_FLASH]
-
-
-# ---- PATCH: pruning ----
-
-
-@pytest.mark.django_db
-def test_shrinking_granted_prunes_enabled(client_as, superadmin, acme):
-    OrganizationModelPolicy.objects.create(
-        org=acme,
-        granted_llm_models=[GPT_41, GPT_41_MINI],
-        enabled_llm_models=[GPT_41, GPT_41_MINI],
-        granted_embedding_models=[EMBEDDING_SMALL],
-        enabled_embedding_models=[EMBEDDING_SMALL],
-    )
-    client = client_as(superadmin)
-
-    first = client.patch(policy_url(acme.id), {"granted_llm_models": [GPT_41]}, format="json")
-    emptied = client.patch(policy_url(acme.id), {"granted_embedding_models": []}, format="json")
-
-    assert first.status_code == status.HTTP_200_OK
-    assert first.json()["pruned"] == {"llm": 1, "embedding": 0}
-    assert first.json()["enabled_llm_models"] == [GPT_41]
-    assert emptied.json()["pruned"] == {"llm": 0, "embedding": 1}
-    policy = stored_policy(acme)
-    assert policy.enabled_llm_models == [GPT_41]
-    assert policy.enabled_embedding_models == []
-
-
-@pytest.mark.django_db
-def test_granted_back_to_all_leaves_enabled_untouched(client_as, superadmin, acme):
-    OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[GPT_41], enabled_llm_models=[GPT_41]
-    )
-
-    response = client_as(superadmin).patch(
-        policy_url(acme.id), {"granted_llm_models": None}, format="json"
-    )
-
-    assert response.json()["pruned"] == {"llm": 0, "embedding": 0}
-    assert stored_policy(acme).enabled_llm_models == [GPT_41]
-
-
-@pytest.mark.django_db
-def test_granted_all_then_restricted_prunes_again(client_as, superadmin, admin_acme, acme):
-    OrganizationModelPolicy.objects.create(org=acme, granted_llm_models=[GPT_41, GPT_41_MINI])
-    superadmin_client = client_as(superadmin)
-    superadmin_client.patch(policy_url(acme.id), {"granted_llm_models": None}, format="json")
-    client_as(admin_acme).patch(
-        policy_url(acme.id), {"enabled_llm_models": [GPT_41, GEMINI_FLASH]}, format="json"
-    )
-
-    response = superadmin_client.patch(
-        policy_url(acme.id), {"granted_llm_models": [GPT_41_MINI]}, format="json"
-    )
-
-    assert response.json()["pruned"] == {"llm": 2, "embedding": 0}
-    assert stored_policy(acme).enabled_llm_models == []
+    assert stored_policy(acme).enabled_llm_models == [GPT_41, GEMINI_FLASH]
 
 
 @pytest.mark.django_db
@@ -411,21 +311,6 @@ def test_update_locks_the_row(client_as, admin_acme, acme):
 
 
 # ---- audit ----
-
-
-@pytest.mark.django_db
-def test_change_is_recorded_in_user_audit(
-    client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
-):
-    with django_capture_on_commit_callbacks(execute=True):
-        response = client_as(admin_acme).patch(
-            policy_url(acme.id), {"enabled_llm_models": [GPT_41]}, format="json"
-        )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert [(event.action, event.org_id, event.target_type, event.target_name) for event in sent_events] == [
-        (UserAction.UPDATED, acme.id, "organization", acme.name)
-    ]
 
 
 @pytest.mark.django_db
@@ -456,7 +341,7 @@ def test_member_of_other_org_gets_404(client_as, admin_acme, beta, method):
     elif method == "patch":
         response = client.patch(policy_url(beta.id), {"enabled_llm_models": []}, format="json")
     else:
-        response = client.get(models_url(beta.id, "llm", "enabled"))
+        response = client.get(models_url(beta.id, "llm"))
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert error_codes(response.json()) == ["organization_not_found"]
@@ -473,20 +358,19 @@ def test_member_without_organizations_permission_is_denied(client_as, member_onl
     elif method == "patch":
         response = client.patch(policy_url(acme.id), {"enabled_llm_models": []}, format="json")
     else:
-        response = client.get(models_url(acme.id, "llm", "enabled"))
+        response = client.get(models_url(acme.id, "llm"))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert stored_policy(acme) is None
 
 
 @pytest.mark.django_db
-def test_reader_without_update_cannot_patch(client_as, django_user_model, acme):
+@pytest.mark.parametrize("body", [{"enabled_llm_models": []}, {"custom_models_allowed": False}])
+def test_reader_without_update_cannot_patch(client_as, django_user_model, acme, body):
     reader = make_organizations_role_user(django_user_model, acme, "policy-reader@example.com", Permission.READ)
 
     get_response = client_as(reader).get(policy_url(acme.id))
-    patch_response = client_as(reader).patch(
-        policy_url(acme.id), {"enabled_llm_models": []}, format="json"
-    )
+    patch_response = client_as(reader).patch(policy_url(acme.id), body, format="json")
 
     assert get_response.status_code == status.HTTP_200_OK
     assert patch_response.status_code == status.HTTP_403_FORBIDDEN
@@ -503,7 +387,7 @@ def test_superadmin_gets_404_for_missing_org(client_as, superadmin, method):
     elif method == "patch":
         response = client.patch(policy_url(999_999), {"enabled_llm_models": []}, format="json")
     else:
-        response = client.get(models_url(999_999, "llm", "granted"))
+        response = client.get(models_url(999_999, "llm"))
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert error_codes(response.json()) == ["organization_not_found"]
@@ -544,78 +428,32 @@ def test_unauthenticated_request_is_401(acme):
 
 
 @pytest.mark.django_db
-def test_models_read_returns_catalog_for_granted_and_granted_for_enabled(
-    client_as, admin_acme, acme
-):
-    OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[GPT_41_MINI, GEMINI_FLASH, GPT_41]
-    )
-    client = client_as(admin_acme)
-    llm_count = client.get(policy_url(acme.id)).json()["catalog_counts"]["llm"]
-
-    catalog = client.get(models_url(acme.id, "llm", "granted"))
-    enabled = client.get(models_url(acme.id, "llm", "enabled"))
-
-    assert catalog.status_code == status.HTTP_200_OK
-    catalog_by_provider = {item["provider"]: item for item in catalog.json()}
-    assert catalog_by_provider["anthropic"]["label"] == "Anthropic"
-    assert {"gpt-4.1", "gpt-4.1-mini"} <= set(catalog_by_provider["openai"]["models"])
-    assert "text-embedding-3-small" not in catalog_by_provider["openai"]["models"]
-    assert all(item["models"] for item in catalog.json())
-    assert sum(len(item["models"]) for item in catalog.json()) == llm_count
-
-    assert enabled.status_code == status.HTTP_200_OK
-    assert sorted(enabled.json(), key=lambda item: item["provider"]) == [
-        {"provider": "gemini", "label": "Gemini", "models": ["gemini/gemini-2.5-flash"]},
-        {"provider": "openai", "label": "OpenAI", "models": ["gpt-4.1", "gpt-4.1-mini"]},
-    ]
-
-
-@pytest.mark.django_db
-def test_models_read_lists_a_deprecated_catalog_model(client_as, superadmin, acme):
+def test_models_read_is_the_whole_catalog_whatever_the_enabled_list(client_as, admin_acme, acme):
     today = datetime.now(UTC).date()
     deprecated = next(
         model.name
         for model in CatalogRepository.default().models(ModelKind.LLM, "openai", include_deprecated=True)
         if model.deprecation_date is not None and model.deprecation_date < today
     )
-    # Granted before it was deprecated: the editor must still show it, or saving drops it.
-    OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[{"provider": "openai", "model": deprecated}]
-    )
-    client = client_as(superadmin)
-
-    granted = client.get(models_url(acme.id, "llm", "granted")).json()
-    enabled = client.get(models_url(acme.id, "llm", "enabled")).json()
+    # A restricted list must not narrow what the editor offers, or saving drops the rest.
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[GPT_41])
+    client = client_as(admin_acme)
     llm_count = client.get(policy_url(acme.id)).json()["catalog_counts"]["llm"]
 
-    openai_models = next(item["models"] for item in granted if item["provider"] == "openai")
-    assert deprecated in openai_models
-    assert sum(len(item["models"]) for item in granted) == llm_count
-    assert enabled == [{"provider": "openai", "label": "OpenAI", "models": [deprecated]}]
+    response = client.get(models_url(acme.id, "llm"))
+
+    assert response.status_code == status.HTTP_200_OK
+    catalog_by_provider = {item["provider"]: item for item in response.json()}
+    assert catalog_by_provider["anthropic"]["label"] == "Anthropic"
+    assert {"gpt-4.1", "gpt-4.1-mini", deprecated} <= set(catalog_by_provider["openai"]["models"])
+    assert "text-embedding-3-small" not in catalog_by_provider["openai"]["models"]
+    assert all(item["models"] for item in response.json())
+    assert sum(len(item["models"]) for item in response.json()) == llm_count
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("policy", [None, {"granted_embedding_models": None}])
-def test_models_read_for_enabled_is_the_whole_catalog_when_granted_is_all(
-    client_as, admin_acme, acme, policy
-):
-    if policy is not None:
-        OrganizationModelPolicy.objects.create(org=acme, **policy)
-    client = client_as(admin_acme)
-
-    enabled = client.get(models_url(acme.id, "embedding", "enabled"))
-    catalog = client.get(models_url(acme.id, "embedding", "granted"))
-
-    assert enabled.status_code == status.HTTP_200_OK
-    assert enabled.json() == catalog.json()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "query", ["kind=llm", "tier=granted", "kind=transcription&tier=granted", "kind=llm&tier=all"]
-)
-def test_models_read_needs_a_valid_kind_and_tier(client_as, admin_acme, acme, query):
+@pytest.mark.parametrize("query", ["", "kind=transcription"])
+def test_models_read_needs_a_valid_kind(client_as, admin_acme, acme, query):
     response = client_as(admin_acme).get(f"{policy_url(acme.id)}models/?{query}")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST

@@ -3,18 +3,11 @@ import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
 import { ButtonComponent, LoadingSpinnerComponent, ToggleSwitchComponent } from '@shared/components';
 import { filter, finalize, Observable, of, tap } from 'rxjs';
 
-import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
-import {
-    ModelPolicyEntry,
-    ModelPolicyKind,
-    ModelPolicyTier,
-    OrganizationModelPolicy,
-} from '../../models/model-policy.model';
+import { ModelPolicyKind, OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 import { rbacErrorMessage } from '../../utils';
 import {
@@ -23,7 +16,7 @@ import {
     AllowedModelsEditorData,
 } from '../allowed-models-editor/allowed-models-editor.component';
 
-/** One kind's count in a row; `text` stands in for the count when the kind's list does not limit it. */
+/** One kind's count; `text` stands in for the count when the kind's list does not limit it. */
 interface KindCount {
     kind: ModelPolicyKind;
     label: string;
@@ -32,28 +25,19 @@ interface KindCount {
     total: number;
 }
 
-interface TierRow {
-    tier: ModelPolicyTier;
-    label: string;
-    /** The Edit button's name: the visible "Edit" alone does not say which row. */
-    editLabel: string;
-    counts: KindCount[];
-    canEdit: boolean;
-}
-
 const KIND_LABELS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'Embedding' };
 const KINDS: ModelPolicyKind[] = ['llm', 'embedding'];
 
 /**
- * The organization's allowed models in Edit Organization: how many models are granted and enabled per kind, and the
- * custom-models switch. Only a superadmin edits the granted models and the switch; the editor opens per tier and saves
- * on its own, while the switch waits for the dialog's Save (`commit`).
+ * The organization's allowed models in Edit Organization: how many models are enabled per kind, and the custom-models
+ * switch. Everyone who can open Edit Organization may change both; the editor saves on its own, while the switch waits
+ * for the dialog's Save (`commit`).
  */
 @Component({
     selector: 'app-allowed-models-section',
     templateUrl: './allowed-models-section.component.html',
     styleUrls: ['./allowed-models-section.component.scss'],
-    imports: [ButtonComponent, DecimalPipe, LoadingSpinnerComponent, MatTooltip, ToggleSwitchComponent],
+    imports: [ButtonComponent, DecimalPipe, LoadingSpinnerComponent, ToggleSwitchComponent],
 })
 export class AllowedModelsSectionComponent implements OnInit {
     readonly organizationId = input.required<number>();
@@ -67,30 +51,20 @@ export class AllowedModelsSectionComponent implements OnInit {
     protected readonly customModelsAllowed = computed(
         () => this.pendingCustomModelsAllowed() ?? this.policy()?.custom_models_allowed ?? false
     );
-    protected readonly tierRows = computed<TierRow[]>(() => {
+    protected readonly enabledCounts = computed<KindCount[]>(() => {
         const policy = this.policy();
         if (!policy) return [];
-        return [
-            {
-                tier: 'granted',
-                label: 'Granted models',
-                editLabel: 'Edit granted models',
-                canEdit: this.isSuperadmin,
-                counts: KINDS.map((kind) =>
-                    kindCount(kind, policy[`granted_${kind}_models`], policy.catalog_counts[kind], 'All models')
-                ),
-            },
-            {
-                tier: 'enabled',
-                label: 'Enabled models',
-                editLabel: 'Edit enabled models',
-                canEdit: true,
-                counts: KINDS.map((kind) => enabledCount(kind, policy)),
-            },
-        ];
+        return KINDS.map((kind) => {
+            const enabled = policy[`enabled_${kind}_models`];
+            return {
+                kind,
+                label: KIND_LABELS[kind],
+                text: enabled ? null : 'All models',
+                selected: enabled?.length ?? 0,
+                total: policy.catalog_counts[kind],
+            };
+        });
     });
-
-    protected readonly isSuperadmin = inject(PermissionsService).isSuperadmin;
 
     private readonly organizationsApi = inject(AdminOrganizationsService);
     private readonly toast = inject(ToastService);
@@ -110,8 +84,8 @@ export class AllowedModelsSectionComponent implements OnInit {
             .pipe(tap((policy) => this.policy.set(policy)));
     }
 
-    protected openEditor(tier: ModelPolicyTier): void {
-        this.openEditorDialog(tier)
+    protected openEditor(): void {
+        this.openEditorDialog()
             .pipe(
                 filter((saved) => saved === true),
                 takeUntilDestroyed(this.destroyRef)
@@ -139,12 +113,11 @@ export class AllowedModelsSectionComponent implements OnInit {
             });
     }
 
-    /** Emits once when the editor of `tier` closes: `true` when it saved. */
-    private openEditorDialog(tier: ModelPolicyTier): Observable<unknown> {
+    /** Emits once when the editor closes: `true` when it saved. */
+    private openEditorDialog(): Observable<unknown> {
         const data: AllowedModelsEditorData = {
             organizationId: this.organizationId(),
             organizationName: this.organizationName(),
-            tier,
         };
         // full screen and closed only from inside, like Edit Organization, which this opens on top of
         return this.dialog.open(AllowedModelsEditorComponent, {
@@ -155,31 +128,4 @@ export class AllowedModelsSectionComponent implements OnInit {
             data,
         }).closed;
     }
-}
-
-function kindCount(
-    kind: ModelPolicyKind,
-    selected: ModelPolicyEntry[] | null,
-    total: number,
-    unlimitedText: string
-): KindCount {
-    return {
-        kind,
-        label: KIND_LABELS[kind],
-        text: selected ? null : unlimitedText,
-        selected: selected?.length ?? 0,
-        total,
-    };
-}
-
-/** Counted against the granted models, which may be every catalog model, or none. */
-function enabledCount(kind: ModelPolicyKind, policy: OrganizationModelPolicy): KindCount {
-    const granted = policy[`granted_${kind}_models`];
-    if (granted?.length === 0) return { kind, label: KIND_LABELS[kind], text: 'None granted', selected: 0, total: 0 };
-    return kindCount(
-        kind,
-        policy[`enabled_${kind}_models`],
-        granted?.length ?? policy.catalog_counts[kind],
-        granted ? 'All granted models' : 'All models'
-    );
 }

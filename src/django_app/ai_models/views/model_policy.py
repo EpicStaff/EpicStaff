@@ -17,7 +17,6 @@ from ai_models.serializers.model_policy_serializers import (
     ModelPolicyProviderModelsSerializer,
     OrganizationModelPolicyResponseSerializer,
     OrganizationModelPolicyUpdateRequestSerializer,
-    OrganizationModelPolicyUpdateResponseSerializer,
 )
 from ai_models.services.model_policy_service import OrganizationModelPolicyService
 
@@ -53,12 +52,11 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
     @extend_schema(
         summary="Get an organization's allowed models (ORGANIZATIONS.READ or superadmin)",
         description=(
-            "The granted lists (set by a superadmin), the enabled lists (set by the "
-            "organization within the granted ones) and the custom-models switch. A null list "
-            "is unrestricted, an empty one allows no catalog model of its kind. An "
-            "organization that never changed its policy returns nulls, `true` and null "
-            "`updated_at` / `updated_by`. `catalog_counts` is how many models the catalog "
-            "holds per kind, deprecated ones included, as `models/?tier=granted` lists them."
+            "The enabled list of each kind and the custom-models switch. A null list allows "
+            "every catalog model of its kind, an empty one allows none. An organization that "
+            "never changed its policy returns nulls, `true` and null `updated_at` / "
+            "`updated_by`. `catalog_counts` is how many models the catalog holds per kind, "
+            "deprecated ones included, as `models/` lists them."
         ),
         responses={
             200: OrganizationModelPolicyResponseSerializer,
@@ -80,28 +78,25 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
         description=(
             "Send any subset of the fields; at least one is required. Entries are "
             "`{provider, model}` catalog models, stored under the catalog's own provider "
-            "name, once each. Only a superadmin may send `granted_*` or "
-            "`custom_models_allowed`. An enabled list must stay within the granted list; "
-            "when a granted list shrinks and the enabled list is not sent, its entries "
-            "outside are dropped and counted in `pruned`. Setting a granted list to null "
-            "drops nothing."
+            "name, once each. Every field may be sent by anyone with ORGANIZATIONS.UPDATE "
+            "there, or a superadmin."
         ),
         request=OrganizationModelPolicyUpdateRequestSerializer,
         responses={
-            200: OrganizationModelPolicyUpdateResponseSerializer,
+            200: OrganizationModelPolicyResponseSerializer,
             400: OpenApiResponse(
                 response=OpenApiTypes.OBJECT,
                 description=(
                     "One error item per rejected field, `attr` the field (null when no policy "
                     "field was sent): a list that is not a list or null, an entry the catalog "
-                    "does not have, an enabled entry outside the granted list, or a "
-                    "non-boolean switch. The rejected entries are not sent back."
+                    "does not have, or a non-boolean switch. The rejected entries are not sent "
+                    "back."
                 ),
                 examples=[
                     OpenApiExample(
-                        "Enabled model not granted",
+                        "Model not in the catalog",
                         value=error_example(
-                            "invalid", "Not in the granted models.", "enabled_llm_models"
+                            "invalid", "Not a catalog llm model.", "enabled_llm_models"
                         ),
                         response_only=True,
                         status_codes=["400"],
@@ -111,42 +106,33 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
             401: UNAUTHORIZED_401_RESPONSE,
             403: OpenApiResponse(
                 response=OpenApiTypes.OBJECT,
-                description=(
-                    "Caller lacks ORGANIZATIONS.UPDATE there, sent a superadmin-only field "
-                    "without being a superadmin, or used an API key."
-                ),
+                description="Caller lacks ORGANIZATIONS.UPDATE there, or used an API key.",
             ),
             404: _NOT_FOUND_404_RESPONSE,
         },
     )
     def partial_update(self, request, pk=None):
-        policy, pruned = self._service.update_policy(
-            actor=request.user, org_id=int(pk), data=request.data
-        )
+        policy = self._service.update_policy(actor=request.user, org_id=int(pk), data=request.data)
         return Response(
-            OrganizationModelPolicyUpdateResponseSerializer(
-                policy, context={**self._context(request), "pruned": pruned}
-            ).data
+            OrganizationModelPolicyResponseSerializer(policy, context=self._context(request)).data
         )
 
     @extend_schema(
         summary="List the models an allowed-models editor may pick (ORGANIZATIONS.READ or superadmin)",
         description=(
-            "`tier=granted`: every model the catalog holds for `kind`. `tier=enabled`: the "
-            "organization's granted models, or the whole catalog when its granted list is "
-            "null. Deprecated models are included, so an entry whose model was deprecated "
-            "later still shows. Grouped by provider; a provider with no model is left out."
+            "Every model the catalog holds for `kind`. Deprecated models are included, so an "
+            "entry whose model was deprecated later still shows. Grouped by provider; a "
+            "provider with no model is left out."
         ),
         parameters=[
             OpenApiParameter(
                 "kind", str, enum=[str(ModelKind.LLM), str(ModelKind.EMBEDDING)], required=True
             ),
-            OpenApiParameter("tier", str, enum=["granted", "enabled"], required=True),
         ],
         responses={
             200: ModelPolicyProviderModelsSerializer(many=True),
             400: OpenApiResponse(
-                response=OpenApiTypes.OBJECT, description="Missing or invalid `kind` or `tier`."
+                response=OpenApiTypes.OBJECT, description="Missing or invalid `kind`."
             ),
             401: UNAUTHORIZED_401_RESPONSE,
             403: _DENIED_403_RESPONSE,
@@ -162,7 +148,6 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
             actor=request.user,
             org_id=org_id,
             kind=ModelKind(query.validated_data["kind"]),
-            tier=query.validated_data["tier"],
         )
         return Response(ModelPolicyProviderModelsSerializer(models, many=True).data)
 

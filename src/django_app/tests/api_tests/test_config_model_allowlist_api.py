@@ -293,7 +293,6 @@ def test_config_naming_an_openai_model_routed_to_a_withheld_model_is_refused(cli
     _provider()
     OrganizationModelPolicy.objects.create(
         org=acme,
-        granted_llm_models=[{"provider": "openai", "model": "gpt-4.1"}],
         enabled_llm_models=[{"provider": "openai", "model": "gpt-4.1"}],
         custom_models_allowed=True,
     )

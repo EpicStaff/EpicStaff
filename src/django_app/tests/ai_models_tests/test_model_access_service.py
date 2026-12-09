@@ -1,6 +1,7 @@
 import pytest
 from ai_models.domain.specs import ModelKind
 from ai_models.models import EmbeddingModel, LLMModel, OrganizationModelPolicy, Provider
+from ai_models.repository import CatalogRepository
 from ai_models.services.model_access import (
     CUSTOM_MODELS_NOT_ALLOWED,
     MODEL_NOT_ALLOWED,
@@ -15,12 +16,8 @@ GEMINI_FLASH = {"provider": "gemini", "model": "gemini/gemini-2.5-flash"}
 EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
 CLAUDE_HAIKU = {"provider": "anthropic", "model": "claude-haiku-4-5"}
 # Only OpenAI models listed, custom models allowed: an Anthropic model is withheld.
-OPENAI_ONLY = {"granted_llm_models": [GPT_41], "enabled_llm_models": [GPT_41], "custom_models_allowed": True}
-WITH_CLAUDE_HAIKU = {
-    "granted_llm_models": [GPT_41, CLAUDE_HAIKU],
-    "enabled_llm_models": [GPT_41, CLAUDE_HAIKU],
-    "custom_models_allowed": True,
-}
+OPENAI_ONLY = {"enabled_llm_models": [GPT_41], "custom_models_allowed": True}
+WITH_CLAUDE_HAIKU = {"enabled_llm_models": [GPT_41, CLAUDE_HAIKU], "custom_models_allowed": True}
 
 
 def _provider(name: str) -> Provider:
@@ -78,25 +75,19 @@ UNRESTRICTED = {}
         (NO_ROW, "gpt_41", None),
         (NO_ROW, "true_custom", None),
         (UNRESTRICTED, "gpt_41", None),
-        ({"granted_llm_models": [GPT_41]}, "gpt_41", None),
-        (
-            {"granted_llm_models": [GPT_41, GPT_41_MINI], "enabled_llm_models": [GPT_41]},
-            "gpt_41_mini",
-            MODEL_NOT_ALLOWED,
-        ),
-        ({"granted_llm_models": [GPT_41]}, "gpt_41_mini", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [GPT_41]}, "gpt_41", None),
         ({"enabled_llm_models": [GPT_41]}, "gpt_41_mini", MODEL_NOT_ALLOWED),
-        ({"granted_llm_models": []}, "gpt_41", MODEL_NOT_ALLOWED),
-        ({"granted_llm_models": [GPT_41]}, "custom_named_like_catalog", MODEL_NOT_ALLOWED),
-        ({"granted_llm_models": [GPT_41_MINI]}, "custom_named_like_catalog", None),
+        ({"enabled_llm_models": []}, "gpt_41", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [GPT_41]}, "custom_named_like_catalog", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [GPT_41_MINI]}, "custom_named_like_catalog", None),
         (
-            {"granted_llm_models": [GPT_41], "custom_models_allowed": True},
+            {"enabled_llm_models": [GPT_41], "custom_models_allowed": True},
             "true_custom",
             None,
         ),
-        ({"granted_llm_models": [], "custom_models_allowed": False}, "true_custom", CUSTOM_MODELS_NOT_ALLOWED),
-        ({"granted_llm_models": [GEMINI_FLASH]}, "gemini_flash_under_alias", None),
-        ({"granted_llm_models": [GPT_41]}, "gemini_flash_under_alias", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [], "custom_models_allowed": False}, "true_custom", CUSTOM_MODELS_NOT_ALLOWED),
+        ({"enabled_llm_models": [GEMINI_FLASH]}, "gemini_flash_under_alias", None),
+        ({"enabled_llm_models": [GPT_41]}, "gemini_flash_under_alias", MODEL_NOT_ALLOWED),
         (OPENAI_ONLY, "openai_row_routed_to_anthropic_prefixed", MODEL_NOT_ALLOWED),
         (OPENAI_ONLY, "openai_row_routed_to_anthropic_bare", MODEL_NOT_ALLOWED),
         (WITH_CLAUDE_HAIKU, "openai_row_routed_to_anthropic_prefixed", None),
@@ -104,10 +95,10 @@ UNRESTRICTED = {}
         # A name litellm cannot route anywhere stays OpenAI's: only the switch decides.
         (OPENAI_ONLY, "true_custom", None),
         ({**OPENAI_ONLY, "custom_models_allowed": False}, "true_custom", CUSTOM_MODELS_NOT_ALLOWED),
-        ({"granted_llm_models": [GPT_41]}, "builtin_left_catalog", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [GPT_41]}, "builtin_left_catalog", MODEL_NOT_ALLOWED),
         (UNRESTRICTED, "builtin_left_catalog", None),
-        ({"granted_llm_models": [], "granted_embedding_models": [EMBEDDING_SMALL]}, "embedding_small", None),
-        ({"granted_llm_models": [EMBEDDING_SMALL], "granted_embedding_models": []}, "embedding_small", MODEL_NOT_ALLOWED),
+        ({"enabled_llm_models": [], "enabled_embedding_models": [EMBEDDING_SMALL]}, "embedding_small", None),
+        ({"enabled_llm_models": [EMBEDDING_SMALL], "enabled_embedding_models": []}, "embedding_small", MODEL_NOT_ALLOWED),
     ],
 )
 def test_block_reason(acme, rows, policy, row, expected):
@@ -121,14 +112,37 @@ def test_block_reason(acme, rows, policy, row, expected):
 
 @pytest.mark.django_db
 def test_block_reason_without_a_model_is_none(acme):
-    OrganizationModelPolicy.objects.create(org=acme, granted_llm_models=[])
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[])
 
     assert ModelAccessService().block_reason(ModelKind.LLM, None, acme.pk) is None
 
 
+# An empty list allows no catalog model of its kind, a null one every catalog model.
+@pytest.mark.django_db
+@pytest.mark.parametrize(("enabled", "expected"), [([], MODEL_NOT_ALLOWED), (None, None)])
+def test_enabled_list_decides_every_catalog_llm(acme, enabled, expected):
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=enabled, custom_models_allowed=False)
+    repository = CatalogRepository.default()
+    catalog = [
+        (provider.name, model.name)
+        for provider in repository.providers(ModelKind.LLM, include_deprecated=True)
+        for model in repository.models(ModelKind.LLM, provider.name, include_deprecated=True)
+    ]
+    service = ModelAccessService()
+
+    assert catalog
+    assert {
+        service.name_block_reason(ModelKind.LLM, provider, name, acme.pk, is_custom=False)
+        for provider, name in catalog
+    } == {expected}
+    assert bool(service.offered_providers(ModelKind.LLM, acme.pk)) is (enabled is None)
+    # The other kind's list is untouched.
+    assert service.offered_providers(ModelKind.EMBEDDING, acme.pk)
+
+
 @pytest.mark.django_db
 def test_another_organization_policy_does_not_apply(acme, beta, rows):
-    OrganizationModelPolicy.objects.create(org=beta, granted_llm_models=[], custom_models_allowed=False)
+    OrganizationModelPolicy.objects.create(org=beta, enabled_llm_models=[], custom_models_allowed=False)
     service = ModelAccessService()
 
     assert service.block_reason(ModelKind.LLM, rows["gpt_41"], acme.pk) is None
@@ -138,7 +152,7 @@ def test_another_organization_policy_does_not_apply(acme, beta, rows):
 
 @pytest.mark.django_db
 def test_policy_loaded_once_per_org(acme, rows, django_assert_num_queries):
-    OrganizationModelPolicy.objects.create(org=acme, granted_llm_models=[GPT_41])
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[GPT_41])
     gpt_41, gpt_41_mini = LLMModel.objects.select_related("llm_provider").filter(
         pk__in=[rows["gpt_41"].pk, rows["gpt_41_mini"].pk]
     ).order_by("name")
@@ -157,19 +171,13 @@ def test_policy_loaded_once_per_org(acme, rows, django_assert_num_queries):
     [
         (NO_ROW, ModelKind.LLM, "openai", None),
         (UNRESTRICTED, ModelKind.LLM, "openai", None),
-        ({"granted_embedding_models": []}, ModelKind.LLM, "openai", None),
-        ({"granted_llm_models": [GPT_41, GPT_41_MINI]}, ModelKind.LLM, "openai", {"gpt-4.1", "gpt-4.1-mini"}),
-        ({"enabled_llm_models": [GPT_41_MINI]}, ModelKind.LLM, "openai", {"gpt-4.1-mini"}),
-        (
-            {"granted_llm_models": [GPT_41, GPT_41_MINI], "enabled_llm_models": [GPT_41_MINI, GEMINI_FLASH]},
-            ModelKind.LLM,
-            "openai",
-            {"gpt-4.1-mini"},
-        ),
-        ({"granted_llm_models": [GPT_41, GEMINI_FLASH]}, ModelKind.LLM, "google_ai", {"gemini/gemini-2.5-flash"}),
-        ({"granted_llm_models": [GPT_41]}, ModelKind.LLM, "anthropic", set()),
-        ({"granted_llm_models": []}, ModelKind.LLM, "openai", set()),
-        ({"granted_embedding_models": [EMBEDDING_SMALL]}, ModelKind.EMBEDDING, "openai", {"text-embedding-3-small"}),
+        ({"enabled_embedding_models": []}, ModelKind.LLM, "openai", None),
+        ({"enabled_llm_models": [GPT_41, GPT_41_MINI]}, ModelKind.LLM, "openai", {"gpt-4.1", "gpt-4.1-mini"}),
+        ({"enabled_llm_models": [GPT_41_MINI, GEMINI_FLASH]}, ModelKind.LLM, "openai", {"gpt-4.1-mini"}),
+        ({"enabled_llm_models": [GPT_41, GEMINI_FLASH]}, ModelKind.LLM, "google_ai", {"gemini/gemini-2.5-flash"}),
+        ({"enabled_llm_models": [GPT_41]}, ModelKind.LLM, "anthropic", set()),
+        ({"enabled_llm_models": []}, ModelKind.LLM, "openai", set()),
+        ({"enabled_embedding_models": [EMBEDDING_SMALL]}, ModelKind.EMBEDDING, "openai", {"text-embedding-3-small"}),
     ],
 )
 def test_allowed_catalog_models(acme, policy, kind, provider, expected):

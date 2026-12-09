@@ -3,7 +3,7 @@ import { ModelPolicyEntry, ModelPolicyProvider } from '../../models/model-policy
 export type ProviderSelectionState = 'all' | 'some' | 'none';
 
 /**
- * The models ticked in one list (one tier, one kind) while it is edited. Ticks are kept while restriction is off, so
+ * The models ticked in one list (one kind) while it is edited. Ticks are kept while restriction is off, so
  * turning it back on restores them; the stored value is then null. A stored entry the providers do not offer is
  * dropped. Mutable: the editor bumps a signal after each change.
  */

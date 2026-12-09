@@ -8,7 +8,6 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     CheckboxComponent,
-    HintMessageComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     TabButtonComponent,
@@ -17,15 +16,15 @@ import {
     WarningNoteComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { extractFieldErrorMessages, getProviderHeadingIcon, getProviderIconPath, pluralize } from '@shared/utils';
+import { getProviderHeadingIcon, getProviderIconPath, pluralize } from '@shared/utils';
 import { catchError, debounceTime, filter, finalize, forkJoin, map, Observable, of } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../../services/notifications';
 import {
+    ModelPolicyEntry,
     ModelPolicyKind,
     ModelPolicyProvider,
-    ModelPolicyTier,
     OrganizationModelPolicy,
 } from '../../models/model-policy.model';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
@@ -35,7 +34,6 @@ import { AllowedModelsSelection, ProviderSelectionState } from './allowed-models
 export interface AllowedModelsEditorData {
     organizationId: number;
     organizationName: string;
-    tier: ModelPolicyTier;
 }
 
 interface KindTab {
@@ -86,22 +84,19 @@ interface KindState {
 
 const KINDS: ModelPolicyKind[] = ['llm', 'embedding'];
 const KIND_NOUNS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'embedding' };
-const TIER_TITLES: Record<ModelPolicyTier, string> = { granted: 'Granted models', enabled: 'Enabled models' };
 /** A search opens the groups it matched only from this many characters on... */
 const SEARCH_EXPAND_MIN_LENGTH = 2;
 /** ...and only up to this many matching models in all: thousands of rows at once freeze the editor. */
 const SEARCH_EXPAND_MAX_MATCHES = 200;
 /** Filtering some 3,000 models waits until typing pauses this long. */
 const SEARCH_DEBOUNCE_MS = 200;
-const NOT_GRANTED_REASON = 'Not in the granted models.';
-const ENABLED_LIST_FIELDS = KINDS.map((kind) => `enabled_${kind}_models`);
 
 /** The id of the editor's title, which names the dialog. */
 export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
 
 /**
- * Edits one tier's lists, both kinds at once: a tab per kind, providers as collapsed groups with a tri-state box, and
- * one save for the two lists of the tier.
+ * Edits the organization's enabled models, both kinds at once: a tab per kind, the catalog's providers as collapsed
+ * groups with a tri-state box, and one save for the two lists.
  */
 @Component({
     selector: 'app-allowed-models-editor',
@@ -113,7 +108,6 @@ export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
         CheckboxComponent,
         DecimalPipe,
         EnterSubmitDirective,
-        HintMessageComponent,
         LoadingSpinnerComponent,
         SearchComponent,
         TabButtonComponent,
@@ -125,7 +119,6 @@ export class AllowedModelsEditorComponent implements OnInit {
     // first: the field initialisers below read it
     protected readonly data = inject<AllowedModelsEditorData>(DIALOG_DATA);
 
-    protected readonly policy = signal<OrganizationModelPolicy | null>(null);
     protected readonly kinds = signal<Record<ModelPolicyKind, KindState> | null>(null);
     protected readonly isLoading = signal(true);
     protected readonly isSaving = signal(false);
@@ -152,8 +145,6 @@ export class AllowedModelsEditorComponent implements OnInit {
     });
     /** Bumped after each change to a selection, which is mutable. */
     private readonly selectionVersion = signal(0);
-    /** Per kind: how many stored enabled models restricting it ticked; 0 once restriction is switched off. */
-    private readonly seededCounts = signal<Partial<Record<ModelPolicyKind, number>>>({});
 
     protected readonly tabs = computed<KindTab[]>(() => {
         this.selectionVersion();
@@ -169,12 +160,10 @@ export class AllowedModelsEditorComponent implements OnInit {
     });
     protected readonly activeTab = computed(() => this.tabs().find((tab) => tab.kind === this.activeKind()) ?? null);
     protected readonly activeProviderCount = computed(() => this.kinds()?.[this.activeKind()].providers.length ?? 0);
-    protected readonly restrictHint = computed(() => {
-        const noun = KIND_NOUNS[this.activeKind()];
-        return this.data.tier === 'granted'
-            ? `When off, this organization can use every ${noun} model in the catalog, including models added later.`
-            : `When off, this organization can use every granted ${noun} model.`;
-    });
+    protected readonly restrictHint = computed(
+        () =>
+            `When off, this organization can use every ${KIND_NOUNS[this.activeKind()]} model in the catalog, including models added later.`
+    );
     /**
      * The providers of the active kind the filter keeps (those with a model ticked in its snapshot) and the search
      * matched, each with all its models the search keeps, ticked or not.
@@ -238,19 +227,6 @@ export class AllowedModelsEditorComponent implements OnInit {
             !!kinds && KINDS.some((kind) => JSON.stringify(kinds[kind].selection.toValue()) !== kinds[kind].savedValue)
         );
     });
-    /** Granted tier only: how many of the stored enabled models the pending granted lists would remove. */
-    private readonly enabledModelsRemoved = computed(() => {
-        this.selectionVersion();
-        const policy = this.policy();
-        const kinds = this.kinds();
-        if (this.data.tier !== 'granted' || !policy || !kinds) return 0;
-        return KINDS.reduce((sum, kind) => {
-            const selection = kinds[kind].selection;
-            if (!selection.restricted) return sum;
-            const enabled = policy[`enabled_${kind}_models`] ?? [];
-            return sum + enabled.filter((entry) => !selection.isSelected(entry.provider, entry.model)).length;
-        }, 0);
-    });
 
     protected readonly noneSelectedWarning = computed(() => {
         const tab = this.activeTab();
@@ -258,20 +234,8 @@ export class AllowedModelsEditorComponent implements OnInit {
         const noun = KIND_NOUNS[tab.kind];
         return `No ${noun} models selected: members will not be able to use any ${noun} model.`;
     });
-    protected readonly removedWarning = computed(() => {
-        const removed = this.enabledModelsRemoved();
-        return removed > 0
-            ? `Saving removes ${pluralize(removed, 'model', 'models')} from this organization's enabled models.`
-            : null;
-    });
-    protected readonly seededNote = computed(() => {
-        const seeded = this.seededCounts()[this.activeKind()];
-        return seeded
-            ? `Started from the ${pluralize(seeded, 'enabled model', 'enabled models')}. Add or remove models as needed.`
-            : null;
-    });
 
-    protected readonly title = TIER_TITLES[this.data.tier];
+    protected readonly title = 'Enabled models';
     protected readonly titleId = ALLOWED_MODELS_EDITOR_TITLE_ID;
 
     private readonly dialogRef = inject(DialogRef);
@@ -292,24 +256,22 @@ export class AllowedModelsEditorComponent implements OnInit {
                 this.onCancel();
             });
 
-        const { organizationId, tier } = this.data;
+        const { organizationId } = this.data;
         forkJoin({
             policy: this.organizationsApi.getModelPolicy(organizationId),
-            llm: this.organizationsApi.getModelPolicyModels(organizationId, 'llm', tier),
-            embedding: this.organizationsApi.getModelPolicyModels(organizationId, 'embedding', tier),
+            llm: this.organizationsApi.getModelPolicyModels(organizationId, 'llm'),
+            embedding: this.organizationsApi.getModelPolicyModels(organizationId, 'embedding'),
         })
             .pipe(
                 takeUntilDestroyed(this.destroyRef),
                 finalize(() => this.isLoading.set(false))
             )
             .subscribe({
-                next: ({ policy, llm, embedding }) => {
-                    this.policy.set(policy);
+                next: ({ policy, llm, embedding }) =>
                     this.kinds.set({
-                        llm: this.kindState(llm, policy[`${tier}_llm_models`]),
-                        embedding: this.kindState(embedding, policy[`${tier}_embedding_models`]),
-                    });
-                },
+                        llm: this.kindState(llm, policy.enabled_llm_models),
+                        embedding: this.kindState(embedding, policy.enabled_embedding_models),
+                    }),
                 error: (err: HttpErrorResponse) =>
                     this.toast.error(rbacErrorMessage(err, 'Failed to load allowed models.')),
             });
@@ -353,12 +315,7 @@ export class AllowedModelsEditorComponent implements OnInit {
     }
 
     protected setRestricted(restricted: boolean): void {
-        const kind = this.activeKind();
-        const selection = this.activeSelection();
-        if (!selection) return;
-        const seeded = restricted ? this.seedFromEnabled(kind, selection) : 0;
-        selection.setRestricted(restricted);
-        this.seededCounts.update((counts) => ({ ...counts, [kind]: seeded }));
+        this.activeSelection()?.setRestricted(restricted);
         this.selectionVersion.update((version) => version + 1);
     }
 
@@ -395,53 +352,31 @@ export class AllowedModelsEditorComponent implements OnInit {
     private save(): Observable<boolean> {
         const kinds = this.kinds();
         if (!kinds || this.isSaving()) return of(false);
-        const llm = kinds.llm.selection.toValue();
-        const embedding = kinds.embedding.selection.toValue();
-        const update: Partial<OrganizationModelPolicy> =
-            this.data.tier === 'granted'
-                ? { granted_llm_models: llm, granted_embedding_models: embedding }
-                : { enabled_llm_models: llm, enabled_embedding_models: embedding };
+        const update: Partial<OrganizationModelPolicy> = {
+            enabled_llm_models: kinds.llm.selection.toValue(),
+            enabled_embedding_models: kinds.embedding.selection.toValue(),
+        };
 
         this.isSaving.set(true);
         return this.organizationsApi.updateModelPolicy(this.data.organizationId, update).pipe(
-            map((policy) => {
-                this.toast.success(savedMessage(this.data.tier, policy));
+            map(() => {
+                this.toast.success(`${this.title} saved.`);
                 return true;
             }),
             catchError((err: unknown) => {
                 if (wasHandledByForbiddenInterceptor(err)) return of(false);
-                this.toast.error(
-                    isNoLongerGranted(err)
-                        ? 'Some selected models are no longer granted. Close the editor and open it again.'
-                        : rbacErrorMessage(err, 'Failed to save allowed models.')
-                );
+                this.toast.error(rbacErrorMessage(err, 'Failed to save allowed models.'));
                 return of(false);
             }),
             finalize(() => this.isSaving.set(false))
         );
     }
 
-    /**
-     * Granted tier: a kind stored as all models, restricted with nothing ticked, starts from its stored enabled models,
-     * which a smaller granted list would otherwise remove. How many it ticked.
-     */
-    private seedFromEnabled(kind: ModelPolicyKind, selection: AllowedModelsSelection): number {
-        const policy = this.policy();
-        const enabled = policy?.[`enabled_${kind}_models`];
-        if (this.data.tier !== 'granted' || policy?.[`granted_${kind}_models`] !== null || !enabled) return 0;
-        if (selection.selectedCount > 0) return 0;
-        selection.selectEntries(enabled);
-        return selection.selectedCount;
-    }
-
     private activeSelection(): AllowedModelsSelection | null {
         return this.kinds()?.[this.activeKind()].selection ?? null;
     }
 
-    private kindState(
-        providers: ModelPolicyProvider[],
-        stored: OrganizationModelPolicy['granted_llm_models']
-    ): KindState {
+    private kindState(providers: ModelPolicyProvider[], stored: ModelPolicyEntry[] | null): KindState {
         const selection = new AllowedModelsSelection(providers, stored);
         return { providers, selection, savedValue: JSON.stringify(selection.toValue()) };
     }
@@ -449,16 +384,4 @@ export class AllowedModelsEditorComponent implements OnInit {
 
 function groupKey(kind: ModelPolicyKind, provider: string): string {
     return `${kind}:${provider}`;
-}
-
-function savedMessage(tier: ModelPolicyTier, policy: OrganizationModelPolicy): string {
-    const saved = `${TIER_TITLES[tier]} saved.`;
-    const pruned = (policy.pruned?.llm ?? 0) + (policy.pruned?.embedding ?? 0);
-    return pruned > 0 ? `${saved} Removed ${pluralize(pruned, 'model', 'models')} from the enabled models.` : saved;
-}
-
-/** A refused enabled list naming a model that is no longer granted: the editor was opened before a granted change. */
-function isNoLongerGranted(err: unknown): boolean {
-    if (!(err instanceof HttpErrorResponse) || err.status !== 400) return false;
-    return ENABLED_LIST_FIELDS.some((field) => extractFieldErrorMessages(err, field).includes(NOT_GRANTED_REASON));
 }

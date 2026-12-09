@@ -15,12 +15,7 @@ import { EMPTY, expand, map, Observable, reduce } from 'rxjs';
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
-import {
-    ModelPolicyKind,
-    ModelPolicyProvider,
-    ModelPolicyTier,
-    OrganizationModelPolicy,
-} from '../../models/model-policy.model';
+import { ModelPolicyKind, ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
 
 /** The backend's `max_page_size` for admin lists: the fewest requests for the whole list. */
 const LIST_ALL_PAGE_SIZE = 200;
@@ -106,14 +101,14 @@ export class AdminOrganizationsService {
         return this.http.get<OrganizationModelPolicy>(`${this.apiUrl}${id}/model-policy/`);
     }
 
-    /** Unsent fields are left unchanged. A non-superadmin may send only the enabled lists. */
+    /** Unsent fields are left unchanged. */
     updateModelPolicy(id: number, data: Partial<OrganizationModelPolicy>): Observable<OrganizationModelPolicy> {
         return this.http.patch<OrganizationModelPolicy>(`${this.apiUrl}${id}/model-policy/`, data);
     }
 
-    getModelPolicyModels(id: number, kind: ModelPolicyKind, tier: ModelPolicyTier): Observable<ModelPolicyProvider[]> {
+    getModelPolicyModels(id: number, kind: ModelPolicyKind): Observable<ModelPolicyProvider[]> {
         return this.http.get<ModelPolicyProvider[]>(`${this.apiUrl}${id}/model-policy/models/`, {
-            params: new HttpParams().set('kind', kind).set('tier', tier),
+            params: new HttpParams().set('kind', kind),
         });
     }
 

@@ -9,28 +9,25 @@ import { ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model
 import { AllowedModelsViewDialogComponent } from './allowed-models-view-dialog.component';
 
 const POLICY_URL = '/api/admin/organizations/7/model-policy/';
-const LLM_MODELS_URL = `${POLICY_URL}models/?kind=llm&tier=enabled`;
-const EMBEDDING_MODELS_URL = `${POLICY_URL}models/?kind=embedding&tier=enabled`;
+const LLM_MODELS_URL = `${POLICY_URL}models/?kind=llm`;
+const EMBEDDING_MODELS_URL = `${POLICY_URL}models/?kind=embedding`;
 
-// What `models/?tier=enabled` answers: the organization's granted models, grouped by provider.
-const GRANTED_LLM_PROVIDERS: ModelPolicyProvider[] = [
+// What `models/?kind=` answers: the whole catalog of the kind, grouped by provider.
+const CATALOG_LLM_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'openai', label: 'OpenAI', models: ['gpt-large', 'gpt-small'] },
     { provider: 'anthropic', label: 'Anthropic', models: ['claude-large'] },
 ];
-const GRANTED_EMBEDDING_PROVIDERS: ModelPolicyProvider[] = [
-    { provider: 'openai', label: 'OpenAI', models: ['embed-large'] },
+const CATALOG_EMBEDDING_PROVIDERS: ModelPolicyProvider[] = [
+    { provider: 'openai', label: 'OpenAI', models: ['embed-large', 'embed-small'] },
 ];
 
-// Three LLMs and one embedding model granted; the organization has not narrowed them down.
+// Two of the catalog's LLMs and one of its embedding models enabled.
 const POLICY: OrganizationModelPolicy = {
-    granted_llm_models: [
+    enabled_llm_models: [
         { provider: 'openai', model: 'gpt-large' },
-        { provider: 'openai', model: 'gpt-small' },
         { provider: 'anthropic', model: 'claude-large' },
     ],
-    granted_embedding_models: [{ provider: 'openai', model: 'embed-large' }],
-    enabled_llm_models: null,
-    enabled_embedding_models: null,
+    enabled_embedding_models: [{ provider: 'openai', model: 'embed-large' }],
     custom_models_allowed: true,
     catalog_counts: { llm: 3005, embedding: 40 },
     updated_at: null,
@@ -39,8 +36,6 @@ const POLICY: OrganizationModelPolicy = {
 
 const UNRESTRICTED: OrganizationModelPolicy = {
     ...POLICY,
-    granted_llm_models: null,
-    granted_embedding_models: null,
     enabled_llm_models: null,
     enabled_embedding_models: null,
 };
@@ -120,45 +115,32 @@ describe('AllowedModelsViewDialogComponent', () => {
         settle();
     }
 
-    it('shows the granted models when enabled is unrestricted', () => {
-        render(POLICY);
-        http.expectOne(LLM_MODELS_URL).flush(GRANTED_LLM_PROVIDERS);
-        settle();
-
-        expect(shownText()).toContain('Allowed models — Acme');
-        expect(groupLabels()).toEqual(['OpenAI (2)', 'Anthropic (1)']);
-        // Collapsed until opened.
-        expect(shownText()).not.toContain('gpt-large');
-
-        openGroup('OpenAI (2)');
-
-        expect(shownText()).toContain('gpt-large');
-        expect(shownText()).toContain('gpt-small');
-        expect(shownText()).not.toContain('claude-large');
-    });
-
-    it('shows only enabled models when enabled is restricted', () => {
+    it('shows the enabled models narrowed from the catalog, grouped by provider', () => {
         render({
             ...POLICY,
             enabled_llm_models: [
-                { provider: 'openai', model: 'gpt-large' },
-                // Its provider is not in the models response: inconsistent data must not crash the dialog.
+                ...POLICY.enabled_llm_models!,
+                // Not in the catalog answer: inconsistent data must not crash the dialog.
                 { provider: 'mistral', model: 'mistral-large' },
             ],
         });
-        http.expectOne(LLM_MODELS_URL).flush(GRANTED_LLM_PROVIDERS);
+        http.expectOne(LLM_MODELS_URL).flush(CATALOG_LLM_PROVIDERS);
         settle();
 
-        expect(groupLabels()).toEqual(['OpenAI (1)']);
+        expect(shownText()).toContain('Allowed models — Acme');
+        expect(groupLabels()).toEqual(['OpenAI (1)', 'Anthropic (1)']);
+        // Collapsed until opened.
+        expect(shownText()).not.toContain('gpt-large');
 
         openGroup('OpenAI (1)');
 
         expect(shownText()).toContain('gpt-large');
         expect(shownText()).not.toContain('gpt-small');
+        expect(shownText()).not.toContain('claude-large');
         expect(shownText()).not.toContain('mistral-large');
     });
 
-    it('shows "All catalog models" and requests no models list when both lists are unrestricted', () => {
+    it('shows "All catalog models" and requests no models list when the enabled lists are null', () => {
         render(UNRESTRICTED);
 
         http.expectNone((request) => request.url.startsWith(`${POLICY_URL}models/`));
@@ -174,7 +156,7 @@ describe('AllowedModelsViewDialogComponent', () => {
     it('shows "No LLM models are allowed" for an empty usable list', () => {
         render({ ...POLICY, enabled_llm_models: [] });
         // Whether the dialog still asks for the provider labels is its own choice; the answer must not show models.
-        http.match(LLM_MODELS_URL).forEach((request) => request.flush(GRANTED_LLM_PROVIDERS));
+        http.match(LLM_MODELS_URL).forEach((request) => request.flush(CATALOG_LLM_PROVIDERS));
         settle();
 
         expect(shownText()).toContain('No LLM models are allowed');
@@ -192,18 +174,19 @@ describe('AllowedModelsViewDialogComponent', () => {
 
     it('loads the embedding list only when its tab is opened', () => {
         render(POLICY);
-        http.expectOne(LLM_MODELS_URL).flush(GRANTED_LLM_PROVIDERS);
+        http.expectOne(LLM_MODELS_URL).flush(CATALOG_LLM_PROVIDERS);
         settle();
 
         http.expectNone(EMBEDDING_MODELS_URL);
 
         openTab('Embedding');
-        http.expectOne(EMBEDDING_MODELS_URL).flush(GRANTED_EMBEDDING_PROVIDERS);
+        http.expectOne(EMBEDDING_MODELS_URL).flush(CATALOG_EMBEDDING_PROVIDERS);
         settle();
 
         expect(groupLabels()).toEqual(['OpenAI (1)']);
         openGroup('OpenAI (1)');
         expect(shownText()).toContain('embed-large');
+        expect(shownText()).not.toContain('embed-small');
     });
 
     it.each([

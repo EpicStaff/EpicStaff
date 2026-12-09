@@ -12,10 +12,10 @@ from ai_models.services.catalog_model_resolver import catalog_names
 MODEL_NOT_ALLOWED = "Model is not allowed in this organization."
 CUSTOM_MODELS_NOT_ALLOWED = "Custom models are not allowed in this organization."
 
-# The granted and the enabled list of each kind, in that order.
-LIST_FIELDS = {
-    ModelKind.LLM: ("granted_llm_models", "enabled_llm_models"),
-    ModelKind.EMBEDDING: ("granted_embedding_models", "enabled_embedding_models"),
+# The policy field holding the enabled list of each kind.
+LIST_FIELD: dict[ModelKind, str] = {
+    ModelKind.LLM: "enabled_llm_models",
+    ModelKind.EMBEDDING: "enabled_embedding_models",
 }
 
 # A catalog identity: the canonical catalog provider name and the catalog model name.
@@ -25,8 +25,8 @@ _Identity = tuple[str, str]
 @dataclass(frozen=True)
 class _OrganizationRules:
     custom_models_allowed: bool
-    # Per kind, the granted and the enabled identities; None where a list is unrestricted.
-    lists: dict[ModelKind, tuple[frozenset[_Identity] | None, ...]]
+    # Per kind, the enabled identities; None where the list allows every catalog model.
+    lists: dict[ModelKind, frozenset[_Identity] | None]
 
 
 class ModelAccessService:
@@ -47,11 +47,10 @@ class ModelAccessService:
         """Return why `org_id` may not use `model`, or None when it may.
 
         A row the catalog knows, custom or not, is judged by its catalog identity against
-        the granted and the enabled list, so a custom row named like a catalog model cannot
-        bypass them; so is a built-in row the catalog no longer lists. An LLM row the
-        catalog does not know under its own provider is looked up where litellm sends it
-        (an OpenAI row named `claude-haiku-4-5` runs on Anthropic) and judged as that
-        catalog model. Any other custom row depends only on the custom-models switch.
+        the kind's enabled list, so a custom row named like a catalog model cannot bypass
+        it; so is a built-in row the catalog no longer lists. An LLM row the catalog does
+        not know under its own provider is looked up where litellm sends it (an OpenAI row
+        named `claude-haiku-4-5` runs on Anthropic) and judged as that catalog model. Any other custom row depends only on the custom-models switch.
         Reads `model`'s provider: select it with the row to avoid a query per call.
         """
         if model is None:
@@ -78,7 +77,8 @@ class ModelAccessService:
             return None
         else:
             return CUSTOM_MODELS_NOT_ALLOWED
-        if all(entries is None or identity in entries for entries in rules.lists[kind]):
+        entries = rules.lists[kind]
+        if entries is None or identity in entries:
             return None
         return MODEL_NOT_ALLOWED
 
@@ -87,23 +87,13 @@ class ModelAccessService:
     ) -> set[str] | None:
         """Return the catalog model names of `provider` that `org_id` may use, None when unrestricted.
 
-        `provider` may be any of the provider's catalog names, aliases included. A name is
-        returned when it is in both the granted and the enabled list, a `None` list
-        counting as containing every model.
+        `provider` may be any of the provider's catalog names, aliases included.
         """
         rules = self._rules(org_id)
-        if rules is None:
-            return None
-        restricting = [entries for entries in rules.lists[kind] if entries is not None]
-        if not restricting:
+        if rules is None or rules.lists[kind] is None:
             return None
         provider = self._canonical_provider(provider)
-        return set.intersection(
-            *(
-                {model for entry_provider, model in entries if entry_provider == provider}
-                for entries in restricting
-            )
-        )
+        return {model for entry_provider, model in rules.lists[kind] if entry_provider == provider}
 
     def offered_providers(self, kind: ModelKind, org_id: int) -> list[ProviderSpec]:
         """Return the providers of `kind` the picker offers `org_id`, recommended first.
@@ -161,10 +151,7 @@ class ModelAccessService:
 def _rules_of(policy: OrganizationModelPolicy) -> _OrganizationRules:
     return _OrganizationRules(
         custom_models_allowed=policy.custom_models_allowed,
-        lists={
-            kind: tuple(_identities(getattr(policy, field)) for field in fields)
-            for kind, fields in LIST_FIELDS.items()
-        },
+        lists={kind: _identities(getattr(policy, field)) for kind, field in LIST_FIELD.items()},
     )
 
 

@@ -57,7 +57,7 @@ def test_llm_config_parameters_raises_for_blocked_model(acme):
 
 def test_embedding_config_parameters_raises_for_blocked_model(acme):
     config = _embedding_config(acme)
-    OrganizationModelPolicy.objects.create(org=acme, granted_embedding_models=[EMBEDDING_LARGE])
+    OrganizationModelPolicy.objects.create(org=acme, enabled_embedding_models=[EMBEDDING_LARGE])
 
     with pytest.raises(ModelNotAllowedError) as refusal:
         embedding_config_parameters(config)
@@ -84,7 +84,7 @@ def test_custom_model_is_refused_while_custom_models_are_off(acme):
 def test_openai_custom_model_routed_to_a_withheld_provider_model_is_refused(acme, model_name):
     config = _llm_config(acme, model_name=model_name, is_custom=True, org=acme)
     OrganizationModelPolicy.objects.create(
-        org=acme, granted_llm_models=[GPT_41], enabled_llm_models=[GPT_41], custom_models_allowed=True
+        org=acme, enabled_llm_models=[GPT_41], custom_models_allowed=True
     )
 
     with pytest.raises(ModelNotAllowedError) as refusal:

@@ -203,12 +203,7 @@ GPT_4O = {"provider": "openai", "model": "gpt-4o"}
 GPT_RETIRED = {"provider": "openai", "model": "gpt-retired"}
 EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
 EMBEDDING_RETIRED = {"provider": "openai", "model": "text-embedding-retired"}
-POLICY_LISTS = (
-    "granted_llm_models",
-    "enabled_llm_models",
-    "granted_embedding_models",
-    "enabled_embedding_models",
-)
+POLICY_LISTS = ("enabled_llm_models", "enabled_embedding_models")
 
 
 def _policy_lists(org):
@@ -220,18 +215,14 @@ def _policy_lists(org):
 def test_upload_prunes_entries_that_left_the_catalog(catalog, org):
     OrganizationModelPolicy.objects.create(
         org=org,
-        granted_llm_models=[GPT_4O, GPT_RETIRED],
         enabled_llm_models=[GPT_RETIRED, GPT_4O],
-        granted_embedding_models=[EMBEDDING_RETIRED, EMBEDDING_SMALL],
         enabled_embedding_models=[EMBEDDING_SMALL, EMBEDDING_RETIRED],
     )
 
     _seed()
 
     assert _policy_lists(org) == {
-        "granted_llm_models": [GPT_4O],
         "enabled_llm_models": [GPT_4O],
-        "granted_embedding_models": [EMBEDDING_SMALL],
         "enabled_embedding_models": [EMBEDDING_SMALL],
     }
 
@@ -239,13 +230,10 @@ def test_upload_prunes_entries_that_left_the_catalog(catalog, org):
 @pytest.mark.django_db
 def test_upload_keeps_entries_of_deprecated_models(catalog, org):
     deprecated = {"provider": "openai", "model": "gpt-3.5-turbo-0301"}
-    OrganizationModelPolicy.objects.create(
-        org=org, granted_llm_models=[deprecated], enabled_llm_models=[deprecated]
-    )
+    OrganizationModelPolicy.objects.create(org=org, enabled_llm_models=[deprecated])
 
     _seed()
 
-    assert _policy_lists(org)["granted_llm_models"] == [deprecated]
     assert _policy_lists(org)["enabled_llm_models"] == [deprecated]
 
 
@@ -253,12 +241,7 @@ def test_upload_keeps_entries_of_deprecated_models(catalog, org):
 def test_empty_catalog_prunes_nothing(monkeypatch, org):
     repository = CatalogRepository(replace(make_runtime_catalog(), models={}))
     monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))
-    stored = {
-        "granted_llm_models": [GPT_4O, GPT_RETIRED],
-        "enabled_llm_models": [GPT_RETIRED],
-        "granted_embedding_models": [EMBEDDING_RETIRED],
-        "enabled_embedding_models": [],
-    }
+    stored = {"enabled_llm_models": [GPT_4O, GPT_RETIRED], "enabled_embedding_models": []}
     OrganizationModelPolicy.objects.create(org=org, **stored)
 
     _seed()
@@ -268,16 +251,11 @@ def test_empty_catalog_prunes_nothing(monkeypatch, org):
 
 @pytest.mark.django_db
 def test_unrestricted_lists_stay_none(catalog, org):
-    OrganizationModelPolicy.objects.create(org=org, granted_llm_models=[GPT_RETIRED])
+    OrganizationModelPolicy.objects.create(org=org, enabled_llm_models=[GPT_RETIRED])
 
     _seed()
 
-    assert _policy_lists(org) == {
-        "granted_llm_models": [],
-        "enabled_llm_models": None,
-        "granted_embedding_models": None,
-        "enabled_embedding_models": None,
-    }
+    assert _policy_lists(org) == {"enabled_llm_models": [], "enabled_embedding_models": None}
 
 
 @pytest.mark.django_db
@@ -285,16 +263,14 @@ def test_upload_rewrites_kept_entries_to_their_canonical_form(catalog, org):
     canonical = {"provider": "anthropic", "model": "claude-sonnet"}
     OrganizationModelPolicy.objects.create(
         org=org,
-        granted_llm_models=[
+        enabled_llm_models=[
             {"provider": "anthropic_ai", "model": "claude-sonnet"},
             {"provider": "anthropic", "model": "anthropic/claude-sonnet"},
         ],
-        enabled_llm_models=[{"provider": "anthropic_ai", "model": "claude-sonnet"}],
     )
 
     _seed()
 
-    assert _policy_lists(org)["granted_llm_models"] == [canonical]
     assert _policy_lists(org)["enabled_llm_models"] == [canonical]
     model = LLMModel.objects.select_related("llm_provider").get(
         name="claude-sonnet", org__isnull=True

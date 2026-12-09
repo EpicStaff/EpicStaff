@@ -38,18 +38,10 @@
         color: var(--color-text-primary);
     }
 
+    // an inline toggle sits on the text baseline and would leave a gap under it
     &__switch {
-        display: inline-flex;
+        display: flex;
         flex-shrink: 0;
-
-        // an inline toggle sits on the text baseline and would leave a gap under it
-        app-toggle-switch {
-            display: flex;
-        }
-
-        &--disabled {
-            cursor: not-allowed;
-        }
     }
 
     &__hint {

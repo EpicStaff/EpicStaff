@@ -36,8 +36,6 @@ const MEMBERSHIPS_URL = `${API_URL}admin/memberships/`;
 const MODEL_POLICY_URL = `${ORGANIZATION_URL}model-policy/`;
 
 const MODEL_POLICY: OrganizationModelPolicy = {
-    granted_llm_models: null,
-    granted_embedding_models: null,
     enabled_llm_models: null,
     enabled_embedding_models: null,
     custom_models_allowed: true,

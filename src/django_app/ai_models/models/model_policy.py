@@ -6,15 +6,13 @@ from rbac.models.org_scoped import OrgScopedModel
 class OrganizationModelPolicy(OrgScopedModel):
     """Per-organization row listing the catalog LLM and embedding models the organization may use.
 
-    A superadmin sets the granted lists and the custom-models switch; the organization sets the
-    enabled lists. A list is `None` (unrestricted) or a list of
+    The organization sets one enabled list per kind and the custom-models switch. A list is
+    `None` (every catalog model of its kind) or a list of
     `{"provider": <canonical catalog provider name>, "model": <catalog model name>}` entries;
     an empty list allows no catalog model of that kind. A missing row means unrestricted with
     custom models allowed.
     """
 
-    granted_llm_models = models.JSONField(null=True, blank=True, default=None)
-    granted_embedding_models = models.JSONField(null=True, blank=True, default=None)
     enabled_llm_models = models.JSONField(null=True, blank=True, default=None)
     enabled_embedding_models = models.JSONField(null=True, blank=True, default=None)
     custom_models_allowed = models.BooleanField(default=True)

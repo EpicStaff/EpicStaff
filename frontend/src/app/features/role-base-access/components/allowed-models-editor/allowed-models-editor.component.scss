@@ -58,11 +58,6 @@
     padding: 24px 40px;
 }
 
-// The body's gap spaces the note; app-hint-message's own top margin is meant for sitting under a form field.
-.seeded-note {
-    margin-top: 0;
-}
-
 .restrict {
     display: flex;
     align-items: center;

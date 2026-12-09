@@ -99,7 +99,7 @@ SCOPED_CASES = [
     (
         "api/admin/organizations/<int:pk>/model-policy/models/",
         lambda c, f: c.get(
-            f"/api/admin/organizations/{f.beta.id}/model-policy/models/", {"kind": "llm", "tier": "granted"}
+            f"/api/admin/organizations/{f.beta.id}/model-policy/models/", {"kind": "llm"}
         ),
         NOT_FOUND,
     ),
@@ -343,7 +343,7 @@ def beta_admin_acme_member(django_user_model, acme, beta, role_member, role_org_
         lambda acme, beta, acme_role: f"/api/admin/organizations/{beta.id}/",
         lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/retention/",
         lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/model-policy/",
-        lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/model-policy/models/?kind=llm&tier=granted",
+        lambda acme, beta, acme_role: f"/api/admin/organizations/{acme.id}/model-policy/models/?kind=llm",
     ],
     ids=[
         "acme-role",

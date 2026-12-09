@@ -8,7 +8,7 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { ModelPolicyProvider, ModelPolicyTier, OrganizationModelPolicy } from '../../models/model-policy.model';
+import { ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AllowedModelsEditorComponent, AllowedModelsEditorData } from './allowed-models-editor.component';
 
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
@@ -32,13 +32,8 @@ const WIDE_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'spare', label: 'Spare', models: ['wider'] },
 ];
 
-// One model of each LLM provider is granted and enabled; every embedding model is granted and enabled.
+// One model of each LLM provider is enabled; every embedding model is enabled.
 const POLICY: OrganizationModelPolicy = {
-    granted_llm_models: [
-        { provider: 'openai', model: 'gpt-large' },
-        { provider: 'anthropic', model: 'claude-large' },
-    ],
-    granted_embedding_models: null,
     enabled_llm_models: [
         { provider: 'openai', model: 'gpt-large' },
         { provider: 'anthropic', model: 'claude-large' },
@@ -59,13 +54,13 @@ describe('AllowedModelsEditorComponent', () => {
     let unsavedChanges: { confirm: Mock };
 
     /** Creates the editor; its three load requests are left open. */
-    function create(tier: ModelPolicyTier): void {
+    function create(): void {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
         toast = { success: vi.fn(), error: vi.fn() };
         unsavedChanges = { confirm: vi.fn() };
-        const data: AllowedModelsEditorData = { organizationId: 7, organizationName: 'Acme', tier };
+        const data: AllowedModelsEditorData = { organizationId: 7, organizationName: 'Acme' };
         TestBed.configureTestingModule({
             imports: [AllowedModelsEditorComponent],
             providers: [
@@ -86,14 +81,14 @@ describe('AllowedModelsEditorComponent', () => {
         settle();
     }
 
-    function render(
-        tier: ModelPolicyTier,
-        { llm = LLM_PROVIDERS, policy = POLICY }: { llm?: ModelPolicyProvider[]; policy?: OrganizationModelPolicy } = {}
-    ): void {
-        create(tier);
+    function render({
+        llm = LLM_PROVIDERS,
+        policy = POLICY,
+    }: { llm?: ModelPolicyProvider[]; policy?: OrganizationModelPolicy } = {}): void {
+        create();
         http.expectOne(POLICY_URL).flush(policy);
-        http.expectOne(`${POLICY_URL}models/?kind=llm&tier=${tier}`).flush(llm);
-        http.expectOne(`${POLICY_URL}models/?kind=embedding&tier=${tier}`).flush(EMBEDDING_PROVIDERS);
+        http.expectOne(`${POLICY_URL}models/?kind=llm`).flush(llm);
+        http.expectOne(`${POLICY_URL}models/?kind=embedding`).flush(EMBEDDING_PROVIDERS);
         settle();
     }
 
@@ -208,7 +203,7 @@ describe('AllowedModelsEditorComponent', () => {
     }
 
     it('renders no model rows for a collapsed provider', () => {
-        render('granted');
+        render();
 
         expect(groupLabels()).toEqual(['OpenAI', 'Anthropic']);
         expect(modelNames()).toEqual([]);
@@ -220,7 +215,7 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('says the models could not be loaded when a load request fails', () => {
-        create('granted');
+        create();
 
         http.expectOne(POLICY_URL).flush(
             { type: 'server_error', errors: [{ code: 'error', detail: 'Server error', attr: null, context: null }] },
@@ -240,7 +235,7 @@ describe('AllowedModelsEditorComponent', () => {
         { term: 'anthrop', providers: ['Anthropic'], models: ['claude-large', 'claude-small'] },
         { term: 'nothing-like-it', providers: [], models: [] },
     ])('a search for $term shows the matching providers open with their matching models', (example) => {
-        render('granted');
+        render();
 
         search(example.term);
 
@@ -249,7 +244,7 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('filters the list only once the search term has settled', () => {
-        render('granted');
+        render();
 
         type('anthrop');
         expect(groupLabels()).toEqual(['OpenAI', 'Anthropic']);
@@ -260,7 +255,7 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('opens no group for a one-character term and shows each provider its matches', () => {
-        render('granted');
+        render();
 
         search('g');
 
@@ -275,7 +270,7 @@ describe('AllowedModelsEditorComponent', () => {
     ])(
         'a search for $term opens the groups only up to 200 matches in all ($rows rows)',
         ({ term, providers, rows, counts }) => {
-            render('granted', { llm: WIDE_PROVIDERS });
+            render({ llm: WIDE_PROVIDERS });
 
             search(term);
 
@@ -290,7 +285,7 @@ describe('AllowedModelsEditorComponent', () => {
     );
 
     it('a header click during a search closes and reopens a group the search opened', () => {
-        render('granted');
+        render();
         search('small');
 
         toggleGroup('OpenAI');
@@ -301,7 +296,7 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('a header click during a broad search opens that group', () => {
-        render('granted', { llm: WIDE_PROVIDERS });
+        render({ llm: WIDE_PROVIDERS });
         search('wide');
 
         toggleGroup('Spare');
@@ -313,12 +308,11 @@ describe('AllowedModelsEditorComponent', () => {
         // OpenAI has one of its two models ticked; Anthropic has none.
         const OPENAI_ONLY: OrganizationModelPolicy = {
             ...POLICY,
-            granted_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
             enabled_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
         };
 
         it('hides a provider with no ticked model and shows every model of one with a tick', () => {
-            render('granted', { policy: OPENAI_ONLY });
+            render({ policy: OPENAI_ONLY });
 
             clickHideUnselectedProviders();
             toggleGroup('OpenAI');
@@ -328,7 +322,7 @@ describe('AllowedModelsEditorComponent', () => {
         });
 
         it('searches only the providers it keeps, unticked models included', () => {
-            render('granted', { policy: OPENAI_ONLY });
+            render({ policy: OPENAI_ONLY });
             clickHideUnselectedProviders();
 
             search('small');
@@ -338,7 +332,7 @@ describe('AllowedModelsEditorComponent', () => {
         });
 
         it('keeps a provider whose last tick is removed in view until the filter is switched on again', () => {
-            render('granted');
+            render();
             clickHideUnselectedProviders();
             toggleGroup('OpenAI');
 
@@ -353,35 +347,19 @@ describe('AllowedModelsEditorComponent', () => {
         });
     });
 
-    it('warns how many enabled models the granted models being saved would remove', () => {
-        render('granted');
-        expect(warnings()).toEqual([]);
-
-        // partly ticked → all ticked: nothing enabled is lost
-        clickProviderBox('OpenAI');
-        expect(warnings()).toEqual([]);
-
-        // all ticked → none: the enabled gpt-large goes
-        clickProviderBox('OpenAI');
-        expect(warnings()).toEqual(["Saving removes 1 model from this organization's enabled models."]);
-    });
-
-    it('warns when a restricted kind has no model ticked, next to the removal warning', () => {
-        render('granted');
+    it('warns when a restricted kind has no model ticked', () => {
+        render();
 
         clickProviderBox('OpenAI');
         clickProviderBox('OpenAI');
         clickProviderBox('Anthropic');
         clickProviderBox('Anthropic');
 
-        expect(warnings()).toEqual([
-            'No LLM models selected: members will not be able to use any LLM model.',
-            "Saving removes 2 models from this organization's enabled models.",
-        ]);
+        expect(warnings()).toEqual(['No LLM models selected: members will not be able to use any LLM model.']);
     });
 
     it('warns about the enabled embedding models once restricted with none ticked', () => {
-        render('enabled');
+        render();
         openTab('Embedding models');
         expect(warnings()).toEqual([]);
 
@@ -393,175 +371,27 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('warns on open when the stored enabled list is empty', () => {
-        render('enabled', { policy: { ...POLICY, enabled_llm_models: [] } });
+        render({ policy: { ...POLICY, enabled_llm_models: [] } });
 
         expect(warnings()).toEqual(['No LLM models selected: members will not be able to use any LLM model.']);
     });
 
-    describe('restricting granted models the organization could all use', () => {
-        // Every model is granted; the organization enabled two LLM models and its one embedding model.
-        const ALL_GRANTED: OrganizationModelPolicy = {
-            ...POLICY,
-            granted_llm_models: null,
-            enabled_llm_models: [
-                { provider: 'anthropic', model: 'claude-small' },
-                { provider: 'openai', model: 'gpt-large' },
-            ],
-            granted_embedding_models: null,
-            enabled_embedding_models: [{ provider: 'openai', model: 'embed-large' }],
-        };
+    it('says there is nothing to choose from when no provider is offered', () => {
+        render({ llm: [] });
 
-        function notes(): string[] {
-            return Array.from(element.querySelectorAll('app-hint-message')).map((note) => note.textContent!.trim());
-        }
-
-        function tabCount(label: string): string {
-            return Array.from(element.querySelectorAll('app-tab-button'))
-                .find((tab) => tab.textContent?.includes(label))!
-                .querySelector('.tabs__count')!
-                .textContent!.replace(/\s+/g, ' ')
-                .trim();
-        }
-
-        it('starts from the enabled models and saves them as the granted ones', () => {
-            render('granted', { policy: ALL_GRANTED });
-
-            clickRestrict();
-
-            expect(tabCount('LLM models')).toBe('2 of 4');
-            expect(notes()).toEqual(['Started from the 2 enabled models. Add or remove models as needed.']);
-            expect(warnings()).toEqual([]);
-            clickButton('Save');
-            const request = expectPatch();
-            expect(request.request.body).toEqual({
-                granted_llm_models: [
-                    { provider: 'openai', model: 'gpt-large' },
-                    { provider: 'anthropic', model: 'claude-small' },
-                ],
-                granted_embedding_models: null,
-            });
-            request.flush({ ...POLICY, pruned: { llm: 0, embedding: 0 } });
-        });
-
-        it('skips enabled models the providers no longer offer', () => {
-            render('granted', {
-                policy: {
-                    ...ALL_GRANTED,
-                    enabled_llm_models: [
-                        { provider: 'openai', model: 'gpt-retired' },
-                        { provider: 'gone', model: 'anything' },
-                        { provider: 'anthropic', model: 'claude-small' },
-                    ],
-                },
-            });
-
-            clickRestrict();
-
-            expect(tabCount('LLM models')).toBe('1 of 4');
-            expect(notes()).toEqual(['Started from the 1 enabled model. Add or remove models as needed.']);
-        });
-
-        it.each([{ enabled: null }, { enabled: [] }])(
-            'starts with nothing ticked when the enabled models are $enabled',
-            ({ enabled }) => {
-                render('granted', { policy: { ...ALL_GRANTED, enabled_llm_models: enabled } });
-
-                clickRestrict();
-
-                expect(tabCount('LLM models')).toBe('0 of 4');
-                expect(warnings()).toEqual(['No LLM models selected: members will not be able to use any LLM model.']);
-                expect(notes()).toEqual([]);
-            }
-        );
-
-        it('does not start from the enabled models when the granted models were already restricted', () => {
-            render('granted', { policy: { ...ALL_GRANTED, granted_llm_models: [] } });
-
-            clickRestrict();
-            clickRestrict();
-
-            expect(tabCount('LLM models')).toBe('0 of 4');
-            expect(notes()).toEqual([]);
-        });
-
-        it('does not start the enabled models from themselves', () => {
-            render('enabled', {
-                policy: { ...ALL_GRANTED, enabled_llm_models: [{ provider: 'openai', model: 'gpt-large' }] },
-            });
-            toggleGroup('OpenAI');
-            clickModel('gpt-large');
-
-            clickRestrict();
-            clickRestrict();
-
-            expect(tabCount('LLM models')).toBe('0 of 4');
-            expect(notes()).toEqual([]);
-        });
-
-        it("leaves the other kind's tab as it was", () => {
-            render('granted', { policy: ALL_GRANTED });
-            clickRestrict();
-
-            openTab('Embedding models');
-
-            expect(tabCount('Embedding models')).toBe('All');
-            expect(notes()).toEqual([]);
-        });
-
-        it('drops the note once restriction is switched off', () => {
-            render('granted', { policy: ALL_GRANTED });
-            clickRestrict();
-
-            clickRestrict();
-
-            expect(notes()).toEqual([]);
-        });
+        expect(emptyLines()).toEqual(['No models to choose from.']);
     });
 
-    it.each([
-        { tier: 'granted', lines: ['No models to choose from.'] },
-        {
-            tier: 'enabled',
-            lines: ['No models to choose from.', 'A superadmin has not granted any models of this kind.'],
-        },
-    ] satisfies { tier: ModelPolicyTier; lines: string[] }[])(
-        'says the $tier models have nothing to choose from when no provider is offered',
-        ({ tier, lines }) => {
-            render(tier, { llm: [] });
-
-            expect(emptyLines()).toEqual(lines);
-        }
-    );
-
     it('says no models match when a search finds nothing', () => {
-        render('enabled');
+        render();
 
         search('nothing-like-it');
 
         expect(emptyLines()).toEqual(['No models match.']);
     });
 
-    it('saves both granted lists and says how many enabled models were removed', () => {
-        render('granted');
-        toggleGroup('OpenAI');
-        clickModel('gpt-large');
-
-        clickButton('Save');
-
-        const request = expectPatch();
-        expect(request.request.body).toEqual({
-            granted_llm_models: [{ provider: 'anthropic', model: 'claude-large' }],
-            granted_embedding_models: null,
-        });
-        request.flush({ ...POLICY, pruned: { llm: 1, embedding: 0 } });
-        settle();
-
-        expect(toast.success).toHaveBeenCalledWith('Granted models saved. Removed 1 model from the enabled models.');
-        expect(dialogRef.close).toHaveBeenCalledWith(true);
-    });
-
-    it('saves only the enabled lists for the enabled models', () => {
-        render('enabled');
+    it('saves both enabled lists and closes as saved', () => {
+        render();
         clickProviderBox('Anthropic');
 
         clickButton('Save');
@@ -575,25 +405,26 @@ describe('AllowedModelsEditorComponent', () => {
             ],
             enabled_embedding_models: null,
         });
-        request.flush({ ...POLICY, pruned: { llm: 0, embedding: 0 } });
+        request.flush(POLICY);
         settle();
 
         expect(toast.success).toHaveBeenCalledWith('Enabled models saved.');
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
     });
 
     it.each([
         {
             change: 'restriction off for LLM',
             tab: 'LLM models',
-            body: { granted_llm_models: null, granted_embedding_models: null },
+            body: { enabled_llm_models: null, enabled_embedding_models: null },
         },
         {
             change: 'restriction on for embedding, nothing ticked',
             tab: 'Embedding models',
-            body: { granted_llm_models: POLICY.granted_llm_models, granted_embedding_models: [] },
+            body: { enabled_llm_models: POLICY.enabled_llm_models, enabled_embedding_models: [] },
         },
     ])('saves $change', ({ tab, body }) => {
-        render('granted');
+        render();
         openTab(tab);
 
         clickRestrict();
@@ -601,11 +432,11 @@ describe('AllowedModelsEditorComponent', () => {
 
         const request = expectPatch();
         expect(request.request.body).toEqual(body);
-        request.flush({ ...POLICY, pruned: { llm: 0, embedding: 0 } });
+        request.flush(POLICY);
     });
 
     it('closes without a request when Save is pressed with nothing changed', () => {
-        render('enabled');
+        render();
 
         clickButton('Save');
 
@@ -614,7 +445,7 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     it('ignores Save, Cancel and Escape while a save is in flight', () => {
-        render('granted');
+        render();
         clickProviderBox('Anthropic');
 
         clickButton('Save');
@@ -624,24 +455,24 @@ describe('AllowedModelsEditorComponent', () => {
 
         expect(unsavedChanges.confirm).not.toHaveBeenCalled();
         expect(dialogRef.close).not.toHaveBeenCalled();
-        expectPatch().flush({ ...POLICY, pruned: { llm: 0, embedding: 0 } });
+        expectPatch().flush(POLICY);
         settle();
         expect(dialogRef.close).toHaveBeenCalledTimes(1);
     });
 
     it('does not save on Enter in the search field, only elsewhere in the editor', () => {
-        render('granted');
+        render();
         clickProviderBox('Anthropic');
 
         press(searchInput(), 'Enter');
         http.expectNone({ method: 'PATCH', url: POLICY_URL });
 
         press(element.querySelector('.dialog')!, 'Enter');
-        expectPatch().flush({ ...POLICY, pruned: { llm: 0, embedding: 0 } });
+        expectPatch().flush(POLICY);
     });
 
     it('shows the server message and stays open when the save is refused', () => {
-        render('granted');
+        render();
         clickProviderBox('Anthropic');
 
         clickButton('Save');
@@ -660,35 +491,8 @@ describe('AllowedModelsEditorComponent', () => {
         expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
-    it('asks to reopen the editor when an enabled model is no longer granted', () => {
-        render('enabled');
-        clickProviderBox('Anthropic');
-
-        clickButton('Save');
-        expectPatch().flush(
-            {
-                type: 'client_error',
-                errors: [
-                    {
-                        code: 'invalid',
-                        detail: 'Not in the granted models.',
-                        attr: 'enabled_llm_models',
-                        context: null,
-                    },
-                ],
-            },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        settle();
-
-        expect(toast.error).toHaveBeenCalledWith(
-            'Some selected models are no longer granted. Close the editor and open it again.'
-        );
-        expect(dialogRef.close).not.toHaveBeenCalled();
-    });
-
     it('closes on Cancel without asking when nothing changed', () => {
-        render('granted');
+        render();
 
         clickButton('Cancel');
 
@@ -702,7 +506,7 @@ describe('AllowedModelsEditorComponent', () => {
     ] satisfies { answer: UnsavedChangesResult; closed: boolean }[])(
         'asks on Cancel after a change; $answer closes: $closed',
         ({ answer, closed }) => {
-            render('granted');
+            render();
             clickProviderBox('Anthropic');
             unsavedChanges.confirm.mockReturnValue(of(answer));
 

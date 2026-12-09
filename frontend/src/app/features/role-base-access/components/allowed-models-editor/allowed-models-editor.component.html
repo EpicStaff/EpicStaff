@@ -64,19 +64,7 @@
                     </div>
                 </div>
 
-                @if (seededNote(); as note) {
-                    <app-hint-message
-                        class="seeded-note"
-                        size="sm"
-                        >{{ note }}</app-hint-message
-                    >
-                }
-
                 @if (noneSelectedWarning(); as warning) {
-                    <app-warning-note>{{ warning }}</app-warning-note>
-                }
-
-                @if (removedWarning(); as warning) {
                     <app-warning-note>{{ warning }}</app-warning-note>
                 }
 
@@ -174,9 +162,6 @@
                             <div class="groups__empty text-body-small">
                                 @if (activeProviderCount() === 0) {
                                     <span>No models to choose from.</span>
-                                    @if (data.tier === 'enabled') {
-                                        <span>A superadmin has not granted any models of this kind.</span>
-                                    }
                                 } @else {
                                     <span>No models match.</span>
                                 }

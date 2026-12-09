@@ -17,7 +17,7 @@ from ai_models.models import (
     Provider,
 )
 from ai_models.repository import CatalogRepository
-from ai_models.services.model_access import LIST_FIELDS as POLICY_LIST_FIELDS
+from ai_models.services.model_access import LIST_FIELD as POLICY_LIST_FIELD
 
 
 class Command(BaseCommand):
@@ -175,7 +175,7 @@ def _upload_catalog_models(
 
 
 def _prune_model_policies(kind: ModelKind) -> None:
-    """Remove the entries of `kind` the catalog no longer lists from every policy's lists.
+    """Remove the entries of `kind` the catalog no longer lists from every policy's enabled list.
 
     A deprecated model is still listed, so its entries stay. A kept entry is rewritten to
     the catalog's canonical provider and model name, once, because the access check
@@ -185,21 +185,17 @@ def _prune_model_policies(kind: ModelKind) -> None:
     system change: no audit record.
     """
     repository = CatalogRepository.default()
-    fields = POLICY_LIST_FIELDS[kind]
+    field = POLICY_LIST_FIELD[kind]
     for policy_id in OrganizationModelPolicy.objects.values_list("pk", flat=True):
         with transaction.atomic():
             policy = OrganizationModelPolicy.objects.select_for_update().get(pk=policy_id)
-            changed = []
-            for field in fields:
-                entries = getattr(policy, field)
-                if entries is None:
-                    continue
-                kept = _canonical_entries(repository, kind, entries)
-                if kept != entries:
-                    setattr(policy, field, kept)
-                    changed.append(field)
-            if changed:
-                policy.save(update_fields=changed)
+            entries = getattr(policy, field)
+            if entries is None:
+                continue
+            kept = _canonical_entries(repository, kind, entries)
+            if kept != entries:
+                setattr(policy, field, kept)
+                policy.save(update_fields=[field])
 
 
 def _canonical_entries(

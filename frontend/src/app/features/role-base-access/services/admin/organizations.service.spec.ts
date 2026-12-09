@@ -78,10 +78,8 @@ describe('AdminOrganizationsService', () => {
 describe('AdminOrganizationsService model policy', () => {
     const POLICY_URL = '/api/admin/organizations/7/model-policy/';
     const POLICY: OrganizationModelPolicy = {
-        granted_llm_models: null,
-        granted_embedding_models: [],
         enabled_llm_models: null,
-        enabled_embedding_models: null,
+        enabled_embedding_models: [],
         custom_models_allowed: true,
         catalog_counts: { llm: 3005, embedding: 40 },
         updated_at: null,
@@ -120,13 +118,13 @@ describe('AdminOrganizationsService model policy', () => {
         const request = httpMock.expectOne(POLICY_URL);
         expect(request.request.method).toBe('PATCH');
         expect(request.request.body).toEqual({ custom_models_allowed: false });
-        request.flush({ ...POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
+        request.flush({ ...POLICY, custom_models_allowed: false });
     });
 
-    it('asks for the models of one kind at one tier', async () => {
-        const providers = firstValueFrom(service.getModelPolicyModels(7, 'embedding', 'granted'));
+    it('asks for the catalog models of one kind', async () => {
+        const providers = firstValueFrom(service.getModelPolicyModels(7, 'embedding'));
 
-        const request = httpMock.expectOne(`${POLICY_URL}models/?kind=embedding&tier=granted`);
+        const request = httpMock.expectOne(`${POLICY_URL}models/?kind=embedding`);
         expect(request.request.method).toBe('GET');
         request.flush([{ provider: 'openai', label: 'OpenAI', models: ['text-embedding-3-small'] }]);
 

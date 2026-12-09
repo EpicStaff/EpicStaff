@@ -5,7 +5,12 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, LoadingSpinnerComponent, TabButtonComponent } from '@shared/components';
 import { getProviderHeadingIcon, getProviderIconPath } from '@shared/utils';
 
-import { ModelPolicyKind, ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
+import {
+    ModelPolicyEntry,
+    ModelPolicyKind,
+    ModelPolicyProvider,
+    OrganizationModelPolicy,
+} from '../../models/model-policy.model';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 
 export const ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID = 'allowed-models-view-dialog-title';
@@ -41,31 +46,22 @@ const TABS: { kind: ModelPolicyKind; label: string; emptyText: string }[] = [
 ];
 
 /**
- * The models the organization's members can use: the enabled list when it is restricted, else the granted list,
- * else every catalog model ('all'). `providers` is the `models/?tier=enabled` answer, which is the granted models;
- * an enabled entry whose provider it lacks is not shown.
+ * The catalog `providers` narrowed to the organization's enabled models, in catalog order; an enabled entry the
+ * catalog no longer offers is not shown.
  */
-function usableModels(
-    policy: OrganizationModelPolicy,
-    kind: ModelPolicyKind,
-    providers: ModelPolicyProvider[]
-): ModelPolicyProvider[] | 'all' {
-    const enabled = policy[`enabled_${kind}_models`];
-    if (enabled) {
-        const enabledByProvider = new Map<string, Set<string>>();
-        for (const entry of enabled) {
-            const models = enabledByProvider.get(entry.provider) ?? new Set<string>();
-            models.add(entry.model);
-            enabledByProvider.set(entry.provider, models);
-        }
-        return providers
-            .map((provider) => ({
-                ...provider,
-                models: provider.models.filter((model) => enabledByProvider.get(provider.provider)?.has(model)),
-            }))
-            .filter((provider) => provider.models.length > 0);
+function usableModels(enabled: ModelPolicyEntry[], providers: ModelPolicyProvider[]): ModelPolicyProvider[] {
+    const enabledByProvider = new Map<string, Set<string>>();
+    for (const entry of enabled) {
+        const models = enabledByProvider.get(entry.provider) ?? new Set<string>();
+        models.add(entry.model);
+        enabledByProvider.set(entry.provider, models);
     }
-    return policy[`granted_${kind}_models`] ? providers : 'all';
+    return providers
+        .map((provider) => ({
+            ...provider,
+            models: provider.models.filter((model) => enabledByProvider.get(provider.provider)?.has(model)),
+        }))
+        .filter((provider) => provider.models.length > 0);
 }
 
 /** Read-only list of the models an organization may use, for members who cannot edit the organization. */
@@ -90,13 +86,14 @@ export class AllowedModelsViewDialogComponent implements OnInit {
         if (!policy) return { state: 'loading' };
 
         const kind = this.activeKind();
-        if (!needsProviders(policy, kind)) return { state: 'all' };
+        const enabled = policy[`enabled_${kind}_models`];
+        // null: every catalog model is usable, so there is no list to load
+        if (!enabled) return { state: 'all' };
         const load = this.providers()[kind];
         if (load === 'failed') return { state: 'failed' };
         if (load === undefined || load === 'loading') return { state: 'loading' };
 
-        const usable = usableModels(policy, kind, load);
-        if (usable === 'all') return { state: 'all' };
+        const usable = usableModels(enabled, load);
         const expanded = this.expanded();
         return {
             state: 'groups',
@@ -154,11 +151,11 @@ export class AllowedModelsViewDialogComponent implements OnInit {
     private loadProviders(kind: ModelPolicyKind): void {
         const policy = this.policy();
         const load = this.providers()[kind];
-        if (!policy || !needsProviders(policy, kind) || (load !== undefined && load !== 'failed')) return;
+        if (!policy?.[`enabled_${kind}_models`] || (load !== undefined && load !== 'failed')) return;
 
         this.setProviders(kind, 'loading');
         this.organizationsApi
-            .getModelPolicyModels(this.data.organizationId, kind, 'enabled')
+            .getModelPolicyModels(this.data.organizationId, kind)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (providers) => this.setProviders(kind, providers),
@@ -169,9 +166,4 @@ export class AllowedModelsViewDialogComponent implements OnInit {
     private setProviders(kind: ModelPolicyKind, load: ProvidersLoad): void {
         this.providers.update((providers) => ({ ...providers, [kind]: load }));
     }
-}
-
-/** Both lists unrestricted: every catalog model is usable, so there is no list to load. */
-function needsProviders(policy: OrganizationModelPolicy, kind: ModelPolicyKind): boolean {
-    return policy[`enabled_${kind}_models`] !== null || policy[`granted_${kind}_models`] !== null;
 }
