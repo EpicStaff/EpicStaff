@@ -14,9 +14,9 @@ import uuid
 
 import pytest
 
-from helpers.api import ApiClient
+from helpers.api import ApiClient, assert_error
 from helpers.bootstrap import unique_suffix
-from helpers.chat import OPERATOR_API, PUBLIC_API, VISITOR_ORIGIN, Desk, assert_chat_error, create_desk
+from helpers.chat import OPERATOR_API, PUBLIC_API, VISITOR_ORIGIN, Desk, create_desk
 from helpers.flows import CreatedFlow
 
 # Every test skips unless the stack runs the chat service, also those that need no other chat fixture.
@@ -110,7 +110,7 @@ def test_paused_desk_refuses_new_visitor_conversations_until_resumed(
     refused = visitor_client.post(
         f"{PUBLIC_API}/conversations", json={"public_key": own_desk.public_key}, expect=None
     )
-    assert_chat_error(refused, 410, "binding_inactive")
+    assert_error(refused, 410, "binding_inactive")
 
     resumed = superadmin_client.post(f"{BINDINGS}/{binding_id}/resume", expect=200).json()
     assert resumed["is_active"] is True
@@ -125,13 +125,13 @@ def test_deleted_desk_is_gone_for_operators_and_visitors(
 
     superadmin_client.delete(f"{BINDINGS}/{binding_id}", expect=204)
 
-    assert_chat_error(superadmin_client.get(f"{BINDINGS}/{binding_id}", expect=None), 404, "not_found")
+    assert_error(superadmin_client.get(f"{BINDINGS}/{binding_id}", expect=None), 404, "not_found")
     assert binding_id not in {item["id"] for item in superadmin_client.get(BINDINGS).json()}
-    assert_chat_error(superadmin_client.delete(f"{BINDINGS}/{binding_id}", expect=None), 404, "not_found")
+    assert_error(superadmin_client.delete(f"{BINDINGS}/{binding_id}", expect=None), 404, "not_found")
     refused = visitor_client.post(
         f"{PUBLIC_API}/conversations", json={"public_key": own_desk.public_key}, expect=None
     )
-    assert_chat_error(refused, 404, "not_found")
+    assert_error(refused, 404, "not_found")
 
 
 def test_flow_that_breaks_the_contract_gives_a_paused_desk(
@@ -146,7 +146,7 @@ def test_flow_that_breaks_the_contract_gives_a_paused_desk(
     assert desk["is_active"] is False
     assert desk["contract_errors"] == contract["contract_errors"]
     refused = superadmin_client.post(f"{BINDINGS}/{desk['id']}/resume", expect=None)
-    assert_chat_error(refused, 400, "contract_failed")
+    assert_error(refused, 400, "contract_failed")
     assert superadmin_client.get(f"{BINDINGS}/{desk['id']}").json()["is_active"] is False
     superadmin_client.delete(f"{BINDINGS}/{desk['id']}", expect=204)
 
@@ -155,7 +155,7 @@ def test_desk_cannot_bind_an_unknown_flow(superadmin_client: ApiClient) -> None:
     refused = superadmin_client.post(
         BINDINGS, json={"name": f"e2e-desk-{unique_suffix()}", "graph_id": UNKNOWN_GRAPH_ID}, expect=None
     )
-    assert_chat_error(refused, 400, "unknown_flow")
+    assert_error(refused, 400, "unknown_flow")
 
 
 def test_desk_of_another_organization_is_not_found(
@@ -165,10 +165,10 @@ def test_desk_of_another_organization_is_not_found(
 
     outsider = other_org_superadmin_client
     path = f"{BINDINGS}/{binding_id}"
-    assert_chat_error(outsider.get(path, expect=None), 404, "not_found")
-    assert_chat_error(outsider.patch(path, json={"name": "taken-over"}, expect=None), 404, "not_found")
-    assert_chat_error(outsider.post(f"{path}/pause", expect=None), 404, "not_found")
-    assert_chat_error(outsider.delete(path, expect=None), 404, "not_found")
+    assert_error(outsider.get(path, expect=None), 404, "not_found")
+    assert_error(outsider.patch(path, json={"name": "taken-over"}, expect=None), 404, "not_found")
+    assert_error(outsider.post(f"{path}/pause", expect=None), 404, "not_found")
+    assert_error(outsider.delete(path, expect=None), 404, "not_found")
     assert binding_id not in {item["id"] for item in other_org_superadmin_client.get(BINDINGS).json()}
     # None of it changed the desk.
     untouched = superadmin_client.get(f"{BINDINGS}/{binding_id}").json()
@@ -183,4 +183,4 @@ def test_desk_cannot_bind_a_flow_of_another_organization(
     refused = other_org_superadmin_client.post(
         BINDINGS, json={"name": f"e2e-desk-{uuid.uuid4().hex[:8]}", "graph_id": echo_flow.graph_id}, expect=None
     )
-    assert_chat_error(refused, 400, "unknown_flow")
+    assert_error(refused, 400, "unknown_flow")
