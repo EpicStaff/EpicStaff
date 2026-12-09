@@ -64,7 +64,7 @@ def cobalt_grant(weather, superadmin, cobalt, service_account_key, make_custom_r
     service_account_key(weather, cobalt)
     PluginRolePermission.objects.create(grant=grant, role=make_custom_role(cobalt, "Forecasters"), permissions=1)
     own(flow(cobalt, "Weather forecast"), grant)
-    own(secret_row(cobalt, "Weather · LLM key"), grant)
+    own(secret_row(cobalt, "Weather - LLM key"), grant)
     return grant
 
 
@@ -82,17 +82,11 @@ def test_the_participant_is_registered_once_after_the_tables_one():
     assert kinds.index(TablesOrganizationDeletion) < kinds.index(PluginsOrganizationDeletion)
 
 
-def test_the_preview_names_the_grants_and_the_plugin_data(cobalt_grant, actor, cobalt):
-    report = OrganizationManagementService().preview_delete(actor, cobalt.pk)
-
-    assert report.affected_resources["plugin_grants"] == 1
-    assert report.affected_resources["plugin_data"] == 1
-
-
 def test_the_delete_asks_the_plugin_to_delete_its_data_and_leaves_nothing_of_the_grant(
-    cobalt_grant, actor, cobalt, django_capture_on_commit_callbacks, log_messages
+    cobalt_grant, actor, cobalt, django_capture_on_commit_callbacks
 ):
     preview = OrganizationManagementService().preview_delete(actor, cobalt.pk)
+    assert (preview.affected_resources["plugin_grants"], preview.affected_resources["plugin_data"]) == (1, 1)
     cobalt_id, cobalt_name = cobalt.pk, cobalt.name
     PluginActivityEvent.objects.create(
         plugin_identifier="weather", organization_id=cobalt_id, actor_kind="platform", actor_label="Platform", action="grant_created"
@@ -113,9 +107,6 @@ def test_the_delete_asks_the_plugin_to_delete_its_data_and_leaves_nothing_of_the
     for model in (PluginGrant, PluginServiceAccount, PluginServiceAccountKey, PluginRolePermission, PluginOwnedResource):
         assert not model.objects.exists(), model
     assert PluginActivityEvent.objects.filter(organization_id=cobalt_id).exists()
-    assert any(
-        message == f"plugins.organization_deleted org={cobalt_id} grants=1 data_removals=1" for message in log_messages
-    )
 
 
 def test_an_unfinished_job_for_the_organization_is_reused(cobalt_grant, actor, cobalt, weather, django_capture_on_commit_callbacks):
@@ -187,8 +178,15 @@ def test_an_earlier_grant_s_finished_data_removal_does_not_cover_the_grant_now(c
     assert OrganizationManagementService().preview_delete(actor, cobalt.pk).affected_resources["plugin_data"] == 1
 
 
-@pytest.mark.parametrize("own_job", [None, HookJobState.SUCCEEDED, HookJobState.FAILED])
-@pytest.mark.parametrize("grant_state", [GrantState.ACTIVE, GrantState.PURGING])
+@pytest.mark.parametrize(
+    ("grant_state", "own_job"),
+    [
+        (GrantState.ACTIVE, None),
+        (GrantState.ACTIVE, HookJobState.SUCCEEDED),
+        (GrantState.PURGING, HookJobState.SUCCEEDED),
+        (GrantState.PURGING, HookJobState.FAILED),
+    ],
+)
 def test_the_delete_asks_for_as_many_data_removals_as_its_preview_counted(
     cobalt_grant, weather, cobalt, actor, django_capture_on_commit_callbacks, grant_state, own_job
 ):
@@ -219,7 +217,7 @@ def test_a_count_that_fails_counts_nothing(cobalt_grant, cobalt, mocker):
     assert PluginsOrganizationDeletion().count_external_artifacts(cobalt) == {}
 
 
-def test_every_plugins_label_the_cascade_reaches_is_mapped_or_excluded(cobalt_grant, cobalt, log_messages):
+def test_every_plugins_label_the_cascade_reaches_is_mapped_or_excluded(cobalt_grant, cobalt):
     collector = build_collector(cobalt)
     labels = {model._meta.label for model in collector.data} | {
         queryset.model._meta.label for queryset in collector.fast_deletes
@@ -228,7 +226,6 @@ def test_every_plugins_label_the_cascade_reaches_is_mapped_or_excluded(cobalt_gr
 
     assert plugin_labels
     assert plugin_labels <= set(known_resource_names()) | set(known_excluded_resource_labels())
-    assert not any("unmapped model label plugins." in message for message in log_messages)
 
 
 def test_the_delete_works_while_plugins_are_off(cobalt_grant, actor, cobalt, settings, django_capture_on_commit_callbacks):

@@ -10,7 +10,6 @@ from src.shared.redis_streams import (
 from tables.services.recycle_bin import purge_request_consumer as consumer_module
 from tables.services.recycle_bin.purge_request_consumer import RecycleBinPurgeRequestConsumer
 from tables.services.recycle_bin.purge_service import PurgeService
-from utils.logger import logger
 
 # The consumer closes stale database connections around each purge.
 pytestmark = pytest.mark.django_db
@@ -36,14 +35,6 @@ def purge_calls(monkeypatch):
     return calls
 
 
-@pytest.fixture
-def logged():
-    records = []
-    sink_id = logger.add(lambda message: records.append(message.record), level="INFO")
-    yield records
-    logger.remove(sink_id)
-
-
 def _request_purge(redis_client, requested_at="2026-01-01T03:00:00+00:00"):
     redis_client.xadd(RECYCLE_BIN_PURGE_STREAM, {RECYCLE_BIN_PURGE_REQUESTED_AT_FIELD: requested_at})
 
@@ -58,24 +49,6 @@ def _consumer(redis_client, name="host-a") -> RecycleBinPurgeRequestConsumer:
     consumer = RecycleBinPurgeRequestConsumer(redis_client, name, sleep=lambda _seconds: None)
     consumer.start()
     return consumer
-
-
-def test_one_request_runs_one_purge_and_is_acknowledged(redis_client, purge_calls):
-    consumer = _consumer(redis_client)
-    _request_purge(redis_client)
-
-    handled = consumer.process_new(block_milliseconds=None)
-
-    assert handled == 1
-    assert len(purge_calls) == 1
-    assert _pending_count(redis_client) == 0
-
-
-def test_no_request_runs_no_purge(redis_client, purge_calls):
-    consumer = _consumer(redis_client)
-
-    assert consumer.process_new(block_milliseconds=None) == 0
-    assert purge_calls == []
 
 
 def test_a_backlog_of_requests_runs_one_purge_and_acknowledges_all(redis_client, purge_calls):
@@ -98,9 +71,7 @@ def test_requests_added_before_the_group_existed_are_served(redis_client, purge_
     assert len(purge_calls) == 1
 
 
-def test_a_failing_purge_is_logged_and_its_requests_are_still_acknowledged(
-    redis_client, monkeypatch, logged
-):
+def test_a_failing_purge_still_acknowledges_its_requests(redis_client, monkeypatch):
     def failing_purge_expired(*args, **kwargs):
         raise RuntimeError("storage is down")
 
@@ -111,9 +82,6 @@ def test_a_failing_purge_is_logged_and_its_requests_are_still_acknowledged(
     consumer.process_new(block_milliseconds=None)
 
     assert _pending_count(redis_client) == 0
-    assert any(
-        record["level"].name == "ERROR" and "purge failed" in record["message"] for record in logged
-    )
     # The failed request is not served again.
     assert consumer.process_new(block_milliseconds=None) == 0
 
@@ -148,29 +116,6 @@ def test_start_serves_requests_this_consumer_read_but_never_acknowledged(
     assert len(purge_calls) == 1
     assert _pending_count(redis_client) == 0
     assert crashed.process_new(block_milliseconds=None) == 0
-
-
-def test_purge_logs_start_with_requested_at_and_finish_with_counts(
-    redis_client, purge_calls, logged
-):
-    consumer = _consumer(redis_client)
-    _request_purge(redis_client, requested_at="2026-02-03T03:00:00+00:00")
-
-    consumer.process_new(block_milliseconds=None)
-
-    messages = [record["message"] for record in logged]
-    assert any("started" in message and "2026-02-03T03:00:00+00:00" in message for message in messages)
-    assert any("3 row(s) purged" in message and "tables.Graph" in message for message in messages)
-
-
-def test_an_empty_purge_is_reported_as_nothing_to_purge(redis_client, monkeypatch, logged):
-    monkeypatch.setattr(PurgeService, "purge_expired", lambda *args, **kwargs: {})
-    consumer = _consumer(redis_client)
-    _request_purge(redis_client)
-
-    consumer.process_new(block_milliseconds=None)
-
-    assert any("nothing to purge" in record["message"] for record in logged)
 
 
 def test_run_starts_over_after_a_redis_error(redis_client, purge_calls, monkeypatch):

@@ -122,7 +122,7 @@ class KeyValueTableService:
                 [table.pk],
             )
             if cursor.fetchone() is None:
-                raise KeyValueTableNotFoundError(table.pk)
+                raise KeyValueTableNotFoundError()
 
     def delete(self, table: KeyValueTable, keys: list[str]) -> dict[str, Any]:
         """Delete the entries stored under `keys` in `table` and return their values by key.
@@ -231,7 +231,7 @@ class KeyValueTableService:
         # _lock_table_for_entry_writes), so the lock order is table -> entries on both sides.
         with transaction.atomic():
             if KeyValueTable.objects.select_for_update().filter(pk=table.pk).first() is None:
-                raise KeyValueTableNotFoundError(table.pk)
+                raise KeyValueTableNotFoundError()
             move_to_recycle_bin(table, deleted_by)
 
     def usage(self, table: KeyValueTable) -> dict[str, int]:
@@ -248,7 +248,9 @@ class KeyValueTableService:
         """Access is granted by saved configuration, never by the runtime caller.
 
         v1 source: a KeyValueNode referencing the table in the session's graph or in any
-        subgraph it reaches (crew runs subgraph nodes under the parent session id).
+        subgraph it runs inline (crew runs those under the parent session id). A subflow
+        started as a separate session is a session of its own, so its tables are not
+        reached through this one.
         """
         return KeyValueNode.objects.filter(
             graph_id__in=self._session_graph_ids(session), key_value_table=table
@@ -318,7 +320,7 @@ class KeyValueTableService:
         while frontier:
             children = set(
                 SubGraphNode.objects.filter(
-                    graph_id__in=frontier, subgraph_id__isnull=False
+                    graph_id__in=frontier, separate_session=False, subgraph_id__isnull=False
                 ).values_list("subgraph_id", flat=True)
             )
             frontier = children - graph_ids

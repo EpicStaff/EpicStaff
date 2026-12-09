@@ -2,15 +2,11 @@ import pytest
 
 from tables.models import (
     AgentNode,
-    ClassificationDecisionTableNode,
     DecisionTableNode,
-    EndNode,
     Graph,
-    GraphNote,
     PythonCode,
     PythonNode,
     ScheduleTriggerNode,
-    StartNode,
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
@@ -36,36 +32,6 @@ HASHED_NODE_BUILDERS = {
         graph=graph, node_name="schedule"
     ),
 }
-
-
-@pytest.mark.parametrize("model", [StartNode, EndNode, GraphNote])
-def test_structural_nodes_have_no_node_number(model):
-    assert "node_number" not in {field.name for field in model._meta.get_fields()}
-
-
-@pytest.mark.django_db
-def test_new_python_node_gets_the_first_number(graph):
-    node = HASHED_NODE_BUILDERS["python"](graph)
-
-    node.refresh_from_db()
-
-    assert node.node_number == 1
-
-
-@pytest.mark.django_db
-def test_graph_counter_defaults_to_zero(graph):
-    assert graph.node_number_seq == 0
-
-
-@pytest.mark.django_db
-def test_two_cdt_nodes_may_share_a_name(graph):
-    ClassificationDecisionTableNode.objects.create(graph=graph, node_name="Router")
-    ClassificationDecisionTableNode.objects.create(graph=graph, node_name="Router")
-
-    router_count = ClassificationDecisionTableNode.objects.filter(
-        graph=graph, node_name="Router"
-    ).count()
-    assert router_count == 2
 
 
 @pytest.mark.django_db

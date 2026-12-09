@@ -465,18 +465,26 @@ plugin=<id> version=<version> contents_sha256=<SHA-256 of CONTENTS.json, lower-c
 
 ## Errors
 
-An upload that breaks a rule is answered `400` with code `invalid_plugin` and one entry per
-problem in `errors`. `epicstaff-plugin validate` prints the same problems as `loc: message`
-lines.
+An upload that breaks a rule is answered `400` with code `invalid_plugin` and one item per
+problem in `errors`, its `attr` the problem's location (`loc`). `epicstaff-plugin validate`
+prints the same problems as `loc: message` lines.
 
 ```json
 {
-  "status_code": 400,
-  "code": "invalid_plugin",
-  "message": "The plugin package is invalid. 2 problems found.",
+  "type": "client_error",
   "errors": [
-    { "loc": "manifest.id", "message": "'admin' is reserved" },
-    { "loc": "package.spa/app.js", "message": "is not listed in CONTENTS.json" }
+    {
+      "code": "invalid_plugin",
+      "detail": "'admin' is reserved",
+      "attr": "manifest.id",
+      "context": null
+    },
+    {
+      "code": "invalid_plugin",
+      "detail": "is not listed in CONTENTS.json",
+      "attr": "package.spa/app.js",
+      "context": null
+    }
   ]
 }
 ```
@@ -510,7 +518,7 @@ The SuperAdmin's review shows these next to the package:
 | Code | When |
 |---|---|
 | `untrusted_package` | The package is not signed by a key the deployment trusts |
-| `runs_code_in_sandbox` | `access` gives `flows` `create`, `update` or `use`, or `tools` `create` or `update`. The message reads "Through {flows \| tools \| flows and tools}, the plugin can have code of its choosing run in EpicStaff's sandbox, which has its own network access. The plugin's outbound hosts do not apply to that code." |
+| `runs_code_in_sandbox` | `access` gives `flows` `create`, `update` or `use`, or `create` or `update` on `tools`, `venvs` or `custom_libraries`. The message reads "Through {resources}, the plugin can have code of its choosing run in EpicStaff's sandbox, which has its own network access. The plugin's outbound hosts do not apply to that code.", where {resources} names those of flows, tools, venvs and custom libraries, in that order (`flows, venvs and custom libraries`) |
 | `flows_use_missing` | `access` gives `flows` `create` or `update` but not `use`: the plugin cannot run a flow itself or write schedule, webhook or Telegram trigger nodes, but a flow it writes still runs, with its code, when someone in the organization runs it |
 | `wildcard_outbound_host` | An outbound host starts with `*.`; one warning per such host |
 | `host_not_served_here` | The plugin's host does not prove that this EpicStaff serves it (only with a template that has a prefix or suffix; see [the host check](../operator/enable-plugins.md#the-host-check)). Approving is refused until it does |

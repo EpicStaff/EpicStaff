@@ -34,7 +34,7 @@
                 class="nav-item"
                 [class.active]="isWorkspaceRoute()"
                 appTooltipOnOverflow=".nav-label"
-                matTooltip="Workspace"
+                matTooltip="Administration"
                 (click)="onWorkspaceClick()"
             >
                 <app-svg-icon
@@ -42,7 +42,29 @@
                     icon="workspace"
                     class="nav-icon"
                 />
-                <span class="nav-label text-body-small-large">Workspace</span>
+                <span class="nav-label text-body-small-large">Administration</span>
+                <app-svg-icon
+                    size="16px"
+                    icon="chevron-right"
+                    class="nav-chevron"
+                />
+            </button>
+        }
+        @if (canVisitDashboard()) {
+            <button
+                type="button"
+                class="nav-item"
+                [class.active]="isDashboardRoute()"
+                appTooltipOnOverflow=".nav-label"
+                matTooltip="Dashboard"
+                (click)="onDashboardClick()"
+            >
+                <app-svg-icon
+                    size="16px"
+                    icon="dashboard"
+                    class="nav-icon"
+                />
+                <span class="nav-label text-body-small-large">Dashboard</span>
                 <app-svg-icon
                     size="16px"
                     icon="chevron-right"
@@ -60,6 +82,7 @@
                     <button
                         type="button"
                         class="org-row"
+                        data-test="account-menu-organization"
                         [class.active]="activeOrgService.activeOrgId() === org.organization.id"
                         [class.disabled]="switching()"
                         [disabled]="switching()"
@@ -78,9 +101,9 @@
                             <span
                                 class="org-role"
                                 appTooltipOnOverflow
-                                [matTooltip]="org.role.name"
+                                [matTooltip]="org.role.name | roleDisplayName"
                             >
-                                {{ org.role.name }}
+                                {{ org.role.name | roleDisplayName }}
                             </span>
                         </span>
                     </button>
@@ -94,7 +117,7 @@
             type="button"
             class="nav-item"
             appTooltipOnOverflow=".nav-label"
-            matTooltip="Sign out"
+            matTooltip="Log Out"
             (click)="onSignOutClick()"
         >
             <app-svg-icon
@@ -102,7 +125,7 @@
                 icon="sign-out"
                 class="nav-icon"
             />
-            <span class="nav-label text-body-small-large">Sign out</span>
+            <span class="nav-label text-body-small-large">Log Out</span>
         </button>
     </section>
 </div>

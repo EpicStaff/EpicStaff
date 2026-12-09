@@ -1,3 +1,6 @@
 # False positives: `key_type=ApiKey.KeyType.SYSTEM` is an enum value, not a secret.
 src/django_app/rbac/identity/api_keys/system_key.py:generic-api-key:56
 src/django_app/tests/api_tests/test_api_keys.py:generic-api-key:176
+
+# False positive: the organization name "e2e-quota-bystander", passed after the superadmin's token, is not a secret.
+tests/e2e/test_storage_quota.py:generic-api-key:49

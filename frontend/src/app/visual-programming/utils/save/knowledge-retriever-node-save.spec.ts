@@ -1,10 +1,8 @@
-import { GraphDto } from '../../../features/flows/models/graph.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../core/models/knowledge-retriever-node.model';
 import { KnowledgeRetrieverNodeModel } from '../../core/models/node.model';
 import { mapKnowledgeRetrieverNodeToModel } from '../load/nodes/knowledge-retriever-node.mapper';
 import { getNodeDiff } from './diff';
-import { patchFlowStateWithBackendIds } from './patch';
 import { buildBulkSavePayload } from './payload';
 
 const dto: GetKnowledgeRetrieverNodeRequest = {
@@ -24,6 +22,7 @@ const dto: GetKnowledgeRetrieverNodeRequest = {
     search_method: null,
     rag_type: 'naive',
     rag_id: 7,
+    continue_on_search_error: false,
     content_hash: null,
     created_by: null,
     last_edited_by: null,
@@ -33,28 +32,19 @@ const dto: GetKnowledgeRetrieverNodeRequest = {
 const emptyConnectionDiff = { toCreate: [], toDelete: [], toUpdate: [] };
 
 describe('knowledge-retriever node save', () => {
-    it('patches the new backendId so the next save updates the node in place', () => {
-        const created: KnowledgeRetrieverNodeModel = { ...mapKnowledgeRetrieverNodeToModel(dto), backendId: null };
-        const empty = { nodes: [], connections: [] } as unknown as FlowModel;
-        const firstSaved = { nodes: [created], connections: [] } as unknown as FlowModel;
-        const firstDiff = getNodeDiff(empty, firstSaved);
-
-        const responseGraph = { knowledge_node_list: [{ ...dto, id: 40 }] } as unknown as GraphDto;
-        const patched = patchFlowStateWithBackendIds(firstSaved, empty, firstDiff, responseGraph);
-
-        expect(patched.nodes[0].backendId).toBe(40);
-
-        const edited: KnowledgeRetrieverNodeModel = {
-            ...(patched.nodes[0] as KnowledgeRetrieverNodeModel),
-            output_variable_path: 'variables.changed',
+    it('saves a node whose only change is turning on "Continue if search fails"', () => {
+        const saved = mapKnowledgeRetrieverNodeToModel({ ...dto, id: 40 });
+        const toggled: KnowledgeRetrieverNodeModel = {
+            ...saved,
+            data: { ...saved.data, continue_on_search_error: true },
         };
-        const secondSaved = { ...patched, nodes: [edited] } as FlowModel;
-        const secondDiff = getNodeDiff(patched, secondSaved);
-        const payload = buildBulkSavePayload(1, secondDiff, emptyConnectionDiff, secondSaved, new Map(), 1);
+        const current = { nodes: [toggled], connections: [] } as unknown as FlowModel;
 
-        expect(secondDiff.knowledgeRetrieverNodes.toCreate).toEqual([]);
-        expect(secondDiff.knowledgeRetrieverNodes.toDelete).toEqual([]);
-        expect(payload['knowledge_node_list']).toEqual([expect.objectContaining({ id: 40 })]);
-        expect((payload['deleted'] as Record<string, unknown> | undefined)?.['knowledge_node_ids'] ?? []).toEqual([]);
+        const diff = getNodeDiff({ nodes: [saved], connections: [] } as unknown as FlowModel, current);
+        const payload = buildBulkSavePayload(1, diff, emptyConnectionDiff, current, new Map(), 1);
+
+        expect(payload['knowledge_node_list']).toEqual([
+            expect.objectContaining({ id: 40, continue_on_search_error: true }),
+        ]);
     });
 });

@@ -18,17 +18,19 @@
         type="button"
         role="menuitem"
         class="save-dropdown__item"
+        data-test="save-dropdown-save-version"
         (click)="saveVersion.emit()"
     >
-        Save Version
+        Save version
     </button>
     <button
         type="button"
         role="menuitem"
         class="save-dropdown__item"
+        data-test="save-dropdown-version-history"
         (click)="viewVersionHistory.emit()"
     >
-        Version History
+        Version history
         <app-svg-icon
             icon="arrow-up-right"
             size="1rem"
@@ -41,6 +43,6 @@
         class="save-dropdown__item"
         (click)="exportFlow.emit()"
     >
-        Export Flow
+        Export flow
     </button>
 </div>

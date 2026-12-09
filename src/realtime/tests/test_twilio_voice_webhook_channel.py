@@ -28,9 +28,9 @@ def _fake_request(
     (`{base_url}{url_path}` with no query, form params from `form_data`), so
     signature validation passes. `base_url` must match whatever
     `twilio_voice_webhook_channel` actually resolves for the given channel
-    fixture (live_url's host, else ngrok_domain) — signature validation binds
-    to that resolved tunnel URL, not to the caller-supplied request host, so
-    callers exercising a real ngrok/live_url tunnel must pass it explicitly.
+    fixture (the scheme and host of its voice_url) — signature validation binds
+    to that resolved public address, not to the caller-supplied request host, so
+    callers must pass it explicitly.
     Pass `auth_token=None` to exercise the "no auth_token configured"
     (fail-closed 503) path.
     """
@@ -53,34 +53,18 @@ def _fake_request(
     )
 
 
-def _channel_with_nested_webhook_trigger(
-    live_url: str | None, ngrok_domain: str | None
-):
-    """Mimics `RealtimeChannelInternalSerializer`/`_TwilioChannelInternalSerializer` output:
-    `ngrok_config` and `live_url` live under `twilio.webhook_trigger`, not directly on
-    `twilio` (see regression — they were previously read one level too shallow,
-    always resolving to an empty string and forcing a 503).
-    """
+def _twilio_channel(voice_url: str | None):
+    """Mimics the `twilio` part of Django's channel lookup: `voice_url` is the channel's own
+    public voice address, or None when no public base URL is configured."""
     return {
         "realtime_agent_definition": 42,
-        "twilio": {
-            "account_sid": "AC123",
-            "auth_token": seal(AUTH_TOKEN),
-            "phone_number": "+10000000000",
-            "webhook_trigger": {
-                "id": 1,
-                "path": "abc123",
-                "provider_type": "ngrok",
-                "ngrok_config": {"name": "n1", "domain": ngrok_domain, "region": "eu"},
-                "localhost_config": None,
-                "live_url": live_url,
-            },
-        },
+        "twilio": {"auth_token": seal(AUTH_TOKEN), "voice_url": voice_url},
     }
 
 
 OTHER_CHANNEL_TOKEN = "another-orgs-channel"
-FALLBACK_DOMAIN = "fallback.example.ngrok.io"
+PUBLIC_HOST = "staff.example.com"
+VOICE_URL = f"https://{PUBLIC_HOST}/voice/{CHANNEL_TOKEN}"
 
 
 @pytest.fixture
@@ -104,7 +88,7 @@ async def _signed_call_stream_token() -> str:
     from api.main import twilio_voice_webhook_channel
 
     response = await twilio_voice_webhook_channel(
-        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{FALLBACK_DOMAIN}")
+        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
     )
     (parameter,) = ET.fromstring(response.body).find("./Connect/Stream").findall("Parameter")
     return parameter.get("value")
@@ -125,30 +109,43 @@ def resolve_channel(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("live_url", "ngrok_domain", "signed_base_url", "stream_host"),
+    ("voice_url", "signed_base_url", "stream_host"),
     [
-        # live_url belongs to the webhook microservice and carries a /webhooks/ prefix that
-        # nginx routes elsewhere, so the bare ngrok domain wins whenever it is set.
-        ("https://live.example.ngrok.io/webhooks/abc123", "fallback.example.ngrok.io", "https://live.example.ngrok.io", "fallback.example.ngrok.io"),
-        (None, "fallback.example.ngrok.io", "https://fallback.example.ngrok.io", "fallback.example.ngrok.io"),
-        # Free-tier ngrok has no static domain; live_url's host is the active tunnel.
-        ("https://random-abc123.ngrok-free.dev/webhooks/abc123", None, "https://random-abc123.ngrok-free.dev", "random-abc123.ngrok-free.dev"),
+        ("https://calls.example.com/voice/tok", "https://calls.example.com", "calls.example.com"),
+        ("https://calls.example.com:8443/voice/tok", "https://calls.example.com:8443", "calls.example.com:8443"),
     ],
-    ids=["ngrok-domain-over-live-url", "ngrok-domain-only", "live-url-only"],
+    ids=["default-port", "explicit-port"],
 )
 async def test_signed_call_is_sent_to_the_channels_media_stream(
-    resolve_channel, live_url, ngrok_domain, signed_base_url, stream_host
+    resolve_channel, voice_url, signed_base_url, stream_host
 ):
-    """A 200 proves the signature was checked against the right tunnel URL."""
+    """A 200 proves the signature was checked against the channel's public address."""
     from api.main import twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=live_url, ngrok_domain=ngrok_domain))
+    resolve_channel(_twilio_channel(voice_url=voice_url))
 
     response = await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request(base_url=signed_base_url))
 
     assert response.status_code == 200
     stream_url = urlparse(ET.fromstring(response.body).find("./Connect/Stream").get("url"))
     assert (stream_url.scheme, stream_url.netloc, stream_url.path) == ("wss", stream_host, f"/voice/{CHANNEL_TOKEN}/stream")
+
+
+@pytest.mark.asyncio
+async def test_the_signature_uses_the_voice_url_host_and_the_requests_own_path(resolve_channel):
+    """A number still pointed at an older VoiceUrl reaches the route under another token;
+    only the host comes from the channel's voice_url, the path is the one Twilio called."""
+    from api.main import twilio_voice_webhook_channel
+
+    resolve_channel(_twilio_channel(voice_url="https://calls.example.com/voice/canonical-token"))
+    old_path = "/voice/token-from-an-old-voice-url"
+
+    response = await twilio_voice_webhook_channel(
+        CHANNEL_TOKEN,
+        request=_fake_request(url_path=old_path, base_url="https://calls.example.com"),
+    )
+
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -159,10 +156,10 @@ async def test_twilio_form_post_is_parsed_and_answered_with_twiml(resolve_channe
 
     from api.main import app
 
-    base_url = "https://fallback.example.ngrok.io"
+    base_url = f"https://{PUBLIC_HOST}"
     path = f"/voice/{CHANNEL_TOKEN}"
     call_parameters = {"CallSid": "CA123", "From": "+15550001111", "To": "+10000000000"}
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         response = await client.post(
@@ -181,10 +178,10 @@ async def test_twiml_carries_one_single_use_stream_token_bound_to_the_channel(re
     <Parameter>, so the token travels in both, and they must be the same token."""
     from api.main import stream_token_repository, twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     response = await twilio_voice_webhook_channel(
-        CHANNEL_TOKEN, request=_fake_request(base_url="https://fallback.example.ngrok.io")
+        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
     )
 
     # Parsing fails on any unescaped XML-special character in the URL or token.
@@ -205,7 +202,7 @@ async def test_signed_calls_filling_a_channels_quota_never_drop_another_channels
     """Every tenant holds its own channel's auth token and can sign any number of
     calls to its own route; that must only ever cost its own pending calls."""
     pending_token_of_another_channel = isolated_stream_token_repository.mint(bound_key=OTHER_CHANNEL_TOKEN)
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=FALLBACK_DOMAIN))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     oldest, middle, newest = [await _signed_call_stream_token() for _ in range(3)]
 
@@ -221,13 +218,13 @@ def _legacy_only_channel():
 
 
 def _channel_without_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io")
+    channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = None
     return channel
 
 
 def _channel_with_undecryptable_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io")
+    channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = AUTH_TOKEN
     return channel
 
@@ -238,8 +235,8 @@ def _channel_with_undecryptable_auth_token():
     [
         # Not signed by Twilio with this channel's auth token.
         (
-            lambda: _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"),
-            {"auth_token": "someone-elses-token", "base_url": "https://fallback.example.ngrok.io"},
+            lambda: _twilio_channel(voice_url=VOICE_URL),
+            {"auth_token": "someone-elses-token", "base_url": f"https://{PUBLIC_HOST}"},
             403, "Invalid Twilio signature",
         ),
         # A missing auth token must fail closed, never skip signature validation.
@@ -247,17 +244,15 @@ def _channel_with_undecryptable_auth_token():
         # An auth token the transport key cannot open fails closed the same way.
         (
             _channel_with_undecryptable_auth_token,
-            {"base_url": "https://fallback.example.ngrok.io"},
+            {"base_url": f"https://{PUBLIC_HOST}"},
             503, "Twilio auth not configured",
-        ),
-        (
-            lambda: _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=None),
-            {}, 503, "No tunnel domain configured for this channel's webhook_trigger.",
         ),
         # Django no longer accepts the removed legacy staff agent as a destination.
         (_legacy_only_channel, {}, 404, re.compile(r"(?i)legacy.*42|42.*legacy")),
     ],
-    ids=["bad-signature", "no-auth-token", "undecryptable-auth-token", "no-tunnel", "legacy-agent-only"],
+    ids=[
+        "bad-signature", "no-auth-token", "undecryptable-auth-token", "legacy-agent-only",
+    ],
 )
 async def test_call_is_refused_without_twiml(
     resolve_channel, isolated_stream_token_repository, channel, request_kwargs, status, detail
@@ -283,6 +278,27 @@ async def test_call_is_refused_without_twiml(
 
 
 @pytest.mark.asyncio
+async def test_a_channel_without_a_voice_url_is_refused(resolve_channel, isolated_stream_token_repository):
+    """No public base URL is configured: there is no address to validate the signature
+    against, so the call fails closed and mints nothing."""
+    from fastapi import HTTPException
+
+    from api.main import twilio_voice_webhook_channel
+
+    pending_token = isolated_stream_token_repository.mint(bound_key=CHANNEL_TOKEN)
+    resolve_channel(_twilio_channel(voice_url=None))
+
+    with pytest.raises(HTTPException) as refused:
+        await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request())
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        503,
+        "No public address configured for this channel.",
+    )
+    assert isolated_stream_token_repository.consume(pending_token, bound_key=CHANNEL_TOKEN) is True
+
+
+@pytest.mark.asyncio
 async def test_an_undecryptable_auth_token_is_logged_by_field_name_only(resolve_channel, captured_log_messages):
     from api.main import twilio_voice_webhook_channel
     from fastapi import HTTPException
@@ -291,7 +307,7 @@ async def test_an_undecryptable_auth_token_is_logged_by_field_name_only(resolve_
 
     with pytest.raises(HTTPException):
         await twilio_voice_webhook_channel(
-            CHANNEL_TOKEN, request=_fake_request(base_url="https://fallback.example.ngrok.io")
+            CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
         )
 
     logs = "\n".join(captured_log_messages)

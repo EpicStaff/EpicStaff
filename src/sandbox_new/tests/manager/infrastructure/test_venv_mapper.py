@@ -25,6 +25,7 @@ def make_row(**overrides):
         "libs": [],
         "hash": "1abc",
         "status": "completed",
+        "error_code": None,
         "error": None,
         "system_key": None,
         "created_at": datetime(2026, 10, 14, 11, 17, 37, tzinfo=UTC),
@@ -55,8 +56,16 @@ def test_to_domain_treats_a_null_libraries_column_as_empty():
     assert VenvMapper.to_domain(make_row(libs=None)).libs == []
 
 
-def test_to_domain_carries_the_error_text():
-    assert VenvMapper.to_domain(make_row(status="failed", error="uv blew up")).error == "uv blew up"
+def test_to_domain_carries_the_failure_code_and_text():
+    venv = VenvMapper.to_domain(
+        make_row(
+            status="failed",
+            error_code="package_not_found",
+            error="Package 'ghost' does not exist.",
+        )
+    )
+
+    assert (venv.error_code, venv.error) == ("package_not_found", "Package 'ghost' does not exist.")
 
 
 def test_dump_libs_round_trips_through_to_domain():

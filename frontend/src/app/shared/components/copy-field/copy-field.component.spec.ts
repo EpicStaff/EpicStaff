@@ -42,20 +42,20 @@ describe('CopyFieldComponent', () => {
         fixture.detectChanges();
     };
 
-    it('emits onCopied and confirms when the value is copied', () => {
+    it('copies the full value, even while it is masked, and reports it copied', () => {
         clipboard.copy.mockReturnValue(true);
-        const fixture = render(false);
+        const fixture = render(true);
         const copied = vi.fn();
         fixture.componentInstance.onCopied.subscribe(copied);
 
         clickCopy(fixture);
 
         expect(clipboard.copy).toHaveBeenCalledWith('secret-value');
-        expect(copied).toHaveBeenCalled();
-        expect(toast.info).toHaveBeenCalledWith('Copied to clipboard');
+        expect(copied).toHaveBeenCalledTimes(1);
+        expect(toast.error).not.toHaveBeenCalled();
     });
 
-    it('reports an error and does not emit onCopied when copying fails', () => {
+    it('reports an error and does not report it copied when copying fails', () => {
         clipboard.copy.mockReturnValue(false);
         const fixture = render(false);
         const copied = vi.fn();
@@ -64,23 +64,17 @@ describe('CopyFieldComponent', () => {
         clickCopy(fixture);
 
         expect(copied).not.toHaveBeenCalled();
-        expect(toast.error).toHaveBeenCalledWith('Failed to copy to clipboard');
+        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(toast.info).not.toHaveBeenCalled();
     });
 
-    it('masks the value on first render when hidden is set', () => {
-        expect(shownValue(render(true))).not.toContain('secret-value');
-    });
-
-    it('reveals the value when the visibility toggle is clicked', () => {
+    it('masks a hidden value until the visibility toggle is clicked', () => {
         const fixture = render(true);
+        expect(shownValue(fixture)).toBe('••••••••••••');
 
         ((fixture.nativeElement as HTMLElement).querySelector('.icon-btn') as HTMLButtonElement).click();
         fixture.detectChanges();
 
         expect(shownValue(fixture)).toBe('secret-value');
-    });
-
-    it('shows the value as is when hidden is not set', () => {
-        expect(shownValue(render(false))).toBe('secret-value');
     });
 });

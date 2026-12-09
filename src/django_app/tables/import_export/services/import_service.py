@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from django.db import transaction
 from loguru import logger
@@ -14,6 +14,7 @@ from user_audit.recorder import record_user_action
 
 from tables.import_export.archive import ImportArchive, InvalidArchiveError
 from tables.import_export.constants import DEPENDENCY_ORDER
+from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
@@ -21,9 +22,11 @@ from tables.import_export.preparation import prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
+from tables.validators.top_level_node_list_validator import assert_no_top_level_node_lists
 
 
 class ImportService:
@@ -63,7 +66,8 @@ class ImportService:
 
         id_mapper = IDMapper()
         denied_resources = set()
-        export_data = prepare_import_data(export_data)
+        assert_no_top_level_node_lists(export_data)
+        export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(
@@ -78,6 +82,8 @@ class ImportService:
         created_venv_ids: list[int] = []
         # Graph indexes are restored in the knowledge service, outside the transaction.
         created_graph_rag_ids: list[int] = []
+        # Document files are written to object storage, outside the transaction.
+        created_object_keys: list[str] = []
 
         try:
             with transaction.atomic():
@@ -111,6 +117,7 @@ class ImportService:
                             created_resources=created_resources,
                             created_venv_ids=created_venv_ids,
                             created_graph_rag_ids=created_graph_rag_ids,
+                            created_object_keys=created_object_keys,
                             archive=archive,
                             actor=actor,
                             **strategy_kwargs,
@@ -125,6 +132,7 @@ class ImportService:
         except Exception as error:
             VenvService().remove_upstream(created_venv_ids)
             remove_restored_graph_indexes(created_graph_rag_ids)
+            DocumentContentStorage.delete(created_object_keys)
             if isinstance(error, ArchiveLimitExceeded):
                 raise InvalidArchiveError(
                     {"code": "invalid_archive", "detail": str(error)}
@@ -234,26 +242,37 @@ class ImportService:
         return subgraph_ids
 
     def _topological_sort(self, graphs: list[dict], dependencies: dict) -> list[dict]:
-        """Sort graphs so dependencies come first"""
+        """Sort graphs so dependencies come first.
+
+        Kahn's algorithm over a reverse-dependency map, so the cost is linear in the
+        number of flows and subgraph references: an import file may hold a very large
+        number of flows, and this runs inside the import transaction.
+
+        Flows with no dependency keep file order; a flow is placed as soon as everything
+        it uses is placed, and flows unblocked by the same flow keep file order.
+        """
         graph_map = {graph["id"]: graph for graph in graphs}
 
+        dependents = defaultdict(list)
         in_degree = defaultdict(int)
         for graph_id, deps in dependencies.items():
             in_degree[graph_id] = len(deps)
+            for dependency_id in deps:
+                dependents[dependency_id].append(graph_id)
 
-        queue = [graph for graph in graphs if in_degree[graph["id"]] == 0]
+        queue = deque(graph for graph in graphs if in_degree[graph["id"]] == 0)
         sorted_graphs = []
 
         while queue:
-            current = queue.pop(0)
+            current = queue.popleft()
             sorted_graphs.append(current)
 
-            for graph_id, deps in dependencies.items():
-                if current["id"] in deps:
-                    deps.discard(current["id"])
-                    in_degree[graph_id] -= 1
-                    if in_degree[graph_id] == 0:
-                        queue.append(graph_map[graph_id])
+            # Popped, not read: a file that repeats a flow id must unblock its
+            # dependents once, not once per copy.
+            for dependent_id in dependents.pop(current["id"], ()):
+                in_degree[dependent_id] -= 1
+                if in_degree[dependent_id] == 0:
+                    queue.append(graph_map[dependent_id])
 
         if len(sorted_graphs) != len(graphs):
             raise ValueError("Circular graph dependency detected!")

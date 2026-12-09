@@ -25,13 +25,12 @@
   <a href="#-quick-setup">Quick Setup</a> •
   <a href="#key-features">Key Features</a> •
   <a href="https://github.com/EpicStaff/EpicStaff/issues">Report Bug</a>
-</div>
+</p>
 
-  <p align="center">
+<div align="center">
     <b>EpicStaff is a platform for building AI agent flows that operations teams own.</b>
     <br />
 The deployment model is self-hosted and source-available. Engineers connect EpicStaff to your internal systems through MCP and Python — the same way they would connect any other in-house service. The visual editor runs over a Django backend, so every node can be inspected, every step edited, and every decision the agent makes reviewed.
-     <div align="center">
    
 Our core philosophy: **We hide the complexity, not the logic.**
 
@@ -44,8 +43,8 @@ Our core philosophy: **We hide the complexity, not the logic.**
 Keep your coding agent. It writes tools, flows, and routing rules brilliantly — EpicStaff is the governed runtime they run in: session ledger, sandboxed execution, per-agent permissions, and a canvas your operations team can read.
 
 ---
- <p align="center">
-    
+<div align="center">
+
 ## Visual Agent Orchestrator in Action
 
 ![Watch the EpicStaff Demo](https://github.com/user-attachments/assets/1b4659da-a79a-4da7-ab33-745702befd75)
@@ -59,65 +58,34 @@ Agent workflows have an ownership problem. Today, most agent flows live in code 
 
 EpicStaff is built to close that gap: a platform where operations teams own the flows, engineers integrate the systems, and every decision an agent makes is reviewable and editable — without rebuilding from scratch.
 
-* **Visual Logic, Python Core:** Design flows in a drag-and-drop AI workflow editor; inject custom Python logic directly into any node.
-* **Cross-Flow Agent Context:** Built-in persistent agent memory (Redis/PostgreSQL) to retain context across multiple sessions.
 * **Production-Ready Persistence:** Built-in state management for user and organization variables.
-* **Django Multi-Agent Backend:** Powered by Django for robust, low-latency, and production-ready Pythonic agent orchestration.
+* **Django Multi-Agent Backend:** Powered by Django for robust, production-ready Pythonic agent orchestration.
 
 ---
 
 ## ⚡ Quick Setup
 
 Deploy self-hosted AI agents wherever you want to run them. EpicStaff runs in any environment you control — your laptop, your servers, your cloud.
-Follow these two steps to get the application running.
 
-### Step 1: Get the necessary tools
-Before we start, make sure you have these two applications installed:
-* **[Download & Install Git](https://git-scm.com/downloads)** (Required to download the app)
-* **[Download & Install Docker Desktop](https://www.docker.com/products/docker-desktop/)** (Required to run the app)
+You need **[Git](https://git-scm.com/downloads)** and **[Docker Desktop](https://www.docker.com/products/docker-desktop/)**. Then open a terminal (PowerShell on Windows) and run one command:
 
-### Step 2: Download and Setup
-Choose your operating system below, open your **Terminal** (or PowerShell on Windows), and **paste the entire block of code**. This command will automatically download EpicStaff, generate its configuration file with development defaults, and start the system.
-
+#### 🍎 macOS / 🐧 Linux
+```sh
+curl -fsSL https://raw.githubusercontent.com/EpicStaff/EpicStaff/main/scripts/install.sh | sh
+```
 #### 🪟 Windows (PowerShell)
-```
-git clone https://github.com/EpicStaff/EpicStaff.git; cd EpicStaff; docker run --rm -it -v "${PWD}:/repo" -w /repo python:3.12.10-slim sh -c "pip install -q --root-user-action=ignore --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev"; cd src; docker volume create sandbox_venvs; docker volume create crew_pgdata; docker volume create media_data; docker volume create opensearch_data; docker network create mcp-network; docker compose up --build
-```
-#### 🍎 macOS (Terminal)
-```
-git clone -b main https://github.com/EpicStaff/EpicStaff.git && cd EpicStaff && docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo python:3.12.10-slim sh -c "pip install -q --user --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev" && docker volume create sandbox_venvs && docker volume create crew_pgdata && docker volume create media_data && docker volume create opensearch_data && docker network create mcp-network && cd src && docker compose up --build
-```
-#### 🐧 Linux (Terminal)
-```
-git clone -b main https://github.com/EpicStaff/EpicStaff.git && cd EpicStaff && docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo python:3.12.10-slim sh -c "pip install -q --user --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup --dev" && docker volume create sandbox_venvs && docker volume create crew_pgdata && docker volume create media_data && docker volume create opensearch_data && docker network create mcp-network && cd src && docker compose up --build
+```powershell
+irm https://raw.githubusercontent.com/EpicStaff/EpicStaff/main/scripts/install.ps1 | iex
 ```
 
-These blocks build every image locally from the cloned source (`docker compose up --build`). The signature and SBOM checks under [How to verify a release](#how-to-verify-a-release) apply only to images pulled from `ghcr.io/epicstaff`, never to images built on your machine. To run the signed, digest-pinned images of a release instead, see [Running a verified release](#running-a-verified-release).
+The command clones EpicStaff into `./EpicStaff`, asks which optional features to turn on, writes `src/.env` with development defaults, and builds and starts every service. Once it is running, open http://localhost to start building. To read what it runs first, see [`scripts/install.sh`](scripts/install.sh) and [`scripts/install.ps1`](scripts/install.ps1).
 
-The blocks generate `src/.env` with `python scripts/envtool.py --setup --dev`, run inside a
-`python` container so only Docker is needed. It asks which optional features to turn on (chat,
-the audit trail and plugins) and fills in everything else. These are **development defaults, for trying
-EpicStaff on your own machine only**.
+**The development defaults are for trying EpicStaff on your own machine only.** For a server, upgrades and operations, see the wiki:
 
-**Before running EpicStaff in production, replace this development configuration.** On the
-server, from the cloned `EpicStaff` folder, run the same container with `--setup` and without
-`--dev`:
-
-```
-# Windows (PowerShell)
-docker run --rm -it -v "${PWD}:/repo" -w /repo python:3.12.10-slim sh -c "pip install -q --root-user-action=ignore --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup"
-# macOS / Linux
-docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo python:3.12.10-slim sh -c "pip install -q --user --disable-pip-version-check pyyaml==6.0.3 && python scripts/envtool.py --setup"
-```
-
-It asks for the public URL, how HTTPS is handled, which features to turn on, which release
-tag to pull and how long to keep sessions, conversations and audit events, and generates every password and key into `src/.env` (keep that file private). It sizes
-the server from the CPUs of the machine it runs on (change that, and the longest a code node may
-run, under advanced settings). Run it again later to turn
-features on or off, tune those limits, add settings a newer release introduced, or start over; it
-keeps the existing credentials, because the databases were created with them.
-
-Once running, open http://localhost to start building.
+- [How to install EpicStaff](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Install-EpicStaff) — production settings and the signed release bundle
+- [How to upgrade EpicStaff](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Upgrade-EpicStaff)
+- [How to change resource limits](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Change-Resource-Limits) — memory, CPU and log limits of the containers
+- [How to verify a release](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Verify-a-Release) — image signatures and SBOMs
 
 <details>
 <summary>Alternative Setup Options</summary>
@@ -131,97 +99,6 @@ EpicStaff can be configured and launched using alternative setup methods:
 
 **For more [details](https://github.com/EpicStaff/EpicStaff/wiki)**
 </details>
-
----
-
-## 🔄 Updating
-
-An install from the Quick Setup runs images it built from source. To move it to a newer
-release, check out that release and run its published images instead. Pick the version from
-the [Releases](https://github.com/EpicStaff/EpicStaff/releases) page:
-
-```bash
-cd EpicStaff
-git fetch --tags
-git checkout vX.Y.Z
-```
-
-In `src/.env`, set `IMAGE_TAG=vX.Y.Z` (the same release), and add any variable the new
-`src/.env.example` marks as required that your `src/.env` does not have yet — compose names a
-missing one and refuses to start. Then:
-
-```bash
-cd src
-docker compose pull
-docker compose up -d
-```
-
-`docker compose pull` fetches that release's `ghcr.io/epicstaff/*` images and `up -d`
-recreates the services from them; `django_app` applies database migrations as it starts.
-
-- **Always set `IMAGE_TAG` to an explicit release.** With the default `latest`, the pulled
-  images and the ones you built share the name `ghcr.io/epicstaff/<service>:latest`, so a pull
-  silently replaces your build with whatever `latest` points to at that moment.
-- **Do not add `--build` from now on** — it rebuilds from source under the same name and
-  replaces the images you pulled.
-- **Back up your volumes first.** Migrations change the database on start, and there is no
-  downgrade path.
-
-If you run a [verified release](#running-a-verified-release), update by repeating those steps
-with the new release's tag and files.
-
----
-
-## How to verify a release
-
-From v1.2.0 onward, every EpicStaff-built image (`ghcr.io/epicstaff/*`) shipped in a tagged release is pinned by digest in that release's `docker-compose.yaml` and signed keylessly via [Sigstore cosign](https://github.com/sigstore/cosign), using GitHub Actions OIDC as the identity provider — no private key material is involved. Each image also carries an attached SPDX Software Bill of Materials (SBOM), generated with [syft](https://github.com/anchore/syft) and attested with cosign. To verify an image, install `cosign` and run it against the exact `image:` reference from the release's `docker-compose.yaml`, checking that it was signed by this repo's `build-and-push.yml` workflow via the GitHub Actions OIDC issuer:
-
-> **Note on the certificate identity:** `publish_release.yml` (which drives every release) can be started two ways — a `push` of a `vX.Y.Z` tag, or a manual `workflow_dispatch` run against an existing tag. The Fulcio certificate embedded in the signature encodes the git ref of the *top-level workflow run* at the moment it started, not the tag that was later checked out inside a job step. For a tag push that ref genuinely is `refs/tags/vX.Y.Z`. For a manual `workflow_dispatch` run it is whatever branch was selected in the "Run workflow" UI (`refs/heads/<branch>`, `main` by default — always dispatch releases from `main` unless you have a specific reason not to). The regexes below accept both forms so the verify command succeeds regardless of which trigger produced the release. The `heads/.+` alternative is not as open as it looks: `build-and-push.yml` only performs cosign signing when invoked with its `is_release` input set to `true`, and `publish_release.yml` is the sole caller that sets it — every other trigger, including ordinary branch/`main` pushes and ad-hoc manual runs of `build-and-push.yml` itself, produces no signature at all. So a `heads/<branch>` certificate identity can only ever come from a manual `workflow_dispatch` of `publish_release.yml`, never from an arbitrary test branch.
-
-```bash
-cosign verify \
-  --certificate-identity-regexp "^https://github.com/EpicStaff/EpicStaff/\.github/workflows/build-and-push\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+|heads/.+)$" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  ghcr.io/epicstaff/django_app@sha256:<digest-from-compose-file>
-```
-
-To inspect the attached SBOM instead of (or in addition to) the signature, use `cosign verify-attestation` with the same identity flags and `--type spdxjson`:
-
-```bash
-cosign verify-attestation \
-  --type spdxjson \
-  --certificate-identity-regexp "^https://github.com/EpicStaff/EpicStaff/\.github/workflows/build-and-push\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+|heads/.+)$" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  ghcr.io/epicstaff/django_app@sha256:<digest-from-compose-file> \
-  | jq -r '.payload | @base64d | fromjson | .predicate' > django_app.spdx.json
-```
-
-The release's `docker-compose.yaml` and `.env.example` are signed as well, because the compose file is what decides *which* digests you run: an altered copy could point at an older, genuinely signed EpicStaff image and every per-image check above would still pass. Each file ships with a Sigstore bundle (`<file>.sigstore.json`) produced by `cosign sign-blob` in `publish_release.yml`, so the certificate identity names that workflow rather than `build-and-push.yml`. Verify the files before using them:
-
-```bash
-cosign verify-blob \
-  --bundle docker-compose.yaml.sigstore.json \
-  --certificate-identity-regexp "^https://github.com/EpicStaff/EpicStaff/\.github/workflows/publish_release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+|heads/.+)$" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  docker-compose.yaml
-```
-
-Repeat with `.env.example` and `.env.example.sigstore.json`. A modified file, including one whose digests were swapped for another release's, fails this check.
-
-### Running a verified release
-
-The two files attached to a release, `docker-compose.yaml` and `.env.example`, are for verifying its digests and signatures only. They are not a standalone install: the compose file mounts configuration from the source tree next to it (`redis.conf`, the `nginx/` templates, start-up scripts and certificates, and more for the optional profiles), none of it is in the download, and unpacked into an empty folder the stack does not start. Running a release requires the source at that tag. Use the compose file as an overlay on a clone of the same tag, so `docker compose up` pulls the digest-pinned images you just verified instead of building from source:
-
-```bash
-git clone -b vX.Y.Z https://github.com/EpicStaff/EpicStaff.git && cd EpicStaff
-# Download docker-compose.yaml and docker-compose.yaml.sigstore.json from the
-# vX.Y.Z release page into a separate folder, verify them as shown above, then:
-cp /path/to/downloaded/docker-compose.yaml src/docker-compose.yaml
-```
-
-Prepare a production `src/.env` with `envtool.py --setup` as described under the Quick Setup, create the volumes and network as in the Quick Setup block for your OS, and finish with `docker compose up` instead of `docker compose up --build`. Nothing is built: each `ghcr.io/epicstaff/*` service is pulled by the digest pinned in the file, and the image checks above apply to exactly what runs.
-
-Each container keeps at most 50 MB of logs (five rotated 10 MB files, set by `x-bounded-logs` in `src/docker-compose.yaml`); older lines are dropped. To keep a longer history, raise `max-size` / `max-file` there or ship the logs to your own collector.
 
 ---
 

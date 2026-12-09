@@ -31,7 +31,7 @@ import {
     UserAvatarComponent,
 } from '@shared/components';
 import { ActionCode, ApiKeyStatus, GetApiKeyWithOwnerResponse, ResourceCode } from '@shared/models';
-import { getRelativeTime } from '@shared/utils';
+import { extractServerMessage, getRelativeTime } from '@shared/utils';
 import { combineLatest, debounceTime, distinctUntilChanged, EMPTY, forkJoin, map, of, switchMap } from 'rxjs';
 import { catchError, finalize } from 'rxjs/operators';
 
@@ -169,7 +169,7 @@ export class ApiKeysTabComponent {
             filterServerSide: true,
             defaultValues: this.activeOrgDefault(),
         },
-        { key: 'key', label: 'Key', width: 'minmax(140px, 1.2fr)' },
+        { key: 'key', label: 'API key', width: 'minmax(140px, 1.2fr)' },
         { key: 'created', label: 'Created', width: 'minmax(110px, 1fr)' },
         { key: 'expires', label: 'Expires', width: 'minmax(100px, 1fr)' },
         { key: 'lastUsed', label: 'Last Used', width: 'minmax(100px, 1fr)' },
@@ -298,7 +298,7 @@ export class ApiKeysTabComponent {
         const activeRows = this.selectedItems().filter((r) => r['status'] === ApiKeyStatus.ACTIVE);
         const count = activeRows.length;
         if (!count) {
-            if (isSomeRevoked) this.toast.info('All selected keys are already revoked');
+            if (isSomeRevoked) this.toast.info('All selected API keys are already revoked');
             return;
         }
 
@@ -324,9 +324,10 @@ export class ApiKeysTabComponent {
             .subscribe((results) => {
                 const failed = results.filter((ok) => !ok).length;
                 const succeeded = count - failed;
-                if (isSomeRevoked) this.toast.info('Some selected keys were already revoked');
-                if (succeeded > 0) this.toast.success(`${succeeded} ${succeeded === 1 ? 'key' : 'keys'} revoked`);
-                if (failed > 0) this.toast.error(`${failed} ${failed === 1 ? 'key' : 'keys'} failed to revoke`);
+                if (isSomeRevoked) this.toast.info('Some selected API keys were already revoked');
+                if (succeeded > 0)
+                    this.toast.success(`${succeeded} ${succeeded === 1 ? 'API key' : 'API keys'} revoked`);
+                if (failed > 0) this.toast.error(`${failed} ${failed === 1 ? 'API key' : 'API keys'} failed to revoke`);
                 this.reload();
             });
     }
@@ -359,8 +360,9 @@ export class ApiKeysTabComponent {
             .subscribe((results) => {
                 const failed = results.filter((ok) => !ok).length;
                 const succeeded = count - failed;
-                if (succeeded > 0) this.toast.success(`${succeeded} ${succeeded === 1 ? 'key' : 'keys'} deleted`);
-                if (failed > 0) this.toast.error(`${failed} ${failed === 1 ? 'key' : 'keys'} failed to delete`);
+                if (succeeded > 0)
+                    this.toast.success(`${succeeded} ${succeeded === 1 ? 'API key' : 'API keys'} deleted`);
+                if (failed > 0) this.toast.error(`${failed} ${failed === 1 ? 'API key' : 'API keys'} failed to delete`);
                 this.reload();
             });
     }
@@ -379,7 +381,7 @@ export class ApiKeysTabComponent {
                     this.toast.success(`"${row['name']}" was revoked`);
                     this.bulkButton().nativeElement.focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to revoke API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to revoke API key'),
             });
     }
 
@@ -397,7 +399,7 @@ export class ApiKeysTabComponent {
                     this.toast.success(`"${row['name']}" was deleted`);
                     this.bulkButton().nativeElement.focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to delete API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to delete API key'),
             });
     }
 

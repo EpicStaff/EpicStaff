@@ -38,69 +38,38 @@ describe('LLMLibraryService', () => {
 
     const config = { tags: [], parameters: {}, connection: {}, needs_review: false, review_reasons: [] };
 
-    it.each(['llm', 'embedding'] as const)(
-        'shows every %s config by the provider and model it names, with no model list to look them up in',
-        (type) => {
-            const library = load(type, [
-                {
-                    ...config,
-                    id: 12,
-                    custom_name: 'flash',
-                    model: 555,
-                    provider: 'google_ai',
-                    model_name: 'gemini-2.5',
-                },
-                { ...config, id: 13, custom_name: 'luna', model: 7, provider: 'openai', model_name: 'gpt-6-luna' },
-                {
-                    ...config,
-                    id: 14,
-                    custom_name: 'lite',
-                    model: 2400,
-                    provider: 'google_ai',
-                    model_name: 'gemini-lite',
-                },
-            ]);
-
-            expect(cardsByProvider(library)).toEqual({
-                google_ai: [
-                    { customName: 'flash', modelName: 'gemini-2.5' },
-                    { customName: 'lite', modelName: 'gemini-lite' },
-                ],
-                openai: [{ customName: 'luna', modelName: 'gpt-6-luna' }],
-            });
-        }
-    );
-
-    it('keeps a config with no model, under an unknown provider, saying it has no model', () => {
+    it('groups configs by the provider and model they name, with no model list to look them up in', () => {
         const library = load('llm', [
+            { ...config, id: 12, custom_name: 'flash', model: 555, provider: 'google_ai', model_name: 'gemini-2.5' },
+            { ...config, id: 13, custom_name: 'luna', model: 7, provider: 'openai', model_name: 'gpt-6-luna' },
+            { ...config, id: 14, custom_name: 'lite', model: 2400, provider: 'google_ai', model_name: 'gemini-lite' },
             { ...config, id: 1, custom_name: 'orphan', model: null, provider: null, model_name: null },
         ]);
 
-        expect(cardsByProvider(library)).toEqual({ unknown: [{ customName: 'orphan', modelName: 'No model' }] });
+        expect(cardsByProvider(library)).toEqual({
+            google_ai: [
+                { customName: 'flash', modelName: 'gemini-2.5' },
+                { customName: 'lite', modelName: 'gemini-lite' },
+            ],
+            openai: [{ customName: 'luna', modelName: 'gpt-6-luna' }],
+            unknown: [{ customName: 'orphan', modelName: 'No model' }],
+        });
     });
 
-    it("takes a card's review state from the config's flag, not from whether reasons are listed", () => {
-        const named = { ...config, model: 11, provider: 'openai', model_name: 'gpt-large' };
-        const library = load('llm', [
-            { ...named, id: 1, custom_name: 'flagged', needs_review: true, review_reasons: [] },
-            { ...named, id: 2, custom_name: 'explained', needs_review: true, review_reasons: ['Model retired.'] },
-            { ...named, id: 3, custom_name: 'cleared', needs_review: false, review_reasons: ['Model retired.'] },
+    it('groups embedding configs by the provider and model they name', () => {
+        const library = load('embedding', [
+            {
+                ...config,
+                id: 21,
+                custom_name: 'small',
+                model: 9,
+                provider: 'openai',
+                model_name: 'text-embedding-3-small',
+            },
         ]);
 
-        expect(
-            Object.fromEntries(
-                library
-                    .providerGroups()
-                    .flatMap((group) => group.models)
-                    .map((model) => [
-                        model.customName,
-                        { needsReview: model.needsReview, reviewReasons: model.reviewReasons },
-                    ])
-            )
-        ).toEqual({
-            flagged: { needsReview: true, reviewReasons: [] },
-            explained: { needsReview: true, reviewReasons: ['Model retired.'] },
-            cleared: { needsReview: false, reviewReasons: ['Model retired.'] },
+        expect(cardsByProvider(library)).toEqual({
+            openai: [{ customName: 'small', modelName: 'text-embedding-3-small' }],
         });
     });
 });

@@ -12,6 +12,7 @@ import {
     SelectComponent,
     SelectItem,
     TemplateTextareaComponent,
+    ToggleSwitchComponent,
     TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -58,6 +59,7 @@ interface RagChoice {
         TemplateTextareaComponent,
         TooltipComponent,
         HelpTooltipComponent,
+        ToggleSwitchComponent,
         AppSvgIconComponent,
         CopyButtonComponent,
         ColumnResizeDividerComponent,
@@ -155,6 +157,8 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
         if (id == null || this.rags().some((rag) => rag.rag_id === id && rag.rag_type === type)) return String(type);
         return type == null ? `RAG #${String(id)}` : `${String(type)} (RAG #${String(id)})`;
     };
+    protected readonly continueOnSearchErrorHelp =
+        'If the knowledge search fails (the knowledge service or the embedding model is unavailable, or the RAG is not ready), the node outputs a note that the search is unavailable and the flow goes on. The session shows the error and its cause. A missing query still stops the run.';
 
     constructor() {
         super();
@@ -196,6 +200,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
             knowledge_collection: [data.source_collection],
             rag: this.fb.control<RagChoice | null>(null),
             query: [data.query ?? '', Validators.required],
+            continue_on_search_error: [data.continue_on_search_error ?? false],
         });
 
         initializeInputMap(form, node.input_map as Record<string, unknown> | null | undefined, this.fb);
@@ -256,6 +261,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
                 query: this.form.value.query ?? '',
                 search_method: graphMethod,
                 search_configs: searchConfigs,
+                continue_on_search_error: this.form.value.continue_on_search_error ?? false,
             },
         };
     }

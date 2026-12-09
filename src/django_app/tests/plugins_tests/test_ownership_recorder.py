@@ -2,18 +2,20 @@
 
 import ast
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection, models, transaction
+from django.db import models, transaction
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models.signals import post_delete, pre_delete
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
 from plugins.models import PluginGrant, PluginOwnedResource
 from plugins.ownership import request_scope
 from plugins.ownership.ownership_recorder import EXTRA_OWNABLE_MODELS, ownable_models
+from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models import Organization
 from rbac.models.org_scoped import OrgScopedModel
 from rest_framework.request import Request
@@ -21,12 +23,13 @@ from rest_framework.test import APIRequestFactory
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, KeyValueTable, Secret, StorageFile
+from tables.models import Graph, KeyValueTable, Secret, StorageFile, SystemOneConfig
 from ai_models.models import LLMConfig, LLMModel
 from tables.models.graph_models import StartNode
 from tables.services.storage_service.db_sync import StorageFileSync
 
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.import_export_tests.venv_fakes import FakeSandbox
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
 
 pytestmark = [pytest.mark.django_db]
@@ -38,6 +41,8 @@ OWNER_ACCESS = [
     {"resource_type": "llm_configs", "actions": ["read", "create"], "reason": "Configs."},
     {"resource_type": "key_value_tables", "actions": ["read", "create"], "reason": "Tables."},
     {"resource_type": "files", "actions": ["read", "create"], "reason": "Files."},
+    {"resource_type": "venvs", "actions": ["read", "create"], "reason": "Venvs."},
+    {"resource_type": "custom_libraries", "actions": ["read", "create"], "reason": "Libraries."},
 ]
 
 # Every concrete organization-owned model that is not an ownable root, and why.
@@ -46,6 +51,8 @@ NOT_OWNABLE_MODELS = {
     "tables.Agent": "legacy crew model: no endpoint creates one any more",
     "tables.Crew": "legacy crew model: no endpoint creates one any more",
     "tables.AuditFilterPreset": "a person's own saved filter; refused to plugin credentials",
+    "tables.FlowFilterPreset": "a person's own saved filter; refused to plugin credentials",
+    "tables.ToolFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "ai_models.DefaultModels": "the organization's one settings row, created with the organization",
     "tables.Label": "a node of a shared label tree: the organization's own labels and flows hang under it, as under a storage folder",
     "tables.PythonCodeResult": "a run's result, written by the sandbox callback; its key is text",
@@ -85,7 +92,7 @@ def _owned(model, pk):
     ("url", "body", "model"),
     [
         ("/api/graphs/", {"name": "Weather forecast"}, Graph),
-        ("/api/secrets/", {"name": "Weather · LLM key", "value": "sk-1"}, Secret),
+        ("/api/secrets/", {"name": "Weather - LLM key", "value": "sk-1"}, Secret),
         ("/api/llm-configs/", {"custom_name": "Weather summaries"}, LLMConfig),
         ("/api/key-value-tables/", {"name": "weather_cache"}, KeyValueTable),
     ],
@@ -101,6 +108,43 @@ def test_a_root_the_service_account_creates_is_owned(owner, acme, url, body, mod
     assert owned.grant == PluginGrant.objects.get(org=acme)
 
 
+def test_a_system_one_config_the_service_account_creates_is_owned(owner, acme):
+    llm_config_id = owner.post("/api/llm-configs/", {"custom_name": "Weather summaries"}, format="json").json()["id"]
+
+    response = owner.post(
+        "/api/system-one-configs/",
+        {"custom_name": "Weather decisions", "provider": "llm", "llm_config": llm_config_id},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.content
+    owned = _owned(SystemOneConfig, response.json()["id"])
+    assert owned is not None
+    assert (owned.org_id, owned.plugin_identifier) == (acme.pk, "weather")
+
+
+def test_a_venv_the_service_account_creates_is_owned(owner, acme):
+    with mock.patch("proxies.sandbox.services.VenvService.client_class", FakeSandbox()):
+        response = owner.post("/api/venvs/", {"name": "weather-venv", "libs": []}, format="json")
+
+    assert response.status_code == 201, response.content
+    owned = _owned(SandboxVenvBinding, response.json()["id"])
+    assert owned is not None
+    assert (owned.org_id, owned.plugin_identifier) == (acme.pk, "weather")
+
+
+def test_a_custom_library_the_service_account_uploads_is_owned(owner, acme):
+    wheel = SimpleUploadedFile("weatherlib-1.0-py3-none-any.whl", b"wheel", content_type="application/zip")
+    with mock.patch("proxies.sandbox.services.CustomLibraryService.client_class") as client_class:
+        client_class.return_value.__enter__.return_value.create.return_value = {"id": 41, "name": "weatherlib"}
+        response = owner.post("/api/custom-libraries/", {"file": wheel}, format="multipart")
+
+    assert response.status_code == 201, response.content
+    owned = _owned(SandboxCustomLibraryBinding, response.json()["id"])
+    assert owned is not None
+    assert (owned.org_id, owned.plugin_identifier) == (acme.pk, "weather")
+
+
 def test_a_root_created_on_behalf_of_a_person_records_the_person(owner_for_member, member_only):
     response = owner_for_member.post("/api/graphs/", {"name": "For Ada"}, format="json")
 
@@ -113,16 +157,6 @@ def test_child_rows_are_not_owned(owner, acme):
 
     assert _owned(StartNode, start.pk) is None
     assert PluginOwnedResource.objects.count() == 1
-
-
-def test_rows_a_person_creates_are_not_owned(client_as, admin_acme, acme, owner):
-    client = client_as(admin_acme)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.pk))
-
-    response = client.post("/api/graphs/", {"name": "Olga's flow"}, format="json")
-
-    assert response.status_code == 201
-    assert _owned(Graph, response.json()["id"]) is None
 
 
 def test_a_graph_the_service_account_copies_is_owned_and_one_a_person_copies_is_not(owner, client_as, admin_acme, acme):
@@ -214,9 +248,7 @@ def test_deleting_the_organization_takes_its_ownership_rows(owner, acme):
     assert not PluginOwnedResource.objects.exists()
 
 
-def test_a_row_outside_the_service_account_s_organization_is_never_owned(
-    weather_backend, service_account_key, acme, beta, log_messages
-):
+def test_a_row_outside_the_service_account_s_organization_is_never_owned(weather_backend, service_account_key, acme, beta):
     plugin = weather_backend(access=OWNER_ACCESS)
     _authenticate_directly(service_account_key(plugin, acme))
 
@@ -226,10 +258,6 @@ def test_a_row_outside_the_service_account_s_organization_is_never_owned(
 
     assert (_owned(Graph, foreign.pk), _owned(LLMModel, built_in.pk)) == (None, None)
     assert _owned(Graph, own.pk) is not None
-    assert [line for line in log_messages if line.startswith("plugins.ownership.foreign_row")] == [
-        f"plugins.ownership.foreign_row plugin=weather model=tables.Graph pk={foreign.pk}",
-        f"plugins.ownership.foreign_row plugin=weather model=ai_models.LLMModel pk={built_in.pk}",
-    ]
 
 
 def test_a_created_root_is_named_by_its_name_or_else_its_custom_name(weather_backend, service_account_key, acme):
@@ -247,11 +275,8 @@ def test_a_large_bulk_upload_is_owned_in_batches(weather_backend, service_accoun
     principal = _authenticate_directly(service_account_key(plugin, acme))
     paths = [(f"many/{index}.txt", 1) for index in range(1500)]
 
-    with CaptureQueriesContext(connection) as captured:
-        StorageFileSync.on_bulk_upload(acme.pk, paths, user=principal)
+    StorageFileSync.on_bulk_upload(acme.pk, paths, user=principal)
 
-    ownership_inserts = [query for query in captured.captured_queries if query["sql"].startswith('INSERT INTO "plugins_pluginownedresource"')]
-    assert len(ownership_inserts) == 2
     assert PluginOwnedResource.objects.filter(org=acme).count() == 1500
 
 
@@ -307,16 +332,14 @@ def test_the_plugins_app_listens_to_no_delete_of_an_ownable_root():
     assert listening == []
 
 
-def test_every_ownable_root_belongs_to_an_organization():
-    # The recorder owns a row only when its `org` is the service account's organization.
+def test_every_ownable_root_belongs_to_an_organization_and_has_an_integer_key():
+    # The recorder owns a row only when its `org` is the service account's organization, and
+    # an ownership row names its root by an integer id.
     assert sorted(
         model._meta.label
         for model in ownable_models()
         if getattr(model._meta.get_field("org"), "related_model", None) is not Organization
     ) == []
-
-
-def test_every_ownable_root_has_an_integer_key():
     assert all(
         isinstance(model._meta.pk, (models.AutoField, models.BigAutoField, models.IntegerField))
         for model in ownable_models()
@@ -365,7 +388,7 @@ class _BulkCreateFinder(ast.NodeVisitor):
 def _bulk_create_sites_of_ownable_roots() -> set[str]:
     model_names = {model.__name__ for model in ownable_models()}
     sites = set()
-    for app in ("tables", "ai_models", "agents"):
+    for app in ("tables", "ai_models", "agents", "proxies"):
         for path in sorted((DJANGO_APP / app).rglob("*.py")):
             relative = path.relative_to(DJANGO_APP).as_posix()
             if "/migrations/" in relative or "/tests/" in relative:

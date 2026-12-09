@@ -4,10 +4,13 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import transaction
 from django.db.models import Q
 from loguru import logger
+from rest_framework.exceptions import ValidationError
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models import UserAction
 from tables.clients import KnowledgeClient
+from tables.clients.errors import ClientError, ClientNotAvailableError, ClientTimeoutError
 from tables.constants.knowledge_constants import (
+    DOCUMENT_CONTENT_CHANGED_REASON,
     GRAPHRAG_DEFAULT_CHUNK_OVERLAP,
     GRAPHRAG_DEFAULT_CHUNK_SIZE,
     GRAPHRAG_DEFAULT_CHUNK_STRATEGY,
@@ -15,6 +18,10 @@ from tables.constants.knowledge_constants import (
     GRAPHRAG_DEFAULT_INPUT_FILE_TYPE,
     GRAPHRAG_DEFAULT_MAX_CLUSTER_SIZE,
     GRAPHRAG_DEFAULT_MAX_GLEANINGS,
+    GRAPHRAG_MAX_CHUNK_OVERLAP,
+    GRAPHRAG_MAX_CHUNK_SIZE,
+    GRAPHRAG_MIN_CHUNK_OVERLAP,
+    GRAPHRAG_MIN_CHUNK_SIZE,
 )
 from tables.exceptions import (
     CollectionNotFoundException,
@@ -33,11 +40,14 @@ from tables.models.knowledge_models import (
     GraphRagIndexConfig,
     SourceCollection,
 )
+from tables.services.knowledge_services.chunking_rules import chunk_size_and_overlap_errors
 from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
 )
 from user_audit.recorder import record_user_action
+
+_INDEX_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 class GraphRagService:
@@ -262,19 +272,42 @@ class GraphRagService:
         return rag
 
     @staticmethod
-    def validate_merged_chunk_params(index_config, overrides: dict[str, Any]) -> None:
-        """Check chunk_overlap < chunk_size on the stored config merged with `overrides`.
+    def validate_chunk_params(chunk_size: int, chunk_overlap: int) -> None:
+        """Check a GraphRAG chunk size and overlap against the GraphRAG chunking rule.
+
+        The single rule for GraphRAG index configs, used by the index-config update and
+        the collection import: the size and overlap within their bounds, and the overlap
+        at most `chunking_rules.max_chunk_overlap(chunk_size)`.
 
         Raises:
-            InvalidChunkParametersException: If the merged overlap is not below the size
+            InvalidChunkParametersException: Its detail lists each broken rule under the
+                field it concerns.
         """
-        chunk_size = overrides.get("chunk_size") or index_config.chunk_size
-        chunk_overlap = overrides.get("chunk_overlap") or index_config.chunk_overlap
-        if chunk_overlap >= chunk_size:
-            reason = "'chunk_overlap' must be less than 'chunk_size'"
-            raise InvalidChunkParametersException(
-                errors=[{"field": "chunk_overlap", "value": chunk_overlap, "reason": reason}],
-            )
+        errors = chunk_size_and_overlap_errors(
+            chunk_size,
+            chunk_overlap,
+            size_bounds=(GRAPHRAG_MIN_CHUNK_SIZE, GRAPHRAG_MAX_CHUNK_SIZE),
+            overlap_bounds=(GRAPHRAG_MIN_CHUNK_OVERLAP, GRAPHRAG_MAX_CHUNK_OVERLAP),
+        )
+        if errors:
+            raise InvalidChunkParametersException(errors)
+
+    @classmethod
+    def validate_merged_chunk_params(cls, index_config, overrides: dict[str, Any]) -> None:
+        """Check the stored config merged with `overrides` with `validate_chunk_params`.
+
+        A field missing from `overrides`, or sent as None, keeps its stored value.
+
+        Raises:
+            InvalidChunkParametersException: If the merged size or overlap breaks the rule
+        """
+        merged = {
+            field: getattr(index_config, field)
+            if overrides.get(field) is None
+            else overrides[field]
+            for field in ("chunk_size", "chunk_overlap")
+        }
+        cls.validate_chunk_params(**merged)
 
     @classmethod
     @transaction.atomic
@@ -360,9 +393,13 @@ class GraphRagService:
         found_ids = {d.document_id for d in documents}
         missing_ids = set(document_ids) - found_ids
         if missing_ids:
-            raise GraphRagDocumentNotFoundException(
-                f"Documents not found or don't belong to"
-                f" GraphRag {rag.graph_rag_id}: {sorted(missing_ids)}"
+            message = (
+                f"Documents not found or don't belong to GraphRag {rag.graph_rag_id}:"
+                f" {sorted(missing_ids)}"
+            )
+            raise ValidationError(
+                {"document_ids": [message]},
+                code=GraphRagDocumentNotFoundException.default_code,
             )
 
         completed_document_deleted = documents.filter(
@@ -422,6 +459,73 @@ class GraphRagService:
         )
 
         return {"graph_rag_id": graph_rag_id, "document_id": document_id}
+
+    @staticmethod
+    def mark_documents_content_changed(document_ids: list[int]) -> None:
+        """Outdate every indexed document of each graph that had indexed one of these documents.
+
+        A graph cannot drop one document's contribution, so its next run must rebuild it
+        from all of its documents, as after an indexed document is deleted. A graph whose
+        indexed documents all hold again the content it was built from is no longer
+        outdated by the change, and is up to date again when nothing else outdated it.
+        """
+        status = GraphRagDocument.Status
+        rags = GraphRag.objects.filter(
+            graph_rag_documents__document_id__in=document_ids,
+            graph_rag_documents__status__in=[status.COMPLETED, status.OUTDATED],
+        ).distinct()
+        code, detail = DOCUMENT_CONTENT_CHANGED_REASON
+        for rag in rags:
+            indexed_links = rag.graph_rag_documents.filter(
+                status__in=[status.COMPLETED, status.OUTDATED]
+            ).select_related("document__document_content")
+            built_from_current_content = all(
+                _holds_indexed_content(link.document, link.indexed_content_hash)
+                for link in indexed_links
+            )
+            if built_from_current_content:
+                if code not in rag.outdated_reasons:
+                    continue
+                rag.outdated_reasons.pop(code)
+                if not rag.outdated_reasons:
+                    rag.graph_rag_documents.filter(status=status.OUTDATED).update(
+                        status=status.COMPLETED
+                    )
+            else:
+                GraphRagService._mark_completed_documents_outdated(rag)
+                rag.add_outdated_reason(code, detail)
+            rag.update_rag_status()
+            rag.save(update_fields=["outdated_reasons", "rag_status"])
+
+    @staticmethod
+    def lock_rags_of_documents(document_ids: list[int]) -> None:
+        """Lock the graph RAGs that index these documents until the transaction ends.
+
+        knowledge_new claims a run's documents and reads their files under the same row
+        lock, so once this returns a run has either recorded its documents and read the
+        files or waits for this transaction to finish.
+        """
+        rag_ids = GraphRagDocument.objects.filter(document_id__in=document_ids).values(
+            "graph_rag_id"
+        )
+        list(
+            GraphRag.objects.select_for_update()
+            .filter(pk__in=rag_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+    @staticmethod
+    def indexing_collection_names(document_ids: list[int]) -> set[str]:
+        """Return the names of the collections whose graph RAG is indexing one of these documents now."""
+        links = GraphRagDocument.objects.filter(document_id__in=document_ids).select_related(
+            "graph_rag__base_rag_type__source_collection"
+        )
+        return {
+            link.graph_rag.base_rag_type.source_collection.collection_name
+            for link in links
+            if link.graph_rag_document_id in link.graph_rag.indexing_document_config_ids
+        }
 
     @staticmethod
     def sync_status_after_document_removal(rag: GraphRag, indexed_document_deleted: bool) -> None:
@@ -528,6 +632,35 @@ class GraphRagService:
         }
 
     @staticmethod
+    def delete_indexes(graph_rag_ids: list[int]) -> None:
+        """Drop the knowledge service's index files of GraphRAGs whose rows are already gone.
+
+        Call it after the deleting transaction commits, so a failure can't bring
+        the rows back: a knowledge-service error is logged per id, and that
+        index stays behind in storage. Callers wait for these calls, hence the
+        short timeout. Once the service is unreachable or times out, the
+        remaining ids are logged and not attempted, so a caller waits for one
+        timeout rather than one per GraphRAG.
+        """
+        with KnowledgeClient(timeout=_INDEX_CLEANUP_TIMEOUT_SECONDS) as client:
+            for position, graph_rag_id in enumerate(graph_rag_ids):
+                try:
+                    client.delete(strategy=RAGStrategy.GRAPH, rag_id=graph_rag_id)
+                except (ClientNotAvailableError, ClientTimeoutError) as error:
+                    logger.warning(
+                        "Knowledge service is down, GraphRAG indexes {graph_rag_ids} were not deleted: {error}",
+                        graph_rag_ids=graph_rag_ids[position:],
+                        error=error,
+                    )
+                    return
+                except ClientError as error:
+                    logger.warning(
+                        "Could not delete GraphRAG index {graph_rag_id}: {error}",
+                        graph_rag_id=graph_rag_id,
+                        error=error,
+                    )
+
+    @staticmethod
     @transaction.atomic
     def delete_graph_rag(graph_rag_id: int, *, user: object | None = None) -> dict[str, Any]:
         """
@@ -569,3 +702,13 @@ class GraphRagService:
             "collection_id": collection_id,
             "deleted_document_count": doc_count,
         }
+
+
+def _holds_indexed_content(document, indexed_content_hash: str | None) -> bool:
+    """Whether `document` holds the content a graph recorded it was built from."""
+    content = document.document_content
+    return (
+        indexed_content_hash is not None
+        and content is not None
+        and content.content_hash == indexed_content_hash
+    )

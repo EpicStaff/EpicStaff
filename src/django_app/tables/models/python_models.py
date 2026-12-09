@@ -31,6 +31,23 @@ def linked_secrets_prefetch(python_code_path: str) -> Prefetch:
     )
 
 
+def normalize_tool_variables(raw: object) -> list[dict]:
+    """Return a tool's `variables` value as the list of named variable dicts readers expect.
+
+    `PythonCodeTool.variables` is stored without a shape check: an API create or an
+    import of an old export can leave a dict (an args JSON schema), a string or a list
+    with other entries in it. Readers treat a value that is not a list as declaring
+    no variables, and skip entries that are not dicts with a string `name`.
+    """
+    if not isinstance(raw, list):
+        return []
+    return [
+        variable
+        for variable in raw
+        if isinstance(variable, dict) and isinstance(variable.get("name"), str)
+    ]
+
+
 def default_execution_timeout() -> int:
     # A callable, so the default follows deployment configuration instead of being frozen
     # into the migration. NOTE: migrations reference it by import path; never rename or move.
@@ -83,6 +100,15 @@ class PythonCodeTool(
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE, null=False)
     built_in = models.BooleanField(default=False)
     use_storage = models.BooleanField(default=False)
+    libraries = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Libraries a built-in tool's code imports, from its requirements.txt, as venv "
+            'libraries ({"name": ..., "specification": "==<version>"}). A copy of the tool '
+            "gets a venv with them. Empty for a custom tool."
+        ),
+    )
     labels = models.ManyToManyField("Label", blank=True, related_name="python_code_tools")
 
     class Meta(OrgScopedModel.Meta):
@@ -101,6 +127,15 @@ class PythonCodeTool(
         # Built-in tools are shared by every organization; an editor of one org
         # must not be shown to the others.
         return not self.built_in
+
+    @property
+    def declared_variables(self) -> list[dict]:
+        """The tool's variables as a list of variable dicts; read them through this.
+
+        `variables` is stored unchecked (see `normalize_tool_variables`), so a malformed
+        value reads as no variables. The stored value is never rewritten on read.
+        """
+        return normalize_tool_variables(self.variables)
 
     @property
     def system_venv(self) -> str | None:

@@ -1,4 +1,4 @@
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
@@ -6,6 +6,9 @@ from tables.validators.finite_number_validator import validate_finite_number
 
 from ai_models.models.provider import Provider
 from ai_models.models.tag_models import LLMConfigTag, LLMModelTag
+
+LLM_CONFIG_TIMEOUT_MIN_SECONDS = 1
+LLM_CONFIG_TIMEOUT_MAX_SECONDS = 600
 
 
 class LLMModel(OrgScopedModel, models.Model):
@@ -56,12 +59,24 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
         related_name="llm_configs",
     )
     extra_headers = models.JSONField(default=dict, blank=True)
-    timeout = models.FloatField(default=120.0, null=True, blank=True)
+    timeout = models.FloatField(
+        default=120.0,
+        null=True,
+        blank=True,
+        validators=[
+            validate_finite_number,
+            MinValueValidator(LLM_CONFIG_TIMEOUT_MIN_SECONDS),
+            MaxValueValidator(LLM_CONFIG_TIMEOUT_MAX_SECONDS),
+        ],
+    )
     input_cost_per_token = models.FloatField(
         null=True,
         blank=True,
         validators=[validate_finite_number, MinValueValidator(0.0)],
-        help_text="USD per prompt token. Null uses litellm's price map. Set together with output_cost_per_token.",
+        help_text=(
+            "USD per prompt token. Null uses litellm's price map. Set together with output_cost_per_token. "
+            "Cached prompt tokens are also counted at this price, so the session cost shown does not reflect prompt-cache discounts."
+        ),
     )
     output_cost_per_token = models.FloatField(
         null=True,

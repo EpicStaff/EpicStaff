@@ -42,6 +42,10 @@ class PlacementDatabase:
         """Provisioned, and not being removed: what the limits watchdog checks."""
         return self._state == "ready" and not self._retired
 
+    @property
+    def retired(self) -> bool:
+        return self._retired
+
     def retire(self) -> None:
         """The placement is being removed: nothing checks or provisions this database again."""
         self._retired = True
@@ -59,7 +63,7 @@ class PlacementDatabase:
         self._last_error = None
 
     def failed(self, error: str, *, ledger: tuple[LedgerEntry, ...] | None = None) -> None:
-        """The attempt failed; `ledger` is what a failed migration run left, when it was read."""
+        """The attempt failed; `ledger` is what its migrations left, when it was read."""
         self._state = "failed"
         self._last_error = error
         if ledger is not None:

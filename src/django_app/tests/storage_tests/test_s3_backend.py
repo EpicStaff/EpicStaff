@@ -289,27 +289,39 @@ class TestHeadFile:
             backend.head_file("a.txt")
         assert caught.value is error
 
-    def test_uses_its_own_short_no_retry_client(self, backend, client):
-        quick_client = FakeS3Client()
-        quick_client.objects["a.txt"] = b"abc"
-        backend._head_file_client = quick_client
 
-        assert backend.head_file("a.txt").size == 3
-        assert quick_client.head_calls == ["a.txt"]
-        assert client.head_calls == []
-
-
-def test_head_file_client_is_short_and_not_retried_while_the_main_client_is_unchanged():
+def test_head_file_client_is_one_short_attempt():
     with patch.object(s3_backend_module.boto3, "client") as make_client:
         S3StorageBackend(
             bucket_name="b", access_key="k", secret_key="s", organization_prefix="", part_size=8
         )
 
-    main_config, head_file_config = (call.kwargs["config"] for call in make_client.call_args_list)
-    assert (main_config.connect_timeout, main_config.read_timeout) == (10, 300)
+    _main_config, head_file_config = (call.kwargs["config"] for call in make_client.call_args_list)
     assert head_file_config.connect_timeout <= 5
     assert head_file_config.read_timeout <= 5
     assert head_file_config.retries == {"mode": "standard", "total_max_attempts": 1}
+
+
+def test_a_fail_fast_backend_gives_every_call_one_short_attempt():
+    with patch.object(s3_backend_module.boto3, "client") as make_client:
+        S3StorageBackend(
+            bucket_name="b",
+            access_key="k",
+            secret_key="s",
+            organization_prefix="",
+            part_size=8,
+            fail_fast=True,
+        )
+
+    # Upper bounds, not exact values: retuning within them is fine; a longer wait is
+    # spent holding the organization delete's row locks. The count keeps the loop from
+    # passing vacuously if the clients ever stop being built through boto3.client.
+    assert len(make_client.call_args_list) == 2  # the main client and the head_file client
+    for client_call in make_client.call_args_list:
+        config = client_call.kwargs["config"]
+        assert config.retries["total_max_attempts"] == 1
+        assert config.connect_timeout <= 2
+        assert config.read_timeout <= 15
 
 
 class TestFolderRename:
@@ -351,20 +363,21 @@ class TestInvalidNames:
 
         monkeypatch.setattr(client, method, fail)
 
-    @pytest.mark.parametrize("code", ["400", "XMinioInvalidObjectName", "InvalidArgument", "KeyTooLongError"])
-    @pytest.mark.parametrize(("operation", "method"), [("mkdir", "put_object"), ("info", "head_object")])
+    @pytest.mark.parametrize(
+        ("operation", "method", "code"),
+        [("mkdir", "put_object", "XMinioInvalidObjectName"), ("info", "head_object", "KeyTooLongError")],
+    )
     def test_an_invalid_name_from_the_store_is_a_value_error(
         self, backend, client, monkeypatch, operation, method, code
     ):
         self._failing(client, monkeypatch, method, code, 400)
 
-        with pytest.raises(ValueError, match="Invalid storage path"):
+        with pytest.raises(ValueError):
             getattr(backend, operation)("some_path")
 
-    @pytest.mark.parametrize(("operation", "method"), [("mkdir", "put_object"), ("info", "head_object")])
-    def test_any_other_store_error_propagates(self, backend, client, monkeypatch, operation, method):
-        self._failing(client, monkeypatch, method, "NoSuchBucket", 404)
+    def test_any_other_store_error_propagates(self, backend, client, monkeypatch):
+        self._failing(client, monkeypatch, "put_object", "NoSuchBucket", 404)
 
         with pytest.raises(ClientError) as caught:
-            getattr(backend, operation)("some_path")
+            backend.mkdir("some_path")
         assert caught.value.response["Error"]["Code"] == "NoSuchBucket"

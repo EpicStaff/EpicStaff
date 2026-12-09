@@ -21,7 +21,7 @@ from domain.enums import IndexStatusEnum, SlotEnum
 from domain.errors import (
     GraphArtifactsNotReadyError,
     InvalidArtifactArchiveError,
-    RagInProcessingError,
+    RagBeingIndexedError,
     RagNotFoundError,
 )
 from infrastructure.graphrag.artifact_tar import open_artifact_tar, read_members, stream_tar
@@ -64,7 +64,7 @@ class GraphArtifactExportOrchestrator(AbstractArtifactExportOrchestrator):
         if rag is None:
             raise RagNotFoundError(rag_id=command.rag_id)
         if rag.status == IndexStatusEnum.PROCESSING:
-            raise RagInProcessingError(f"RAG(id={command.rag_id}) is being indexed.")
+            raise RagBeingIndexedError(rag_id=command.rag_id)
         if rag.status != IndexStatusEnum.COMPLETED or rag.slot is None:
             raise GraphArtifactsNotReadyError(rag_id=command.rag_id)
 
@@ -94,7 +94,7 @@ class GraphArtifactRestoreOrchestrator(AbstractArtifactRestoreOrchestrator):
         rag_prefix = _rag_prefix(command.rag_id)
         slot_prefix = _slot_prefix(command.rag_id, _RESTORE_SLOT)
         # tarfile reads the temp file synchronously inside the event loop. Accepted:
-        # the endpoint is internal and rare, and miniopy reads `source` synchronously too.
+        # the endpoint is internal and rare; the upload itself reads `source` in a worker thread.
         try:
             with open_artifact_tar(command.archive_path) as tar:
                 # Validate every member before deleting or writing anything.
@@ -105,7 +105,11 @@ class GraphArtifactRestoreOrchestrator(AbstractArtifactRestoreOrchestrator):
                         f"{slot_prefix}{member.name}", tar.extractfile(member), member.size
                     )
         except tarfile.TarError as error:
-            raise InvalidArtifactArchiveError(reason=f"not a readable tar ({error})") from error
+            # The tarfile text stays out of the reason the caller sees; execute() logs it
+            # through the chained cause.
+            raise InvalidArtifactArchiveError(
+                reason="the file isn't a readable tar archive"
+            ) from error
 
     async def on_error(self, command: RestoreGraphArtifacts, error: Exception) -> None:
         await self.artifact_store.clear(_rag_prefix(command.rag_id))

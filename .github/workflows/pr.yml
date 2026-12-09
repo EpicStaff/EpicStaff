@@ -75,7 +75,7 @@ jobs:
 
           # A dependency change always rewrites the notices (the two jobs above
           # fail when it does not), so the notices file stands in for every lockfile.
-          filter licenses '^(THIRD-PARTY-NOTICES\.md$|scripts/license-policy\.(json|mjs)$|scripts/check-licenses(\.test)?\.mjs$|\.github/workflows/pr\.yml$)'
+          filter licenses '^(THIRD-PARTY-NOTICES\.md$|scripts/(os-)?license-policy\.(json|mjs)$|scripts/check-(image-)?licenses(\.test)?\.mjs$|\.github/workflows/pr\.yml$)'
 
           # Wider than src/ and frontend/ on purpose: the compose matrix generator
           # in compose-build.yml also runs scripts/envtool.py and
@@ -122,9 +122,8 @@ jobs:
 
           # crew, agent, plugin_sdk, es_plugins, plugins_egress, realtime,
           # webhook, knowledge_new and shared need no database and nothing from
-          # the filesystem beyond an interpreter (knowledge_new also bakes a
-          # tokenizer file, see its step in backend-tests), so
-          # one matrix job covers them all and this picks its legs. A new
+          # the filesystem beyond an interpreter, so one matrix job covers them
+          # all and this picks its legs. A new
           # service of that kind is not picked up by itself: add it to this
           # list. `filter` leaves $result set, so the array is built from the
           # same regex that writes each output rather than from a second copy
@@ -138,12 +137,13 @@ jobs:
             # the runtime file contract), so a change there runs its suite too,
             # and its policy contract test runs the egress proxy's host helper
             # on the policy it writes. knowledge_new's tests check that its ORM maps
-            # exactly the columns django_app grants its database role.
+            # exactly the columns django_app grants its database role, and that it
+            # can embed with every provider django_app's model catalog offers.
             also=''
             if [ "$svc" = es_plugins ]; then
               also='src/plugin_sdk/|src/plugins_egress/plugin_host_acl\.py$|src/plugins_egress/private_ranges\.txt$|'
             elif [ "$svc" = knowledge_new ]; then
-              also='src/django_app/tables/service_db_grants\.py$|'
+              also='src/django_app/tables/service_db_grants\.py$|src/django_app/ai_models/data/catalog\.json$|'
             fi
             filter "be_$svc" "^(${also}src/$svc/|$backend_wide)"
             if [ "$result" = true ]; then
@@ -377,7 +377,8 @@ jobs:
   # on a failure are in the docstring of check_env_conventions.py. Also runs the
   # envtool tests: SchemaCoverageTest fails when a variable without a prod
   # default is one the setup wizard does not fill. Needs only PyYAML, so no venv;
-  # runs on every PR because it is cheap.
+  # runs on every PR because it is cheap. Also checks that every file the compose file
+  # bind-mounts ships in the release bundle (test_build_release_bundle.py).
   check-env-conventions:
     runs-on: ubuntu-24.04
     steps:
@@ -400,6 +401,11 @@ jobs:
           python -m pip install --quiet --require-hashes -r .github/requirements/requests.txt
           python3 .github/scripts/test_ghcr_cleanup.py
 
+      - name: Test the release bundle builder
+        run: |
+          python -m pip install --quiet --require-hashes -r .github/requirements/ruamel-yaml.txt -r .github/requirements/pyyaml.txt
+          python3 .github/scripts/test_build_release_bundle.py
+
       - name: Environment variable conventions
         run: python3 .github/scripts/check_env_conventions.py
 
@@ -410,6 +416,14 @@ jobs:
 
       - name: Test the Python notices generator
         run: python -m unittest scripts/test_generate_python_notices.py
+
+      - name: Test the built-in tool requirements collector
+        run: python -m unittest scripts/test_collect_builtin_tool_requirements.py
+
+      # Fails when the sandbox's builtin_tools.in no longer matches the built-in tools'
+      # requirements.txt; `make uv-lock-system-venvs` regenerates it and the lock.
+      - name: Built-in tool requirements match builtin_tools.in
+        run: python scripts/collect_builtin_tool_requirements.py --check
 
   # Backend half of the licence attribution guard: compares the uv.lock hashes
   # stamped in the notices header, so it needs neither venvs nor network.
@@ -436,8 +450,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Test the licence checker
-        run: node --test scripts/check-licenses.test.mjs
+      # The image checker runs on each built image in compose-build.yml; its
+      # tests run here so a policy-only change is still checked.
+      - name: Test the licence checkers
+        run: node --test scripts/check-licenses.test.mjs scripts/check-image-licenses.test.mjs
 
       - name: Check shipped dependency licences
         run: node scripts/check-licenses.mjs
@@ -604,31 +620,6 @@ jobs:
       # rather than silently resolving to something the Docker build never saw.
       - name: Install ${{ matrix.service }} dependencies
         run: make uv-sync svc=${{ matrix.service }}
-
-      # knowledge_new's token chunker loads the gpt2 tokenizer from the file that
-      # its Dockerfile bakes into the image (KNOWLEDGE_TOKENIZER_PATH); the runner
-      # has no image, so bake the same file here. Cached on the lockfile, which
-      # pins the tokie version that writes it, so huggingface.co is reached only
-      # when that changes. The process environment wins over src/.env.
-      - name: Cache knowledge_new tokenizer
-        if: matrix.service == 'knowledge_new'
-        id: tokenizer-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ runner.temp }}/tokenizer
-          key: tokenizer-gpt2-${{ runner.os }}-${{ hashFiles('src/knowledge_new/uv.lock') }}
-
-      - name: Bake knowledge_new tokenizer
-        if: matrix.service == 'knowledge_new' && steps.tokenizer-cache.outputs.cache-hit != 'true'
-        run: >-
-          mkdir -p "$RUNNER_TEMP/tokenizer" &&
-          src/knowledge_new/.venv/bin/python -c
-          "import sys; from tokie import Tokenizer; Tokenizer.from_pretrained('openai-community/gpt2').save(sys.argv[1])"
-          "$RUNNER_TEMP/tokenizer/gpt2.tkz"
-
-      - name: Point knowledge_new at the tokenizer
-        if: matrix.service == 'knowledge_new'
-        run: echo "KNOWLEDGE_TOKENIZER_PATH=$RUNNER_TEMP/tokenizer/gpt2.tkz" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: make ${{ matrix.service }}-tests

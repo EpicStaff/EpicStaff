@@ -30,7 +30,15 @@ export interface ClassificationDecisionTableData {
     route_variable_name?: string;
     default_next_node: string | null;
     next_error_node: string | null;
+    /** The LLM every prompt without its own runs with; null while `use_default_llm_config` is set. */
     default_llm_config?: number | null;
+    /**
+     * The Default LLM follows the organization's default Classification Decision Table config (resolved by the server
+     * when a session starts) instead of `default_llm_config`. Absent means off.
+     */
+    use_default_llm_config?: boolean;
+    /** The LLM config an LLM prompt retries on, once, when its model call fails with a provider error. System One entries never use it. */
+    fallback_llm_config?: number | null;
     expression_errors_as_false?: boolean;
     prompts?: Record<string, PromptConfig>;
     output_variables?: OutputVariableMapping[];

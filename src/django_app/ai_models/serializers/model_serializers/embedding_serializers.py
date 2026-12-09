@@ -51,6 +51,7 @@ class EmbeddingModelSerializer(
             OrgScopedUniqueTogetherValidator(
                 queryset=EmbeddingModel.objects.all(),
                 fields=["name", "embedding_provider"],
+                error_field="name",
                 message="A model with this name already exists for this provider.",
             )
         ]

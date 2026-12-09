@@ -1,45 +1,32 @@
-import { ConnectionModel } from '../../core/models/connection.model';
-import { FlowModel } from '../../core/models/flow.model';
-import { toDirtyComparableFlowState } from './edge-waypoints.helpers';
+import { TestBed } from '@angular/core/testing';
 
-function connection(id: string, waypoints: { x: number; y: number }[], userAdjusted?: boolean): ConnectionModel {
+import { ConnectionModel } from '../../core/models/connection.model';
+import { FlowService } from '../../services/flow.service';
+import { SavedFlowStateService } from '../../services/saved-flow-state.service';
+
+function connection(waypoints: { x: number; y: number }[], userAdjustedWaypoints: boolean): ConnectionModel {
     return {
-        id,
+        id: 'c',
         sourceNodeId: 'a',
         targetNodeId: 'b',
+        data: { id: 50 },
         waypoints,
-        userAdjustedWaypoints: userAdjusted,
+        userAdjustedWaypoints,
     } as unknown as ConnectionModel;
 }
 
-describe('toDirtyComparableFlowState', () => {
-    it('ignores waypoints diverging on a non-user-adjusted connection', () => {
-        const baseline: FlowModel = { nodes: [], connections: [connection('c', [{ x: 1, y: 1 }])] };
-        const current: FlowModel = { nodes: [], connections: [connection('c', [{ x: 9, y: 9 }])] };
+/** Bends the router draws are never saved, so they must not mark the flow as changed; hand-placed ones must. */
+describe('unsaved changes from edge bends', () => {
+    it('ignores bends the router moved but flags hand-placed bends the user moved', () => {
+        const flowService = TestBed.inject(FlowService);
+        const savedFlowState = TestBed.inject(SavedFlowStateService);
 
-        const result = toDirtyComparableFlowState(current);
-        const baselineResult = toDirtyComparableFlowState(baseline);
+        savedFlowState.setSavedFlow({ nodes: [], connections: [connection([{ x: 1, y: 1 }], false)] });
+        flowService.setFlow({ nodes: [], connections: [connection([{ x: 9, y: 9 }], false)] });
+        expect(savedFlowState.hasUnsavedChanges()).toBe(false);
 
-        expect(JSON.stringify(result)).toBe(JSON.stringify(baselineResult));
-    });
-
-    it('keeps waypoints diverging on a user-adjusted connection', () => {
-        const baseline: FlowModel = { nodes: [], connections: [connection('c', [{ x: 1, y: 1 }], true)] };
-        const current: FlowModel = { nodes: [], connections: [connection('c', [{ x: 9, y: 9 }], true)] };
-
-        const result = toDirtyComparableFlowState(current);
-        const baselineResult = toDirtyComparableFlowState(baseline);
-
-        expect(JSON.stringify(result)).not.toBe(JSON.stringify(baselineResult));
-    });
-
-    it('does not mutate the input flow state', () => {
-        const conn = connection('c', [{ x: 1, y: 1 }]);
-        const flow: FlowModel = { nodes: [], connections: [conn] };
-
-        toDirtyComparableFlowState(flow);
-
-        expect(flow.connections[0].waypoints).toEqual([{ x: 1, y: 1 }]);
-        expect(flow.connections[0]).toBe(conn);
+        savedFlowState.setSavedFlow({ nodes: [], connections: [connection([{ x: 1, y: 1 }], true)] });
+        flowService.setFlow({ nodes: [], connections: [connection([{ x: 9, y: 9 }], true)] });
+        expect(savedFlowState.hasUnsavedChanges()).toBe(true);
     });
 });

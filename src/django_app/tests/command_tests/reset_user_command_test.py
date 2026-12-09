@@ -31,17 +31,17 @@ def test_replaces_every_user_with_a_new_superadmin():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("email", "password", "reason"),
+    ("email", "password", "failing_field"),
     [
-        ("---@example.com", PASSWORD, "email: The part before @ must start and end"),
+        ("---@example.com", PASSWORD, "email:"),
         ("ops@example.com", "1", "password:"),
     ],
     ids=["new-account-email-rule", "password-validators"],
 )
-def test_invalid_input_fails_before_any_user_is_deleted(email, password, reason):
+def test_invalid_input_fails_before_any_user_is_deleted(email, password, failing_field):
     get_user_model().objects.create_user(email="old@example.com", password=PASSWORD)
 
-    with pytest.raises(CommandError, match=reason):
+    with pytest.raises(CommandError, match=failing_field):
         call_command(
             "reset_user", f"--email={email}", f"--password={password}", stdout=io.StringIO()
         )

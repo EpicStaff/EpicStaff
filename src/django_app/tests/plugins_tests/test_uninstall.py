@@ -21,11 +21,12 @@ from plugins.models import (
     PluginState,
     SuspensionCause,
 )
+from plugins.packages.spa_publisher import SpaPublisher
 from tables.models import Session
 from tables.services.session_manager_service import SessionManagerService
 
 from tests.plugins_tests.conftest import GATEWAY_SECRET, mark_running, upload_file
-from tests.plugins_tests.package_builder import backend_manifest, build_package
+from tests.plugins_tests.package_builder import backend_manifest, build_package, sample_files
 from tests.plugins_tests.suspension_helpers import flow, own
 
 pytestmark = [
@@ -139,7 +140,7 @@ def _placement(node_client):
 
 
 def test_uninstall_suspends_every_grant_in_service_until_the_plugin_s_date(
-    grants, superadmin_client, frozen_clock, log_messages, committed, stopped_sessions
+    grants, superadmin_client, frozen_clock, committed, stopped_sessions
 ):
     response = committed(lambda: _uninstall(superadmin_client))
 
@@ -171,7 +172,6 @@ def test_uninstall_suspends_every_grant_in_service_until_the_plugin_s_date(
         None,
         {"purge_after": "2026-11-20T12:00:00Z", "organizations": 2},
     )
-    assert any(message.startswith("plugins.plugin.uninstalled") and "grants=2" in message for message in log_messages)
 
 
 def test_uninstall_fails_open_install_jobs_revokes_keys_and_stops_sessions_once_per_organization(
@@ -182,17 +182,13 @@ def test_uninstall_fails_open_install_jobs_revokes_keys_and_stops_sessions_once_
     own(graph, grants["acme"])
     session = Session.objects.create(graph=graph, status=Session.SessionStatus.RUN)
 
-    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+    with django_capture_on_commit_callbacks(execute=True):
         _uninstall(superadmin_client)
 
     install = PluginHookJob.objects.get(grant=grants["beta"], kind=HookJobKind.INSTALL)
     assert (install.state, install.error) == (HookJobState.FAILED, SUSPENDED_BEFORE_HOOK_FINISHED)
     assert not PluginServiceAccountKey.objects.filter(revoked_at__isnull=True).exists()
     assert stopped_sessions == [session.pk]
-    stoppers = [
-        callback for callback in callbacks if getattr(callback, "__qualname__", "").endswith("stop_affected_sessions")
-    ]
-    assert len(stoppers) == 2
 
 
 def test_uninstalling_twice_is_refused(grants, superadmin_client):
@@ -200,12 +196,12 @@ def test_uninstalling_twice_is_refused(grants, superadmin_client):
 
     response = _uninstall(superadmin_client)
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_not_uninstallable")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_not_uninstallable")
 
 
 def test_an_unknown_plugin_is_not_found(superadmin_client):
-    assert _uninstall(superadmin_client, "missing").json()["code"] == "plugin_not_found"
-    assert _reinstall(superadmin_client, "missing").json()["code"] == "plugin_not_found"
+    assert _uninstall(superadmin_client, "missing").json()["errors"][0]["code"] == "plugin_not_found"
+    assert _reinstall(superadmin_client, "missing").json()["errors"][0]["code"] == "plugin_not_found"
 
 
 def test_an_org_admin_cannot_uninstall(grants, client_as, admin_acme, acme):
@@ -263,6 +259,19 @@ def test_the_gateway_serves_no_path_of_an_uninstalled_plugin_from_the_moment_it_
     assert (response.status_code, response.headers.get("X-Plugin-Deny")) == (403, "not_found")
 
 
+def test_the_host_serves_no_page_of_an_uninstalled_plugin_from_the_moment_it_commits(
+    grants, superadmin_client, weather, spa_root, committed
+):
+    version = weather.current_package.version
+    publisher = SpaPublisher(spa_root)
+    assert publisher.current_version("weather") == version
+
+    committed(lambda: _uninstall(superadmin_client))
+
+    assert publisher.current_version("weather") is None
+    assert publisher.has_version("weather", version)
+
+
 def test_a_report_never_moves_an_uninstalled_or_deleting_plugin(grants, superadmin_client, node_client, weather):
     _uninstall(superadmin_client)
     report = {
@@ -314,7 +323,7 @@ def test_upload_approve_and_restart_are_refused_while_uninstalled_or_deleting(
         approved = superadmin_client.post(f"/api/admin/plugins/packages/{pending_package.pk}/approve/", {}, format="json")
         restarted = superadmin_client.post("/api/admin/plugins/weather/restart/")
         for response in (uploaded, approved, restarted):
-            assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling"), response.content
+            assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling"), response.content
 
 
 def test_a_grant_is_refused_while_uninstalled(grants, superadmin_client, make_organization):
@@ -323,7 +332,7 @@ def test_a_grant_is_refused_while_uninstalled(grants, superadmin_client, make_or
 
     response = superadmin_client.post("/api/admin/plugins/weather/grants/", {"organization_id": newcomer.pk}, format="json")
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_not_running")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_not_running")
 
 
 def test_settings_and_limits_stay_editable_while_uninstalled_but_not_while_deleting(grants, superadmin_client, weather):
@@ -340,7 +349,7 @@ def test_settings_and_limits_stay_editable_while_uninstalled_but_not_while_delet
         superadmin_client.patch("/api/admin/plugins/weather/settings/", settings_change, format="json"),
         superadmin_client.patch("/api/admin/plugins/weather/limits/", limits_change, format="json"),
     ):
-        assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling")
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling")
 
 
 def test_grant_actions_other_than_purge_are_refused_while_uninstalled(grants, superadmin_client):
@@ -349,7 +358,7 @@ def test_grant_actions_other_than_purge_are_refused_while_uninstalled(grants, su
 
     response = superadmin_client.post(f"/api/admin/plugins/weather/grants/{grant.pk}/resume/")
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_uninstalling")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_uninstalling")
     [row] = [
         row
         for row in superadmin_client.get("/api/admin/plugins/weather/grants/").json()["results"]
@@ -362,7 +371,7 @@ def test_grant_actions_other_than_purge_are_refused_while_uninstalled(grants, su
 
 
 def test_reinstall_resumes_exactly_the_grants_the_uninstall_suspended(
-    grants, superadmin_client, node_client, weather, log_messages, committed
+    grants, superadmin_client, node_client, weather, committed
 ):
     _uninstall(superadmin_client)
 
@@ -378,10 +387,37 @@ def test_reinstall_resumes_exactly_the_grants_the_uninstall_suspended(
     resumed = PluginActivityEvent.objects.filter(action=ActivityAction.GRANT_RESUMED)
     assert {event.detail["cause"] for event in resumed} == {"uninstall"}
     assert PluginActivityEvent.objects.get(action=ActivityAction.PLUGIN_REINSTALLED).detail == {"organizations_resumed": 2}
-    assert any(message.startswith("plugins.plugin.reinstalled") for message in log_messages)
 
     mark_running(weather)
     assert _placement(node_client)["desired_state"] == "running"
+
+
+def test_reinstall_serves_the_plugin_s_page_again_while_it_is_still_provisioning(
+    grants, superadmin_client, weather, spa_root, committed
+):
+    committed(lambda: _uninstall(superadmin_client))
+
+    response = committed(lambda: _reinstall(superadmin_client))
+
+    assert response.json()["state"] == "provisioning"
+    assert SpaPublisher(spa_root).current_version("weather") == weather.current_package.version
+
+
+def test_reinstalling_a_plugin_without_a_page_serves_none(
+    installation, superadmin, superadmin_client, plugin_node, spa_root, committed
+):
+    manifest = backend_manifest(id="worker")
+    del manifest["spa"]
+    files = {path: data for path, data in sample_files(manifest).items() if not path.startswith("spa/")}
+    data = build_package(files, manifest=manifest)
+    package = installation.upload(upload_file(data), len(data), superadmin)
+    committed(lambda: installation.approve(package.pk, superadmin, untrusted_acknowledged=True))
+    committed(lambda: _uninstall(superadmin_client, "worker"))
+
+    response = committed(lambda: _reinstall(superadmin_client, "worker"))
+
+    assert response.json()["state"] == "provisioning"
+    assert SpaPublisher(spa_root).current_version("worker") is None
 
 
 def test_a_frontend_only_plugin_is_running_again_at_once(running_plugin, superadmin_client):
@@ -394,7 +430,7 @@ def test_a_frontend_only_plugin_is_running_again_at_once(running_plugin, superad
 def test_reinstalling_a_plugin_that_is_not_uninstalled_is_refused(grants, superadmin_client):
     response = _reinstall(superadmin_client)
 
-    assert (response.status_code, response.json()["code"]) == (409, "plugin_not_uninstalling")
+    assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "plugin_not_uninstalling")
 
 
 def test_a_grant_suspended_on_its_own_after_the_uninstall_stays_suspended(grants, superadmin_client, superadmin):

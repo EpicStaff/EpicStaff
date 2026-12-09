@@ -22,7 +22,7 @@ import {
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractFieldErrors, extractServerMessage } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
@@ -34,6 +34,7 @@ import { CreateCollectionStep } from '../../models/collection.model';
 import { DisplayedListDocument } from '../../models/document.model';
 import { IndexingDocumentInfo, RagConfiguration } from '../../models/rag-configuration';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
+import { DocumentsStorageService } from '../../services/documents-storage.service';
 import { IndexingConfirmationDialogService } from '../../services/indexing-confirmation-dialog.service';
 import { RagDeleteRegistryService } from '../../services/rag-delete-registry.service';
 import { GraphRagTab, GraphRagTabbedViewComponent } from '../graph-rag-tabbed-view/graph-rag-tabbed-view.component';
@@ -72,6 +73,7 @@ export class CreateCollectionDialogComponent {
     private dialogRef = inject(DialogRef);
     private factory = inject(RagStrategyFactory);
     private collectionsStorageService = inject(CollectionsStorageService);
+    private documentsStorageService = inject(DocumentsStorageService);
     private toastService = inject(ToastService);
     private confirmation = inject(ConfirmationDialogService);
     private indexingConfirmation = inject(IndexingConfirmationDialogService);
@@ -97,6 +99,13 @@ export class CreateCollectionDialogComponent {
 
     isIndexing = computed(() => this.strategy()?.isIndexing() ?? false);
 
+    /** A RAG created while files are still uploading would start without them, so the upload step waits for them. */
+    hasUploadsInProgress = computed(() =>
+        this.documentsStorageService
+            .uploadingDocuments()
+            .some((document) => document.source_collection === this.data.collection_id)
+    );
+
     canProceedSelectRag = computed(() => {
         const type = this.selectedRagType();
         if (!type || !this.selectedEmbedder()) return false;
@@ -109,8 +118,9 @@ export class CreateCollectionDialogComponent {
             id: CreateCollectionStep.UPLOAD_FILES,
             label: 'Upload files',
             proceedLabel: 'Next',
-            onProceed: () => of(true),
+            onProceed: () => this.confirmLeavingUpload(),
             canProceed: () =>
+                !this.hasUploadsInProgress() &&
                 this.selectedDocuments().length > 0 &&
                 this.selectedDocuments().every((d) => d.isValidType && d.isValidSize),
             hideProceed: () => false,
@@ -126,7 +136,7 @@ export class CreateCollectionDialogComponent {
         {
             id: CreateCollectionStep.CONFIGURE,
             label: 'Configure',
-            proceedLabel: 'Save & Run Indexing',
+            proceedLabel: 'Save & run indexing',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
             hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
@@ -152,6 +162,7 @@ export class CreateCollectionDialogComponent {
     activeTab = computed<GraphRagTab>(() => this.tabbedView()?.activeTab() ?? 'configuration');
 
     private tabbedView = viewChild(GraphRagTabbedViewComponent);
+    private uploadStep = viewChild(StepUploadFilesComponent);
 
     @ViewChild(NgComponentOutlet, { static: false })
     private strategyComponent!: NgComponentOutlet;
@@ -217,7 +228,7 @@ export class CreateCollectionDialogComponent {
                             `Creating a new <strong>${ragName}</strong> requires permanently ` +
                             `deleting the existing one first, but you do not have permission to ` +
                             `delete RAGs. Ask an organization admin to grant ` +
-                            `<strong>Delete</strong> permission on Knowledge Sources.`,
+                            `<strong>Delete</strong> permission on Knowledge.`,
                         type: 'warning',
                         cancelText: 'Close',
                         hideConfirm: true,
@@ -296,11 +307,14 @@ export class CreateCollectionDialogComponent {
                 }
                 return strategy.startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds }).pipe(
                     catchError((err: HttpErrorResponse) => {
-                        if (err?.validationErrors?.length) {
-                            componentInstance.setServerValidationErrors?.(err.validationErrors);
+                        const fieldErrors = extractFieldErrors(err);
+                        const isShownInline =
+                            fieldErrors.length > 0 && !!componentInstance.showsServerErrorsInline?.(fieldErrors);
+                        if (isShownInline) {
+                            componentInstance.setServerValidationErrors?.(fieldErrors);
                             return of(false);
                         }
-                        this.toastService.error(extractHttpErrorMessage(err, 'Indexing failed'));
+                        this.toastService.error(extractServerMessage(err) ?? 'Indexing failed');
                         return of(false);
                     })
                 );
@@ -348,8 +362,17 @@ export class CreateCollectionDialogComponent {
     }
 
     onClose() {
-        this.strategy()?.dispose?.();
-        this.dialogRef.close();
+        this.confirmLeavingUpload()
+            .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => {
+                this.strategy()?.dispose?.();
+                this.dialogRef.close();
+            });
+    }
+
+    /** An unsaved document edit on the upload step is dropped only when the user agrees. */
+    private confirmLeavingUpload(): Observable<boolean> {
+        return this.uploadStep()?.confirmLeave() ?? of(true);
     }
 
     protected readonly CreateCollectionStep = CreateCollectionStep;

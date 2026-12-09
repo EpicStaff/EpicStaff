@@ -31,6 +31,7 @@ import {
 } from '@shared/components';
 import { OverflowBadgeDirective, OverflowItemDirective, OverflowItemsDirective } from '@shared/directives';
 import { ActionCode, FullMembership, ResourceCode, UserRole } from '@shared/models';
+import { roleDisplayName } from '@shared/utils';
 import { catchError, concat, EMPTY, map, Observable, of, toArray } from 'rxjs';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
@@ -403,7 +404,7 @@ export class OrgMembersEditorComponent implements OnInit, OnDestroy {
             avatar: user.avatarUrl,
             email: user.email,
             role: membership?.role.id ?? null,
-            roleName: membership?.role.name ?? null,
+            roleName: membership ? roleDisplayName(membership.role.name) : null,
             isSelf,
         };
     }

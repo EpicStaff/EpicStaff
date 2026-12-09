@@ -32,6 +32,8 @@ import { filter, map } from 'rxjs/operators';
 import { GuidedTourService } from '../../../core/guided-tour';
 import { AppNavigationDrawerService } from '../../../core/services/app-navigation-drawer.service';
 import { TransferJobsStoreService } from '../../../core/services/transfer-jobs-store.service';
+import { VersionLabelComponent } from '../../../features/about/components/version-label/version-label.component';
+import { SystemInfoService } from '../../../features/about/services/system-info.service';
 import { auditTabsFor } from '../../../features/audit/guards/audit-domain-enabled.guard';
 import { ChatInboxStreamService } from '../../../features/chat/services/chat-inbox-stream.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
@@ -49,8 +51,10 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
 import { EasterEggTriggerService } from '../../../services/easter-egg-trigger.service';
+import { RoleDisplayNamePipe } from '../../../shared/pipes/role-display-name.pipe';
 import { isMainSidenavExpanded } from '../main-sidenav-width';
 import { HelpMenuComponent } from './help-menu/help-menu.component';
+import { LogoMarkComponent } from './logo-mark/logo-mark.component';
 
 interface NavItem {
     id: string;
@@ -127,11 +131,14 @@ function isEditableTarget(element: Element): boolean {
         PluginMenuIconComponent,
         AppsListComponent,
         HelpMenuComponent,
+        LogoMarkComponent,
+        VersionLabelComponent,
         TransferJobsPanelComponent,
         CdkTrapFocus,
         CdkScrollable,
         NgTemplateOutlet,
         TooltipOnOverflowDirective,
+        RoleDisplayNamePipe,
     ],
     templateUrl: './sidenav.component.html',
     styleUrls: ['./sidenav.component.scss'],
@@ -195,6 +202,11 @@ export class LeftSidebarComponent {
         const count = this.unfinishedJobsCount();
         return count > 0 ? `${JOBS_LABEL}, ${count} in progress` : JOBS_LABEL;
     });
+    /**
+     * The running build; the version row is shown only once it is known, so a request in flight or failed leaves no
+     * empty list item (with its negative margins) under the account row.
+     */
+    protected readonly systemInfo = inject(SystemInfoService).systemInfo;
     /** The apps that were new when the open list opened: they keep their tag while it stays open. */
     protected readonly newAppTags = signal<ReadonlySet<string>>(new Set());
 
@@ -242,9 +254,9 @@ export class LeftSidebarComponent {
         );
     });
 
-    /** Workspace and My Profile are reached from the account menu, so their pages highlight its row. */
+    /** Administration and My Profile are reached from the account menu, so their pages highlight its row. */
     protected readonly isAccountRoute = computed(() =>
-        ['/workspace', '/profile'].some(
+        ['/workspace', '/dashboard', '/profile'].some(
             (prefix) => this.currentPath() === prefix || this.currentPath().startsWith(`${prefix}/`)
         )
     );
@@ -278,8 +290,14 @@ export class LeftSidebarComponent {
     private readonly workspaceNavItem: NavItem = {
         id: 'workspace',
         routeLink: 'workspace',
-        label: 'Workspace',
+        label: 'Administration',
         isPermitted: () => this.activeMembership() !== null && this.permissionService.canAccessWorkspace(),
+    };
+    private readonly dashboardNavItem: NavItem = {
+        id: 'dashboard',
+        routeLink: 'dashboard',
+        label: 'Dashboard',
+        isPermitted: () => this.permissionService.canOpenDashboard(),
     };
     private readonly profileNavItem: NavItem = {
         id: 'profile',
@@ -289,6 +307,7 @@ export class LeftSidebarComponent {
     };
 
     constructor() {
+        inject(SystemInfoService).load();
         this.destroyRef.onDestroy(() => this.chatInboxStream.stop());
         this.topNavItems = [
             {
@@ -337,7 +356,7 @@ export class LeftSidebarComponent {
                 activePaths: ['/chats'],
                 icon: 'chats',
                 isPermitted: () => true,
-                label: 'Chats',
+                label: 'Agent Chats',
             },
             {
                 id: 'chat',
@@ -512,6 +531,7 @@ export class LeftSidebarComponent {
     private findSteppedItem(step: number): NavItem | null {
         const visibleItems = [
             this.workspaceNavItem,
+            this.dashboardNavItem,
             ...this.topNavItems,
             this.recycleBinNavItem,
             ...this.bottomNavItems,

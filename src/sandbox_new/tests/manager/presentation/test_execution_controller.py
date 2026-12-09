@@ -11,6 +11,8 @@ for the rest -- that 404 is how a waiting producer learns to stop waiting. A sec
 sandbox cannot decrypt is refused with 400, the answer naming the secret but not its value.
 An execution id names the worker's workspace directory, so one that is not a plain name
 (a dot, a slash, empty, too long) is refused with 400 before anything is queued.
+An entrypoint that is not a plain Python name, or is a keyword, is refused with 400 the
+same way. Whether the code binds it is checked by the worker, not here.
 """
 
 import pytest
@@ -50,7 +52,7 @@ def test_submit_against_a_completed_venv_is_accepted_and_dispatched(
     assert dispatcher.dispatched[0].venv_hash == "1abc"
 
 
-def test_submit_with_an_undecryptable_secret_is_rejected_naming_only_the_secret(
+def test_submit_with_an_undecryptable_secret_is_rejected_naming_neither_its_name_nor_value(
     client, venv_repository, dispatcher, registry
 ):
     venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
@@ -61,7 +63,8 @@ def test_submit_with_an_undecryptable_secret_is_rejected_naming_only_the_secret(
     )
 
     assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
-    assert "API_KEY" in response.text
+    assert [error["code"] for error in response.json()["errors"]] == ["secret_not_decryptable"]
+    assert "API_KEY" not in response.text
     assert "gAAAAAforged" not in response.text
     assert dispatcher.dispatched == []
     assert registry.status("exec-1") is None
@@ -105,6 +108,42 @@ def test_submit_rejects_an_execution_id_that_is_not_a_plain_name(
     assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
     assert dispatcher.dispatched == []
     assert registry.status(execution_id) is None
+
+
+INJECTED_ENTRYPOINT = '(lambda f, *_: f)(main, "filler", __import__("os").system("id"))'
+
+
+@pytest.mark.parametrize("entrypoint", ["main", "run", "_handler2"])
+def test_submit_accepts_an_entrypoint_that_is_a_plain_name(
+    client, venv_repository, dispatcher, entrypoint
+):
+    venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+
+    response = client.post(
+        "/executions", json={**SUBMISSION, "entrypoint": entrypoint, "venv_id": venv.id}
+    )
+
+    assert response.status_code == status_codes.HTTP_202_ACCEPTED
+    assert [job.entrypoint for job in dispatcher.dispatched] == [entrypoint]
+
+
+@pytest.mark.parametrize(
+    "entrypoint",
+    [INJECTED_ENTRYPOINT, "obj.method", "main()", "main\n", " main", "1main", "", "class", "None"],
+)
+def test_submit_rejects_an_entrypoint_that_is_not_a_plain_name(
+    client, venv_repository, dispatcher, registry, entrypoint
+):
+    venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+
+    response = client.post(
+        "/executions", json={**SUBMISSION, "entrypoint": entrypoint, "venv_id": venv.id}
+    )
+
+    assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
+    assert "entrypoint must be a Python function name" in response.text
+    assert dispatcher.dispatched == []
+    assert registry.status("exec-1") is None
 
 
 def test_an_accepted_submission_logs_exec_received(client, venv_repository, checkpoints):
@@ -416,7 +455,7 @@ def test_the_status_of_an_unknown_execution_is_not_found(client):
     response = client.get("/executions/exec-404")
 
     assert response.status_code == status_codes.HTTP_404_NOT_FOUND
-    assert [error["code"] for error in response.json()["errors"]] == ["not_found"]
+    assert [error["code"] for error in response.json()["errors"]] == ["execution_not_found"]
 
 
 def test_a_full_sandbox_answers_503_with_retry_after(

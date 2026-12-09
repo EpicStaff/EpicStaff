@@ -11,7 +11,7 @@ import pytest
 from infrastructure.providers.elevenlabs.elevenlabs_realtime_agent_client import (
     ElevenLabsRealtimeAgentClient,
 )
-from tests.conftest import PUBLIC_ERROR_REFERENCE, SECRET_SENTINEL
+from tests.conftest import INJECTED_TOOL_RESULT, SECRET_SENTINEL, unwrap_tool_result
 
 
 @pytest.fixture
@@ -32,13 +32,30 @@ def _provider_tool_results(client) -> list[str]:
     return [e["result"] for e in sent_events if e.get("type") == "client_tool_result"]
 
 
+def _browser_tool_outputs(client) -> list[str]:
+    sent_events = [c.args[0] for c in client.send_client.await_args_list]
+    return [e["item"]["output"] for e in sent_events if e.get("type") == "conversation.item.created"]
+
+
 @pytest.mark.asyncio
 async def test_call_tool_sends_tool_result(client):
     client.tool_manager_service.execute = AsyncMock(return_value="ok")
 
     await client.call_tool("call_1", "search_tool", {"query": "hi"})
 
-    assert _provider_tool_results(client) == ["ok"]
+    (result,) = _provider_tool_results(client)
+    assert unwrap_tool_result(result) == "ok"
+
+
+@pytest.mark.asyncio
+async def test_tool_result_reaches_elevenlabs_enveloped_and_the_browser_plain(client):
+    client.tool_manager_service.execute = AsyncMock(return_value=INJECTED_TOOL_RESULT)
+
+    await client.call_tool("call_1", "search_tool", {"query": "hi"})
+
+    (result,) = _provider_tool_results(client)
+    assert unwrap_tool_result(result) == INJECTED_TOOL_RESULT
+    assert _browser_tool_outputs(client) == [INJECTED_TOOL_RESULT]
 
 
 @pytest.mark.asyncio
@@ -47,17 +64,12 @@ async def test_tool_failure_reaches_provider_and_browser_without_the_exception_t
 
     await client.call_tool("call_1", "search_tool", {"query": "hi"})
 
-    (result,) = _provider_tool_results(client)
-    assert result.startswith("Tool execution failed")
+    (enveloped,) = _provider_tool_results(client)
+    assert unwrap_tool_result(enveloped) == "The tool call failed."
     for call in client.send_server.await_args_list + client.send_client.await_args_list:
         assert SECRET_SENTINEL not in str(call.args[0])
-    # The browser shows the same reference, and support finds the detail under it in the logs.
-    correlation_id = PUBLIC_ERROR_REFERENCE.search(result).group(1)
-    (browser_output,) = [
-        call.args[0]["item"]["output"]
-        for call in client.send_client.await_args_list
-        if call.args[0].get("type") == "conversation.item.created"
-    ]
-    assert correlation_id in browser_output
-    (log,) = [message for message in captured_log_messages if correlation_id in message]
-    assert SECRET_SENTINEL in log
+    assert _browser_tool_outputs(client) == ["The tool call failed."]
+    # Support finds the detail in the logs by the connection and the tool.
+    (log,) = [message for message in captured_log_messages if SECRET_SENTINEL in message]
+    assert "conn_1" in log
+    assert "search_tool" in log

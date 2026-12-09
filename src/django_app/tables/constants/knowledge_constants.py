@@ -1,6 +1,20 @@
+from django.db import models
 from tables.models.knowledge_models import DocumentMetadata
 
 ALLOWED_FILE_TYPES = {choice[0] for choice in DocumentMetadata.DocumentFileType.choices}
+
+# (code, detail) a RAG and its document entries carry once a document's content changed.
+DOCUMENT_CONTENT_CHANGED_REASON = ("document_content_changed", "Document content was changed.")
+
+# Text formats a user may edit in the browser; anything else would not survive the editor.
+EDITABLE_FILE_TYPES = frozenset({"txt", "md", "csv", "json", "html"})
+
+
+class DocumentContentScope(models.TextChoices):
+    """Which documents an edit reaches when other collections use the same file."""
+
+    THIS_COLLECTION = "this_collection"
+    ALL_COLLECTIONS = "all_collections"
 
 
 # Content types for inline document preview (Content-Disposition: inline)
@@ -27,6 +41,11 @@ MIN_CHUNK_SIZE = 20
 MAX_CHUNK_SIZE = 8000
 MIN_CHUNK_OVERLAP = 0
 MAX_CHUNK_OVERLAP = 1000
+MIN_ROWS_IN_CHUNK = 1
+MAX_ROWS_IN_CHUNK = 10000
+MIN_HEADERS_LEVEL = 0
+MAX_HEADERS_LEVEL = 100
+MAX_CHUNK_REGEX_LENGTH = 256
 
 # Chunk preview
 CHUNKING_TIMEOUT = 50.0
@@ -111,3 +130,21 @@ GRAPH_TABLE_MAX_PAGE_SIZE = 100
 GRAPH_TABLE_DEFAULT_PAGE_SIZE = 10
 GRAPH_SEARCH_MAX_LENGTH = 200
 GRAPH_VISUALIZATION_MIN_MAX_ENTITIES = 1
+GRAPH_VISUALIZATION_MAX_MAX_ENTITIES = 1000
+GRAPH_VISUALIZATION_MAX_PAGE_COUNT = 5
+# Table names accepted by the linked_to_type filter; matches knowledge_new's GraphOutputTableEnum.
+GRAPH_LINKED_TO_TYPE_CHOICES: tuple[str, ...] = (
+    "entities",
+    "relationships",
+    "communities",
+    "community_reports",
+    "text_units",
+    "documents",
+    "covariates",
+)
+# Row ids in graph index parquets are short — hashes, uuids or human-readable slugs.
+GRAPH_LINKED_TO_ID_MAX_LENGTH = 200
+# `search_scope` values accepted by the table data endpoint; matches knowledge_new's
+# GraphTableSearchScope. `all` is the default (every user-facing column); `identity`
+# restricts `search` to id + the per-table label column — used by the linked-to picker.
+GRAPH_SEARCH_SCOPE_CHOICES: tuple[str, ...] = ("all", "identity")

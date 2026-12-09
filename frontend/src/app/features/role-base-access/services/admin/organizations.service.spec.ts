@@ -1,14 +1,28 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { OrganizationDeleteReport } from '@shared/models';
+import { GetOrganizationResponse, OrganizationDeleteReport } from '@shared/models';
+import { firstValueFrom } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { AdminOrganizationsService } from './organizations.service';
 
+const LIST_URL = '/api/admin/organizations/';
 const REPORT: OrganizationDeleteReport = { organization_id: 7, affected_resources: {} };
 
-describe('AdminOrganizationsService.deleteOrganization', () => {
+function organization(id: number): GetOrganizationResponse {
+    return {
+        id,
+        name: `Org ${id}`,
+        is_active: true,
+        member_count: 1,
+        admins: [],
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+    };
+}
+
+describe('AdminOrganizationsService', () => {
     let service: AdminOrganizationsService;
     let httpMock: HttpTestingController;
 
@@ -26,21 +40,36 @@ describe('AdminOrganizationsService.deleteOrganization', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends a dry run without a body', () => {
+    it('previews a deletion without a phrase and deletes only with the verification phrase', () => {
         service.deleteOrganization(7, true).subscribe();
+        const preview = httpMock.expectOne('/api/admin/organizations/7/?dry_run=true');
+        expect(preview.request.method).toBe('DELETE');
+        expect(preview.request.body).toBeNull();
+        preview.flush(REPORT);
 
-        const request = httpMock.expectOne('/api/admin/organizations/7/?dry_run=true');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toBeNull();
-        request.flush(REPORT);
+        service.deleteOrganization(7, false, 'delete-Acme').subscribe();
+        const deletion = httpMock.expectOne('/api/admin/organizations/7/?dry_run=false');
+        expect(deletion.request.method).toBe('DELETE');
+        expect(deletion.request.body).toEqual({ verification_phrase: 'delete-Acme' });
+        deletion.flush(REPORT);
     });
 
-    it('sends the verification phrase in the body of the real delete', () => {
-        service.deleteOrganization(7, false, 'delete-Acme').subscribe();
+    it('lists every organization by following the pages until the last one', async () => {
+        const all = firstValueFrom(service.listAll());
 
-        const request = httpMock.expectOne('/api/admin/organizations/7/?dry_run=false');
-        expect(request.request.method).toBe('DELETE');
-        expect(request.request.body).toEqual({ verification_phrase: 'delete-Acme' });
-        request.flush(REPORT);
+        httpMock.expectOne(`${LIST_URL}?page=1&page_size=200`).flush({
+            count: 3,
+            next: `${LIST_URL}?page=2&page_size=200`,
+            previous: null,
+            results: [organization(1), organization(2)],
+        });
+        httpMock.expectOne(`${LIST_URL}?page=2&page_size=200`).flush({
+            count: 3,
+            next: null,
+            previous: `${LIST_URL}?page=1&page_size=200`,
+            results: [organization(3)],
+        });
+
+        expect((await all).map((listed) => listed.id)).toEqual([1, 2, 3]);
     });
 });

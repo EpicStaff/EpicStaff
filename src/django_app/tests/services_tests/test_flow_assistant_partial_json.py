@@ -1,11 +1,11 @@
-"""Unit tests for partial_json.try_parse_full.
+"""Unit tests for partial_json: try_parse_full and MessageFieldStream.
 
 Pure string parsing — the tests themselves touch no tables.
 """
 
 import pytest
 
-from tables.services.flow_assistant.partial_json import try_parse_full
+from tables.services.flow_assistant.partial_json import MessageFieldStream, try_parse_full
 
 
 @pytest.mark.parametrize(
@@ -16,89 +16,80 @@ from tables.services.flow_assistant.partial_json import try_parse_full
             {"message": "hi", "ef_tables": [], "action_message": []},
         ),
         ('{"ef_tables": []}', {"ef_tables": []}),
-        ("{}", {}),
+        (
+            '  ```JSON\r\n{"message": "hi", "ef_tables": [{"title": "Nodes"}]}\r\n```  \n',
+            {"message": "hi", "ef_tables": [{"title": "Nodes"}]},
+        ),
+        (
+            'Sure!\n```json\n{"message": "hi", "action_message": []}\n```\nHope this helps.',
+            {"message": "hi", "action_message": []},
+        ),
+        (
+            'Answer: {"message": "use {var} and }", "ef_tables": []} trailing',
+            {"message": "use {var} and }", "ef_tables": []},
+        ),
     ],
+    ids=["strict", "strict-without-message", "fenced", "fenced-inside-prose", "braces-in-string"],
 )
-def test_strict_json_dict_is_returned_unchanged(buffer, expected):
+def test_reply_json_is_parsed(buffer, expected):
     assert try_parse_full(buffer) == expected
 
 
 @pytest.mark.parametrize(
     "buffer",
     [
-        '```json\n{"message": "hi", "ef_tables": [{"title": "Nodes"}]}\n```',
-        '```json {"message": "hi", "ef_tables": [{"title": "Nodes"}]}```',
-        '```\n{"message": "hi", "ef_tables": [{"title": "Nodes"}]}\n```',
-        '  ```JSON\r\n{"message": "hi", "ef_tables": [{"title": "Nodes"}]}\r\n```  \n',
-    ],
-)
-def test_fenced_json_is_parsed(buffer):
-    assert try_parse_full(buffer) == {
-        "message": "hi",
-        "ef_tables": [{"title": "Nodes"}],
-    }
-
-
-@pytest.mark.parametrize(
-    "buffer",
-    [
-        'Here is the answer:\n{"message": "hi", "action_message": []}',
-        '{"message": "hi", "action_message": []}\nLet me know if you need more.',
-        'Sure! {"message": "hi", "action_message": []} Hope this helps.',
-        'Sure!\n```json\n{"message": "hi", "action_message": []}\n```\nHope this helps.',
-    ],
-)
-def test_json_surrounded_by_prose_is_parsed(buffer):
-    assert try_parse_full(buffer) == {"message": "hi", "action_message": []}
-
-
-def test_braces_inside_message_string_do_not_end_the_object():
-    buffer = 'Answer: {"message": "use {var} and }", "ef_tables": []} trailing'
-
-    assert try_parse_full(buffer) == {"message": "use {var} and }", "ef_tables": []}
-
-
-def test_json_without_message_inside_prose_returns_none():
-    assert try_parse_full('Here you go: {"ef_tables": []} done.') is None
-
-
-@pytest.mark.parametrize(
-    "buffer",
-    [
+        'Here you go: {"ef_tables": []} done.',
+        '```json\n{"ef_tables": []}\n```',
         'Here: {"message": null, "ef_tables": []}',
-        '{"message": 5} trailing',
-        '```json\n{"message": {"text": "hi"}}\n```',
-    ],
-)
-def test_lenient_json_with_non_string_message_returns_none(buffer):
-    assert try_parse_full(buffer) is None
-
-
-def test_fenced_json_without_message_returns_none():
-    assert try_parse_full('```json\n{"ef_tables": []}\n```') is None
-
-
-@pytest.mark.parametrize(
-    "buffer",
-    [
         '{"message": "Hello", "ef_tables": [',
-        '{"message": "Hel',
         '```json\n{"message": "Hello", "ef_tables": [',
-        'Here it is: {"message": "Hello"',
+        '["message"]',
+        "plain prose with no json at all",
+    ],
+    ids=[
+        "prose-without-message",
+        "fenced-without-message",
+        "non-string-message",
+        "truncated",
+        "truncated-fenced",
+        "not-an-object",
+        "no-json",
     ],
 )
-def test_truncated_json_returns_none(buffer):
+def test_unusable_reply_returns_none(buffer):
     assert try_parse_full(buffer) is None
+
+
+# ── MessageFieldStream: the message value decoded from a document fed in chunks ──
 
 
 @pytest.mark.parametrize(
-    "buffer",
-    ['["message"]', '"message"', "42", "null", '```json\n["message"]\n```'],
+    "document, expected_message",
+    [
+        pytest.param('{ "message" :\n\t"hello", "ef_tables": [] }', "hello", id="plain"),
+        pytest.param(r'{"message": "say \"hi\" \\ \n"}', 'say "hi" \\ \n', id="escapes"),
+        pytest.param(r'{"message": "café €"}', "café €", id="unicode-escape"),
+        pytest.param('{"message": "end"} "message": "again"', "end", id="text-after-closing-quote"),
+        pytest.param('{"ef_tables": [], "action_message": []}', "", id="missing-key"),
+        pytest.param('{"message": "unterminated \\', "unterminated ", id="dangling-backslash"),
+        pytest.param(r'{"message": "unterminated \u00', "unterminated ", id="dangling-unicode-escape"),
+    ],
 )
-def test_non_dict_json_returns_none(buffer):
-    assert try_parse_full(buffer) is None
+def test_document_split_at_any_position_decodes_the_same_message(document, expected_message):
+    for split_position in range(len(document) + 1):
+        message_stream = MessageFieldStream()
+        decoded = message_stream.feed(document[:split_position]) + message_stream.feed(
+            document[split_position:]
+        )
+        assert decoded == expected_message, f"split at {split_position}"
 
 
-@pytest.mark.parametrize("buffer", ["", "   ", "plain prose with no json at all"])
-def test_empty_or_non_json_buffer_returns_none(buffer):
-    assert try_parse_full(buffer) is None
+def test_each_chunk_returns_only_its_own_part_of_the_message():
+    message_stream = MessageFieldStream()
+
+    deltas = [
+        message_stream.feed(chunk)
+        for chunk in ['{"mess', 'age": "he', "llo \\", 'u00e9!', '"}', ', "x": "y"}']
+    ]
+
+    assert deltas == ["", "he", "llo ", "é!", "", ""]

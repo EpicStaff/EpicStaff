@@ -65,6 +65,14 @@ class AbstractBindingRepository(abc.ABC):
     async def delete(self, binding_id: UUID, org_id: int) -> str | None:
         """Delete the org's binding and return the name it had; None when there was none."""
 
+    @abc.abstractmethod
+    async def delete_all_in_org(self, org_id: int) -> int:
+        """Delete every binding of the org and return how many went.
+
+        Their conversations (with everything those own), operator aliases, daily usage and
+        visitor-number counters go with them (ON DELETE CASCADE). The caller commits.
+        """
+
 
 class AbstractConversationRepository(abc.ABC):
     @abc.abstractmethod
@@ -193,6 +201,23 @@ class AbstractConversationRepository(abc.ABC):
         test (NOT EXISTS) uses the statement's snapshot.
         """
 
+    @abc.abstractmethod
+    async def count_in_org(self, org_id: int) -> int:
+        """How many conversations the org's bindings have, whatever their state: the ones an org
+        purge (`delete_org_batch`) deletes."""
+
+    @abc.abstractmethod
+    async def delete_org_batch(self, org_id: int, limit: int) -> int:
+        """Delete up to `limit` conversations on the org's bindings, whatever their state, and
+        return how many went. Their messages, events, visitor tokens and callback receipts go
+        with them (ON DELETE CASCADE). The caller commits; fewer than `limit` means none is left
+        that this call could take.
+
+        For an org EpicStaff has deleted: a run in progress or an owed callback keeps nothing,
+        since the org's sessions are gone with it. Rows another transaction holds are skipped
+        (FOR UPDATE SKIP LOCKED), not waited for.
+        """
+
 
 class AbstractVisitorNumberRepository(abc.ABC):
     @abc.abstractmethod
@@ -220,6 +245,10 @@ class AbstractOperatorProfileRepository(abc.ABC):
     @abc.abstractmethod
     async def names(self, org_id: int, user_ids: Collection[int]) -> dict[int, str]:
         """Display names in the org by user id; an id never remembered there is absent. No query for no ids."""
+
+    @abc.abstractmethod
+    async def delete_all_in_org(self, org_id: int) -> int:
+        """Delete every operator display name the org has on record and return how many went."""
 
 
 class AbstractOperatorAliasRepository(abc.ABC):

@@ -52,8 +52,10 @@ map $plugin_deny $plugin_gateway_deny {
 # 1 for a caller on the plugins network: a plugin backend or the node. It may use EpicStaff only
 # through the internal API listener (plugins-internal-api-true.snippet); EpicStaff's own server
 # and the plugin hosts refuse it before choosing a location, so no location's error page can
-# turn the refusal into anything else. Also used by plugins-main-true.snippet.
-geo $plugin_network_caller {
+# turn the refusal into anything else. Also used by plugins-main-true.snippet. Keyed on the address
+# the connection comes from, so an address in a trusted proxy's X-Forwarded-For
+# (NGINX_REAL_IP_ENABLED) never makes a caller one of this network.
+geo $realip_remote_addr $plugin_network_caller {
     default                    0;
     ${PLUGINS_NETWORK_SUBNET}  1;
 }
@@ -359,7 +361,8 @@ server {
 
     # The SPA's files, and its index.html for any other path (client-side routes). The fallback is
     # an internal redirect to the location above, so every index.html response gets no-cache; a
-    # plugin that is not published answers 404 there.
+    # plugin that is not published answers 404 there, as does an uninstalled plugin or one being
+    # deleted: django_app removes its "current" link (plugins/lifecycle/spa_serving.py).
     location / {
         include /etc/nginx/conf.d/plugins-security-headers.snippet;
         root /srv/plugin-spa/$plugin_identifier/current;

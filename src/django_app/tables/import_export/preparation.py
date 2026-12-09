@@ -1,5 +1,7 @@
 """The boundary steps both import services run before they write anything."""
 
+import json
+from collections import Counter
 from copy import deepcopy
 
 from agents.models import SurfacePlace, ToolMode
@@ -7,6 +9,11 @@ from loguru import logger
 from rest_framework.exceptions import ValidationError
 from src.shared.models import InvalidInputTypeError
 
+from tables.import_export.constants import (
+    MAX_BORROWED_SURFACE_COPIES,
+    MAX_BORROWED_SURFACE_COPY_BYTES,
+)
+from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.serializers.agent_definition import AgentDefinitionImportSerializer
 from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
@@ -63,8 +70,9 @@ def prepare_import_data(export_data: dict) -> dict:
 
     Raises:
         ValidationError: The bundle is malformed (see `_shape_errors`), a
-            Surface, tool or AgentDefinition entry is invalid, or AgentDefinition
-            ids repeat.
+            Surface, tool or AgentDefinition entry is invalid, AgentDefinition
+            ids repeat, or the borrowed-surface copies would pass
+            MAX_BORROWED_SURFACE_COPIES or MAX_BORROWED_SURFACE_COPY_BYTES.
     """
     _raise_shape_errors(export_data)
     errors = [
@@ -94,7 +102,16 @@ _NESTED_OBJECT_LIST_FIELDS = (
 _FREE_FORM_OBJECT_FIELDS = ("parameters", "connection", "args_schema", "headers", "extra_headers")
 _TEXT_FIELDS = ("node_name", "libraries")
 # Used as dictionary keys while converting, so an object or list there would fail.
-_REFERENCE_FIELDS = ("id", "model", "prompt_id", "prompt_key", "data_type")
+# The carried default config is held to the same rule by choice: resolving it would
+# not fail, but an export only ever writes an id there, so anything else is refused.
+_REFERENCE_FIELDS = (
+    "id",
+    "model",
+    "prompt_id",
+    "prompt_key",
+    "data_type",
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+)
 # A 400 lists this many shape errors at most; its body is stored on a TransferJob too.
 _MAX_SHAPE_ERRORS = 20
 
@@ -293,7 +310,7 @@ def _agent_surface_errors(export_data: dict) -> list[str]:
         if not _is_int(agent_id):
             continue
         label = f"AgentDefinition {agent_id}"
-        for llm_config_field in ("llm_config", "fcm_llm_config", "fallback_llm_config"):
+        for llm_config_field in ("llm_config", "fallback_llm_config"):
             llm_config_id = entry.get(llm_config_field)
             if llm_config_id is not None and not _is_int(llm_config_id):
                 errors.append(f"{label}: {llm_config_field} must be an integer id or null.")
@@ -350,6 +367,10 @@ def _copy_borrowed_owned_surfaces(export_data: dict) -> dict:
 
     Returns:
         `export_data` itself when nothing is borrowed, otherwise a repaired copy.
+
+    Raises:
+        ValidationError: The copies would pass MAX_BORROWED_SURFACE_COPIES or
+            MAX_BORROWED_SURFACE_COPY_BYTES.
     """
     agent_entries = export_data.get(EntityType.AGENT_DEFINITION, [])
     owner_by_surface_id = _surface_owner_ids(agent_entries)
@@ -382,6 +403,9 @@ def _copy_borrowed_owned_surfaces(export_data: dict) -> dict:
                 borrows.add((borrower_id, surface_id))
     if not borrows:
         return export_data
+    copy_limit_errors = _borrowed_copy_limit_errors(borrows, surface_entry_by_id)
+    if copy_limit_errors:
+        raise ValidationError({"detail": copy_limit_errors})
 
     repaired_data = deepcopy(export_data)
     repaired_agent_by_id = {
@@ -424,6 +448,35 @@ def _copy_borrowed_owned_surfaces(export_data: dict) -> dict:
             for surface_id in node_entry["surface_list"]
         ]
     return repaired_data
+
+
+def _borrowed_copy_limit_errors(
+    borrows: set[tuple[int, int]], surface_entry_by_id: dict[int, dict]
+) -> list[str]:
+    """List the copy bounds the (borrower id, surface id) pairs would pass."""
+    errors = []
+    if len(borrows) > MAX_BORROWED_SURFACE_COPIES:
+        errors.append(
+            f"The file needs {len(borrows)} surface copies for agents that use a surface "
+            f"another agent owns; the limit is {MAX_BORROWED_SURFACE_COPIES}."
+        )
+    copy_count_by_surface_id = Counter(surface_id for _, surface_id in borrows)
+    copy_size = sum(
+        _utf8_json_size(surface_entry_by_id[surface_id]) * copy_count
+        for surface_id, copy_count in copy_count_by_surface_id.items()
+    )
+    if copy_size > MAX_BORROWED_SURFACE_COPY_BYTES:
+        errors.append(
+            f"The surface copies for agents that use a surface another agent owns would "
+            f"take {copy_size} bytes; the limit is {MAX_BORROWED_SURFACE_COPY_BYTES} bytes."
+        )
+    return errors
+
+
+def _utf8_json_size(entry: dict) -> int:
+    # surrogatepass: json.loads lets a lone surrogate ("\ud800") through, and strict
+    # UTF-8 encoding would raise on it.
+    return len(json.dumps(entry, ensure_ascii=False).encode("utf-8", "surrogatepass"))
 
 
 _SURFACE_LISTING_NODE_TYPES = (EntityType.AGENT_NODE, EntityType.TASK_NODE)
@@ -475,7 +528,7 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
     errors = []
     for entity_type, (serializer_class, field_names) in _LOOKUP_FIELDS.items():
         for entry in export_data.get(entity_type, []):
-            label = f"{entity_type} {entry.get('id')}"
+            label = _lookup_entry_label(entity_type, entry)
             if not _is_int(entry.get("id")):
                 errors.append(f"{label}: id must be an integer.")
             looked_up_entry = entry
@@ -493,6 +546,14 @@ def _lookup_value_errors(export_data: dict) -> list[str]:
                 if not python_code.is_valid():
                     errors.append(f"{label} python_code: {_field_messages(python_code.errors)}")
     return errors
+
+
+def _lookup_entry_label(entity_type: EntityType, entry: dict) -> str:
+    """Name the entry by its name, which the user knows; its id is only the export file's."""
+    name = entry.get("name")
+    if isinstance(name, str) and name.strip():
+        return f"{entity_type} '{name.strip()}'"
+    return f"{entity_type} {entry.get('id')}"
 
 
 def _field_messages(errors_by_field: dict) -> str:

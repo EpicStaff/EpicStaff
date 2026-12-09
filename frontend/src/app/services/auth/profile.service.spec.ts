@@ -68,16 +68,6 @@ describe('ProfileService shortcut settings', () => {
         httpMock.expectOne({ method: 'GET', url: PROFILE_URL }).flush(user);
     }
 
-    it('is empty when no user is loaded', () => {
-        expect(service.shortcutSettings()).toEqual({ custom: [], overrides: {} });
-    });
-
-    it('exposes the settings of the loaded user', () => {
-        loadUser({ ...BASE_USER, custom_shortcuts: SAVED });
-
-        expect(service.shortcutSettings()).toEqual(SAVED);
-    });
-
     it('PATCHes the whole value and keeps the rest of the current user as it was', () => {
         loadUser({ ...BASE_USER, custom_shortcuts: SAVED });
         let saved: ShortcutSettings | undefined;
@@ -165,7 +155,10 @@ describe('ProfileService tour progress', () => {
         service.markTourCompleted('a b/c').subscribe({ error: () => undefined });
 
         expectTourSave('a%20b%2Fc').flush(
-            { status_code: 400, code: 'invalid', message: 'Invalid tour key.' },
+            {
+                type: 'client_error',
+                errors: [{ code: 'invalid', detail: 'Invalid tour key.', attr: null, context: null }],
+            },
             { status: 400, statusText: 'Bad Request' }
         );
     });

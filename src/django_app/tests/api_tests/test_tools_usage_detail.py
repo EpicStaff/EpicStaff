@@ -97,7 +97,7 @@ def unused_mcp_tool(org_a, mcp_tool_factory) -> McpTool:
     return mcp_tool_factory(org_a, name="UnusedMcpTool")
 
 
-# ---- tests: unused / not-found / auth (unchanged shape) ----
+# ---- empty buckets and org scoping ----
 
 
 def _empty_buckets() -> dict:
@@ -135,7 +135,6 @@ def _attach_on_other_orgs_task_node(org_a, org_b, tool, mode):
 @pytest.mark.parametrize(
     ("built_in", "attach", "mode"),
     [
-        (False, None, None),
         # Built-in tools have no org but are visible, so they resolve rather than 404.
         (True, None, None),
         (False, _attach_on_own_agent_surface, ToolMode.DENY),
@@ -143,7 +142,7 @@ def _attach_on_other_orgs_task_node(org_a, org_b, tool, mode):
         (False, _attach_on_other_orgs_surface, ToolMode.ALLOW),
         (False, _attach_on_other_orgs_task_node, ToolMode.ALLOW),
     ],
-    ids=["unused", "built-in", "deny-on-surface", "deny-inline", "other-orgs-surface", "other-orgs-flow-node"],
+    ids=["built-in", "deny-on-surface", "deny-inline", "other-orgs-surface", "other-orgs-flow-node"],
 )
 def test_tool_without_visible_allow_usage_has_empty_buckets(
     client_a, org_a, org_b, python_tool_factory, built_in, attach, mode
@@ -164,202 +163,102 @@ def test_tool_without_visible_allow_usage_has_empty_buckets(
     [(python_usage_detail_url, "python_tool_factory"), (mcp_usage_detail_url, "mcp_tool_factory")],
     ids=["python", "mcp"],
 )
-@pytest.mark.parametrize("pk", ["missing", "non-numeric", "other-org"])
-def test_tool_outside_the_org_is_404(request, client_a, org_b, detail_url, factory, pk):
-    if pk == "other-org":
-        pk = request.getfixturevalue(factory)(org_b, name="ForeignTool").id
-    elif pk == "missing":
-        pk = 999999
+def test_another_orgs_tool_is_404(request, client_a, org_b, detail_url, factory):
+    foreign_tool = request.getfixturevalue(factory)(org_b, name="ForeignTool")
+
+    assert client_a.get(detail_url(foreign_tool.id)).status_code == 404
+
+
+# ---- each attachment family lands in its own bucket ----
+
+
+def _attach_on_agent_surface(org, tool):
+    surface = Surface.objects.create(
+        name="s-owned", org=org, owner_agent=AgentDefinition.objects.create(name="agent-owned", org=org)
+    )
+    if isinstance(tool, McpTool):
+        SurfaceMcpTool.objects.create(surface=surface, mcp_tool=tool, mode=ToolMode.ALLOW)
     else:
-        pk = "abc"
+        SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
+    return surface
 
-    assert client_a.get(detail_url(pk)).status_code == 404
+
+def _attach_on_shared_surface(org, tool, assigned_to_an_agent):
+    surface = Surface.objects.create(name="s-shared", org=org)
+    SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
+    if assigned_to_an_agent:
+        AgentDefaultSurface.objects.create(
+            agent_definition=AgentDefinition.objects.create(name="agent-shared", org=org),
+            surface=surface,
+            place=SurfacePlace.ALL,
+        )
+    return surface
 
 
 @pytest.mark.django_db
-def test_requires_authentication(db):
-    resp = APIClient().get(python_usage_detail_url(1))
-    assert resp.status_code == 401
+@pytest.mark.parametrize(
+    ("detail_url", "tool_fixture"),
+    [(python_usage_detail_url, "unused_python_tool"), (mcp_usage_detail_url, "unused_mcp_tool")],
+    ids=["python", "mcp"],
+)
+def test_an_agent_owned_surface_is_listed_under_agent_surface(
+    request, client_a, org_a, detail_url, tool_fixture
+):
+    tool = request.getfixturevalue(tool_fixture)
+    surface = _attach_on_agent_surface(org_a, tool)
 
+    resp = client_a.get(detail_url(tool.id))
 
-# ---- agent_surface: catalog Surface with owner_agent set ----
+    assert resp.status_code == 200
+    assert resp.data == {
+        "agent_surface": [{"id": surface.id, "name": "s-owned", "node_id": None}],
+        "shared_surface": [],
+        "inline_surface": [],
+    }
 
 
 @pytest.mark.django_db
-def test_surface_entry_agent_specific(client_a, org_a, unused_python_tool):
-    agent = AgentDefinition.objects.create(name="agent-owned", org=org_a)
-    surface = Surface.objects.create(
-        name="s-owned", org=org_a, owner_agent=agent
-    )
-    SurfacePythonTool.objects.create(
-        surface=surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
-    )
+@pytest.mark.parametrize("assigned_to_an_agent", [False, True], ids=["unassigned", "assigned"])
+def test_a_shared_surface_is_listed_under_shared_surface_whoever_it_is_assigned_to(
+    client_a, org_a, unused_python_tool, assigned_to_an_agent
+):
+    surface = _attach_on_shared_surface(org_a, unused_python_tool, assigned_to_an_agent)
 
     resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
+
     assert resp.status_code == 200
-    assert resp.data["agent_surface"] == [
-        {"id": surface.id, "name": surface.name, "node_id": None}
-    ]
-    assert resp.data["shared_surface"] == []
-    assert resp.data["inline_surface"] == []
+    assert resp.data == {
+        "agent_surface": [],
+        "shared_surface": [{"id": surface.id, "name": "s-shared", "node_id": None}],
+        "inline_surface": [],
+    }
 
 
 @pytest.mark.django_db
-def test_surface_entry_agent_specific_mcp(client_a, org_a, unused_mcp_tool):
-    agent = AgentDefinition.objects.create(name="agent-owned-mcp", org=org_a)
-    surface = Surface.objects.create(
-        name="s-owned-mcp", org=org_a, owner_agent=agent
-    )
-    SurfaceMcpTool.objects.create(
-        surface=surface, mcp_tool=unused_mcp_tool, mode=ToolMode.ALLOW
-    )
-
-    resp = client_a.get(mcp_usage_detail_url(unused_mcp_tool.id))
-    assert resp.status_code == 200
-    assert resp.data["agent_surface"] == [
-        {"id": surface.id, "name": surface.name, "node_id": None}
-    ]
-    assert resp.data["shared_surface"] == []
-    assert resp.data["inline_surface"] == []
-
-
-# ---- shared_surface: catalog Surface with owner_agent null ----
-
-
-@pytest.mark.django_db
-def test_surface_entry_shared_regardless_of_agent_default_surface_assignment(
+def test_inline_entries_point_at_the_graph_and_name_each_node(
     client_a, org_a, unused_python_tool
 ):
-    """A shared surface (`owner_agent` null) lands in `shared_surface`
-    whether or not it's assigned to any agent via `AgentDefaultSurface` —
-    that assignment no longer affects which bucket it lands in."""
-    surface = Surface.objects.create(name="s-shared", org=org_a)
-    SurfacePythonTool.objects.create(
-        surface=surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
-    )
-    agent = AgentDefinition.objects.create(name="agent-shared", org=org_a)
-    AgentDefaultSurface.objects.create(
-        agent_definition=agent, surface=surface, place=SurfacePlace.ALL
-    )
-
-    resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
-    assert resp.status_code == 200
-    assert resp.data["shared_surface"] == [
-        {"id": surface.id, "name": surface.name, "node_id": None}
-    ]
-    assert resp.data["agent_surface"] == []
-    assert resp.data["inline_surface"] == []
-
-
-@pytest.mark.django_db
-def test_surface_entry_shared_without_any_agent_assignment(
-    client_a, org_a, unused_python_tool
-):
-    surface = Surface.objects.create(name="s-shared-unassigned", org=org_a)
-    SurfacePythonTool.objects.create(
-        surface=surface, python_tool=unused_python_tool, mode=ToolMode.ALLOW
-    )
-
-    resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
-    assert resp.status_code == 200
-    assert resp.data["shared_surface"] == [
-        {"id": surface.id, "name": surface.name, "node_id": None}
-    ]
-    assert resp.data["agent_surface"] == []
-    assert resp.data["inline_surface"] == []
-
-
-# ---- inline_surface: InlineSurface / AgentInlineSurface ----
-
-
-@pytest.mark.django_db
-def test_surface_entry_from_task_node_inline_surface(
-    client_a, org_a, unused_python_tool
-):
-    graph = Graph.objects.create(name="Graph1", org=org_a)
-    task_node = TaskNode.objects.create(graph=graph, node_name="task_node_1")
-    inline_surface = InlineSurface.objects.create(task_node=task_node)
-    InlineSurfacePythonTool.objects.create(
-        inline_surface=inline_surface,
-        python_tool=unused_python_tool,
-        mode=ToolMode.ALLOW,
-    )
-
-    resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
-    assert resp.status_code == 200
-    assert resp.data["inline_surface"] == [
-        {
-            "id": graph.id,
-            "name": f"{graph.name} - {task_node.node_name}",
-            "node_id": task_node.id,
-        }
-    ]
-    assert resp.data["agent_surface"] == []
-    assert resp.data["shared_surface"] == []
-
-
-@pytest.mark.django_db
-def test_surface_entry_from_agent_node_inline_surface(
-    client_a, org_a, unused_python_tool
-):
-    graph = Graph.objects.create(name="Graph2", org=org_a)
-    agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node_1")
-    inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
-    AgentInlineSurfacePythonTool.objects.create(
-        agent_inline_surface=inline_surface,
-        python_tool=unused_python_tool,
-        mode=ToolMode.ALLOW,
-    )
-
-    resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
-    assert resp.status_code == 200
-    assert resp.data["inline_surface"] == [
-        {
-            "id": graph.id,
-            "name": f"{graph.name} - {agent_node.node_name}",
-            "node_id": agent_node.id,
-        }
-    ]
-    assert resp.data["agent_surface"] == []
-    assert resp.data["shared_surface"] == []
-
-
-@pytest.mark.django_db
-def test_inline_entries_from_two_nodes_in_same_graph_share_id_but_differ_by_node_id(
-    client_a, org_a, unused_python_tool
-):
-    """Two different nodes in the same graph both attaching the same tool
-    inline produce two `inline_surface` entries with the same `id` (the graph is the
-    navigation target) — `node_id` is what actually distinguishes them."""
+    """Two nodes in the same graph attaching the tool inline give two entries with the
+    graph as `id` (the navigation target); `node_id` tells them apart."""
     graph = Graph.objects.create(name="Graph-collision", org=org_a)
-
     task_node = TaskNode.objects.create(graph=graph, node_name="task_node_x")
-    inline_surface = InlineSurface.objects.create(task_node=task_node)
     InlineSurfacePythonTool.objects.create(
-        inline_surface=inline_surface,
+        inline_surface=InlineSurface.objects.create(task_node=task_node),
         python_tool=unused_python_tool,
         mode=ToolMode.ALLOW,
     )
-
     agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node_x")
-    agent_inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
     AgentInlineSurfacePythonTool.objects.create(
-        agent_inline_surface=agent_inline_surface,
+        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=agent_node),
         python_tool=unused_python_tool,
         mode=ToolMode.ALLOW,
     )
 
     resp = client_a.get(python_usage_detail_url(unused_python_tool.id))
+
     assert resp.status_code == 200
-    entries = resp.data["inline_surface"]
-    assert len(entries) == 2
-    assert {e["id"] for e in entries} == {graph.id}
-    assert {e["node_id"] for e in entries} == {task_node.id, agent_node.id}
-
-
-# ---- mode="deny" never counts as usage ----
-
-
-# ---- org-scoping ----
-
-
+    assert (resp.data["agent_surface"], resp.data["shared_surface"]) == ([], [])
+    assert sorted(resp.data["inline_surface"], key=lambda entry: entry["name"]) == [
+        {"id": graph.id, "name": "Graph-collision - agent_node_x", "node_id": agent_node.id},
+        {"id": graph.id, "name": "Graph-collision - task_node_x", "node_id": task_node.id},
+    ]

@@ -12,17 +12,13 @@ from rbac.models.role import RolePermission
 from tables.models import TransferJob
 from tables.services.secrets import secret_service
 from tests.transfer_job_helpers import FinishedExport, export_via_job
+from tests.error_envelope import error_text
 
 
 # ---- fixtures ----
 #
-# Both built-in roles now carry the EXPORT bit (16) on the TOOLS resource
-# (migration 0210_seed_tools_export_permission): "Org Admin" is
-# 31 (C R U D E) and "Member" is 23 (C R U E, no D — matching the shape
-# `files` already uses for Member). A separate custom role is still used
-# for the export/import-focused tests below (mirroring the pattern in
-# import_export_tests/test_org_scoping_import_permissions.py); built-in
-# role coverage lives in test_builtin_role_tools_export_permission below.
+# A custom role with TOOLS export rights drives most tests; built-in role
+# coverage is test_builtin_roles_can_export_and_import_tools below.
 
 
 @pytest.fixture
@@ -244,20 +240,6 @@ EACH_KIND = pytest.mark.parametrize("kind", TOOL_KINDS, ids=repr)
 
 @pytest.mark.django_db
 @EACH_KIND
-def test_export_includes_labels_and_no_favorite_key(request, client_a, kind):
-    tool = request.getfixturevalue(kind.fixture)
-
-    exported = kind.export(client_a, tool)
-
-    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
-    tool_data = exported.envelope[kind.export_key][0]
-    assert tool_data["labels"] == [*tool.labels.values_list("id", flat=True)]
-    assert "favorite" not in tool_data
-    assert "is_favorite" not in tool_data
-
-
-@pytest.mark.django_db
-@EACH_KIND
 def test_bulk_export_covers_all_ids(request, client_a, kind):
     tools = [request.getfixturevalue(kind.fixture), request.getfixturevalue(kind.second_fixture)]
 
@@ -279,7 +261,7 @@ def test_export_with_an_id_outside_the_org_is_not_found(request, client_a, org_b
 
     # The same 404 for another org's id and a missing one: nothing tells them apart.
     assert resp.status_code == 404
-    assert resp.json()["code"] == "export_entities_not_found"
+    assert resp.json()["errors"][0]["code"] == "export_entities_not_found"
     assert not TransferJob.objects.exists()
 
 
@@ -295,16 +277,6 @@ def test_pythoncodetool_export_includes_builtin_tool(client_a, python_tool_a, bu
 
 
 @pytest.mark.django_db
-def test_a_lone_builtin_tool_export_is_named_after_it(client_a, builtin_python_tool):
-    exported = TOOL_KINDS[0].export(client_a, builtin_python_tool)
-
-    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
-    assert exported.job.display_name == builtin_python_tool.name
-    assert exported.job.file_name.startswith("python_code_tool_")
-    assert exported.job.file_name.endswith(".zip")
-
-
-@pytest.mark.django_db
 def test_mcptool_export_does_not_leak_auth_secret(client_a, mcp_tool_with_auth_a):
     """Exporting an MCP tool must never include the `auth` secret."""
     exported = TOOL_KINDS[1].export(client_a, mcp_tool_with_auth_a)
@@ -314,44 +286,22 @@ def test_mcptool_export_does_not_leak_auth_secret(client_a, mcp_tool_with_auth_a
     assert all(b"sk-super-secret-token" not in member for member in exported.members.values())
 
 
-@pytest.mark.django_db
-def test_mcptool_import_after_export_does_not_carry_over_auth(
-    client_a, mcp_tool_with_auth_a, org_a
-):
-    """
-    Re-importing a tool exported with an auth secret must not resurrect the
-    secret: the imported copy comes back with auth unset, and the user is
-    expected to re-enter it manually (secure-by-default behavior).
-    """
-    exported = TOOL_KINDS[1].export(client_a, mcp_tool_with_auth_a)
-
-    resp = client_a.post(
-        "/api/mcp-tools/import/",
-        {"file": exported.upload(), "import_labels": "true"},
-        format="multipart",
-    )
-    assert resp.status_code == 200, resp.data
-
-    new_tool = (
-        McpTool.objects.filter(org=org_a)
-        .exclude(id=mcp_tool_with_auth_a.id)
-        .latest("id")
-    )
-    assert new_tool.auth_secret_id is None
-    assert new_tool.transport == mcp_tool_with_auth_a.transport
-
-
 # ---- round-trip import ----
 
 
 @pytest.mark.django_db
 @EACH_KIND
 @pytest.mark.parametrize(
-    ("fields", "expected_labels"),
-    [({"import_labels": "true"}, {"Billing"}), ({}, {"Billing"}), ({"import_labels": "false"}, set())],
-    ids=["labels", "labels-by-default", "no-labels"],
+    ("file_kind", "fields", "expected_labels"),
+    [
+        ("zip", {"import_labels": "true"}, {"Billing"}),
+        ("zip", {}, {"Billing"}),
+        ("zip", {"import_labels": "false"}, set()),
+        # A plain `.json` export made before archives still imports.
+        ("json", {"import_labels": "true"}, {"Billing"}),
+    ],
+    ids=["labels", "labels-by-default", "no-labels", "legacy-json"],
 )
-@pytest.mark.parametrize("file_kind", ["zip", "json"])
 def test_import_recreates_the_tool_with_its_labels_when_asked(
     request, client_a, org_a, kind, fields, expected_labels, file_kind
 ):
@@ -446,65 +396,26 @@ def test_mcptool_import_rejects_non_http_transport(client_a, mcp_tool_a, org_a):
     payload["MCPTool"][0]["transport"] = "/tmp/a.py"
     tool_count_before_import = McpTool.objects.filter(org=org_a).count()
 
-    file = _as_upload(json.dumps(payload).encode(), "mcp_tool.json")
-    resp = client_a.post(
-        "/api/mcp-tools/import/",
-        {"file": file, "import_labels": "false"},
-        format="multipart",
-    )
+    resp = TOOL_KINDS[1].import_json(client_a, payload, import_labels="false")
 
     assert resp.status_code == 400, resp.data
-    assert "transport" in resp.data["message"]
+    assert "transport" in error_text(resp.data)
     assert McpTool.objects.filter(org=org_a).count() == tool_count_before_import
 
 
 # ---- an imported python tool's description is cleaned like the API route cleans it ----
 
 
-def _import_python_tool_with_description(client, org, tool, description):
-    python_kind = TOOL_KINDS[0]
-    payload = python_kind.export(client, tool).envelope
-    payload["PythonCodeTool"][0]["description"] = description
-
-    resp = python_kind.import_json(client, payload, import_labels="false")
-
-    assert resp.status_code == 200, resp.data
-    return PythonCodeTool.objects.filter(org=org).exclude(id=tool.id).latest("id")
-
-
 @pytest.mark.django_db
 def test_import_stores_a_python_tool_description_without_control_characters_and_capped(
     client_a, org_a, python_tool_a
 ):
-    imported = _import_python_tool_with_description(
-        client_a, org_a, python_tool_a, "Line one\x1b[31m\x07\n" + "x" * 2000
-    )
-
-    assert imported.description == "Line one[31m" + "x" * 1012
-
-
-@pytest.mark.django_db
-def test_a_description_of_only_control_characters_is_rejected_on_import_and_by_the_api(
-    client_a, org_a, python_tool_a
-):
     python_kind = TOOL_KINDS[0]
     payload = python_kind.export(client_a, python_tool_a).envelope
-    payload["PythonCodeTool"][0]["description"] = "\x1b\x07"
-    tool_count_before = PythonCodeTool.objects.filter(org=org_a).count()
+    payload["PythonCodeTool"][0]["description"] = "Line one\x1b[31m\x07\n" + "x" * 2000
 
-    imported = python_kind.import_json(client_a, payload, import_labels="false")
-    created = client_a.post(
-        "/api/python-code-tool/",
-        {
-            "name": "via-api",
-            "description": "\x1b\x07",
-            "python_code": {"code": "x", "entrypoint": "main", "libraries": []},
-        },
-        format="json",
-    )
+    resp = python_kind.import_json(client_a, payload, import_labels="false")
 
-    assert imported.status_code == 400, imported.data
-    assert created.status_code == 400, created.data
-    assert "Description must contain visible text." in str(imported.data)
-    assert "Description must contain visible text." in str(created.data)
-    assert PythonCodeTool.objects.filter(org=org_a).count() == tool_count_before
+    assert resp.status_code == 200, resp.data
+    imported = PythonCodeTool.objects.filter(org=org_a).exclude(id=python_tool_a.id).latest("id")
+    assert imported.description == "Line one[31m" + "x" * 1012

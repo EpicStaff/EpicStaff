@@ -67,10 +67,8 @@ class BinResource:
             brings it back without an owner.
         unique_names: False when the name isn't unique (voice channels), so a
             restore never renames.
-        slug_names: The name is an identifier without spaces or "#" (a webhook
-            path): a restore renames it to "name-2" instead of "name #2".
-        global_names: The name is unique across all organizations (a webhook
-            path), so a restore checks every org's live rows.
+        slug_names: The name can't hold "#" (a webhook path, a secret name): a
+            restore renames it to "name-2" instead of "name #2".
         before_restore: Frees unique values other than the name that a restore
             would collide on, or must not bring back unproven (a Twilio phone
             number). Called with the root and its batch, inside the restore's
@@ -92,7 +90,6 @@ class BinResource:
     case_insensitive_names: bool = field(default=False)
     unique_names: bool = field(default=True)
     slug_names: bool = field(default=False)
-    global_names: bool = field(default=False)
     before_restore: Callable[[Model, uuid.UUID], None] | None = field(default=None)
     after_restore: Callable[[Model], None] | None = field(default=None)
     before_purge: Callable[[Model], None] | None = field(default=None)
@@ -120,6 +117,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
         drop_unavailable_phone_number,
+        end_old_url_unless_still_its_own,
         register_telegram_bots,
     )
 
@@ -141,7 +139,10 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
         RecycleBinSource.COLLECTION: BinResource(
             SourceCollection, "collection_name", "org", ResourceType.KNOWLEDGE_SOURCES
         ),
-        RecycleBinSource.SECRET: BinResource(Secret, "name", "org", ResourceType.SECRETS),
+        # validate_secret_name rejects "#".
+        RecycleBinSource.SECRET: BinResource(
+            Secret, "name", "org", ResourceType.SECRETS, slug_names=True
+        ),
         RecycleBinSource.REALTIME_CHANNEL: BinResource(
             RealtimeChannel,
             "name",
@@ -156,7 +157,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             "org",
             ResourceType.WEBHOOKS,
             slug_names=True,
-            global_names=True,
+            before_restore=end_old_url_unless_still_its_own,
             after_restore=register_telegram_bots,
         ),
     }

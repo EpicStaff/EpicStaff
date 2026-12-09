@@ -423,6 +423,25 @@ async def test_an_owner_session_opened_with_a_password_a_migration_set_is_ended_
 
 
 @pytest.mark.postgres
+async def test_an_owner_session_that_does_not_end_after_the_migrations_fails_with_the_ledger_they_left(
+    plugin_databases, monkeypatch
+):
+    desired = plugin_databases()
+    places = migration("001_places.sql", "CREATE TABLE places (id int);")
+
+    async def a_session_survives(admin, roles, *, within_seconds):
+        return [4242]
+
+    monkeypatch.setattr(migration_runner, "end_sessions", a_session_survives)
+
+    with pytest.raises(DatabaseProvisioningError) as raised:
+        await provision(desired, [places])
+
+    assert (raised.value.reason, "did not end" in str(raised.value)) == ("assertion", True)
+    assert raised.value.ledger == (LedgerEntry(name="001_places.sql", sha256=places.sha256),)
+
+
+@pytest.mark.postgres
 @pytest.mark.parametrize(
     "rows",
     [

@@ -9,14 +9,13 @@ import websockets
 from application.tool_manager_service import ToolManagerService
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
-from src.shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
-)
+from src.shared.untrusted_content import wrap_untrusted_tool_result
 from starlette.websockets import WebSocketDisconnect
 
-from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
+from infrastructure.providers.base_realtime_agent_client import (
+    TOOL_CALL_FAILED_RESULT,
+    BaseRealtimeAgentClient,
+)
 from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
     ElevenLabsAgentProvisioner,
     remote_agent_name,
@@ -265,11 +264,12 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
 
         clean_result = clean_result.strip('"').replace("\\n", "\n")
 
+        # Only the provider's copy is enveloped: the frontend shows the plain result.
         await self.send_server(
             {
                 "type": "client_tool_result",
                 "tool_call_id": call_id,
-                "result": clean_result,
+                "result": wrap_untrusted_tool_result(clean_result),
                 "is_error": False,
             }
         )
@@ -298,11 +298,17 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                 call_arguments=tool_arguments,
             )
         except Exception as e:
-            correlation_id = new_error_correlation_id()
-            logger.exception(f"Tool execution failed [correlation_id={correlation_id}]: {e!s}")
-            tool_result = build_public_error_message(
-                PublicErrorMessage.TOOL_EXECUTION_FAILED, correlation_id
+            logger.exception(
+                "ElevenLabs: Tool execution failed connection_key={} org_id={} user_id={}"
+                " tool={} call_id={}: {}",
+                self.connection_key,
+                self.org_id,
+                self.user_id,
+                tool_name,
+                call_id,
+                e,
             )
+            tool_result = TOOL_CALL_FAILED_RESULT
         await self.send_function_result(call_id, tool_result)
 
     async def request_response(self, data: dict | None = None) -> None:

@@ -27,6 +27,7 @@
         <button
             class="filter-sidebar__tab"
             type="button"
+            data-test="flows-filter-builder-tab"
             [class.is-active]="activeTab() === 'builder'"
             [attr.aria-pressed]="activeTab() === 'builder'"
             (click)="setActiveTab('builder')"
@@ -41,6 +42,7 @@
         <button
             class="filter-sidebar__tab"
             type="button"
+            data-test="flows-filter-presets-tab"
             [class.is-active]="activeTab() === 'presets'"
             [attr.aria-pressed]="activeTab() === 'presets'"
             (click)="setActiveTab('presets')"
@@ -99,11 +101,11 @@
             <button
                 class="filter-sidebar__btn"
                 type="button"
-                matTooltip="Clear Filters"
+                matTooltip="Clear filters"
                 appTooltipOnOverflow
                 (click)="clearAllFilters()"
             >
-                <span class="filter-sidebar__btn-label-full">Clear Filters</span>
+                <span class="filter-sidebar__btn-label-full">Clear filters</span>
                 <span class="filter-sidebar__btn-label-short">Clear</span>
             </button>
             <span class="filter-sidebar__footer-spacer"></span>
@@ -119,12 +121,13 @@
             <button
                 class="filter-sidebar__btn filter-sidebar__btn--accent"
                 type="button"
+                data-test="flows-filter-create-preset-button"
                 matTooltip="Create & Apply Preset"
                 appTooltipOnOverflow
                 (click)="createPreset()"
             >
                 <span class="filter-sidebar__btn-label-full">Create & Apply Preset</span>
-                <span class="filter-sidebar__btn-label-two-words">Save Preset</span>
+                <span class="filter-sidebar__btn-label-two-words">Save preset</span>
                 <span class="filter-sidebar__btn-label-one-word">Preset</span>
             </button>
             <button
@@ -132,7 +135,7 @@
                 type="button"
                 (click)="applyFilters()"
             >
-                <span class="filter-sidebar__btn-label-full">Apply Filters</span>
+                <span class="filter-sidebar__btn-label-full">Apply filters</span>
                 <span class="filter-sidebar__btn-label-short">Apply</span>
             </button>
         </div>

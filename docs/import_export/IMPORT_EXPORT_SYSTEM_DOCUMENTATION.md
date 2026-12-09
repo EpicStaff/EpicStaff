@@ -94,6 +94,50 @@ not take and connection fields its provider does not declare are dropped, values
 are, and required connection fields are not demanded. A connection marker must sit in a secret
 field and name a secret of the importing organization (`ConfigValidationService.validate_import`).
 
+**"Use Default" across organizations.** An agent definition or a Classification Decision
+Table node with `use_default_llm_config` on runs on its organization's current default of its role
+(`DefaultModels`), and the organization an import targets may have none. The rules live in one
+module, `import_export/default_model_choices.py`:
+
+- *Export.* An org-scoped export (every export job, full or partial, and copy-paste) adds
+  `source_default_llm_config` to each flagged `AgentDefinition` entry and flagged CDT node entry
+  (nested in a `Flow`'s `nodes` or at the top level of a node file): the file id of an `LLMConfig`
+  entry holding the default of the entity's role in the entity's own organization at export time.
+  That config is exported as a dependency like any own config. Nothing is written when the flag is
+  off or the organization has no such default. The hooks are the strategies'
+  `extract_org_scoped_dependencies` / `export_entity_org_scoped` (`AgentDefinitionStrategy`,
+  `ClassificationDecisionTableNodeStrategy`, and `GraphStrategy` for the nodes of a full flow
+  export). The plain `export_entity` / `extract_dependencies_from_instance` never write the key:
+  graph version snapshots use them.
+- *Import.* `resolve_default_model_choices` runs right after `prepare_import_data` in both import
+  services, before the transaction and every reuse lookup. For a flagged entry: the target
+  organization has a default of the role → the flag stays on; it has none and the key names an
+  `LLMConfig` entry of the file → the flag goes off and the entry's own config field
+  (`llm_config` / `default_llm_config`) takes that file id, so the config is created (keyless) or
+  reused like any imported config; it has none and nothing is carried → the flag stays on and the
+  entity runs without a model until the organization sets a default. The key is resolved only
+  through the file's own `LLMConfig` ids, never as a database id, and is dropped from every entry
+  before the strategies see it. An object or list in the key is a 400 (`_REFERENCE_FIELDS` in
+  `preparation.py`). The input bundle is never modified: only the lists and entries that change
+  are copied.
+- *Pruning.* After resolving, every `LLMConfig` entry a key named is removed when no field of the
+  resolved file references it (`_referenced_llm_config_ids`: `AgentDefinition` `llm_config` /
+  `fallback_llm_config`, any node's `default_llm_config` / `fallback_llm_config` /
+  `prompt_configs[].llm_config`, `SystemOneConfig` `llm_config`, `SourceCollection`
+  `graph_rags[].llm`). So are the `LLMModel`, `LLMConfigTag` and `LLMModelTag` entries that only
+  a removed config (or its removed model) pulled in. An `LLMConfig` entry no key names is never
+  removed. A new field an import strategy maps through `EntityType.LLM_CONFIG` must be added to
+  `_referenced_llm_config_ids`, or a carried config only it uses is dropped.
+- *Permissions.* A carried config needs `llm_configs:CREATE` only when the import actually creates
+  it: the target organization has no default of the role, the entity takes the carried config,
+  and no matching config of the organization is reused. When the target has a default, the carried
+  config is pruned, nothing is created from it, and a caller without that right (a Member) can
+  still import or paste the file.
+- *Preview.* `InspectService.inspect` (`import/inspect`) resolves the file for the active
+  organization the same way (`unused_carried_llm_config_ids`) and does not list a pruned config as
+  a review item; the other configs keep their `file_index`.
+- The Flow Assistant's model config does not travel in exports at all.
+
 ---
 
 ## Adding New Entities

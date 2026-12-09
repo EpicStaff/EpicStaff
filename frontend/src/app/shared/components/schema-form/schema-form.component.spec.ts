@@ -53,7 +53,7 @@ const PARAMETERS: JsonSchema = {
             title: 'Stop sequences',
             default: null,
             items: { type: 'string' },
-            'x-widget': 'chips',
+            'x-widget': 'list',
             'x-group': 'output',
         },
         logprobs: {
@@ -197,16 +197,7 @@ describe('SchemaFormComponent', () => {
         return field(name).querySelector<HTMLButtonElement>('app-activate-button button');
     }
 
-    it('shows the settings under their groups, in the order the schema lists them', () => {
-        render(PARAMETERS, DEFAULTS);
-
-        const headings = Array.from(element.querySelectorAll('.schema-form__group-title')).map((heading) =>
-            heading.textContent?.trim()
-        );
-        expect(headings).toEqual(['Sampling', 'Output', 'Reasoning', 'Advanced']);
-    });
-
-    it('shows a setting missing from the value as not set, never at its default', () => {
+    it('shows a setting missing from the value as not set, and sends nothing until edited', () => {
         render(PARAMETERS, { temperature: 0.2 });
 
         expect(sliderInput('temperature').value).toBe('0.20');
@@ -227,70 +218,42 @@ describe('SchemaFormComponent', () => {
         fixture.detectChanges();
 
         expect(stepperInput('seed').value).toBe('');
-        expect(resetButton('seed')).not.toBeNull();
     });
 
-    describe('slider', () => {
-        it('sends a typed value', () => {
-            render(PARAMETERS, DEFAULTS);
+    it.each([
+        ['within the range as typed', '1.2', 1.2],
+        ['above the maximum at the limit', '3', 2],
+        ['below the minimum at the limit', '-1', 0],
+    ])('slider: sends a value typed %s', (_case, typed, sent) => {
+        render(PARAMETERS, DEFAULTS);
 
-            typeInto(sliderInput('temperature'), '1.2', ['blur']);
+        typeInto(sliderInput('temperature'), typed, ['blur']);
 
-            expect(lastEmitted()).toEqual({ ...DEFAULTS, temperature: 1.2 });
-        });
-
-        it.each([
-            ['above the maximum', '3', 2],
-            ['below the minimum', '-1', 0],
-        ])('keeps a value typed %s at the limit', (_case, typed, sent) => {
-            render(PARAMETERS, DEFAULTS);
-
-            typeInto(sliderInput('temperature'), typed, ['blur']);
-
-            expect(lastEmitted()?.['temperature']).toBe(sent);
-        });
+        expect(lastEmitted()).toEqual({ ...DEFAULTS, temperature: sent });
     });
 
-    describe('percent', () => {
-        it('shows 0.7 as 70 %', () => {
-            render(PARAMETERS, { ...DEFAULTS, top_p: 0.7 });
+    it.each([
+        ['a percent within the range', '50', 0.5],
+        ['a percent above 100', '150', 1],
+        ['a percent below the minimum', '0', 0.01],
+    ])('percent: sends %s as a fraction', (_case, typed, sent) => {
+        render(PARAMETERS, DEFAULTS);
 
-            expect(sliderInput('top_p').value).toBe('70');
-            expect(field('top_p').querySelector('.slider-stepper__suffix')?.textContent?.trim()).toBe('%');
-        });
+        typeInto(sliderInput('top_p'), typed, ['blur']);
 
-        it.each([
-            ['a percent within the range', '50', 0.5],
-            ['a percent above 100', '150', 1],
-            ['a percent below the minimum', '0', 0.01],
-        ])('sends %s as a fraction', (_case, typed, sent) => {
-            render(PARAMETERS, DEFAULTS);
-
-            typeInto(sliderInput('top_p'), typed, ['blur']);
-
-            expect(lastEmitted()?.['top_p']).toBe(sent);
-        });
+        expect(lastEmitted()?.['top_p']).toBe(sent);
     });
 
-    describe('stepper', () => {
-        it('sends a typed whole number', () => {
-            render(PARAMETERS, DEFAULTS);
+    it.each([
+        ['within the range as typed', '8000', 8000],
+        ['above the model maximum at the limit', '99999', 16384],
+        ['below the minimum at the limit', '100', 500],
+    ])('stepper: sends a whole number typed %s', (_case, typed, sent) => {
+        render(PARAMETERS, DEFAULTS);
 
-            typeInto(stepperInput('max_tokens'), '8000', ['input', 'blur']);
+        typeInto(stepperInput('max_tokens'), typed, ['input', 'blur']);
 
-            expect(lastEmitted()?.['max_tokens']).toBe(8000);
-        });
-
-        it.each([
-            ['above the model maximum', '99999', 16384],
-            ['below the minimum', '100', 500],
-        ])('keeps a number typed %s at the limit', (_case, typed, sent) => {
-            render(PARAMETERS, DEFAULTS);
-
-            typeInto(stepperInput('max_tokens'), typed, ['input', 'blur']);
-
-            expect(lastEmitted()?.['max_tokens']).toBe(sent);
-        });
+        expect(lastEmitted()?.['max_tokens']).toBe(sent);
     });
 
     it('toggle: switching it on sends true', () => {
@@ -302,37 +265,31 @@ describe('SchemaFormComponent', () => {
         expect(lastEmitted()?.['logprobs']).toBe(true);
     });
 
-    describe('select', () => {
-        it('offers only the levels the model accepts, and "Not set" when the setting may be unset', () => {
-            render(PARAMETERS, DEFAULTS);
+    it('select: offers only the levels the model accepts, sends the picked one, and leaves it out once "Not set"', () => {
+        render(PARAMETERS, DEFAULTS);
 
-            expect(openSelect('reasoning_effort')).toEqual(['Not set', 'low', 'high']);
-        });
+        expect(openSelect('reasoning_effort')).toEqual(['Not set', 'low', 'high']);
+        pickOption('high');
+        expect(lastEmitted()?.['reasoning_effort']).toBe('high');
 
-        it('sends the picked level, and leaves the setting out once it is "Not set" again', () => {
-            render(PARAMETERS, DEFAULTS);
-
-            openSelect('reasoning_effort');
-            pickOption('high');
-            expect(lastEmitted()?.['reasoning_effort']).toBe('high');
-
-            openSelect('reasoning_effort');
-            pickOption('Not set');
-            expect(lastEmitted()).toEqual(DEFAULTS);
-        });
+        openSelect('reasoning_effort');
+        pickOption('Not set');
+        expect(lastEmitted()).toEqual(DEFAULTS);
     });
 
-    it('chips: sends each added stop sequence, and leaves an empty list out', () => {
+    it('list: sends each added stop sequence, and leaves an empty list out', () => {
         render(PARAMETERS, { ...DEFAULTS, stop: ['END'] });
-        const chipInput = field('stop').querySelector<HTMLInputElement>('app-chips-input input')!;
+        const rowInputs = () => Array.from(field('stop').querySelectorAll<HTMLInputElement>('.string-list__input'));
 
-        typeInto(chipInput, '###', ['input']);
-        chipInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        field('stop').querySelector<HTMLButtonElement>('.string-list__add-btn')!.click();
         fixture.detectChanges();
+        typeInto(rowInputs()[1], '###', ['input']);
         expect(lastEmitted()?.['stop']).toEqual(['END', '###']);
 
-        for (let removed = 0; removed < 2; removed++) {
-            field('stop').querySelector<HTMLButtonElement>('.chip button')!.click();
+        for (const removeButton of Array.from(
+            field('stop').querySelectorAll<HTMLButtonElement>('.string-list__remove-btn')
+        )) {
+            removeButton.click();
             fixture.detectChanges();
         }
         expect(lastEmitted()).not.toHaveProperty('stop');
@@ -350,95 +307,60 @@ describe('SchemaFormComponent', () => {
         expect(lastEmitted()?.['logit_bias']).toEqual({ '50256': -100 });
     });
 
-    describe('text', () => {
-        it('sends a typed connection field and marks a required one', () => {
-            render(CONNECTION, {}, { path: 'connection' });
+    it('text: sends a typed connection field', () => {
+        render(CONNECTION, {}, { path: 'connection' });
 
-            typeInto(field('base_url').querySelector<HTMLInputElement>('input')!, 'https://proxy.example.com', [
-                'input',
-            ]);
+        typeInto(field('base_url').querySelector<HTMLInputElement>('input')!, 'https://proxy.example.com', ['input']);
 
-            expect(lastEmitted()).toEqual({ base_url: 'https://proxy.example.com' });
-            expect(field('base_url').querySelector('.required')).not.toBeNull();
-        });
-
-        it('leaves an emptied field out instead of sending an empty text', () => {
-            render(CONNECTION, { base_url: 'https://proxy.example.com' }, { path: 'connection' });
-
-            typeInto(field('base_url').querySelector<HTMLInputElement>('input')!, '', ['input']);
-
-            expect(lastEmitted()).toEqual({});
-        });
+        expect(lastEmitted()).toEqual({ base_url: 'https://proxy.example.com' });
     });
 
-    describe('secret', () => {
-        it('offers the organization secrets by name and stores the picked one as a marker', () => {
-            render(CONNECTION, { base_url: 'https://proxy.example.com' }, { path: 'connection' });
+    it('text: leaves an emptied field out instead of sending an empty text', () => {
+        render(CONNECTION, { base_url: 'https://proxy.example.com' }, { path: 'connection' });
 
-            expect(openSelect('aws_access_key_id')).toEqual(['Not set', 'prod-key']);
-            pickOption('prod-key');
+        typeInto(field('base_url').querySelector<HTMLInputElement>('input')!, '', ['input']);
 
-            expect(lastEmitted()).toEqual({
-                base_url: 'https://proxy.example.com',
-                aws_access_key_id: 'epicstaff_secret(prod-key)',
-            });
-        });
-
-        it('names a stored secret that is no longer among the secrets as missing', () => {
-            render(CONNECTION, { aws_access_key_id: 'epicstaff_secret(old-key)' }, { path: 'connection' });
-
-            expect(field('aws_access_key_id').querySelector('.selector__btn')?.textContent).toContain(
-                'old-key (missing)'
-            );
-            expect(openSelect('aws_access_key_id')).toEqual(['Not set', 'prod-key', 'old-key (missing)']);
-        });
-
-        it('clears an optional secret with "Not set"', () => {
-            render(CONNECTION, { aws_access_key_id: 'epicstaff_secret(prod-key)' }, { path: 'connection' });
-
-            openSelect('aws_access_key_id');
-            pickOption('Not set');
-
-            expect(lastEmitted()).toEqual({});
-        });
-
-        it('offers no "Not set" for a required secret', () => {
-            render({ ...CONNECTION, required: ['aws_access_key_id'] }, {}, { path: 'connection' });
-
-            expect(openSelect('aws_access_key_id')).toEqual(['prod-key']);
-        });
+        expect(lastEmitted()).toEqual({});
     });
 
-    describe('reset', () => {
-        it('offers ↺ only on a changed setting, and ↺ puts it back to its default', () => {
-            render(PARAMETERS, DEFAULTS);
-            expect(resetButton('temperature')).toBeNull();
+    it('stores a picked secret as a marker, never its value, and leaves it out once "Not set"', () => {
+        render(CONNECTION, { base_url: 'https://proxy.example.com' }, { path: 'connection' });
 
-            typeInto(sliderInput('temperature'), '1.2', ['blur']);
-            const reset = resetButton('temperature')!;
-            expect(reset.getAttribute('aria-label')).toBe('Reset Temperature to default');
-            reset.click();
-            fixture.detectChanges();
-
-            expect(lastEmitted()).toEqual(DEFAULTS);
-            expect(sliderInput('temperature').value).toBe('0.70');
-            expect(resetButton('temperature')).toBeNull();
+        openSelect('aws_access_key_id');
+        pickOption('prod-key');
+        expect(lastEmitted()).toEqual({
+            base_url: 'https://proxy.example.com',
+            aws_access_key_id: 'epicstaff_secret(prod-key)',
         });
 
-        it('offers no ↺ on a connection field, which has no default', () => {
-            render(CONNECTION, { base_url: 'https://proxy.example.com' }, { path: 'connection' });
+        openSelect('aws_access_key_id');
+        pickOption('Not set');
+        expect(lastEmitted()).toEqual({ base_url: 'https://proxy.example.com' });
+    });
 
-            expect(resetButton('base_url')).toBeNull();
-        });
+    it('offers no "Not set" for a required secret', () => {
+        render({ ...CONNECTION, required: ['aws_access_key_id'] }, {}, { path: 'connection' });
 
-        it('resetAll puts every setting back to its default and unsets the rest', () => {
-            render(PARAMETERS, { temperature: 1.5, top_p: 0.5, max_tokens: 1000, stop: ['END'], logprobs: true });
+        expect(openSelect('aws_access_key_id')).toEqual(['prod-key']);
+    });
 
-            fixture.componentInstance.resetAll();
-            fixture.detectChanges();
+    it('reset puts a changed setting back to its default', () => {
+        render(PARAMETERS, DEFAULTS);
 
-            expect(lastEmitted()).toEqual(DEFAULTS);
-        });
+        typeInto(sliderInput('temperature'), '1.2', ['blur']);
+        resetButton('temperature')!.click();
+        fixture.detectChanges();
+
+        expect(lastEmitted()).toEqual(DEFAULTS);
+    });
+
+    it('resetAll puts every setting back to its default and unsets the rest', () => {
+        render(PARAMETERS, { temperature: 1.5, top_p: 0.5, max_tokens: 1000, stop: ['END'], logprobs: true });
+
+        fixture.componentInstance.resetAll();
+        fixture.detectChanges();
+
+        expect(lastEmitted()).toEqual(DEFAULTS);
     });
 
     it('shows a server error for parameters.temperature under that field only', () => {

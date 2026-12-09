@@ -352,7 +352,9 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
     ) -> ExportArtifact:
         if job.request["export_format"] == "csv":
-            node = selected.select_related("default_llm_config__model").get()
+            node = selected.select_related(
+                "graph", "default_llm_config__model", "fallback_llm_config__model"
+            ).get()
             csv_name = generate_file_name(node.node_name, prefix=self.file_prefix)
             with ExportArchiveWriter() as writer:
                 writer.add_bytes(

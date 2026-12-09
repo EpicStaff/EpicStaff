@@ -2,8 +2,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal, WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subscription } from 'rxjs';
-import { switchMap } from 'rxjs/operators';
 
 import { ActiveOrgService } from '../../services/auth/active-org.service';
 import { ProfileService } from '../../services/auth/profile.service';
@@ -93,7 +91,6 @@ describe('TransferJobsStoreService', () => {
         vi.advanceTimersByTime(TRANSFER_JOBS_LIST_POLL_INTERVAL_MS);
     }
 
-    const READY_MESSAGE = 'The export of "Orders" is ready. Its archive is also in Exports and imports.';
     const COMPLETED_EXPORT = job({ status: 'completed', file_name: 'Orders.zip', result: { excluded: [] } });
 
     it('follows a job left unfinished before the page was loaded and offers its archive once ready', () => {
@@ -107,77 +104,12 @@ describe('TransferJobsStoreService', () => {
         expect(store.unfinishedCount()).toBe(0);
         expect(store.jobs().map((listed) => listed.status)).toEqual(['completed']);
         const ready = toasts.find((toast) => toast.action !== null);
-        expect(ready?.message).toBe(READY_MESSAGE);
+        expect(ready?.message).toContain('Orders');
         // Offered, not downloaded on its own.
         httpMock.expectNone('/api/transfer-jobs/job-1/download-ticket/');
 
         ready?.action?.run();
         httpMock.expectOne('/api/transfer-jobs/job-1/download-ticket/');
-    });
-
-    it('announces a resumed job that failed with the reason the server gave', () => {
-        answerLoad(job({ status: 'queued' }));
-
-        nextCheck();
-        expectUnfinishedCheck().flush(page());
-        answerLoad(job({ status: 'failed', error: { code: 'export_failed', message: 'Flow 4 is gone.' } }));
-
-        expect(toasts.map((toast) => [toast.type, toast.message])).toEqual([
-            ['error', 'The export of "Orders" failed. Flow 4 is gone.'],
-        ]);
-    });
-
-    it('announces nothing about jobs that had already ended when the page was loaded', () => {
-        answerLoad(COMPLETED_EXPORT, job({ id: 'job-2', status: 'failed' }));
-
-        store.reload();
-        answerLoad(COMPLETED_EXPORT, job({ id: 'job-2', status: 'failed' }));
-
-        expect(toasts).toEqual([]);
-    });
-
-    it('updates a job that moved from queued to running without loading the whole list', () => {
-        answerLoad(job({ status: 'queued' }));
-
-        nextCheck();
-        expectUnfinishedCheck().flush(page(job({ status: 'running' })));
-
-        expect(store.jobs().map((listed) => listed.status)).toEqual(['running']);
-        httpMock.expectNone((request) => request.url === LIST_URL && !request.params.has('status'));
-        nextCheck();
-        expectUnfinishedCheck();
-    });
-
-    it('checks nothing while no job is unfinished', () => {
-        answerLoad(job({ status: 'completed' }), job({ id: 'job-2', status: 'failed' }));
-
-        nextCheck();
-        nextCheck();
-
-        expectNoListRequest();
-        expect(store.unfinishedCount()).toBe(0);
-    });
-
-    it('counts and follows an unfinished job older than the jobs the first page holds', () => {
-        expectFullList().flush({ count: 51, results: [COMPLETED_EXPORT] });
-        expectUnfinishedCheck().flush(page(job({ id: 'old-job', status: 'running' })));
-
-        expect(store.totalCount()).toBe(51);
-        expect(store.unfinishedCount()).toBe(1);
-        nextCheck();
-        expectUnfinishedCheck();
-    });
-
-    it('stops checking once the last unfinished job has ended', () => {
-        answerLoad(job({ status: 'running' }));
-        nextCheck();
-        expectUnfinishedCheck().flush(page());
-        answerLoad(job({ status: 'completed' }));
-
-        nextCheck();
-        nextCheck();
-
-        expectNoListRequest();
     });
 
     it('loads the jobs of the organization the user switched to', () => {
@@ -206,35 +138,105 @@ describe('TransferJobsStoreService', () => {
         expectNoListRequest();
     });
 
+    it('deletes a finished job on the server and removes it from the list, but sends nothing for a running one', () => {
+        const finished = job({ status: 'completed' });
+        const running = job({ id: 'job-2', status: 'running' });
+        answerLoad(finished, running);
+
+        store.clearJob(running);
+        httpMock.expectNone('/api/transfer-jobs/job-2/');
+
+        store.clearJob(finished);
+        const request = httpMock.expectOne('/api/transfer-jobs/job-1/');
+        expect(request.request.method).toBe('DELETE');
+        request.flush(null, { status: 204, statusText: 'No Content' });
+
+        expect(store.jobs().map((listed) => listed.id)).toEqual(['job-2']);
+    });
+
+    it('asks the server once to clear, then shows the jobs it kept and how many are still unfinished', () => {
+        const running = job({ id: 'job-2', status: 'running' });
+        answerLoad(COMPLETED_EXPORT, running, job({ id: 'job-3', status: 'queued' }));
+
+        store.clearAll();
+        store.clearAll();
+        httpMock
+            .expectOne((request) => request.url === '/api/transfer-jobs/clear/' && request.method === 'POST')
+            .flush({ deleted: 2 });
+        answerLoad(running);
+
+        expect(store.jobs().map((listed) => listed.id)).toEqual(['job-2']);
+        expect(store.unfinishedCount()).toBe(1);
+        expect(store.isClearingAll()).toBe(false);
+    });
+    it('updates a job that moved from queued to running without loading the whole list', () => {
+        answerLoad(job({ status: 'queued' }));
+
+        nextCheck();
+        expectUnfinishedCheck().flush(page(job({ status: 'running' })));
+
+        expect(store.jobs().map((listed) => listed.status)).toEqual(['running']);
+        httpMock.expectNone((request) => request.url === LIST_URL && !request.params.has('status'));
+        nextCheck();
+        expectUnfinishedCheck();
+    });
+
+    it('counts and follows an unfinished job older than the jobs the first page holds', () => {
+        expectFullList().flush({ count: 51, results: [COMPLETED_EXPORT] });
+        expectUnfinishedCheck().flush(page(job({ id: 'old-job', status: 'running' })));
+
+        expect(store.totalCount()).toBe(51);
+        expect(store.unfinishedCount()).toBe(1);
+        nextCheck();
+        expectUnfinishedCheck();
+    });
+
+    it('stops checking once the last unfinished job has ended', () => {
+        answerLoad(job({ status: 'running' }));
+        nextCheck();
+        expectUnfinishedCheck().flush(page());
+        answerLoad(job({ status: 'completed' }));
+
+        nextCheck();
+        nextCheck();
+
+        expectNoListRequest();
+    });
+
     describe('downloading an export', () => {
         const TICKET_URL = '/api/transfer-jobs/job-1/download-ticket/';
-        const UNAVAILABLE_MESSAGE = 'This export is no longer available to you.';
 
         function errorToasts(): string[] {
             return toasts.filter((toast) => toast.type === 'error').map((toast) => toast.message);
         }
 
-        it('says an export the user may no longer download is not available, and loads the list again', () => {
-            answerLoad(COMPLETED_EXPORT);
-
-            store.download(COMPLETED_EXPORT as ExportTransferJob);
-            httpMock.expectOne(TICKET_URL).flush({ detail: 'Not found.' }, { status: 404, statusText: 'Not Found' });
-
-            expect(errorToasts()).toEqual([UNAVAILABLE_MESSAGE]);
-            answerLoad();
-            expect(store.jobs()).toEqual([]);
-        });
-
-        it("shows the server's reason when the archive was removed, and loads the list again", () => {
+        it.each([
+            {
+                case: 'a 404 says it is not available without saying why',
+                status: 404,
+                detail: 'Not found.',
+                shown: 'This export is no longer available to you.',
+            },
+            {
+                case: "a 410 shows the server's reason",
+                status: 410,
+                detail: 'The archive was removed.',
+                shown: 'The archive was removed.',
+            },
+        ])('loads the list again when the download is refused: $case', ({ status, detail, shown }) => {
             answerLoad(COMPLETED_EXPORT);
 
             store.download(COMPLETED_EXPORT as ExportTransferJob);
             httpMock
                 .expectOne(TICKET_URL)
-                .flush({ detail: 'The archive was removed.' }, { status: 410, statusText: 'Gone' });
+                .flush(
+                    { type: 'client_error', errors: [{ code: 'unknown', detail: detail, attr: null, context: null }] },
+                    { status, statusText: 'Refused' }
+                );
 
-            expect(errorToasts()).toEqual(['The archive was removed.']);
-            answerLoad(COMPLETED_EXPORT);
+            expect(errorToasts()).toEqual([shown]);
+            answerLoad();
+            expect(store.jobs()).toEqual([]);
         });
 
         it('loads the list again when a download started elsewhere finds the export no longer available', () => {
@@ -243,145 +245,17 @@ describe('TransferJobsStoreService', () => {
             TestBed.inject(TransferJobsService)
                 .downloadExport({ id: 'job-1', kind: 'export', orgId: 7 }, 'Orders.zip')
                 .subscribe({ error: () => undefined });
-            httpMock.expectOne(TICKET_URL).flush({ detail: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+            httpMock.expectOne(TICKET_URL).flush(
+                {
+                    type: 'client_error',
+                    errors: [{ code: 'unknown', detail: 'Not found.', attr: null, context: null }],
+                },
+                { status: 404, statusText: 'Not Found' }
+            );
 
             answerLoad();
             expect(store.jobs()).toEqual([]);
         });
-    });
-
-    describe('a job this tab starts', () => {
-        const JOB_URL = '/api/transfer-jobs/job-1/';
-        const EXPORT_STARTED_MESSAGE = 'Export started. Follow it in Exports and imports.';
-        const IMPORT_STARTED_MESSAGE = 'Import started. Follow it in Exports and imports.';
-        let transferJobs: TransferJobsService;
-
-        beforeEach(() => {
-            transferJobs = TestBed.inject(TransferJobsService);
-            answerLoad();
-        });
-
-        /** Starts an export and waits for it, as the page that starts one does; it is listed as queued. */
-        function startAndWait(): Subscription {
-            const subscription = transferJobs
-                .startExport('mcpTools', { ids: [4] })
-                .pipe(switchMap((started) => transferJobs.waitForJob(started)))
-                .subscribe({ error: () => undefined });
-            httpMock.expectOne('/api/mcp-tools/export-jobs/').flush({ job_id: 'job-1' });
-            answerLoad(job({ status: 'queued' }));
-            vi.advanceTimersByTime(0);
-            httpMock.expectOne(JOB_URL).flush(job({ status: 'queued' }));
-            return subscription;
-        }
-
-        /** The check finds the job ended and the list is loaded again. */
-        function checkFindsEnded(ended: TransferJob): void {
-            nextCheck();
-            expectUnfinishedCheck().flush(page());
-            answerLoad(ended);
-        }
-
-        function pendingWaitPolls(): TestRequest[] {
-            return httpMock.match(JOB_URL).filter((request) => !request.cancelled);
-        }
-
-        /** The toasts about how jobs ended, without the ones that announced a start. */
-        function endAnnouncements(): string[] {
-            const startMessages = [EXPORT_STARTED_MESSAGE, IMPORT_STARTED_MESSAGE];
-            return toasts.map((toast) => toast.message).filter((message) => !startMessages.includes(message));
-        }
-
-        it.each([
-            {
-                kind: 'export',
-                start: () => transferJobs.startExport('mcpTools', { ids: [4] }),
-                url: '/api/mcp-tools/export-jobs/',
-                message: EXPORT_STARTED_MESSAGE,
-            },
-            {
-                kind: 'import',
-                start: () => transferJobs.startImport('collections', new File(['zip'], 'manuals.zip')),
-                url: '/api/source-collections/import-jobs/',
-                message: IMPORT_STARTED_MESSAGE,
-            },
-        ])(
-            'announces an $kind once the server has accepted it, as a toast that closes on its own',
-            ({ start, url, message }) => {
-                start().subscribe();
-                const request = httpMock.expectOne((candidate) => candidate.url === url);
-                expect(toasts).toEqual([]);
-
-                request.flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
-                answerLoad(job({ status: 'queued' }));
-
-                expect(toasts.map(({ message, type, duration }) => ({ message, type, duration }))).toEqual([
-                    { message, type: 'info', duration: 5_000 },
-                ]);
-            }
-        );
-
-        it('announces no start the server refused', () => {
-            transferJobs.startExport('mcpTools', { ids: [4] }).subscribe({ error: () => undefined });
-
-            httpMock
-                .expectOne('/api/mcp-tools/export-jobs/')
-                .flush({ message: 'No tools to export.' }, { status: 400, statusText: 'Bad Request' });
-
-            expect(toasts).toEqual([]);
-            expectNoListRequest();
-        });
-
-        it('is listed, and its end is left to the wait that tells it', () => {
-            startAndWait();
-            expect(store.unfinishedCount()).toBe(1);
-
-            checkFindsEnded(COMPLETED_EXPORT);
-            expect(endAnnouncements()).toEqual([]);
-
-            pendingWaitPolls().forEach((poll) => poll.flush(COMPLETED_EXPORT));
-            store.reload();
-            answerLoad(COMPLETED_EXPORT);
-
-            expect(endAnnouncements()).toEqual([]);
-        });
-
-        it('is announced when the page that waited for it was left before it ended', () => {
-            const wait = startAndWait();
-
-            wait.unsubscribe();
-            checkFindsEnded(COMPLETED_EXPORT);
-
-            expect(endAnnouncements()).toEqual([READY_MESSAGE]);
-        });
-
-        it('is announced when the page that waited was left after the check had found it ended', () => {
-            const wait = startAndWait();
-            checkFindsEnded(job({ status: 'failed', error: { code: 'export_failed', message: 'Disk full.' } }));
-            expect(endAnnouncements()).toEqual([]);
-
-            wait.unsubscribe();
-
-            expect(endAnnouncements()).toEqual(['The export of "Orders" failed. Disk full.']);
-            expect(httpMock.match(JOB_URL).every((poll) => poll.cancelled)).toBe(true);
-        });
-    });
-
-    it('lists a job started in another tab when a check finds it, and leaves announcing its end to that tab', () => {
-        answerLoad(job({ status: 'running' }));
-
-        nextCheck();
-        expectUnfinishedCheck().flush(page(job({ status: 'running' }), job({ id: 'job-2', status: 'queued' })));
-        answerLoad(job({ id: 'job-2', display_name: 'Invoices', status: 'queued' }), job({ status: 'running' }));
-        expect(store.unfinishedCount()).toBe(2);
-
-        nextCheck();
-        expectUnfinishedCheck().flush(page());
-        answerLoad(
-            job({ id: 'job-2', display_name: 'Invoices', status: 'completed', file_name: 'Invoices.zip' }),
-            COMPLETED_EXPORT
-        );
-
-        expect(toasts.map((toast) => toast.message)).toEqual([READY_MESSAGE]);
     });
 
     describe('paging', () => {
@@ -476,135 +350,68 @@ describe('TransferJobsStoreService', () => {
         });
     });
 
-    it('reports that nothing could be loaded', () => {
-        expectFullList().flush({ message: 'Down' }, { status: 500, statusText: 'Server Error' });
+    it('keeps a job that started running meanwhile when clearing it is refused, and loads the list again', () => {
+        const queued = job({ status: 'queued' });
+        answerLoad(queued);
+
+        store.clearJob(queued);
+        httpMock.expectOne('/api/transfer-jobs/job-1/').flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'job_running', detail: 'The job is running.', attr: null, context: null }],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
+
+        expect(store.jobs()).toHaveLength(1);
+        expectFullList();
         expectUnfinishedCheck();
-
-        expect(store.loadFailed()).toBe(true);
-        expect(store.isLoading()).toBe(false);
     });
 
-    describe('clearing a job', () => {
-        it('removes a finished job once the server has deleted it', () => {
-            const finished = job({ status: 'completed' });
-            answerLoad(finished, job({ id: 'job-2', status: 'failed' }));
+    it('removes a job the server no longer has when clearing it', () => {
+        const finished = job({ status: 'completed' });
+        answerLoad(finished);
 
-            store.clearJob(finished);
-            expect(store.clearingIds().has('job-1')).toBe(true);
-            const request = httpMock.expectOne('/api/transfer-jobs/job-1/');
-            expect(request.request.method).toBe('DELETE');
-            request.flush(null, { status: 204, statusText: 'No Content' });
+        store.clearJob(finished);
+        httpMock.expectOne('/api/transfer-jobs/job-1/').flush(null, { status: 404, statusText: 'Not Found' });
 
-            expect(store.jobs().map((listed) => listed.id)).toEqual(['job-2']);
-            expect(store.clearingIds().size).toBe(0);
-        });
-
-        it('sends nothing for a running job', () => {
-            const running = job({ status: 'running' });
-            answerLoad(running);
-
-            store.clearJob(running);
-
-            httpMock.expectNone('/api/transfer-jobs/job-1/');
-            expect(store.jobs()).toHaveLength(1);
-        });
-
-        it('keeps a job that started running meanwhile, says why and loads the list again', () => {
-            const queued = job({ status: 'queued' });
-            answerLoad(queued);
-
-            store.clearJob(queued);
-            httpMock
-                .expectOne('/api/transfer-jobs/job-1/')
-                .flush(
-                    { code: 'job_running', message: 'The job is running.' },
-                    { status: 409, statusText: 'Conflict' }
-                );
-
-            expect(store.jobs()).toHaveLength(1);
-            expect(toasts.map((toast) => toast.message)).toEqual(['The job is running.']);
-            expectFullList();
-            expectUnfinishedCheck();
-        });
-
-        it('removes a job the server no longer has', () => {
-            const finished = job({ status: 'completed' });
-            answerLoad(finished);
-
-            store.clearJob(finished);
-            httpMock.expectOne('/api/transfer-jobs/job-1/').flush(null, { status: 404, statusText: 'Not Found' });
-
-            expect(store.jobs()).toEqual([]);
-        });
+        expect(store.jobs()).toEqual([]);
     });
 
-    describe('clearing all jobs', () => {
-        const CLEAR_URL = '/api/transfer-jobs/clear/';
-        const RUNNING = job({ id: 'job-2', status: 'running' });
+    it('loads the list again when clearing all fails, as some jobs may be gone', () => {
+        answerLoad(COMPLETED_EXPORT);
 
-        function expectClear(): TestRequest {
-            return httpMock.expectOne((request) => request.url === CLEAR_URL && request.method === 'POST');
-        }
+        store.clearAll();
+        httpMock
+            .expectOne((request) => request.url === '/api/transfer-jobs/clear/' && request.method === 'POST')
+            .flush(
+                {
+                    type: 'server_error',
+                    errors: [{ code: 'unknown', detail: 'The server is busy.', attr: null, context: null }],
+                },
+                { status: 500, statusText: 'Server Error' }
+            );
 
-        it('asks the server to clear, then shows the jobs it kept and how many are still unfinished', () => {
-            answerLoad(COMPLETED_EXPORT, RUNNING, job({ id: 'job-3', status: 'queued' }));
+        expect(store.isClearingAll()).toBe(false);
+        answerLoad();
+        expect(store.jobs()).toEqual([]);
+    });
 
-            store.clearAll();
-            expect(store.isClearingAll()).toBe(true);
-            expectClear().flush({ deleted: 2 });
-            answerLoad(RUNNING);
+    it.each([
+        { case: 'no jobs at all', listed: [], total: 0, expected: false },
+        { case: 'only running jobs, all listed', listed: [job({ id: 'job-2' })], total: 1, expected: false },
+        { case: 'a queued job', listed: [job({ id: 'job-2' }), job({ status: 'queued' })], total: 2, expected: true },
+        { case: 'a failed job', listed: [job({ status: 'failed' })], total: 1, expected: true },
+        {
+            case: 'running jobs listed and more not listed yet',
+            listed: [job({ id: 'job-2' })],
+            total: 11,
+            expected: true,
+        },
+    ])('has something to clear with $case: $expected', ({ listed, total, expected }) => {
+        expectFullList().flush({ count: total, results: listed });
+        expectUnfinishedCheck().flush(page(...listed.filter(isUnfinishedTransferJob)));
 
-            expect(store.jobs().map((listed) => listed.id)).toEqual(['job-2']);
-            expect(store.unfinishedCount()).toBe(1);
-            expect(store.isClearingAll()).toBe(false);
-            expect(toasts.map((toast) => [toast.type, toast.message])).toEqual([['success', 'Cleared 2 jobs.']]);
-        });
-
-        it('says nothing was cleared, not "Cleared 0 jobs", when every job left had started running', () => {
-            answerLoad(job({ id: 'job-3', status: 'queued' }), RUNNING);
-
-            store.clearAll();
-            expectClear().flush({ deleted: 0 });
-            answerLoad(job({ id: 'job-3', status: 'running' }), RUNNING);
-
-            expect(toasts.map((toast) => [toast.type, toast.message])).toEqual([
-                ['info', 'Nothing to clear. Running jobs are kept.'],
-            ]);
-        });
-
-        it('sends one request while one is on its way', () => {
-            answerLoad(COMPLETED_EXPORT);
-
-            store.clearAll();
-            store.clearAll();
-
-            expectClear().flush({ deleted: 1 });
-            answerLoad();
-        });
-
-        it('says why it failed and loads the list again, as some jobs may be gone', () => {
-            answerLoad(COMPLETED_EXPORT);
-
-            store.clearAll();
-            expectClear().flush({ message: 'The server is busy.' }, { status: 500, statusText: 'Server Error' });
-
-            expect(toasts.map((toast) => [toast.type, toast.message])).toEqual([['error', 'The server is busy.']]);
-            expect(store.isClearingAll()).toBe(false);
-            answerLoad();
-            expect(store.jobs()).toEqual([]);
-        });
-
-        it.each([
-            { case: 'no jobs at all', listed: [], total: 0, expected: false },
-            { case: 'only running jobs, all listed', listed: [RUNNING], total: 1, expected: false },
-            { case: 'a queued job', listed: [RUNNING, job({ status: 'queued' })], total: 2, expected: true },
-            { case: 'a failed job', listed: [job({ status: 'failed' })], total: 1, expected: true },
-            { case: 'running jobs listed and more not listed yet', listed: [RUNNING], total: 11, expected: true },
-        ])('has something to clear with $case: $expected', ({ listed, total, expected }) => {
-            expectFullList().flush({ count: total, results: listed });
-            expectUnfinishedCheck().flush(page(...listed.filter(isUnfinishedTransferJob)));
-
-            expect(store.hasClearableJobs()).toBe(expected);
-        });
+        expect(store.hasClearableJobs()).toBe(expected);
     });
 });

@@ -4,6 +4,10 @@ from rbac.authorship import resolve_author
 from rest_framework import serializers
 from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
 
+from tables.import_export.default_model_choices import (
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+    source_default_llm_config_id,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.classification_decision_table_node import (
@@ -50,9 +54,12 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
                 instance.pre_python_code, instance.post_python_code, org_id=org_id
             ),
         }
-        llm_config_ids = set()
-        if instance.default_llm_config_id:
-            llm_config_ids.add(instance.default_llm_config_id)
+        llm_config_ids = {instance.default_llm_config_id, instance.fallback_llm_config_id}
+        # Only an org-scoped export carries the default the node runs on.
+        if org_id is not None:
+            llm_config_ids.add(
+                ClassificationDecisionTableNodeStrategy._carried_default_id(instance)
+            )
         llm_config_ids |= set(
             ClassificationDecisionTablePrompt.objects.filter(cdt_node=instance).values_list(
                 "llm_config_id", flat=True
@@ -74,6 +81,26 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
     def export_entity(self, instance: ClassificationDecisionTableNode) -> dict:
         return self.serializer_class(instance).data
 
+    def export_entity_org_scoped(
+        self, instance: ClassificationDecisionTableNode, org_id: int
+    ) -> dict:
+        """Export the node with the default config it runs on, for another organization.
+
+        See `tables.import_export.default_model_choices`.
+        """
+        data = self.export_entity(instance)
+        carried_id = self._carried_default_id(instance)
+        if carried_id is not None:
+            data[SOURCE_DEFAULT_LLM_CONFIG_KEY] = carried_id
+        return data
+
+    @staticmethod
+    def _carried_default_id(instance: ClassificationDecisionTableNode) -> int | None:
+        # Checked here as well, so a node off the default never loads its graph.
+        if not instance.use_default_llm_config:
+            return None
+        return source_default_llm_config_id(instance, org_id=instance.graph.org_id)
+
     def create_entity(
         self, data: dict, id_mapper: IDMapper, **kwargs
     ) -> ClassificationDecisionTableNode:
@@ -93,14 +120,26 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
 
         old_llm_config_id = data.pop("default_llm_config", None)
         data["default_llm_config"] = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
+        old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
+        data["fallback_llm_config"] = id_mapper.get_or_none(
+            EntityType.LLM_CONFIG, old_fallback_llm_config_id
+        )
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})
         serializer.is_valid(raise_exception=True)
+        # The file is untrusted: a node that uses the organization default keeps no own
+        # Default LLM, so the check constraint can never fail the import.
+        own_default_llm_config = (
+            {"default_llm_config": None}
+            if serializer.validated_data.get("use_default_llm_config")
+            else {}
+        )
         node = serializer.save(
             created_by=resolve_author(kwargs.get("user")),
             node_number=kwargs.get("node_number"),
             pre_python_code=pre_python_code,
             post_python_code=post_python_code,
+            **own_default_llm_config,
         )
 
         section_id_mapping = {}

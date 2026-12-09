@@ -18,11 +18,12 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
+OWNED_CUSTOM_LIBRARY_NAMES_PATH = "proxies.sandbox.services.VenvService._owned_custom_library_names"
 WRITE = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
-DENIED = '"Use" permission on Secrets'
 CODE = 'def main(**kwargs):\n    return get_secret("INPUT_KEY")\n'
 PLAIN_CODE = "def main(**kwargs):\n    return 1\n"
 STORED_LIBS = [{"name": "requests", "description": "HTTP", "specification": "", "version": "2.32.3"}]
@@ -91,8 +92,7 @@ def _patch_venv(client, binding, data):
 
 def _assert_denied(response, field):
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    message = response.json()["message"]
-    assert message.startswith(f"{field}: ") and DENIED in message, message
+    assert field in details_by_attr(response.json()), response.content
 
 
 NEW_LIBS = [{"name": "requests", "specification": "", "version": "2.32.3"}, {"name": "evil-pth"}]
@@ -126,7 +126,6 @@ class TestVenvLibraries:
         response = _patch_venv(no_use_client, binding, {"libs": NEW_LIBS})
 
         assert response.status_code == status.HTTP_200_OK, response.content
-        sandbox_client.retrieve.assert_not_called()
 
     def test_resending_the_same_libraries_in_another_order_is_free(
         self, no_use_client, binding, secret, sandbox_client
@@ -146,13 +145,23 @@ class TestVenvLibraries:
 
         assert response.status_code == status.HTTP_200_OK, response.content
 
-    def test_renaming_alone_is_free(self, no_use_client, binding, secret, sandbox_client):
+    @pytest.mark.parametrize("stored_is_custom", [True, False])
+    def test_flipping_where_a_library_comes_from_is_a_change(
+        self, stored_is_custom, no_use_client, use_client, binding, secret, sandbox_client
+    ):
+        """The same name and version is the org's own upload or the public index's package."""
         _code(secret, venv=binding)
+        sandbox_client.retrieve.return_value["libs"] = [{**STORED_LIBS[0], "is_custom": stored_is_custom}]
+        flipped = [{**STORED_LIBS[0], "is_custom": not stored_is_custom}]
 
-        response = _patch_venv(no_use_client, binding, {"name": "renamed"})
+        # The org stores a library of that name, so naming it as the org's own is valid.
+        with patch(OWNED_CUSTOM_LIBRARY_NAMES_PATH, return_value={"requests"}):
+            refused = _patch_venv(no_use_client, binding, {"libs": flipped})
+            allowed = _patch_venv(use_client, binding, {"libs": flipped})
 
-        assert response.status_code == status.HTTP_200_OK, response.content
-        sandbox_client.retrieve.assert_not_called()
+        _assert_denied(refused, "libs")
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        sandbox_client.update.assert_called_once_with("4711", {"libs": flipped})
 
     def test_a_binned_secret_and_binned_code_still_count(
         self, no_use_client, binding, secret, sandbox_client

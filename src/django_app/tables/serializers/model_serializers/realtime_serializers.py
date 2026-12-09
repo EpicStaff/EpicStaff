@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from agents.models.agent_models import AgentDefinition
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
+from django.conf import settings
 from django.core.validators import RegexValidator
 from rbac.authorship import (
     OMIT_AUTHORSHIP_CONTEXT_KEY,
@@ -25,15 +26,8 @@ from tables.models.realtime_models import (
     RealtimeSessionItem,
 )
 from tables.models.secret_models import Secret
-from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    RealtimeChannel,
-    TwilioChannel,
-    WebhookTrigger,
-    WebhookTriggerAuthKind,
-)
+from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
-from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -45,6 +39,7 @@ from tables.services.twilio_service import (
     TwilioPhoneNumberClaimError,
     TwilioService,
 )
+from tables.services.webhook_reachability import twilio_voice_url_error
 
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
@@ -291,9 +286,9 @@ def _phone_number_claim_error_as_field_error():
         yield
     except TwilioPhoneNumberClaimError as error:
         field = _PHONE_NUMBER_CLAIM_REFUSAL_FIELDS[error.reason]
-        raise serializers.ValidationError({field: [error.message]}) from None
+        raise serializers.ValidationError({field: [str(error.detail)]}) from None
     except TwilioNoAnswerError as error:
-        raise TwilioUnavailableError(error.message) from error
+        raise TwilioUnavailableError(str(error.detail)) from error
 
 
 class TwilioChannelSerializer(serializers.ModelSerializer):
@@ -304,15 +299,14 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
     uniqueness, so a caller can't learn whether another org holds a number.
     """
 
-    webhook_trigger = KeptLinkPrimaryKeyRelatedField(
-        queryset=WebhookTrigger.all_objects.all(), required=False, allow_null=True
-    )
     auth_token_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="auth_token_secret",
         required=True,
         allow_null=False,
     )
+    voice_url = serializers.CharField(source="channel.voice_url", read_only=True, allow_null=True)
+    voice_url_error = serializers.SerializerMethodField()
 
     class Meta:
         model = TwilioChannel
@@ -321,41 +315,15 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
             "account_sid",
             "auth_token_secret_id",
             "phone_number",
-            "webhook_trigger",
+            "voice_url",
+            "voice_url_error",
         ]
         # No UniqueValidator from the live-number constraint: it would answer "taken"
         # before ownership is proven.
         extra_kwargs = {"phone_number": {"validators": []}}
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-
-        wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
-
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Twilio. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
-
-        auth = getattr(wt, "auth", None) if wt else None
-        if auth is not None and auth.kind not in (WebhookTriggerAuthKind.TWILIO,):
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        f"This trigger's auth is already configured for "
-                        f"kind='{auth.kind}' and cannot be claimed by a "
-                        "Twilio channel."
-                    )
-                }
-            )
-
-        return attrs
+    def get_voice_url_error(self, obj) -> str | None:
+        return twilio_voice_url_error()
 
     def validate_phone_number(self, value):
         # A blank number is no number: "" would otherwise be one more unique live value.
@@ -384,9 +352,10 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
 
 
 class _TwilioChannelReadSerializer(serializers.ModelSerializer):
-    """Read-only variant that expands webhook_trigger so downstream consumers get live_url."""
+    """Read-only Twilio settings nested in a channel, with the address Twilio calls."""
 
-    webhook_trigger = WebhookTriggerNestedSerializer(read_only=True)
+    voice_url = serializers.CharField(source="channel.voice_url", read_only=True, allow_null=True)
+    voice_url_error = serializers.SerializerMethodField()
 
     class Meta:
         model = TwilioChannel
@@ -395,8 +364,12 @@ class _TwilioChannelReadSerializer(serializers.ModelSerializer):
             "account_sid",
             "auth_token_secret_id",
             "phone_number",
-            "webhook_trigger",
+            "voice_url",
+            "voice_url_error",
         ]
+
+    def get_voice_url_error(self, obj) -> str | None:
+        return twilio_voice_url_error()
 
 
 class RealtimeChannelSerializer(
@@ -438,19 +411,6 @@ class RealtimeChannelSerializer(
         return attrs
 
 
-class _WebhookTriggerInternalSerializer(WebhookTriggerNestedSerializer):
-    """`WebhookTriggerNestedSerializer` without its author, for `lookup_by_token`.
-
-    Rendered without authorship, `created_by` would still be the author's plain id;
-    the realtime service is sent no user ids, so the field is left out.
-    """
-
-    class Meta(WebhookTriggerNestedSerializer.Meta):
-        fields = [
-            field for field in WebhookTriggerNestedSerializer.Meta.fields if field != "created_by"
-        ]
-
-
 class _TwilioChannelInternalSerializer(_TwilioChannelReadSerializer):
     """Internal-only variant of `_TwilioChannelReadSerializer` that includes `auth_token`.
 
@@ -467,7 +427,6 @@ class _TwilioChannelInternalSerializer(_TwilioChannelReadSerializer):
     "auth_token" would fail: the model no longer has that attribute.
     """
 
-    webhook_trigger = _WebhookTriggerInternalSerializer(read_only=True)
     auth_token = serializers.SerializerMethodField()
 
     class Meta(_TwilioChannelReadSerializer.Meta):
@@ -504,23 +463,48 @@ class RealtimeChannelInternalSerializer(RealtimeChannelSerializer):
         super().__init__(*args, **kwargs)
 
 
-class ConversationRecordingSerializer(serializers.ModelSerializer):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        from tables.models.realtime_models import (
-            RealtimeAgentChat as _RealtimeAgentChat,
-        )
+def _has_wav_header(file) -> bool:
+    file.seek(0)
+    prefix = file.read(12)
+    # Left at its start, as the upload handler hands it over, for whatever reads it next.
+    file.seek(0)
+    # A WAV file opens with b"RIFF", a 4-byte chunk size, then b"WAVE".
+    return prefix[:4] == b"RIFF" and prefix[8:12] == b"WAVE"
 
-        self.fields["rt_agent_chat"] = serializers.PrimaryKeyRelatedField(
-            queryset=_RealtimeAgentChat.objects.all(),
-            required=False,
-            allow_null=True,
-        )
+
+class ConversationRecordingSerializer(serializers.ModelSerializer):
+    # The realtime service, the only creator, knows its chat only by connection_key.
+    connection_key = serializers.CharField(write_only=True)
 
     class Meta:
         model = ConversationRecording
         fields = "__all__"
-        read_only_fields = ["file_size", "audio_format", "created_at"]
+        read_only_fields = ["rt_agent_chat", "file_size", "audio_format", "created_at"]
+
+    def validate_file(self, file):
+        """Accept only a WAV file of at most MAX_VOICE_RECORDING_SIZE bytes."""
+        if file.size > settings.MAX_VOICE_RECORDING_SIZE:
+            raise serializers.ValidationError(
+                f"A recording may be at most {settings.MAX_VOICE_RECORDING_SIZE} bytes."
+            )
+        if not _has_wav_header(file):
+            raise serializers.ValidationError("A recording must be a WAV file.")
+        return file
+
+    def validate(self, attrs):
+        """Resolve connection_key to the recording's chat.
+
+        Here, before saving: an unknown key found only at save time would leave the file
+        written and no row to delete it.
+        """
+        connection_key = attrs.pop("connection_key")
+        try:
+            attrs["rt_agent_chat"] = RealtimeAgentChat.objects.get(connection_key=connection_key)
+        except RealtimeAgentChat.DoesNotExist as error:
+            raise serializers.ValidationError(
+                {"connection_key": "No matching RealtimeAgentChat found"}
+            ) from error
+        return attrs
 
 
 class RealtimeAgentReadSerializer(serializers.ModelSerializer):

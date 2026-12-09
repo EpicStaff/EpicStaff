@@ -22,7 +22,7 @@
         matTooltip="View this table as a read-only flowchart"
         matTooltipPosition="below"
         (click)="openDecisionTree()"
-        >Decision Tree</app-button
+        >Decision tree</app-button
     >
 </ng-template>
 
@@ -81,16 +81,43 @@
                             />
                         </app-diff-field-mark>
 
-                        <!-- Changes tab only, when a restore changes it: the panel has no control for it. -->
-                        @if (defaultLlmChanged()) {
-                            <app-diff-field-mark
-                                class="default-llm-mark"
-                                [diffField]="'default_llm_config'"
-                                [diffFormat]="llmFormat"
-                            >
-                                <p class="default-llm-line">Default LLM: {{ defaultLlmName() }}</p>
-                            </app-diff-field-mark>
-                        }
+                        <!-- A group: the model select draws no diff border of its own. -->
+                        <app-diff-field-mark
+                            [diffField]="'default_llm_config'"
+                            [diffFormat]="defaultLlmFormat"
+                            [diffGroup]="true"
+                        >
+                            <div class="default-llm-field">
+                                <app-tooltip
+                                    label="Default LLM (all prompts)"
+                                    [labelId]="defaultLlmLabelId"
+                                    tooltipText="Every LLM prompt without its own LLM runs with it. Use Default follows the organization's default Classification Decision Table LLM."
+                                />
+                                <app-llm-model-selector
+                                    formControlName="default_llm_config"
+                                    placeholder="None"
+                                    [readonly]="isReadOnly()"
+                                    [defaultConfigOption]="defaultLlmOption()"
+                                    [ariaLabelledby]="defaultLlmLabelId"
+                                />
+                            </div>
+                        </app-diff-field-mark>
+
+                        <app-diff-field-mark
+                            [diffField]="'fallback_llm_config'"
+                            [diffFormat]="llmFormat"
+                        >
+                            <app-select
+                                label="Fallback LLM (all prompts)"
+                                tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                placeholder="None"
+                                readonlyEmptyPlaceholder="None"
+                                formControlName="fallback_llm_config"
+                                [items]="fallbackLlmItems()"
+                                [readonly]="isReadOnly()"
+                                [transparent]="true"
+                            />
+                        </app-diff-field-mark>
                     </div>
 
                     <!-- Tabs row -->
@@ -174,7 +201,7 @@
                             [currentNodeId]="node().id"
                             [storageNodeId]="gridStorageId()"
                             [prompts]="prompts()"
-                            [defaultLlmId]="form.value.default_llm_config || null"
+                            [defaultLlmId]="effectiveDefaultLlmId()"
                             [llmConfigs]="llmConfigOptions()"
                             [preInputMapKeys]="inputMapVariableNames()"
                             [domainKeys]="domainKeys()"
@@ -247,7 +274,7 @@
                                 <app-execution-timeout-field
                                     [field]="preExecutionTimeout"
                                     [readonly]="isPreReadOnly()"
-                                    label="Pre-computation execution timeout"
+                                    label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
@@ -352,7 +379,7 @@
                                 <app-execution-timeout-field
                                     [field]="postExecutionTimeout"
                                     [readonly]="isPostReadOnly()"
-                                    label="Post-computation execution timeout"
+                                    label="Post-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
@@ -561,7 +588,9 @@
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
                                                             <label class="field-label"
-                                                                >LLM Override
+                                                                ><span [id]="promptLlmLabelId($index)"
+                                                                    >LLM Override</span
+                                                                >
                                                                 <span class="required-star">*</span></label
                                                             >
                                                             <app-diff-field-mark
@@ -574,6 +603,7 @@
                                                                     [ngModel]="getLlmIdAsNumber(prompt.llm_config)"
                                                                     [ngModelOptions]="{ standalone: true }"
                                                                     [readonly]="isReadOnly()"
+                                                                    [ariaLabelledby]="promptLlmLabelId($index)"
                                                                     (modelSelected)="
                                                                         onPromptLlmChange(prompt.id, $event)
                                                                     "

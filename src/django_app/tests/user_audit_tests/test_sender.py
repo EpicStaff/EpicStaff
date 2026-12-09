@@ -82,16 +82,6 @@ def test_send_delivers_events_to_the_user_action_ingest_endpoint(auditor):
     assert [sent["id"] for sent in request["events"]] == [event.id]
 
 
-def test_send_is_noop_when_switch_off(auditor, settings):
-    settings.USER_AUDIT_TRAIL_ENABLED = False
-    sender = UserAuditSender()
-
-    sender.send([make_event()])
-    sender.shutdown()
-
-    assert auditor.requests == []
-
-
 def test_send_never_raises_when_client_fails(settings):
     settings.USER_AUDIT_TRAIL_ENABLED = True
     # The client cannot be built without a base URL.

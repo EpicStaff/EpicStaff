@@ -7,8 +7,8 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "boto3==1.43.111",
-    "boto3-stubs==1.43.111",
+    "boto3==1.43.125",
+    "boto3-stubs==1.43.125",
     "foundation[cryptographer]",
     "litestar==2.24.0",
     "loguru==0.7.3",
@@ -96,7 +96,7 @@ source_modules = ["common"]
 forbidden_modules = ["manager", "worker"]
 unmatched_ignore_imports_alerting = "none"
 
-# They share only the message contracts in common.contracts.
+# They share only what lives in common (wire contracts, failure codes, runner, settings).
 [[tool.importlinter.contracts]]
 name = "manager and worker do not import each other"
 type = "independence"

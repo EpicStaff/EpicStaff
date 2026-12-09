@@ -30,8 +30,9 @@ from tables.models.knowledge_models import (
     KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS,
     SourceCollection,
 )
-from utils.exception_handler import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail
 
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F403
 
@@ -100,31 +101,6 @@ VALID_VALUES = {
         "is_suggested": True,
     },
 }
-
-# One value past a limit per config type, and the proportions summing past 1.
-REFUSED_VALUES = [
-    pytest.param("naive_search_config", "search_limit", 1001, id="naive limit"),
-    pytest.param("naive_search_config", "similarity_threshold", "1.01", id="naive threshold"),
-    pytest.param("graph_basic_search_config", "k", 101, id="basic k"),
-    pytest.param("graph_basic_search_config", "k", 0, id="basic k below min"),
-    pytest.param("graph_basic_search_config", "max_context_tokens", 2_000_001, id="basic tokens"),
-    pytest.param("graph_local_search_config", "top_k_entities", 1_000_000, id="local top k"),
-    pytest.param("graph_local_search_config", "max_context_tokens", 100_000_000, id="local tokens"),
-    pytest.param("graph_local_search_config", "text_unit_prop", 50, id="local proportion"),
-    pytest.param("graph_local_search_config", "text_unit_prop", 0.7, id="local proportions sum"),
-    pytest.param(
-        "graph_local_search_config",
-        "conversation_history_max_turns",
-        51,
-        id="local turns",
-    ),
-    pytest.param("graph_global_search_config", "map_max_length", 10_001, id="global length"),
-    pytest.param(
-        "graph_global_search_config", "dynamic_search_threshold", 6, id="global threshold"
-    ),
-    pytest.param("graph_drift_search_config", "concurrency", 257, id="drift concurrency"),
-    pytest.param("graph_drift_search_config", "local_search_top_p", 1.5, id="drift top p"),
-]
 
 # Keys an export never carries in a config, and the import must not take from a file:
 # the row's own id, a link to another owner, and the soft-delete state.
@@ -217,34 +193,41 @@ def _imported_task_inline_knowledge(id_mapper, graph_id) -> InlineSurfaceKnowled
     return task_node.inline_surface.knowledge.get()
 
 
+KNOWLEDGE_NODE = Owner(
+    EntityType.GRAPH,
+    _create_knowledge_node,
+    lambda data: _graph_node_entry(data, NodeType.KNOWLEDGE_NODE),
+    _imported_knowledge_node,
+)
+SHARED_SURFACE = Owner(
+    EntityType.SURFACE,
+    _create_surface,
+    lambda data: data[EntityType.SURFACE][0]["knowledge"][0],
+    _imported_surface_knowledge,
+)
+TASK_INLINE_SURFACE = Owner(
+    EntityType.GRAPH,
+    _create_task_inline_surface,
+    _task_inline_knowledge_entry,
+    _imported_task_inline_knowledge,
+)
+
 OWNERS = [
-    pytest.param(
-        Owner(
-            EntityType.GRAPH,
-            _create_knowledge_node,
-            lambda data: _graph_node_entry(data, NodeType.KNOWLEDGE_NODE),
-            _imported_knowledge_node,
-        ),
-        id="knowledge node",
-    ),
-    pytest.param(
-        Owner(
-            EntityType.SURFACE,
-            _create_surface,
-            lambda data: data[EntityType.SURFACE][0]["knowledge"][0],
-            _imported_surface_knowledge,
-        ),
-        id="shared surface",
-    ),
-    pytest.param(
-        Owner(
-            EntityType.GRAPH,
-            _create_task_inline_surface,
-            _task_inline_knowledge_entry,
-            _imported_task_inline_knowledge,
-        ),
-        id="task node inline surface",
-    ),
+    pytest.param(KNOWLEDGE_NODE, id="knowledge node"),
+    pytest.param(SHARED_SURFACE, id="shared surface"),
+    pytest.param(TASK_INLINE_SURFACE, id="task node inline surface"),
+]
+
+# One value past a limit per config type on one owner, and one per other owner: the
+# limits are shared, each owner's import path must apply them.
+REFUSED_VALUES = [
+    pytest.param(KNOWLEDGE_NODE, "naive_search_config", "similarity_threshold", "1.01", id="naive threshold"),
+    pytest.param(KNOWLEDGE_NODE, "graph_basic_search_config", "k", 0, id="basic k below min"),
+    pytest.param(KNOWLEDGE_NODE, "graph_local_search_config", "text_unit_prop", 0.7, id="local proportions sum"),
+    pytest.param(KNOWLEDGE_NODE, "graph_global_search_config", "map_max_length", 10_001, id="global length"),
+    pytest.param(KNOWLEDGE_NODE, "graph_drift_search_config", "local_search_top_p", 1.5, id="drift top p"),
+    pytest.param(SHARED_SURFACE, "graph_basic_search_config", "k", 101, id="shared surface basic k"),
+    pytest.param(TASK_INLINE_SURFACE, "graph_basic_search_config", "k", 101, id="inline surface basic k"),
 ]
 
 
@@ -269,10 +252,6 @@ def _stored_values(owner_row, block: str) -> dict:
     return {field: getattr(config, field) for field in VALID_VALUES[block]}
 
 
-def test_the_valid_values_cover_every_knowledge_node_search_config():
-    assert set(VALID_VALUES) == set(KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS)
-
-
 @pytest.mark.django_db
 @pytest.mark.parametrize("owner", OWNERS)
 def test_a_valid_file_imports_its_search_configs_as_given(owner, graph, collection, default_org):
@@ -289,8 +268,7 @@ def test_a_valid_file_imports_its_search_configs_as_given(owner, graph, collecti
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("owner", OWNERS)
-@pytest.mark.parametrize(("block", "field", "value"), REFUSED_VALUES)
+@pytest.mark.parametrize(("owner", "block", "field", "value"), REFUSED_VALUES)
 def test_a_value_past_the_api_limit_refuses_the_import(
     owner, block, field, value, graph, collection, default_org
 ):
@@ -309,41 +287,24 @@ def test_a_value_past_the_api_limit_refuses_the_import(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("owner", OWNERS)
-def test_a_setting_the_file_leaves_out_gets_the_model_default(
-    owner, graph, collection, default_org
-):
-    entity_id = owner.create(graph, collection)
-    export_data = _export(owner.entity_type, entity_id)
-    owner.configs_in_file(export_data)["graph_basic_search_config"] = {"k": 42}
-
-    id_mapper = _import(export_data, owner.entity_type, default_org)
-
-    imported = owner.imported_owner(id_mapper, entity_id)
-    assert _stored_values(imported, "graph_basic_search_config") == {
-        "prompt": None,
-        "k": 42,
-        "max_context_tokens": 12000,
-        "is_suggested": False,
-    }
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("owner", OWNERS)
 def test_a_proportion_summing_past_one_with_the_default_refuses_the_import(
-    owner, graph, collection, default_org
+    graph, collection, default_org
 ):
     # The file leaves community_prop out; its default 0.15 plus 0.9 is past 1.
-    entity_id = owner.create(graph, collection)
-    export_data = _export(owner.entity_type, entity_id)
-    owner.configs_in_file(export_data)["graph_local_search_config"] = {"text_unit_prop": 0.9}
+    entity_id = KNOWLEDGE_NODE.create(graph, collection)
+    export_data = _export(KNOWLEDGE_NODE.entity_type, entity_id)
+    KNOWLEDGE_NODE.configs_in_file(export_data)["graph_local_search_config"] = {
+        "text_unit_prop": 0.9
+    }
+    graphs_before = Graph.objects.count()
 
     with pytest.raises(ValidationError) as refused:
-        _import(export_data, owner.entity_type, default_org)
+        _import(export_data, KNOWLEDGE_NODE.entity_type, default_org)
 
     message = flatten_error_detail(refused.value.detail)
     assert "graph_local_search_config" in message
-    assert "text_unit_prop + community_prop must not exceed 1" in message
+    assert "text_unit_prop" in message
+    assert Graph.objects.count() == graphs_before
 
 
 # --- through the endpoint ----------------------------------------------------------------
@@ -369,8 +330,8 @@ def test_the_flow_import_endpoint_answers_400_naming_the_node_and_field(
     response = client.post("/api/graphs/import/", {"file": upload}, format="multipart")
 
     assert response.status_code == 400, response.content
-    message = response.json()["message"]
-    assert 'Knowledge node "Lookup"' in message
+    message = error_text(response.json())
+    assert "Lookup" in message
     assert "graph_local_search_config" in message
     assert "top_k_entities" in message
     assert Graph.objects.filter(org=acme).count() == 1

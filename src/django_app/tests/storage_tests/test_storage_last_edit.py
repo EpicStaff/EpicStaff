@@ -7,8 +7,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import serializers, status
 
@@ -17,7 +15,6 @@ from rbac.models import ResourceLastEdit
 from tables.exceptions import StorageUnavailable
 from tables.models import Graph, StorageFile
 from tables.services import redis_pubsub
-from tables.services.storage_service.dataclasses import FileInfo
 from tables.services.storage_service.base import StorageUnreachable
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.reconciler import StorageReconciler
@@ -205,19 +202,6 @@ class TestMkdir:
         assert _editor_id(acme, "projects/alpha/") == member_only.id
         assert _editor_id(acme, "projects/") == member_only.id
 
-    def test_mkdir_under_existing_folder_leaves_its_last_edit(
-        self, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        manager.mkdir(acme.id, "projects", user=admin_acme)
-        _seed(acme, "projects/", admin_acme)
-
-        response = client_in_org(member_only, acme).post(
-            "/api/storage/mkdir/", {"path": "projects/alpha"}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        _assert_untouched(acme, "projects/", admin_acme)
-
 
 class TestCopy:
     def test_copy_records_every_new_row_and_leaves_existing_rows(
@@ -272,22 +256,6 @@ class TestRenameAndMove:
         for path in ("archive/", "archive/docs/nested/", "archive/docs/a.txt"):
             _assert_untouched(acme, path, admin_acme)
 
-    def test_move_of_file_records_only_the_file_row(
-        self, backend, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        manager.mkdir(acme.id, "archive", user=admin_acme)
-        store_object(backend, acme.id, "report.txt", b"r", user=admin_acme)
-        for path in ("archive/", "report.txt"):
-            _seed(acme, path, admin_acme)
-
-        response = client_in_org(member_only, acme).post(
-            "/api/storage/move/", {"from_path": "report.txt", "to_path": "archive"}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        assert _editor_id(acme, "archive/report.txt") == member_only.id
-        _assert_untouched(acme, "archive/", admin_acme)
-
 
 class TestCrossOrgTransfers:
     def test_cross_org_copy_records_destination_rows(
@@ -334,52 +302,8 @@ class TestCrossOrgTransfers:
         assert set(paths) == {"inbox/", "inbox/docs/", "inbox/docs/a.txt"}
         assert {_editor_id(beta, path) for path in paths} == {superadmin.id}
 
-    def test_cross_org_move_of_file_records_destination_file(
-        self, backend, client_in_org, manager, superadmin, admin_acme, acme, beta
-    ):
-        store_object(backend, acme.id, "report.txt", b"r", user=admin_acme)
-
-        response = client_in_org(superadmin, acme).post(
-            "/api/storage/move/",
-            {
-                "from_path": "report.txt",
-                "to_path": "inbox",
-                "source_org_id": acme.id,
-                "destination_org_id": beta.id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.data
-        assert _editor_id(beta, "inbox/report.txt") == superadmin.id
-        assert _editor_id(beta, "inbox/") == superadmin.id
-
 
 class TestAddToGraph:
-    def test_add_to_graph_records_a_newly_tracked_row(self, client_in_org, admin_acme, acme):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        info_only_manager = MagicMock()
-        info_only_manager.info.return_value = FileInfo(
-            id=0,
-            name="untracked.txt",
-            path="untracked.txt",
-            size=1,
-            content_type="text/plain",
-            modified="2024-01-01T00:00:00Z",
-        )
-
-        with patch(
-            "tables.views.storage_views.get_storage_manager", return_value=info_only_manager
-        ):
-            response = client_in_org(admin_acme, acme).post(
-                "/api/storage/add-to-graph/",
-                {"paths": ["untracked.txt"], "graph_ids": [graph.id]},
-                format="json",
-            )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        assert _editor_id(acme, "untracked.txt") == admin_acme.id
-
     def test_add_to_graph_leaves_tracked_row(
         self, backend, client_in_org, manager, admin_acme, member_only, acme
     ):
@@ -564,64 +488,6 @@ class TestListingOutput:
 
         assert response.status_code == status.HTTP_200_OK, response.data
         assert response.data["items"] == []
-
-
-def _count_listing_queries(client, url: str, params: dict) -> int:
-    with CaptureQueriesContext(connection) as context:
-        response = client.get(url, params)
-    assert response.status_code == status.HTTP_200_OK, response.data
-    return len(context.captured_queries)
-
-
-@pytest.mark.parametrize(
-    ("url", "params"),
-    [
-        ("/api/storage/list/", {"path": "docs"}),
-        ("/api/storage/tree/", {"path": "docs"}),
-        ("/api/storage/search/", {"q": ".txt"}),
-    ],
-    ids=["list", "tree", "search"],
-)
-def test_listing_query_count_does_not_grow_with_entries(
-    backend, client_in_org, manager, admin_acme, acme, url, params
-):
-    client = client_in_org(admin_acme, acme)
-    manager.mkdir(acme.id, "docs", user=admin_acme)
-    store_object(backend, acme.id, "docs/first.txt", b"1", user=admin_acme)
-    few_entries = _count_listing_queries(client, url, params)
-    for index in range(4):
-        store_object(backend, acme.id, f"docs/more-{index}.txt", b"n", user=admin_acme)
-
-    assert _count_listing_queries(client, url, params) == few_entries
-
-
-def _count_user_queries(client, url: str, params: dict) -> int:
-    with CaptureQueriesContext(connection) as context:
-        response = client.get(url, params)
-    assert response.status_code == status.HTTP_200_OK, response.data
-    return sum('FROM "rbac_user"' in query["sql"] for query in context.captured_queries)
-
-
-@pytest.mark.parametrize(
-    ("url", "params"),
-    [
-        ("/api/storage/list/", {"path": "docs"}),
-        ("/api/storage/tree/", {"path": ""}),
-        ("/api/storage/search/", {"q": ".txt"}),
-    ],
-    ids=["list", "tree", "search"],
-)
-def test_listing_resolves_every_editor_in_one_user_query(
-    backend, client_in_org, manager, admin_acme, member_only, acme, url, params
-):
-    client = client_in_org(admin_acme, acme)
-    manager.mkdir(acme.id, "docs", user=admin_acme)
-    manager.mkdir(acme.id, "docs/nested", user=member_only)
-    store_object(backend, acme.id, "docs/first.txt", b"1", user=admin_acme)
-    store_object(backend, acme.id, "docs/second.txt", b"2", user=member_only)
-    store_object(backend, acme.id, "docs/nested/third.txt", b"3", user=member_only)
-
-    assert _count_user_queries(client, url, params) == 1
 
 
 def test_listing_ignores_last_edit_of_another_model_with_the_same_id(

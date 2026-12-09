@@ -75,6 +75,7 @@ from .secret_serializers import (
     SecretNameSerializer,
     SecretSerializer,
     SecretUsageCountListSerializer,
+    SecretValueSerializer,
 )
 from .session_serializers import (
     AgentSessionMessageSerializer,
@@ -86,7 +87,7 @@ from .session_serializers import (
 )
 from .tag_serializers import GraphTagSerializer
 from .tool_filter_preset_serializers import ToolFilterPresetSerializer
-from .webhook_serializers import WebhookTriggerFlowsSerializer, WebhookTriggerSerializer
+from .webhook_serializers import WebhookTriggerFlowsSerializer
 
 __all__ = [
     "AgentNodeSerializer",
@@ -144,6 +145,7 @@ __all__ = [
     "SecretNameSerializer",
     "SecretSerializer",
     "SecretUsageCountListSerializer",
+    "SecretValueSerializer",
     "SessionLightSerializer",
     "SessionSerializer",
     "SessionTriggerSerializer",
@@ -162,5 +164,4 @@ __all__ = [
     "WebhookTriggerFlowsSerializer",
     "WebhookTriggerNodeReadSerializer",
     "WebhookTriggerNodeSerializer",
-    "WebhookTriggerSerializer",
 ]

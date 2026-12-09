@@ -24,11 +24,11 @@ dev = [
     "watchfiles==1.1.1",
 ]
 transitive-pins = [
-    "aiohttp==3.14.3",
+    "aiohttp==3.14.5",
     "anyio==4.14.2",
     "idna==3.18",
     "pyjwt==2.15.1",
-    "yarl==1.24.5",
+    "yarl==1.25.1",
 ]
 
 [tool.uv]

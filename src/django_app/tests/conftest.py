@@ -11,11 +11,24 @@ from rbac.access.builtin_roles import BuiltInRoleSeeder
 from rbac.models import ApiKey, Organization, OrganizationUser, Role
 from rbac.identity.api_keys.generator import ApiKeyGenerator
 from rbac.identity.passwords import reset_dispatcher
+from utils.throttling import FixedWindowRateThrottle
 
 from .helpers import InlineExecutor
+from .knowledge_content import InMemoryKnowledgeBucket
 
 # Import shared fixtures (graph, agent, session_data, etc.)
 from .fixtures import *  # noqa: F401,F403
+
+
+@pytest.fixture(autouse=True)
+def knowledge_bucket(monkeypatch):
+    """Keep every test's knowledge document files in memory instead of object storage."""
+    bucket = InMemoryKnowledgeBucket()
+    monkeypatch.setattr(
+        "tables.services.knowledge_services.document_content_storage.knowledge_bucket",
+        lambda: bucket,
+    )
+    yield bucket
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -80,6 +93,23 @@ def run_password_reset_jobs_inline(monkeypatch):
     yield
 
 
+# Half an hour and half a minute past a whole hour: the middle of every minute and hour window.
+THROTTLE_CLOCK = 1_800_001_830.0
+
+
+@pytest.fixture
+def pin_throttle_clock(monkeypatch):
+    """Hold the rate throttles' clock still for the whole test.
+
+    Throttle windows are aligned to the wall clock, so a test that runs a throttle up to its
+    limit would now and then straddle a window boundary, see its count reset, and get no
+    429. A module whose tests reach a limit or read `Retry-After` applies this through
+    `pytestmark`; a test that needs another moment patches `timer` on its own throttle class.
+    `PluginServiceAccountRateThrottle` reads `time.time()` itself, so this does not hold it.
+    """
+    monkeypatch.setattr(FixedWindowRateThrottle, "timer", staticmethod(lambda: THROTTLE_CLOCK))
+
+
 @pytest.fixture(autouse=True)
 def clear_default_models_cache():
     from tables.models.base_models import DefaultBaseModel
@@ -97,6 +127,17 @@ def resources_path():
 @pytest.fixture
 def tmp_path():
     return Path("./tests/tmp/").resolve()
+
+
+@pytest.fixture
+def media_root(settings, tmp_path_factory):
+    """A fresh MEDIA_ROOT: a test transaction's rollback does not remove a stored file.
+
+    Not tmp_path above, which is one directory every test shares.
+    """
+    media_root = tmp_path_factory.mktemp("media")
+    settings.MEDIA_ROOT = str(media_root)
+    return media_root
 
 
 @pytest.fixture
@@ -125,6 +166,18 @@ def superadmin_user(db):
 @pytest.fixture
 def default_org(db):
     return Organization.objects.create(name="Default Organization")
+
+
+@pytest.fixture
+def server_without_public_https(settings):
+    """A server whose own address Telegram and Twilio cannot call: not https, not public."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = "http://localhost"
+
+
+@pytest.fixture
+def server_with_public_https(settings):
+    """A server on a public https address, which Telegram and Twilio can call directly."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = "https://staff.example.com"
 
 
 @pytest.fixture

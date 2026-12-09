@@ -1,3 +1,4 @@
+import keyword
 import tarfile
 import zipfile
 from datetime import datetime
@@ -19,6 +20,7 @@ from manager.domain.models import (
     Wheel,
 )
 from manager.domain.services import summarize_wheels
+from manager.presentation.rest.error_answers import failure_text
 
 __all__ = [
     "CustomLibraryCreateSchema",
@@ -105,6 +107,7 @@ class VenvRetrieveSchema(Schema):
     name: str
     libs: list[LibraryRetrieveSchema]
     status: VenvStatus
+    # Why the last build failed, in words chosen for the user: see `failure_text`.
     error: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -116,7 +119,7 @@ class VenvRetrieveSchema(Schema):
             name=venv.name,
             libs=[LibraryRetrieveSchema.from_domain(lib) for lib in venv.libs],
             status=venv.status,
-            error=venv.error,
+            error=failure_text(venv.error_code, venv.error),
             created_at=venv.created_at,
             updated_at=venv.updated_at,
         )
@@ -214,6 +217,18 @@ class ExecutionSubmitSchema(Schema):
             raise ValueError(f"use_storage requires {' and '.join(missing)}")
         return self
 
+    @field_validator("entrypoint")
+    @classmethod
+    def require_a_plain_function_name(cls, entrypoint: str) -> str:
+        """Reject an entrypoint that is not a plain Python name.
+
+        The worker pastes it into the generated source as the function to call. Whether
+        the code binds it is checked there, in the child, because that needs a parse.
+        """
+        if not entrypoint.isidentifier() or keyword.iskeyword(entrypoint):
+            raise ValueError("entrypoint must be a Python function name")
+        return entrypoint
+
 
 class ExecutionAcceptedSchema(Schema):
     execution_id: str
@@ -238,7 +253,8 @@ class WheelRetrieveSchema(Schema):
     # name, a build off what it produced.
     version: str | None = None
     status: WheelStatus
-    # Why the upload or the build failed, in the words of whatever refused it.
+    # Why the upload or the build failed, in words chosen for the user: see
+    # `failure_text`.
     error: str | None = None
     source_filename: str | None = None
     wheel_filename: str | None = None
@@ -250,7 +266,7 @@ class WheelRetrieveSchema(Schema):
             id=wheel.id,
             version=wheel.version,
             status=wheel.status,
-            error=wheel.error,
+            error=failure_text(wheel.error_code, wheel.error),
             source_filename=wheel.source_filename,
             wheel_filename=wheel.wheel_filename,
             created_at=wheel.created_at,
@@ -351,7 +367,7 @@ class CustomLibraryRetrieveSchema(Schema):
             id=library.id,
             name=library.name,
             status=state.status,
-            error=state.error,
+            error=failure_text(state.error_code, state.error),
             created_at=library.created_at,
             updated_at=library.updated_at,
         )

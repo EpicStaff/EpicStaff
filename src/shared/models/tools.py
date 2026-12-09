@@ -31,6 +31,10 @@ class McpToolData(BaseModel):
     """URL of the remote MCP server (SSE). Required."""
     tool_name: str
 
+    name: str | None = None
+    """The tool's name in EpicStaff, unique where `tool_name` (the server's) may not be.
+    The agent shows it to the model when another tool already has `tool_name`."""
+
     timeout: float | None = 30
     """Request timeout in seconds. Recommended to set."""
 
@@ -159,6 +163,13 @@ class CodeResultData(BaseModel):
     stderr: str
     stdout: str
     returncode: int = 0
+    # A sandbox platform failure as `{code, detail}`; None when the code ran. A plain dict
+    # because src/shared/models doesn't depend on foundation: services build and validate it with
+    # foundation's ErrorDetailSchema. Typed loosely so a key or value a newer producer adds
+    # never drops the whole result. stderr is never replaced by a platform failure: it keeps
+    # whatever the code wrote and nothing else. A timeout is reported here too, with the
+    # code `timed_out`.
+    error: dict[str, Any] | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

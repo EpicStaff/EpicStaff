@@ -9,13 +9,16 @@ from manager.domain.models import Wheel
 from manager.domain.services import summarize_wheels
 
 
-def make_wheel(status: WheelStatus, error: str | None = None) -> Wheel:
+def make_wheel(
+    status: WheelStatus, error_code: str | None = None, error: str | None = None
+) -> Wheel:
     """A version of `acme-core` in `status`, with no file name worth reading."""
     return Wheel(
         library_id=1,
         source_filename="acme-core.tar.gz",
         upload_sha256="0" * 64,
         status=status,
+        error_code=error_code,
         error=error,
     )
 
@@ -34,10 +37,25 @@ def test_a_library_whose_versions_are_all_built_is_completed():
 
 
 def test_a_failed_version_is_reported_with_its_error():
-    state = summarize_wheels([make_wheel(WheelStatus.FAILED, error="no setup.py")])
+    state = summarize_wheels(
+        [make_wheel(WheelStatus.FAILED, "build_failed", "Could not build a wheel from this source.")]
+    )
 
     assert state.status is WheelStatus.FAILED
-    assert state.error == "no setup.py"
+    assert (state.error_code, state.error) == (
+        "build_failed",
+        "Could not build a wheel from this source.",
+    )
+
+
+def test_a_failed_version_without_kept_words_is_reported_by_its_code():
+    state = summarize_wheels([make_wheel(WheelStatus.FAILED, "server_error")])
+
+    assert (state.status, state.error_code, state.error) == (
+        WheelStatus.FAILED,
+        "server_error",
+        None,
+    )
 
 
 def test_a_failure_is_reported_although_another_version_built():
@@ -70,4 +88,4 @@ def test_a_queued_version_is_reported_when_nothing_is_building_yet():
 def test_a_building_version_carries_no_error():
     state = summarize_wheels([make_wheel(WheelStatus.PROCESSING)])
 
-    assert state.error is None
+    assert (state.error_code, state.error) == (None, None)

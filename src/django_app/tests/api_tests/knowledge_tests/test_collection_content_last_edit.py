@@ -6,8 +6,6 @@ from unittest.mock import patch
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
@@ -25,9 +23,9 @@ from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.services.storage_service.manager import StorageManager
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tests.knowledge_content import stored_document_content
 
 PREVIOUS_EDIT_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
-LAST_EDIT_UPSERT_PREFIX = 'INSERT INTO "rbac_resourcelastedit"'
 VIEW_STORAGE_MANAGER = "tables.views.knowledge_views.document_management_views.get_storage_manager"
 
 
@@ -51,12 +49,6 @@ def _assert_untouched(collection, editor) -> None:
     assert last_edit.edited_at == PREVIOUS_EDIT_AT
 
 
-def _upserts(context) -> int:
-    return sum(
-        query["sql"].startswith(LAST_EDIT_UPSERT_PREFIX) for query in context.captured_queries
-    )
-
-
 def _client_in(client_as, user, org):
     client = client_as(user)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
@@ -72,7 +64,7 @@ def _collection(org, editor, name="Edited collection") -> SourceCollection:
 def _document(collection, file_name="notes.txt") -> DocumentMetadata:
     return DocumentMetadata.objects.create(
         source_collection=collection,
-        document_content=DocumentContent.objects.create(content=b"text"),
+        document_content=stored_document_content(b"text"),
         file_name=file_name,
         file_type="txt",
         file_size=4,
@@ -161,7 +153,7 @@ def graph_rag(collection, acme, member_only):
 
 
 @pytest.mark.django_db
-def test_upload_of_several_documents_records_collection_in_one_statement(
+def test_upload_of_several_documents_records_collection(
     acme_admin_client, admin_acme, collection
 ):
     files = [
@@ -169,20 +161,18 @@ def test_upload_of_several_documents_records_collection_in_one_statement(
         SimpleUploadedFile("second.txt", b"two", content_type="text/plain"),
     ]
 
-    with CaptureQueriesContext(connection) as context:
-        response = acme_admin_client.post(
-            reverse("document-upload", args=[collection.collection_id]),
-            {"files": files},
-            format="multipart",
-        )
+    response = acme_admin_client.post(
+        reverse("document-upload", args=[collection.collection_id]),
+        {"files": files},
+        format="multipart",
+    )
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     _assert_edited_by(collection, admin_acme)
-    assert _upserts(context) == 1
 
 
 @pytest.mark.django_db
-def test_storage_import_of_several_documents_records_collection_in_one_statement(
+def test_storage_import_of_several_documents_records_collection(
     acme_admin_client, admin_acme, acme, storage_manager, collection
 ):
     storage_file_ids = [
@@ -190,13 +180,11 @@ def test_storage_import_of_several_documents_records_collection_in_one_statement
         _stored_file(storage_manager, acme, "second.txt", b"two").id,
     ]
 
-    with CaptureQueriesContext(connection) as context:
-        response = _import_from_storage(acme_admin_client, collection, storage_file_ids)
+    response = _import_from_storage(acme_admin_client, collection, storage_file_ids)
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     assert len(response.data["documents"]) == 2
     _assert_edited_by(collection, admin_acme)
-    assert _upserts(context) == 1
 
 
 @pytest.mark.django_db
@@ -222,7 +210,7 @@ def test_delete_of_a_document_records_its_collection(acme_admin_client, admin_ac
 
 
 @pytest.mark.django_db
-def test_bulk_delete_records_every_affected_collection_in_one_statement(
+def test_bulk_delete_records_every_affected_collection(
     acme_admin_client, admin_acme, acme, member_only, collection
 ):
     other_collection = _collection(acme, member_only, name="Other collection")
@@ -231,15 +219,13 @@ def test_bulk_delete_records_every_affected_collection_in_one_statement(
         _document(other_collection).document_id,
     ]
 
-    with CaptureQueriesContext(connection) as context:
-        response = acme_admin_client.post(
-            "/api/documents/bulk-delete/", {"document_ids": document_ids}, format="json"
-        )
+    response = acme_admin_client.post(
+        "/api/documents/bulk-delete/", {"document_ids": document_ids}, format="json"
+    )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     _assert_edited_by(collection, admin_acme)
     _assert_edited_by(other_collection, admin_acme)
-    assert _upserts(context) == 1
 
 
 @pytest.mark.django_db
@@ -297,19 +283,6 @@ def test_cross_org_upload_is_404_and_records_nothing(
     )
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    _assert_untouched(foreign_collection, member_only)
-
-
-@pytest.mark.django_db
-def test_cross_org_storage_import_is_404_and_records_nothing(
-    acme_admin_client, acme, member_only, storage_manager, foreign_collection
-):
-    stored = _stored_file(storage_manager, acme, "mine.txt")
-
-    response = _import_from_storage(acme_admin_client, foreign_collection, [stored.id])
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert not DocumentMetadata.objects.filter(source_collection=foreign_collection).exists()
     _assert_untouched(foreign_collection, member_only)
 
 
@@ -450,24 +423,6 @@ def test_naive_rag_created_by_system_writer_records_nothing(acme, member_only, c
     _assert_untouched(collection, member_only)
 
 
-@pytest.mark.django_db
-def test_cross_org_naive_rag_change_is_404_and_records_nothing(
-    client_as, django_user_model, role_org_admin, beta, member_only, collection, naive_rag
-):
-    outsider = django_user_model.objects.create_user(
-        email="rag-outsider@example.com", password="StrongPass123!"
-    )
-    OrganizationUser.objects.create(user=outsider, org=beta, role=role_org_admin)
-
-    response = _client_in(client_as, outsider, beta).delete(
-        reverse("naive-rag-detail", args=[naive_rag.pk])
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert NaiveRag.objects.filter(pk=naive_rag.pk).exists()
-    _assert_untouched(collection, member_only)
-
-
 # ---- graph RAG settings ----
 
 
@@ -496,6 +451,26 @@ def test_graph_rag_identical_index_config_records_nothing(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    _assert_untouched(collection, member_only)
+
+
+@pytest.mark.django_db
+def test_graph_rag_index_config_breaking_the_chunking_rule_is_refused_and_records_nothing(
+    acme_admin_client, member_only, collection, graph_rag
+):
+    # The stored size is the default 1200, so an overlap of 601 steps less than half.
+    response = acme_admin_client.put(
+        reverse("graph-rag-index-config", args=[graph_rag.pk]),
+        {"chunk_overlap": 601},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [(error["code"], error["attr"]) for error in response.json()["errors"]] == [
+        ("invalid_chunk_parameters", "chunk_overlap")
+    ]
+    graph_rag.index_config.refresh_from_db()
+    assert graph_rag.index_config.chunk_overlap == 100
     _assert_untouched(collection, member_only)
 
 

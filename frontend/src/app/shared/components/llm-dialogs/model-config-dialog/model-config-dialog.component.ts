@@ -1,10 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
+import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
+import { DEFAULT_STEP_SIZE, INPUT_TOKEN_PRICE_HINT, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
 import {
@@ -29,13 +28,14 @@ import {
 } from '@shared/services';
 import {
     deepEqual,
+    extractFieldErrors,
     extractHttpErrorMessage,
     isClientError,
     perMillionToPerToken,
     perTokenToPerMillion,
     trackPickedSecrets,
 } from '@shared/utils';
-import { catchError, debounceTime, EMPTY, map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
+import { catchError, debounceTime, EMPTY, finalize, map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { InputNumberComponent } from '../../app-input-number/input-number.component';
@@ -45,10 +45,10 @@ import { ButtonComponent, IconButtonComponent } from '../../buttons';
 import { ErrorBannerComponent } from '../../error-banner/error-banner.component';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { HintMessageComponent } from '../../hint-message/hint-message.component';
+import { collectControlIssues, Issue, IssuesPanelComponent, scrollAndFocusControl } from '../../issues-panel';
 import { KeyValueListComponent } from '../../key-value-list/key-value-list.component';
 import { SchemaFormComponent } from '../../schema-form/schema-form.component';
 import { SelectComponent, SelectItem } from '../../select/select.component';
-import { WarningNoteComponent } from '../../warning-note/warning-note.component';
 
 /** The config kinds this dialog creates and edits; each has its own config table. */
 export type ModelConfigKind = Extract<ModelKind, 'llm' | 'embedding'>;
@@ -84,8 +84,21 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
 };
 /** Sample values for connection fields; neutral, as each provider's endpoint differs (a local Ollama is plain http). */
 const CONNECTION_PLACEHOLDERS: Record<string, string> = { base_url: 'e.g. https://your-endpoint.example.com' };
+/** The main secret field's text until the catalog names the chosen provider's own. */
+const DEFAULT_MAIN_SECRET = {
+    label: 'Provider key',
+    helpText: 'The stored secret that holds the provider key: the API key from your AI provider',
+};
 const SCHEMA_LOAD_ERROR = "Failed to load the model's settings.";
 const MODEL_SEARCH_DEBOUNCE_MS = 300;
+/** The model list's groups once the user has starred one of the provider's models; starred ones are listed twice. */
+const FAVORITES_GROUP = 'Favorites';
+const ALL_MODELS_GROUP = 'All models';
+
+/** Keys a star the user toggled in this dialog: the same model name may belong to several providers. */
+function favoriteKey(provider: string, model: string): string {
+    return JSON.stringify([provider, model]);
+}
 
 /**
  * Creates or edits an LLM or embedding config: provider, then model, then the model's Connection and Settings, both
@@ -93,6 +106,8 @@ const MODEL_SEARCH_DEBOUNCE_MS = 300;
  * limits), drops the others and adds its new ones at their defaults, and lists what changed until the save. A stored
  * config is fitted to its own model the same way when it is opened, as a write with a setting the model does not list
  * is refused. Stored connection fields the model does not list are not shown, and go back unchanged with that model.
+ * An LLM model can be starred from the model list, which then lists the provider's starred models first, under
+ * Favorites, and every model again under All models.
  */
 @Component({
     selector: 'app-model-config-dialog',
@@ -106,12 +121,11 @@ const MODEL_SEARCH_DEBOUNCE_MS = 300;
         HintMessageComponent,
         IconButtonComponent,
         InputNumberComponent,
+        IssuesPanelComponent,
         KeyValueListComponent,
-        NgTemplateOutlet,
         SchemaFormComponent,
         SelectComponent,
         ValidationErrorsComponent,
-        WarningNoteComponent,
     ],
     templateUrl: './model-config-dialog.component.html',
     styleUrls: ['./model-config-dialog.component.scss'],
@@ -131,7 +145,7 @@ export class ModelConfigDialogComponent implements OnInit {
         provider: new FormControl<string | null>(null, Validators.required),
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
-        api_key_secret_id: new FormControl<number | null>(null, this.isLlm ? [] : [Validators.required]),
+        api_key_secret_id: new FormControl<number | null>(null),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(
@@ -174,9 +188,18 @@ export class ModelConfigDialogComponent implements OnInit {
     );
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
+    /**
+     * Re-runs the `issues` computation on every form event. Reads from `form.events` rather than
+     * `merge(valueChanges, statusChanges)` so that `TouchedChangeEvent` — fired on blur and by
+     * `markAllAsTouched()` — also bumps the tick; `valueChanges`/`statusChanges` do not emit for a bare
+     * touched flip, which would leave the panel empty while per-field errors already show. A writable
+     * counter rather than `toSignal(...)` to avoid the `Object.is` dedupe that drops repeated same-value events.
+     */
+    private readonly formTick = signal(0);
+    protected readonly isIssuesPanelOpen = signal(false);
 
     protected readonly title = `${this.isEditMode ? 'Edit' : 'Add'} ${KIND_LABELS[this.kind]} Configuration`;
-    protected readonly saveLabel = this.isEditMode ? 'Save Changes' : `Add ${KIND_LABELS[this.kind]}`;
+    protected readonly saveLabel = this.isEditMode ? 'Save changes' : 'Create configuration';
     protected readonly providerItems = computed<SelectItem[]>(() => {
         const items: SelectItem[] = this.providers().map((provider) => ({
             name: provider.label,
@@ -189,20 +212,36 @@ export class ModelConfigDialogComponent implements OnInit {
             ? [{ name: current, value: current }, ...items]
             : items;
     });
+    /** The stars the user toggled in this dialog; they outrank the `is_favorite` of a list loaded before the toggle. */
+    private readonly favoriteToggles = signal<ReadonlyMap<string, boolean>>(new Map());
+    /** Stars whose toggle still waits for the server; another click on them is ignored. */
+    private readonly pendingFavorites = signal<ReadonlySet<string>>(new Set());
     protected readonly modelItems = computed<SelectItem[]>(() => {
-        const items: SelectItem[] = this.catalogModels().map((model) => ({
-            name: model.name,
-            value: model.name,
-            tip: model.custom ? 'Custom' : model.recommended ? 'Recommended' : undefined,
-        }));
+        const models = this.catalogModels();
+        const items = models.map((model) => this.modelItem(model, ALL_MODELS_GROUP));
+        // LLM models only: the server keeps no stars on embedding models.
+        const favorites = this.isLlm
+            ? models.filter((model) => this.isFavorite(model)).map((model) => this.modelItem(model, FAVORITES_GROUP))
+            : [];
         const current = this.modelName();
         // A search can hide the chosen model, and a hidden custom or a deprecated one is not listed: keep it listed.
         return current && !items.some((item) => item.value === current)
-            ? [{ name: current, value: current }, ...items]
-            : items;
+            ? [{ name: current, value: current }, ...favorites, ...items]
+            : [...favorites, ...items];
     });
-    protected readonly allowsCustomModel = computed(
-        () => this.providers().find((provider) => provider.name === this.providerName())?.custom_models ?? false
+    /** The model list shows a Favorites group first, and so groups its models. */
+    protected readonly hasFavoriteModels = computed(() =>
+        this.modelItems().some((item) => item.group === FAVORITES_GROUP)
+    );
+    private readonly selectedProvider = computed(() =>
+        this.providers().find((provider) => provider.name === this.providerName())
+    );
+    protected readonly allowsCustomModel = computed(() => this.selectedProvider()?.custom_models ?? false);
+    protected readonly mainSecretLabel = computed(
+        () => this.selectedProvider()?.main_secret_label ?? DEFAULT_MAIN_SECRET.label
+    );
+    protected readonly mainSecretHelpText = computed(
+        () => this.selectedProvider()?.main_secret_help_text ?? DEFAULT_MAIN_SECRET.helpText
     );
     protected readonly hasConnectionFields = computed(
         () => Object.keys(this.schemas()?.connection.properties ?? {}).length > 0
@@ -216,11 +255,46 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly secretItems = computed<SelectItem[]>(() =>
         this.secretsStorage.selectItems(this.pickedSecretIds())
     );
+    /**
+     * The errors stopping a save, and the warnings the user should see before saving, as the issues panel lists them.
+     * Form errors are collected without waiting for a touch, so the panel's count reflects what a save attempt would
+     * refuse. Each has a `target` that resolves at click time, so a re-render cannot leave a stale reference.
+     */
+    protected readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        const items: Issue[] = [];
+        if (this.needsReview()) {
+            items.push({
+                id: 'info:needs-review',
+                type: 'info',
+                title: 'Configuration needs review',
+                message: this.reviewReasons().join(' ') || 'Open the dialog and confirm the settings before saving.',
+            });
+        }
+        const changeTitle = this.changesFromStored() ? 'Fitted to the model' : 'Changed for the new model';
+        for (const change of this.changes()) {
+            const [label, detail] = splitChangeText(change.text);
+            items.push({
+                id: `info:change:${change.name}`,
+                type: 'info',
+                label,
+                title: changeTitle,
+                message: detail,
+                path: change.name,
+            });
+        }
+        items.push(...collectControlIssues(this.form, CONTROL_LABELS, ERROR_MESSAGES));
+        items.push(...this.serverFieldErrorsAsIssues());
+        return items;
+    });
+
     protected readonly optionLabels = OPTION_LABELS;
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
+    protected readonly INPUT_TOKEN_PRICE_HINT = INPUT_TOKEN_PRICE_HINT;
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly dialogRef = inject(DialogRef);
     private readonly catalog = inject(ModelCatalogService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
@@ -241,6 +315,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private undeclaredConnection: Record<string, unknown> = {};
 
     constructor() {
+        this.form.events.pipe(takeUntilDestroyed()).subscribe(() => this.formTick.update((tick) => tick + 1));
         this.modelSearches.pipe(debounceTime(MODEL_SEARCH_DEBOUNCE_MS), takeUntilDestroyed()).subscribe((search) => {
             if (this.loadedProvider) this.modelQueries.next({ provider: this.loadedProvider, search });
         });
@@ -314,6 +389,38 @@ export class ModelConfigDialogComponent implements OnInit {
         this.modelSearches.next(search);
     }
 
+    /** Stars or unstars a model of the list without picking it or closing the list. */
+    protected onFavoriteToggle(modelName: unknown): void {
+        const provider = this.providerName();
+        const model = this.catalogModels().find((item) => item.name === modelName);
+        if (!provider || !model) return;
+        const key = favoriteKey(provider, model.name);
+        if (this.pendingFavorites().has(key)) return;
+
+        const favorite = !this.isFavorite(model);
+        this.setFavoriteToggle(key, favorite);
+        this.pendingFavorites.update((pending) => new Set(pending).add(key));
+        // Not tied to the dialog's lifetime: a dialog closed right after the click would cancel the request, and the
+        // star the user saw change would not be saved.
+        this.catalog
+            .setFavorite(provider, model.name, favorite)
+            .pipe(
+                finalize(() =>
+                    this.pendingFavorites.update((pending) => {
+                        const next = new Set(pending);
+                        next.delete(key);
+                        return next;
+                    })
+                )
+            )
+            .subscribe({
+                error: (error: HttpErrorResponse) => {
+                    this.setFavoriteToggle(key, !favorite);
+                    this.toast.error(extractHttpErrorMessage(error, 'Could not update favorite models.'));
+                },
+            });
+    }
+
     protected onModelChange(): void {
         const provider = this.form.controls.provider.value;
         const model = this.form.controls.model_name.value;
@@ -340,6 +447,57 @@ export class ModelConfigDialogComponent implements OnInit {
 
     protected onCancel(): void {
         this.dialogRef.close();
+    }
+
+    protected toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    protected closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    protected onScrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const target = this.findControl(issue.path);
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
+    /**
+     * The field's control in the DOM, if the form is shown. Looks up the full dotted path first via
+     * `[data-field-path]` (nested groups annotate their wrappers with it), then falls back to the schema-form
+     * `[data-field]` cell by leaf name, and finally to a `[formcontrolname]` wrapper. Scoped to the dialog
+     * host so an overlay (or another open dialog) cannot shadow the match.
+     */
+    private findControl(path: string): HTMLElement | null {
+        const element = this.host.nativeElement;
+        const byPath = element.querySelector<HTMLElement>(`[data-field-path="${CSS.escape(path)}"]`);
+        if (byPath) return byPath;
+        const leaf = path.split('.').pop() ?? path;
+        const byDataField = element.querySelector<HTMLElement>(`[data-field="${CSS.escape(leaf)}"]`);
+        if (byDataField) return byDataField;
+        return element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(leaf)}"]`);
+    }
+
+    /**
+     * Server refusals of `parameters.*` / `connection.*` fields. The friendly name comes from the schema's `title`
+     * (the backend ships one per field); the reason is the server's own sentence; `path` carries the full dotted
+     * field so the host can locate the schema-form cell.
+     */
+    private serverFieldErrorsAsIssues(): Issue[] {
+        const schemas = this.schemas();
+        return this.fieldErrors().map((error) => {
+            const [root, name] = splitFieldPath(error.field);
+            const property = root && schemas ? schemas[root]?.properties[name] : undefined;
+            return {
+                id: `error:server:${error.field}`,
+                type: 'error',
+                label: property?.title ?? name,
+                title: error.reason,
+                path: error.field,
+            };
+        });
     }
 
     protected onSave(): void {
@@ -466,6 +624,35 @@ export class ModelConfigDialogComponent implements OnInit {
         this.isSchemaLoading.set(false);
     }
 
+    /** One option of the model list; an LLM model's carries the star that toggles it as a favorite. */
+    private modelItem(model: CatalogModel, group: string): SelectItem {
+        const item = {
+            name: model.name,
+            value: model.name,
+            tip: model.custom ? 'Custom' : model.recommended ? 'Recommended' : undefined,
+            group,
+        };
+        if (!this.isLlm) return item;
+        const favorite = this.isFavorite(model);
+        return {
+            ...item,
+            trailingActionIcon: favorite ? 'star-filled' : 'star',
+            trailingActionLabel: `Favorite ${model.name}`,
+            trailingActionPressed: favorite,
+            trailingActionTooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
+        };
+    }
+
+    private isFavorite(model: CatalogModel): boolean {
+        const provider = this.providerName();
+        const toggled = provider === null ? undefined : this.favoriteToggles().get(favoriteKey(provider, model.name));
+        return toggled ?? model.is_favorite;
+    }
+
+    private setFavoriteToggle(key: string, favorite: boolean): void {
+        this.favoriteToggles.update((toggles) => new Map(toggles).set(key, favorite));
+    }
+
     /** A model was chosen before: its settings are what a switch keeps. */
     private hasModel(): boolean {
         return Object.keys(this.previousProperties).length > 0 || this.loaded !== null;
@@ -567,15 +754,44 @@ export class ModelConfigDialogComponent implements OnInit {
     }
 }
 
-/** The errors of a refused save that name a field. */
-function responseFieldErrors(error: HttpErrorResponse): ConfigFieldError[] {
-    const errors: unknown = (error.error as { errors?: unknown } | null)?.errors;
-    return Array.isArray(errors) ? (errors as unknown[]).filter(isFieldError) : [];
+/** The label the issues panel shows for each form control, matching the field's own `<app-custom-input label="...">`. */
+const CONTROL_LABELS: Record<string, string> = {
+    custom_name: 'Configuration Name',
+    provider: 'Provider',
+    model_name: 'Model',
+    api_key_secret_id: 'API Key',
+    timeout: 'Timeout',
+    extra_headers: 'Header Configuration',
+    input_price_per_million: 'Input price',
+    output_price_per_million: 'Output price',
+    pricing: 'Pricing',
+};
+
+const ERROR_MESSAGES: Record<string, (error: unknown) => string> = {
+    pricePair: () => "Set both the input and output price, or leave both empty to use the provider's pricing.",
+    keyValueList: () => 'Fill both the name and the value for every row, or remove the row.',
+};
+
+/** Splits a server error path like `parameters.temperature` into its root and the field name. */
+function splitFieldPath(path: string): ['parameters' | 'connection' | null, string] {
+    const separator = path.indexOf('.');
+    if (separator < 0) return [null, path];
+    const root = path.slice(0, separator);
+    const name = path.slice(separator + 1);
+    if (root === 'parameters' || root === 'connection') return [root, name];
+    return [null, path];
 }
 
-function isFieldError(item: unknown): item is ConfigFieldError {
-    if (typeof item !== 'object' || item === null || !('field' in item) || !('reason' in item)) return false;
-    return typeof item.reason === 'string' && typeof item.field === 'string';
+/** Splits a change line (`"Frequency penalty: added, set to 0"`) into its field label and the detail. */
+function splitChangeText(text: string): [string, string] {
+    const separator = text.indexOf(':');
+    if (separator < 0) return ['', text];
+    return [text.slice(0, separator).trim(), text.slice(separator + 1).trim()];
+}
+
+/** The errors of a refused save that name a field, as `field` (its dotted path) and `reason`. */
+function responseFieldErrors(error: HttpErrorResponse): ConfigFieldError[] {
+    return extractFieldErrors(error).flatMap(({ attr, detail }) => (attr ? [{ field: attr, reason: detail }] : []));
 }
 
 /** The error names a setting or a connection field. */

@@ -55,6 +55,25 @@
                 you trust that host.
             </p>
         </div>
+    } @else if (entry.kind === 'config') {
+        <div class="mcp-details-panel">
+            <div class="mcp-fields">
+                @for (field of entry.fields; track $index) {
+                    <span class="mcp-field-label">{{ field.label }}:</span>
+                    @if (field.copyable) {
+                        <app-copy-field
+                            class="mcp-transport-field"
+                            [value]="field.value"
+                        ></app-copy-field>
+                    } @else {
+                        <span class="mcp-field-value">{{ field.value }}</span>
+                    }
+                }
+            </div>
+            @if (entry.warning) {
+                <p class="config-warning-text">{{ entry.warning }}</p>
+            }
+        </div>
     } @else {
         <div class="code-editor-panel">
             @if (entry.codeTabs.length > 0) {
@@ -84,24 +103,28 @@
                         class="code-editor-python-icon"
                     ></app-svg-icon>
                     <span class="code-editor-title">Python Editor</span>
-                    <span class="code-editor-subtitle">
-                        {{ entry.code.entrypoint }}() — {{ librariesCount(entry.code) }} libraries
-                    </span>
+                    @if (entry.code.entrypoint) {
+                        <span class="code-editor-subtitle">
+                            {{ entry.code.entrypoint }}() — {{ librariesCount(entry.code) }} libraries
+                        </span>
+                    }
                 </div>
                 <div class="code-editor-header-actions">
-                    <button
-                        type="button"
-                        class="code-editor-icon-btn"
-                        aria-label="What am I looking at?"
-                        matTooltip="File details"
-                        matTooltipPosition="above"
-                        (click)="openFileDetails(entry)"
-                    >
-                        <app-svg-icon
-                            icon="editor-help"
-                            size="12px"
-                        ></app-svg-icon>
-                    </button>
+                    @if (entry.code.entrypoint) {
+                        <button
+                            type="button"
+                            class="code-editor-icon-btn"
+                            aria-label="What am I looking at?"
+                            matTooltip="File details"
+                            matTooltipPosition="above"
+                            (click)="openFileDetails(entry)"
+                        >
+                            <app-svg-icon
+                                icon="editor-help"
+                                size="12px"
+                            ></app-svg-icon>
+                        </button>
+                    }
                     <button
                         type="button"
                         class="code-editor-icon-btn"

@@ -12,6 +12,7 @@
         @if (b.groupId !== null) {
             <div
                 class="group-header"
+                data-test="agents-group-header"
                 [class.group-header--drop-target]="dropActive()"
             >
                 @if (renaming()) {
@@ -49,8 +50,8 @@
                                 *appHasPermission="[ResourceCode.Agents, ActionCode.Create]"
                                 type="button"
                                 class="group-header__action"
-                                [attr.aria-label]="'New agent in ' + b.label"
-                                [matTooltip]="'New agent in ' + b.label"
+                                [attr.aria-label]="'Create agent in ' + b.label"
+                                [matTooltip]="'Create agent in ' + b.label"
                                 (click)="onAddAgent($event)"
                             >
                                 <app-svg-icon
@@ -63,6 +64,7 @@
                             type="button"
                             class="group-header__action"
                             aria-haspopup="menu"
+                            data-test="agents-group-menu-button"
                             [attr.aria-label]="b.label + ' menu'"
                             (click)="onMenuClick($event)"
                         >

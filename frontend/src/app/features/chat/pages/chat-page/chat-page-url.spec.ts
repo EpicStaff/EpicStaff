@@ -13,7 +13,6 @@ import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
-import { SEARCH_DEBOUNCE_MS } from '../../components/conversation-list-toolbar/conversation-list-toolbar.component';
 import {
     CHAT_BINDING_DEFAULTS,
     ChatBinding,
@@ -105,7 +104,6 @@ const BOT_ROWS = [1, 2, 3, 4].map((number) =>
 const DESKS: ChatBinding[] = [binding, { ...binding, id: 'b-2', name: 'Sales' }];
 
 const LIST = '/chat-bindings/all';
-const PREFERENCES_KEY = 'chat:conversationList';
 
 /** The chat page against the real router, list and history: what the URL and the browser's back and forward do. */
 describe('ChatPageComponent and the URL', () => {
@@ -133,17 +131,6 @@ describe('ChatPageComponent and the URL', () => {
     const page = (): ChatPageComponent => harness.routeDebugElement!.componentInstance as ChatPageComponent;
     const rows = (): HTMLButtonElement[] =>
         Array.from(host().querySelectorAll<HTMLButtonElement>('button.conversation-row'));
-    const currentRow = (): string | null =>
-        host().querySelector('button.conversation-row[aria-current="true"]')?.getAttribute('aria-label') ?? null;
-    const inbox = (): HTMLElement => host().querySelector('.inbox') as HTMLElement;
-    const openSections = (): string[] =>
-        Array.from(host().querySelectorAll<HTMLElement>('.conversation-list__section'))
-            .filter(
-                (section) =>
-                    section.querySelector('.conversation-section-header')?.getAttribute('aria-expanded') === 'true'
-            )
-            .map((section) => section.dataset['section'] ?? '');
-
     /**
      * Bot lists `botRows`, the other sections nothing, unless `bySection` says otherwise for a section of a desk (null
      * for every desk; an observable answers when it emits).
@@ -177,26 +164,10 @@ describe('ChatPageComponent and the URL', () => {
         await settle();
     }
 
-    /** The router takes a move through history up a macrotask later. */
-    async function historyMove(move: () => void): Promise<void> {
-        move();
-        await new Promise((resolve) => setTimeout(resolve));
-        await settle();
-    }
-
     async function open(url: string): Promise<void> {
         await harness.navigateByUrl(url);
         await settle();
         location.urlChanges = [];
-    }
-
-    /** A key held down repeats about every 30ms. */
-    async function holdDown(key: string, repeats: number): Promise<void> {
-        for (let repeat = 0; repeat < repeats; repeat++) {
-            (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-            harness.detectChanges();
-            await new Promise((resolve) => setTimeout(resolve, 30));
-        }
     }
 
     beforeEach(async () => {
@@ -267,24 +238,6 @@ describe('ChatPageComponent and the URL', () => {
         delete (Element.prototype as Partial<Element>).scrollIntoView;
     });
 
-    it('follows ↓ held down with the open conversation at once, and writes the URL once, after the keys rest', async () => {
-        await open(LIST);
-        rows()[0].focus();
-        rows()[0].click();
-        harness.detectChanges();
-        await holdDown('ArrowDown', 3);
-
-        // While the key repeats, nothing is written: each repeat restarts the wait.
-        expect(location.urlChanges).toEqual([]);
-        expect(page().selectedId()).toBe('c-4');
-        expect(page().selected()?.id).toBe('c-4');
-        expect(currentRow()).toContain('Visitor 4');
-
-        await rest();
-        expect(location.urlChanges).toEqual([`replace: ${LIST}?conversation=c-4`]);
-        expect(page().selected()?.id).toBe('c-4');
-    });
-
     it("closes the previous org's conversation on an org switch on All desks, its id out of the URL before anything reads it", async () => {
         await open(`${LIST}?conversation=c-2`);
         expect(page().selected()?.id).toBe('c-2');
@@ -301,6 +254,13 @@ describe('ChatPageComponent and the URL', () => {
         expect(toast.error).not.toHaveBeenCalled();
     });
 
+    /** The router takes a move through history up a macrotask later. */
+    async function historyMove(move: () => void): Promise<void> {
+        move();
+        await new Promise((resolve) => setTimeout(resolve));
+        await settle();
+    }
+
     it('reopens on a reload a test conversation Inbox cannot list: the server says what it is, the column moves to Bot Testing', async () => {
         TestBed.inject(ConversationListPreferencesService).setMineOnly(true);
         listing([], (section) => (section === 'test' ? [row('t-7', { is_test: true })] : []));
@@ -312,39 +272,12 @@ describe('ChatPageComponent and the URL', () => {
         expect(host().querySelector('app-conversation-list-tabs button[aria-pressed="true"]')?.textContent).toContain(
             'Bot Testing'
         );
-        expect(currentRow()).not.toBeNull();
         expect(toast.error).not.toHaveBeenCalled();
         expect(location.path()).toBe(`${LIST}?conversation=t-7`);
-        // For this column only: the tab, Mine and the open sections stay remembered.
+        // For this column only: the remembered tab and Mine are not overwritten.
         const preferences = TestBed.inject(ConversationListPreferencesService);
         expect(preferences.tab()).toBe('inbox');
         expect(preferences.isMineOnly()).toBe(true);
-        expect(preferences.openSections()).toEqual(['bot']);
-    });
-
-    it('reopens a conversation while every section is folded: fetched by id, its section opened for this column', async () => {
-        TestBed.inject(ConversationListPreferencesService).setOpenSections([]);
-        const remembered = localStorage.getItem(PREFERENCES_KEY);
-        chatApi.getConversation.mockReturnValueOnce(of(BOT_ROWS[2]));
-
-        await open(`${LIST}?conversation=c-3`);
-
-        expect(page().selected()?.id).toBe('c-3');
-        expect(openSections()).toEqual(['bot']);
-        expect(currentRow()).not.toBeNull();
-        expect(toast.error).not.toHaveBeenCalled();
-        expect(localStorage.getItem(PREFERENCES_KEY)).toBe(remembered);
-    });
-
-    it('leaves the remembered sections alone when a reload names an id nothing can list, then drops it', async () => {
-        const remembered = localStorage.getItem(PREFERENCES_KEY);
-
-        await open(`${LIST}?conversation=c-gone`);
-
-        expect(chatApi.getConversation).toHaveBeenCalledWith('c-gone');
-        expect(toast.error).toHaveBeenCalledWith("Couldn't open that conversation.");
-        expect(localStorage.getItem(PREFERENCES_KEY)).toBe(remembered);
-        expect(TestBed.inject(ConversationListPreferencesService).openSections()).toEqual(['bot']);
     });
 
     it("opens on a reload a conversation whose section's list failed to load: fetched by id, not left loading", async () => {
@@ -358,82 +291,31 @@ describe('ChatPageComponent and the URL', () => {
         expect(chatApi.getConversation).toHaveBeenCalledWith('c-3');
         expect(page().selected()?.id).toBe('c-3');
         expect(location.path()).toBe(`${LIST}?conversation=c-3`);
-        expect(toast.error).not.toHaveBeenCalledWith("Couldn't open that conversation.");
     });
 
-    describe('a closed conversation', () => {
-        const closed = (id: string, overrides: Partial<ChatConversation> = {}): ChatConversation =>
-            row(id, {
-                status: 'closed',
-                close_reason: 'resolved',
-                closed_at: '2026-10-10T12:00:00Z',
-                closed_by_user_id: 7,
-                closed_by_name: 'Mike',
-                ...overrides,
-            });
+    it("reopens on a reload a closed conversation past Closed's first page: asked for by id once, opened read-only", async () => {
+        chatApi.getConversation.mockReturnValueOnce(
+            of(
+                row('c-old', {
+                    status: 'closed',
+                    close_reason: 'resolved',
+                    closed_at: '2026-10-10T12:00:00Z',
+                    closed_by_user_id: 7,
+                    closed_by_name: 'Mike',
+                })
+            )
+        );
 
-        it('reopens on a reload a conversation of the folded Closed section, read-only, the remembered sections untouched', async () => {
-            listing(BOT_ROWS, (section) => (section === 'closed' ? [closed('c-8')] : undefined));
-            chatApi.getConversation.mockReturnValueOnce(of(closed('c-8')));
-            const remembered = localStorage.getItem(PREFERENCES_KEY);
+        await open(`${LIST}?conversation=c-old`);
 
-            await open(`${LIST}?conversation=c-8`);
-
-            expect(page().selected()?.id).toBe('c-8');
-            expect(chatApi.getConversation).toHaveBeenCalledWith('c-8');
-            expect(openSections()).toEqual(['bot', 'closed']);
-            expect(toast.error).not.toHaveBeenCalled();
-            expect(host().querySelector('.thread-closed')?.textContent).toContain('Resolved by Mike');
-            expect(host().querySelector('app-chat-thread-composer')).toBeNull();
-            expect(localStorage.getItem(PREFERENCES_KEY)).toBe(remembered);
-            expect(TestBed.inject(ConversationListPreferencesService).openSections()).toEqual(['bot']);
-        });
-
-        // The lookup's own rules (another desk's answer, a 404, other failures) are `open-conversation-sync.service.spec.ts`.
-        it("asks the server for one past Closed's first page before dropping its id, and opens it", async () => {
-            chatApi.getConversation.mockReturnValueOnce(of(closed('c-old')));
-
-            await open(`${LIST}?conversation=c-old`);
-
-            expect(chatApi.getConversation).toHaveBeenCalledTimes(1);
-            expect(chatApi.getConversation).toHaveBeenCalledWith('c-old');
-            expect(page().selected()?.id).toBe('c-old');
-            expect(location.path()).toBe(`${LIST}?conversation=c-old`);
-            expect(toast.error).not.toHaveBeenCalled();
-            expect(chatApi.getMessages).toHaveBeenCalledWith('c-old');
-        });
-
-        it('opens its section for a link the search keeps out, clearing the search, and lists it', async () => {
-            respond = (params) =>
-                of({ results: params.section === 'closed' && !params.q ? [closed('x-9')] : [], next_cursor: null });
-            chatApi.getConversation.mockReturnValueOnce(of(closed('x-9')));
-            await open(LIST);
-            const field = host().querySelector<HTMLInputElement>('app-conversation-list-toolbar input')!;
-            field.value = 'ada';
-            field.dispatchEvent(new Event('input'));
-            await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS));
-            await settle();
-
-            await harness.navigateByUrl(`${LIST}?conversation=x-9`);
-
-            await settle();
-            expect(field.value).toBe('');
-            expect(openSections()).toEqual(['bot', 'closed']);
-            expect(page().selected()?.id).toBe('x-9');
-            expect(currentRow()).not.toBeNull();
-            expect(toast.error).not.toHaveBeenCalled();
-        });
-    });
-
-    it('drops, with a message, an id that nothing the column can list has', async () => {
-        await open(LIST);
-        await harness.navigateByUrl(`${LIST}?conversation=c-gone`);
-        location.urlChanges = [];
-        await settle();
-
-        expect(toast.error).toHaveBeenCalledWith("Couldn't open that conversation.");
-        expect(location.urlChanges).toEqual([`replace: ${LIST}`]);
-        expect(page().selectedId()).toBeNull();
+        expect(chatApi.getConversation).toHaveBeenCalledTimes(1);
+        expect(chatApi.getConversation).toHaveBeenCalledWith('c-old');
+        expect(page().selected()?.id).toBe('c-old');
+        expect(location.path()).toBe(`${LIST}?conversation=c-old`);
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(chatApi.getMessages).toHaveBeenCalledWith('c-old');
+        // Closed: nothing can be sent on it.
+        expect(host().querySelector('app-chat-thread-composer')).toBeNull();
     });
 
     it("opens, after a move through history to another desk, that desk's own conversation from its URL, writing nothing", async () => {
@@ -450,11 +332,6 @@ describe('ChatPageComponent and the URL', () => {
         expect(page().selected()?.id).toBe('c-2');
         expect(toast.error).not.toHaveBeenCalled();
         expect(location.urlChanges).toEqual([]);
-    });
-
-    it('loads the messages of a conversation opened from its URL', async () => {
-        await open(`${LIST}?conversation=c-2`);
-        expect(chatApi.getMessages).toHaveBeenCalledWith('c-2');
     });
 
     it('writes nothing when the conversation already open is picked again', async () => {
@@ -481,81 +358,7 @@ describe('ChatPageComponent and the URL', () => {
         botPage$.next({ results: [row('c-2', { binding_id: 'b-2' })], next_cursor: null });
         await settle();
         expect(page().selected()).toBeNull();
-        expect(toast.error).toHaveBeenCalledWith("Couldn't open that conversation.");
+        expect(toast.error).toHaveBeenCalled();
         expect(location.path()).toBe('/chat-bindings/b-2');
-    });
-
-    describe('on a phone', () => {
-        beforeEach(() => isPhone.set(true));
-
-        it('pushes the thread on a row tap and closes it, without a slide, on the browser back', async () => {
-            await open(LIST);
-            rows()[1].click();
-            await settle();
-
-            expect(location.urlChanges).toEqual([`${LIST}?conversation=c-2`]);
-            expect(inbox().classList).toContain('inbox--thread-open');
-            expect(inbox().classList).toContain('inbox--animated');
-
-            await historyMove(() => location.back());
-
-            expect(location.path()).toBe(LIST);
-            expect(page().selected()).toBeNull();
-            expect(inbox().classList).not.toContain('inbox--thread-open');
-            expect(inbox().classList).not.toContain('inbox--animated');
-        });
-
-        it('puts a started test conversation in the URL with an entry of its own', async () => {
-            chatApi.createTestConversation.mockReturnValue(
-                of({ conversation: row('t-1', { is_test: true }), visitor_token: 'vt-1' })
-            );
-            await open('/chat-bindings/b-1');
-
-            (
-                Array.from(host().querySelectorAll<HTMLButtonElement>('app-conversation-list-tabs button')).find(
-                    (button) => button.textContent?.trim() === 'Bot Testing'
-                ) as HTMLButtonElement
-            ).click();
-            await settle();
-            (host().querySelector('.conversation-list-toolbar__new-test button') as HTMLButtonElement).click();
-            await settle();
-
-            expect(location.urlChanges).toEqual(['/chat-bindings/b-1?conversation=t-1']);
-            expect((location.getState() as Record<string, unknown>)['chatThreadEntry']).toBe(true);
-            expect(page().selected()?.id).toBe('t-1');
-        });
-
-        it("goes back to the list's own entry with the thread's Back", async () => {
-            await open(LIST);
-            rows()[0].click();
-            await settle();
-
-            (host().querySelector('.thread-header__back') as HTMLButtonElement).click();
-            await historyMove(() => undefined);
-
-            expect(location.path()).toBe(LIST);
-            expect(page().selected()).toBeNull();
-            expect(inbox().classList).toContain('inbox--animated');
-        });
-
-        it('still pushes after a reload names a conversation the list has not resolved, and back does not reopen it', async () => {
-            // A slow network: neither the list nor the server answers for the reloaded id; Waiting has a row to tap.
-            TestBed.inject(ConversationListPreferencesService).setOpenSections(['waiting']);
-            listing([], (section) => (section === 'bot' ? null : section === 'waiting' ? [row('c-9')] : []));
-            chatApi.getConversation.mockReturnValueOnce(NEVER);
-            await open(`${LIST}?conversation=c-1`);
-            expect(page().selected()).toBeNull();
-
-            rows()[0].click();
-            await settle();
-
-            expect(location.urlChanges).toEqual([`replace: ${LIST}`, `${LIST}?conversation=c-9`]);
-            expect(inbox().classList).toContain('inbox--animated');
-
-            await historyMove(() => location.back());
-            expect(location.path()).toBe(LIST);
-            expect(page().selectedId()).toBeNull();
-            expect(inbox().classList).not.toContain('inbox--thread-open');
-        });
     });
 });

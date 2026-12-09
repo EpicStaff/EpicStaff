@@ -1,0 +1,48 @@
+<div class="knowledge-card__head">
+    <span class="knowledge-card__title">
+        <i
+            class="ti ti-database"
+            aria-hidden="true"
+        ></i>
+        Knowledge indexing
+    </span>
+    <span class="knowledge-card__caption">Current knowledge sources, all time</span>
+</div>
+
+<div class="knowledge-card__table-wrap">
+    <table class="knowledge-card__table">
+        <thead>
+            <tr>
+                <th>RAG type</th>
+                <th class="knowledge-card__num">Collections</th>
+                <th class="knowledge-card__num">Tokens</th>
+                <th class="knowledge-card__num">Cost</th>
+            </tr>
+        </thead>
+        <tbody>
+            @for (row of usage(); track row.rag_type) {
+                @let type = ragTypes[row.rag_type];
+                <tr>
+                    <td>
+                        <i
+                            [class]="'ti ' + type.icon"
+                            aria-hidden="true"
+                        ></i>
+                        {{ type.label }}
+                    </td>
+                    <td class="knowledge-card__num">{{ row.collections }}</td>
+                    <td class="knowledge-card__num">{{ formatTokens(knowledgeTokens(row)) }}</td>
+                    <td
+                        class="knowledge-card__num"
+                        [class.knowledge-card__unknown]="row.unknown_cost_count"
+                        [title]="
+                            row.unknown_cost_count ? row.unknown_cost_count + ' collections without a known price' : ''
+                        "
+                    >
+                        {{ formatCost(row.cost_usd) }}
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

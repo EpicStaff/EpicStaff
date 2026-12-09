@@ -13,7 +13,7 @@
 # are seeded as tool CONFIG variables (set once when the tool is configured
 # for an agent) rather than agent-callable arguments. The sandbox executor
 # injects configured values as module-level globals before this function
-# runs — see `globals().get(...)` below.
+# runs — see `resolve_setting(globals(), ...)` below.
 #
 # Ownership boundary: `graph_id` is fixed at tool-configuration time and is
 # never accepted from the agent. Every action is scoped to that one graph:
@@ -49,6 +49,8 @@ import random
 import secrets
 from datetime import datetime, timedelta
 
+from epicstaff_common import resolve_setting
+
 try:
     from loguru import logger
 except ImportError:  # pragma: no cover - sandbox venv without loguru installed
@@ -76,7 +78,7 @@ AUTHORSHIP_KEYS = frozenset({"created_by", "last_edited_by", "last_edited_at"})
 def _api_base_url() -> str:
     import os
 
-    configured = globals().get("api_base_url")
+    configured = resolve_setting(globals(), "api_base_url")
     if configured:
         return str(configured).rstrip("/")
 
@@ -504,8 +506,8 @@ def main(
     try:
         import httpx
 
-        graph_id = globals().get("graph_id")
-        api_key = globals().get("api_key")
+        graph_id = resolve_setting(globals(), "graph_id")
+        api_key = resolve_setting(globals(), "api_key")
 
         if not graph_id:
             return (

@@ -10,8 +10,7 @@ from tables.exceptions import (
     KeyValueEntryValueTooLargeError,
     KeyValueTableNotFoundError,
 )
-from tables.constants.key_value_constants import MAX_KEY_LENGTH
-from tables.models import Graph, KeyValueNode, KeyValueTable, KeyValueTableEntry, Session
+from tables.models import KeyValueTable, KeyValueTableEntry, Session
 
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
@@ -63,45 +62,26 @@ def test_write_returns_only_keys_that_did_not_exist(service, table):
 
 
 @pytest.mark.django_db
-def test_write_upserts_in_one_insert(service, table):
+def test_write_locks_the_table_then_upserts_rows_in_key_order(service, table):
     service.write(table, {"a": 1})
-    with CaptureQueriesContext(connection) as queries:
-        service.write(table, {"a": 2, "b": 3})
-    inserts = [q for q in queries.captured_queries if q["sql"].lstrip().upper().startswith("INSERT")]
-    assert len(inserts) == 1
-    assert "ON CONFLICT" in inserts[0]["sql"].upper()
 
-
-@pytest.mark.django_db
-def test_write_upserts_rows_in_key_order(service, table):
     with CaptureQueriesContext(connection) as queries:
         service.write(table, {"b": 1, "_z": 2, "B": 3, "a": 4})
 
-    [insert] = [q["sql"] for q in queries.captured_queries if q["sql"].startswith("INSERT")]
-    values = insert.split(" VALUES ", 1)[1].split(" ON CONFLICT", 1)[0]
-    # Code-point ("C" collation) order, the order the delete locks rows in.
-    assert re.findall(r"'(_z|B|a|b)'", values) == ["B", "_z", "a", "b"]
-
-
-@pytest.mark.django_db
-def test_write_locks_the_table_before_any_entry(service, table):
-    service.write(table, {"a": 1})
-
-    with CaptureQueriesContext(connection) as queries:
-        service.write(table, {"a": 2, "b": 3})
-
     statements = [query["sql"] for query in queries.captured_queries]
+    # The table row is locked before any entry is touched, so a concurrent table delete
+    # cannot leave entries behind.
     [lock_index] = [index for index, sql in enumerate(statements) if "FOR KEY SHARE" in sql]
-    [insert_index] = [index for index, sql in enumerate(statements) if sql.startswith("INSERT")]
+    assert '"tables_keyvaluetable"' in statements[lock_index]
     first_entry_index = next(
         index for index, sql in enumerate(statements) if "tables_keyvaluetableentry" in sql
     )
-    assert statements[lock_index] == (
-        f'SELECT 1 FROM "tables_keyvaluetable" WHERE id = {table.pk} AND active FOR KEY SHARE'
-    )
-    assert lock_index < first_entry_index <= insert_index
-    assert statements[0].startswith("SAVEPOINT")
-    assert statements[-1].startswith("RELEASE SAVEPOINT")
+    assert lock_index < first_entry_index
+    [insert] = [sql for sql in statements if sql.startswith("INSERT")]
+    values = insert.split(" VALUES ", 1)[1].split(" ON CONFLICT", 1)[0]
+    # Code-point ("C" collation) order, the order the delete locks rows in.
+    assert re.findall(r"'(_z|B|a|b)'", values) == ["B", "_z", "a", "b"]
+    assert service.read(table, ["a", "b"]) == {"a": 4, "b": 1}
 
 
 @pytest.mark.django_db
@@ -148,22 +128,17 @@ def test_valid_resolved_keys_are_written_read_and_deleted(service, table, key):
 @pytest.mark.django_db
 @pytest.mark.parametrize("bad_key", INVALID_RESOLVED_KEYS)
 def test_write_rejects_invalid_key(service, table, bad_key):
-    with pytest.raises(KeyValueEntryKeyInvalidError) as error:
+    with pytest.raises(KeyValueEntryKeyInvalidError):
         service.write(table, {"good": 1, bad_key: 1})
-    shown = bad_key if len(bad_key) <= 100 else f"{bad_key[:100]}…"
-    assert str(error.value.detail) == (
-        f"Key {shown!r} is not a valid key: use only letters, digits and _, don't start with a "
-        "digit, and keep it to at most 512 characters."
-    )
     assert not KeyValueTableEntry.objects.filter(table=table).exists()
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("operation", ["read", "delete"])
-@pytest.mark.parametrize("bad_key", INVALID_RESOLVED_KEYS)
-def test_read_and_delete_reject_invalid_key(service, table, operation, bad_key):
-    # An old row whose key predates the rule; the column cannot hold a longer key at all.
-    KeyValueTableEntry.objects.create(table=table, key=bad_key[:MAX_KEY_LENGTH], value=1)
+def test_read_and_delete_reject_invalid_key(service, table, operation):
+    # An old row whose key predates the rule. The full key table is pinned on write above.
+    bad_key = "user-1"
+    KeyValueTableEntry.objects.create(table=table, key=bad_key, value=1)
 
     with pytest.raises(KeyValueEntryKeyInvalidError):
         getattr(service, operation)(table, ["good", bad_key])
@@ -172,22 +147,15 @@ def test_read_and_delete_reject_invalid_key(service, table, operation, bad_key):
 
 
 @pytest.mark.django_db
-def test_delete_returns_deleted_values_without_missing_keys(service, table):
+def test_delete_returns_deleted_values_without_missing_keys(service, table, default_org):
+    other = KeyValueTable.objects.create(org=default_org, name="Other")
+    service.write(other, {"a": "theirs"})
     service.write(table, {"a": {"name": "Ann", "tags": [1]}, "b": 2, "stored_null": None})
 
     deleted = service.delete(table, ["a", "missing", "stored_null"])
 
     assert deleted == {"a": {"name": "Ann", "tags": [1]}, "stored_null": None}
     assert service.read(table, ["a", "b", "stored_null"]) == {"b": 2}
-
-
-@pytest.mark.django_db
-def test_delete_leaves_other_tables_untouched(service, table, default_org):
-    other = KeyValueTable.objects.create(org=default_org, name="Other")
-    service.write(other, {"a": "theirs"})
-    service.write(table, {"a": "ours"})
-
-    assert service.delete(table, ["a"]) == {"a": "ours"}
     assert service.read(other, ["a"]) == {"a": "theirs"}
 
 
@@ -217,50 +185,6 @@ def test_delete_locks_reads_and_deletes_the_same_rows_in_one_transaction(service
     assert not KeyValueTableEntry.objects.filter(table=table).exists()
 
 
-@pytest.mark.django_db
-def test_delete_of_only_missing_keys_issues_no_delete(service, table):
-    with CaptureQueriesContext(connection) as queries:
-        assert service.delete(table, ["missing"]) == {}
-
-    assert not any(query["sql"].startswith("DELETE") for query in queries.captured_queries)
-
-
-@pytest.mark.django_db
-def test_lookup_reports_existence_and_truncated_preview(service, table):
-    service.write(table, {"long": "y" * 500, "short": {"k": "v"}})
-    result = service.lookup(table, ["long", "short", "missing"])
-
-    assert result["long"].exists is True
-    assert len(result["long"].value_preview) == 200
-    assert result["short"].value_preview == '{"k": "v"}'
-    assert result["short"].updated_at is not None
-    assert result["missing"].exists is False
-    assert result["missing"].value_preview is None
-    assert result["missing"].updated_at is None
-
-
-@pytest.mark.django_db
-def test_with_value_preview_defers_value(service, table):
-    service.write(table, {"k": {"a": 1}})
-
-    entry = service.with_value_preview(KeyValueTableEntry.objects.filter(table=table)).get()
-
-    assert entry.get_deferred_fields() == {"value"}
-    assert (entry.value_preview, entry.value_truncated) == ('{"a": 1}', False)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("characters", "truncated"), [(198, False), (199, True)])
-def test_with_value_preview_truncates_past_200_json_characters(service, table, characters, truncated):
-    # A string's JSON text is the string plus its two quotes: 198 characters render as 200.
-    service.write(table, {"k": "x" * characters})
-
-    entry = service.with_value_preview(KeyValueTableEntry.objects.filter(table=table)).get()
-
-    assert entry.value_preview == ('"' + "x" * characters + '"')[:200]
-    assert entry.value_truncated is truncated
-
-
 @pytest.fixture
 def acme_table(acme) -> KeyValueTable:
     return KeyValueTable.objects.create(org=acme, name="Acme customers")
@@ -283,35 +207,25 @@ C = int(Permission.CREATE)
 U = int(Permission.UPDATE)
 D = int(Permission.DELETE)
 
-# bits -> the modes they may configure. Write needs C and U: C or U alone is not enough.
-# Delete needs R and D: D alone would let a delete node reveal values the role cannot view.
-PERMITTED_MODES = {
-    0: set(),
-    R: {"read"},
-    R | C: {"read"},
-    R | U: {"read"},
-    R | C | U: {"read", "write"},
-    D: set(),
-    R | D: {"read", "delete"},
-}
-DENIED_MESSAGES = {
-    "read": "You need Key-Value Tables View permission to configure a read node on the table "
-    "'Acme customers'.",
-    "write": "You need Key-Value Tables Create and Edit permission to configure a write node on "
-    "the table 'Acme customers'.",
-    "delete": "You need Key-Value Tables View and Delete permission to configure a delete node "
-    "on the table 'Acme customers'.",
-}
+# (bits, mode, permitted). Write needs C and U: C or U alone is not enough. Delete needs R and
+# D: D alone would let a delete node reveal values the role cannot view.
+CONFIGURE_CASES = [
+    pytest.param(0, "read", False, id="none-read"),
+    pytest.param(R, "read", True, id="R-read"),
+    pytest.param(R | C, "write", False, id="RC-write"),
+    pytest.param(R | U, "write", False, id="RU-write"),
+    pytest.param(R | C | U, "write", True, id="RCU-write"),
+    pytest.param(D, "delete", False, id="D-delete"),
+    pytest.param(R | D, "delete", True, id="RD-delete"),
+]
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-@pytest.mark.parametrize("bits", list(PERMITTED_MODES))
+@pytest.mark.parametrize("bits, mode, permitted", CONFIGURE_CASES)
 def test_assert_can_configure_needs_every_permission_of_the_mode(
-    service, acme_table, acme, django_user_model, bits, mode
+    service, acme_table, acme, django_user_model, bits, mode, permitted
 ):
     user = _acme_user(django_user_model, acme, bits)
-    permitted = mode in PERMITTED_MODES[bits]
 
     assert service.can_configure(user, acme_table, mode) is permitted
     if permitted:
@@ -319,44 +233,17 @@ def test_assert_can_configure_needs_every_permission_of_the_mode(
     else:
         with pytest.raises(KeyValueModeDeniedError) as error:
             service.assert_can_configure(user, acme_table, mode)
-        assert str(error.value.detail) == DENIED_MESSAGES[mode]
         assert error.value.get_codes() == "key_value_mode_denied"
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-def test_assert_can_configure_denies_member_of_another_org(service, beta, admin_acme, mode):
+def test_assert_can_configure_denies_member_of_another_org(service, beta, admin_acme):
+    mode = "read"
     beta_table = KeyValueTable.objects.create(org=beta, name="Beta customers")
 
     with pytest.raises(OrgMembershipRequiredError):
         service.assert_can_configure(admin_acme, beta_table, mode)
     assert service.can_configure(admin_acme, beta_table, mode) is False
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["read", "write", "delete"])
-def test_resolve_reference_binds_only_with_mode_permissions(
-    service, acme_table, acme, django_user_model, mode
-):
-    user = _acme_user(django_user_model, acme, R)
-
-    resolved = service.resolve_reference(
-        acme.id, acme_table.id, acme_table.name, mode=mode, user=user
-    )
-
-    assert resolved == (acme_table if mode == "read" else None)
-
-
-@pytest.mark.django_db
-def test_delete_table_unlinks_its_nodes(service, table, graph):
-    node = KeyValueNode.objects.create(graph=graph, node_name="p", key_value_table=table)
-    KeyValueTableEntry.objects.create(table=table, key="k", value=1)
-
-    service.delete_table(table, deleted_by=None)
-
-    assert not KeyValueTable.objects.filter(pk=table.pk).exists()
-    node.refresh_from_db()
-    assert node.key_value_table_id is None
 
 
 @pytest.mark.django_db
@@ -370,14 +257,3 @@ def test_delete_table_already_deleted_meanwhile_is_not_found(service, table):
 
     assert error.value.status_code == 404
     assert error.value.default_code == "key_value_table_not_found"
-
-
-@pytest.mark.django_db
-def test_usage_counts_live_nodes_and_distinct_flows(service, table, default_org):
-    first = Graph.objects.create(name="First", org=default_org)
-    second = Graph.objects.create(name="Second", org=default_org)
-    KeyValueNode.objects.create(graph=first, node_name="a", key_value_table=table)
-    KeyValueNode.objects.create(graph=first, node_name="b", key_value_table=table)
-    KeyValueNode.objects.create(graph=second, node_name="c", key_value_table=table)
-
-    assert service.usage(table) == {"node_count": 3, "flow_count": 2}

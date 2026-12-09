@@ -33,7 +33,7 @@
     }
 }
 
-// The field taking the rest, then Mine (Inbox) or New Test Chat (Bot Testing); all 28px tall (the small search), a
+// The field taking the rest, then Mine (Inbox) or Create test chat (Bot Testing); all 28px tall (the small search), a
 // touch target on phones.
 .conversation-list-toolbar__search-row {
     display: flex;
@@ -108,7 +108,7 @@
     --button-small-gap: 8px;
 }
 
-// The design keeps New Test Chat in its accent colours while it cannot start a test (no desk open, or one starting):
+// The design keeps Create test chat in its accent colours while it cannot start a test (no desk open, or one starting):
 // its tooltip says why, and a press does nothing.
 :host .conversation-list-toolbar__new-test ::ng-deep .btn:is(:disabled, [aria-disabled='true']) {
     color: var(--accent-color);

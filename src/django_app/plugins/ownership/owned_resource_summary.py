@@ -24,6 +24,7 @@ OWNED_RESOURCE_LABELS = {
     "tables.RealtimeChannel": "Voice channels",
     "ai_models.LLMConfig": "LLM configs",
     "ai_models.EmbeddingConfig": "Embedding configs",
+    "tables.SystemOneConfig": "System One configs",
     "tables.RealtimeConfig": "Voice model configs",
     "tables.RealtimeTranscriptionConfig": "Transcription configs",
     "tables.OpenAIRealtimeConfig": "OpenAI voice configs",
@@ -33,6 +34,8 @@ OWNED_RESOURCE_LABELS = {
     "ai_models.EmbeddingModel": "Embedding models",
     "tables.RealtimeModel": "Voice models",
     "tables.RealtimeTranscriptionModel": "Transcription models",
+    "proxies.SandboxVenvBinding": "Venvs",
+    "proxies.SandboxCustomLibraryBinding": "Custom libraries",
 }
 
 

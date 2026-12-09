@@ -1,3 +1,4 @@
+import itertools
 import json
 from pathlib import Path
 from typing import Generator
@@ -27,6 +28,8 @@ from tables.services.redis_service import RedisService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
 from rbac.models import Organization
+from storage_credentials.services.org_credential_store import org_credential_store
+from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import Agent, Session, Graph, StartNode, PythonCodeTool, PythonCode, Secret
 from ai_models.models import LLMConfig, EmbeddingConfig, EmbeddingModel, LLMModel, Provider
 from tables.services.secrets import secret_encryption
@@ -199,6 +202,8 @@ class RecordingSandboxIntake:
         # Set to raise instead of answering: the sandbox could not be reached at all,
         # which the transport reports as a raw httpx error rather than a ClientError.
         self.transport_error: Exception | None = None
+        # The body of an error answer; the sandbox's own envelope when a test needs it.
+        self.error_body: dict = {"detail": "rejected"}
 
     def client(self) -> SandboxExecutionClient:
         return SandboxExecutionClient(
@@ -212,7 +217,7 @@ class RecordingSandboxIntake:
         if self.transport_error is not None:
             raise self.transport_error
         if self.status_code >= 400:
-            return httpx.Response(self.status_code, json={"detail": "rejected"})
+            return httpx.Response(self.status_code, json=self.error_body)
         return httpx.Response(
             self.status_code,
             json={"execution_id": body["execution_id"], "status": "pending"},
@@ -225,6 +230,34 @@ def sandbox_intake(monkeypatch) -> Generator[RecordingSandboxIntake, None, None]
     intake = RecordingSandboxIntake()
     monkeypatch.setattr(run_python_code_service, "SandboxExecutionClient", intake.client)
     yield intake
+
+
+@pytest.fixture
+def org_storage(monkeypatch):
+    """Factory → `org_storage(org)` lets runs of `org` mint temporary storage accounts.
+
+    Python, webhook-trigger and decision-table code always uses storage, so running it
+    mints an account with the org's storage credential. That credential row and the
+    persisted accounts stay real; only the storage server's account-creation call is
+    faked.
+    """
+    # Access keys are unique per stored account, so every mint needs a fresh one.
+    account_numbers = itertools.count()
+
+    async def mint_temporary_service_account(org_creds, policy, expiration):
+        return f"temporary-access-{next(account_numbers)}", "temporary-secret"
+
+    monkeypatch.setattr(
+        session_credential_service,
+        "_mint_temporary_service_account",
+        mint_temporary_service_account,
+    )
+
+    def provision(org: Organization) -> Organization:
+        org_credential_store.save(org=org, access_key=f"org-access-{org.pk}", secret_key="org-secret")
+        return org
+
+    return provision
 
 
 @pytest.fixture

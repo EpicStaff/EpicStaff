@@ -16,7 +16,7 @@ export function invalidExecutionTimeoutMessages(nodes: NodeModel[], minSeconds: 
                 (seconds) => seconds !== undefined && !isValidExecutionTimeout(seconds, minSeconds)
             )
         )
-        .map((node) => `"${node.node_name}" needs an execution timeout of ${executionTimeoutMinimumRule(minSeconds)}`);
+        .map((node) => `"${node.node_name}" needs a code timeout of ${executionTimeoutMinimumRule(minSeconds)}`);
 }
 
 function executionTimeoutsOf(node: NodeModel): (number | undefined)[] {

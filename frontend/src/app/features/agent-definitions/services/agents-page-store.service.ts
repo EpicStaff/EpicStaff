@@ -3,9 +3,15 @@ import { computed, DestroyRef, inject, Injectable, ResourceRef, signal } from '@
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
-import { computeUniqueCopyName, computeUniqueName, movedToRecycleBinMessage } from '@shared/utils';
+import {
+    computeUniqueCopyName,
+    computeUniqueName,
+    extractApiErrors,
+    extractServerMessage,
+    movedToRecycleBinMessage,
+} from '@shared/utils';
 import { forkJoin, Observable, of, Subject } from 'rxjs';
-import { catchError, debounceTime, groupBy, mergeMap, switchMap, tap } from 'rxjs/operators';
+import { catchError, debounceTime, groupBy, map, mergeMap, shareReplay, switchMap, tap } from 'rxjs/operators';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { TransferExportService } from '../../../core/services/transfer-export.service';
@@ -57,6 +63,12 @@ export interface SurfaceView {
     places: AgentSurfacePlace[];
 }
 
+/**
+ * How an agent save ended; `error` is the reason to show the user. The store does not show it: only the caller knows
+ * whether a toast should, or a dialog of its own.
+ */
+export type AgentSaveResult = { saved: true } | { saved: false; error: string };
+
 export interface SelectedAgentDoc {
     agent: AgentDefinition;
     instructionIndex: number;
@@ -66,6 +78,8 @@ export interface SelectedAgentDoc {
 const VISIBLE_SECTIONS_STORAGE_KEY = 'agents-explorer/visibleSections';
 
 const SURFACE_PATCH_DEBOUNCE_MS = 400;
+
+const INSTRUCTION_LIST_FIELD = 'instruction_list';
 
 /** Collapsed group blocks, per user: `<prefix>/<user id>` holds an array of `groupBlockKey`s. */
 const COLLAPSED_GROUPS_STORAGE_PREFIX = 'agents-explorer/collapsedGroups';
@@ -267,14 +281,14 @@ export class AgentsPageStore {
 
     readonly isDraftingAgent = computed<boolean>(() => this.selectedNode().kind === 'draft-agent');
 
-    /** Counts Add Agent starts: a new number is a new, empty draft, even when one was already open. */
+    /** Counts Create agent starts: a new number is a new, empty draft, even when one was already open. */
     private readonly agentDraftSequence = signal<number>(0);
     readonly agentDraftId = this.agentDraftSequence.asReadonly();
 
-    /** The agent the latest Add Agent draft was saved as; null until one is, and again once another draft begins. */
+    /** The agent the latest Create agent draft was saved as; null until one is, and again once another draft begins. */
     private readonly agentCreatedFromDraftId = signal<number | null>(null);
 
-    /** Whether the agent shown is the one the latest Add Agent draft was saved as. */
+    /** Whether the agent shown is the one the latest Create agent draft was saved as. */
     readonly isSelectedAgentFromLatestDraft = computed<boolean>(() => {
         const agent = this.selectedAgent();
         return agent !== null && agent.id === this.agentCreatedFromDraftId();
@@ -1154,13 +1168,10 @@ export class AgentsPageStore {
         });
     }
 
-    saveNewAgent(body: CreateAgentDefinitionRequest, openFirstInstruction = false): void {
+    saveNewAgent(body: CreateAgentDefinitionRequest, openFirstInstruction = false): Observable<AgentSaveResult> {
         let trimmed = (body.name ?? '').trim();
         if (!trimmed) {
-            if (!openFirstInstruction) {
-                this.toast.error('Agent name is required');
-                return;
-            }
+            if (!openFirstInstruction) return of({ saved: false, error: 'Agent name is required' });
             trimmed = computeUniqueName(
                 'Untitled Agent',
                 this.agents().map((a) => a.name)
@@ -1168,9 +1179,9 @@ export class AgentsPageStore {
         }
         const draft = this.selectedNode();
         const group = draft.kind === 'draft-agent' ? (draft.groupId ?? null) : null;
-        this.saving.set(true);
-        this.agentsApi.create({ ...body, name: trimmed, group }).subscribe({
-            next: (created) => {
+        return this.runAgentSave(
+            this.agentsApi.create({ ...body, name: trimmed, group }),
+            (created) => {
                 this.agents.update((list) => [...list, created]);
                 this.agentCreatedFromDraftId.set(created.id);
                 if (openFirstInstruction) {
@@ -1178,30 +1189,43 @@ export class AgentsPageStore {
                 } else {
                     this.selectAgent(created.id);
                 }
-                this.saving.set(false);
                 this.toast.success('Agent created');
             },
-            error: (err) => {
-                this.saving.set(false);
-                this.agentSaveErrorTick.update((n) => n + 1);
-                this.toast.error(this.extractError(err, 'Failed to create agent'));
-            },
-        });
+            'Failed to create agent'
+        );
     }
 
-    updateAgent(id: number, patch: PartialUpdateAgentDefinitionRequest): void {
+    updateAgent(id: number, patch: PartialUpdateAgentDefinitionRequest): Observable<AgentSaveResult> {
+        return this.runAgentSave(
+            this.agentsApi.partialUpdate(id, patch),
+            (updated) => this.replaceAgent(updated),
+            'Failed to save agent'
+        );
+    }
+
+    /** Sends the request at once; the result replays to whoever waits on it later, who reports a failure. */
+    private runAgentSave(
+        request: Observable<AgentDefinition>,
+        onSaved: (agent: AgentDefinition) => void,
+        failure: string
+    ): Observable<AgentSaveResult> {
         this.saving.set(true);
-        this.agentsApi.partialUpdate(id, patch).subscribe({
-            next: (updated) => {
-                this.replaceAgent(updated);
+        const outcome = request.pipe(
+            map((agent): AgentSaveResult => {
+                onSaved(agent);
                 this.saving.set(false);
-            },
-            error: (err) => {
+                return { saved: true };
+            }),
+            catchError((err: unknown) => {
+                const error = this.extractError(err, failure);
                 this.saving.set(false);
                 this.agentSaveErrorTick.update((n) => n + 1);
-                this.toast.error(this.extractError(err, 'Failed to save agent'));
-            },
-        });
+                return of<AgentSaveResult>({ saved: false, error });
+            }),
+            shareReplay(1)
+        );
+        outcome.subscribe();
+        return outcome;
     }
 
     updateSurface(id: number, patch: PartialUpdateSurfaceRequest): void {
@@ -1389,12 +1413,12 @@ export class AgentsPageStore {
         });
     }
 
-    /** First message under `instruction_list` in a DRF error body (flat or nested per item), else null. */
-    /** The API envelope flattens field errors into `message` as "<field>: <text>". */
+    /** The first reason a failed save gives for `instruction_list` (the list or one of its items), else null. */
     private extractInstructionListError(err: unknown): string | null {
-        const message = (err as { error?: { message?: unknown } })?.error?.message;
-        const prefix = 'instruction_list: ';
-        return typeof message === 'string' && message.startsWith(prefix) ? message.slice(prefix.length) : null;
+        const fieldError = extractApiErrors(err).find(
+            ({ attr }) => attr === INSTRUCTION_LIST_FIELD || attr?.startsWith(`${INSTRUCTION_LIST_FIELD}.`)
+        );
+        return fieldError?.detail ?? null;
     }
 
     /**
@@ -1431,16 +1455,6 @@ export class AgentsPageStore {
     }
 
     private extractError(err: unknown, fallback: string): string {
-        const e = err as { error?: Record<string, unknown> };
-        const body = e?.error;
-        if (!body) return fallback;
-        if (typeof body === 'string') return body;
-        if (typeof body['detail'] === 'string') return body['detail'] as string;
-        if (typeof body['message'] === 'string') return body['message'] as string;
-        for (const v of Object.values(body)) {
-            if (typeof v === 'string') return v;
-            if (Array.isArray(v) && typeof v[0] === 'string') return v[0] as string;
-        }
-        return fallback;
+        return extractServerMessage(err) ?? fallback;
     }
 }

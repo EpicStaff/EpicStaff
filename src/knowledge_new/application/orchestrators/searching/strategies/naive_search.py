@@ -29,6 +29,7 @@ class NaiveSearchOrchestrator(AbstractSearchOrchestrator):
             update={
                 "extra_headers": secrets.embedding_extra_headers,
                 "connection": secrets.embedding_connection,
+                "main_secret_argument": command.embedding_main_secret_argument,
                 "parameters": command.embedding_parameters,
             }
         )

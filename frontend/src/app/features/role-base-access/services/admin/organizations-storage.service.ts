@@ -16,8 +16,11 @@ import { AdminOrganizationsService, ListOrganizationsParams } from './organizati
 export class OrganizationsStorageService implements StorageService {
     private organizationsSignal = signal<GetOrganizationResponse[]>([]);
     private organizationsLoaded = signal<boolean>(false);
+    /** The Organizations tab's search and status filter results, kept apart from the unfiltered cache. */
+    private listedOrganizationsSignal = signal<GetOrganizationResponse[]>([]);
     public readonly organizations = this.organizationsSignal.asReadonly();
     public readonly isOrganizationsLoaded = this.organizationsLoaded.asReadonly();
+    public readonly listedOrganizations = this.listedOrganizationsSignal.asReadonly();
 
     private readonly apiService = inject(AdminOrganizationsService);
 
@@ -30,19 +33,12 @@ export class OrganizationsStorageService implements StorageService {
         );
     }
 
-    /**
-     * The organizations, from the cache unless `forceRefresh`. Each subscription sends its own request, and
-     * unsubscribing cancels it: a list request a newer one replaced must not overwrite the list when it answers late.
-     */
-    getOrganizations(
-        forceRefresh = false,
-        params: ListOrganizationsParams = {}
-    ): Observable<GetOrganizationResponse[]> {
+    /** The unfiltered organizations, from the cache unless `forceRefresh`. */
+    getOrganizations(forceRefresh = false): Observable<GetOrganizationResponse[]> {
         if (this.organizationsLoaded() && !forceRefresh) {
             return of(this.organizationsSignal());
         }
-        return this.apiService.list(params).pipe(
-            map((response) => response.results),
+        return this.apiService.listAll().pipe(
             tap((organizations) => {
                 this.organizationsSignal.set(organizations);
                 this.organizationsLoaded.set(true);
@@ -51,6 +47,18 @@ export class OrganizationsStorageService implements StorageService {
                 this.organizationsLoaded.set(false);
                 return throwError(() => err);
             })
+        );
+    }
+
+    /**
+     * Loads `listedOrganizations` for `params`; the unfiltered cache is left as it is. Each subscription sends its own
+     * request, and unsubscribing cancels it: a list request a newer one replaced must not overwrite the list when it
+     * answers late.
+     */
+    listOrganizations(params: ListOrganizationsParams): Observable<GetOrganizationResponse[]> {
+        return this.apiService.list(params).pipe(
+            map((response) => response.results),
+            tap((organizations) => this.listedOrganizationsSignal.set(organizations))
         );
     }
 
@@ -92,34 +100,36 @@ export class OrganizationsStorageService implements StorageService {
         );
     }
 
-    private updateOrganizationInCache(updated: GetOrganizationResponse): void {
-        this.organizationsSignal.update((orgs) => {
-            const index = orgs.findIndex((o) => o.id === updated.id);
-            if (index >= 0) {
-                orgs[index] = updated;
-            } else {
-                orgs.push(updated);
-            }
-            return [...orgs];
-        });
-    }
-
     clear(): void {
         this.organizationsSignal.set([]);
         this.organizationsLoaded.set(false);
+        this.listedOrganizationsSignal.set([]);
+    }
+
+    /** An organization missing from the filtered list is not added: it may not match the filter. */
+    private updateOrganizationInCache(updated: GetOrganizationResponse): void {
+        const replace = (orgs: GetOrganizationResponse[]) =>
+            orgs.map((organization) => (organization.id === updated.id ? updated : organization));
+        this.organizationsSignal.update((orgs) =>
+            orgs.some((organization) => organization.id === updated.id) ? replace(orgs) : [...orgs, updated]
+        );
+        this.listedOrganizationsSignal.update(replace);
     }
 
     private removeFromCache(id: number): void {
-        this.organizationsSignal.update((orgs) => orgs.filter((o) => o.id !== id));
+        this.updateBothLists((orgs) => orgs.filter((organization) => organization.id !== id));
     }
 
     private setActiveInCache(id: number, isActive: boolean): void {
-        this.organizationsSignal.update((orgs) => {
-            const index = orgs.findIndex((o) => o.id === id);
-            if (index >= 0) {
-                orgs[index] = { ...orgs[index], is_active: isActive };
-            }
-            return [...orgs];
-        });
+        this.updateBothLists((orgs) =>
+            orgs.map((organization) =>
+                organization.id === id ? { ...organization, is_active: isActive } : organization
+            )
+        );
+    }
+
+    private updateBothLists(change: (orgs: GetOrganizationResponse[]) => GetOrganizationResponse[]): void {
+        this.organizationsSignal.update(change);
+        this.listedOrganizationsSignal.update(change);
     }
 }

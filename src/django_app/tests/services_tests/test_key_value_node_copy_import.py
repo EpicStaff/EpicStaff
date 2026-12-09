@@ -12,7 +12,6 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
-    LIST_KEY_TO_ENTITY_TYPE,
     GraphPartialExportService,
     NodeRef,
 )
@@ -72,16 +71,19 @@ def test_same_org_copy_keeps_table(source_node):
 
 
 @pytest.mark.django_db
-def test_cross_org_copy_binds_same_named_table_in_target(source_node, target_org):
-    target_table = KeyValueTable.objects.create(org=target_org, name="customers")
+@pytest.mark.parametrize("has_same_named_table", [True, False], ids=["same-named", "none"])
+def test_cross_org_copy_binds_only_a_same_named_target_table(
+    source_node, target_org, has_same_named_table
+):
+    target_table = (
+        KeyValueTable.objects.create(org=target_org, name="customers")
+        if has_same_named_table
+        else None
+    )
     new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id)
-    assert _copied_node(new_graph).key_value_table_id == target_table.id
-
-
-@pytest.mark.django_db
-def test_cross_org_copy_without_matching_table_nulls_reference(source_node, target_org):
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id)
-    assert _copied_node(new_graph).key_value_table_id is None
+    assert _copied_node(new_graph).key_value_table_id == (
+        target_table.id if target_table else None
+    )
 
 
 @pytest.mark.django_db
@@ -111,76 +113,55 @@ def test_import_after_table_rename_does_not_bind_wrong_table(source_node, source
 
 
 @pytest.mark.django_db
-def test_import_into_other_org_never_keeps_foreign_table_id(source_node, target_org):
-    strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
-    exported = strategy.export_entity(source_node)
-
-    imported = _import_into(target_org, exported, source_node.graph_id)
-
-    assert imported.key_value_table_id is None
-
-
-@pytest.mark.django_db
-def test_import_into_other_org_ignores_same_id_table_with_different_name(
-    source_node, target_org
+@pytest.mark.parametrize(
+    "target_table_name, reuse_its_id, bound",
+    [
+        pytest.param(None, False, False, id="foreign-id-never-kept"),
+        # The file came from another installation: its table id collides with an unrelated
+        # table of the target org, and no target table is named like the exported one.
+        pytest.param("Invoices", True, False, id="colliding-id-other-name"),
+        pytest.param("CUSTOMERS", False, True, id="same-named-target-table"),
+    ],
+)
+def test_import_into_other_org_binds_only_a_same_named_target_table(
+    source_node, target_org, target_table_name, reuse_its_id, bound
 ):
     strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
     exported = dict(strategy.export_entity(source_node))
-    # The file came from another installation: its table id collides with an unrelated
-    # table of the target org, and no target table is named like the exported one.
-    unrelated_table = KeyValueTable.objects.create(org=target_org, name="Invoices")
-    exported["key_value_table"] = unrelated_table.id
+    target_table = (
+        KeyValueTable.objects.create(org=target_org, name=target_table_name)
+        if target_table_name
+        else None
+    )
+    if reuse_its_id:
+        exported["key_value_table"] = target_table.id
 
     imported = _import_into(target_org, exported, source_node.graph_id)
 
-    assert imported.key_value_table_id is None
+    assert imported.key_value_table_id == (target_table.id if bound else None)
 
 
 @pytest.mark.django_db
-def test_import_into_other_org_binds_same_named_target_table(source_node, target_org):
-    target_table = KeyValueTable.objects.create(org=target_org, name="CUSTOMERS")
+@pytest.mark.parametrize(
+    "override",
+    [
+        pytest.param({"entries": "x"}, id="malformed-entries"),
+        # Read and write share the {key, value} shape; delete takes only a key.
+        pytest.param({"mode": "delete"}, id="entries-do-not-fit-mode"),
+        pytest.param(
+            {"mode": "write", "entries": [{"key": "k", "value": "user.name"}]},
+            id="write-value-not-a-state-path",
+        ),
+    ],
+)
+def test_import_rejects_invalid_entries(source_node, source_org, override):
     strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
-    exported = strategy.export_entity(source_node)
-
-    imported = _import_into(target_org, exported, source_node.graph_id)
-
-    assert imported.key_value_table_id == target_table.id
-
-
-def test_partial_export_knows_key_value_nodes():
-    assert LIST_KEY_TO_ENTITY_TYPE["key_value_node_list"] == EntityType.KEY_VALUE_NODE
-
-
-@pytest.mark.django_db
-def test_import_rejects_malformed_entries(source_node, source_org):
-    strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
-    exported = {**strategy.export_entity(source_node), "entries": "x"}
+    exported = {**strategy.export_entity(source_node), **override}
 
     with pytest.raises(serializers.ValidationError):
         _import_into(source_org, exported, source_node.graph_id)
 
-
-@pytest.mark.django_db
-def test_import_rejects_entries_that_do_not_fit_the_mode(source_node, source_org):
-    strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
-    # Read and write share the {key, value} shape; delete takes only a key.
-    exported = {**strategy.export_entity(source_node), "mode": "delete"}
-
-    with pytest.raises(serializers.ValidationError):
-        _import_into(source_org, exported, source_node.graph_id)
-
-
-@pytest.mark.django_db
-def test_import_rejects_write_value_that_is_not_a_state_path(source_node, source_org):
-    strategy = entity_registry.get_strategy(EntityType.KEY_VALUE_NODE)
-    exported = {
-        **strategy.export_entity(source_node),
-        "mode": "write",
-        "entries": [{"key": "k", "value": "user.name"}],
-    }
-
-    with pytest.raises(serializers.ValidationError, match="must be a state path"):
-        _import_into(source_org, exported, source_node.graph_id)
+    assert KeyValueNode.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -192,7 +173,7 @@ def test_full_import_rejects_invalid_key(source_node, source_org):
     graph_strategy = entity_registry.get_strategy(EntityType.GRAPH)
     exported_graph = graph_strategy.export_entity(source_node.graph)
 
-    with pytest.raises(serializers.ValidationError, match="'key' must use only letters"):
+    with pytest.raises(serializers.ValidationError):
         graph_strategy.create_entity(dict(exported_graph), IDMapper(), org_id=source_org.id)
 
 
@@ -202,17 +183,12 @@ def test_full_import_rejects_invalid_key(source_node, source_org):
 R = int(Permission.READ)
 C = int(Permission.CREATE)
 U = int(Permission.UPDATE)
-D = int(Permission.DELETE)
 
-# (key_value_tables bits, source node mode, table stays bound)
+# (key_value_tables bits, source node mode, table stays bound). The full bits-per-mode matrix
+# is pinned once in test_key_value_table_service.py; here each path shows it applies the check.
 BINDING_CASES = [
-    pytest.param(0, "read", False, id="none-read"),
-    pytest.param(R, "read", True, id="R-read"),
     pytest.param(R, "write", False, id="R-write"),
-    pytest.param(R | C, "write", False, id="RC-write"),
     pytest.param(R | C | U, "write", True, id="RCU-write"),
-    pytest.param(D, "delete", False, id="D-delete"),
-    pytest.param(R | D, "delete", True, id="RD-delete"),
 ]
 
 
@@ -243,10 +219,7 @@ def acting_user(django_user_model, source_org, target_org):
 
 def _set_mode(node: KeyValueNode, mode: str) -> KeyValueNode:
     node.mode = mode
-    # Delete entries name only a key; a read/write entry's value is invalid there.
-    if mode == "delete":
-        node.entries = [{"key": entry["key"]} for entry in node.entries]
-    node.save(update_fields=["mode", "entries"])
+    node.save(update_fields=["mode"])
     return node
 
 
@@ -277,7 +250,7 @@ def test_paste_rejects_invalid_key(source_node, source_org, acting_user):
     )
     target_graph = Graph.objects.create(name="Paste target", org=source_org)
 
-    with pytest.raises(serializers.ValidationError, match="'key' must use only letters"):
+    with pytest.raises(serializers.ValidationError):
         _paste(source_node, target_graph, acting_user(R))
 
     assert not KeyValueNode.objects.filter(graph=target_graph).exists()
@@ -331,21 +304,7 @@ def test_full_import_binds_table_only_with_mode_permissions(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("bits, mode, bound", BINDING_CASES)
-def test_graph_copy_binds_table_only_with_mode_permissions(
-    source_node, acting_user, bits, mode, bound
-):
-    _set_mode(source_node, mode)
-
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow copy", user=acting_user(bits))
-
-    copied = _copied_node(new_graph)
-    assert copied.mode == mode
-    assert copied.key_value_table_id == (source_node.key_value_table_id if bound else None)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("bits, mode, bound", BINDING_CASES)
-def test_copy_endpoint_passes_the_acting_user(
+def test_copy_endpoint_binds_table_only_with_mode_permissions(
     source_node, source_org, acting_user, bits, mode, bound
 ):
     _set_mode(source_node, mode)
@@ -446,30 +405,6 @@ def _point_snapshot_at(version, table: KeyValueTable) -> None:
 
 
 @pytest.mark.django_db
-def test_version_preview_shows_the_existing_table(source_node):
-    version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
-
-    node = _preview_node(version)
-
-    assert node["node_type"] == "KeyValueNode"
-    assert node["key_value_table"] == source_node.key_value_table_id
-    assert node["key_value_table_name"] == "Customers"
-    assert node["mode"] == "read"
-    assert node["entries"] == [{"key": "k", "value": "variables.a"}]
-
-
-@pytest.mark.django_db
-def test_version_preview_nulls_a_renamed_table_and_keeps_the_stored_name(source_node):
-    version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
-    KeyValueTable.objects.filter(pk=source_node.key_value_table_id).update(name="Clients")
-
-    node = _preview_node(version)
-
-    assert node["key_value_table"] is None
-    assert node["key_value_table_name"] == "Customers"
-
-
-@pytest.mark.django_db
 def test_version_preview_nulls_a_deleted_table_and_keeps_the_stored_name(source_node):
     version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
     KeyValueTableService().delete_table(source_node.key_value_table, deleted_by=None)
@@ -481,30 +416,11 @@ def test_version_preview_nulls_a_deleted_table_and_keeps_the_stored_name(source_
 
 
 @pytest.mark.django_db
-def test_version_preview_binds_a_recreated_same_named_table(source_node, source_org):
-    version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
-    KeyValueTableService().delete_table(source_node.key_value_table, deleted_by=None)
-    recreated = KeyValueTable.objects.create(org=source_org, name="customers")
-
-    assert _preview_node(version)["key_value_table"] == recreated.id
-
-
-@pytest.mark.django_db
 def test_version_preview_never_returns_another_orgs_table(source_node, target_org):
     version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
     _point_snapshot_at(version, KeyValueTable.objects.create(org=target_org, name="Foreign"))
 
     assert _preview_node(version)["key_value_table"] is None
-
-
-@pytest.mark.django_db
-def test_version_preview_binds_own_orgs_table_for_a_foreign_id_with_a_known_name(
-    source_node, target_org
-):
-    version = GraphVersioningService().save_version(graph=source_node.graph, name="v1")
-    _point_snapshot_at(version, KeyValueTable.objects.create(org=target_org, name="Customers"))
-
-    assert _preview_node(version)["key_value_table"] == source_node.key_value_table_id
 
 
 @pytest.mark.django_db

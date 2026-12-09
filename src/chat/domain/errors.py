@@ -10,6 +10,7 @@ __all__ = [
     "ClaimedByOtherError",
     "ContractFailedError",
     "ConversationClosedError",
+    "DeskNameUnusableAsBotNameError",
     "DurationAboveCapError",
     "FlowForbiddenError",
     "FlowNotFoundError",
@@ -25,6 +26,7 @@ __all__ = [
     "NotAssignedError",
     "NotFoundError",
     "NotMemberError",
+    "NullFieldsError",
     "OriginNotAllowedError",
     "RateLimitedError",
     "RunInProgressError",
@@ -37,11 +39,16 @@ __all__ = [
 
 
 class ChatError(Exception):
-    """Base of every error the REST layer turns into `{code, message}`."""
+    """Base of every error the REST layer answers with its own status and code.
+
+    The answer is one error item: `detail` is the message, `attr` the `field` extra, and
+    `context` the other extras. A 5xx subclass answers with `default_message` only; its
+    own message goes to the log.
+    """
 
     code = "internal_error"
     status_code = 500
-    default_message = ""
+    default_message = "Internal error."
 
     def __init__(self, message: str = "", /, **extra):
         super().__init__(message or self.default_message)
@@ -223,6 +230,30 @@ class BudgetAboveCapError(ChatError):
         super().__init__(f"`{field}` cannot exceed {cap} on this deployment.", field=field, max=cap)
 
 
+class DeskNameUnusableAsBotNameError(ChatError):
+    """The bot takes the desk name when no bot name is given, and this desk name can't be shown to visitors."""
+
+    # `validation_error` on `bot_display_name`, so the desk dialog shows it under the bot name.
+    code, status_code = "validation_error", 400
+
+    def __init__(self, reason: str):
+        super().__init__(
+            f"The desk name becomes the bot's name, which visitors see: {reason} Enter a bot name.",
+            field="bot_display_name",
+        )
+
+
+class NullFieldsError(ChatError):
+    """Fields a binding update set to null, which none of them may be."""
+
+    # `validation_error`, like the other refused fields, because the desk dialog branches on it.
+    code, status_code, default_message = "validation_error", 400, "This field cannot be null."
+
+    def __init__(self, fields: list[str]):
+        super().__init__()
+        self.fields = fields
+
+
 class DurationAboveCapError(ChatError):
     code, status_code = "duration_above_cap", 400
 
@@ -262,7 +293,16 @@ class FlowNotFoundError(Exception):
 
 
 class FlowStartError(Exception):
-    """Django refused or failed to start the run (anything but 201 and 404)."""
+    """Django refused or failed to start the run (anything but 201 and 404).
+
+    Carries the status only, never the answer's body: nothing in the chat reads it, and it is
+    text the chat does not control (a refusal can name the flow's secrets, a proxy's error
+    page can hold anything), so it must stay out of the logs.
+    """
+
+    def __init__(self, status_code: int):
+        super().__init__(f"HTTP {status_code}")
+        self.status_code = status_code
 
 
 class RunNotFoundError(Exception):

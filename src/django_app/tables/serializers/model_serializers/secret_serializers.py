@@ -31,8 +31,8 @@ class SecretUsageCountListSerializer(serializers.ListSerializer):
 
 
 class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
-    # Write-only and required: a Secret is created with its value and never
-    # updated, so there is no "omit to keep the existing one" case.
+    # Write-only and required: this serializer only creates, so there is no "omit to
+    # keep the existing one" case. A value changes through SecretValueSerializer.
     value = serializers.CharField(write_only=True)
     usage_count = serializers.SerializerMethodField()
 
@@ -63,6 +63,7 @@ class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer
             OrgScopedUniqueTogetherValidator(
                 queryset=Secret.objects.all(),
                 fields=["name"],
+                error_field="name",
                 message="A secret with this name already exists in this organization.",
             )
         ]
@@ -84,6 +85,15 @@ class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer
             "readable": counts[secret.pk].readable,
             "hidden": counts[secret.pk].hidden,
         }
+
+
+class SecretValueSerializer(serializers.Serializer):
+    """The new value of an existing secret, validated like the value it was created with.
+
+    The size limit is the encryption's, as on create (SecretTooLargeError).
+    """
+
+    value = serializers.CharField(write_only=True)
 
 
 class SecretNameSerializer(serializers.ModelSerializer):

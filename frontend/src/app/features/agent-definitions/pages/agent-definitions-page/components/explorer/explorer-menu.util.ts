@@ -24,7 +24,7 @@ export const AGENTS_SECTION_MENU_ACTION = {
 } as const;
 
 /**
- * The group items of a menu (shown before the row's own items): "Move to group" and "New group…" on
+ * The group items of a menu (shown before the row's own items): "Move to group" and "Create group…" on
  * an agent or a shared surface, the group actions on a group header, and the Agents section menu.
  * Groups are managed under the Agents permission, like their `agent-labels/` endpoint.
  */
@@ -44,7 +44,7 @@ export function groupMenuItems(subject: ExplorerMenuSubject, groups: LabelDto[])
             if (subject.section === 'agents') {
                 items.push({
                     id: GROUP_MENU_ACTION.newAgentInGroup,
-                    label: `New agent in ${group.name}`,
+                    label: `Create agent in ${group.name}`,
                     resource: ResourceCode.Agents,
                     action: ActionCode.Create,
                 });
@@ -70,7 +70,7 @@ export function groupMenuItems(subject: ExplorerMenuSubject, groups: LabelDto[])
             const items: ExplorerMenuItem[] = [
                 {
                     id: GROUP_MENU_ACTION.newGroup,
-                    label: 'New group',
+                    label: 'Create group',
                     resource: ResourceCode.Agents,
                     action: ActionCode.Create,
                 },
@@ -98,7 +98,7 @@ export function groupMenuItems(subject: ExplorerMenuSubject, groups: LabelDto[])
     }
 }
 
-/** "Move to group" (every other group, then No group when grouped) and "New group…". */
+/** "Move to group" (every other group, then No group when grouped) and "Create group…". */
 function itemGroupMenuItems(
     currentGroupId: number | null,
     groups: LabelDto[],
@@ -133,7 +133,7 @@ function itemGroupMenuItems(
     // Creating a group needs Agents:Create; moving the item into it needs `resource`:Update, checked by its PATCH.
     items.push({
         id: GROUP_MENU_ACTION.newGroup,
-        label: 'New group…',
+        label: 'Create group…',
         resource: ResourceCode.Agents,
         action: ActionCode.Create,
     });
@@ -188,7 +188,7 @@ export function treeNodeMenuItems(node: BranchTreeNode): ExplorerMenuItem[] {
             return [
                 { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Agents, action: ActionCode.Create },
                 // Authorship is read-only, so seeing the agent is enough to see who created and edited it.
-                { id: 'view-details', label: 'View Details', resource: ResourceCode.Agents, action: ActionCode.Read },
+                { id: 'view-details', label: 'View details', resource: ResourceCode.Agents, action: ActionCode.Read },
                 { id: 'export', label: 'Export', resource: ResourceCode.Agents, action: ActionCode.Export },
                 { id: 'delete', label: 'Delete', resource: ResourceCode.Agents, action: ActionCode.Delete },
             ];

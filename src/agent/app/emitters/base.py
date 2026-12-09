@@ -17,10 +17,15 @@ Hooks mirror the lifecycle of a single ``AgentLoop`` execution:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from app.llm.client import LLMChunk
-from shared.models.agent_service import AgentRequest, LoopResult, ToolResult
+from shared.models.agent_service import AgentRequest, ToolResult
 from shared.models.ai_providers import LLMData
+
+if TYPE_CHECKING:
+    # Annotation only: app.loop imports the emitters, so a runtime import would be circular.
+    from app.loop.result import LoopResult
 
 
 class Emitter(ABC):
@@ -104,6 +109,18 @@ class Emitter(ABC):
         """
         return
 
+    def register_secret(self, value: str) -> None:
+        """Optional hook: record a plaintext secret this run opened.
+
+        Called by the code that opens it: ``AgentLoop`` for the LLM credentials,
+        ``AgentResolver`` for the MCP tools' credentials. Default is a no-op;
+        ``RedisStreamBatchEmitter`` masks the value out of ``agent.error`` and
+        ``RedisStreamToolEventEmitter`` also out of every later live event, never
+        out of ``agent.result`` (flow data for the next nodes). Implementations
+        must never log or publish the value.
+        """
+        return
+
     def register_knowledge_tool(self, name: str) -> None:
         """Optional hook: record that ``name`` is a knowledge-search tool.
 
@@ -120,10 +137,12 @@ class Emitter(ABC):
         result: object,
         error: str | None = None,
         usage: object | None = None,
+        duration_ms: int | None = None,
     ) -> None:
         """Optional hook: called after a knowledge-search executor finishes,
         carrying the search target, query, and result (or ``error`` when the
-        search failed), plus the embedding ``usage`` the search consumed.
+        search failed), plus the embedding ``usage`` the search consumed and
+        the milliseconds the knowledge service call took (``duration_ms``).
 
         Default is a no-op; implementations that publish a dedicated
         ``agent.knowledge_search`` envelope override it.

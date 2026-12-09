@@ -1,4 +1,4 @@
-import { KeyValueMode } from '@shared/models';
+import { ApiErrorDetail, KeyValueMode } from '@shared/models';
 
 // Base GraphMessage interface
 export interface GraphMessage {
@@ -22,6 +22,7 @@ export enum MessageType {
     EXTRACTED_CHUNKS = 'extracted_chunks',
     SUBGRAPH_START = 'subgraph_start',
     SUBGRAPH_FINISH = 'subgraph_finish',
+    SUBGRAPH_DISPATCH = 'subgraph_dispatch',
     GRAPH_END = 'graph_end',
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
@@ -62,7 +63,8 @@ export interface StartMessageData {
 }
 
 export interface ErrorMessageData {
-    details: string | Record<string, unknown>;
+    /** What went wrong, as every error is reported. */
+    error?: ApiErrorDetail;
     message_type: MessageType.ERROR; // Using snake_case from API
 }
 
@@ -136,6 +138,10 @@ export interface ExtractedChunksMessageData {
     answer?: string | null;
     /** Missing or `{}` on old saved messages. */
     token_usage?: KnowledgeSearchTokenUsage;
+    /** Only on a failed search: public text with a log reference id; `chunks` is then `[]`. */
+    error?: string;
+    /** Whole milliseconds the agent's search took; missing on Knowledge-node messages and on old saved ones. */
+    duration_ms?: number | null;
     message_type: MessageType.EXTRACTED_CHUNKS;
     rag_search_config: RagSearchConfig;
 }
@@ -171,6 +177,18 @@ export interface FinishSubflowMessageData {
     message_type: MessageType.SUBGRAPH_FINISH;
 }
 
+// A Subflow node that does not wait for its flow: the flow runs as a separate session. `started` is false when
+// the dispatch was refused or failed, and `error` then says why; `child_session_id` can still be set in that case.
+export interface DispatchSubflowMessageData {
+    input: Record<string, unknown>;
+    state: Record<string, unknown>;
+    subgraph_id: number;
+    started: boolean;
+    child_session_id: number | null;
+    error: string | null;
+    message_type: MessageType.SUBGRAPH_DISPATCH;
+}
+
 export interface GraphEndMessageData {
     end_node_result: Record<string, unknown>;
     message_type: MessageType.GRAPH_END;
@@ -201,7 +219,17 @@ export interface ClassificationPromptMessageData {
     usage: ClassificationTokenUsage;
     provider?: string | null;
     model_version?: string | null;
+    // The LLM config that answered; null or absent for System One and for sessions from before it was sent.
+    llm_config?: ClassificationLlmRef | null;
+    // Set only when the node's fallback LLM (`llm_config`) answered after the primary failed.
+    fallback?: { primary: ClassificationLlmRef; error_type: string } | null;
+    // Set when the node's fallback LLM was unusable and dropped before the run.
+    fallback_warning?: string | null;
     message_type: MessageType.CLASSIFICATION_PROMPT;
+}
+
+export interface ClassificationLlmRef extends NodeStreamLlmRef {
+    id: number | null;
 }
 
 export interface ConditionGroupManipulationMessageData {
@@ -289,6 +317,8 @@ export interface NodeStreamToolResultData {
     truncated?: boolean;
     token_usage?: Record<string, number>;
     task?: NodeStreamTaskRef;
+    /** Whole milliseconds from the call to its result; null when the call was never seen, missing on old messages. */
+    duration_ms?: number | null;
 }
 
 export interface NodeStreamTaskStartData {
@@ -352,6 +382,7 @@ export type MessageData =
     | ExtractedChunksMessageData
     | StartSubflowMessageData
     | FinishSubflowMessageData
+    | DispatchSubflowMessageData
     | GraphEndMessageData
     | ConditionGroupMessageData
     | ClassificationPromptMessageData

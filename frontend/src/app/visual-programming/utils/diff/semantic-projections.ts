@@ -4,6 +4,7 @@ import {
     ExecutionTimeoutLimits,
     NodeType,
     SystemOneQuestion,
+    toLlmConfigSelection,
 } from '@shared/models';
 
 import {
@@ -231,7 +232,12 @@ export const SEMANTIC_PROJECTIONS = {
         ignored: {},
     },
     [NodeType.SUBGRAPH]: {
-        project: (node) => ({ node_name: nodeName(node), subgraph: node.data.id, ...inputOutput(node) }),
+        project: (node) => ({
+            node_name: nodeName(node),
+            subgraph: node.data.id,
+            ...inputOutput(node),
+            separate_session: node.separate_session ?? false,
+        }),
         ignored: {},
     },
     [NodeType.KNOWLEDGE_RETRIEVER]: {
@@ -244,6 +250,7 @@ export const SEMANTIC_PROJECTIONS = {
             query: storedText(node.data?.query ?? ''),
             search_method: node.data?.search_method,
             search_configs: normalizeSearchConfigs(node.data?.search_configs),
+            continue_on_search_error: node.data?.continue_on_search_error ?? false,
         }),
         ignored: {},
     },
@@ -337,7 +344,14 @@ export const SEMANTIC_PROJECTIONS = {
                     (promptKey) => promptKey,
                     (promptKey) => promptProjection(prompts[promptKey])
                 ),
-                default_llm_config: table.default_llm_config,
+                // One value for what the panel shows as one choice: a config id, "Use Default" or none. The
+                // default itself is the organization's, resolved by the server; it is not part of the flow.
+                default_llm_config: toLlmConfigSelection({
+                    llm_config: table.default_llm_config ?? null,
+                    use_default_llm_config: table.use_default_llm_config ?? false,
+                }),
+                // Absent on a node loaded before the field existed: the same "no fallback" as null.
+                fallback_llm_config: table.fallback_llm_config ?? null,
                 default_next_node: context.nodeKey(table.default_next_node),
                 next_error_node: context.nodeKey(table.next_error_node),
             };
@@ -479,7 +493,16 @@ function inlineSurface(surface: InlineSurface | null | undefined): Projection | 
     if (!surface) return null;
     return {
         instructions: storedText(surface.instructions ?? ''),
-        python_tools: sortByCanonicalJson(surface.python_tools),
+        // A version stores connections without their ids, so the ids are not compared.
+        python_tools: sortByCanonicalJson(
+            surface.python_tools.map((connection) => ({
+                python_tool: connection.python_tool,
+                mode: connection.mode,
+                name: connection.name ?? '',
+                description: connection.description ?? '',
+                settings: connection.settings ?? {},
+            }))
+        ),
         mcp_tools: sortByCanonicalJson(surface.mcp_tools),
     };
 }

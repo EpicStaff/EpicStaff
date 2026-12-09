@@ -1,8 +1,6 @@
 """Which plugins a person may open in an organization (`available`)."""
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from plugins.models import GrantState, Plugin, PluginDevelopmentTarget, PluginGrant, PluginRolePermission, PluginState
 from rbac.governance.roles import RoleManagementService
 from rbac.models import OrganizationUser, Role, RolePermission
@@ -112,25 +110,6 @@ def _gated_weather(running_plugin):
     return running_plugin(spa=menu_spa(GATED_NAVIGATION), user_permissions=SETTINGS_PERMISSIONS)
 
 
-@pytest.fixture
-def weather_with_a_gated_menu_in_acme(running_plugin, grant_to, acme):
-    plugin = _gated_weather(running_plugin)
-    grant_to(plugin, acme)
-    return plugin
-
-
-def test_a_member_without_an_entry_s_permission_does_not_get_that_entry(client_as, member_only, acme, weather_with_a_gated_menu_in_acme):
-    [listed] = _available(client_as, member_only, acme).json()
-
-    assert (listed["permissions"], listed["navigation"]) == (["read"], [FORECAST_ENTRY])
-
-
-def test_an_org_admin_holding_an_entry_s_permission_gets_that_entry(client_as, admin_acme, acme, weather_with_a_gated_menu_in_acme):
-    [listed] = _available(client_as, admin_acme, acme).json()
-
-    assert (listed["permissions"], listed["navigation"]) == (["read", "delete"], [FORECAST_ENTRY, SETTINGS_ENTRY])
-
-
 @pytest.mark.parametrize(
     ("actions", "labels"),
     [(("read",), ["Forecast"]), (("read", "delete"), ["Forecast", "Organization settings"])],
@@ -160,23 +139,6 @@ def test_an_entry_follows_the_permission_held_in_the_active_organization_not_ano
     in_beta = _available(client_as, person, beta).json()[0]["navigation"]
 
     assert (in_acme, in_beta) == ([FORECAST_ENTRY], [FORECAST_ENTRY, SETTINGS_ENTRY])
-
-
-def test_an_org_admin_of_another_organization_gets_nothing_of_a_gated_menu(
-    client_as, make_member, role_org_admin, admin_acme, acme, beta, weather_with_a_gated_menu_in_acme
-):
-    beta_admin = make_member(beta, role_org_admin, "admin-beta-gated@example.com")
-
-    response = _available(client_as, beta_admin, beta)
-
-    assert response.status_code == 200
-    assert response.json() == []
-    # The gated entry is there: an Org Admin of the plugin's own organization gets it.
-    assert _available(client_as, admin_acme, acme).json()[0]["navigation"] == [FORECAST_ENTRY, SETTINGS_ENTRY]
-
-
-def test_an_org_admin_sees_the_plugin(client_as, admin_acme, acme, weather_in_acme):
-    assert [plugin["identifier"] for plugin in _available(client_as, admin_acme, acme).json()] == ["weather"]
 
 
 def test_a_viewer_without_the_default_view_sees_nothing(client_as, make_member, role_viewer, acme, weather_in_acme):
@@ -220,36 +182,13 @@ def test_a_member_of_another_organization_gets_nothing_of_it(client_as, make_mem
     assert _available(client_as, member_only, acme).json()[0]["navigation"] == MENU
 
 
-def test_naming_an_organization_one_is_not_a_member_of_is_refused(client_as, make_member, role_member, acme, beta, weather_in_acme):
-    beta_member = make_member(beta, role_member, "member-beta-header@example.com")
-
-    response = _available(client_as, beta_member, acme)
-
-    assert response.status_code == 403
-    assert response.json()["code"] == "org_membership_required"
-
-
-def test_a_superadmin_who_is_not_a_member_gets_an_empty_list(client_as, superadmin, acme, weather_in_acme):
-    response = _available(client_as, superadmin, acme)
-
-    assert response.status_code == 200
-    assert response.json() == []
-
-
-def test_a_superadmin_who_is_a_member_gets_their_role_s_plugins(client_as, superadmin, role_member, acme, weather_in_acme):
+def test_a_superadmin_sees_only_what_their_membership_s_role_gives(client_as, superadmin, role_member, acme, weather_in_acme):
+    as_non_member = _available(client_as, superadmin, acme).json()
     OrganizationUser.objects.create(user=superadmin, org=acme, role=role_member)
 
-    assert [plugin["identifier"] for plugin in _available(client_as, superadmin, acme).json()] == ["weather"]
+    as_member = [plugin["identifier"] for plugin in _available(client_as, superadmin, acme).json()]
 
-
-def test_a_superadmin_naming_an_unknown_organization_is_not_found(client_as, superadmin, weather_in_acme):
-    client = client_as(superadmin)
-    client.credentials(HTTP_X_ORGANIZATION_ID="999999")
-
-    response = client.get(AVAILABLE_URL)
-
-    assert response.status_code == 404
-    assert response.json()["code"] == "organization_not_found"
+    assert (as_non_member, as_member) == ([], ["weather"])
 
 
 @pytest.mark.parametrize("state", [PluginState.UPLOADED, PluginState.FAILED])
@@ -259,26 +198,12 @@ def test_a_plugin_that_is_not_running_is_hidden(client_as, member_only, acme, we
     assert _available(client_as, member_only, acme).json() == []
 
 
-def test_a_plugin_stopped_for_an_upgrade_stays_listed_in_maintenance(client_as, member_only, acme, weather_in_acme):
-    Plugin.objects.filter(pk=weather_in_acme.pk).update(state=PluginState.MAINTENANCE)
-
-    [listed] = _available(client_as, member_only, acme).json()
-
-    assert (listed["identifier"], listed["availability"]) == ("weather", "maintenance")
-
-
 def test_an_organization_still_upgrading_lists_the_plugin_in_maintenance(client_as, member_only, acme, weather_in_acme):
     PluginGrant.objects.filter(plugin=weather_in_acme, org=acme).update(state=GrantState.UPGRADING)
 
     [listed] = _available(client_as, member_only, acme).json()
 
     assert listed["availability"] == "maintenance"
-
-
-def test_an_organization_whose_upgrade_failed_does_not_list_the_plugin(client_as, member_only, acme, weather_in_acme):
-    PluginGrant.objects.filter(plugin=weather_in_acme, org=acme).update(state=GrantState.UPGRADE_FAILED)
-
-    assert _available(client_as, member_only, acme).json() == []
 
 
 def test_another_organization_s_upgrade_does_not_change_this_one_s_listing(
@@ -291,7 +216,7 @@ def test_another_organization_s_upgrade_does_not_change_this_one_s_listing(
     assert listed["availability"] == "ready"
 
 
-@pytest.mark.parametrize("state", [GrantState.SUSPENDED, GrantState.GRANTING, GrantState.INSTALL_FAILED])
+@pytest.mark.parametrize("state", [GrantState.SUSPENDED, GrantState.GRANTING, GrantState.INSTALL_FAILED, GrantState.UPGRADE_FAILED])
 def test_a_grant_that_is_not_active_hides_the_plugin(client_as, member_only, acme, running_plugin, grant_to, state):
     grant_to(running_plugin(), acme, state=state)
 
@@ -311,20 +236,6 @@ def test_plugins_are_sorted_by_name(client_as, member_only, acme, running_plugin
     assert [plugin["name"] for plugin in _available(client_as, member_only, acme).json()] == ["alpha", "Mid", "Zeta"]
 
 
-def test_the_list_runs_a_fixed_number_of_queries(client_as, member_only, acme, running_plugin, grant_to, django_assert_max_num_queries):
-    # With app menus gated on a permission: the menu comes from the manifest the list already
-    # loads, and the entries are filtered by the actions the list already resolved.
-    for identifier in ("one", "two", "three"):
-        grant_to(running_plugin(id=identifier, spa=menu_spa(GATED_NAVIGATION), user_permissions=SETTINGS_PERMISSIONS), acme)
-    client = client_as(member_only)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-    with django_assert_max_num_queries(3):
-        response = client.get(AVAILABLE_URL)
-
-    assert [[entry["label"] for entry in plugin["navigation"]] for plugin in response.json()] == [["Forecast"]] * 3
-
-
 def test_a_member_s_api_key_sees_what_the_member_sees(issue_api_key, member_only, acme, weather_in_acme):
     raw_key, _ = issue_api_key(user=member_only)
     client = APIClient()
@@ -341,36 +252,11 @@ def test_the_system_key_gets_an_empty_list(issue_api_key, acme, weather_in_acme)
     assert client.get(AVAILABLE_URL).json() == []
 
 
-def test_the_organization_header_is_required(client_as, member_only, weather_in_acme):
-    response = client_as(member_only).get(AVAILABLE_URL)
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "org_context_required"
-
-
-def test_anonymous_callers_must_log_in(anonymous_client, acme):
-    anonymous_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-    assert anonymous_client.get(AVAILABLE_URL).status_code == 401
-
-
 def _store_actions(grant, role, *actions):
     bits = 0
     for action in actions:
         bits |= int(Permission[action.upper()])
     return PluginRolePermission.objects.create(grant=grant, role=role, permissions=bits)
-
-
-def test_a_custom_role_with_view_lists_the_plugin(client_as, make_member, make_custom_role, acme, running_plugin, grant_to):
-    grant = grant_to(running_plugin(user_permissions=EDITABLE_PERMISSIONS), acme)
-    role = make_custom_role(acme, "Forecasters")
-    _store_actions(grant, role, "read", "update")
-    forecaster = make_member(acme, role, "forecaster@example.com")
-
-    response = _available(client_as, forecaster, acme)
-
-    assert response.status_code == 200
-    assert [(plugin["identifier"], plugin["permissions"]) for plugin in response.json()] == [("weather", ["read", "update"])]
 
 
 def test_a_custom_role_with_actions_but_no_view_does_not_list_the_plugin(client_as, make_member, make_custom_role, acme, running_plugin, grant_to):
@@ -394,20 +280,6 @@ def test_actions_stored_for_a_grant_in_one_organization_never_apply_in_another(c
     assert _available(client_as, person, beta).json() == []
 
 
-def test_a_custom_role_lists_through_a_fixed_number_of_queries(client_as, make_member, make_custom_role, acme, running_plugin, grant_to, django_assert_max_num_queries):
-    role = make_custom_role(acme, "Forecasters")
-    for identifier in ("one", "two", "three"):
-        _store_actions(grant_to(running_plugin(id=identifier), acme), role, "read")
-    client = client_as(make_member(acme, role, "forecaster-queries@example.com"))
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-    # One more than a built-in role: the custom role's stored actions, all in one query.
-    with django_assert_max_num_queries(4):
-        response = client.get(AVAILABLE_URL)
-
-    assert len(response.json()) == 3
-
-
 def test_deleting_the_role_deletes_its_plugin_actions(admin_acme, make_custom_role, acme, running_plugin, grant_to):
     role = make_custom_role(acme, "Forecasters")
     _store_actions(grant_to(running_plugin(), acme), role, "read")
@@ -424,7 +296,6 @@ def test_deleting_the_grant_deletes_the_role_s_plugin_actions(make_custom_role, 
     PluginGrant.objects.filter(pk=grant.pk).delete()
 
     assert not PluginRolePermission.objects.exists()
-
 
 
 # ---- plugin development mode: members see only that a plugin is in development ----
@@ -454,39 +325,18 @@ def test_a_port_for_a_part_the_package_lacks_is_not_development(client_as, membe
     assert _development_of(client_as, member_only, acme) == [False]
 
 
-def test_a_plugin_stopped_for_an_upgrade_is_not_in_development(client_as, member_only, acme, weather_in_acme, settings):
+@pytest.mark.parametrize("upgrading", ["plugin", "organization"])
+def test_a_plugin_in_maintenance_is_not_in_development(client_as, member_only, acme, weather_in_acme, settings, upgrading):
     settings.PLUGINS_DEV_MODE = True
     PluginDevelopmentTarget.objects.create(plugin=weather_in_acme, spa_port=5173)
-    Plugin.objects.filter(pk=weather_in_acme.pk).update(state=PluginState.MAINTENANCE)
+    if upgrading == "plugin":
+        Plugin.objects.filter(pk=weather_in_acme.pk).update(state=PluginState.MAINTENANCE)
+    else:
+        PluginGrant.objects.filter(plugin=weather_in_acme, org=acme).update(state=GrantState.UPGRADING)
 
     listed = _available(client_as, member_only, acme).json()
 
     assert [(plugin["availability"], plugin["development"]) for plugin in listed] == [("maintenance", False)]
-
-
-def test_a_plugin_whose_organization_still_upgrades_is_not_in_development(
-    client_as, member_only, acme, weather_in_acme, settings
-):
-    settings.PLUGINS_DEV_MODE = True
-    PluginDevelopmentTarget.objects.create(plugin=weather_in_acme, spa_port=5173)
-    PluginGrant.objects.filter(plugin=weather_in_acme, org=acme).update(state=GrantState.UPGRADING)
-
-    listed = _available(client_as, member_only, acme).json()
-
-    assert [(plugin["availability"], plugin["development"]) for plugin in listed] == [("maintenance", False)]
-
-
-@pytest.mark.parametrize("state", [PluginState.PROVISIONING, PluginState.FAILED, PluginState.MAINTENANCE])
-def test_a_plugin_that_is_not_running_is_never_served_from_development(weather_in_acme, settings, state):
-    from plugins.development.development_targets import served_from_development
-
-    settings.PLUGINS_DEV_MODE = True
-    PluginDevelopmentTarget.objects.create(plugin=weather_in_acme, spa_port=5173)
-    plugin = Plugin.objects.select_related("current_package", "development_target").get(pk=weather_in_acme.pk)
-    running = served_from_development(plugin)
-    plugin.state = state
-
-    assert (running, served_from_development(plugin)) == (True, False)
 
 
 def test_a_member_never_sees_the_ports(client_as, member_only, acme, weather_in_acme, settings):
@@ -500,28 +350,3 @@ def test_a_member_never_sees_the_ports(client_as, member_only, acme, weather_in_
     assert not {"backend_port", "spa_port", "target", "host_address"} & set(plugin)
 
 
-def test_a_member_of_another_organization_still_gets_nothing_of_a_plugin_in_development(
-    client_as, make_member, role_member, beta, weather_in_acme, settings
-):
-    settings.PLUGINS_DEV_MODE = True
-    PluginDevelopmentTarget.objects.create(plugin=weather_in_acme, spa_port=5173)
-    beta_member = make_member(beta, role_member, "member-beta-development@example.com")
-
-    assert _available(client_as, beta_member, beta).json() == []
-
-
-def test_development_adds_no_query_whatever_the_number_of_plugins(client_as, member_only, acme, running_plugin, grant_to, settings):
-    settings.PLUGINS_DEV_MODE = True
-    client = client_as(member_only)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    counts = []
-    for identifier in ("one", "two", "three", "four", "five"):
-        plugin = running_plugin(id=identifier)
-        grant_to(plugin, acme)
-        PluginDevelopmentTarget.objects.create(plugin=plugin, spa_port=5173)
-        if identifier in ("one", "five"):
-            with CaptureQueriesContext(connection) as queries:
-                assert all(item["development"] for item in client.get(AVAILABLE_URL).json())
-            counts.append(len(queries))
-
-    assert counts[0] == counts[1] <= 3

@@ -11,6 +11,7 @@ from domain.enums import Role, RunState, SubmitState
 from infrastructure.callback_verifier import SESSION_ID_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER, sign
 from infrastructure.redis.counters import RedisRateLimiter
 from infrastructure.redis.fanout import RedisFanout
+from tests.errors import first_error
 from tests.factories import make_binding
 from tests.infrastructure.test_django_client import CHAT_FLOW
 from tests.integration.test_conversation_lifecycle import GatedFlows
@@ -42,8 +43,8 @@ async def running(client, uow_factory, django):
     return conversation_id, headers, secret, f"{CALLBACKS}/{run_id}"
 
 
-def _signed(secret: str, payload: dict, *, session_id=100, timestamp=None) -> tuple[bytes, dict]:
-    body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def _signed(secret: str, payload: dict, *, session_id=100, timestamp=None, ensure_ascii=False) -> tuple[bytes, dict]:
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=ensure_ascii).encode("utf-8")
     timestamp = timestamp or str(int(time.time()))
     return body, {
         "Content-Type": "application/json",
@@ -77,7 +78,7 @@ async def test_bad_signature_is_401_and_changes_nothing(client, running):
     conversation_id, headers, secret, url = running
     body, signed_headers = _signed("wrong-secret-wrong-secret-wrong-secret", _payload(result={"reply": "x"}))
     response = await client.post(url, content=body, headers=signed_headers)
-    assert response.status_code == 401 and response.json()["code"] == "invalid_signature"
+    assert response.status_code == 401 and first_error(response)["code"] == "invalid_signature"
     assert (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()["state"] == "processing"
 
 
@@ -91,14 +92,14 @@ async def test_stale_timestamp_is_401(client, running):
 async def test_unknown_run_is_404_so_django_retries(client, running):
     body, signed_headers = _signed("whatever", _payload())
     response = await client.post(f"{CALLBACKS}/{new_id()}", content=body, headers=signed_headers)
-    assert response.status_code == 404 and response.json()["code"] == "unknown_run"
+    assert response.status_code == 404 and first_error(response)["code"] == "unknown_run"
 
 
 async def test_session_other_than_the_bound_one_is_rejected(client, running):
     conversation_id, headers, secret, url = running  # bound to session 100 by the start response
     body, signed_headers = _signed(secret, _payload(session_id=101, result={"reply": "not mine"}), session_id=101)
     response = await client.post(url, content=body, headers=signed_headers)
-    assert (response.status_code, response.json()["code"]) == (409, "session_mismatch")
+    assert (response.status_code, first_error(response)["code"]) == (409, "session_mismatch")
     assert (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()["state"] == "processing"
     # The right session still applies afterwards: the rejection left the receipt untouched.
     body, signed_headers = _signed(secret, _payload(result={"reply": "mine"}))
@@ -210,3 +211,30 @@ async def test_a_callback_after_the_visitor_ended_the_conversation_counts_its_to
     async with uow_factory() as uow:
         stored = await uow.conversations.get(UUID(conversation_id))
     assert (stored.tokens_used, stored.turns, stored.is_open, stored.mode.value) == (11, 0, False, "bot")
+
+
+async def test_a_nul_in_the_reply_or_actions_is_dropped_and_the_conversation_released(client, running):
+    # Postgres text and JSONB cannot store U+0000: kept, the write fails on every retry and the
+    # conversation never leaves "processing".
+    conversation_id, headers, secret, url = running
+    result = {"reply": "Hel\u0000lo", "actions": [{"type": "butt\u0000ons", "op\u0000tions": ["Y\u0000es", {"label": "N\u0000o"}]}]}
+    body, signed_headers = _signed(secret, _payload(result=result))
+    response = await client.post(url, content=body, headers=signed_headers)
+    assert (response.status_code, response.json()) == (200, {"result": "applied"})
+    assert (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()["state"] == "idle"
+    page = (await client.get(f"/chat/public/v1/conversations/{conversation_id}/messages", headers=headers)).json()
+    assert (page[-1]["content"], page[-1]["actions"]) == ("Hello", [{"type": "buttons", "options": ["Yes", {"label": "No"}]}])
+
+
+async def test_a_lone_surrogate_in_the_reply_or_actions_is_replaced_and_the_conversation_released(client, running):
+    # Escaped in the body, it decodes to a string psycopg cannot encode as UTF-8: kept, the write
+    # fails on every retry and the conversation never leaves "processing".
+    conversation_id, headers, secret, url = running
+    result = {"reply": "Hel\ud800lo", "actions": [{"type": "butt\udc00ons", "op\ud800tions": ["Yes"]}]}
+    body, signed_headers = _signed(secret, _payload(result=result), ensure_ascii=True)
+    assert b"\\ud800" in body
+    response = await client.post(url, content=body, headers=signed_headers)
+    assert (response.status_code, response.json()) == (200, {"result": "applied"})
+    assert (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()["state"] == "idle"
+    page = (await client.get(f"/chat/public/v1/conversations/{conversation_id}/messages", headers=headers)).json()
+    assert (page[-1]["content"], page[-1]["actions"]) == ("Hel\ufffdlo", [{"type": "butt\ufffdons", "op\ufffdtions": ["Yes"]}])

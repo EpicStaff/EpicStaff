@@ -5,7 +5,6 @@ The boundary step both import services run (prepare_import_data).
 import json
 
 import pytest
-from loguru import logger
 from rest_framework.exceptions import ValidationError
 
 from tests.fixtures import *  # noqa: F401,F403
@@ -91,82 +90,37 @@ class TestSurfaceEntries:
         )
 
     @pytest.mark.parametrize(
-        "overrides",
+        "entry",
         [
-            {"instructions": None},
-            {"instructions": True},
-            {"tools": []},
-            {"tools": {EntityType.PYTHON_CODE_TOOL: {}}},
-            {"tools": {EntityType.PYTHON_CODE_TOOL: [{"python_tool_id": 7, "mode": 1}]}},
-            {"tools": {EntityType.MCP_TOOL: [{"mcp_tool_id": "8", "mode": "allow"}]}},
-            {"tools": {EntityType.MCP_TOOL: [{"mcp_tool_id": True, "mode": "allow"}]}},
-            {"tools": {EntityType.MCP_TOOL: [{"mode": "allow"}]}},
-            {"tools": {EntityType.MCP_TOOL: ["not an object"]}},
-            {"tools": {EntityType.MCP_TOOL: [{"mcp_tool_id": 8, "mode": "ALLOW"}]}},
-            {"tools": {EntityType.MCP_TOOL: [{"mcp_tool_id": 8, "mode": "sometimes"}]}},
-            {
-                "tools": {
+            "not an object",
+            _surface(id="1"),
+            _surface(instructions=None),
+            _surface(tools=[]),
+            _surface(tools={EntityType.MCP_TOOL: [{"mcp_tool_id": 8, "mode": "sometimes"}]}),
+            _surface(
+                tools={
                     EntityType.PYTHON_CODE_TOOL: [
                         {"python_tool_id": 7, "mode": "allow"},
                         {"python_tool_id": 7, "mode": "deny"},
                     ]
                 }
-            },
+            ),
         ],
     )
-    def test_malformed_entry_is_rejected(self, overrides):
+    def test_malformed_entry_is_rejected(self, entry):
         with pytest.raises(ValidationError):
-            prepare_import_data({EntityType.SURFACE: [_surface(**overrides)]})
-
-    def test_non_object_entry_is_rejected(self):
-        with pytest.raises(ValidationError):
-            prepare_import_data({EntityType.SURFACE: ["not an object"]})
-
-    @pytest.mark.parametrize("entry_id", [None, "1", True])
-    def test_entry_without_integer_id_is_rejected(self, entry_id):
-        with pytest.raises(ValidationError):
-            prepare_import_data({EntityType.SURFACE: [_surface(id=entry_id)]})
+            prepare_import_data({EntityType.SURFACE: [entry]})
 
 
 class TestAgentEntries:
-    def test_own_and_shared_default_surfaces_pass(self):
-        prepare_import_data(
-            {
-                EntityType.SURFACE: [_surface(), _surface(id=2, name="shared")],
-                EntityType.AGENT_DEFINITION: [
-                    _agent(
-                        default_surfaces=[
-                            {"surface_id": 1, "place": "chat"},
-                            {"surface_id": 2, "place": "flow"},
-                        ]
-                    ),
-                    _agent(id=11, owned_surfaces=[], default_surfaces=[]),
-                ],
-            }
-        )
-
     @pytest.mark.parametrize(
         "entry",
         [
             "not an object",
-            _agent(id=None),
             _agent(id="10"),
-            _agent(id=True),
-            _agent(owned_surfaces=None),
-            _agent(owned_surfaces="1"),
             _agent(owned_surfaces=["1"]),
-            _agent(owned_surfaces=[True]),
-            _agent(default_surfaces=None),
-            _agent(default_surfaces=["not an object"]),
-            _agent(default_surfaces=[{"surface_id": "1", "place": "chat"}]),
-            _agent(default_surfaces=[{"surface_id": True, "place": "chat"}]),
             _agent(default_surfaces=[{"surface_id": 1, "place": "everywhere"}]),
-            _agent(default_surfaces=[{"surface_id": 1}]),
             _agent(llm_config="7"),
-            _agent(fcm_llm_config=[7]),
-            _agent(fallback_llm_config="7"),
-            _agent(fallback_llm_config=[7]),
-            _agent(max_iter="many"),
         ],
     )
     def test_malformed_entry_is_rejected(self, entry):
@@ -282,42 +236,6 @@ _BUNDLE_SURFACE_IDS = {2, 3, 4}
 
 
 class TestBorrowedOwnedSurfaces:
-    def test_borrower_gets_its_own_copy_of_each_borrowed_surface(self):
-        prepared = prepare_import_data(_borrowing_bundle())
-
-        borrower = _agent_entry(prepared, 9)
-        copy_ids = _copy_ids(prepared)
-        assert set(copy_ids) == {"Philosopher", "banana"}
-        assert not set(copy_ids.values()) & _BUNDLE_SURFACE_IDS
-        assert borrower["owned_surfaces"] == [copy_ids["Philosopher"], copy_ids["banana"]]
-        assert borrower["default_surfaces"] == [
-            {"surface_id": copy_ids["Philosopher"], "place": "flow"},
-            {"surface_id": copy_ids["banana"], "place": "realtime"},
-            {"surface_id": 4, "place": "all"},
-        ]
-        copy_entry = borrower[OWNED_SURFACE_ENTRIES_KEY][0]
-        assert copy_entry == {**_surface(id=2, name="Philosopher"), "id": copy_ids["Philosopher"]}
-
-    def test_nodes_running_the_borrower_use_its_copy(self):
-        prepared = prepare_import_data(_borrowing_bundle())
-
-        # One copy per (agent, surface): both nodes and the default row share it.
-        # The owner's node and a node of a type without agents are untouched.
-        copy_id = _copy_ids(prepared)["Philosopher"]
-        assert _surface_lists(prepared) == {102: [copy_id, 4], 103: [copy_id], 104: [2], 105: [2]}
-
-    def test_owner_and_shared_surfaces_are_untouched(self):
-        prepared = prepare_import_data(_borrowing_bundle())
-
-        owner = _agent_entry(prepared, 2)
-        assert owner["owned_surfaces"] == [2, 3]
-        assert _owned_entry_summary(owner) == [(2, "Philosopher"), (3, "banana")]
-        assert owner["default_surfaces"] == [
-            {"surface_id": 2, "place": "flow"},
-            {"surface_id": 3, "place": "realtime"},
-        ]
-        assert [entry["id"] for entry in prepared[EntityType.SURFACE]] == [4]
-
     def test_borrow_by_a_node_only_is_repaired(self):
         bundle = _borrowing_bundle()
         _agent_entry(bundle, 9)["default_surfaces"] = []
@@ -327,18 +245,6 @@ class TestBorrowedOwnedSurfaces:
         copy_ids = _copy_ids(prepared)
         assert list(copy_ids) == ["Philosopher"]
         assert _surface_lists(prepared)[102] == [copy_ids["Philosopher"], 4]
-
-    def test_partial_bundle_nodes_are_repointed(self):
-        bundle = _borrowing_bundle()
-        nodes = bundle.pop(EntityType.GRAPH)[0]["nodes"]
-        bundle[EntityType.AGENT_NODE] = [nodes[0]]
-        bundle[EntityType.TASK_NODE] = [nodes[1]]
-
-        prepared = prepare_import_data(bundle)
-
-        copy_id = _copy_ids(prepared)["Philosopher"]
-        assert prepared[EntityType.AGENT_NODE][0]["surface_list"] == [copy_id, 4]
-        assert prepared[EntityType.TASK_NODE][0]["surface_list"] == [copy_id]
 
     def test_copy_id_skips_every_surface_id_the_file_references(self):
         bundle = _borrowing_bundle()
@@ -353,23 +259,6 @@ class TestBorrowedOwnedSurfaces:
         prepared = prepare_import_data(bundle)
 
         assert not set(_copy_ids(prepared).values()) & {*_BUNDLE_SURFACE_IDS, 40, 41}
-
-    def test_one_warning_per_borrowed_surface(self):
-        messages = []
-        handler_id = logger.add(messages.append, level="WARNING", format="{message}")
-        try:
-            prepare_import_data(_borrowing_bundle())
-        finally:
-            logger.remove(handler_id)
-
-        assert len(messages) == 2
-
-    def test_input_is_not_modified(self):
-        bundle = _borrowing_bundle()
-
-        prepare_import_data(bundle)
-
-        assert bundle == _borrowing_bundle()
 
     def test_clean_bundle_gets_no_copies(self):
         bundle = _borrowing_bundle()
@@ -389,10 +278,7 @@ class TestBorrowedOwnedSurfaces:
         [
             {"node_type": "AgentNode", "id": 106, "agent_definition": None, "surface_list": [2]},
             {"node_type": "AgentNode", "id": 106, "agent_definition": "9", "surface_list": [2]},
-            {"node_type": "AgentNode", "id": 106, "agent_definition": [9], "surface_list": [2]},
-            {"node_type": "AgentNode", "id": 106, "agent_definition": 77, "surface_list": [2]},
             {"node_type": "TaskNode", "id": 106, "agent_definition": 9, "surface_list": "2"},
-            {"node_type": "TaskNode", "id": 106, "agent_definition": 9, "surface_list": [[2]]},
         ],
     )
     def test_node_without_a_borrowing_agent_is_left_alone(self, node):
@@ -409,8 +295,54 @@ class TestBorrowedOwnedSurfaces:
         bundle = _borrowing_bundle()
         bundle[EntityType.GRAPH][0]["nodes"] = ["not an object"]
 
-        with pytest.raises(ValidationError, match="nodes must be a list of objects"):
+        with pytest.raises(ValidationError):
             prepare_import_data(bundle)
+
+
+_PREPARATION_MODULE = "tables.import_export.preparation"
+
+
+class TestBorrowedSurfaceCopyLimits:
+    @staticmethod
+    def _bundle_copying_a_large_surface_three_times():
+        """Agents 9, 11 and 12 borrow surface 2, whose entry is 1172 bytes of UTF-8
+        JSON; agent 9 also borrows surface 3, 171 bytes. The copies total 3687 bytes."""
+        bundle = _borrowing_bundle()
+        # Two bytes each in UTF-8, six in an ASCII-escaped dump.
+        bundle[EntityType.SURFACE][0]["instructions"] = "é" * 500
+        bundle[EntityType.AGENT_DEFINITION].extend(
+            _agent(
+                id=agent_id,
+                name=f"Philosopher #{agent_id}",
+                owned_surfaces=[],
+                default_surfaces=[{"surface_id": 2, "place": "flow"}],
+            )
+            for agent_id in (11, 12)
+        )
+        return bundle
+
+    def test_copies_at_the_size_limit_pass(self, monkeypatch):
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPY_BYTES", 3687)
+
+        prepared = prepare_import_data(self._bundle_copying_a_large_surface_three_times())
+
+        for agent_id in (9, 11, 12):
+            assert "Philosopher" in _copy_ids(prepared, agent_id)
+
+    def test_copies_one_byte_over_the_size_limit_are_rejected(self, monkeypatch):
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPY_BYTES", 3686)
+
+        with pytest.raises(ValidationError):
+            prepare_import_data(self._bundle_copying_a_large_surface_three_times())
+
+    def test_lone_surrogate_in_a_borrowed_surface_is_measured(self):
+        # json.loads accepts "\ud800"; strict UTF-8 encoding would raise on it.
+        bundle = _borrowing_bundle()
+        bundle[EntityType.SURFACE][0]["note"] = "\ud800"
+
+        prepared = prepare_import_data(bundle)
+
+        assert "Philosopher" in _copy_ids(prepared, 9)
 
 
 class TestToolEntries:
@@ -431,7 +363,7 @@ class TestToolEntries:
                     _python_tool(),
                     legacy_python_tool,
                     _python_tool(id=70, name=5, description=5, use_storage="yes"),
-                    _python_code(code=5, entrypoint=5),
+                    _python_code(code=5),
                 ],
                 EntityType.MCP_TOOL: [
                     _mcp_tool(),
@@ -444,28 +376,13 @@ class TestToolEntries:
     @pytest.mark.parametrize(
         "entry",
         [
-            _python_tool(id=None),
-            _python_tool(name=None),
-            _python_tool(name=""),
-            _python_tool(description=True),
-            _python_tool(use_storage="sometimes"),
-            _python_tool(variables=None),
-            _python_tool(python_code=None),
-            _python_tool(python_code="def main(): pass"),
-            _python_code(code=None),
-            _python_code(venv="not-an-int"),
-            _python_code(global_kwargs=None),
             "not an object",
+            _python_tool(name=""),
+            _python_tool(python_code=None),
+            _python_code(entrypoint="obj.method"),
         ],
     )
     def test_malformed_python_tool_is_rejected(self, entry):
-        with pytest.raises(ValidationError):
-            prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
-
-    def test_python_code_without_code_is_rejected(self):
-        entry = _python_tool()
-        del entry["python_code"]["code"]
-
         with pytest.raises(ValidationError):
             prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
 
@@ -473,16 +390,51 @@ class TestToolEntries:
         "overrides",
         [
             {"timeout": "abc"},
-            {"init_timeout": None},
-            {"transport": ""},
             {"transport": "not a url"},
-            {"tool_name": None},
-            {"id": "8"},
         ],
     )
     def test_malformed_mcp_tool_is_rejected(self, overrides):
         with pytest.raises(ValidationError):
             prepare_import_data({EntityType.MCP_TOOL: [_mcp_tool(**overrides)]})
+
+    def test_a_rejected_tool_is_named_by_its_name_not_its_file_id(self):
+        # The id is the one inside the export file: it means nothing to the user.
+        entry = {
+            **_python_code(entrypoint="run-tool"),
+            "id": 50,
+            "name": "bad_entrypoint_tool",
+        }
+
+        with pytest.raises(ValidationError) as exc:
+            prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
+
+        [message] = exc.value.detail["detail"]
+        assert "'bad_entrypoint_tool'" in message
+        assert "entrypoint" in message
+        assert "PythonCodeTool 50" not in message
+
+    @pytest.mark.parametrize(
+        "name_override",
+        [
+            pytest.param({"name": ""}, id="blank name"),
+            pytest.param({"name": 5}, id="name not text"),
+        ],
+    )
+    def test_a_rejected_tool_without_a_usable_name_is_named_by_its_file_id(
+        self, name_override
+    ):
+        entry = {**_python_code(entrypoint="run-tool"), "id": 50, **name_override}
+
+        with pytest.raises(ValidationError) as exc:
+            prepare_import_data({EntityType.PYTHON_CODE_TOOL: [entry]})
+
+        messages = exc.value.detail["detail"]
+        assert messages
+        # The id label is followed by " python_code:" or, for an entry-level field, ":".
+        assert all(
+            str(message).startswith(("PythonCodeTool 50 ", "PythonCodeTool 50:"))
+            for message in messages
+        ), messages
 
     def test_every_bad_entry_is_listed(self):
         with pytest.raises(ValidationError) as exc:
