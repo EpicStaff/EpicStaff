@@ -217,8 +217,8 @@ class LLMModelReadWriteViewSet(
     # the hybrid org mixin after them still runs: it scopes get_queryset and stamps the
     # org on create.
     BuiltInWriteProtectedMixin,
-    CustomModelPolicyMixin,
     SecretUseCheckedViewSetMixin,
+    CustomModelPolicyMixin,
     OrgScopedHybridViewSetMixin,
     BasePredefinedRestrictedViewSet,
 ):
@@ -244,8 +244,8 @@ class LLMModelReadWriteViewSet(
 class EmbeddingModelReadWriteViewSet(
     # As LLMModelReadWriteViewSet: renaming a model can move the secrets of its configs.
     BuiltInWriteProtectedMixin,
-    CustomModelPolicyMixin,
     SecretUseCheckedViewSetMixin,
+    CustomModelPolicyMixin,
     OrgScopedHybridViewSetMixin,
     BasePredefinedRestrictedViewSet,
 ):

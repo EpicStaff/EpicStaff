@@ -134,7 +134,9 @@ def test_removes_only_the_settings_the_catalog_model_no_longer_accepts():
         assert _stored_parameters(cleaned_apps, config_ids) == {
             case: expected for case, (*_, expected) in CASES.items()
         }
-        # The acceptance criterion: no cleaned config is left needing review.
+        # The acceptance criterion: no cleaned config is left needing review. The live
+        # code reads tables later migrations create, so it runs on the full schema.
+        _migrate_to_leaves()
         for case in CHANGED_CASES:
             config = LLMConfig.objects.select_related("model__llm_provider").get(
                 pk=config_ids[case]
