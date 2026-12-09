@@ -344,6 +344,16 @@
     }
 }
 
+// ===== COMPACT ROWS =====
+.table-wrapper--compact .table-row {
+    min-height: 1.75rem;
+
+    .table-cell {
+        padding: 0.125rem 0.5rem;
+        font-size: 0.75rem;
+    }
+}
+
 // ===== CELL =====
 .table-cell {
     display: flex;
