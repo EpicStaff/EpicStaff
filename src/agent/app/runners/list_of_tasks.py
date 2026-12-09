@@ -5,9 +5,10 @@ from loguru import logger
 from app.constants import FAILURE_STOP_REASONS
 from app.emitters.base import Emitter
 from app.enums import EmitterMode, RunType
-from app.exceptions import AgentServiceError
+from app.exceptions import AgentServiceError, LoopFailedError
 from app.logging_utils import format_exception_for_log
 from app.loop.context import AgentContext, CancellationCheck
+from app.loop.result import LoopResult
 from app.output.schema import add_usage
 from app.prompt.single_task import SingleTaskPromptBuilder
 from app.runners.base import Runner
@@ -19,7 +20,6 @@ from app.runners.task_execution import (
 from shared.models.agent_service import (
     AgentRequest,
     AgentTaskSpec,
-    LoopResult,
     TaskRunSummary,
     TokenUsage,
 )
@@ -82,7 +82,11 @@ class ListOfTasksRunner(Runner):
             )
 
             resolved = await self._deps.resolver.resolve(
-                agent, request, knowledge_sink=emitter, is_cancelled=is_cancelled
+                agent,
+                request,
+                knowledge_sink=emitter,
+                is_cancelled=is_cancelled,
+                register_secret=emitter.register_secret,
             )
             logger.debug(
                 "resolved tools={} attachments={}",
@@ -131,8 +135,8 @@ class ListOfTasksRunner(Runner):
                 )
 
                 if result.stop_reason in FAILURE_STOP_REASONS:
-                    raise AgentServiceError(
-                        f"task '{task.name}' failed: {result.error or result.stop_reason}"
+                    raise LoopFailedError(
+                        f"task '{task.name}' failed: {result.stop_reason}", result.failure
                     )
 
                 logger.debug(

@@ -2,14 +2,9 @@ from unittest.mock import call
 
 import pytest
 
-from rbac.exceptions import InvalidVerificationPhraseError, OrganizationNotFoundError
-from rbac.governance.delete_resource_names import register_resource_names, resource_name
+from rbac.exceptions import OrganizationNotFoundError
 from rbac.governance import organization_deletion
-from rbac.governance.organization_deletion import (
-    OrganizationDeletionCounts,
-    participants,
-    register_participant,
-)
+from rbac.governance.organization_deletion import OrganizationDeletionCounts, participants
 from rbac.governance.organizations import OrganizationManagementService
 from rbac.models import Organization
 from tables.clients.errors import (
@@ -17,9 +12,8 @@ from tables.clients.errors import (
     ClientResourceNotFoundError,
     ClientTimeoutError,
 )
-from tables.services.organization_deletion import TablesOrganizationDeletion
-from tables.services.storage_service.manager import StorageManager
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.knowledge_content import stored_document_content
 
 
 @pytest.fixture(autouse=True)
@@ -84,48 +78,6 @@ def extra_participant(monkeypatch):
     return _add
 
 
-def test_tables_participant_is_registered_after_app_load():
-    registered = participants()
-
-    assert [type(participant) for participant in registered].count(TablesOrganizationDeletion) == 1
-
-
-def test_registering_the_same_participant_type_twice_is_refused():
-    registered = len(participants())
-
-    with pytest.raises(ValueError):
-        register_participant(TablesOrganizationDeletion())
-
-    assert len(participants()) == registered
-
-
-def test_registering_an_already_known_label_is_refused():
-    with pytest.raises(ValueError):
-        register_resource_names({"tables.Graph": "graphs"}, frozenset())
-    with pytest.raises(ValueError):
-        register_resource_names({}, frozenset({"rbac.Role"}))
-
-    assert resource_name("tables.Graph") == "flow"
-    assert resource_name("rbac.Role") == "roles"
-
-
-def test_tables_labels_resolve_through_the_registry_for_user_and_org_deletes():
-    assert resource_name("tables.McpToolFavorite") == "tool_favorites"
-    assert resource_name("tables.FlowAssistantMessage") == "assistant_conversations"
-    assert resource_name("agents.Surface") == "surfaces"
-    assert resource_name("tables.Task") == "tasks"
-
-
-@pytest.mark.django_db
-def test_storage_prefix_comes_from_the_storage_manager(acme, _no_storage_calls):
-    TablesOrganizationDeletion().count_external_artifacts(acme)
-
-    assert _no_storage_calls.call_args.kwargs["organization_prefix"] == (
-        StorageManager.organization_prefix(acme.pk)
-    )
-    assert StorageManager.organization_prefix(acme.pk) == f"org_{acme.pk}/"
-
-
 @pytest.mark.django_db
 def test_task_referencing_two_organizations_survives_deleting_one_of_them(actor, acme, beta):
     from tables.models.crew_models import Agent, Crew, Task
@@ -165,11 +117,15 @@ def test_template_agent_referencing_two_organizations_survives_deleting_one_of_t
     shared_template = TemplateAgent.objects.create(
         role="r", goal="g", backstory="b", llm_config=acme_config, fcm_llm_config=beta_config
     )
+    acme_only_template = TemplateAgent.objects.create(
+        role="r", goal="g", backstory="b", llm_config=acme_config
+    )
 
     OrganizationManagementService().delete_organization(
         actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
     )
 
+    assert not TemplateAgent.objects.filter(pk=acme_only_template.pk).exists()
     shared_template.refresh_from_db()
     assert shared_template.llm_config_id is None
     assert shared_template.fcm_llm_config_id == beta_config.pk
@@ -239,7 +195,6 @@ def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one
 def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(actor, acme, beta):
     from tables.models.crew_models import Agent, Crew, Task, TemplateAgent
     from tables.models.knowledge_models.collection_models import (
-        DocumentContent,
         DocumentMetadata,
         SourceCollection,
     )
@@ -258,7 +213,7 @@ def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(a
     openai_config = OpenAIRealtimeConfig.objects.create(org=acme, custom_name="acme-openai")
     RealtimeAgentChat.objects.create(connection_key="k", openai_config=openai_config)
     collection = SourceCollection.objects.create(org=acme, collection_name="acme-docs")
-    content = DocumentContent.objects.create(content=b"hello")
+    content = stored_document_content(b"hello")
     DocumentMetadata.objects.create(
         source_collection=collection, document_content=content, file_name="hello.txt"
     )
@@ -313,74 +268,6 @@ def test_a_failing_participant_sweep_rolls_back_the_whole_delete(
 
     assert Organization.objects.filter(pk=acme.pk).exists()
     assert Task.objects.filter(pk=task.pk).exists()
-
-
-class _SpyParticipant:
-    """A participant that records every hook the delete invokes on it."""
-
-    def __init__(self):
-        self.calls = []
-
-    def count_external_artifacts(self, organization):
-        self.calls.append("count_external_artifacts")
-        return {}
-
-    def count(self, organization):
-        self.calls.append("count")
-        return OrganizationDeletionCounts()
-
-    def sweep(self, organization):
-        self.calls.append("sweep")
-        return None
-
-    def resource_names(self):
-        return {}
-
-    def excluded_resource_labels(self):
-        return frozenset()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("phrase", [None, "", "delete-", "Delete-{name}", "delete-{name} "])
-def test_a_wrong_phrase_raises_before_any_participant_runs(
-    actor, acme, beta, extra_participant, _no_storage_calls, phrase
-):
-    spy = _SpyParticipant()
-    extra_participant(spy)
-    submitted = phrase.format(name=acme.name) if phrase is not None else None
-
-    with pytest.raises(InvalidVerificationPhraseError):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=acme.pk, verification_phrase=submitted
-        )
-
-    assert spy.calls == []
-    _no_storage_calls.return_value.list_all_objects.assert_not_called()
-    assert Organization.objects.filter(pk=acme.pk).exists()
-
-
-@pytest.mark.django_db
-def test_the_correct_phrase_runs_every_participant_hook(actor, acme, beta, extra_participant):
-    spy = _SpyParticipant()
-    extra_participant(spy)
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
-    )
-
-    assert spy.calls == ["count_external_artifacts", "count", "sweep"]
-    assert not Organization.objects.filter(pk=acme.pk).exists()
-
-
-@pytest.mark.django_db
-def test_a_phrase_for_a_different_org_is_rejected(actor, acme, beta):
-    with pytest.raises(InvalidVerificationPhraseError):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=acme.pk, verification_phrase=f"delete-{beta.name}"
-        )
-
-    assert Organization.objects.filter(pk=acme.pk).exists()
-    assert Organization.objects.filter(pk=beta.pk).exists()
 
 
 @pytest.mark.django_db

@@ -56,8 +56,13 @@ const formValue: GraphRagSearchConfig = {
 };
 
 describe('buildGraphSearchConfig', () => {
-    it('sends cleared prompts as null and keeps filled ones', () => {
-        const result = buildGraphSearchConfig(formValue, null);
+    it('sends cleared prompts as null, keeps filled ones, and carries stored drift temperatures the form has no controls for', () => {
+        const stored: GraphRagSearchConfig = {
+            search_method: 'drift',
+            drift: { ...drift, reduce_temperature: 0.3, local_search_temperature: 0.7 },
+        };
+
+        const result = buildGraphSearchConfig(formValue, stored);
 
         expect(result.basic?.prompt).toBeNull();
         expect(result.local?.prompt).toBe('keep me');
@@ -66,16 +71,6 @@ describe('buildGraphSearchConfig', () => {
         expect(result.global?.knowledge_prompt).toBeNull();
         expect(result.drift?.prompt).toBeNull();
         expect(result.drift?.reduce_prompt).toBeNull();
-    });
-
-    it('carries stored drift temperatures the form has no controls for', () => {
-        const stored: GraphRagSearchConfig = {
-            search_method: 'drift',
-            drift: { ...drift, reduce_temperature: 0.3, local_search_temperature: 0.7 },
-        };
-
-        const result = buildGraphSearchConfig(formValue, stored);
-
         expect(result.drift?.reduce_temperature).toBe(0.3);
         expect(result.drift?.local_search_temperature).toBe(0.7);
         expect(result.drift?.data_max_tokens).toBe(12000);

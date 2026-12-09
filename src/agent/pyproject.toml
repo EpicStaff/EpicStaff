@@ -24,7 +24,7 @@ dev = [
     "pytest==9.0.3",
 ]
 transitive-pins = [
-    "aiohttp==3.14.3",
+    "aiohttp==3.14.5",
     "anyio==4.14.2",
     "authlib==1.7.2",
     "certifi==2026.10.23",
@@ -38,7 +38,7 @@ transitive-pins = [
     "requests==2.34.2",
     "urllib3==2.7.0",
     "uvicorn==0.52.3",
-    "yarl==1.24.5",
+    "yarl==1.25.1",
 ]
 
 [tool.uv]

@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -8,7 +8,6 @@ import { AdminCreateUserResponse, GetOrganizationResponse, OrganizationRetention
 import { EMPTY, of, Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
-import { validationErrorsInterceptor } from '../../../../core/interceptors/validation-errors.interceptor';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
@@ -66,6 +65,9 @@ const RETENTION: OrganizationRetention = {
         conversations: { default_days: 90, max_days: null, min_days: null, allowed: [30, 90, 365] },
         audit: { default_days: 90, max_days: null, min_days: null, allowed: [30, 90, 365] },
     },
+    dashboard_refresh_minutes: null,
+    dashboard_refresh_daily_at: null,
+    dashboard_refresh_policy: { default_minutes: 60, min_minutes: 15, max_minutes: 1440 },
 };
 
 const MEMBER: AdminCreateUserResponse = {
@@ -104,7 +106,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         TestBed.configureTestingModule({
             imports: [CreateOrganizationDialogComponent],
             providers: [
-                provideHttpClient(withInterceptors([validationErrorsInterceptor])),
+                provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: DialogRef, useValue: dialogRef },
@@ -222,7 +224,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         clickSave();
         flushOrganizationUpdate();
         http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            { message: 'Server error' },
+            { type: 'server_error', errors: [{ code: 'unknown', detail: 'Server error', attr: null, context: null }] },
             { status: 500, statusText: 'Internal Server Error' }
         );
         settle();
@@ -230,27 +232,6 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         expectNoMembersRequest();
         expect(dialogRef.close).not.toHaveBeenCalled();
         expect(toast.error).toHaveBeenCalledTimes(1);
-        expect(saveIsBlocked()).toBe(false);
-    });
-
-    it('shows retention field errors inline under their select, without a toast', () => {
-        chooseRetention('Sessions', '1 year');
-        removeMember();
-
-        clickSave();
-        flushOrganizationUpdate();
-        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
-            { errors: [{ field: 'sessions_days', value: 365, reason: 'Exceeds the instance maximum.' }] },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        settle();
-
-        expect(retentionColumn('Sessions').querySelector('app-validation-errors')?.textContent).toContain(
-            'Exceeds the instance maximum.'
-        );
-        expect(toast.error).not.toHaveBeenCalled();
-        expectNoMembersRequest();
-        expect(dialogRef.close).not.toHaveBeenCalled();
         expect(saveIsBlocked()).toBe(false);
     });
 
@@ -276,6 +257,54 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         http.expectNone({ method: 'PATCH', url: RETENTION_URL });
         http.verify();
         expect(dialogRef.close).toHaveBeenCalledWith(true);
-        expect(toast.success).toHaveBeenCalledWith('Organization updated successfully.');
+    });
+
+    function chooseScheduleMode(optionName: string): void {
+        element.querySelector<HTMLButtonElement>('.dashboard-schedule__mode .selector__btn')!.click();
+        settle();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.selector__option')).find(
+            (candidate) => candidate.querySelector('.selector__text')?.textContent?.trim() === optionName
+        )!;
+        option.click();
+        settle();
+    }
+
+    it('sends the dashboard schedule in the retention request', () => {
+        chooseScheduleMode('Every day at');
+
+        clickSave();
+        flushOrganizationUpdate();
+        const request = http.expectOne({ method: 'PATCH', url: RETENTION_URL });
+        expect(request.request.body).toEqual({ dashboard_refresh_minutes: null, dashboard_refresh_daily_at: '06:00' });
+        request.flush({ ...RETENTION, dashboard_refresh_daily_at: '06:00' });
+        settle();
+
+        expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it('shows a dashboard schedule error inline, without a toast', () => {
+        chooseScheduleMode('Every N minutes');
+
+        clickSave();
+        flushOrganizationUpdate();
+        http.expectOne({ method: 'PATCH', url: RETENTION_URL }).flush(
+            {
+                type: 'validation_error',
+                errors: [
+                    {
+                        code: 'invalid',
+                        detail: 'Must be a whole number from 15 to 1440, or null for the default.',
+                        attr: 'dashboard_refresh_minutes',
+                        context: null,
+                    },
+                ],
+            },
+            { status: 400, statusText: 'Bad Request' }
+        );
+        settle();
+
+        expect(element.textContent).toContain('Must be a whole number from 15 to 1440');
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });

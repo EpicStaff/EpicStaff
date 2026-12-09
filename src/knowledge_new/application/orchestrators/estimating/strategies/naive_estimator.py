@@ -4,8 +4,9 @@ from application.orchestrators.estimating.base import AbstractEstimateOrchestrat
 from application.results import EmbeddingEstimate, IndexEstimateResult
 from domain.enums import DocumentStatusEnum, RAGStrategy
 from domain.errors import (
-    DocumentNotFoundError,
+    ContentStorageUnavailableError,
     EmbeddingConfigNotFoundError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
 )
 from domain.models import Document
@@ -33,7 +34,7 @@ class NaiveEstimateOrchestrator(AbstractEstimateOrchestrator):
                 rag_id=rag.id, ids=command.document_ids
             )
         if not documents:
-            raise DocumentNotFoundError(f"No Document found for RAG(id={rag.id}).")
+            raise RagHasNoDocumentsError(rag_id=command.rag_id)
 
         # The indexer runs after the overrides are saved, so judge each document by them.
         # Preview chunks were made with the stored settings, so an override drops them.
@@ -76,8 +77,7 @@ class NaiveEstimateOrchestrator(AbstractEstimateOrchestrator):
             document.status == DocumentStatusEnum.COMPLETED and not document.has_config_changed()
         )
 
-    @staticmethod
-    async def _chunk_texts(document: Document) -> list[str]:
+    async def _chunk_texts(self, document: Document) -> list[str]:
         """Return the chunk texts the indexer would embed, without persisting anything.
 
         Stored preview chunks win, as in the indexer; otherwise the document is chunked
@@ -90,9 +90,12 @@ class NaiveEstimateOrchestrator(AbstractEstimateOrchestrator):
             if document.preview_chunks and not document.has_config_changed():
                 return [chunk.text for chunk in document.preview_chunks]
             extractor = build_file_text_extractor(document.extension)
-            text = await extractor.extract(document.content)
+            text = await extractor.extract(await self.content_reader.read(document.content_key))
             chunker = build_chunker(document.config.chunk_strategy, document.config)
             return [chunk.text for chunk in await chunker.chunk(text)]
+        except ContentStorageUnavailableError:
+            # Skipping every document would report a zero estimate as if it were real.
+            raise
         except Exception as error:
             # Mirror the indexer, which fails one bad document instead of the whole run.
             logger.warning("Skipped document(id={}) in index estimate: {}", document.id, error)

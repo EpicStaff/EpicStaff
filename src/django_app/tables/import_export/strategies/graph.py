@@ -19,7 +19,11 @@ from rbac.authorship import record_last_edits, resolve_author
 
 from tables.graph_collab.notifications import GraphEditNotifier
 from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.import_export.enums import EntityType
+from tables.import_export.default_model_choices import (
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+    flow_cdt_source_default_llm_config_id,
+)
+from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.node_uuids import KeptNodeUuids
 from tables.import_export.registry import entity_registry
@@ -74,11 +78,10 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         deps[EntityType.LLM_CONFIG] = set()
         deps[EntityType.LABEL] = set(instance.labels.values_list("id", flat=True))
-        deps[EntityType.LLM_CONFIG] |= set(
-            instance.classification_decision_table_node_list.values_list(
-                "default_llm_config_id", flat=True
-            )
-        )
+        for cdt_llm_config_ids in instance.classification_decision_table_node_list.values_list(
+            "default_llm_config_id", "fallback_llm_config_id"
+        ):
+            deps[EntityType.LLM_CONFIG] |= set(cdt_llm_config_ids)
         deps[EntityType.LLM_CONFIG] |= set(
             ClassificationDecisionTablePrompt.objects.filter(cdt_node__graph=instance).values_list(
                 "llm_config_id", flat=True
@@ -167,10 +170,39 @@ class GraphStrategy(EntityImportExportStrategy):
 
         return deps
 
+    def extract_org_scoped_dependencies(self, instance: Graph, org_id: int) -> dict:
+        deps = self.extract_dependencies_from_instance(instance)
+        carried_id = flow_cdt_source_default_llm_config_id(instance)
+        if carried_id is not None:
+            deps[EntityType.LLM_CONFIG].add(carried_id)
+        return deps
+
     def export_entity(self, instance: Graph) -> dict:
         data = self.serializer_class(instance).data
         data["nodes"] = self._export_nodes(instance)
         data["labels"] = list(instance.labels.values_list("id", flat=True))
+        return data
+
+    def export_entity_org_scoped(self, instance: Graph, org_id: int) -> dict:
+        """Export the flow with the default config its CDT nodes run on, for another organization.
+
+        The plain `export_entity` stays without it: graph version snapshots use it, and a
+        snapshot restores into the flow's own organization. See
+        `tables.import_export.default_model_choices`.
+        """
+        data = self.export_entity(instance)
+        flagged_cdt_nodes = [
+            node
+            for node in data["nodes"]
+            if node["node_type"] == NodeType.CLASSIFICATION_DECISION_TABLE_NODE
+            and node.get("use_default_llm_config")
+        ]
+        if not flagged_cdt_nodes:
+            return data
+        carried_id = flow_cdt_source_default_llm_config_id(instance)
+        if carried_id is not None:
+            for node in flagged_cdt_nodes:
+                node[SOURCE_DEFAULT_LLM_CONFIG_KEY] = carried_id
         return data
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> Graph:

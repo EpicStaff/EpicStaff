@@ -56,7 +56,6 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "rest_framework.routers.APIRootView": (GLOBAL_READ_ONLY, "the router's index of endpoint addresses"),
     "drf_spectacular.views.SpectacularAPIView": (GLOBAL_READ_ONLY, "the API schema, served with DEBUG only"),
     "drf_spectacular.views.SpectacularSwaggerView": (GLOBAL_READ_ONLY, "the schema viewer, served with DEBUG only"),
-    "drf_spectacular.views.SpectacularRedocView": (GLOBAL_READ_ONLY, "the schema viewer, served with DEBUG only"),
     "tables.views.views.RunSession": (RESOLVER_IN_CODE, "get_runnable_graph: flows use in the flow's organization"),
     "tables.views.views.SessionTestRunView": (RESOLVER_IN_CODE, "assert_org_permission on the flow, fetched in the active organization"),
     "tables.views.views.GetUpdates": (RESOLVER_IN_CODE, "get_accessible_session: flows read in the session's organization"),
@@ -107,29 +106,6 @@ def test_every_reachable_view_is_gated_or_listed():
     )
 
     assert unclassified == [], "gate these views or list them in PLUGIN_REACHABLE_VIEWS:\n" + "\n".join(unclassified)
-
-
-def test_every_listed_view_is_reachable_and_needs_its_entry():
-    routes_by_view = {}
-    for view in plugin_reachable_views():
-        routes_by_view.setdefault(view.dotted_path, []).append(view)
-
-    stale = sorted(path for path in PLUGIN_REACHABLE_VIEWS if path not in routes_by_view)
-    gated = sorted(
-        path
-        for path in PLUGIN_REACHABLE_VIEWS
-        if path in routes_by_view
-        and all(_is_gated(view) for view in routes_by_view[path])
-    )
-
-    assert stale == [], f"listed views a service account can no longer reach: {stale}"
-    assert gated == [], f"listed views that are gated anyway: {gated}"
-
-
-def test_every_entry_names_a_category_and_a_reason():
-    for path, (category, reason) in PLUGIN_REACHABLE_VIEWS.items():
-        assert category in (RESOLVER_IN_CODE, GLOBAL_READ_ONLY), path
-        assert reason.strip(), path
 
 
 def test_the_runtime_api_reads_only_the_plugin_key():

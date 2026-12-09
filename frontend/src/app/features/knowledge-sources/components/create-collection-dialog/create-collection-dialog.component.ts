@@ -22,7 +22,7 @@ import {
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractFieldErrors, extractServerMessage } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
@@ -109,7 +109,7 @@ export class CreateCollectionDialogComponent {
             id: CreateCollectionStep.UPLOAD_FILES,
             label: 'Upload files',
             proceedLabel: 'Next',
-            onProceed: () => of(true),
+            onProceed: () => this.confirmLeavingUpload(),
             canProceed: () =>
                 this.selectedDocuments().length > 0 &&
                 this.selectedDocuments().every((d) => d.isValidType && d.isValidSize),
@@ -126,7 +126,7 @@ export class CreateCollectionDialogComponent {
         {
             id: CreateCollectionStep.CONFIGURE,
             label: 'Configure',
-            proceedLabel: 'Save & Run Indexing',
+            proceedLabel: 'Save & run indexing',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
             hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
@@ -152,6 +152,7 @@ export class CreateCollectionDialogComponent {
     activeTab = computed<GraphRagTab>(() => this.tabbedView()?.activeTab() ?? 'configuration');
 
     private tabbedView = viewChild(GraphRagTabbedViewComponent);
+    private uploadStep = viewChild(StepUploadFilesComponent);
 
     @ViewChild(NgComponentOutlet, { static: false })
     private strategyComponent!: NgComponentOutlet;
@@ -217,7 +218,7 @@ export class CreateCollectionDialogComponent {
                             `Creating a new <strong>${ragName}</strong> requires permanently ` +
                             `deleting the existing one first, but you do not have permission to ` +
                             `delete RAGs. Ask an organization admin to grant ` +
-                            `<strong>Delete</strong> permission on Knowledge Sources.`,
+                            `<strong>Delete</strong> permission on Knowledge.`,
                         type: 'warning',
                         cancelText: 'Close',
                         hideConfirm: true,
@@ -296,11 +297,14 @@ export class CreateCollectionDialogComponent {
                 }
                 return strategy.startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds }).pipe(
                     catchError((err: HttpErrorResponse) => {
-                        if (err?.validationErrors?.length) {
-                            componentInstance.setServerValidationErrors?.(err.validationErrors);
+                        const fieldErrors = extractFieldErrors(err);
+                        const isShownInline =
+                            fieldErrors.length > 0 && !!componentInstance.showsServerErrorsInline?.(fieldErrors);
+                        if (isShownInline) {
+                            componentInstance.setServerValidationErrors?.(fieldErrors);
                             return of(false);
                         }
-                        this.toastService.error(extractHttpErrorMessage(err, 'Indexing failed'));
+                        this.toastService.error(extractServerMessage(err) ?? 'Indexing failed');
                         return of(false);
                     })
                 );
@@ -348,8 +352,17 @@ export class CreateCollectionDialogComponent {
     }
 
     onClose() {
-        this.strategy()?.dispose?.();
-        this.dialogRef.close();
+        this.confirmLeavingUpload()
+            .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => {
+                this.strategy()?.dispose?.();
+                this.dialogRef.close();
+            });
+    }
+
+    /** An unsaved document edit on the upload step is dropped only when the user agrees. */
+    private confirmLeavingUpload(): Observable<boolean> {
+        return this.uploadStep()?.confirmLeave() ?? of(true);
     }
 
     protected readonly CreateCollectionStep = CreateCollectionStep;

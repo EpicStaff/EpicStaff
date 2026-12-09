@@ -11,6 +11,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework import serializers as drf_serializers
 
+from tables.exceptions import BuiltInToolCopyRequiresVenvCreateError
 from tables.serializers.model_serializers import (
     McpToolSerializer,
     PythonCodeToolSerializer,
@@ -21,6 +22,7 @@ from tables.swagger_schemas.common_schemas import (
     CODE_WITH_SECRETS_403_RESPONSE,
     FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
+    error_example,
 )
 
 TOOL_ORDERING_PARAMETER = OpenApiParameter(
@@ -69,13 +71,17 @@ PYTHON_CODE_TOOL_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid ids",
-                    value={"detail": "ids must be a list of positive integers."},
+                    value=error_example(
+                        "invalid_item", "Must be a list of positive integers.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Too many ids",
-                    value={"detail": f"ids must have at most {BULK_DELETE_MAX_IDS} items."},
+                    value=error_example(
+                        "max_length", f"Must have at most {BULK_DELETE_MAX_IDS} items.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -148,18 +154,48 @@ def _copy_post_schema(
     }
 
 
+_BUILT_IN_TOOL_COPY_VENV_403_EXAMPLE = OpenApiExample(
+    "Copy of a built-in tool requires Create on venvs",
+    value=error_example(
+        BuiltInToolCopyRequiresVenvCreateError.default_code,
+        BuiltInToolCopyRequiresVenvCreateError.default_detail,
+        status_code=403,
+    ),
+    response_only=True,
+    status_codes=["403"],
+)
+
+PYTHON_CODE_TOOL_COPY_403_RESPONSE = OpenApiResponse(
+    response=OpenApiTypes.OBJECT,
+    description=(
+        "The tool's code declares a secret and the caller lacks USE on secrets, or the tool "
+        "is a built-in one with libraries and the caller lacks CREATE on venvs; nothing was "
+        "written. Also returned as the standard `permission_denied` 403 when the caller "
+        "lacks the endpoint's own permission."
+    ),
+    examples=[*CODE_WITH_SECRETS_403_RESPONSE.examples, _BUILT_IN_TOOL_COPY_VENV_403_EXAMPLE],
+)
+
 PYTHON_CODE_TOOL_COPY_POST = _copy_post_schema(
     model_name="PythonCodeTool",
     response_serializer=PythonCodeToolSerializer,
     built_in_note=(
-        "Built-in tools (`built_in=True`) cannot be copied and return a 400 error. A tool "
-        "whose code declares a secret requires USE on secrets: the copied code is the "
-        "caller's own. Without it the response is 403 "
-        "`code_with_secrets_requires_secrets_use_permission` and nothing is written."
+        "A copy is always a custom tool (`built_in=False`), and a built-in tool can be "
+        "copied too. A built-in tool runs in the sandbox's own venv, which a custom tool "
+        "cannot use, so the copy of a built-in tool that declares libraries gets a new venv "
+        "with them in the active org, named after the copy; that needs CREATE on venvs, and "
+        "without it the response is 403 `built_in_tool_copy_requires_venv_create_permission`. "
+        "A copy of a custom tool keeps the original's venv. A tool whose code declares a "
+        "secret requires USE on secrets: the copied code is the caller's own. Without it the "
+        "response is 403 `code_with_secrets_requires_secrets_use_permission`. Nothing is "
+        "written on a 403."
     ),
-    error_400_description="Built-in tools cannot be copied.",
-    error_400_example={"message": "Cannot copy a built-in tool."},
-    error_403=CODE_WITH_SECRETS_403_RESPONSE,
+    error_400_description=(
+        "A copy of the same name was created at the same moment (retry), or every name the "
+        "copy's venv may take is taken."
+    ),
+    error_400_example={"message": "A copy with that name was just created; please retry."},
+    error_403=PYTHON_CODE_TOOL_COPY_403_RESPONSE,
 )
 MCP_TOOL_COPY_POST = _copy_post_schema(
     model_name="McpTool",
@@ -241,13 +277,17 @@ MCP_TOOL_BULK_DELETE_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid ids",
-                    value={"detail": "ids must be a list of positive integers."},
+                    value=error_example(
+                        "invalid_item", "Must be a list of positive integers.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Too many ids",
-                    value={"detail": f"ids must have at most {BULK_DELETE_MAX_IDS} items."},
+                    value=error_example(
+                        "max_length", f"Must have at most {BULK_DELETE_MAX_IDS} items.", "ids"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),

@@ -1,19 +1,73 @@
+from enum import StrEnum
 from typing import Any
 
+from foundation.transport.http import ClientConnectionError, ClientError, ClientHTTPStatusError
 from langgraph.types import StreamWriter
 from loguru import logger
 from models.state import State
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
-from services.graph.exceptions import KnowledgeSearchError
+from services.graph.exceptions import KnowledgeSearchError, RefusedTemplatePlaceholderError
 from services.graph.nodes.base_node import BaseNode
 from services.knowledge_search_service import KnowledgeSearchService
-from src.shared.flow_templates import render_template
+from src.shared.flow_templates import RefusedPlaceholderError, render_template
 from src.shared.models import RagSearchConfig
+
+# The node's output when `continue_on_search_error` skips a failed search. The agent reading
+# it learns the search ran and failed, so it can say what it does not know.
+_SEARCH_UNAVAILABLE_OUTPUT = (
+    "Knowledge search is temporarily unavailable, so no results were retrieved."
+)
+
+
+class _SearchFailureCause(StrEnum):
+    """The causes a Knowledge node set to continue on a failed search shows on the session."""
+
+    SERVICE_UNAVAILABLE = (
+        "Knowledge search failed: the knowledge service is unavailable, busy "
+        "or did not answer in time."
+    )
+    SERVICE_FAILED = (
+        "Knowledge search failed: the knowledge service could not run the search, "
+        "for example because the embedding model failed."
+    )
+    BASE_NOT_READY = (
+        "Knowledge search failed: the knowledge base is not ready yet "
+        "(not indexed or still processing)."
+    )
+
+
+# 4xx answers that clear with time: 408 and 429, and 409, which knowledge_new sends for a
+# RAG that is not ready yet (not indexed, still processing, graph artifacts not built).
+# Any other 4xx, such as 404 for a deleted RAG, is the node's own configuration.
+_TRANSIENT_CLIENT_ERROR_CAUSES = {
+    408: _SearchFailureCause.SERVICE_UNAVAILABLE,
+    409: _SearchFailureCause.BASE_NOT_READY,
+    429: _SearchFailureCause.SERVICE_UNAVAILABLE,
+}
+
+
+def _skipped_search_failure(error: Exception) -> tuple[str, _SearchFailureCause] | None:
+    """Return the log level and the session cause of a failure `continue_on_search_error`
+    skips, or None if it must still fail the run.
+
+    A knowledge service that is down or failing logs at ERROR so alerting sees it; a busy
+    service or a RAG that is not ready yet logs at WARNING.
+    """
+    if isinstance(error, ClientConnectionError | TimeoutError):
+        return "ERROR", _SearchFailureCause.SERVICE_UNAVAILABLE
+    if isinstance(error, ClientHTTPStatusError):
+        if error.response.is_server_error:
+            return "ERROR", _SearchFailureCause.SERVICE_FAILED
+        cause = _TRANSIENT_CLIENT_ERROR_CAUSES.get(error.response.status_code)
+        if cause is not None:
+            return "WARNING", cause
+    return None
 
 
 class KnowledgeNode(BaseNode):
     TYPE = "KNOWLEDGE"
+    LABEL = "Knowledge Retriever node"
 
     def __init__(
         self,
@@ -35,7 +89,10 @@ class KnowledgeNode(BaseNode):
         embedder_parameters: dict[str, Any] | None = None,
         llm_connection: dict[str, str] | None = None,
         llm_parameters: dict[str, Any] | None = None,
+        embedder_main_secret_argument: str = "api_key",
+        llm_main_secret_argument: str = "api_key",
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
+        continue_on_search_error: bool = False,
     ):
         super().__init__(
             session_id=session_id,
@@ -58,6 +115,9 @@ class KnowledgeNode(BaseNode):
         self.embedder_parameters = embedder_parameters
         self.llm_connection = llm_connection
         self.llm_parameters = llm_parameters
+        self.embedder_main_secret_argument = embedder_main_secret_argument
+        self.llm_main_secret_argument = llm_main_secret_argument
+        self.continue_on_search_error = continue_on_search_error
 
     def _build_query(self, input_: Any) -> str:
         """Interpolate mapped variables into the template (`{name}`, `{name[key]}`).
@@ -67,15 +127,18 @@ class KnowledgeNode(BaseNode):
         The FE composes the full query text. Empty template → empty query.
 
         Raises:
-            RefusedPlaceholderError: The template holds a refused placeholder; raised
-                before any search is made.
+            RefusedTemplatePlaceholderError: The template holds a refused placeholder;
+                raised before any search is made.
         """
         if not self.query_template:
             return ""
         if not isinstance(input_, dict):
             return self.query_template
 
-        rendered = render_template(self.query_template, input_)
+        try:
+            rendered = render_template(self.query_template, input_)
+        except RefusedPlaceholderError as error:
+            raise RefusedTemplatePlaceholderError(str(error)) from error
         if rendered.unrendered_reason:
             logger.warning(
                 "Knowledge node '{}' query template not formattable: {}",
@@ -96,10 +159,7 @@ class KnowledgeNode(BaseNode):
         query = self._build_query(input_)
 
         if not query.strip():
-            raise ValueError(
-                f"Knowledge node '{self.node_name}' received an empty search query: "
-                "set a query or map an input that resolves to non-empty text."
-            )
+            raise KnowledgeSearchError(f"{self._display_name()} got an empty query.")
 
         rag_search_config = self.rag_search_config.model_dump() if self.rag_search_config else {}
         try:
@@ -118,17 +178,70 @@ class KnowledgeNode(BaseNode):
                 rag_embedder_parameters=self.embedder_parameters,
                 rag_llm_connection=self.llm_connection,
                 rag_llm_parameters=self.llm_parameters,
+                rag_embedder_main_secret_argument=self.embedder_main_secret_argument,
+                rag_llm_main_secret_argument=self.llm_main_secret_argument,
                 writer=writer,
                 session_id=self.session_id,
                 node_name=self.node_name,
                 execution_order=execution_order,
             )
-        except (RuntimeError, TimeoutError, ValueError) as e:
+        except (ClientError, TimeoutError, RuntimeError, ValueError) as error:
+            # The switch skips only a knowledge service that is unreachable, timed out,
+            # failing (5xx), busy (408, 429) or whose RAG is not ready yet (409). Any other
+            # 4xx, a RuntimeError or a ValueError (the node's own RAG id or search config)
+            # still fails the run.
+            skipped = _skipped_search_failure(error) if self.continue_on_search_error else None
+            if skipped is not None:
+                log_level, cause = skipped
+                self._report_skipped_search(
+                    error, log_level, cause, query, rag_search_config, writer, execution_order
+                )
+                return _SEARCH_UNAVAILABLE_OUTPUT
+            # The service's text can quote internal hosts or its response body, so it is only logged.
+            logger.opt(exception=error).error(
+                "Knowledge search failed: {error} (session_id={session_id}, node_name={node_name})",
+                error=str(error),
+                session_id=self.session_id,
+                node_name=self.node_name,
+            )
             raise KnowledgeSearchError(
-                f"Knowledge node '{self.node_name}' search failed: {e}"
-            ) from e
+                f"{self._display_name()} couldn't search its collection."
+            ) from error
 
         if not results:
             return "No relevant results were found in the knowledge collection."
 
         return "\n\n".join(results)
+
+    def _report_skipped_search(
+        self,
+        error: Exception,
+        log_level: str,
+        cause: str,
+        query: str,
+        rag_search_config: dict[str, Any],
+        writer: StreamWriter,
+        execution_order: int,
+    ) -> None:
+        """Log the failed search and show its cause on the session.
+
+        The raw error stays in the log: it can carry the knowledge service's response body.
+        """
+        logger.opt(exception=error).log(
+            log_level,
+            "Knowledge search failed, node continues without results "
+            "(session_id={session_id}, node_name={node_name})",
+            session_id=self.session_id,
+            node_name=self.node_name,
+        )
+        self.knowledge_search_service.add_failed_search_message(
+            rag_type_id=self.rag_type_id,
+            collection_id=self.collection_id,
+            query=query,
+            rag_search_config=rag_search_config,
+            error=cause,
+            writer=writer,
+            session_id=self.session_id,
+            node_name=self.node_name,
+            execution_order=execution_order,
+        )

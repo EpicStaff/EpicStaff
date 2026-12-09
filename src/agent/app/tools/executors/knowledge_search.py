@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from time import monotonic
 
 import httpx
 import settings
@@ -12,10 +13,20 @@ from shared.knowledge.client import KnowledgeClient
 from shared.knowledge.target import KnowledgeSearchTarget
 from shared.models.agent_service import ToolResult
 from shared.models.knowledge_new import FoundChunk, SearchUsage
-from shared.public_error import (
-    PublicErrorMessage,
-    build_public_error_message,
-    new_error_correlation_id,
+
+# Fixed texts for the model and the session's viewers in place of the client's error text.
+# The failures that searching again cannot fix say so, or a model reading the tool result
+# keeps retrying them.
+_SEARCH_FAILED = "Knowledge search failed"
+_KNOWLEDGE_BASE_NOT_FOUND = (
+    "Knowledge search failed: the knowledge base was not found. Retrying will not help"
+)
+_KNOWLEDGE_BASE_NOT_INDEXED = (
+    "Knowledge search failed: the knowledge base has not been indexed yet. "
+    "Retrying will not help until it is indexed"
+)
+_SEARCH_REJECTED = (
+    "Knowledge search failed: the knowledge service rejected the request. Retrying will not help"
 )
 
 
@@ -24,6 +35,8 @@ async def _notify_sink(
     target: KnowledgeSearchTarget,
     query: str,
     result: list[FoundChunk] | str,
+    *,
+    duration_ms: int,
     error: str | None = None,
     usage: SearchUsage | None = None,
 ) -> None:
@@ -33,7 +46,9 @@ async def _notify_sink(
         return
 
     try:
-        await sink.on_knowledge_search(target, query, result, error=error, usage=usage)
+        await sink.on_knowledge_search(
+            target, query, result, error=error, usage=usage, duration_ms=duration_ms
+        )
 
     except Exception as exc:
         logger.warning(
@@ -55,25 +70,25 @@ def _describe_search_failure(error: Exception) -> str:
 # Only the code is read: the body's `detail` quotes the service's internals.
 # An unmapped code is reported as permanent, so a new code that clears with time needs handling.
 _REJECTION_MESSAGES_BY_CODE = {
-    "not_found": PublicErrorMessage.KNOWLEDGE_BASE_NOT_FOUND,
-    "graph_not_indexed": PublicErrorMessage.KNOWLEDGE_BASE_NOT_INDEXED,
+    "not_found": _KNOWLEDGE_BASE_NOT_FOUND,
+    "graph_not_indexed": _KNOWLEDGE_BASE_NOT_INDEXED,
 }
 
 # Client errors that do pass with time, so they are not reported as permanent.
 _TRANSIENT_CLIENT_ERROR_STATUSES = frozenset({408, 429})
 
 
-def _client_error_message(response: httpx.Response) -> PublicErrorMessage:
+def _client_error_message(response: httpx.Response) -> str:
     if response.status_code in _TRANSIENT_CLIENT_ERROR_STATUSES:
-        return PublicErrorMessage.KNOWLEDGE_SEARCH_FAILED
+        return _SEARCH_FAILED
     try:
         body = response.json()
     except ValueError:
-        return PublicErrorMessage.KNOWLEDGE_SEARCH_REJECTED
+        return _SEARCH_REJECTED
     code = body.get("code") if isinstance(body, dict) else None
     if not isinstance(code, str):
-        return PublicErrorMessage.KNOWLEDGE_SEARCH_REJECTED
-    return _REJECTION_MESSAGES_BY_CODE.get(code, PublicErrorMessage.KNOWLEDGE_SEARCH_REJECTED)
+        return _SEARCH_REJECTED
+    return _REJECTION_MESSAGES_BY_CODE.get(code, _SEARCH_REJECTED)
 
 
 async def _execute_search(
@@ -88,35 +103,35 @@ async def _execute_search(
         else settings.NAIVE_RAG_SEARCH_TIMEOUT
     )
 
+    started_at = monotonic()
     try:
         outcome = await client.search_with_usage(target, query, timeout=timeout)
 
     except Exception as error:
+        duration_ms = round((monotonic() - started_at) * 1000)
         # The model reads the tool result and the session's viewers the live event, so
         # both get a fixed text: the client's own quotes the knowledge service's internal
-        # URL. The reference ties that text to this log line. A client error is the
-        # target's state (a deleted or unindexed knowledge base), not a service fault.
-        correlation_id = new_error_correlation_id()
+        # URL. A client error is the target's state (a deleted or unindexed knowledge
+        # base), not a service fault.
         if isinstance(error, httpx.HTTPStatusError) and error.response.is_client_error:
             log_level = "WARNING"
             message = _client_error_message(error.response)
         else:
             log_level = "ERROR"
-            message = PublicErrorMessage.KNOWLEDGE_SEARCH_FAILED
+            message = _SEARCH_FAILED
         logger.log(
             log_level,
-            "knowledge search failed rag_id={} rag_type={} correlation_id={} error={}",
+            "knowledge search failed rag_id={} rag_type={} error={}",
             target.rag_id,
             target.rag_type,
-            correlation_id,
             _describe_search_failure(error),
         )
-        public_error = build_public_error_message(message, correlation_id)
-        await _notify_sink(sink, target, query, [], error=public_error)
-        return ToolResult(tool_call_id="", content=public_error, is_error=True)
+        await _notify_sink(sink, target, query, [], duration_ms=duration_ms, error=message)
+        return ToolResult(tool_call_id="", content=message, is_error=True)
 
+    duration_ms = round((monotonic() - started_at) * 1000)
     result = outcome.result
-    await _notify_sink(sink, target, query, result, usage=outcome.usage)
+    await _notify_sink(sink, target, query, result, duration_ms=duration_ms, usage=outcome.usage)
 
     if isinstance(result, str):
         return ToolResult(

@@ -209,6 +209,7 @@ function toSubgraphComparable(node: SubGraphNodeModel): unknown {
         subgraph: node.data.id,
         input_map: node.input_map || {},
         output_variable_path: node.output_variable_path || null,
+        separate_session: node.separate_session ?? false,
         metadata: toNodeMetadata(node),
     };
 }
@@ -280,6 +281,7 @@ function toKnowledgeRetrieverComparable(node: KnowledgeRetrieverNodeModel): unkn
         query: data?.query ?? '',
         search_method: data?.search_method ?? null,
         search_configs: data?.search_configs ?? null,
+        continue_on_search_error: data?.continue_on_search_error ?? false,
         metadata: toNodeMetadata(node),
     };
 }
@@ -357,6 +359,8 @@ function toCdtComparable(node: ClassificationDecisionTableNodeModel, allNodes: N
                 input_map: cfg.input_map ?? {},
             })),
         default_llm_config: tableData?.default_llm_config ?? null,
+        use_default_llm_config: tableData?.use_default_llm_config ?? false,
+        fallback_llm_config: tableData?.fallback_llm_config ?? null,
         default_next_node: tableData?.default_next_node || null,
         next_error_node: tableData?.next_error_node || null,
         pre_input_map: tableData?.pre_computation?.input_map || tableData?.pre_input_map || {},

@@ -5,7 +5,7 @@ FROM python:3.13.16-slim-bookworm@sha256:a1165e272e578941b84abc79e4ab38a0305cd12
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl jq \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir uv==0.11.21 aiohttp==3.14.3
+    && pip install --no-cache-dir uv==0.13.8 aiohttp==3.14.5
 COPY ./plugin_sdk/pyproject.toml ./plugin_sdk/uv.lock /opt/plugin_sdk/
 COPY ./plugin_sdk/epicstaff_plugin /opt/plugin_sdk/epicstaff_plugin
 RUN pip install --no-cache-dir /opt/plugin_sdk

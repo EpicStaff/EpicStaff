@@ -37,60 +37,29 @@ function tasksOf(flow: FlowModel, nodeId: string): AgentNodeTaskUi[] {
 }
 
 describe('clearStaleIds', () => {
-    it('clears backendId on a node whose backendId is not in the baseline (resurrected by undo)', () => {
-        const previous: FlowModel = { nodes: [node('keep-uuid', 5)], connections: [] };
+    it('clears the backend ids undo brought back that the baseline no longer has, keeping the node uuid', () => {
+        const previous: FlowModel = { nodes: [node('keep-uuid', 5)], connections: [connection('c-keep', 10)] };
         const current: FlowModel = {
-            nodes: [node('keep-uuid', 5), node('resurrected-uuid', 3)],
-            connections: [],
-        };
-
-        const result = clearStaleIds(previous, current);
-
-        const persisted = result.nodes.find((n) => n.id === 'keep-uuid');
-        const orphaned = result.nodes.find((n) => n.id === 'resurrected-uuid');
-        expect(persisted!.backendId).toBe(5); // untouched
-        expect(orphaned!.backendId).toBeNull(); // cleared -> treated as new (temp_id)
-    });
-
-    it('keeps the node uuid of a node resurrected by undo, so it is re-created with its old identity', () => {
-        const resurrected = { ...node('resurrected-uuid', 3), nodeUuid: 'stable-node-uuid' };
-        const previous: FlowModel = { nodes: [], connections: [] };
-        const current: FlowModel = { nodes: [resurrected], connections: [] };
-
-        const [result] = clearStaleIds(previous, current).nodes;
-
-        expect(result.backendId).toBeNull();
-        expect(result.nodeUuid).toBe('stable-node-uuid');
-    });
-
-    it('clears data on a connection whose edge id is not in the baseline', () => {
-        const previous: FlowModel = { nodes: [], connections: [connection('c-keep', 10)] };
-        const current: FlowModel = {
-            nodes: [],
+            nodes: [
+                node('keep-uuid', 5),
+                { ...node('resurrected-uuid', 3), nodeUuid: 'stable-node-uuid' },
+                agentNode('agent', 4, [task('t-a', 20), task('t-b', 21, [{ id: 20 }])]),
+            ],
             connections: [connection('c-keep', 10), connection('c-orphan', 7)],
         };
 
         const result = clearStaleIds(previous, current);
 
+        const resurrected = result.nodes.find((n) => n.id === 'resurrected-uuid')!;
+        expect(result.nodes.find((n) => n.id === 'keep-uuid')!.backendId).toBe(5);
+        expect(resurrected.backendId).toBeNull();
+        expect(resurrected.nodeUuid).toBe('stable-node-uuid');
         expect(result.connections.find((c) => c.id === 'c-keep')!.data?.id).toBe(10);
         expect(result.connections.find((c) => c.id === 'c-orphan')!.data).toBeNull();
-    });
-
-    it('is a no-op when there are no stale ids', () => {
-        const previous: FlowModel = {
-            nodes: [node('x', 1)],
-            connections: [connection('c', 2)],
-        };
-        const current: FlowModel = {
-            nodes: [node('x', 1), node('new', null)],
-            connections: [connection('c', 2)],
-        };
-
-        const result = clearStaleIds(previous, current);
-
-        expect(result.nodes.find((n) => n.id === 'x')!.backendId).toBe(1);
-        expect(result.nodes.find((n) => n.id === 'new')!.backendId).toBeNull();
-        expect(result.connections[0].data?.id).toBe(2);
+        // A restored agent node loses every task id, and links between its tasks move to tempIds.
+        expect(result.nodes.find((n) => n.id === 'agent')!.backendId).toBeNull();
+        expect(tasksOf(result, 'agent').map((t) => t.id)).toEqual([undefined, undefined]);
+        expect(tasksOf(result, 'agent')[1].contextRefs).toEqual([{ tempId: 't-a' }]);
     });
 
     describe('agent tasks', () => {
@@ -118,66 +87,11 @@ describe('clearStaleIds', () => {
             expect(tasks[2].contextRefs).toEqual([{ tempId: 't-b' }, { id: 12 }]);
         });
 
-        it('drops every task id and rewrites links when the whole agent node was restored with a stale backendId', () => {
-            const previous: FlowModel = { nodes: [], connections: [] };
-            const current: FlowModel = {
-                nodes: [agentNode('n', 4, [task('t-a', 20), task('t-b', 21, [{ id: 20 }])])],
-                connections: [],
-            };
-
-            const result = clearStaleIds(previous, current);
-            const tasks = tasksOf(result, 'n');
-
-            expect(result.nodes[0].backendId).toBeNull();
-            expect(tasks.map((t) => t.id)).toEqual([undefined, undefined]);
-            expect(tasks[1].contextRefs).toEqual([{ tempId: 't-a' }]);
-        });
-
         it('treats an agent node without a backendId as having no saved tasks', () => {
             const previous: FlowModel = { nodes: [agentNode('other', 1, [task('t-x', 30)])], connections: [] };
             const current: FlowModel = { nodes: [agentNode('n', null, [task('t-a', 30)])], connections: [] };
 
             expect(tasksOf(clearStaleIds(previous, current), 'n')[0].id).toBeUndefined();
-        });
-
-        it('leaves nodes and tasks unchanged when every task id is saved', () => {
-            const previous: FlowModel = {
-                nodes: [agentNode('n', 1, [task('t-a', 12), task('t-b', 13, [{ id: 12 }])])],
-                connections: [],
-            };
-            const current: FlowModel = {
-                nodes: [agentNode('n', 1, [task('t-a', 12), task('t-b', 13, [{ id: 12 }]), task('t-new')])],
-                connections: [],
-            };
-
-            const result = clearStaleIds(previous, current);
-
-            expect(result.nodes[0]).toBe(current.nodes[0]);
-            expect(tasksOf(result, 'n').map((t) => t.id)).toEqual([12, 13, undefined]);
-        });
-
-        it('treats a task with undefined contextRefs as having no links', () => {
-            const previous: FlowModel = { nodes: [agentNode('n', 1, [task('t-a', 12)])], connections: [] };
-            const staleTask = { ...task('t-b', 13), contextRefs: undefined } as unknown as AgentNodeTaskUi;
-            const current: FlowModel = { nodes: [agentNode('n', 1, [task('t-a', 12), staleTask])], connections: [] };
-
-            const tasks = tasksOf(clearStaleIds(previous, current), 'n');
-
-            expect(tasks[1].id).toBeUndefined();
-            expect(tasks[1].contextRefs).toEqual([]);
-        });
-
-        it('rewrites a sibling link inside a node restored with a stale backendId', () => {
-            const previous: FlowModel = { nodes: [], connections: [] };
-            const current: FlowModel = {
-                nodes: [agentNode('n', 4, [task('t-a', 20, [{ id: 21 }]), task('t-b', 21)])],
-                connections: [],
-            };
-
-            const tasks = tasksOf(clearStaleIds(previous, current), 'n');
-
-            expect(tasks[0].contextRefs).toEqual([{ tempId: 't-b' }]);
-            expect(tasks[1].id).toBeUndefined();
         });
     });
 
@@ -243,7 +157,8 @@ describe('clearStaleIds', () => {
             expect(patchedTasks.map((t) => t.id)).toEqual([500, 600, 601]);
             expect(patchedTasks[2].contextRefs).toEqual([{ id: 600 }]);
 
-            expect(clearStaleIds(newBaseline, newBaseline).nodes[0]).toBe(newBaseline.nodes[0]);
+            const resaved = tasksOf(clearStaleIds(newBaseline, newBaseline), loaded.id);
+            expect(resaved.map((t) => t.id)).toEqual([500, 600, 601]);
         });
     });
 });

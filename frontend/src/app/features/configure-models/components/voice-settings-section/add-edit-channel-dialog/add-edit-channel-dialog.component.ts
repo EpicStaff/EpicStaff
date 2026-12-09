@@ -1,29 +1,36 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    ElementRef,
+    inject,
+    OnInit,
+    signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AbstractControl, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
     BinnedSecretNoteComponent,
     ButtonComponent,
     CustomInputComponent,
     ErrorBannerComponent,
+    HintMessageComponent,
+    Issue,
+    IssuesPanelComponent,
+    scrollAndFocusControl,
     SelectComponent,
     SelectItem,
     ToggleSwitchComponent,
-    WebhookTriggerFieldComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { RealtimeChannel, TwilioChannel, WebhookTriggerModel, WebhookTriggerWrite } from '@shared/models';
-import {
-    RealtimeChannelService,
-    SecretsStorageService,
-    TwilioPhoneNumber,
-    WebhookTriggerService,
-} from '@shared/services';
+import { RealtimeChannel, TwilioChannel } from '@shared/models';
+import { RealtimeChannelService, SecretsStorageService, TwilioPhoneNumber } from '@shared/services';
 import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
-import { map, Observable, of, switchMap, tap } from 'rxjs';
+import { map, Observable, of, tap } from 'rxjs';
 
 import { AgentDefinition } from '../../../../agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
@@ -31,6 +38,11 @@ import { AgentDefinitionsApiService } from '../../../../agent-definitions/servic
 export interface AddEditChannelDialogData {
     channel: RealtimeChannel | null;
     action: 'create' | 'update';
+    /**
+     * Why Twilio cannot reach this server's voice addresses, as the Voice section last heard it; null when it can or
+     * no Twilio channel has told it yet. A channel being edited brings its own `twilio.voice_url_error`, which wins.
+     */
+    voiceUrlError: string | null;
 }
 
 @Component({
@@ -42,11 +54,12 @@ export interface AddEditChannelDialogData {
         ReactiveFormsModule,
         CustomInputComponent,
         ErrorBannerComponent,
+        IssuesPanelComponent,
         SelectComponent,
         ButtonComponent,
-        WebhookTriggerFieldComponent,
         ToggleSwitchComponent,
         EnterSubmitDirective,
+        HintMessageComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -55,20 +68,28 @@ export class AddEditChannelDialogComponent implements OnInit {
     private dialogRef = inject(DialogRef);
     private channelService = inject(RealtimeChannelService);
     private agentDefinitionsApi = inject(AgentDefinitionsApiService);
-    private webhookTriggerService = inject(WebhookTriggerService);
     private secretsStorageService = inject(SecretsStorageService);
     private destroyRef = inject(DestroyRef);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
     data: AddEditChannelDialogData = inject(DIALOG_DATA);
 
     isSubmitting = signal(false);
     errorMessage = signal<string | null>(null);
 
+    /** Re-runs the `issues` computation on every form event (value, status, touched). */
+    private readonly formTick = signal(0);
+    isIssuesPanelOpen = signal(false);
+
     private savedChannel = signal<RealtimeChannel | null>(this.data.channel);
-    /** The trigger model resolved by the field (picked existing, or inline draft). */
-    private resolvedTrigger = signal<WebhookTriggerModel | null>(this.data.channel?.twilio?.webhook_trigger ?? null);
-    /** Id of a trigger we created during this dialog session, so retries update instead of duplicating. */
-    private createdTriggerId = signal<number | null>(null);
+    /**
+     * Why Twilio cannot reach the channel's voice address, in the server's own words; `null` when it can. The
+     * channel's saved Twilio row says it first; a channel without one goes by what the Voice section knows.
+     */
+    protected readonly voiceUrlError = computed<string | null>(() => {
+        const twilio = this.savedChannel()?.twilio;
+        return twilio ? twilio.voice_url_error : this.data.voiceUrlError;
+    });
 
     private agentDefinitions = signal<AgentDefinition[]>([]);
     private phoneNumbers = signal<TwilioPhoneNumber[]>([]);
@@ -108,9 +129,9 @@ export class AddEditChannelDialogComponent implements OnInit {
             account_sid: [tw?.account_sid ?? '', Validators.required],
             auth_token_secret_id: [tw?.auth_token_secret_id ?? null, [Validators.required]],
             phone_number: [tw?.phone_number ?? ''],
-            webhook_trigger: [(tw?.webhook_trigger?.id ?? null) as WebhookTriggerWrite | null],
         });
         trackPickedSecrets(this.form, ['auth_token_secret_id'], this.pickedSecretIds, this.destroyRef);
+        this.syncPhoneNumberDisabledState();
 
         this.agentDefinitionsApi
             .getAgentDefinitions()
@@ -125,12 +146,24 @@ export class AddEditChannelDialogComponent implements OnInit {
         this.form
             .get('account_sid')!
             .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.resetPhoneNumbers());
+            .subscribe(() => {
+                this.resetPhoneNumbers();
+                this.syncPhoneNumberDisabledState();
+            });
 
         this.form
             .get('auth_token_secret_id')!
             .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.resetPhoneNumbers());
+            .subscribe(() => {
+                this.resetPhoneNumbers();
+                this.syncPhoneNumberDisabledState();
+            });
+
+        // `form.events` fires on value, status AND touched changes — subscribing to events (not
+        // merge(valueChanges, statusChanges)) catches markAllAsTouched on an invalid submit too.
+        this.form.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.formTick.update((tick) => tick + 1);
+        });
 
         if (ch?.id && tw?.account_sid && tw?.auth_token_secret_id != null && tw?.phone_number) {
             this.fetchPhoneNumbers();
@@ -148,10 +181,6 @@ export class AddEditChannelDialogComponent implements OnInit {
                 this.onCancel();
             }
         });
-    }
-
-    onTriggerResolved(trigger: WebhookTriggerModel | null): void {
-        this.resolvedTrigger.set(trigger);
     }
 
     onSubmit(): void {
@@ -243,78 +272,41 @@ export class AddEditChannelDialogComponent implements OnInit {
         }
 
         const currentTwilio = this.savedChannel()?.twilio ?? existingTwilio;
+        const save$ = currentTwilio
+            ? this.channelService.updateTwilioChannel({
+                  channel: currentTwilio.channel,
+                  account_sid: accountSid,
+                  auth_token_secret_id: authTokenSecretId,
+                  phone_number: phoneNumber || null,
+              })
+            : this.channelService.createTwilioChannel({
+                  channel: channelId,
+                  account_sid: accountSid,
+                  auth_token_secret_id: authTokenSecretId,
+                  phone_number: phoneNumber || null,
+              });
 
-        // Resolve the webhook trigger first (write = int PK on TwilioChannel), then attach its id.
-        this.resolveWebhookTrigger()
-            .pipe(
-                switchMap((trigger) => {
-                    if (trigger?.id) {
-                        this.createdTriggerId.set(trigger.id);
-                        this.resolvedTrigger.set(trigger);
-                    }
-                    const webhookTriggerId = trigger?.id ?? null;
-                    const obs = currentTwilio
-                        ? this.channelService.updateTwilioChannel({
-                              channel: currentTwilio.channel,
-                              account_sid: accountSid,
-                              auth_token_secret_id: authTokenSecretId,
-                              phone_number: phoneNumber || null,
-                              webhook_trigger: webhookTriggerId,
-                          })
-                        : this.channelService.createTwilioChannel({
-                              channel: channelId,
-                              account_sid: accountSid,
-                              auth_token_secret_id: authTokenSecretId,
-                              phone_number: phoneNumber || null,
-                              webhook_trigger: webhookTriggerId,
-                          });
-                    return obs.pipe(switchMap((twilio) => of({ twilio, trigger })));
-                }),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe({
-                next: ({ twilio, trigger }) => {
-                    const cur = this.savedChannel();
-                    if (cur) this.savedChannel.set({ ...cur, twilio });
-                    this.channelService.channelsChanged$.next();
-                    this.configureWebhookAndClose(channelToken, twilio, trigger);
-                },
-                error: (err: HttpErrorResponse) => {
-                    this.errorMessage.set(
-                        this.saveErrorMessage(err, 'Channel saved but Twilio settings failed to save.')
-                    );
-                    this.isSubmitting.set(false);
-                },
-            });
+        save$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+            next: (twilio) => {
+                const cur = this.savedChannel();
+                if (cur) this.savedChannel.set({ ...cur, twilio });
+                this.channelService.channelsChanged$.next();
+                this.configureWebhookAndClose(channelToken, twilio);
+            },
+            error: (err: HttpErrorResponse) => {
+                this.errorMessage.set(this.saveErrorMessage(err, 'Channel saved but Twilio settings failed to save.'));
+                this.isSubmitting.set(false);
+            },
+        });
     }
 
     /**
-     * Resolve the chosen webhook trigger to a persisted model:
-     * - `null` → no tunnel.
-     * - `number` → existing trigger referenced by id (already loaded by the field, else fetch).
-     * - object → inline create/update.
+     * Points the saved number's Twilio webhook at the channel; `twilio` is the row as the server saved it. While Twilio
+     * cannot reach the voice address the number is left alone: the dialog closes and the Voice section shows why.
      */
-    private resolveWebhookTrigger(): Observable<WebhookTriggerModel | null> {
-        const value = this.form.value.webhook_trigger as WebhookTriggerWrite | null;
-        if (value == null) return of(null);
-        if (typeof value === 'number') {
-            const resolved = this.resolvedTrigger();
-            return resolved && resolved.id === value ? of(resolved) : this.webhookTriggerService.getById(value);
-        }
-        const existingId = value.id ?? this.createdTriggerId();
-        return existingId
-            ? this.webhookTriggerService.update(existingId, { ...value, id: existingId })
-            : this.webhookTriggerService.create(value);
-    }
-
-    /** Points the saved number's Twilio webhook at the channel; `twilio` is the row as the server saved it. */
-    private configureWebhookAndClose(
-        channelToken: string,
-        twilio: TwilioChannel,
-        trigger: WebhookTriggerModel | null
-    ): void {
+    private configureWebhookAndClose(channelToken: string, twilio: TwilioChannel): void {
         const phoneNumber = twilio.phone_number;
-        if (!phoneNumber || !trigger) {
+        if (!phoneNumber || twilio.voice_url_error) {
             this.dialogRef.close(true);
             return;
         }
@@ -374,7 +366,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                     this.showSaveError(
                         this.saveErrorMessage(
                             err,
-                            'Channel saved but webhook configuration on Twilio failed. Check your tunnel.'
+                            'Channel saved but webhook configuration on Twilio failed. Check that its webhook URL is reachable.'
                         )
                     ),
             });
@@ -402,6 +394,16 @@ export class AddEditChannelDialogComponent implements OnInit {
         const sid = this.form?.get('account_sid')?.value;
         const secretId = this.form?.get('auth_token_secret_id')?.value;
         return !sid || !secretId;
+    }
+
+    private syncPhoneNumberDisabledState(): void {
+        const control = this.form.get('phone_number');
+        if (!control) return;
+        if (this.phoneNumberSelectDisabled()) {
+            control.disable({ emitEvent: false });
+        } else {
+            control.enable({ emitEvent: false });
+        }
     }
 
     private resetPhoneNumbers(): void {
@@ -443,4 +445,59 @@ export class AddEditChannelDialogComponent implements OnInit {
     onCancel(): void {
         this.dialogRef.close(null);
     }
+
+    readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        const out: Issue[] = [];
+        const addFirst = (name: 'name' | 'account_sid' | 'auth_token_secret_id'): void => {
+            const control: AbstractControl | null = this.form?.get(name) ?? null;
+            if (!control || !control.invalid || !control.errors) return;
+            const key = Object.keys(control.errors)[0];
+            if (!key) return;
+            out.push({
+                id: `error:${name}:${key}`,
+                type: 'error',
+                label: CONTROL_LABELS[name],
+                title: ERROR_MESSAGES[key] ?? `${key} is invalid.`,
+                path: name,
+            });
+        };
+
+        addFirst('name');
+        addFirst('account_sid');
+        addFirst('auth_token_secret_id');
+        return out;
+    });
+
+    scrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const target = this.host.nativeElement.querySelector<HTMLElement>(
+            `[formcontrolname="${CSS.escape(issue.path)}"]`
+        );
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
+    toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    onScrollToIssue(issue: Issue): void {
+        this.scrollToIssue(issue);
+    }
 }
+
+/** The label the issues panel shows for each form control, matching each field's own visible label. */
+const CONTROL_LABELS: Record<string, string> = {
+    name: 'Channel Name',
+    account_sid: 'Account SID',
+    auth_token_secret_id: 'Auth Token',
+};
+
+const ERROR_MESSAGES: Record<string, string> = {
+    required: 'This field is required.',
+};

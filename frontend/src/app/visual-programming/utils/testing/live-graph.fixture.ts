@@ -200,6 +200,7 @@ export const liveSubgraph: SubGraphNode = {
     graph: 1,
     node_name: 'Sub',
     subgraph: 99,
+    separate_session: false,
 };
 export const liveWebhook: GetWebhookTriggerNodeRequest = {
     ...nodeBase,
@@ -331,6 +332,7 @@ export const liveKnowledge: GetKnowledgeRetrieverNodeRequest = {
     search_method: null,
     rag_type: 'naive',
     rag_id: 8,
+    continue_on_search_error: true,
     content_hash: null,
 };
 export const liveKeyValue: GetKeyValueNodeRequest = {

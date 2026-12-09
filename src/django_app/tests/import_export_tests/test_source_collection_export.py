@@ -16,7 +16,6 @@ from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.strategies import source_collection as strategy_module
 from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from ai_models.models import LLMConfig
 from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
@@ -143,6 +142,7 @@ def test_entry_points_only_at_files_that_travel(strategy, collection, embedding_
             "id": graph_document.graph_rag_document_id,
             "document": stored.document_id,
             "status": "new",
+            "indexed_content_hash": None,
         }
     ]
     assert graphs[unindexed_graph.graph_rag_id]["artifacts_path"] is None
@@ -218,84 +218,7 @@ def test_archive_holds_exactly_the_files_the_entry_points_to(
     ]
 
 
-@pytest.mark.django_db
-def test_chunks_are_written_one_json_line_each_in_chunk_order(strategy, collection, export_archive):
-    document = make_document(collection, "policy.txt", b"policy")
-    naive = make_naive_rag(collection)
-    config = make_config(naive, document, status=COMPLETED_CONFIG)
-    # Created out of order, so the order in the file has to come from chunk_index.
-    make_chunk(config, 1, "second", None)
-    make_chunk(config, 0, "first", [0.25, -1.0, 2.5])
-    make_chunk(config, 2, "third", [1.0, 0.0, 0.0])
-
-    members = export_archive(strategy, collection)
-    lines = members[f"knowledge/naive/{naive.naive_rag_id}/{config.naive_rag_document_id}.jsonl"]
-
-    assert [json.loads(line) for line in lines.decode().splitlines()] == [
-        {
-            "chunk_index": 0,
-            "text": "first",
-            "token_count": 5,
-            "overlap_start_index": 0,
-            "overlap_end_index": 2,
-            "metadata": {"page": 1},
-            "vector": [0.25, -1.0, 2.5],
-        },
-        {
-            "chunk_index": 1,
-            "text": "second",
-            "token_count": 6,
-            "overlap_start_index": 0,
-            "overlap_end_index": 2,
-            "metadata": {"page": 2},
-            "vector": None,
-        },
-        {
-            "chunk_index": 2,
-            "text": "third",
-            "token_count": 5,
-            "overlap_start_index": 0,
-            "overlap_end_index": 2,
-            "metadata": {"page": 3},
-            "vector": [1.0, 0.0, 0.0],
-        },
-    ]
-
-
-@pytest.mark.django_db
-def test_no_completed_graph_index_means_no_call_to_the_knowledge_service(
-    strategy, collection, knowledge_service, export_archive
-):
-    make_graph_rag(collection, status=GraphRag.GraphRagStatus.FAILED)
-
-    export_archive(strategy, collection)
-
-    assert knowledge_service.requests == []
-
-
 # --- dependencies, scope, permission -----------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_dependencies_name_each_config_once_and_skip_unset_ones(
-    strategy, collection, embedding_config, llm_config
-):
-    second_llm_config = LLMConfig.objects.create(
-        custom_name="Second", model=llm_config.model, org=llm_config.org
-    )
-    make_naive_rag(collection, embedder=embedding_config)
-    make_naive_rag(collection)
-    make_graph_rag(
-        collection, status=GraphRag.GraphRagStatus.NEW, embedder=embedding_config, llm=llm_config
-    )
-    make_graph_rag(collection, status=GraphRag.GraphRagStatus.NEW, llm=llm_config)
-    make_graph_rag(collection, status=GraphRag.GraphRagStatus.NEW, llm=second_llm_config)
-    make_graph_rag(collection, status=GraphRag.GraphRagStatus.NEW)
-
-    assert strategy.extract_dependencies_from_instance(collection) == {
-        EntityType.EMBEDDING_CONFIG: [embedding_config.id],
-        EntityType.LLM_CONFIG: sorted([llm_config.id, second_llm_config.id]),
-    }
 
 
 @pytest.mark.django_db

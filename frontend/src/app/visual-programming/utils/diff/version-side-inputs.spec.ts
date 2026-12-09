@@ -1,7 +1,5 @@
 import { RestoreWarning } from '../../../features/flows/models/graph.model';
-import { SnapshotNode } from '../../../features/flows/models/graph-version-preview.model';
-import { FIELD_DISPLAY, FieldName } from './field-display';
-import { buildVersionKeyValueTableNames, buildVersionWarningReferences } from './version-side-inputs';
+import { buildVersionWarningReferences } from './version-side-inputs';
 
 const snapshotIdToCanvasId = new Map([
     [5, 'node-a-canvas-id'],
@@ -14,7 +12,7 @@ function warning(type: string, extra: Partial<RestoreWarning>): RestoreWarning {
 }
 
 describe('buildVersionWarningReferences', () => {
-    it('turns node-anchored warnings into missing references on the projected path of their canvas node', () => {
+    it('turns node-anchored warnings into missing references on their canvas node, and drops the rest', () => {
         const references = buildVersionWarningReferences(
             [
                 warning('fk_nulled', { node_id: 5, field: 'agent_definition', missing_id: 41 }),
@@ -31,6 +29,10 @@ describe('buildVersionWarningReferences', () => {
                     field: 'condition_groups[yes].next_node_id',
                     missing_node_id: 4,
                 }),
+                // Not anchored to a projected field of a canvas node: left to the warnings banner.
+                warning('edge_dropped', {}),
+                warning('fk_nulled', { node_id: 999, field: 'subgraph', missing_id: 3 }),
+                warning('fk_nulled', { node_id: 5 }),
             ],
             snapshotIdToCanvasId
         );
@@ -63,56 +65,45 @@ describe('buildVersionWarningReferences', () => {
         );
     });
 
-    it.each([
-        ['python_code', 'python_code.secret_names'],
-        ['pre_python_code', 'pre_computation.secret_names'],
-        ['post_python_code', 'post_computation.secret_names'],
-        ['telegram_bot_api_key_secret', 'telegram_bot_api_key_secret_id'],
-    ])(
-        'turns a dropped secret declaration of `%s` into a missing reference on `%s`, by secret name',
-        (backendField, path) => {
-            const references = buildVersionWarningReferences(
-                [warning('secret_declaration_dropped', { node_id: 5, field: backendField, missing_name: 'GONE_KEY' })],
-                snapshotIdToCanvasId
-            );
-
-            expect(references).toEqual(
-                new Map([['node-a-canvas-id', [{ path, field: path, missing: 'GONE_KEY', source: 'warning' }]]])
-            );
-        }
-    );
-
-    it('skips a dropped secret declaration whose field the diff does not project', () => {
+    it.each<[string, string, Partial<RestoreWarning>, string, string | number]>([
+        ['secret_declaration_dropped', 'python_code', { missing_name: 'GONE' }, 'python_code.secret_names', 'GONE'],
+        [
+            'secret_declaration_dropped',
+            'pre_python_code',
+            { missing_name: 'GONE' },
+            'pre_computation.secret_names',
+            'GONE',
+        ],
+        [
+            'secret_declaration_dropped',
+            'post_python_code',
+            { missing_name: 'GONE' },
+            'post_computation.secret_names',
+            'GONE',
+        ],
+        [
+            'secret_declaration_dropped',
+            'telegram_bot_api_key_secret',
+            { missing_name: 'GONE' },
+            'telegram_bot_api_key_secret_id',
+            'GONE',
+        ],
+        ['venv_ref_cleared', 'python_code', { missing_id: 31 }, 'python_code.venv_id', 31],
+        ['venv_ref_cleared', 'pre_python_code', { missing_id: 31 }, 'pre_computation.venv_id', 31],
+        ['venv_ref_cleared', 'post_python_code', { missing_id: 31 }, 'post_computation.venv_id', 31],
+        // The backend nulls exactly these foreign keys today (its `NullFkHandler` subclasses).
+        ['fk_nulled', 'subgraph', { missing_id: 7 }, 'subgraph', 7],
+        ['fk_nulled', 'webhook_trigger', { missing_id: 7 }, 'webhook_trigger', 7],
+        ['fk_nulled', 'agent_definition', { missing_id: 7 }, 'agent_definition', 7],
+    ])('anchors a `%s` warning on `%s` to the projected path', (type, field, missing, path, missingValue) => {
         const references = buildVersionWarningReferences(
-            [warning('secret_declaration_dropped', { node_id: 5, field: 'other_code', missing_name: 'GONE_KEY' })],
-            snapshotIdToCanvasId
-        );
-
-        expect(references).toEqual(new Map());
-    });
-
-    it.each([
-        ['python_code', 'python_code.venv_id'],
-        ['pre_python_code', 'pre_computation.venv_id'],
-        ['post_python_code', 'post_computation.venv_id'],
-    ])('turns a cleared venv of `%s` into a missing reference on `%s`, by venv id', (backendField, path) => {
-        const references = buildVersionWarningReferences(
-            [warning('venv_ref_cleared', { node_id: 5, field: backendField, missing_id: 31 })],
+            [warning(type, { node_id: 5, field, ...missing })],
             snapshotIdToCanvasId
         );
 
         expect(references).toEqual(
-            new Map([['node-a-canvas-id', [{ path, field: path, missing: 31, source: 'warning' }]]])
+            new Map([['node-a-canvas-id', [{ path, field: path, missing: missingValue, source: 'warning' }]]])
         );
-    });
-
-    it('skips a cleared venv whose code field it does not know', () => {
-        const references = buildVersionWarningReferences(
-            [warning('venv_ref_cleared', { node_id: 5, field: 'other_code', missing_id: 31 })],
-            snapshotIdToCanvasId
-        );
-
-        expect(references).toEqual(new Map());
     });
 
     it('turns a cleared System One config into a missing reference on the config of the prompt it names, by id', () => {
@@ -145,76 +136,5 @@ describe('buildVersionWarningReferences', () => {
                 ],
             ])
         );
-    });
-
-    it('skips a cleared System One config whose warning names no prompt', () => {
-        const references = buildVersionWarningReferences(
-            [warning('system_one_config_ref_cleared', { node_id: 13, missing_id: 9 })],
-            snapshotIdToCanvasId
-        );
-
-        expect(references).toEqual(new Map());
-    });
-
-    // The backend nulls exactly these foreign keys today (its `NullFkHandler` subclasses). A new handler
-    // must be added here, and its field must be a projected `FieldName`, or its reference gets no label.
-    const BACKEND_FK_NULLED_FIELDS = [
-        'subgraph',
-        'webhook_trigger',
-        'agent_definition',
-    ] as const satisfies readonly FieldName[];
-
-    it.each(BACKEND_FK_NULLED_FIELDS)('anchors an `fk_nulled` warning on `%s` to that projected field', (field) => {
-        const references = buildVersionWarningReferences(
-            [warning('fk_nulled', { node_id: 5, field, missing_id: 7 })],
-            snapshotIdToCanvasId
-        );
-
-        expect(FIELD_DISPLAY).toHaveProperty([field]);
-        expect(references.get('node-a-canvas-id')).toEqual([{ path: field, field, missing: 7, source: 'warning' }]);
-    });
-
-    it('keeps a warning that carries no missing id, with `missing` null', () => {
-        const references = buildVersionWarningReferences(
-            [warning('surface_dropped', { node_id: 5 })],
-            snapshotIdToCanvasId
-        );
-
-        expect(references.get('node-a-canvas-id')).toEqual([
-            { path: 'surface_list', field: 'surface_list', missing: null, source: 'warning' },
-        ]);
-    });
-
-    it('leaves graph-level warnings and nodes missing from the canvas to the warnings banner', () => {
-        const references = buildVersionWarningReferences(
-            [
-                warning('edge_dropped', {}),
-                warning('node_type_unsupported', { node_type: 'LLMNode' }),
-                warning('fk_nulled', { node_id: 999, field: 'subgraph', missing_id: 3 }),
-                warning('fk_nulled', { node_id: 5 }),
-            ],
-            snapshotIdToCanvasId
-        );
-
-        expect(references).toEqual(new Map());
-    });
-});
-
-describe('buildVersionKeyValueTableNames', () => {
-    it('keeps the stored table name of Key-Value nodes that had one, keyed by canvas id', () => {
-        const keyValueNode = (id: number, tableName: string | null): SnapshotNode =>
-            ({ id, node_type: 'KeyValueNode', key_value_table: null, key_value_table_name: tableName }) as SnapshotNode;
-
-        const tableNames = buildVersionKeyValueTableNames(
-            [
-                keyValueNode(5, 'Customers'),
-                keyValueNode(6, null),
-                keyValueNode(999, 'Not on the canvas'),
-                { id: 13, node_type: 'DecisionTableNode' } as SnapshotNode,
-            ],
-            snapshotIdToCanvasId
-        );
-
-        expect(tableNames).toEqual(new Map([['node-a-canvas-id', 'Customers']]));
     });
 });

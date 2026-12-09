@@ -126,6 +126,11 @@ def _python_columns(rest: dict) -> tuple[dict, dict]:
     return columns, {**rest, **execution}
 
 
+def _error_card_detail(rest: dict) -> str | None:
+    error = rest.pop("error", None)
+    return error.get("detail") if error else None
+
+
 def _message_columns(message_type: str | None, data: dict) -> tuple[dict, dict]:
     """Split message_data into mapped columns and the leftover keys that go to `details`."""
     rest = dict(data)
@@ -141,6 +146,11 @@ def _message_columns(message_type: str | None, data: dict) -> tuple[dict, dict]:
         return {"input": rest.pop("input", None)}, rest
     if message_type == "subgraph_finish":
         return {"output": rest.pop("output", None)}, rest
+    if message_type == "subgraph_dispatch":
+        output = {
+            field: rest.pop(field, None) for field in ("started", "child_session_id", "error")
+        }
+        return {"input": rest.pop("input", None), "output": output}, rest
     if message_type == "extracted_chunks":
         return {"input": rest.pop("knowledge_query", None), "error": rest.pop("error", None)}, rest
     if message_type == "classification_prompt":
@@ -151,7 +161,7 @@ def _message_columns(message_type: str | None, data: dict) -> tuple[dict, dict]:
             **_token_columns(rest.pop("usage", None)),
         }, rest
     if message_type == "error":
-        return {"error": rest.pop("details", None) or rest.pop("error", None)}, rest
+        return {"error": _error_card_detail(rest)}, rest
     if message_type == "python_stream":
         return {"output": rest.pop("text", None)}, rest
     if message_type == "graph_end":

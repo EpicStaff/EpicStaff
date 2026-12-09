@@ -1,7 +1,6 @@
 import { NodeType } from '@shared/models';
 
 import { GraphDto } from '../../../features/flows/models/graph.model';
-import { FlowModel } from '../../core/models/flow.model';
 import { SubGraphNode } from '../../core/models/subgraph-node.model';
 import { LIVE_NODE_ID, LIVE_NODE_UUID, liveGraph } from '../testing/live-graph.fixture';
 import { buildFlowModelFromGraphDto } from './build-flow-model-from-graph-dto';
@@ -29,21 +28,15 @@ function graph(overrides: Partial<GraphDto> = {}): GraphDto {
 }
 
 describe('buildFlowModelFromGraphDto', () => {
-    it('adds a Start node when the graph has none', () => {
-        const flow = buildFlowModelFromGraphDto(graph(), []);
-
-        const startNodes = flow.nodes.filter((node) => node.type === NodeType.START);
-        expect(startNodes).toHaveLength(1);
-        expect(startNodes[0].backendId).toBeNull();
-        expect(startNodes[0].nodeUuid).toEqual(expect.any(String));
-    });
-
-    it('gives a Start node it adds a new uuid on every load', () => {
+    it('adds a Start node with a new uuid on every load when the graph has none', () => {
         const [first, second] = [buildFlowModelFromGraphDto(graph(), []), buildFlowModelFromGraphDto(graph(), [])].map(
-            (flow) => flow.nodes.find((node) => node.type === NodeType.START)!.nodeUuid
+            (flow) => flow.nodes.filter((node) => node.type === NodeType.START)
         );
 
-        expect(first).not.toBe(second);
+        expect(first).toHaveLength(1);
+        expect(first[0].backendId).toBeNull();
+        expect(first[0].nodeUuid).toEqual(expect.any(String));
+        expect(first[0].nodeUuid).not.toBe(second[0].nodeUuid);
     });
 
     it('keeps the uuid the API returns for every node type', () => {
@@ -56,62 +49,18 @@ describe('buildFlowModelFromGraphDto', () => {
         }
     });
 
-    function blockedByBackendId(flow: FlowModel): Map<number | null, boolean | undefined> {
-        return new Map(
-            flow.nodes.filter((node) => node.type === NodeType.SUBGRAPH).map((node) => [node.backendId, node.isBlocked])
-        );
-    }
+    it.each<{ case: string; target: number | null; availableFlows?: { id: number }[]; blocked: boolean }>([
+        { case: 'a target id, no flows list', target: 42, blocked: false },
+        { case: 'no target id, no flows list', target: null, blocked: true },
+        { case: 'no target id, a flows list', target: null, availableFlows: [{ id: 42 }], blocked: true },
+        { case: 'a target id in the flows list', target: 42, availableFlows: [{ id: 42 }], blocked: false },
+        { case: 'a target id not in the flows list', target: 99, availableFlows: [{ id: 42 }], blocked: true },
+        { case: 'a target id and an empty flows list', target: 42, availableFlows: [], blocked: true },
+    ])('blocks a subgraph node with $case: $blocked', ({ target, availableFlows, blocked }) => {
+        const subgraphGraph = graph({ subgraph_node_list: [subgraphNode(10, target)] });
 
-    it('keeps a subgraph node with a target id unblocked when no flows list is given', () => {
-        const flow = buildFlowModelFromGraphDto(
-            graph({ subgraph_node_list: [subgraphNode(10, 42), subgraphNode(11, 99)] })
-        );
+        const flow = buildFlowModelFromGraphDto(subgraphGraph, availableFlows);
 
-        const blocked = blockedByBackendId(flow);
-        expect(blocked.get(10)).toBe(false);
-        expect(blocked.get(11)).toBe(false);
-    });
-
-    it('flags a subgraph node whose target id is null, with or without a flows list', () => {
-        const subgraphNodes = [subgraphNode(10, null), subgraphNode(11, 42)];
-
-        const withoutList = blockedByBackendId(
-            buildFlowModelFromGraphDto(graph({ subgraph_node_list: subgraphNodes }))
-        );
-        const withList = blockedByBackendId(
-            buildFlowModelFromGraphDto(graph({ subgraph_node_list: subgraphNodes }), [{ id: 42 }])
-        );
-
-        expect(withoutList.get(10)).toBe(true);
-        expect(withoutList.get(11)).toBe(false);
-        expect(withList.get(10)).toBe(true);
-        expect(withList.get(11)).toBe(false);
-    });
-
-    it('flags a subgraph node whose target id is not in the given flows list', () => {
-        const flow = buildFlowModelFromGraphDto(
-            graph({ subgraph_node_list: [subgraphNode(10, 42), subgraphNode(11, 99)] }),
-            [{ id: 42 }]
-        );
-
-        const blocked = blockedByBackendId(flow);
-        expect(blocked.get(10)).toBe(false);
-        expect(blocked.get(11)).toBe(true);
-    });
-
-    it('treats an empty flows list as "nothing available"', () => {
-        const flow = buildFlowModelFromGraphDto(graph({ subgraph_node_list: [subgraphNode(10, 42)] }), []);
-
-        expect(blockedByBackendId(flow).get(10)).toBe(true);
-    });
-
-    it('fills in ports for every node', () => {
-        const flow = buildFlowModelFromGraphDto(graph({ subgraph_node_list: [subgraphNode(10, 42)] }), [{ id: 42 }]);
-
-        expect(flow.nodes.length).toBeGreaterThan(0);
-        for (const node of flow.nodes) {
-            expect(node.ports).not.toBeNull();
-            expect(node.ports!.every((port) => port.id.startsWith(`${node.id}_`))).toBe(true);
-        }
+        expect(flow.nodes.find((node) => node.type === NodeType.SUBGRAPH)?.isBlocked).toBe(blocked);
     });
 });

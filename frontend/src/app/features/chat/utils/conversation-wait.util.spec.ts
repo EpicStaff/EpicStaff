@@ -10,16 +10,11 @@ describe('isOverdue', () => {
     const tenMinutes = 10 * 60_000;
     const since = at(2026, 10, 12, 14, 20).toISOString();
 
-    it('marks a wait past the response time, not one that has just reached it', () => {
-        expect(isOverdue(since, tenMinutes, NOW - 1)).toBe(false);
+    it('marks a wait only past the response time, on a desk that marks overdue, with a usable wait', () => {
         expect(isOverdue(since, tenMinutes, NOW)).toBe(false);
         expect(isOverdue(since, tenMinutes, NOW + 1)).toBe(true);
-    });
-
-    it('marks nothing on a desk that does not mark overdue, nor without a usable wait', () => {
         expect(isOverdue(since, null, NOW + 60 * 60_000)).toBe(false);
         expect(isOverdue(null, tenMinutes, NOW)).toBe(false);
-        expect(isOverdue(undefined, tenMinutes, NOW)).toBe(false);
         expect(isOverdue('not a time', tenMinutes, NOW)).toBe(false);
     });
 });

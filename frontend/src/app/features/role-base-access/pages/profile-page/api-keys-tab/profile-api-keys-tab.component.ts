@@ -15,7 +15,7 @@ import {
     TableRow,
 } from '@shared/components';
 import { ApiKeyStatus } from '@shared/models';
-import { getRelativeTime } from '@shared/utils';
+import { extractServerMessage, getRelativeTime } from '@shared/utils';
 import { EMPTY, switchMap } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 
@@ -103,8 +103,8 @@ export class ProfileApiKeysTabComponent implements OnInit {
     protected readonly maxCountReached = computed(() => this.activeCount() >= this.MAX_PERSONAL_KEYS);
     protected readonly canCreate = computed(() => this.hasActiveOrg() && !this.maxCountReached());
     protected readonly createTooltip = computed(() => {
-        if (!this.hasActiveOrg()) return 'Select an organization to create a key';
-        return this.maxCountReached() ? 'Maximum active keys reached in this organization' : 'Create API key';
+        if (!this.hasActiveOrg()) return 'Select an organization to create an API key';
+        return this.maxCountReached() ? 'Maximum active API keys reached in this organization' : 'Create API key';
     });
 
     protected readonly MAX_PERSONAL_KEYS = 5;
@@ -112,7 +112,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
     protected readonly columns: AppTableColumnDef[] = [
         { key: 'name', label: 'NAME', width: 'minmax(140px, 2fr)' },
         { key: 'orgName', label: 'ORGANIZATION', width: 'minmax(140px, 1.5fr)' },
-        { key: 'key', label: 'KEY', width: 'minmax(120px, 1.2fr)' },
+        { key: 'key', label: 'API KEY', width: 'minmax(120px, 1.2fr)' },
         { key: 'created', label: 'CREATED', width: 'minmax(110px, 1fr)' },
         { key: 'expires', label: 'EXPIRES', width: 'minmax(100px, 1fr)' },
         { key: 'lastUsed', label: 'LAST USED', width: 'minmax(100px, 1fr)' },
@@ -157,7 +157,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
                     this.toast.success(`"${name}" was revoked`);
                     this.createButton().focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to revoke API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to revoke API key'),
             });
     }
 
@@ -177,7 +177,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
                     this.toast.success(`"${name}" was deleted`);
                     this.createButton().focus();
                 },
-                error: (err) => this.toast.error(err.error?.message ?? 'Failed to delete API key'),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to delete API key'),
             });
     }
 
@@ -186,7 +186,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
             .refresh()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                error: (err) => this.toast.error(err.error.message),
+                error: (err) => this.toast.error(extractServerMessage(err) ?? 'Failed to load API keys'),
             });
     }
 

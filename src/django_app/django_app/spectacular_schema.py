@@ -14,7 +14,8 @@ _ORG_HEADER_SECURITY_SCHEME = {
         "to every endpoint that acts in one organization, e.g. /api/permissions/me/; "
         "the operations listing it together with BearerAuth are those endpoints. "
         "A personal API key ignores it and acts in its own organization. "
-        "Click Authorize and enter the id; Swagger sends it wherever it is listed."
+        "Enter the id in the docs page's authorization section; the page sends it "
+        "wherever it is listed."
     ),
 }
 

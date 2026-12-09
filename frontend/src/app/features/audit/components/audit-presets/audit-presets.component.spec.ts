@@ -14,7 +14,6 @@ import { AuditPresetsComponent } from './audit-presets.component';
 
 const PRESETS_URL = '/api/audit-filter-presets/';
 const EXPORT_JOBS_URL = '/api/audit-filter-presets/export-jobs/';
-const JOB_URL = '/api/transfer-jobs/job-1/';
 
 function preset(id: number, name: string): AuditPreset {
     return {
@@ -96,7 +95,7 @@ describe('AuditPresetsComponent export and import', () => {
 
     function refuse(start: ReturnType<HttpTestingController['expectOne']>): void {
         start.flush(
-            { status_code: 429, code: 'too_many_jobs', message: 'Busy.' },
+            { type: 'client_error', errors: [{ code: 'too_many_jobs', detail: 'Busy.', attr: null, context: null }] },
             { status: 429, statusText: 'Too Many Requests' }
         );
         fixture.detectChanges();
@@ -113,25 +112,95 @@ describe('AuditPresetsComponent export and import', () => {
         refuse(start);
     });
 
-    it('exports the selected presets in one job and ends selecting once the server has taken it', async () => {
+    it('exports the selected presets of this tab in one job', () => {
         const start = startSelectedExport();
+
         expect(start.request.body).toEqual({ ids: [1, 2] });
         expect(start.request.params.get('domain')).toBe('user_actions');
-        expect(element.textContent).toContain('2 selected');
+        // Refused, so no job is polled after the test.
+        refuse(start);
+    });
+});
 
-        start.flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
+describe('AuditPresetsComponent save errors', () => {
+    let fixture: ComponentFixture<AuditPresetsComponent>;
+    let element: HTMLElement;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            imports: [AuditPresetsComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: AUDIT_FIELD_CATALOG, useValue: USER_ACTION_FIELD_CATALOG },
+                AuditPresetsStorageService,
+            ],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        TestBed.inject(AuditPresetsStorageService).load();
+        httpMock
+            .expectOne((request) => request.url === PRESETS_URL)
+            .flush({ count: 0, next: null, previous: null, results: [] });
+
+        fixture = TestBed.createComponent(AuditPresetsComponent);
+        fixture.componentRef.setInput('scope', 'mine');
+        fixture.componentRef.setInput('currentFilter', EMPTY_AUDIT_FILTER);
+        element = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
-
-        expect(element.textContent).not.toContain('2 selected');
-        // Ends the job's wait, so no poll is left open after the test.
-        const poll = await vi.waitFor(() => httpMock.expectOne(JOB_URL));
-        poll.flush({ id: 'job-1', kind: 'export', status: 'failed', error: 'Stopped by the test.' });
     });
 
-    it('keeps the selection when the server refuses to start the export', () => {
-        refuse(startSelectedExport());
+    afterEach(() => {
+        httpMock.verify();
+        vi.unstubAllGlobals();
+    });
 
-        expect(element.textContent).toContain('2 selected');
-        expect(buttonWithText(element, 'Export').disabled).toBe(false);
+    function saveNewPreset(name: string): ReturnType<HttpTestingController['expectOne']> {
+        const buttons = (): HTMLButtonElement[] => Array.from(element.querySelectorAll<HTMLButtonElement>('button'));
+        buttons()
+            .find((button) => button.textContent?.trim() === 'Create preset')!
+            .click();
+        fixture.detectChanges();
+        const nameInput = element.querySelector<HTMLInputElement>('#audit-preset-name')!;
+        nameInput.value = name;
+        nameInput.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        buttons()
+            .find((button) => button.textContent?.trim() === 'Save changes')!
+            .click();
+        return httpMock.expectOne((request) => request.method === 'POST' && request.url === PRESETS_URL);
+    }
+
+    function shownError(): string | undefined {
+        return element.querySelector('.preset-form__error')?.textContent?.trim();
+    }
+
+    it('shows the first reason of a refused save, without its field label', () => {
+        const body = {
+            type: 'validation_error',
+            errors: [
+                { code: 'unique', detail: 'A preset with this name already exists.', attr: 'name' },
+                { code: 'invalid', detail: 'Bad.', attr: 'filter_body' },
+            ],
+        };
+        saveNewPreset('Failures').flush(body, { status: 400, statusText: 'Bad Request' });
+        fixture.detectChanges();
+
+        expect(shownError()).toBe('A preset with this name already exists.');
+    });
+
+    it('shows its own words for a failure that is not a refused field', () => {
+        saveNewPreset('Failures').flush(
+            {
+                type: 'server_error',
+                errors: [{ code: 'error', detail: 'Unpredictable error', attr: null, context: null }],
+            },
+            { status: 500, statusText: 'Server Error' }
+        );
+        fixture.detectChanges();
+
+        expect(shownError()).toBe('Could not save the preset.');
     });
 });

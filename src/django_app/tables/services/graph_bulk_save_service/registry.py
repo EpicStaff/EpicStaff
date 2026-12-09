@@ -46,8 +46,10 @@ from tables.services.graph_bulk_save_service.factories import (
 )
 from tables.services.secrets.secret_use_checks import (
     SecretUseCheck,
+    check_agent_node_write,
     check_cdt_node_write,
     check_python_node_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_webhook_trigger_node_write,
 )
@@ -211,12 +213,14 @@ NODE_TYPE_REGISTRY: list[NodeTypeConfig] = [
         "task_node_ids",
         TaskNode,
         TaskNodeBulkSerializer,
+        secret_use_check=check_task_node_write,
     ),
     NodeTypeConfig(
         "agent_node_list",
         "agent_node_ids",
         AgentNode,
         AgentNodeBulkSerializer,
+        secret_use_check=check_agent_node_write,
     ),
 ]
 

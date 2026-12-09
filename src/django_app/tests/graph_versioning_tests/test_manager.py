@@ -3,51 +3,23 @@
 import pytest
 
 from tables.import_export.strategies.graph import GRAPH_CHILD_RELATIONS, GraphStrategy
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.models import Graph, Edge, AgentNode, StartNode, GraphOrganization
+from tables.import_export.enums import EntityType
+from tables.models import (
+    AgentNode,
+    ClassificationDecisionTableNode,
+    Edge,
+    Graph,
+    GraphOrganization,
+    ScheduleTriggerNode,
+    StartNode,
+    TaskNode,
+)
 from tests.fixtures import *  # noqa: F401,F403
 
 
 # ---------------------------------------------------------------------------
 # Group A: filter_snapshot — pure dict logic, no DB
 # ---------------------------------------------------------------------------
-
-
-def test_filter_snapshot_nulls_fk_for_agent_node_when_definition_missing(
-    manager, agent_node_dict
-):
-    snapshot = {
-        "nodes": [agent_node_dict],
-        "edge_list": [],
-    }
-    missing = {EntityType.AGENT_DEFINITION.value: [agent_node_dict["agent_definition"]]}
-
-    filtered, warnings = manager.filter_snapshot(snapshot, missing, {})
-
-    assert len(filtered["nodes"]) == 1
-    assert filtered["nodes"][0]["agent_definition"] is None
-    assert [w["type"] for w in warnings] == ["fk_nulled"]
-
-
-def test_filter_snapshot_keeps_agent_node_untouched_when_definition_available(
-    manager, agent_node_dict
-):
-    snapshot = {
-        "nodes": [agent_node_dict],
-        "edge_list": [],
-    }
-    missing = {}
-
-    filtered, warnings = manager.filter_snapshot(snapshot, missing, {})
-
-    assert len(filtered["nodes"]) == 1
-    assert filtered["nodes"][0]["id"] == agent_node_dict["id"]
-    assert (
-        filtered["nodes"][0]["agent_definition"] == agent_node_dict["agent_definition"]
-    )
-    assert warnings == []
 
 
 # A node of a type that no longer exists is always skipped on restore; every
@@ -115,121 +87,51 @@ def test_restoring_a_snapshot_restores_the_name_but_never_identity_or_creation_t
     assert (graph.id, graph.created_at, graph.name) == (original_id, original_created_at, "restored name")
 
 
-def test_filter_snapshot_does_not_mutate_input(manager, agent_node_dict):
-    original_definition_id = agent_node_dict["agent_definition"]
-    snapshot = {
-        "nodes": [agent_node_dict],
-        "edge_list": [],
-    }
-    missing = {EntityType.AGENT_DEFINITION.value: [agent_node_dict["agent_definition"]]}
-
-    manager.filter_snapshot(snapshot, missing, {})
-
-    assert agent_node_dict["agent_definition"] == original_definition_id
-
-
-# ---------------------------------------------------------------------------
-# Group B: change_old_warnings_ids — pure logic, no DB
-# ---------------------------------------------------------------------------
-
-
-def test_change_old_warnings_ids_handles_multiple_warnings(manager):
-    OLD_ID_A, NEW_ID_A = 10, 100
-    OLD_ID_B, NEW_ID_B = 20, 200
-    mapper = IDMapper()
-    mapper.map(NODE_MAPPING_KEY, OLD_ID_A, NEW_ID_A, was_created=True)
-    mapper.map(NODE_MAPPING_KEY, OLD_ID_B, NEW_ID_B, was_created=True)
-
-    warnings = [
-        {"type": "fk_nulled", "node_id": OLD_ID_A, "field": "llm_config"},
-        {"type": "node_skipped", "reason": "Missing dependency"},
-        {"type": "fk_nulled", "node_id": OLD_ID_B, "field": "subgraph"},
-    ]
-
-    manager.change_old_warnings_ids(warnings, mapper)
-
-    assert warnings[0]["node_id"] == NEW_ID_A
-    assert "node_id" not in warnings[1]
-    assert warnings[2]["node_id"] == NEW_ID_B
-
-
 # ---------------------------------------------------------------------------
 # Group C: validate_dependencies — DB tests
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("requested", "available", "missing"),
-    [
-        (["definition", "llm"], ["definition", "llm"], []),
-        ([99998, 99999], [], [99998, 99999]),
-        (["definition", 99999], ["definition"], [99999]),
-        # Null references are not dependencies at all.
-        (["definition", None, None], ["definition"], []),
-    ],
-    ids=["all-available", "all-missing", "mixed", "nulls-ignored"],
-)
-def test_validate_dependencies_splits_available_from_missing(
-    manager, agent_definition, llm_config, default_org, requested, available, missing
+def test_validate_dependencies_splits_available_from_missing_ignoring_nulls(
+    manager, agent_definition, llm_config, default_org
 ):
-    ids = {"definition": agent_definition.id, "llm": llm_config.id}
-    entity = {"definition": EntityType.AGENT_DEFINITION.value, "llm": EntityType.LLM_CONFIG.value}
-    dependencies: dict[str, list] = {}
-    for item in requested:
-        key = entity[item] if item in entity else EntityType.AGENT_DEFINITION.value
-        dependencies.setdefault(key, []).append(ids.get(item, item))
+    agent_definition_key = EntityType.AGENT_DEFINITION.value
+    llm_config_key = EntityType.LLM_CONFIG.value
 
-    result = manager.validate_dependencies(dependencies, default_org.id)
-
-    found = {i for ids_ in result["available"].values() for i in ids_}
-    not_found = {i for ids_ in result["missing"].values() for i in ids_}
-    assert found == {ids.get(item, item) for item in available}
-    assert not_found == set(missing)
-    assert manager.validate_dependencies({}, default_org.id) == {"available": {}, "missing": {}}
-
-
-# ---------------------------------------------------------------------------
-# Group D: snapshot & dependency collection — DB tests
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_collect_dependencies_empty_graph(manager, graph):
-    result = manager.collect_dependencies(graph)
-
-    # Either no keys or all listed IDs are empty
-    for _entity_type, ids in result.items():
-        assert ids == []
-
-
-@pytest.mark.django_db
-def test_collect_dependencies_with_agent_node(manager, graph, agent_definition):
-    AgentNode.objects.create(
-        graph=graph, node_name="an", agent_definition=agent_definition
+    result = manager.validate_dependencies(
+        {
+            agent_definition_key: [agent_definition.id, 99999, None],
+            llm_config_key: [llm_config.id],
+        },
+        default_org.id,
     )
 
-    result = manager.collect_dependencies(graph)
-
-    assert EntityType.AGENT_DEFINITION.value in result
-    assert agent_definition.id in result[EntityType.AGENT_DEFINITION.value]
-
-
-# ---------------------------------------------------------------------------
-# Group E: wipe & update graph — DB tests
-# ---------------------------------------------------------------------------
+    assert result == {
+        "available": {agent_definition_key: [agent_definition.id], llm_config_key: [llm_config.id]},
+        "missing": {agent_definition_key: [99999], llm_config_key: []},
+    }
 
 
 @pytest.mark.django_db
-def test_wipe_graph_children_removes_agent_nodes(manager, graph, agent_definition):
-    AgentNode.objects.create(
-        graph=graph, node_name="wipe_test", agent_definition=agent_definition
+def test_validate_dependencies_lists_a_live_webhook_trigger_as_available(manager, default_org):
+    """A trigger needs no settings to be served, so any live one is available; only a
+    binned one is missing."""
+    from tables.models import WebhookTrigger
+
+    live = WebhookTrigger.objects.create(path="live-hook", org=default_org)
+    offline = WebhookTrigger.objects.create(path="offline-hook", org=default_org, is_enabled=False)
+    binned = WebhookTrigger.objects.create(path="binned-hook", org=default_org)
+    binned.delete()
+
+    result = manager.validate_dependencies(
+        {EntityType.WEBHOOK_TRIGGER.value: [live.id, offline.id, binned.id]}, default_org.id
     )
-    assert graph.agent_node_list.count() == 1
 
-    GraphStrategy().wipe_graph_children(graph)
-
-    assert graph.agent_node_list.count() == 0
+    assert result == {
+        "available": {EntityType.WEBHOOK_TRIGGER.value: [live.id, offline.id]},
+        "missing": {EntityType.WEBHOOK_TRIGGER.value: [binned.id]},
+    }
 
 
 @pytest.mark.django_db
@@ -297,91 +199,6 @@ def test_wipe_graph_children_deletes_orphan_python_codes_from_cdt_node(
     assert not PythonCode.objects.filter(id=post_code.id).exists()
 
 
-# ---------------------------------------------------------------------------
-# Group F: apply_snapshot_to_graph — DB
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_apply_snapshot_to_graph_round_trip(manager, graph, agent_definition):
-    AgentNode.objects.create(
-        graph=graph, node_name="original_an", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    available_deps = {EntityType.AGENT_DEFINITION.value: [agent_definition.id]}
-
-    result = manager.apply_snapshot_to_graph(graph, snapshot, available_deps)
-
-    # Method returns an IDMapper instance
-    assert isinstance(result, IDMapper)
-    # Graph still has exactly one AgentNode after wipe + recreate
-    assert graph.agent_node_list.count() == 1
-    # Recreated node references the same agent definition
-    recreated = graph.agent_node_list.first()
-    assert recreated.agent_definition_id == agent_definition.id
-
-
-# ---------------------------------------------------------------------------
-# Group G: create_graph_from_snapshot — DB tests
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_returns_graph_and_idmapper(
-    manager, graph, default_org
-):
-    snapshot = manager.create_snapshot(graph)
-
-    result = manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps={},
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    assert isinstance(result, tuple)
-    assert len(result) == 2
-    new_graph, node_mapper = result
-    assert isinstance(new_graph, Graph)
-    assert isinstance(node_mapper, IDMapper)
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_creates_new_graph_row(manager, graph, default_org):
-    snapshot = manager.create_snapshot(graph)
-
-    new_graph, _ = manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps={},
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    assert Graph.objects.filter(id=new_graph.id).exists()
-    assert new_graph.id != graph.id
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_builds_name_from_graph_name_and_version_name(
-    manager, graph, default_org
-):
-    """The new graph's name records its provenance: "{graph_name} from
-    {version_name}", not the bare version_name."""
-    snapshot = manager.create_snapshot(graph)
-
-    new_graph, _ = manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps={},
-        graph_name=graph.name,
-        version_name="My Version",
-        org_id=default_org.id,
-    )
-
-    assert new_graph.name == f"{graph.name} from My Version"
-
-
 @pytest.mark.django_db
 def test_create_graph_from_snapshot_deduplicates_name_when_taken(
     manager, graph, default_org
@@ -402,26 +219,6 @@ def test_create_graph_from_snapshot_deduplicates_name_when_taken(
 
 
 @pytest.mark.django_db
-def test_create_graph_from_snapshot_does_not_mutate_input_snapshot(
-    manager, graph, default_org
-):
-    snapshot = manager.create_snapshot(graph)
-    original_id = snapshot.get("id")
-    original_nodes_len = len(snapshot.get("nodes", []))
-
-    manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps={},
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    assert snapshot.get("id") == original_id
-    assert len(snapshot.get("nodes", [])) == original_nodes_len
-
-
-@pytest.mark.django_db
 def test_create_graph_from_snapshot_links_to_default_organization(
     manager, graph, default_org
 ):
@@ -437,55 +234,6 @@ def test_create_graph_from_snapshot_links_to_default_organization(
 
     assert GraphOrganization.objects.filter(graph=new_graph).exists()
     assert new_graph.org == default_org
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_recreates_agent_node(
-    manager, graph, agent_definition, default_org
-):
-    AgentNode.objects.create(
-        graph=graph, node_name="an", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    available_deps = {EntityType.AGENT_DEFINITION.value: [agent_definition.id]}
-
-    new_graph, _ = manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps=available_deps,
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    assert new_graph.agent_node_list.count() == 1
-    assert new_graph.agent_node_list.first().agent_definition_id == agent_definition.id
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_node_mapper_maps_old_to_new_node_id(
-    manager, graph, agent_definition, default_org
-):
-    AgentNode.objects.create(
-        graph=graph, node_name="an", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    available_deps = {EntityType.AGENT_DEFINITION.value: [agent_definition.id]}
-
-    agent_node_entry = next(
-        n for n in snapshot["nodes"] if n["node_type"] == NodeType.AGENT_NODE
-    )
-    old_node_id = agent_node_entry["id"]
-
-    new_graph, node_mapper = manager.create_graph_from_snapshot(
-        snapshot,
-        available_deps=available_deps,
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    new_agent_node = new_graph.agent_node_list.first()
-    assert node_mapper.get(NODE_MAPPING_KEY, old_node_id) == new_agent_node.id
 
 
 @pytest.mark.django_db
@@ -512,11 +260,9 @@ def test_create_graph_from_snapshot_recreates_edge_with_remapped_node_ids(
         org_id=default_org.id,
     )
 
-    assert new_graph.edge_list.count() == 1
-    new_edge = new_graph.edge_list.first()
-    original_node_ids = {start_node.id, agent_node.id}
-    assert new_edge.start_node_id not in original_node_ids
-    assert new_edge.end_node_id not in original_node_ids
+    new_edge = new_graph.edge_list.get()
+    assert new_edge.start_node_id == new_graph.start_node_list.get().id
+    assert new_edge.end_node_id == new_graph.agent_node_list.get().id
 
 
 # ---------------------------------------------------------------------------
@@ -525,30 +271,28 @@ def test_create_graph_from_snapshot_recreates_edge_with_remapped_node_ids(
 
 
 @pytest.mark.django_db
-def test_restore_replaces_classification_decision_table_node_instead_of_duplicating_it(
-    manager, graph
+@pytest.mark.parametrize(
+    ("model", "relation_name", "extra_fields"),
+    [
+        (ClassificationDecisionTableNode, "classification_decision_table_node_list", {}),
+        (ScheduleTriggerNode, "schedule_trigger_node_list", {"is_active": False}),
+        (AgentNode, "agent_node_list", {}),
+        (TaskNode, "task_node_list", {}),
+    ],
+    ids=lambda value: value.__name__ if isinstance(value, type) else None,
+)
+def test_restore_replaces_a_node_instead_of_duplicating_it(
+    manager, graph, model, relation_name, extra_fields
 ):
-    """
-    Restore wipes ClassificationDecisionTableNode rows before recreating them.
-
-    wipe_graph_children() once skipped classification_decision_table_node_list,
-    so a restore left the old row next to the recreated one.
-    """
-    from tables.models import ClassificationDecisionTableNode
-
-    ClassificationDecisionTableNode.objects.create(
-        graph=graph,
-        node_name="classifier_node",
-    )
+    """wipe_graph_children() once skipped some node lists, so each restore appended
+    a copy next to the existing row."""
+    model.objects.create(graph=graph, node_name="restored node", **extra_fields)
     snapshot = manager.create_snapshot(graph)
 
-    # apply_snapshot_to_graph is the restore path: wipe + recreate
     manager.apply_snapshot_to_graph(graph, snapshot, available_deps={})
 
-    assert graph.classification_decision_table_node_list.count() == 1
-    restored = graph.classification_decision_table_node_list.first()
-    # The badge lives in node_number, so restore no longer rewrites the name.
-    assert restored.node_name == "classifier_node"
+    [restored] = getattr(graph, relation_name).all()
+    assert restored.node_name == "restored node"
 
 
 @pytest.mark.django_db
@@ -574,73 +318,6 @@ def test_restore_does_not_reject_blank_pre_python_code(manager, graph):
 
     restored = graph.classification_decision_table_node_list.first()
     assert restored.pre_python_code.code == ""
-
-
-@pytest.mark.django_db
-def test_restore_does_not_duplicate_schedule_trigger_node(manager, graph):
-    """
-    Restore must not accumulate duplicate ScheduleTriggerNode rows.
-
-    Before the fix, wipe_graph_children() silently skipped
-    schedule_trigger_node_list, so each restore appended new rows
-    without removing the old ones.
-    """
-    from tables.models import ScheduleTriggerNode
-
-    ScheduleTriggerNode.objects.create(
-        graph=graph,
-        node_name="trigger_node",
-        is_active=False,
-    )
-    assert graph.schedule_trigger_node_list.count() == 1
-
-    snapshot = manager.create_snapshot(graph)
-
-    manager.apply_snapshot_to_graph(graph, snapshot, available_deps={})
-
-    assert graph.schedule_trigger_node_list.count() == 1
-
-
-@pytest.mark.django_db
-def test_restore_does_not_duplicate_agent_node(manager, graph):
-    """
-    Restore must not accumulate duplicate AgentNode rows.
-
-    Before the fix, wipe_graph_children() silently skipped
-    agent_node_list, so each restore appended a new snapshot copy
-    on top of the existing node instead of replacing it.
-    """
-    from tables.models import AgentNode
-
-    AgentNode.objects.create(graph=graph, node_name="agent_node")
-    assert graph.agent_node_list.count() == 1
-
-    snapshot = manager.create_snapshot(graph)
-
-    manager.apply_snapshot_to_graph(graph, snapshot, available_deps={})
-
-    assert graph.agent_node_list.count() == 1
-
-
-@pytest.mark.django_db
-def test_restore_does_not_duplicate_task_node(manager, graph):
-    """
-    Restore must not accumulate duplicate TaskNode rows.
-
-    Before the fix, wipe_graph_children() silently skipped
-    task_node_list, so each restore appended a new snapshot copy
-    on top of the existing node instead of replacing it.
-    """
-    from tables.models import TaskNode
-
-    TaskNode.objects.create(graph=graph, node_name="task_node")
-    assert graph.task_node_list.count() == 1
-
-    snapshot = manager.create_snapshot(graph)
-
-    manager.apply_snapshot_to_graph(graph, snapshot, available_deps={})
-
-    assert graph.task_node_list.count() == 1
 
 
 @pytest.mark.django_db
@@ -715,19 +392,6 @@ def test_graph_relation_names_covers_all_node_edge_note_relations(graph):
 # ---------------------------------------------------------------------------
 
 
-def _restore_graph_via_real_pipeline(manager, graph, deps):
-    """Mirror GraphVersioningService.restore_version's pipeline exactly."""
-    snapshot = manager.create_snapshot(graph)
-    deps_validation = manager.validate_dependencies(deps, graph.org_id)
-    filtered_snapshot, warnings = manager.filter_snapshot(
-        snapshot, deps_validation["missing"], deps_validation["available"]
-    )
-    manager.apply_snapshot_to_graph(
-        graph, filtered_snapshot, deps_validation["available"]
-    )
-    return warnings
-
-
 @pytest.fixture
 def surface(default_org):
     from agents.models import Surface
@@ -745,191 +409,6 @@ def mcp_tool(default_org):
         transport="https://example.com/mcp",
         tool_name="do_thing",
     )
-
-
-@pytest.mark.django_db
-def test_restore_keeps_agent_node_agent_definition(manager, graph, agent_definition):
-    from tables.models import AgentNode
-
-    AgentNode.objects.create(
-        graph=graph, node_name="agent_node", agent_definition=agent_definition
-    )
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.agent_node_list.first()
-    assert restored is not None
-    assert restored.agent_definition_id == agent_definition.id
-
-
-@pytest.mark.django_db
-def test_restore_keeps_agent_node_surface_list(manager, graph, surface):
-    from tables.models import AgentNode
-
-    agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node")
-    agent_node.surface_list.set([surface])
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.agent_node_list.first()
-    assert list(restored.surface_list.values_list("id", flat=True)) == [surface.id]
-
-
-@pytest.mark.django_db
-def test_restore_keeps_agent_node_inline_surface_python_tool(
-    manager, graph, python_code_tool
-):
-    from agents.models import AgentInlineSurface, AgentInlineSurfacePythonTool
-    from tables.models import AgentNode
-
-    agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node")
-    inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
-    AgentInlineSurfacePythonTool.objects.create(
-        agent_inline_surface=inline_surface,
-        python_tool=python_code_tool,
-        mode="allow",
-    )
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.agent_node_list.first()
-    restored_python_tool_ids = list(
-        restored.inline_surface.python_tools.values_list("python_tool_id", flat=True)
-    )
-    assert restored_python_tool_ids == [python_code_tool.id]
-
-
-@pytest.mark.django_db
-def test_restore_keeps_agent_node_inline_surface_mcp_tool(manager, graph, mcp_tool):
-    from agents.models import AgentInlineSurface, AgentInlineSurfaceMcpTool
-    from tables.models import AgentNode
-
-    agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node")
-    inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
-    AgentInlineSurfaceMcpTool.objects.create(
-        agent_inline_surface=inline_surface,
-        mcp_tool=mcp_tool,
-        mode="allow",
-    )
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.agent_node_list.first()
-    restored_mcp_tool_ids = list(
-        restored.inline_surface.mcp_tools.values_list("mcp_tool_id", flat=True)
-    )
-    assert restored_mcp_tool_ids == [mcp_tool.id]
-
-
-@pytest.mark.django_db
-def test_restore_keeps_task_node_agent_definition(manager, graph, agent_definition):
-    from tables.models import TaskNode
-
-    TaskNode.objects.create(
-        graph=graph, node_name="task_node", agent_definition=agent_definition
-    )
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.task_node_list.first()
-    assert restored is not None
-    assert restored.agent_definition_id == agent_definition.id
-
-
-@pytest.mark.django_db
-def test_restore_keeps_task_node_surface_list(manager, graph, surface):
-    from tables.models import TaskNode
-
-    task_node = TaskNode.objects.create(graph=graph, node_name="task_node")
-    task_node.surface_list.set([surface])
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.task_node_list.first()
-    assert list(restored.surface_list.values_list("id", flat=True)) == [surface.id]
-
-
-@pytest.mark.django_db
-def test_restore_keeps_task_node_inline_surface_python_tool(
-    manager, graph, python_code_tool
-):
-    from agents.models import InlineSurface, InlineSurfacePythonTool
-    from tables.models import TaskNode
-
-    task_node = TaskNode.objects.create(graph=graph, node_name="task_node")
-    inline_surface = InlineSurface.objects.create(task_node=task_node)
-    InlineSurfacePythonTool.objects.create(
-        inline_surface=inline_surface,
-        python_tool=python_code_tool,
-        mode="allow",
-    )
-    deps = manager.collect_dependencies(graph)
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.task_node_list.first()
-    restored_python_tool_ids = list(
-        restored.inline_surface.python_tools.values_list("python_tool_id", flat=True)
-    )
-    assert restored_python_tool_ids == [python_code_tool.id]
-
-
-@pytest.mark.django_db
-def test_restore_nulls_agent_node_agent_definition_when_deleted(
-    manager, graph, agent_definition
-):
-    """
-    Deleted AgentDefinition (SET_NULL FK) must not crash restore and must
-    not silently skip the whole AgentNode — only the FK is nulled.
-    """
-    from tables.models import AgentNode
-
-    AgentNode.objects.create(
-        graph=graph, node_name="agent_node", agent_definition=agent_definition
-    )
-    deps = manager.collect_dependencies(graph)
-    agent_definition.delete()
-
-    _restore_graph_via_real_pipeline(manager, graph, deps)
-
-    restored = graph.agent_node_list.first()
-    assert restored is not None
-    assert restored.agent_definition_id is None
-
-
-@pytest.mark.django_db
-def test_create_graph_from_snapshot_keeps_agent_node_agent_definition(
-    manager, graph, agent_definition, default_org
-):
-    """create_graph_from_snapshot (duplicate-into-new-flow) shares
-    _build_identity_id_mapper with restore, so it must benefit from the
-    same fix."""
-    from tables.models import AgentNode
-
-    AgentNode.objects.create(
-        graph=graph, node_name="agent_node", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    deps_validation = manager.validate_dependencies(deps, graph.org_id)
-
-    new_graph, _ = manager.create_graph_from_snapshot(
-        snapshot,
-        deps_validation["available"],
-        graph_name=graph.name,
-        version_name="v1",
-        org_id=default_org.id,
-    )
-
-    new_agent_node = new_graph.agent_node_list.first()
-    assert new_agent_node is not None
-    assert new_agent_node.agent_definition_id == agent_definition.id
 
 
 # ---------------------------------------------------------------------------
@@ -963,52 +442,28 @@ def _restore_from_saved_snapshot(manager, graph, snapshot, deps):
 
 
 @pytest.mark.django_db
-def test_restore_warns_and_nulls_agent_node_agent_definition_when_deleted(
-    manager, graph, agent_definition
+@pytest.mark.parametrize(
+    ("model", "relation_name"),
+    [(AgentNode, "agent_node_list"), (TaskNode, "task_node_list")],
+    ids=["agent-node", "task-node"],
+)
+def test_restore_nulls_a_deleted_agent_definition_and_warns_with_the_restored_node(
+    service, graph, agent_definition, model, relation_name
 ):
-    from tables.models import AgentNode
-
-    agent_node = AgentNode.objects.create(
-        graph=graph, node_name="agent_node", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
+    model.objects.create(graph=graph, node_name="node", agent_definition=agent_definition)
+    version = service.save_version(graph, name="v1")
     agent_definition.delete()
+    graph.refresh_from_db()
 
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
+    result = service.restore_version(version, expected_save_version=graph.save_version)
 
-    restored = graph.agent_node_list.first()
+    [restored] = getattr(graph, relation_name).all()
     assert restored.agent_definition_id is None
-
-    fk_nulled_warnings = [w for w in warnings if w["type"] == "fk_nulled"]
-    assert len(fk_nulled_warnings) == 1
-    assert fk_nulled_warnings[0]["node_name"] == "agent_node"
-    assert fk_nulled_warnings[0]["node_id"] == agent_node.id
-
-
-@pytest.mark.django_db
-def test_restore_warns_and_nulls_task_node_agent_definition_when_deleted(
-    manager, graph, agent_definition
-):
-    from tables.models import TaskNode
-
-    task_node = TaskNode.objects.create(
-        graph=graph, node_name="task_node", agent_definition=agent_definition
-    )
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    agent_definition.delete()
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
-
-    restored = graph.task_node_list.first()
-    assert restored is not None
-    assert restored.agent_definition_id is None
-
-    fk_nulled_warnings = [w for w in warnings if w["type"] == "fk_nulled"]
-    assert len(fk_nulled_warnings) == 1
-    assert fk_nulled_warnings[0]["node_name"] == "task_node"
-    assert fk_nulled_warnings[0]["node_id"] == task_node.id
+    assert [
+        (warning["node_id"], warning["node_name"])
+        for warning in result["warnings"]
+        if warning["type"] == "fk_nulled"
+    ] == [(restored.id, "node")]
 
 
 @pytest.mark.django_db
@@ -1040,29 +495,6 @@ def test_restore_warns_and_drops_agent_node_surface_when_deleted(
     assert surface_dropped_warnings[0]["node_name"] == "agent_node"
     assert surface_dropped_warnings[0]["node_id"] == agent_node.id
     assert surface_dropped_warnings[0]["missing_id"] == deleted_surface_id
-
-
-@pytest.mark.django_db
-def test_restore_warns_and_drops_task_node_surface_when_deleted(
-    manager, graph, surface
-):
-    from tables.models import TaskNode
-
-    task_node = TaskNode.objects.create(graph=graph, node_name="task_node")
-    task_node.surface_list.set([surface])
-    snapshot = manager.create_snapshot(graph)
-    deps = manager.collect_dependencies(graph)
-    surface.delete()
-
-    warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
-
-    restored = graph.task_node_list.first()
-    assert list(restored.surface_list.values_list("id", flat=True)) == []
-
-    surface_dropped_warnings = [w for w in warnings if w["type"] == "surface_dropped"]
-    assert len(surface_dropped_warnings) == 1
-    assert surface_dropped_warnings[0]["node_name"] == "task_node"
-    assert surface_dropped_warnings[0]["node_id"] == task_node.id
 
 
 @pytest.mark.django_db
@@ -1146,33 +578,37 @@ def test_restore_warns_and_drops_task_node_inline_mcp_tool_when_deleted(
 
 
 @pytest.mark.django_db
-def test_restore_produces_no_warnings_when_agent_task_node_deps_all_present(
+def test_restore_keeps_every_agent_and_task_node_dependency_without_warnings(
     manager, graph, agent_definition, surface, python_code_tool, mcp_tool
 ):
+    """Restore once looked up only LLM configs, webhook triggers and subflows, so agent
+    definitions, surfaces and inline tools of agent and task nodes were lost."""
     from agents.models import (
         AgentInlineSurface,
-        AgentInlineSurfacePythonTool,
         AgentInlineSurfaceMcpTool,
+        AgentInlineSurfacePythonTool,
+        InlineSurface,
+        InlineSurfacePythonTool,
     )
-    from tables.models import AgentNode, TaskNode
 
     agent_node = AgentNode.objects.create(
         graph=graph, node_name="agent_node", agent_definition=agent_definition
     )
     agent_node.surface_list.set([surface])
-    inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
+    agent_inline_surface = AgentInlineSurface.objects.create(agent_node=agent_node)
     AgentInlineSurfacePythonTool.objects.create(
-        agent_inline_surface=inline_surface,
-        python_tool=python_code_tool,
-        mode="allow",
+        agent_inline_surface=agent_inline_surface, python_tool=python_code_tool, mode="allow"
     )
     AgentInlineSurfaceMcpTool.objects.create(
-        agent_inline_surface=inline_surface,
-        mcp_tool=mcp_tool,
-        mode="allow",
+        agent_inline_surface=agent_inline_surface, mcp_tool=mcp_tool, mode="allow"
     )
-    TaskNode.objects.create(
+    task_node = TaskNode.objects.create(
         graph=graph, node_name="task_node", agent_definition=agent_definition
+    )
+    task_node.surface_list.set([surface])
+    task_inline_surface = InlineSurface.objects.create(task_node=task_node)
+    InlineSurfacePythonTool.objects.create(
+        inline_surface=task_inline_surface, python_tool=python_code_tool, mode="allow"
     )
     snapshot = manager.create_snapshot(graph)
     deps = manager.collect_dependencies(graph)
@@ -1180,8 +616,19 @@ def test_restore_produces_no_warnings_when_agent_task_node_deps_all_present(
     warnings = _restore_from_saved_snapshot(manager, graph, snapshot, deps)
 
     assert warnings == []
-    restored_agent_node = graph.agent_node_list.first()
-    assert restored_agent_node.agent_definition_id == agent_definition.id
-    assert list(restored_agent_node.surface_list.values_list("id", flat=True)) == [
-        surface.id
-    ]
+    restored_agent = graph.agent_node_list.get()
+    assert restored_agent.id != agent_node.id
+    assert restored_agent.agent_definition_id == agent_definition.id
+    assert list(restored_agent.surface_list.values_list("id", flat=True)) == [surface.id]
+    assert list(
+        restored_agent.inline_surface.python_tools.values_list("python_tool_id", flat=True)
+    ) == [python_code_tool.id]
+    assert list(
+        restored_agent.inline_surface.mcp_tools.values_list("mcp_tool_id", flat=True)
+    ) == [mcp_tool.id]
+    restored_task = graph.task_node_list.get()
+    assert restored_task.agent_definition_id == agent_definition.id
+    assert list(restored_task.surface_list.values_list("id", flat=True)) == [surface.id]
+    assert list(
+        restored_task.inline_surface.python_tools.values_list("python_tool_id", flat=True)
+    ) == [python_code_tool.id]

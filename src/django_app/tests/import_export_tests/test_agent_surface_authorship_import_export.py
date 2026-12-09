@@ -109,24 +109,11 @@ def test_export_carries_no_author_or_org_for_agent_definition_and_surface(source
 
 
 @pytest.mark.django_db
-def test_import_authors_new_agent_definition_and_surfaces_with_importer(
-    client_as, admin_beta, beta, source_flow
-):
-    response = _import_flow(client_as(admin_beta), beta, _export(source_flow))
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    imported_definition = AgentDefinition.objects.get(org=beta)
-    imported_surfaces = Surface.objects.filter(org=beta)
-    assert imported_definition.created_by_id == admin_beta.id
-    assert imported_surfaces.count() == 2
-    assert set(imported_surfaces.values_list("created_by_id", flat=True)) == {admin_beta.id}
-
-
-@pytest.mark.django_db
-def test_import_file_cannot_choose_agent_definition_or_surface_author(
+def test_import_authors_and_last_edits_new_agent_definition_and_surfaces_with_importer(
     client_as, admin_beta, member_only, beta, source_flow
 ):
     export_data = _export(source_flow)
+    # The file cannot choose the author or org of what it creates.
     for entity_type in (EntityType.AGENT_DEFINITION, EntityType.SURFACE):
         for entity_data in export_data[entity_type]:
             entity_data[AUTHOR_KEY] = member_only.id
@@ -135,22 +122,10 @@ def test_import_file_cannot_choose_agent_definition_or_surface_author(
     response = _import_flow(client_as(admin_beta), beta, export_data)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert AgentDefinition.objects.get(org=beta).created_by_id == admin_beta.id
-    assert set(Surface.objects.filter(org=beta).values_list("created_by_id", flat=True)) == {
-        admin_beta.id
-    }
-
-
-@pytest.mark.django_db
-def test_import_records_importer_as_last_editor_of_agent_definition_and_surfaces(
-    client_as, admin_beta, beta, source_flow
-):
-    response = _import_flow(client_as(admin_beta), beta, _export(source_flow))
-
-    assert response.status_code == status.HTTP_200_OK, response.content
     owned_surface = Surface.objects.get(org=beta, owner_agent__isnull=False)
     shared_surface = Surface.objects.get(org=beta, owner_agent__isnull=True)
     for resource in (AgentDefinition.objects.get(org=beta), owned_surface, shared_surface):
+        assert resource.created_by_id == admin_beta.id, resource
         assert _last_edit_of(resource).edited_by_id == admin_beta.id, resource
 
 

@@ -1,10 +1,7 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
-import { ESCAPE } from '@angular/cdk/keycodes';
-import { OverlayContainer } from '@angular/cdk/overlay';
-import { ApplicationRef } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogService } from '@shared/components';
 import { RealtimeChannel } from '@shared/models';
 import { RealtimeChannelService } from '@shared/services';
 import { of, Subject } from 'rxjs';
@@ -15,73 +12,19 @@ import { AgentDefinitionsApiService } from '../../../agent-definitions/services/
 import { AddEditChannelDialogComponent } from './add-edit-channel-dialog/add-edit-channel-dialog.component';
 import { VoiceSettingsSectionComponent } from './voice-settings-section.component';
 
-function channel(id: number, overrides: Partial<RealtimeChannel> = {}): RealtimeChannel {
-    return {
-        id,
-        name: `Support line ${id}`,
-        channel_type: 'twilio',
-        token: `token-${id}`,
-        realtime_agent: null,
-        realtime_agent_definition: null,
-        is_enabled: true,
-        created_by: { id: 1, display_name: 'Ivan Bohun', avatar_url: null },
-        created_at: '2026-03-12T13:28:23Z',
-        last_edited_by: null,
-        last_edited_at: null,
-        ...overrides,
-    };
-}
-
-const CHANNEL = channel(8);
-
-function configure(canWrite: boolean, channels: RealtimeChannel[], open?: ReturnType<typeof vi.fn>): void {
-    TestBed.configureTestingModule({
-        providers: [
-            provideRouter([]),
-            {
-                provide: RealtimeChannelService,
-                useValue: { getChannels: () => of(channels), channelsChanged$: new Subject<void>() },
-            },
-            { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
-            { provide: ConfirmationDialogService, useValue: {} },
-            { provide: ToastService, useValue: {} },
-            { provide: PermissionsService, useValue: { can: () => canWrite } },
-            ...(open ? [{ provide: AuthorshipDetailsDialogService, useValue: { open } }] : []),
-        ],
-    });
-}
-
-function render(
-    canWrite: boolean,
-    channels: RealtimeChannel[] = [CHANNEL]
-): {
-    fixture: ComponentFixture<VoiceSettingsSectionComponent>;
-    overlay: HTMLElement;
-    open: ReturnType<typeof vi.fn>;
-} {
-    const open = vi.fn();
-    configure(canWrite, channels, open);
-    const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
-    fixture.detectChanges();
-    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
-    return { fixture, overlay, open };
-}
-
-function moreButtons(host: HTMLElement): HTMLButtonElement[] {
-    return Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="More actions"]'));
-}
-
-function viewDetailsItem(overlay: HTMLElement): HTMLButtonElement | null {
-    return overlay.querySelector<HTMLButtonElement>('[role="menuitem"]');
-}
-
-/** CDK menus read the legacy `keyCode`, which a synthetic `KeyboardEvent` cannot be constructed with. */
-function pressKey(target: HTMLElement, key: string, keyCode: number): KeyboardEvent {
-    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'keyCode', { get: () => keyCode });
-    target.dispatchEvent(event);
-    return event;
-}
+const CHANNEL: RealtimeChannel = {
+    id: 8,
+    name: 'Support line 8',
+    channel_type: 'twilio',
+    token: 'token-8',
+    realtime_agent: null,
+    realtime_agent_definition: null,
+    is_enabled: true,
+    created_by: null,
+    created_at: null,
+    last_edited_by: null,
+    last_edited_at: null,
+};
 
 // jsdom has no ResizeObserver; the overflow directive behind the header's <app-button> only needs it to exist.
 class ResizeObserverStub {
@@ -90,65 +33,31 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-afterEach(() => vi.unstubAllGlobals());
+describe('VoiceSettingsSectionComponent', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
 
-describe('VoiceSettingsSectionComponent "View Details"', () => {
-    it('puts the ⋮ button before Edit and Delete', () => {
-        const { fixture } = render(true);
-        const actions = (fixture.nativeElement as HTMLElement).querySelectorAll('.channel-card__action');
-
-        expect(Array.from(actions, (action) => action.getAttribute('aria-label'))).toEqual([
-            'More actions',
-            'Edit Support line 8',
-            'Delete Support line 8',
-        ]);
-    });
-
-    it('offers "View Details" to a user who can only read voice channels', () => {
-        const { fixture, overlay } = render(false);
-        const host = fixture.nativeElement as HTMLElement;
-
-        expect(host.querySelectorAll('.channel-card__action')).toHaveLength(1);
-        moreButtons(host)[0].click();
-        fixture.detectChanges();
-
-        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View Details');
-    });
-
-    it('marks the ⋮ button active while its menu is open', () => {
-        const { fixture } = render(true);
-        const trigger = moreButtons(fixture.nativeElement)[0];
-
-        trigger.click();
-        fixture.detectChanges();
-
-        expect(trigger.classList).toContain('channel-card__action--active');
-        expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    });
-
-    it('opens "Channel Details" with the channel of the chosen row, closing back to its ⋮ button', () => {
-        const second = channel(9, { created_by: null, created_at: null });
-        const { fixture, overlay, open } = render(true, [CHANNEL, second]);
-        const trigger = moreButtons(fixture.nativeElement)[1];
-
-        trigger.click();
-        fixture.detectChanges();
-        viewDetailsItem(overlay)!.click();
-        fixture.detectChanges();
-
-        expect(open).toHaveBeenCalledExactlyOnceWith('Channel Details', second, trigger);
-        expect(viewDetailsItem(overlay)).toBeNull();
-        expect(trigger.classList).not.toContain('channel-card__action--active');
-    });
-});
-
-describe('VoiceSettingsSectionComponent ?channelId= deep link', () => {
     async function openAt(
         url: string,
         canWrite: boolean
-    ): Promise<{ open: ReturnType<typeof vi.spyOn>; router: Router }> {
-        configure(canWrite, [channel(7), CHANNEL]);
+    ): Promise<{
+        open: ReturnType<typeof vi.spyOn>;
+        router: Router;
+        fixture: ComponentFixture<VoiceSettingsSectionComponent>;
+    }> {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: RealtimeChannelService,
+                    useValue: { getChannels: () => of([CHANNEL]), channelsChanged$: new Subject<void>() },
+                },
+                { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+                { provide: ConfirmationDialogService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: PermissionsService, useValue: { can: () => canWrite } },
+            ],
+        });
         const open = vi
             .spyOn(TestBed.inject(Dialog), 'open')
             .mockReturnValue({ closed: of(false) } as unknown as DialogRef<unknown, unknown>);
@@ -157,69 +66,34 @@ describe('VoiceSettingsSectionComponent ?channelId= deep link', () => {
         const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
         fixture.detectChanges();
         await fixture.whenStable();
-        return { open, router };
+        return { open, router, fixture };
     }
 
-    it('opens the channel as its Edit button does, and drops the param from the URL', async () => {
-        const { open, router } = await openAt(`/?channelId=${CHANNEL.id}`, true);
+    it('opens the channel for editing for a user who may edit, and opens nothing for a viewer', async () => {
+        const editor = await openAt(`/?channelId=${CHANNEL.id}`, true);
 
-        expect(open).toHaveBeenCalledExactlyOnceWith(
+        expect(editor.open).toHaveBeenCalledExactlyOnceWith(
             AddEditChannelDialogComponent,
-            expect.objectContaining({ data: { channel: CHANNEL, action: 'update' } })
+            expect.objectContaining({ data: { channel: CHANNEL, action: 'update', voiceUrlError: null } })
         );
-        expect(router.url).toBe('/');
+        expect(editor.router.url).toBe('/');
+
+        TestBed.resetTestingModule();
+        const viewer = await openAt(`/?channelId=${CHANNEL.id}`, false);
+
+        expect(viewer.open).not.toHaveBeenCalled();
     });
 
-    it.each([
-        ['for a viewer who cannot edit voice channels', `/?channelId=${CHANNEL.id}`, false],
-        ['for an unknown channel id', '/?channelId=999', true],
-    ])('opens nothing %s', async (_case, url, canWrite) => {
-        const { open } = await openAt(url, canWrite);
+    it('shows Edit and Delete on a channel card only to a user who may change voice channels', async () => {
+        const editor = (await openAt('/', true)).fixture.nativeElement as HTMLElement;
 
-        expect(open).not.toHaveBeenCalled();
-    });
-});
+        expect(editor.querySelector('[aria-label="Edit Support line 8"]')).not.toBeNull();
+        expect(editor.querySelector('[aria-label="Delete Support line 8"]')).not.toBeNull();
 
-describe('VoiceSettingsSectionComponent "View Details" inside the Configure Models dialog', () => {
-    function openHostDialog(): { dialog: Dialog; overlay: HTMLElement; tick: () => void } {
-        configure(true, [CHANNEL]);
-        const dialog = TestBed.inject(Dialog);
-        const appRef = TestBed.inject(ApplicationRef);
-        const overlay = TestBed.inject(OverlayContainer).getContainerElement();
-        dialog.open(VoiceSettingsSectionComponent);
-        appRef.tick();
-        return { dialog, overlay, tick: () => appRef.tick() };
-    }
+        TestBed.resetTestingModule();
+        const viewer = (await openAt('/', false)).fixture.nativeElement as HTMLElement;
 
-    it('closes only the menu on Escape, not the dialog hosting the section', () => {
-        const { dialog, overlay, tick } = openHostDialog();
-        const trigger = moreButtons(overlay)[0];
-
-        trigger.click();
-        tick();
-        pressKey(viewDetailsItem(overlay)!, 'Escape', ESCAPE);
-        tick();
-
-        expect(viewDetailsItem(overlay)).toBeNull();
-        expect(dialog.openDialogs).toHaveLength(1);
-        expect(document.activeElement).toBe(trigger);
-    });
-
-    it('returns focus to the ⋮ button once the details dialog closes', () => {
-        const { dialog, overlay, tick } = openHostDialog();
-        const trigger = moreButtons(overlay)[0];
-
-        trigger.click();
-        tick();
-        viewDetailsItem(overlay)!.click();
-        tick();
-        expect(dialog.openDialogs).toHaveLength(2);
-        expect(trigger.contains(document.activeElement)).toBe(false);
-
-        dialog.openDialogs[1].close();
-        tick();
-
-        expect(dialog.openDialogs).toHaveLength(1);
-        expect(document.activeElement).toBe(trigger);
+        expect(viewer.querySelector('[aria-label="Edit Support line 8"]')).toBeNull();
+        expect(viewer.querySelector('[aria-label="Delete Support line 8"]')).toBeNull();
     });
 });

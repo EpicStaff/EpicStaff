@@ -3,7 +3,7 @@ import { ConnectedPosition } from '@angular/cdk/overlay';
 import { Component, ElementRef, output, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
-/** The ⋮ button and its "View Details" menu of the LLM, embedding and voice config cards on the AI Models page. */
+/** The ⋮ button and its "View details" menu of the LLM, embedding and voice config cards on the AI Models page. */
 @Component({
     selector: 'app-config-card-more-menu',
     imports: [MatTooltipModule, CdkMenuTrigger, CdkMenu, CdkMenuItem],
@@ -11,7 +11,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
     styleUrls: ['./config-card-more-menu.component.scss'],
 })
 export class ConfigCardMoreMenuComponent {
-    /** "View Details" was chosen; carries the ⋮ button the details dialog should close back to. */
+    /** "View details" was chosen; carries the ⋮ button the details dialog should close back to. */
     public readonly viewDetailsClick = output<HTMLElement>();
 
     private readonly menuTrigger = viewChild.required(CdkMenuTrigger);

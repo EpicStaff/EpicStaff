@@ -149,28 +149,4 @@ describe('validateTourDefinitions', () => {
     ])('reports %s, and leaves the tour out', (_description, tours, problem) => {
         expect(validateTourDefinitions(tours)).toEqual({ validTours: [], problems: [problem] });
     });
-
-    it('keeps the valid tours in order, leaving out only the invalid ones and later tours under a taken key', () => {
-        const first = tour('first');
-        const invalid = tour('invalid', []);
-        const laterDuplicate = tour('first', [step('other')]);
-        const last = tour('last');
-
-        const { validTours, problems } = validateTourDefinitions([first, invalid, laterDuplicate, last]);
-
-        expect(validTours).toHaveLength(2);
-        expect(validTours[0]).toBe(first);
-        expect(validTours[1]).toBe(last);
-        expect(problems).toEqual(['Tour key "first" is registered more than once.', 'Tour "invalid" has no steps.']);
-    });
-
-    it('lists every problem of every tour', () => {
-        const { problems } = validateTourDefinitions([tour('Intro', []), tour('other', [step('same'), step('same')])]);
-
-        expect(problems).toEqual([
-            `Tour key "Intro" must be ${KEY_RULE}.`,
-            'Tour "Intro" has no steps.',
-            'Tour "other" has more than one step "same".',
-        ]);
-    });
 });

@@ -8,9 +8,32 @@ target specific failure modes.  ``RequestHandler`` maps these onto
 re-delivery.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.loop.result import LoopFailure
+
 
 class AgentServiceError(Exception):
-    """Base domain error for the agent service."""
+    """Base domain error for the agent service.
+
+    The message is only logged, never sent to crew. Crew gets the fact
+    ``app.emitters.failure_details`` words: why the loop failed for a
+    ``LoopFailedError``, "The agent failed." for any other error.
+    """
+
+
+class LoopFailedError(AgentServiceError):
+    """A loop run a runner depended on ended in failure (LLM error or timeout).
+
+    Carries the loop's ``failure``, so the emitter can tell crew why.
+    """
+
+    def __init__(self, message: str, failure: LoopFailure) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 class UnknownRunTypeError(AgentServiceError):
@@ -60,10 +83,16 @@ class FallbackLLMFailedError(AgentServiceError):
 
 
 class SecretDecryptionError(AgentServiceError):
-    """Raised when a transport-sealed secret the agent uses cannot be decrypted.
+    """Raised when a transport-sealed secret of an LLM config cannot be decrypted.
 
-    The message names the config and field only, never the value or its ciphertext.
+    Carries the config's name and the field (``api_key``, ``extra_headers``,
+    ``connection``), never the value or its ciphertext.
     """
+
+    def __init__(self, config_name: str, field_name: str) -> None:
+        super().__init__(f'LLM config "{config_name}": {field_name} could not be decrypted.')
+        self.config_name = config_name
+        self.field_name = field_name
 
 
 class RunCancelled(BaseException):

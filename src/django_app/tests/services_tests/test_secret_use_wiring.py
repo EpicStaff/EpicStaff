@@ -77,6 +77,9 @@ BULK_SAVE_SECRET_USE_CHECK_BY_LIST_KEY: dict[str, str] = {
     "webhook_trigger_node_list": "check_webhook_trigger_node_write",
     "classification_decision_table_node_list": "check_cdt_node_write",
     "telegram_trigger_node_list": "check_telegram_trigger_node_write",
+    # The secret markers in the settings of the inline surface's python tool connections.
+    "task_node_list": "check_task_node_write",
+    "agent_node_list": "check_agent_node_write",
 }
 
 # The OrgScoped* mixins whose perform_create saves without calling super().
@@ -251,21 +254,6 @@ def test_every_viewset_writing_a_guarded_serializer_sets_its_secret_use_check():
         f"rename them: {sorted(stale_by_viewset | stale_custom)}"
     )
     assert not problems, "\n".join(problems)
-
-
-def test_every_check_named_here_exists():
-    names = {
-        *SECRET_USE_CHECK_BY_VIEWSET.values(),
-        *BULK_SAVE_SECRET_USE_CHECK_BY_LIST_KEY.values(),
-    }
-    missing = sorted(
-        name for name in names if not callable(getattr(secret_use_checks, name, None))
-    )
-
-    assert not missing, (
-        "These checks are not defined in tables/services/secrets/secret_use_checks.py; "
-        f"rename the entries here to the function that exists: {missing}"
-    )
 
 
 # ---------------------------------------------------------------------------

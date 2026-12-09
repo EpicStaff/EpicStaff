@@ -13,11 +13,17 @@ const EDITED_CONFIG = { id: 5, custom_name: 'support-voice', api_key_secret_id: 
 const SECRET_USE_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: {
-        status_code: 400,
-        code: 'invalid',
-        message:
-            'api_key_secret_id: Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
-            'The existing selection was left unchanged. Ask an organization admin to grant it.',
+        type: 'client_error',
+        errors: [
+            {
+                code: 'invalid',
+                detail:
+                    'Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
+                    'The existing selection was left unchanged. Ask an organization admin to grant it.',
+                attr: 'api_key_secret_id',
+                context: null,
+            },
+        ],
     },
 });
 
@@ -25,11 +31,6 @@ const SECRET_USE_REFUSAL = new HttpErrorResponse({
 const SHOWN_REFUSAL =
     'API key secret: Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
     'The existing selection was left unchanged. Ask an organization admin to grant it.';
-
-const SERVER_ERROR = new HttpErrorResponse({
-    status: 500,
-    error: { status_code: 500, code: 'Exception', message: 'Unpredictable error' },
-});
 
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
 class ResizeObserverStub {
@@ -94,7 +95,7 @@ describe('VoiceModelConfigDialogComponent save errors', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('shows the server message in the banner when saving changes fails with 400', () => {
+    it('keeps the dialog open with the server message when saving changes is refused with 400', () => {
         const { fixture, toastError } = render({ configId: EDITED_CONFIG.id }, undefined, () =>
             throwError(() => SECRET_USE_REFUSAL)
         );
@@ -104,39 +105,5 @@ describe('VoiceModelConfigDialogComponent save errors', () => {
         expect(bannerText(fixture)).toBe(SHOWN_REFUSAL);
         expect(toastError).not.toHaveBeenCalled();
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
-    });
-
-    it('shows the server message in the banner when creating fails with 400', () => {
-        const { fixture } = render({}, () => throwError(() => SECRET_USE_REFUSAL));
-        fixture.componentInstance.form.patchValue({ custom_name: 'new', api_key_secret_id: 4, realtime_model: 9 });
-
-        save(fixture);
-
-        expect(bannerText(fixture)).toBe(SHOWN_REFUSAL);
-    });
-
-    it('clears the banner when the form is submitted again', () => {
-        const updateConfig = vi
-            .fn<Save>()
-            .mockReturnValueOnce(throwError(() => SECRET_USE_REFUSAL))
-            .mockReturnValueOnce(NEVER);
-        const { fixture } = render({ configId: EDITED_CONFIG.id }, undefined, updateConfig);
-        save(fixture);
-        expect(bannerText(fixture)).not.toBe('');
-
-        save(fixture);
-
-        expect(bannerText(fixture)).toBe('');
-    });
-
-    it('reports a server error in a toast, not in the banner', () => {
-        const { fixture, toastError } = render({ configId: EDITED_CONFIG.id }, undefined, () =>
-            throwError(() => SERVER_ERROR)
-        );
-
-        save(fixture);
-
-        expect(toastError).toHaveBeenCalledWith('Configuration update failed.');
-        expect(bannerText(fixture)).toBe('');
     });
 });

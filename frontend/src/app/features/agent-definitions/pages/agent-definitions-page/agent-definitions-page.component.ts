@@ -408,8 +408,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                     description: payload.description,
                     instruction_list: payload.instruction_list,
                     llm_config: payload.llm_config,
+                    use_default_llm_config: payload.use_default_llm_config,
                     fallback_llm_config: payload.fallback_llm_config,
-                    fcm_llm_config: payload.fcm_llm_config,
                 },
                 !!payload.openFirstInstructionInEdit
             );
@@ -418,12 +418,12 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                 name: payload.name,
                 description: payload.description,
                 llm_config: payload.llm_config,
+                use_default_llm_config: payload.use_default_llm_config,
                 fallback_llm_config: payload.fallback_llm_config,
-                fcm_llm_config: payload.fcm_llm_config,
                 max_iter: payload.max_iter,
                 max_rpm: payload.max_rpm,
                 max_execution_time: payload.max_execution_time,
-                cache: payload.cache,
+                prompt_caching_enabled: payload.prompt_caching_enabled,
                 max_retry_limit: payload.max_retry_limit,
                 default_temperature: payload.default_temperature,
                 max_tool_calls: payload.max_tool_calls,
@@ -637,7 +637,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     /**
-     * Applies a group item of an explorer menu; false when the action is not one. Only "New agent in
+     * Applies a group item of an explorer menu; false when the action is not one. Only "Create agent in
      * <group>" changes the selection, so only it asks about unsaved changes.
      */
     private applyGroupMenuAction({ node, action }: ExplorerTreeMenuEvent): boolean {
@@ -904,8 +904,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                 .confirm({
                     title,
                     message,
-                    dontSaveText: 'Discard & Leave',
-                    cancelText: 'Keep Editing',
+                    dontSaveText: 'Discard & leave',
+                    cancelText: 'Keep editing',
                     type: 'warning',
                     showSave: false,
                 })

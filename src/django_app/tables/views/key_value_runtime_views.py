@@ -11,12 +11,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
 from tables.services.key_value_table_service import KeyValueTableService
 from user_audit.read_only import not_a_user_change
 
-_ACTIVE_STATUSES = (
-    Session.SessionStatus.PENDING,
-    Session.SessionStatus.RUN,
-    Session.SessionStatus.WAIT_FOR_USER,
-)
-
 
 class KeyValueRuntimeAPIView(APIView):
     """Crew's read/write/delete path. The SYSTEM key is superadmin, so this view carries
@@ -49,13 +43,13 @@ class KeyValueRuntimeAPIView(APIView):
     def _get_active_session(self, session_id: int) -> Session:
         session = Session.objects.select_related("graph").filter(pk=session_id).first()
         if session is None or session.graph is None:
-            raise NotFound(f"Session {session_id} not found.")
-        if session.status not in _ACTIVE_STATUSES:
-            raise KeyValueSessionNotActiveError(session_id)
+            raise NotFound("The session wasn't found.")
+        if session.status not in Session.ACTIVE_STATUSES:
+            raise KeyValueSessionNotActiveError()
         return session
 
     def _get_accessible_table(self, session: Session, table_id: int) -> KeyValueTable:
         table = KeyValueTable.objects.filter(pk=table_id, org_id=session.graph.org_id).first()
         if table is None or not self.service.session_can_access(session, table):
-            raise KeyValueTableNotFoundError(table_id)
+            raise KeyValueTableNotFoundError()
         return table

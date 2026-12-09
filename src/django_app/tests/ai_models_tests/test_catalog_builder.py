@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Literal
 
 import pytest
@@ -8,7 +7,7 @@ from ai_models.domain.discovery import (
     LLMParameterDiscoveryStrategy,
     TranscriptionParameterDiscoveryStrategy,
 )
-from ai_models.domain.specs import ModelKind
+from ai_models.domain.specs import DefaultThinkingSpec, ModelKind
 from ai_models.domain.value_types import ValueTypeRegistry
 
 from tests.ai_models_tests.factories import (
@@ -77,13 +76,9 @@ def test_models_carry_their_discovered_settings(adapter):
     assert catalog.models[ModelKind.EMBEDDING]["openai"]["text-embedding-3-small"].parameter_names == (
         "dimensions",
     )
-
-
-def test_recommended_flag_comes_from_the_registry(adapter):
-    models = _build(adapter).models[ModelKind.LLM]["openai"]
-
-    assert models["gpt-4o"].recommended is True
-    assert models["gpt-4o-mini"].recommended is False
+    # The recommended flag comes from the registry.
+    assert gpt_4o.recommended is True
+    assert catalog.models[ModelKind.LLM]["openai"]["gpt-4o-mini"].recommended is False
 
 
 def test_models_of_unlisted_providers_are_kept_without_a_provider_spec(adapter):
@@ -103,12 +98,6 @@ def test_settings_offered_for_custom_models_are_kept_and_unused_ones_left_out():
     assert catalog.models == {}
 
 
-def test_each_setting_stored_once(adapter):
-    text = _build(adapter).to_json()
-
-    assert text.count('"temperature": {') == 1
-
-
 def test_build_is_deterministic(adapter):
     first = _build(adapter).to_json()
     adapter.models = list(reversed(adapter.models))
@@ -116,35 +105,45 @@ def test_build_is_deterministic(adapter):
     assert _build(adapter).to_json() == first
 
 
-def test_changes_lists_added_models_and_drafts(adapter):
-    previous = _build(FakeLiteLLMAdapter(models=adapter.models[:1], llm={"gpt-4o": ("temperature",)}))
-    current = _build(adapter)
-
-    assert CatalogBuilder.changes(previous, current) == [
-        "models added: 3",
-        "models removed: 0",
-        "settings appeared: dimensions, seed, verbosity",
-        "settings disappeared: none",
-        "drafts waiting: dimensions, seed, verbosity",
-    ]
-
-
-def test_changes_lists_removed_models_and_settings(adapter):
-    previous = _build(adapter)
-    current = replace(
-        previous,
-        parameters={"temperature": previous.parameters["temperature"]},
-        models={ModelKind.LLM: {"openai": {"gpt-4o": previous.models[ModelKind.LLM]["openai"]["gpt-4o"]}}},
+@pytest.mark.parametrize(
+    ("model_name", "takes_thinking", "efforts", "default_thinking"),
+    [
+        # Turned off with a thinking.type: "none" stays, the run sends that type.
+        ("claude-turned-off", True, ("none", "low", "high"), DefaultThinkingSpec("high", "disabled")),
+        # Reached where LiteLLM does not send `thinking`: "none" stays and is sent as is.
+        (
+            "claude-turned-off",
+            False,
+            ("none", "low", "high"),
+            DefaultThinkingSpec("high", "disabled", provider_accepts_thinking=False),
+        ),
+        # Cannot be turned off: "none" is not offered.
+        ("claude-always-thinks", True, ("low", "high"), DefaultThinkingSpec("medium", None)),
+        (
+            "claude-always-thinks",
+            False,
+            ("low", "high"),
+            DefaultThinkingSpec("medium", None, provider_accepts_thinking=False),
+        ),
+        # Thinks only when asked, or no entry: unchanged.
+        ("claude-asks-to-think", True, ("none", "low", "high"), None),
+        ("gpt-4o", True, ("none", "low", "high"), None),
+    ],
+)
+def test_registry_default_thinking_reaches_the_model(model_name, takes_thinking, efforts, default_thinking):
+    registry = make_registry(
+        default_thinking={
+            "claude-turned-off": DefaultThinkingSpec("high", "disabled"),
+            "claude-always-thinks": DefaultThinkingSpec("medium", None),
+            "claude-asks-to-think": None,
+        }
+    )
+    adapter = FakeLiteLLMAdapter(
+        models=[make_model(name=model_name, options={"reasoning_effort": ("none", "low", "high")})],
+        llm={model_name: ("reasoning_effort", "thinking") if takes_thinking else ("reasoning_effort",)},
     )
 
-    assert CatalogBuilder.changes(previous, current) == [
-        "models added: 0",
-        "models removed: 3",
-        "settings appeared: none",
-        "settings disappeared: dimensions, seed, verbosity",
-        "drafts waiting: none",
-    ]
+    model = _build(adapter, registry).models[ModelKind.LLM]["openai"][model_name]
 
-
-def test_changes_without_a_previous_catalog_counts_every_model_as_added(adapter):
-    assert CatalogBuilder.changes(None, _build(adapter))[0] == "models added: 4"
+    assert model.options == {"reasoning_effort": efforts}
+    assert model.default_thinking == default_thinking

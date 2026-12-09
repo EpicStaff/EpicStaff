@@ -103,7 +103,7 @@ of caller and org. Cache-friendly.
     { "code": "files",             "label": "Storage (Files)",     "group": "workspace", "description": "Files and folders in organization storage",      "applicable_actions": ["create", "read", "update", "delete", "export"] },
     { "code": "projects",          "label": "Projects",            "group": "workspace", "description": "Organize AI agents and tasks",                   "applicable_actions": ["create", "read", "update", "delete", "export"] },
     { "code": "llm_configs",       "label": "LLM Configs",         "group": "config",    "description": "LLM model configurations and settings",          "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration", "applicable_actions": ["create", "read", "delete", "use"] },
+    { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"] },
     { "code": "voice",             "label": "Voice",               "group": "config",    "description": "Voice model configurations and settings",        "applicable_actions": ["create", "read", "update", "delete"] },
     { "code": "webhooks",          "label": "Webhooks",            "group": "config",    "description": "Webhook trigger ingress routes and their auth configuration", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
     { "code": "key_value_tables",  "label": "Key-Value Tables",    "group": "workspace", "description": "Key-value tables that flows read and write across runs", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] }
@@ -692,9 +692,15 @@ authorization or validation runs:
 
 ```json
 {
-  "status_code": 403,
-  "code": "built_in_role_immutable",
-  "message": "Built-in roles cannot be edited or deleted."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "built_in_role_immutable",
+      "detail": "Built-in roles cannot be edited or deleted.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -716,9 +722,15 @@ change to that file — see [DEV_rbac_backend_guide.md](DEV_rbac_backend_guide.m
 
 ```json
 {
-  "status_code": 400,
-  "code": "org_context_required",
-  "message": "X-Organization-Id header is required for this endpoint."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "org_context_required",
+      "detail": "X-Organization-Id header is required for this endpoint.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -729,9 +741,15 @@ that is not a positive integer.
 
 ```json
 {
-  "status_code": 403,
-  "code": "org_membership_required",
-  "message": "You are not a member of the requested organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "org_membership_required",
+      "detail": "You are not a member of the requested organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -758,9 +776,15 @@ to another available org.
 
 ```json
 {
-  "status_code": 403,
-  "code": "permission_denied",
-  "message": "You do not have permission to perform this action."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "permission_denied",
+      "detail": "You do not have permission to perform this action.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -775,9 +799,15 @@ organization at all, and `?org_ids=` raises it for a forbidden org id.
 
 ```json
 {
-  "status_code": 403,
-  "code": "permission_escalation_denied",
-  "message": "You cannot grant permissions you do not have in this organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "permission_escalation_denied",
+      "detail": "You cannot grant permissions you do not have in this organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -795,9 +825,15 @@ Superadmin bypasses both. See "The ceiling rule" below.
 
 ```json
 {
-  "status_code": 403,
-  "code": "cannot_delete_own_role",
-  "message": "You cannot delete the role you currently hold."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "cannot_delete_own_role",
+      "detail": "You cannot delete the role you currently hold.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -810,9 +846,15 @@ Superadmins never hit it: they hold no membership rows.
 
 ```json
 {
-  "status_code": 400,
-  "code": "role_name_conflict",
-  "message": "A role with this name already exists in this organization."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "role_name_conflict",
+      "detail": "A role with this name already exists in this organization.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -825,9 +867,15 @@ overwritten.
 
 ```json
 {
-  "status_code": 404,
-  "code": "role_not_found",
-  "message": "Role not found."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "role_not_found",
+      "detail": "Role not found.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -841,9 +889,15 @@ are attempting. All of these are indistinguishable by design; see
 
 ```json
 {
-  "status_code": 404,
-  "code": "organization_not_found",
-  "message": "Organization not found."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "organization_not_found",
+      "detail": "Organization not found.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -944,7 +998,7 @@ nodes. It is separate from `read`: a role can see a flow without being able to s
 | `POST /api/sessions/{id}/stop/` | `flows:use` in the organization that owns the session's flow |
 | `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | `flows:update` **and** `flows:use`; any other code needs `flows:update` only |
 | Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | `flows:use`, in addition to the endpoint's own `flows` permission |
-| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or tunnel decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
+| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or Online switch decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
 | `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need `flows:use`. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Without `flows:read`, `flows` is empty and `flow_count` is still the total |
 
 Deleting a trigger node, and saving a flow without touching a trigger node, do not
@@ -953,9 +1007,15 @@ like running the flow. Trigger-node writes refused for a missing `use` answer:
 
 ```json
 {
-  "status_code": 403,
-  "code": "trigger_nodes_require_use_permission",
-  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Use permission on flows."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "trigger_nodes_require_use_permission",
+      "detail": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Use permission on flows.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -977,9 +1037,15 @@ Each of these answers, and writes nothing:
 
 ```json
 {
-  "status_code": 403,
-  "code": "flow_with_trigger_nodes_requires_use_permission",
-  "message": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Use permission on flows."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "flow_with_trigger_nodes_requires_use_permission",
+      "detail": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Use permission on flows.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 

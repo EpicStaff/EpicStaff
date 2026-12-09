@@ -33,7 +33,7 @@ export const NODE_MENU_LABELS: Record<MenuNodeType, string> = {
     [NodeType.TASK]: 'Task Node',
     [NodeType.TABLE]: 'Decision Table',
     [NodeType.CLASSIFICATION_TABLE]: 'Classification Decision Table',
-    [NodeType.PYTHON]: 'Python Code Node',
+    [NodeType.PYTHON]: 'Python Node',
     [NodeType.KEY_VALUE]: 'Key-Value',
     [NodeType.FILE_EXTRACTOR]: 'File Extractor',
     [NodeType.AUDIO_TO_TEXT]: 'Audio to text',

@@ -1,5 +1,5 @@
 from django.core.files.storage import default_storage
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Q, QuerySet
 from loguru import logger
 from rbac.governance.delete_collector import ModelCount
 from rbac.governance.organization_deletion import OrganizationDeletionCounts, PostCommitCleanup
@@ -15,6 +15,7 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagIndexConfig
 from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
 from tables.models.transfer_job_models import TransferJob
+from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.manager import StorageManager
@@ -26,6 +27,7 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     # user cascade
     "tables.PythonCodeToolFavorite": "tool_favorites",
     "tables.McpToolFavorite": "tool_favorites",
+    "ai_models.LLMModelFavorite": "llm_model_favorites",
     "tables.FlowAssistantConversation": "assistant_conversations",
     "tables.FlowAssistantMessage": "assistant_conversations",
     # org cascade -- direct
@@ -59,6 +61,12 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.RealtimeChannel": "realtime_channels",
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
+    "tables.FlowFilterPreset": "flow_filter_presets",
+    "tables.ToolFilterPreset": "tool_filter_presets",
+    # A binding is the organization's only record of a sandbox venv or custom library,
+    # the row its lists show.
+    "proxies.SandboxVenvBinding": "venvs",
+    "proxies.SandboxCustomLibraryBinding": "custom_libraries",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
@@ -116,6 +124,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionWarningMessage",
         "tables.SessionTrigger",
         "tables.SessionPrincipal",
+        "tables.SessionCallback",
+        # A run's storage credentials; also reached through a Python code result or a
+        # realtime chat, both run detail as well.
+        "storage_credentials.TemporaryStorageAccount",
         "tables.AgentSessionMessage",
         "tables.TaskSessionMessage",
         "tables.UserSessionMessage",
@@ -162,8 +174,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.TaskPythonCodeToolConfigs",
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
-        "tables.NgrokWebhookConfig",
-        "tables.LocalhostWebhookConfig",
         # RealtimeChannel sub-detail, implied by "realtime_channels":
         "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":
@@ -339,6 +349,9 @@ class TablesOrganizationDeletion:
         for as long as the whole purge takes. The recordings are deleted from the
         local disk (`default` is a FileSystemStorage), without network calls.
 
+        Stored document files no document refers to any more are deleted after commit;
+        a failure there is only logged, since no row points at them.
+
         Raises:
             OrganizationStoragePurgeError: The prefix or a recording could not be deleted.
         """
@@ -381,10 +394,7 @@ class TablesOrganizationDeletion:
         targets["collections"].delete()
         GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
 
-        if content_ids:
-            DocumentContent.objects.filter(id__in=content_ids).annotate(
-                ref_count=Count("metadata_records")
-            ).filter(ref_count=0).delete()
+        unreferenced_object_keys = DocumentContentStorage.delete_unreferenced_rows(content_ids)
 
         targets["tasks"].delete()
         targets["template_agents"].delete()
@@ -405,6 +415,7 @@ class TablesOrganizationDeletion:
             # the process-level cache in DefaultBaseModel.save() never sees.
             DefaultBaseModel._load_cache.clear()
             self._purge_late_writes(storage_prefix)
+            DocumentContentStorage.delete(unreferenced_object_keys)
             self._clean_up_transfer_archives(transfer_job_ids)
             self._clean_up_graph_rag_indexes(graph_rag_ids)
 

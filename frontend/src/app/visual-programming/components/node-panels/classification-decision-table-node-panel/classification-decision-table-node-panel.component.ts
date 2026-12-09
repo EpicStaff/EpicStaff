@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
 import { NgTemplateOutlet } from '@angular/common';
 import {
@@ -37,10 +38,22 @@ import {
     LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
+    TooltipComponent,
 } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import {
+    ActionCode,
+    DefaultConfigOption,
+    effectiveLlmConfigId,
+    LlmConfigSelection,
+    noDefaultConfigHint,
+    NodeType,
+    ResourceCode,
+    USE_DEFAULT_CONFIG,
+    useDefaultConfigLabel,
+} from '@shared/models';
+import {
+    DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
     FullLLMConfigService,
     SecretsStorageService,
@@ -53,7 +66,7 @@ import {
     getProviderIconPath,
     SECRET_CODE_NEEDS_USE_MESSAGE,
 } from '@shared/utils';
-import { Subject } from 'rxjs';
+import { catchError, EMPTY, Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
@@ -66,8 +79,10 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { cdtDefaultLlmFields, cdtDefaultLlmSelection } from '../../../core/helpers/cdt-default-llm.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
+import { loadedOrgDefaultConfigId } from '../../../core/helpers/org-default-models.util';
 import { getNodeStorageGrants, storageGrantLockOf } from '../../../core/helpers/storage-grants.util';
 import { CdtSection, reconcileCdtSections } from '../../../core/models/cdt-section.model';
 import {
@@ -88,12 +103,10 @@ import { UndoRedoService } from '../../../services/undo-redo.service';
 import {
     changesAnyFieldIn,
     codeChangeFor,
-    fieldChangeFor,
     FieldName,
     keyedItemJsonChangeFor,
     linkedEntityFormat,
     mapFieldRowChanges,
-    showsFieldMarks,
 } from '../../../utils/diff';
 import {
     isValidOutputSchema,
@@ -165,6 +178,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         HintMessageComponent,
         StorageGrantsFieldComponent,
         NodeSaveErrorsComponent,
+        TooltipComponent,
     ],
     templateUrl: './classification-decision-table-node-panel.component.html',
     styleUrls: [
@@ -217,23 +231,47 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     /** Changes tab of a version preview: what a restore does to the prompt cards; `null` anywhere else. */
     private readonly promptCardChanges = computed(() => cdtPromptCardChanges(this.panelDiff()));
     protected readonly removedPrompts = computed(() => this.promptCardChanges()?.removed ?? []);
-    /**
-     * The default LLM has no control in the panel, yet every prompt without its own LLM runs with it: the Changes tab
-     * shows it as a line of its own, only when a restore changes it.
-     */
-    protected readonly defaultLlmChanged = computed(() => {
-        const diff = this.panelDiff();
-        return showsFieldMarks(diff) && fieldChangeFor(diff, 'default_llm_config') !== null;
-    });
     /** How a diff tooltip names an LLM config: by its name, else as "LLM #id" (a config that no longer exists). */
     protected readonly llmFormat = linkedEntityFormat(
         'LLM',
         (id) => this.llmConfigOptions().find((option) => option.id === id)?.label
     );
-    protected readonly defaultLlmName = computed(() => {
-        const id = this.node().data.table?.default_llm_config;
-        return id == null ? 'Not set' : this.llmFormat(id);
-    });
+    /**
+     * The organization's default Classification Decision Table config: its id, null when it has none, undefined while
+     * the defaults are loading or failed to load.
+     */
+    private readonly orgDefaultLlmId = computed(() =>
+        loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config')
+    );
+    /**
+     * "Use Default" in the Default LLM select, disabled with where to set a default only while the organization
+     * is known to have none.
+     */
+    protected readonly defaultLlmOption = computed<DefaultConfigOption>(() => ({
+        configId: this.orgDefaultLlmId(),
+        unavailableHint: noDefaultConfigHint('Classification Decision Table'),
+    }));
+    /** The Default LLM chosen in the form; follows its control, which `initializeForm` builds anew for each node. */
+    private readonly defaultLlmSelection = signal<LlmConfigSelection>(null);
+    /**
+     * The config a prompt without its own LLM runs with: the chosen Default LLM, or the organization's default while
+     * "Use Default" is chosen; null when there is none or that default is not known yet.
+     */
+    protected readonly effectiveDefaultLlmId = computed<number | null>(() =>
+        effectiveLlmConfigId(this.defaultLlmSelection(), this.orgDefaultLlmId() ?? null)
+    );
+    /** Id of the Default LLM label, which names its model select for screen readers. */
+    protected readonly defaultLlmLabelId = inject(_IdGenerator).getId('cdt-default-llm-label-');
+    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model (config)". */
+    protected readonly defaultLlmFormat = (value: unknown): string => {
+        if (value !== USE_DEFAULT_CONFIG) return this.llmFormat(value);
+        const defaultId = this.orgDefaultLlmId();
+        const defaultConfig = this.llmConfigs().find((config) => config.id === defaultId);
+        return useDefaultConfigLabel({
+            modelName: defaultConfig?.modelDetails?.name,
+            configName: defaultConfig?.custom_name,
+        });
+    };
     /** Changes tab of a version preview: the changed output schema of the prompt in the side editor, as a JSON diff. */
     protected readonly sideSchemaDiff = computed(() => {
         const prompt = this.sideEditorPrompt();
@@ -394,6 +432,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     private readonly permissionsService = inject(PermissionsService);
     private readonly explanationStore = inject(CdtExplanationStoreService);
     private readonly savedFlowStateService = inject(SavedFlowStateService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
 
     // Sub-FormGroups for InputMapComponent in pre/post tabs.
     public preInputForm!: FormGroup;
@@ -482,6 +521,23 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             hasApiKey: c.api_key_secret_id != null,
         }))
     );
+    /**
+     * The fallback LLM picker: "None" first, then the org's configs. A saved config missing from the list stays
+     * listed by `llmFormat`, so the picker never claims there is no fallback when there is one.
+     */
+    protected readonly fallbackLlmItems = computed<SelectItem[]>(() => {
+        const options = this.llmConfigOptions();
+        const savedId = this.node().data.table?.fallback_llm_config;
+        const missingSaved =
+            savedId != null && !options.some((option) => option.id === savedId)
+                ? [{ name: this.llmFormat(savedId), value: savedId }]
+                : [];
+        return [
+            { name: 'None', value: null },
+            ...missingSaved,
+            ...options.map((option) => ({ name: option.label, value: option.id })),
+        ];
+    });
 
     constructor() {
         super();
@@ -506,6 +562,14 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             .subscribe(() => this.sidePanelService.triggerAutosave());
         this.fullLlmConfigService.getFullLLMConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
     }
 
     public availableNodeItems = computed<SelectItem[]>(() => {
@@ -537,6 +601,14 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     /** The diff path of one field of a prompt, as its field mark looks it up. */
     protected promptFieldPath(promptId: string, field: string): string {
         return `prompts[key=${promptId}].${field}`;
+    }
+
+    /**
+     * Id of the "LLM Override" label of the prompt at `promptIndex`, which names its model select for screen readers.
+     * Built from the position, never the prompt's name: a name may hold spaces, which split an `aria-labelledby` list.
+     */
+    protected promptLlmLabelId(promptIndex: number): string {
+        return `${this.defaultLlmLabelId}-prompt-${promptIndex}`;
     }
 
     get activeColor(): string {
@@ -602,7 +674,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             post_output_variable_path: [postComp.output_variable_path || ''],
             default_next_node: [defaultNext],
             next_error_node: [errorNext],
-            default_llm_config: [tableData.default_llm_config || null],
+            default_llm_config: [cdtDefaultLlmSelection(tableData) as LlmConfigSelection],
+            fallback_llm_config: [tableData.fallback_llm_config ?? null],
             pre_execution_timeout: this.preExecutionTimeout.control,
             post_execution_timeout: this.postExecutionTimeout.control,
             pre_storage_grants: [node.preStorageGrants],
@@ -646,6 +719,11 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 this.postInputMapVersion.update((v) => v + 1);
                 this.codeChange$.next();
             });
+
+        this.defaultLlmSelection.set(form.get('default_llm_config')!.value);
+        form.get('default_llm_config')!
+            .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((selection: LlmConfigSelection) => this.defaultLlmSelection.set(selection));
 
         ['pre_output_variable_path', 'post_output_variable_path'].forEach((controlName) => {
             form.get(controlName)!
@@ -702,7 +780,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             route_variable_name: 'route_code',
             default_next_node: this.form.value.default_next_node,
             next_error_node: this.form.value.next_error_node,
-            default_llm_config: this.form.value.default_llm_config || null,
+            ...cdtDefaultLlmFields(this.form.value.default_llm_config ?? null),
+            fallback_llm_config: this.form.value.fallback_llm_config ?? null,
             prompts: { ...this.prompts() },
         };
 
@@ -1198,7 +1277,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             errorNextNode: this.form.value.next_error_node || null,
             connections: [...this.flowService.connections()],
             nodes: [...this.flowService.nodes()],
-            defaultLlmConfig: this.form.value.default_llm_config || null,
+            // Resolved here: the explanation runs on this config, and the server does not resolve a table's default.
+            defaultLlmConfig: this.effectiveDefaultLlmId(),
             llmConfigOptions: this.llmConfigOptions(),
             systemOneConfigs: this.systemOneConfigStorage.configs(),
             readOnly: this.isReadOnly(),

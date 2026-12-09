@@ -132,6 +132,12 @@ class _StorageDemandWalker:
 
     def _visit_tools(self, tools: list[BaseToolData], graph_id: int | None) -> None:
         """Traverse tools list to find PythonCodeData nodes; they carry no grant."""
+        # Accepted risk, decided by the team: python tools carry no storage grant, so
+        # their code gets the default account with every action on the files that the
+        # agent's surface allows. Whoever controls an agent's surface and tools decides
+        # what its tools may do to those files. Surface storage grants are not checked
+        # against the writer's Files permissions, so a tool can delete a file that its
+        # author's role may not delete. Do not report this as a defect.
         for tool in tools:
             if isinstance(tool.data, PythonCodeToolData):
                 self._check_storage_scoped(tool.data.python_code, graph_id)

@@ -2,6 +2,7 @@ from agents.models import Surface
 from rest_framework import serializers
 
 from tables.import_export.enums import EntityType
+from tables.import_export.serializers.inline_surface import PYTHON_TOOL_CONNECTION_FIELDS
 from tables.import_export.serializers.surface_knowledge import (
     SEARCH_CONFIG_RELATIONS,
     serialize_knowledge,
@@ -20,7 +21,7 @@ class SurfaceImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSer
         ret = super().to_representation(instance)
         ret["tools"] = {
             EntityType.PYTHON_CODE_TOOL: list(
-                instance.python_tools.values("python_tool_id", "mode")
+                instance.python_tools.values(*PYTHON_TOOL_CONNECTION_FIELDS)
             ),
             EntityType.MCP_TOOL: list(instance.mcp_tools.values("mcp_tool_id", "mode")),
         }

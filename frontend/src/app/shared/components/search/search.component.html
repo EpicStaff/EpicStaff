@@ -22,6 +22,7 @@
         [matTooltip]="hint()"
         [ngModel]="searchTerm()"
         (ngModelChange)="onSearchTermChange($event)"
+        [ngModelOptions]="{ standalone: true }"
     />
 
     @if (searchTerm()) {

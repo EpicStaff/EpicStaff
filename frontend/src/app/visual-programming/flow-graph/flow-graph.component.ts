@@ -113,9 +113,10 @@ import { FlowSettingsService } from '../services/flow-settings.service';
 import { KeyValueEntryDraftsService } from '../services/key-value-entry-drafts.service';
 import { KeymapService } from '../services/keymap.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
-import { NodeFactoryService } from '../services/node-factory.service';
+import { NodeCreationDefaults, NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
+import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
 import { buildImportedFlowModel, normalizeFlowPorts } from '../utils/load';
@@ -422,6 +423,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly flowDiffState = inject(FlowDiffStateService);
     private readonly undoRedoService = inject(UndoRedoService);
+    private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
@@ -785,6 +787,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     public ngOnInit(): void {
+        // The canvas dots of trigger nodes show their triggers' Online state, which another tab or user may have
+        // switched since it was listed: the opened flow's trigger nodes list the triggers again (one request, none
+        // without trigger nodes). Before the flow is applied, so its nodes, created after this, find the list stale.
+        // Once the last canvas is destroyed, the states stop following trigger changes made elsewhere in the app.
+        this.destroyRef.onDestroy(this.webhookTriggerStates.attachCanvas());
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);
@@ -800,6 +807,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
         if (changes['missingReferenceNodeIds'] && !changes['missingReferenceNodeIds'].firstChange) {
             this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
+        }
+        // Another flow opened in this canvas (the page keeps it when the route moves to another flow).
+        // Its trigger nodes list the triggers' Online states again, as for a flow opened in a new canvas.
+        if (changes['currentFlowId'] && !changes['currentFlowId'].firstChange) {
+            this.webhookTriggerStates.refreshOnNextLoad();
         }
         if (changes['flowState'] && !changes['flowState'].firstChange) {
             this.applyIncomingFlowState(this.flowState);
@@ -1785,20 +1797,31 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
 
-        this.arrangeAnimator.markUnarranged();
-        this.undoRedoService.stateChanged();
-
+        // The drop point is taken now: the canvas may pan while a node type waits for the data it starts with.
         const screenPoint = clientPoint ?? this.canvasCenter();
         const position = this.fFlowComponent.getPositionInFlow(
             PointExtensions.initialize(screenPoint.x, screenPoint.y)
         );
+        this.nodeFactory
+            .whenReadyToCreate(request.type)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((defaults) => this.addCreatedNode(request, position, defaults));
+    }
+
+    private addCreatedNode(request: CreateNodeRequest, position: IPoint, defaults: NodeCreationDefaults): void {
+        // The canvas may have turned read-only (e.g. a version preview) while the node waited.
+        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) return;
+
+        this.arrangeAnimator.markUnarranged();
+        this.undoRedoService.stateChanged();
+
         const overrides = request.overrides ?? {};
         const noteOverrides =
             request.type === NodeType.NOTE
                 ? this.buildNoteCreationOverrides(overrides as Partial<GraphNoteModel>)
                 : overrides;
 
-        const newNode = this.nodeFactory.createNode(request.type, { ...noteOverrides, position });
+        const newNode = this.nodeFactory.createNode(request.type, { ...noteOverrides, position }, defaults);
         const safePosition = findNearestFreePosition(
             { x: this.snapToGrid(position.x), y: this.snapToGrid(position.y) },
             getCollisionBounds(newNode),

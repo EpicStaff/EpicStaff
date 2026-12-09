@@ -3,6 +3,7 @@ import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, linkedSignal, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { extractErrorCode, extractErrorContext } from '@shared/utils';
 import { concat, defer, EMPTY, merge, Observable, of, Subject } from 'rxjs';
 import { catchError, filter, map, pairwise, startWith, switchMap } from 'rxjs/operators';
 
@@ -18,7 +19,6 @@ import {
     TELEGRAM_BOT_KEY_REJECTED_CODE,
     TELEGRAM_REGISTRATION_BLOCKED_CODE,
     TELEGRAM_REGISTRATION_FAILED_CODE,
-    TELEGRAM_TUNNEL_UNAVAILABLE_CODE,
     TELEGRAM_WEBHOOK_INFO_UNAVAILABLE_CODE,
     TelegramRegisterAttempt,
     TelegramWebhookCheck,
@@ -41,13 +41,13 @@ const BLOCKER_DESCRIPTIONS: Readonly<Record<TelegramRegistrationBlockerCode, { p
         problem: "This node's webhook trigger is in the recycle bin, so its webhook cannot be registered.",
         fix: 'Restore it from the Recycle Bin, or pick another webhook trigger above and save the flow.',
     },
-    no_tunnel_provider: {
-        problem: 'This webhook trigger has no tunnel provider, so Telegram has no public URL to deliver to.',
-        fix: 'In Settings > Webhook Triggers, edit this trigger to use ngrok, then press Check.',
+    webhook_trigger_offline: {
+        problem: "This node's webhook trigger is offline, so Telegram messages are not received.",
+        fix: 'Turn it back on with the Online switch in this panel.',
     },
-    localhost_provider: {
-        problem: 'This webhook trigger uses a localhost provider, which Telegram cannot reach.',
-        fix: 'Pick or create an ngrok trigger above and save the flow.',
+    public_url_not_https: {
+        problem: 'Telegram needs a public https address.',
+        fix: "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.",
     },
     auth_kind_conflict: {
         problem: 'This webhook trigger already uses another kind of authentication, so it cannot be used for Telegram.',
@@ -83,20 +83,26 @@ function describeBlocker(blocker: TelegramRegistrationBlocker, readonly: boolean
     return readonly ? problem : `${problem} ${fix}`;
 }
 
+/**
+ * A mismatch that still delivers: the bot is registered at the trigger's old URL, which is still
+ * served. Telegram reports the registered URL with a trailing slash; `legacy_url` comes without one.
+ */
+function registrationUsesLegacyUrl(info: TelegramWebhookInfo, legacyUrl: string | null): boolean {
+    if (info.is_match !== false || info.registered_url == null || legacyUrl == null) return false;
+    return withoutTrailingSlash(info.registered_url) === withoutTrailingSlash(legacyUrl);
+}
+
+function withoutTrailingSlash(url: string): string {
+    return url.replace(/\/+$/, '');
+}
+
 function loaded(info: TelegramWebhookInfo, registerAttempt: TelegramRegisterAttempt = 'idle'): TelegramWebhookCheck {
     return { state: 'loaded', info, registerAttempt };
 }
 
-function errorCode(error: HttpErrorResponse): string | null {
-    const body: unknown = error.error;
-    if (typeof body !== 'object' || body === null || !('code' in body)) return null;
-    return typeof body.code === 'string' ? body.code : null;
-}
-
+/** The blocker a 409 `telegram_registration_blocked` carries in its error's context. */
 function registrationBlocker(error: HttpErrorResponse): TelegramRegistrationBlocker | null {
-    const body: unknown = error.error;
-    if (typeof body !== 'object' || body === null || !('registration_blocker' in body)) return null;
-    const blocker: unknown = body.registration_blocker;
+    const blocker: unknown = extractErrorContext(error)?.['registration_blocker'];
     if (typeof blocker !== 'object' || blocker === null || !('code' in blocker) || !('message' in blocker)) {
         return null;
     }
@@ -104,12 +110,15 @@ function registrationBlocker(error: HttpErrorResponse): TelegramRegistrationBloc
     return { code: blocker.code, message: blocker.message };
 }
 
-/** Maps the backend's `{ status_code, code, message }` error envelope to a check state. */
+/** Maps a failed `webhook-info` call to a check state, keyed on the error's code. */
 function toFailedCheck(error: unknown): TelegramWebhookCheck {
     if (!(error instanceof HttpErrorResponse)) return { state: 'error' };
     if (error.status === HttpStatusCode.BadGateway) return { state: 'telegram-unreachable' };
     if (isBotKeyRejected(error)) return { state: 'bot-key-rejected' };
-    if (error.status === HttpStatusCode.BadRequest && errorCode(error) === TELEGRAM_BOT_KEY_NOT_CONFIGURED_CODE) {
+    if (
+        error.status === HttpStatusCode.BadRequest &&
+        extractErrorCode(error) === TELEGRAM_BOT_KEY_NOT_CONFIGURED_CODE
+    ) {
         return { state: 'no-bot-key' };
     }
     return { state: 'error' };
@@ -121,7 +130,7 @@ function toFailedCheck(error: unknown): TelegramWebhookCheck {
  */
 function toFailedRegistration(error: unknown, currentInfo: TelegramWebhookInfo): TelegramWebhookCheck {
     if (!(error instanceof HttpErrorResponse)) return loaded(currentInfo, 'failed-other');
-    const code = errorCode(error);
+    const code = extractErrorCode(error);
     if (error.status === HttpStatusCode.Conflict && code === TELEGRAM_REGISTRATION_BLOCKED_CODE) {
         const blocker = registrationBlocker(error);
         if (blocker) return loaded({ ...currentInfo, registration_blocker: blocker }, 'blocked');
@@ -135,16 +144,16 @@ function toFailedRegistration(error: unknown, currentInfo: TelegramWebhookInfo):
     if (error.status === HttpStatusCode.BadGateway && code === TELEGRAM_WEBHOOK_INFO_UNAVAILABLE_CODE) {
         return loaded(currentInfo, 'registered-unread');
     }
-    if (error.status === HttpStatusCode.ServiceUnavailable && code === TELEGRAM_TUNNEL_UNAVAILABLE_CODE) {
-        return loaded(currentInfo, 'failed-tunnel');
-    }
     if (isBotKeyRejected(error)) return loaded(currentInfo, 'failed-bot-key-rejected');
     return loaded(currentInfo, 'failed-other');
 }
 
 /** Telegram answered 401/404 for the saved bot key (malformed, unknown or revoked token). */
 function isBotKeyRejected(error: HttpErrorResponse): boolean {
-    return error.status === HttpStatusCode.UnprocessableEntity && errorCode(error) === TELEGRAM_BOT_KEY_REJECTED_CODE;
+    return (
+        error.status === HttpStatusCode.UnprocessableEntity &&
+        extractErrorCode(error) === TELEGRAM_BOT_KEY_REJECTED_CODE
+    );
 }
 
 /**
@@ -172,6 +181,11 @@ export class TelegramWebhookRegistrationComponent {
      * node): Register (a trigger node write) is hidden and blockers get no how-to.
      */
     readonly readonly = input<boolean>(false);
+    /**
+     * The saved webhook trigger's old URL (`legacy_url`) while it is still served, else null. A bot
+     * registered there differs from this trigger's URL but still receives messages.
+     */
+    readonly legacyUrl = input<string | null>(null);
 
     protected readonly canCheck = computed(() => this.backendId() != null && this.botKeySecretId() != null);
     /** Before the first fetch emits, show what the inputs already imply instead of a placeholder. */
@@ -190,6 +204,11 @@ export class TelegramWebhookRegistrationComponent {
     protected readonly isMismatch = computed(() => {
         const info = this.info();
         return info?.registered_url != null && info.is_match === false;
+    });
+    /** A mismatch that still delivers: the bot is registered at this trigger's old URL, which is still served. */
+    protected readonly isRegisteredAtLegacyUrl = computed(() => {
+        const info = this.info();
+        return info != null && registrationUsesLegacyUrl(info, this.legacyUrl());
     });
     /** A URL is registered but this trigger's own URL is unknown, so the two cannot be compared. */
     protected readonly isUncomparable = computed(() => {
@@ -239,6 +258,8 @@ export class TelegramWebhookRegistrationComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly manualCheckRequests = new Subject<void>();
     private readonly registerRequests = new Subject<void>();
+    /** A change the inputs do not show, as the webhook trigger switched online or offline. */
+    private readonly outsideChanges = new Subject<void>();
     /** A save or input change arrived while Register was in flight; fetch once it has finished. */
     private refetchAfterRegister = false;
 
@@ -257,7 +278,8 @@ export class TelegramWebhookRegistrationComponent {
         const automaticFetch$ = merge(
             toObservable(this.savedConnection),
             this.sidePanelService.graphSaved$,
-            thisNodeSaveFinished$
+            thisNodeSaveFinished$,
+            this.outsideChanges
         ).pipe(map(() => false));
         const fetch$ = merge(automaticFetch$, this.manualCheckRequests.pipe(map(() => true))).pipe(
             // switchMap below would cancel the POST, and its result would never be shown.
@@ -277,6 +299,14 @@ export class TelegramWebhookRegistrationComponent {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((check) => this.fetchedCheck.set(check));
+    }
+
+    /**
+     * Checks again, as after a save, for a change on the backend the inputs do not show: the webhook trigger was
+     * switched online or offline, which changes its registration blocker and what Telegram is registered at.
+     */
+    recheck(): void {
+        this.outsideChanges.next();
     }
 
     protected refresh(): void {
@@ -362,7 +392,6 @@ export class TelegramWebhookRegistrationComponent {
             case 'failed-bot-key-rejected':
                 return BOT_KEY_REJECTED_SUMMARY;
             case 'failed-telegram':
-            case 'failed-tunnel':
             case 'failed-other':
                 return "Couldn't register the webhook.";
             case 'idle':
@@ -372,7 +401,11 @@ export class TelegramWebhookRegistrationComponent {
         if (info.registration_blocker) return 'The webhook cannot be registered.';
         if (info.is_match === true) return 'Telegram is delivering to this trigger.';
         if (info.registered_url == null) return 'No webhook registered for this bot key.';
-        if (info.is_match === false) return 'This bot key is registered to a different URL.';
+        if (info.is_match === false) {
+            return registrationUsesLegacyUrl(info, this.legacyUrl())
+                ? "This bot is registered at this trigger's old URL."
+                : 'This bot key is registered to a different URL.';
+        }
         return 'Webhook registration checked.';
     }
 }

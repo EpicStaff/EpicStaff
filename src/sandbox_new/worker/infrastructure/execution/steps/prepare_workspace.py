@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 
 from worker.application.context import ExecutionContext
@@ -49,7 +50,7 @@ class PrepareWorkspaceStep:
                     os.chown(directory, SANDBOX_UID, SANDBOX_GID)
             except OSError as error:
                 logger.error("Failed to chown execution dirs (EPERM?): {}", error)
-                context.fail(f"Security setup failed: could not chown execution dirs: {error}")
+                context.fail(SandboxFailureCode.ISOLATION_UNAVAILABLE)
                 return
 
         context.home_dir = home_dir

@@ -2,6 +2,7 @@
 
 import pytest
 from django.urls import reverse
+from src.shared.models import trigger_config_id
 from plugins.models import GrantState
 from rest_framework.test import APIClient
 from tables.models import (
@@ -47,7 +48,7 @@ def system_client(issue_api_key):
 def _assert_refused(response, acme):
     assert response.status_code == 409, response.content
     body = response.json()
-    assert body["code"] == "plugin_suspended"
+    assert body["errors"][0]["code"] == "plugin_suspended"
     assert (body["plugin"], body["organization"]) == ({"identifier": "weather", "name": "Weather"}, {"id": acme.pk})
 
 
@@ -177,7 +178,10 @@ def test_a_node_of_an_organization_flow_runs_when_its_own_code_uses_nothing_the_
 # ---- triggers ----
 
 
-def test_a_schedule_of_the_plugin_s_flow_starts_nothing(grant, acme, redis_client_mock):
+def test_a_schedule_of_the_plugin_s_flow_starts_nothing(
+    grant, acme, org_storage, redis_client_mock
+):
+    org_storage(acme)
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     schedule = ScheduleTriggerNode.objects.create(graph=forecast, node_name="every 2 minutes", is_active=True)
@@ -195,7 +199,9 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     plain = flow(acme, "Plain")
-    trigger = WebhookTrigger.objects.create(path="weather-hook", org=acme)
+    trigger = WebhookTrigger.objects.create(
+        path="weather-hook", org=acme
+    )
     for graph in (forecast, plain):
         WebhookTriggerNode.objects.create(
             graph=graph,
@@ -204,6 +210,8 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
             python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main"),
         )
 
-    WebhookTriggerService().handle_webhook_trigger(path="weather-hook", payload={})
+    WebhookTriggerService().handle_webhook_trigger(
+        path="weather-hook", payload={}, config_id=trigger_config_id(acme.id, "weather-hook")
+    )
 
     assert list(Session.objects.values_list("graph_id", flat=True)) == [plain.pk]

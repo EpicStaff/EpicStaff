@@ -43,7 +43,7 @@ def test_a_binned_secret_keeps_its_links_and_doesnt_resolve(llm_config, secret_i
 
 
 def test_no_resolver_path_decrypts_a_binned_secret(secret):
-    # Every consumer (LLM, embedding, realtime, MCP, ngrok, Twilio, Telegram, code)
+    # Every consumer (LLM, embedding, realtime, MCP, webhook trigger auth, Twilio, Telegram, code)
     # decrypts through SecretResolver, and these are its only lookups.
     secret.delete()
 

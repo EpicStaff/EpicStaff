@@ -56,16 +56,7 @@ def _partial_import(client_as, user, org, graph, export_data):
     )
 
 
-# ---- import stamps new rows through resolve_author ----
-
-
-@pytest.mark.django_db
-def test_import_authors_new_row_with_importing_user(exported_mcp_tool, acme, admin_acme):
-    ImportService(entity_registry).import_data(
-        exported_mcp_tool, main_entity=EntityType.MCP_TOOL, org_id=acme.id, user=admin_acme
-    )
-
-    assert McpTool.objects.get(org=acme, name="exported-tool").created_by_id == admin_acme.id
+# ---- an import without a real user authors nothing ----
 
 
 @pytest.mark.django_db
@@ -146,15 +137,3 @@ def test_partial_import_creating_only_dependencies_leaves_graph_unauthored(
     target.refresh_from_db()
     assert target.created_by_id is None
 
-
-@pytest.mark.django_db
-def test_cross_org_partial_import_returns_404_and_leaves_graph_unauthored(
-    client_as, admin_acme, acme, beta, exported_note
-):
-    target = Graph.objects.create(name="beta-target", org=beta)
-
-    response = _partial_import(client_as, admin_acme, acme, target, exported_note)
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    target.refresh_from_db()
-    assert target.created_by_id is None

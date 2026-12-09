@@ -4,6 +4,7 @@
             #triggerBtn
             type="button"
             class="trigger-btn"
+            data-test="label-dropdown-trigger"
             [class.open]="isOpen()"
             [attr.aria-expanded]="isOpen()"
             appTooltipOnOverflow=".trigger-text"
@@ -78,6 +79,7 @@
                     [attr.aria-label]="'Search ' + noun() + 's'"
                     [ngModel]="searchTerm()"
                     (ngModelChange)="searchTerm.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                     (keyup.escape)="searchTerm.set('')"
                 />
                 @if (searchTerm()) {
@@ -107,6 +109,7 @@
                     [class.has-error]="addLabelError()"
                     [ngModel]="newLabelName()"
                     (ngModelChange)="newLabelName.set($event); onNewLabelInput()"
+                    [ngModelOptions]="{ standalone: true }"
                     [placeholder]="'Enter ' + noun() + ' name...'"
                     [attr.aria-label]="'New ' + noun() + ' name'"
                     [matTooltip]="'New ' + noun() + ' name'"
@@ -191,6 +194,7 @@
                 @for (item of flatTree(); track item.node.id) {
                     <div
                         class="tree-row"
+                        data-test="label-dropdown-row"
                         [class.selected]="isSelected(item.node.id)"
                         [style.paddingLeft]="getIndentPadding(item.depth)"
                         (click)="toggleSelection(item.node.id)"
@@ -244,6 +248,7 @@
                                 [class.has-error]="addLabelError()"
                                 [ngModel]="newLabelName()"
                                 (ngModelChange)="newLabelName.set($event); onNewLabelInput()"
+                                [ngModelOptions]="{ standalone: true }"
                                 placeholder="Enter sublabel name..."
                                 aria-label="Sublabel name"
                                 matTooltip="Sublabel name"
@@ -303,6 +308,7 @@
                     >
                     <app-button
                         type="primary"
+                        data-test="label-dropdown-save-button"
                         (click)="save()"
                         >Save changes</app-button
                     >

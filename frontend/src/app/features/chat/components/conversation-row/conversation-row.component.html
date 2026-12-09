@@ -3,6 +3,7 @@
     #selectButton
     type="button"
     class="conversation-row"
+    data-test="conversation-row"
     [class.conversation-row--selected]="isSelected()"
     [class.conversation-row--waiting]="isWaiting()"
     [attr.aria-current]="isSelected() ? 'true' : null"

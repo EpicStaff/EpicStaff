@@ -2,7 +2,7 @@ import { OverlayContainer } from '@angular/cdk/overlay';
 import { signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
-import { of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { LlmModelSelectorComponent } from './llm-model-selector.component';
@@ -13,17 +13,20 @@ function config(id: number, modelName: string): FullLLMConfig {
 
 const CONFIGS = [config(1, 'gpt-primary'), config(2, 'claude-backup'), config(3, 'gemini-extra')];
 
-function render(): {
+/** Renders the selector over a config list that `load` answers (by default: the three configs, loaded). */
+function render(
+    load: { configs: FullLLMConfig[]; load$: Observable<FullLLMConfig[]> } = { configs: CONFIGS, load$: of(CONFIGS) }
+): {
     fixture: ComponentFixture<LlmModelSelectorComponent>;
     configs: WritableSignal<FullLLMConfig[]>;
     overlay: HTMLElement;
 } {
-    const configs = signal(CONFIGS);
+    const configs = signal(load.configs);
     TestBed.configureTestingModule({
         providers: [
             {
                 provide: FullLLMConfigService,
-                useValue: { fullLLMConfigs: configs, getFullLLMConfigs: () => of(CONFIGS) },
+                useValue: { fullLLMConfigs: configs, getFullLLMConfigs: () => load.load$ },
             },
             { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
@@ -54,21 +57,16 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('LlmModelSelectorComponent excludedConfigId', () => {
-    it('offers every config when nothing is excluded', () => {
+    it.each([
+        { excludedConfigId: null, offered: ['gpt-primary', 'claude-backup', 'gemini-extra'] },
+        { excludedConfigId: 1, offered: ['claude-backup', 'gemini-extra'] },
+    ])('with excludedConfigId $excludedConfigId, offers $offered', ({ excludedConfigId, offered }) => {
         const { fixture, overlay } = render();
+        fixture.componentRef.setInput('excludedConfigId', excludedConfigId);
 
         openDropdown(fixture);
 
-        expect(optionNames(overlay)).toEqual(['gpt-primary', 'claude-backup', 'gemini-extra']);
-    });
-
-    it('leaves the excluded config out of the options', () => {
-        const { fixture, overlay } = render();
-        fixture.componentRef.setInput('excludedConfigId', 1);
-
-        openDropdown(fixture);
-
-        expect(optionNames(overlay)).toEqual(['claude-backup', 'gemini-extra']);
+        expect(optionNames(overlay)).toEqual(offered);
     });
 
     it('still shows the excluded config when it is the current selection', () => {
@@ -78,6 +76,46 @@ describe('LlmModelSelectorComponent excludedConfigId', () => {
         fixture.detectChanges();
 
         expect(fixture.nativeElement.querySelector('.selected-model .model-name').textContent).toContain('gpt-primary');
+    });
+});
+
+describe('LlmModelSelectorComponent "Use Default"', () => {
+    /** How the option or the trigger shows the default: "Use Default", then the default's names in grey, when known. */
+    function shownNames(element: Element): string[] {
+        const label = element.cloneNode(true) as Element;
+        label.querySelectorAll('.custom-name').forEach((configName) => configName.remove());
+        const configNames = Array.from(element.querySelectorAll('.custom-name'), (name) => name.textContent!.trim());
+        return [label.textContent!.trim(), ...configNames];
+    }
+
+    it.each([
+        {
+            case: 'its model, then its config name in brackets',
+            defaultConfig: { modelDetails: { name: 'gpt-primary' }, custom_name: 'Primary chat' },
+            shown: ['Use Default', 'gpt-primary (Primary chat)'],
+        },
+        {
+            case: 'its model alone for a config without a name',
+            defaultConfig: { modelDetails: { name: 'gpt-primary' }, custom_name: '' },
+            shown: ['Use Default', 'gpt-primary'],
+        },
+        {
+            case: 'its config name alone while the model is unknown',
+            defaultConfig: { modelDetails: null, custom_name: 'Primary chat' },
+            shown: ['Use Default', 'Primary chat'],
+        },
+    ])('names the default by $case', ({ defaultConfig, shown }) => {
+        const { fixture, configs, overlay } = render();
+        configs.set([{ ...CONFIGS[0], ...defaultConfig } as FullLLMConfig, ...CONFIGS.slice(1)]);
+        fixture.componentRef.setInput('defaultConfigOption', { configId: 1, unavailableHint: '' });
+        fixture.componentInstance.writeValue('use-default');
+        fixture.detectChanges();
+
+        const trigger = fixture.nativeElement.querySelector('[data-test="llm-model-selector-default-value"]');
+        expect(shownNames(trigger)).toEqual(shown);
+        openDropdown(fixture);
+        const defaultOption = overlay.querySelector('[data-test="llm-model-selector-default-option"]')!;
+        expect(shownNames(defaultOption)).toEqual(shown);
     });
 });
 
@@ -95,6 +133,25 @@ describe('LlmModelSelectorComponent Clear', () => {
         overlay.querySelector<HTMLElement>('.dropdown-footer button')!.click();
 
         expect(onChange).toHaveBeenCalledWith(null);
-        expect(emitted).toEqual([undefined]);
+        expect(emitted).toEqual([null]);
+    });
+});
+
+describe('LlmModelSelectorComponent empty list', () => {
+    it.each([
+        {
+            case: 'loading the configs failed',
+            load$: throwError(() => new Error('Server Error')),
+            message: "Couldn't load models. Try again later.",
+        },
+        { case: 'the configs loaded and there are none', load$: of([]), message: 'No matching models found' },
+    ])('says why the list is empty when $case', ({ load$, message }) => {
+        const { fixture, overlay } = render({ configs: [], load$ });
+
+        openDropdown(fixture);
+
+        const status = overlay.querySelector('[data-test="llm-model-selector-empty"]');
+        expect(status?.getAttribute('role')).toBe('status');
+        expect(status?.textContent?.trim()).toBe(message);
     });
 });

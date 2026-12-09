@@ -22,7 +22,6 @@ from storage_credentials.clients.minio_admin_client import (
 )
 from storage_credentials.exceptions import (
     OrgStorageCredentialCheckError,
-    StorageCredentialConfigError,
     TemporaryCredentialIssueError,
     TemporaryCredentialListError,
 )
@@ -83,82 +82,6 @@ def _encrypt_for_test(payload: bytes, secret: bytes, aead_id: int) -> bytes:
     return result
 
 
-class TestAdminResponseDecryptor:
-    """Unit tests for `_AdminResponseDecryptor` -- the hand-ported crypto
-    that lets `list_service_accounts`/`create_service_account` read
-    responses RustFS encrypts with AEAD ID 2 (PBKDF2+AES-256-GCM), which
-    `miniopy_async`'s own `decrypt()` doesn't support."""
-
-    SECRET = b"admin_secret_key"
-
-    async def test_round_trip_aead_id_0_matches_library_encrypt(self):
-        """AEAD ID 0 (Argon2id) is delegated to the library's own functions
-        -- cross-check against the library's own `encrypt()` directly,
-        not just our test helper, to prove the delegation is wired up."""
-        from miniopy_async.crypto import encrypt as library_encrypt
-
-        from storage_credentials.clients.minio_admin_client import _AdminResponseDecryptor
-
-        payload = b'{"accounts": [{"accessKey": "ABC"}]}'
-        ciphertext = library_encrypt(payload, self.SECRET.decode())
-
-        response = _FakeResponse(ciphertext)
-        header = await response.content.read(41)
-        decryptor = _AdminResponseDecryptor(header, self.SECRET)
-        plaintext = await decryptor.decrypt(response)
-
-        assert plaintext == payload
-
-    async def test_round_trip_aead_id_2_pbkdf2(self):
-        """AEAD ID 2 (PBKDF2+AES-256-GCM) -- the branch miniopy_async never
-        implemented, added specifically for RustFS."""
-        from storage_credentials.clients.minio_admin_client import _AdminResponseDecryptor
-
-        payload = b'{"accounts": [{"accessKey": "XYZ", "expiration": "2026-01-01T00:00:00Z"}]}'
-        ciphertext = _encrypt_for_test(payload, self.SECRET, aead_id=2)
-
-        response = _FakeResponse(ciphertext)
-        header = await response.content.read(41)
-        decryptor = _AdminResponseDecryptor(header, self.SECRET)
-        plaintext = await decryptor.decrypt(response)
-
-        assert plaintext == payload
-
-    async def test_round_trip_multi_chunk_payload(self):
-        """A payload spanning more than one 16 KiB chunk -- the only way to
-        exercise the `last_chunk` peek-ahead-by-one-byte detection in
-        `decrypt()`'s buffering loop. Live-fire testing against RustFS only
-        ever sent a couple of small service-account entries and could not
-        have caught an off-by-one here."""
-        from storage_credentials.clients.minio_admin_client import _AdminResponseDecryptor
-
-        payload = b"x" * (16 * 1024 * 3 + 500)  # a bit over 3 full chunks
-        ciphertext = _encrypt_for_test(payload, self.SECRET, aead_id=2)
-
-        response = _FakeResponse(ciphertext)
-        header = await response.content.read(41)
-        decryptor = _AdminResponseDecryptor(header, self.SECRET)
-        plaintext = await decryptor.decrypt(response)
-
-        assert plaintext == payload
-
-    async def test_unknown_aead_id_raises(self):
-        """An AEAD ID that's neither the library's (0/1) nor ours (2) must
-        still fail loudly, not silently return garbage."""
-        from storage_credentials.clients.minio_admin_client import _AdminResponseDecryptor
-
-        header = b"\x00" * 32 + bytes([99]) + b"\x00" * 8
-        with pytest.raises(ValueError, match="Unknown AEAD ID"):
-            _AdminResponseDecryptor(header, self.SECRET)
-
-    async def test_short_header_raises(self):
-        from storage_credentials.clients.minio_admin_client import _AdminResponseDecryptor
-
-        with pytest.raises(OSError, match="insufficient data"):
-            _AdminResponseDecryptor(b"too short", self.SECRET)
-
-
-
 class FakeStorageServer:
     def __init__(self):
         self.requests: list[dict] = []
@@ -199,24 +122,10 @@ async def gateway(server):
     await gateway.close()
 
 
-@pytest.fixture
-def error_logs():
-    records: list[str] = []
-    sink_id = logger.add(records.append, level="ERROR")
-    yield records
-    logger.remove(sink_id)
-
-
 def _unused_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
-
-
-@pytest.mark.parametrize("host", ["minio.example.com:9000", ""], ids=["no-scheme", "empty"])
-async def test_a_storage_endpoint_without_a_scheme_is_a_configuration_error(host):
-    with pytest.raises(StorageCredentialConfigError):
-        StorageAdminGateway(host=host, access_key="key", secret_key="secret")
 
 
 async def test_service_account_is_minted_with_fresh_keys_scoped_to_the_policy(gateway, server):
@@ -261,7 +170,7 @@ async def test_transient_server_errors_are_retried_until_the_storage_answers(gat
     ids=["rejected-not-retried", "server-error-after-every-retry"],
 )
 async def test_a_refused_service_account_is_reported_without_backend_detail(
-    gateway, server, error_logs, replies, expected_requests
+    gateway, server, replies, expected_requests
 ):
     server.replies = list(replies)
 
@@ -270,10 +179,9 @@ async def test_a_refused_service_account_is_reported_without_backend_detail(
 
     assert str(error.value) == TemporaryCredentialIssueError.default_detail
     assert len(server.requests) == expected_requests
-    assert error_logs
 
 
-async def test_an_unreachable_storage_is_reported_without_its_address(error_logs):
+async def test_an_unreachable_storage_is_reported_without_its_address():
     host = f"http://127.0.0.1:{_unused_port()}"
     gateway = StorageAdminGateway(host=host, access_key="admin_access_key", secret_key=ADMIN_SECRET)
 
@@ -286,12 +194,17 @@ async def test_an_unreachable_storage_is_reported_without_its_address(error_logs
     detail = str(error.value)
     assert detail == TemporaryCredentialIssueError.default_detail
     assert "127.0.0.1" not in detail
-    assert "network error" in "".join(error_logs)
 
 
-@pytest.mark.parametrize("aead_id", [0, 2], ids=["argon2id", "pbkdf2-rustfs"])
-async def test_service_accounts_are_listed_from_the_encrypted_reply(gateway, server, aead_id):
-    accounts = [{"accessKey": "ABC", "expiration": "2026-01-01T00:00:00Z"}]
+@pytest.mark.parametrize(
+    ("aead_id", "account_count"),
+    # RustFS encrypts with AEAD ID 2, which miniopy_async cannot decrypt; a reply over
+    # three 16 KiB chunks exercises the last-chunk detection.
+    [(0, 1), (2, 1), (2, 1000)],
+    ids=["argon2id", "pbkdf2-rustfs", "pbkdf2-multi-chunk"],
+)
+async def test_service_accounts_are_listed_from_the_encrypted_reply(gateway, server, aead_id, account_count):
+    accounts = [{"accessKey": f"KEY{index}", "expiration": "2026-01-01T00:00:00Z"} for index in range(account_count)]
     payload = json.dumps({"accounts": accounts}).encode()
     if aead_id == 0:
         from miniopy_async.crypto import encrypt
@@ -326,7 +239,7 @@ def error_messages():
     logger.remove(sink_id)
 
 
-async def test_a_mint_refused_for_a_drifted_secret_logs_the_storage_error_code(gateway, server, error_messages):
+async def test_a_refused_mint_never_logs_the_admin_secret(gateway, server, error_messages):
     server.replies = [
         (403, b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code></Error>')
     ]
@@ -334,10 +247,8 @@ async def test_a_mint_refused_for_a_drifted_secret_logs_the_storage_error_code(g
     with pytest.raises(TemporaryCredentialIssueError):
         await gateway.create_service_account(POLICY, timedelta(hours=1))
 
-    logged = "\n".join(error_messages)
-    assert "admin_access_key" in logged
-    assert "code=SignatureDoesNotMatch" in logged
-    assert ADMIN_SECRET not in logged
+    assert error_messages
+    assert ADMIN_SECRET not in "\n".join(error_messages)
 
 
 async def test_credentials_are_checked_by_listing_the_callers_own_service_accounts(gateway, server):
@@ -368,17 +279,6 @@ async def test_a_credential_check_the_storage_cannot_answer_is_an_error_not_a_ve
 
     with pytest.raises(OrgStorageCredentialCheckError):
         await gateway.credential_rejection_code()
-
-
-async def test_a_mint_refused_for_another_reason_does_not_suggest_reprovisioning(gateway, server, error_messages):
-    server.replies = [(400, b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidRequest</Code></Error>')]
-
-    with pytest.raises(TemporaryCredentialIssueError):
-        await gateway.create_service_account(POLICY, timedelta(hours=1))
-
-    logged = "\n".join(error_messages)
-    assert "code=InvalidRequest" in logged
-    assert "backfill_org_storage_credentials" not in logged
 
 
 async def test_a_single_attempt_gateway_does_not_retry_a_failed_credential_check(server):

@@ -1,32 +1,15 @@
-"""Regression coverage for two review findings on `WebhookTrigger`
-(`tables/models/webhook_models.py`):
+"""`WebhookTrigger` database rules the API tests do not reach.
 
-1. `get_active_config()` must return `None` — not raise `DoesNotExist` — when
-   `provider_type` is set but the corresponding child config row (ngrok /
-   localhost) hasn't been created yet. This is reachable any time
-   `provider_type` is stamped before the child row exists, e.g. mid-way
-   through the configure-webhook flow.
-
-2. `WebhookTrigger.path` is globally unique on its own (`unique=True`) --
-   not merely unique within an org, and not scoped by `provider_type`. A
-   colliding `path` between two different orgs -- or even between two
-   different `provider_type` values -- must raise `IntegrityError` at the
-   DB layer: the downstream `webhook` FastAPI service resolves inbound
-   requests by bare path with no org or provider discriminant, so an
-   org-scoped-only (or provider-scoped) constraint would let one org's
-   import silently break a sibling org's webhook deliveries.
+Among live triggers still answering on the old one-segment URL (`legacy_path_route`),
+`path` is unique across organizations, because that URL names no trigger; a binned
+trigger holds no path. `public_id`, the first URL segment, is generated per trigger
+and unique.
 """
 
 import pytest
 from django.db import IntegrityError, transaction
 
-from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
-    WebhookTrigger,
-)
-from tables.services.secrets import secret_service
+from tables.models.webhook_models import WebhookTrigger
 
 
 @pytest.fixture
@@ -36,89 +19,47 @@ def other_org(db):
     return Organization.objects.create(name="Other Organization For Webhook Test")
 
 
+def _creating_raises_integrity_error(org, path, **fields) -> bool:
+    try:
+        with transaction.atomic():
+            WebhookTrigger.objects.create(org=org, path=path, **fields)
+    except IntegrityError:
+        return True
+    return False
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("provider_type", "make_config"),
+    ("first_legacy", "first_binned", "same_org", "second_legacy", "refused"),
     [
-        (ProviderType.NGROK, None),
-        (ProviderType.LOCALHOST, None),
-        (None, None),
-        (
-            ProviderType.NGROK,
-            lambda trigger, org: NgrokWebhookConfig.objects.create(
-                name="cfg", auth_token_secret=secret_service.create(text="tok", org=org, name="cfg-secret"), trigger=trigger
-            ),
-        ),
-        (ProviderType.LOCALHOST, lambda trigger, org: LocalhostWebhookConfig.objects.create(name="cfg", trigger=trigger)),
+        (False, True, True, False, False),
+        (True, False, False, True, True),
+        (True, False, False, False, False),
+        (True, True, False, True, False),
     ],
-    ids=["ngrok-without-config-yet", "localhost-without-config-yet", "no-provider", "ngrok-config", "localhost-config"],
+    ids=[
+        "binned-frees-its-path",
+        "two-live-legacy-across-orgs",
+        "legacy-and-new-across-orgs",
+        "binned-legacy-frees-the-old-url",
+    ],
 )
+def test_path_uniqueness(
+    default_org, other_org, first_legacy, first_binned, same_org, second_legacy, refused
+):
+    first = WebhookTrigger.objects.create(org=default_org, path="taken", legacy_path_route=first_legacy)
+    if first_binned:
+        first.delete()
+
+    second_org = default_org if same_org else other_org
+    assert _creating_raises_integrity_error(second_org, "taken", legacy_path_route=second_legacy) is refused
+
+
 @pytest.mark.django_db
-def test_active_config_is_the_providers_config_or_none_until_it_exists(default_org, provider_type, make_config):
-    """Reachable mid-way through the configure-webhook flow: provider stamped, config not yet created."""
-    trigger = WebhookTrigger.objects.create(path="hook", provider_type=provider_type, org=default_org)
-    config = make_config(trigger, default_org) if make_config else None
+def test_each_trigger_gets_its_own_public_id_and_cannot_take_another(default_org, other_org):
+    first = WebhookTrigger.objects.create(org=default_org, path="same-path")
+    second = WebhookTrigger.objects.create(org=other_org, path="same-path")
 
-    assert trigger.get_active_config() == config
-
-
-@pytest.mark.django_db
-class TestWebhookTriggerGlobalUniqueConstraint:
-    def test_two_orgs_sharing_same_path_and_provider_type_is_rejected(
-        self, default_org, other_org
-    ):
-        """The bug this constraint fixes: without a globally unique `path`,
-        a Member of one org could register a path already claimed by a
-        sibling org and silently break that org's webhook deliveries (the
-        `webhook` FastAPI service resolves by bare path, with no org
-        discriminant)."""
-        WebhookTrigger.objects.create(
-            path="shared-path", provider_type=ProviderType.NGROK, org=default_org
-        )
-
-        with pytest.raises(IntegrityError):
-            with transaction.atomic():
-                WebhookTrigger.objects.create(
-                    path="shared-path",
-                    provider_type=ProviderType.NGROK,
-                    org=other_org,
-                )
-
-        assert WebhookTrigger.objects.filter(path="shared-path").count() == 1
-
-    def test_same_org_same_path_and_provider_type_still_rejected(self, default_org):
-        WebhookTrigger.objects.create(
-            path="dup-path", provider_type=ProviderType.NGROK, org=default_org
-        )
-
-        with pytest.raises(IntegrityError):
-            with transaction.atomic():
-                WebhookTrigger.objects.create(
-                    path="dup-path",
-                    provider_type=ProviderType.NGROK,
-                    org=default_org,
-                )
-
-    def test_same_path_different_provider_type_is_now_also_rejected(
-        self, default_org, other_org
-    ):
-        """Behavior change: uniqueness is now on `path` alone, so a shared
-        path is no longer legal even when the two rows use different
-        `provider_type` values (it used to be legal under the old
-        `(path, provider_type)` constraint)."""
-        WebhookTrigger.objects.create(
-            path="cross-provider-path",
-            provider_type=ProviderType.NGROK,
-            org=default_org,
-        )
-
-        with pytest.raises(IntegrityError):
-            with transaction.atomic():
-                WebhookTrigger.objects.create(
-                    path="cross-provider-path",
-                    provider_type=ProviderType.LOCALHOST,
-                    org=other_org,
-                )
-
-        assert (
-            WebhookTrigger.objects.filter(path="cross-provider-path").count() == 1
-        )
+    assert first.public_id is not None and second.public_id is not None
+    assert first.public_id != second.public_id
+    assert _creating_raises_integrity_error(default_org, "other-path", public_id=first.public_id)

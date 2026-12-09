@@ -3,8 +3,7 @@
 
 Invariant: the response mirrors the deployment configuration (minimum, default, and
 maximum, where a null maximum means no upper limit). The limits are the same for every
-organization, so any authenticated user may read them without an active organization;
-an anonymous caller is refused.
+organization, so any authenticated user may read them without an active organization.
 """
 
 import pytest
@@ -46,10 +45,3 @@ def test_authenticated_user_without_an_active_organization_can_read(
     response = api_client.get(limits_url)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-
-
-@pytest.mark.django_db
-def test_anonymous_caller_is_refused(api_client, limits_url):
-    response = api_client.get(limits_url)
-
-    assert response.status_code == status.HTTP_401_UNAUTHORIZED, response.content

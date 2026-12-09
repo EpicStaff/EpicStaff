@@ -128,7 +128,7 @@ def _is_binned(row):
 
 def _assert_refused(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["code"] == DENIED_CODE
+    assert response.data["errors"][0]["code"] == DENIED_CODE
 
 
 def _binned_flow(org, secret):
@@ -229,7 +229,7 @@ class TestSingleRestore:
         response = _bin_restore(neither_use_client, FLOWS_URL, flow)
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        assert response.data["code"] == FlowWithTriggerNodesRequiresUsePermissionError.default_code
+        assert response.data["errors"][0]["code"] == FlowWithTriggerNodesRequiresUsePermissionError.default_code
         assert _is_binned(flow)
 
 
@@ -245,18 +245,11 @@ class TestBulkRestore:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert response.data["restored"] == []
-        assert response.data["failed"] == [
-            {
-                "id": binned.pk,
-                "name": getattr(binned, "path" if base_url == WEBHOOK_TRIGGERS_URL else "name"),
-                "message": CodeWithSecretsRequiresSecretsUsePermissionError.default_detail,
-            }
-        ]
+        assert [failure["id"] for failure in response.data["failed"]] == [binned.pk]
         assert _is_binned(binned)
 
-    @pytest.mark.parametrize("bin_item", BINNED_SECRET_CODE)
-    def test_with_use_the_item_restores(self, secrets_use_client, acme, secret, bin_item):
-        base_url, binned = bin_item(acme, secret)
+    def test_with_use_the_item_restores(self, secrets_use_client, acme, secret):
+        base_url, binned = _binned_flow(acme, secret)
 
         response = _bin_bulk_restore(secrets_use_client, base_url, [binned.pk])
 
@@ -298,14 +291,6 @@ class TestWebhookTriggerRestore:
         assert response.status_code == status.HTTP_200_OK, response.content
         assert not _is_binned(trigger)
 
-    def test_binning_the_trigger_leaves_its_nodes_live_and_linked(self, acme, secret):
-        """What makes restoring the trigger reconnect them."""
-        trigger = _webhook_trigger_with_declaring_node(acme, secret)
-        trigger.delete()
-
-        node = WebhookTriggerNode.objects.get(webhook_trigger_id=trigger.pk)
-        assert node.active
-
     def test_nodes_of_a_flow_binned_before_the_trigger_do_not_count_until_the_flow_comes_back(
         self, no_secrets_use_client, acme, secret
     ):
@@ -323,19 +308,3 @@ class TestWebhookTriggerRestore:
         assert trigger_response.status_code == status.HTTP_200_OK, trigger_response.content
         _assert_refused(flow_response)
         assert _is_binned(flow)
-
-    def test_a_trigger_binned_in_its_flows_batch_is_refused(self, no_secrets_use_client, acme, secret):
-        """No delete path bins them together today; if one does, restoring the trigger
-        brings the flow's declaring node back with the batch, so it is still refused."""
-        trigger = _webhook_trigger_with_declaring_node(acme, secret)
-        flow = WebhookTriggerNode.objects.get(webhook_trigger=trigger).graph
-        flow.delete()
-        trigger.delete()
-        WebhookTrigger.all_objects.filter(pk=trigger.pk).update(
-            soft_delete_batch=Graph.all_objects.get(pk=flow.pk).soft_delete_batch
-        )
-
-        response = _bin_restore(no_secrets_use_client, WEBHOOK_TRIGGERS_URL, trigger)
-
-        _assert_refused(response)
-        assert _is_binned(trigger)

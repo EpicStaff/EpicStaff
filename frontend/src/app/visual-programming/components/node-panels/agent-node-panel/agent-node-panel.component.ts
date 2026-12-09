@@ -30,7 +30,8 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { ActionCode, effectiveLlmConfigId, NodeType, ResourceCode, toLlmConfigSelection } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { generateUuid } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 import { catchError, of } from 'rxjs';
@@ -153,7 +154,12 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly outputSchemaExampleHint = OUTPUT_SCHEMA_EXAMPLE_HINT;
 
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id }))
+        this.agentDefinitions().map((agent) => ({
+            name: agent.name,
+            value: agent.id,
+            trailingActionIcon: 'arrow-up-right',
+            trailingActionLabel: 'Open agent in new tab',
+        }))
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -167,10 +173,16 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         return this.agentDefinitions().find((agent) => agent.id === id)?.name ?? null;
     });
 
+    /** The model the selected agent runs with: its own, or the organization's default agent model while it follows it. */
     public readonly selectedAgentLlmConfigId = computed<number | null>(() => {
         const id = this.agentDefinitionId();
         if (id == null) return null;
-        return this.agentDefinitions().find((agent) => agent.id === id)?.llm_config ?? null;
+        const agent = this.agentDefinitions().find((definition) => definition.id === id);
+        if (!agent) return null;
+        return effectiveLlmConfigId(
+            toLlmConfigSelection(agent),
+            this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
+        );
     });
 
     public readonly agentInvalid = computed<boolean>(() => {
@@ -315,6 +327,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         (id) => this.surfacesById().get(id as number)?.name
     );
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly dialog: Dialog = inject(Dialog);
     private readonly injector: Injector = inject(Injector);
     private readonly nodeSurfaceCombineApi: NodeSurfaceCombineApiService = inject(NodeSurfaceCombineApiService);
@@ -380,16 +393,19 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         agentControl?.markAsDirty();
         this.pruneInvalidSurfaceSelection();
 
-        // Only while creating a brand-new (not yet persisted) node: pre-select every surface
-        // the newly picked agent owns.
-        const isNewNode = this.node().backendId == null;
-        this.pendingAutoSelectAgentId.set(isNewNode && id != null ? id : null);
-        if (isNewNode && id != null) {
+        // Picking an agent, on a new or a saved node, adds the surfaces it uses in flows: without them
+        // the node would run the agent with none of its tools. Surfaces already picked stay.
+        this.pendingAutoSelectAgentId.set(id);
+        if (id != null) {
             this.autoSelectAgentSurfaces(id);
         }
 
         this.sidePanelService.triggerAutosave();
         this.notifyExternalChange();
+    }
+
+    onOpenAgent(item: SelectDropdownListItem): void {
+        window.open(`/agents?agentId=${encodeURIComponent(String(item.value))}`, '_blank', 'noopener');
     }
 
     onSurfacesChange(values: unknown[]): void {
@@ -848,7 +864,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
         const pendingAgentId = this.pendingAutoSelectAgentId();
         if (pendingAgentId == null) return;
         this.pendingAutoSelectAgentId.set(null);
-        if (this.node().backendId != null || this.agentDefinitionId() !== pendingAgentId) return;
+        if (this.agentDefinitionId() !== pendingAgentId) return;
         this.autoSelectAgentSurfaces(pendingAgentId);
     }
 

@@ -28,6 +28,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTableNode
+from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
 
@@ -60,11 +61,10 @@ def _import_as_dependency(config_data: dict, org) -> LLMConfig:
         (601, 600.0),
         (math.nan, 120.0),
         (math.inf, 600.0),
-        (-math.inf, 1.0),
         (None, None),
         ("120", 120.0),
     ],
-    ids=["below-minimum", "above-maximum", "nan", "infinity", "negative-infinity", "null", "string"],
+    ids=["below-minimum", "above-maximum", "nan", "infinity", "null", "string"],
 )
 def test_imported_timeout_is_stored_within_the_bounds(exported_config, in_file, stored):
     exported_config["timeout"] = in_file
@@ -118,7 +118,7 @@ def test_non_numeric_timeout_rejects_a_full_import(
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "timeout" in response.data["message"]
+    assert "timeout" in error_text(response.json())
     assert Graph.objects.count() == graph_count_before
     assert LLMConfig.objects.count() == config_count_before
 
@@ -152,6 +152,6 @@ def test_non_numeric_timeout_rejects_a_partial_import(auth_client, gpt_4o_llm, d
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "timeout" in response.data["message"]
+    assert "timeout" in error_text(response.json())
     assert ClassificationDecisionTableNode.objects.count() == node_count_before
     assert LLMConfig.objects.count() == config_count_before

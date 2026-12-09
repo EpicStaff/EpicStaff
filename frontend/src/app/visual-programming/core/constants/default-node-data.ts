@@ -42,7 +42,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         tasks: [],
     }),
     [NodeType.PYTHON]: () => ({
-        name: 'Python Code Node',
+        name: 'Python Node',
         code: 'def main():\n    return\n',
         entrypoint: 'main',
     }),
@@ -86,6 +86,9 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
             route_variable_name: 'route_code',
             default_next_node: null,
             next_error_node: null,
+            // `NodeFactoryService` turns on "Use Default" when the organization has a default.
+            default_llm_config: null,
+            use_default_llm_config: false,
         },
     }),
     [NodeType.NOTE]: () => ({
@@ -144,6 +147,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         query: '',
         search_method: null,
         search_configs: null,
+        continue_on_search_error: false,
     }),
     [NodeType.KEY_VALUE]: (): KeyValueNodeData => ({
         key_value_table: null,

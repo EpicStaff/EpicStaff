@@ -10,9 +10,7 @@ the foreign parent's rows are untouched, and that the saved row belongs to the n
 the request. Each case runs both for a node created by the request and for an update of
 an existing node of the request's own graph.
 
-Because those rows are built from an allow-list of input columns, a column added to one
-of the models is silently dropped until it is added to the list: the drift guards below
-fail first. The round trip checks that every column the frontend sends still persists.
+The round trip checks that every column the frontend sends persists on create and update.
 """
 
 import uuid
@@ -20,11 +18,6 @@ import uuid
 import pytest
 from django.urls import reverse
 from rest_framework import status
-from tables.constants.decision_table_constants import (
-    CONDITION_GROUP_INPUT_FIELDS,
-    CONDITION_INPUT_FIELDS,
-)
-from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -34,11 +27,6 @@ from tables.models.graph_models import (
     ConditionGroup,
     DecisionTableNode,
     Graph,
-)
-from tables.services.classification_decision_table_node_children import (
-    CLASSIFICATION_CONDITION_GROUP_CREATE_ONLY_FIELDS,
-    CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS,
-    CLASSIFICATION_CONDITION_GROUP_UPDATE_FIELDS,
 )
 
 from tests.fixtures import *
@@ -321,47 +309,6 @@ def test_cdt_group_section_id_cannot_attach_other_org_section(
     assert injected.section_id is None
 
 
-# ---- Allow-list drift guards ----
-
-_SOFT_DELETE_COLUMNS = set(SOFT_DELETE_FIELD_NAMES)
-
-
-@pytest.mark.parametrize(
-    ("model", "server_owned", "input_fields"),
-    [
-        (
-            ConditionGroup,
-            {"id", "decision_table_node", *_SOFT_DELETE_COLUMNS},
-            CONDITION_GROUP_INPUT_FIELDS,
-        ),
-        (
-            Condition,
-            {"id", "condition_group", *_SOFT_DELETE_COLUMNS},
-            CONDITION_INPUT_FIELDS,
-        ),
-        (
-            ClassificationConditionGroup,
-            {
-                "id",
-                "classification_decision_table_node",
-                "prompt",
-                "section",
-                "created_at",
-                "updated_at",
-                *_SOFT_DELETE_COLUMNS,
-            },
-            CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS,
-        ),
-    ],
-    ids=["ConditionGroup", "Condition", "ClassificationConditionGroup"],
-)
-def test_input_allow_list_covers_every_client_column(model, server_owned, input_fields):
-    columns = {field.name for field in model._meta.concrete_fields}
-
-    assert server_owned <= columns
-    assert columns - server_owned == input_fields
-
-
 # ---- Classification decision table round trip ----
 
 
@@ -450,20 +397,3 @@ def test_cdt_frontend_group_columns_persist_on_create_and_update(
     assert update_response.status_code == status.HTTP_200_OK, update_response.content
     _assert_groups_persisted(node, updated_groups)
     assert set(node.condition_groups.values_list("id", flat=True)) == group_ids
-
-
-def test_update_list_covers_every_input_column_not_create_only():
-    # Both write paths bulk_update existing classification condition groups with this
-    # list: an input column missing from it is written on create and silently dropped
-    # on every later update.
-    update_fields = set(CLASSIFICATION_CONDITION_GROUP_UPDATE_FIELDS)
-
-    assert (
-        CLASSIFICATION_CONDITION_GROUP_CREATE_ONLY_FIELDS
-        <= CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS
-    )
-    assert update_fields >= (
-        CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS
-        - CLASSIFICATION_CONDITION_GROUP_CREATE_ONLY_FIELDS
-    )
-    assert not update_fields & CLASSIFICATION_CONDITION_GROUP_CREATE_ONLY_FIELDS

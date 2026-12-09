@@ -22,18 +22,34 @@ _DIGEST_CHARS = 12
 # The key is generated per process and never leaves it.
 _DIGEST_KEY = secrets.token_bytes(32)
 
-_SENSITIVE = (
+# Secret names that also mark a secret as the last word of a longer key: `github_token`.
+_SENSITIVE_WORDS = (
     "api_key",
     "access_key",
     "secret_key",
-    "auth",
-    "authorization",
-    "headers",
-    "extra_headers",
+    "private_key",
     "password",
     "token",
     "secret",
+    "auth",
+    "authorization",
 )
+
+_SENSITIVE = (
+    *_SENSITIVE_WORDS,
+    "apikey",
+    "accesstoken",
+    "cookie",
+    "credentials",
+    "headers",
+    "extra_headers",
+)
+
+# Whole words after an underscore, so `github_token` is masked but `max_tokens` is not.
+_SENSITIVE_SUFFIXES = tuple(f"_{word}" for word in _SENSITIVE_WORDS)
+
+# A word boundary inside a camelCase or PascalCase key: `apiKey`, `APIKey`.
+_CAMEL_CASE_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 # Scheme, then userinfo up to the authority's last "@" (any character but whitespace,
@@ -65,6 +81,89 @@ def redact_urls(text: str) -> str:
     as values; a URL held as a value goes through `url_origin` instead.
     """
     return _URL.sub(r"\1\2", text)
+
+
+# ponytail: secrets are found by the name, scheme or format around them only. Accepted
+# limits: bare tokens (vendor prefixes sk-, ghp_, AKIA), names `_is_sensitive_key` does
+# not know (PGPASSWORD, pwd, ?key=, signatures), name/value header lists, dict keys.
+# Each pattern that starts with a character class has a lookbehind for that class, so a
+# match can only start at the beginning of a run: without it a long run of word
+# characters (base64 file content) is scanned in quadratic time.
+_PEM_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?!-----END)[\s\S])*"
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----)?"
+)
+_URL_USERINFO = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]*://)[^\s/?#\"']+@")
+# The token must hold a capital, a digit or a token68 symbol, so prose such as "the basic
+# plan" stays readable.
+_AUTH_SCHEME_TOKEN = re.compile(
+    r"\b((?i:bearer|basic|token)\s+)(?=[^\s\"']*[A-Z0-9\-_~+/=])[^\s\"']+"
+)
+# curl's `-u user:password`: the user stays, the password goes.
+_CURL_USER_PASSWORD = re.compile(r"(?<!\S)((?:-u|--user)[ \t]+[\"']?[^\s:\"']*:)[^\s\"']+")
+# A name, then its separator: `name: `, `name = ` (also `'name': ` in a dict literal)
+# or a CLI flag's space when the next token is not another flag. ":" before "//" is a
+# URL's scheme, not a name.
+_SECRET_NAME = re.compile(
+    r"(?<![\w-])(?P<name>[\w-]+)[\"']?[ \t]*(?P<separator>:(?!//)|=)[ \t]*"
+    r"|(?<!\S)--?(?P<flag>[\w-]+)[ \t]+(?=[^\s-])"
+)
+# Up to the closing quote, a backslash escaping one; an unclosed value runs to the line end.
+_QUOTED_VALUE = re.compile(r"([\"'])((?:(?!\1)[^\r\n\\]|\\.)*)")
+_HEADER_VALUE = re.compile(r"[^\r\n\"']+")
+# `;` ends it too, for connection strings: `Server=x;Password=y;`.
+_ASSIGNED_VALUE = re.compile(r"[^&;\s\"']+")
+_FLAG_VALUE = re.compile(r"[^\s\"']+")
+
+
+def _mask_named_values(text: str) -> str:
+    # One left-to-right pass. A harmless name's value can hold the next pair
+    # (`url=https://x?api_key=…`, `Server=x;Password=…`), so the scan goes on right
+    # behind the harmless name; only a sensitive name's value is consumed.
+    pieces: list[str] = []
+    copied_until = 0
+    position = 0
+    while (name := _SECRET_NAME.search(text, position)) is not None:
+        position = name.end()
+        # Name first: a value can run to the line end, so it is matched only once.
+        if not _is_sensitive_key(name["name"] or name["flag"]):
+            continue
+        if (quoted := _QUOTED_VALUE.match(text, position)) is not None:
+            value_start, value_end = quoted.span(2)
+        else:
+            if name["flag"]:
+                value_pattern = _FLAG_VALUE
+            elif name["separator"] == ":":
+                value_pattern = _HEADER_VALUE
+            else:
+                value_pattern = _ASSIGNED_VALUE
+            if (value := value_pattern.match(text, position)) is None:
+                continue
+            value_start, value_end = value.span()
+        if value_start == value_end:
+            continue
+        pieces.append(text[copied_until:value_start])
+        pieces.append("***")
+        copied_until = position = value_end
+    pieces.append(text[copied_until:])
+    return "".join(pieces)
+
+
+def redact_secrets_in_text(text: str) -> str:
+    """Replace the secrets free `text` names with `***`, keeping the text around them.
+
+    Masked: a PEM private key block, the credentials of a URL (`https://***@host`), the
+    token after an auth scheme (`Bearer ***`), curl's `-u user:***`, and the value after
+    a name that `redact` would mask as a key: `Name: value` up to a quote or the line
+    end, `name=value` up to `&`, `;`, whitespace or a quote, `--name value` up to
+    whitespace, and a quoted value after any of them up to its closing quote, quotes
+    kept (`api_key='***'`).
+    """
+    text = _PEM_PRIVATE_KEY.sub("***", text)
+    text = _URL_USERINFO.sub(r"\1***@", text)
+    text = _AUTH_SCHEME_TOKEN.sub(r"\1***", text)
+    text = _CURL_USER_PASSWORD.sub(r"\1***", text)
+    return _mask_named_values(text)
 
 
 def http_status_text(code: int) -> str:
@@ -146,18 +245,33 @@ def route_mcp_sdk_logs_to_loguru() -> None:
         sdk_logger.propagate = False
 
 
+def _is_sensitive_key(key: str) -> bool:
+    # Both spellings, so splitting camelCase never unmasks a key whose plain lowercase
+    # form names a secret: `PassWord` splits into `pass_word`.
+    plain = key.lower().replace("-", "_")
+    split = _CAMEL_CASE_BOUNDARY.sub("_", key).lower().replace("-", "_")
+    return any(name in _SENSITIVE or name.endswith(_SENSITIVE_SUFFIXES) for name in (plain, split))
+
+
 def redact(value):
-    """Mask dict values whose key is in `_SENSITIVE`, recursing into dicts and lists.
+    """Mask dict values whose key names a secret, recursing into dicts and lists.
+
+    A key is normalized first: lowercased and "-" turned into "_", once as it is and once
+    with its camelCase words split by "_" (`x-api-key` and `apiKey` become `x_api_key`
+    and `api_key`). It names a secret when either form is in `_SENSITIVE` or ends with
+    one of `_SENSITIVE_SUFFIXES`.
+    Keys that only contain such a word, like `max_tokens`, `token_usage` or `author`,
+    are kept.
 
     Masking is by key name only. A scalar passed in directly — a string, a number — is
-    returned unchanged, as is a secret stored under a key this module does not know
-    about.
+    returned unchanged, as is a secret stored under a key no rule above matches. A
+    `None` value is kept, since it holds no secret.
 
     Returns a new structure; tuples come back as lists.
     """
     if isinstance(value, dict):
         return {
-            k: ("***" if k.lower() in _SENSITIVE and v is not None else redact(v))
+            k: ("***" if _is_sensitive_key(k) and v is not None else redact(v))
             for k, v in value.items()
         }
 

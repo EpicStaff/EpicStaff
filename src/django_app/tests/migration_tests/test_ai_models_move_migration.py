@@ -58,7 +58,7 @@ def _seed(old_apps) -> dict:
         org=organization, name="Move Agent", llm_config=llm_config
     )
     default_models = old_apps.get_model("tables", "DefaultModels").objects.create(
-        org=organization, agent_llm_config=llm_config, memory_embedding_config=embedding_config
+        org=organization, agent_llm_config=llm_config
     )
     llm_config_type, _ = content_type_model.objects.get_or_create(app_label="tables", model="llmconfig")
     embedding_config_type, _ = content_type_model.objects.get_or_create(
@@ -100,10 +100,7 @@ def _assert_rows_unchanged(state_apps, app_label: str, seeded: dict) -> None:
     agent = state_apps.get_model("agents", "AgentDefinition").objects.get(pk=seeded["agent"])
     assert agent.llm_config_id == seeded["llm_config"]
     default_models = state_apps.get_model(app_label, "DefaultModels").objects.get(pk=seeded["default_models"])
-    assert (default_models.agent_llm_config_id, default_models.memory_embedding_config_id) == (
-        seeded["llm_config"],
-        seeded["embedding_config"],
-    )
+    assert default_models.agent_llm_config_id == seeded["llm_config"]
 
 
 def _content_types(state_apps) -> dict[str, list[tuple[int, str]]]:

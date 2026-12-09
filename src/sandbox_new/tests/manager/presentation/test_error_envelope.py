@@ -16,9 +16,9 @@ def test_an_unknown_venv_is_a_client_error(client):
     assert response.status_code == status_codes.HTTP_404_NOT_FOUND
     body = response.json()
     assert body["type"] == "client_error"
-    assert [error["code"] for error in body["errors"]] == ["not_found"]
+    assert [error["code"] for error in body["errors"]] == ["venv_not_found"]
     assert body["errors"][0]["attr"] is None
-    assert "404" in body["errors"][0]["detail"]
+    assert "404" not in body["errors"][0]["detail"]
 
 
 def test_a_bad_field_in_the_body_names_that_field(client):
@@ -117,7 +117,7 @@ def test_a_failure_inside_the_service_is_logged_and_not_returned(client, venv_re
     finally:
         logger.remove(sink_id)
 
-    assert response.json()["errors"][0]["detail"] == "An unexpected error occurred."
+    assert response.json()["errors"][0]["detail"] == "Internal server error."
     assert "10.0.0.7" not in response.text
     [record] = [message.record for message in logged]
     assert "RuntimeError" in record["message"]

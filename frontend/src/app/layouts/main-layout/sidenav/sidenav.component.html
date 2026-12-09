@@ -8,10 +8,9 @@
             (click)="onLogoClick()"
         >
             <span class="logo-mark">
-                <!-- The visible product name names the logo when expanded; otherwise the image does. -->
-                <img
-                    src="assets/icons/llm-providers-logos/logo.svg"
-                    [alt]="isExpanded() ? '' : productName"
+                <!-- The visible product name names the logo when expanded; otherwise the logo does. -->
+                <app-logo-mark
+                    [label]="isExpanded() ? '' : productName"
                     class="logo-svg static-logo"
                 />
 
@@ -455,6 +454,7 @@
                 <button
                     #helpRow
                     type="button"
+                    data-test="sidenav-help-button"
                     class="sidenav-nav-link sidenav-nav-button"
                     [class.active]="openList() === 'help'"
                     [attr.aria-expanded]="openList() === 'help'"
@@ -536,6 +536,7 @@
                 <button
                     type="button"
                     class="user-avatar-btn"
+                    data-test="account-menu-button"
                     [class.opened]="isUserMenuOpen()"
                     [class.active]="isAccountRoute()"
                     [attr.aria-expanded]="isUserMenuOpen()"
@@ -559,8 +560,8 @@
                                 <span
                                     class="account-role text-body-small"
                                     appTooltipOnOverflow
-                                    [matTooltip]="membership.role.name"
-                                    >{{ membership.role.name }}</span
+                                    [matTooltip]="membership.role.name | roleDisplayName"
+                                    >{{ membership.role.name | roleDisplayName }}</span
                                 >
                             </span>
                         }

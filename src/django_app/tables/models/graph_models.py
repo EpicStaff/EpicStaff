@@ -2,6 +2,7 @@ import hashlib
 import json
 import uuid
 
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
@@ -253,6 +254,12 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
         blank=True,
         default=None,
     )
+    # A search the knowledge service cannot answer for now (unreachable, timed out, 5xx,
+    # 408, 429, or a RAG not ready yet: 409) outputs a note that the search is unavailable
+    # and lets the flow go on. A rejected
+    # request (any other 4xx, such as a deleted RAG), an empty query or a bad search
+    # config still fails the run.
+    continue_on_search_error = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
@@ -359,6 +366,10 @@ class SubGraphNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFiel
         on_delete=models.SET_NULL,
         related_name="as_subgraph",
         null=True,
+    )
+    separate_session = models.BooleanField(
+        default=False,
+        help_text="When true, the child flow starts as its own session and this flow carries on without its result.",
     )
 
     class Meta:
@@ -872,7 +883,11 @@ class ClassificationDecisionTableNode(
     NumberedNode,
     NodeIdentityMixin,
     SoftDeleteFields,
+    UsesDefaultModelConfig,
 ):
+    default_model_config_field = "default_llm_config"
+    default_model_role = DefaultModelRole.CLASSIFICATION_DECISION_TABLE
+
     graph = models.ForeignKey(
         "Graph",
         on_delete=models.CASCADE,
@@ -914,6 +929,14 @@ class ClassificationDecisionTableNode(
         blank=True,
         related_name="cdt_nodes_as_default",
     )
+    # Retried once when an LLM prompt's own config fails with a provider-side error.
+    fallback_llm_config = models.ForeignKey(
+        "ai_models.LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cdt_nodes_as_fallback",
+    )
     default_next_node_id = models.BigIntegerField(null=True, default=None)
     next_error_node_id = models.BigIntegerField(null=True, default=None)
 
@@ -944,6 +967,9 @@ class ClassificationDecisionTableNode(
         constraints = [
             soft_delete_consistency_constraint(),
             node_uuid_unique_constraint(),
+            UsesDefaultModelConfig.default_or_own_constraint(
+                "default_llm_config", "cdt_node_default_or_own_llm_config"
+            ),
         ]
 
 

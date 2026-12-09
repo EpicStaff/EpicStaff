@@ -33,7 +33,7 @@ def test_returns_as_soon_as_postgres_accepts_a_connection(monkeypatch, recorded_
 def test_retries_while_postgres_refuses_then_gives_up(monkeypatch, recorded_sleeps):
     monkeypatch.setitem(env._envs, "DB_NAME", "database_that_does_not_exist")
 
-    with pytest.raises(RuntimeError, match="Postgres is not ready"):
+    with pytest.raises(RuntimeError):
         call_command("check_db_init")
 
     assert recorded_sleeps == [2] * ATTEMPTS

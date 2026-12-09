@@ -27,12 +27,12 @@ AGENT_FIELDS_COPIED_FROM_SOURCE = {
     "instruction_list",
     "metadata",
     "llm_config",
+    "use_default_llm_config",
     "fallback_llm_config",
-    "fcm_llm_config",
     "max_iter",
     "max_rpm",
     "max_execution_time",
-    "cache",
+    "prompt_caching_enabled",
     "max_retry_limit",
     "default_temperature",
     "max_tool_calls",
@@ -151,14 +151,21 @@ def _assert_copied(source, copy, field_names: set[str]) -> None:
     }
 
 
+# An agent runs on its own LLM config or on the organization default, never both (a
+# check constraint), so each round trip leaves one of the two at its default.
+@pytest.mark.parametrize(
+    "primary_left_unset",
+    ["use_default_llm_config", "llm_config"],
+    ids=["own-llm-config", "organization-default"],
+)
 @pytest.mark.django_db
 def test_every_agent_field_listed_as_copied_reaches_the_copy(
-    default_org, gpt_4o_llm, regular_user
+    default_org, gpt_4o_llm, regular_user, primary_left_unset
 ):
     make_related = _related_row_factory(default_org, gpt_4o_llm)
     values = {
         name: _non_default_value(AgentDefinition._meta.get_field(name), make_related)
-        for name in AGENT_FIELDS_COPIED_FROM_SOURCE
+        for name in AGENT_FIELDS_COPIED_FROM_SOURCE - {primary_left_unset}
     }
     source = AgentDefinition.objects.create(org=default_org, name="Source", **values)
     source.refresh_from_db()

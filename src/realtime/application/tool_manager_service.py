@@ -62,6 +62,10 @@ class ToolManagerService(metaclass=SingletonMeta):
                 rag_embedder_parameters=realtime_agent_chat_data.rag_embedder_parameters,
                 rag_llm_connection=realtime_agent_chat_data.rag_llm_connection,
                 rag_llm_parameters=realtime_agent_chat_data.rag_llm_parameters,
+                rag_embedder_main_secret_argument=(
+                    realtime_agent_chat_data.rag_embedder_main_secret_argument
+                ),
+                rag_llm_main_secret_argument=realtime_agent_chat_data.rag_llm_main_secret_argument,
             )
             self.connection_tool_executors[connection_key].append(knowledge_tool_executor)
 
